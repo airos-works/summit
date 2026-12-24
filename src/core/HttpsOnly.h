@@ -6,7 +6,7 @@
 
 namespace summit {
 // HTTPS-Only (#343): which http addresses go over https instead, and the
-// sites whose http pages the person let through with the page's Continue.
+// hosts whose http pages the person let through with the page's Continue.
 // In memory only. Not locked: one thread, or the caller's lock.
 //
 // In a Tor window it always applies, whatever Preferences and the site's
@@ -19,17 +19,18 @@ public:
     // The https address to load in place of url, or nullopt to load url as it
     // is. chosen: whether Preferences or the site's shield ask for it.
     std::optional<std::string> AddressInstead(const std::string& url, Window, bool chosen) const;
-    // Continue: the http pages of url's site (its registrable domain, as a
-    // site may send its http pages to another of its hosts).
+    // Continue: the http pages of url's host. Not of the whole site: its other
+    // hosts may well have https, and one without it is asked about by itself.
     void Allow(const std::string& url, Window);
     bool Allowed(const std::string& url, Window) const;
-    // Takes a Continue in ordinary windows back; an address or a host.
+    // Takes back the Continues in ordinary windows for a site, whichever of its
+    // hosts they were for; an address or a host.
     void Forget(const std::string& site);
     void TorWindowsClosed() { fTor.clear(); }
 
 private:
-    std::set<std::string>& Sites(Window window) { return window == Window::Tor ? fTor : fOrdinary; }
-    const std::set<std::string>& Sites(Window window) const { return window == Window::Tor ? fTor : fOrdinary; }
+    std::set<std::string>& Hosts(Window window) { return window == Window::Tor ? fTor : fOrdinary; }
+    const std::set<std::string>& Hosts(Window window) const { return window == Window::Tor ? fTor : fOrdinary; }
     std::set<std::string> fOrdinary, fTor;
 };
 

@@ -41,10 +41,11 @@ int main()
     for (const char* url : { "https://example.com/", "about:blank", "data:text/html,http://a.example/", "http://", "" })
         Expect(to(url, Window::Tor) == same, std::string("no http address: ") + url);
 
-    // Continue counts for the site, in windows of the same kind only.
+    // Continue counts for that host, in windows of the same kind only.
     rule.Allow("http://www.example.com/page", Window::Ordinary);
-    Expect(to("http://img.example.com/", Window::Ordinary, true) == same, "the whole site");
-    Expect(to("http://example.org/", Window::Ordinary, true) != same, "no other site");
+    Expect(to("http://WWW.example.com.:8080/other", Window::Ordinary, true) == same, "the host, however it is written");
+    for (const char* url : { "http://example.com/", "http://img.example.com/", "http://a.www.example.com/", "http://example.org/" })
+        Expect(to(url, Window::Ordinary, true) != same, std::string("no other host: ") + url);
     Expect(to("http://www.example.com/", Window::Tor) != same, "not in a Tor window");
     rule.Allow("http://example.net:8080/", Window::Tor);
     Expect(to("http://example.net/", Window::Tor) == same, "a Tor window's own");
@@ -53,9 +54,12 @@ int main()
     Expect(rule.Allowed("http://example.net/", Window::Tor), "forgetting a site is about ordinary windows");
     rule.TorWindowsClosed();
     Expect(to("http://example.net/", Window::Tor) != same, "gone with the Tor windows");
-    Expect(rule.Allowed("http://example.com/", Window::Ordinary), "and nothing else with it");
+    Expect(rule.Allowed("http://www.example.com/", Window::Ordinary), "and nothing else with it");
+    rule.Allow("http://img.example.com/", Window::Ordinary);
+    rule.Allow("http://example.org/", Window::Ordinary);
     rule.Forget("example.com");
-    Expect(!rule.Allowed("http://www.example.com/", Window::Ordinary), "taken back");
+    Expect(!rule.Allowed("http://www.example.com/", Window::Ordinary) && !rule.Allowed("http://img.example.com/", Window::Ordinary), "taken back for all hosts of the site");
+    Expect(rule.Allowed("http://example.org/", Window::Ordinary), "and for no other site");
     rule.Allow("http://192.0.2.7/", Window::Tor);
     Expect(to("http://192.0.2.7/x", Window::Tor) == same && to("http://192.0.2.8/", Window::Tor) != same, "an address is a site of its own");
     for (const char* url : { "http://router/", "http://co.uk/", "http://localhost/" }) {
@@ -119,7 +123,8 @@ int main()
         Expect(SecureFile("http://example.com:8080/f", Window::Ordinary, true).Start(rule) == "https://example.com:8080/f", "HTTPS-Only: with a port too");
         Expect(SecureFile("http://192.168.1.1/f", Window::Ordinary, true).Start(rule) == "http://192.168.1.1/f", "the local network");
         rule.Allow("http://example.com/", Window::Tor);
-        Expect(SecureFile("http://example.com/f", Window::Tor, false).Start(rule) == "http://example.com/f", "a site with a Continue, as its pages");
+        Expect(SecureFile("http://example.com/f", Window::Tor, false).Start(rule) == "http://example.com/f", "a host with a Continue, as its pages");
+        Expect(SecureFile("http://dl.example.com/f", Window::Tor, false).Start(rule) == "https://dl.example.com/f", "not another host of the site");
     }
 
     return failures ? 1 : 0;

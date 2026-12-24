@@ -23,7 +23,7 @@ std::string Host(const std::string& url)
 }
 
 // The site of an address or a host; the host itself where it has no
-// registrable domain, so that a Continue there counts too.
+// registrable domain.
 std::string Site(const std::string& input)
 {
     std::string site = RegistrableDomain(input);
@@ -60,18 +60,18 @@ std::optional<std::string> HttpsOnly::AddressInstead(const std::string& url, Win
 
 void HttpsOnly::Allow(const std::string& url, Window window)
 {
-    if (const std::string site = Site(url); !site.empty()) Sites(window).insert(site);
+    if (const std::string host = Host(url); !host.empty()) Hosts(window).insert(host);
 }
 
 bool HttpsOnly::Allowed(const std::string& url, Window window) const
 {
-    const std::string site = Site(url);
-    return !site.empty() && Sites(window).contains(site);
+    const std::string host = Host(url);
+    return !host.empty() && Hosts(window).contains(host);
 }
 
 void HttpsOnly::Forget(const std::string& site)
 {
-    fOrdinary.erase(Site(site));
+    std::erase_if(fOrdinary, [site = Site(site)](const std::string& host) { return Site(host) == site; });
 }
 
 bool HttpsOnlyRounds::Another(const std::string& https)
