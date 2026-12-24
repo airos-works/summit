@@ -69,7 +69,9 @@ void openPanel(HWND parent, WKOpenPanelParametersRef parameters, WKOpenPanelResu
         }
     } else add(paths.data());
     auto array = adopt(WKArrayCreateAdoptingValues(urls.data(), urls.size()));
-    WKOpenPanelResultListenerChooseFiles(listener, array.get(), nullptr);
+    // The engine reads the list of allowed types without a check for null.
+    const auto types = adopt(WKArrayCreate(nullptr, 0));
+    WKOpenPanelResultListenerChooseFiles(listener, array.get(), types.get());
 }
 }
 
