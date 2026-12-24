@@ -9262,6 +9262,19 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     };
     auto pending = std::make_shared<Pending>();
     pending->done = std::move(done);
+    // The engine forgets the names and passwords typed for websites and
+    // proxies with the cookies; Summit's own requests do as well. What the
+    // person chose to remember stays in the keyring.
+    if (choices.cookies) {
+        for (auto* each : sessionsForClearing())
+            ForgetProxySignIns(each);
+        // Also an answer that waits for its page (#1002).
+        for (auto& window : fWindows)
+            for (auto& tab : window->tabs())
+                if (!tab->fPrivate)
+                    tab->fProxyAnswer.reset();
+        giveOwnRequestWay();
+    }
     if (choices.history) {
         ++pending->count;
         clearSiteIcons([pending] { pending->finished(); });
