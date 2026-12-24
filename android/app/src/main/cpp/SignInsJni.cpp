@@ -202,6 +202,8 @@ void InstallSignIns(JNIEnv* env, const std::filesystem::path& directory, sync::S
     stores.save = [store](uint32_t groups, const Secrets& before, const Secrets& after) {
         return store->Replace(groups, before, after);
     };
+    stores.startedAgain = [store] { return store->StartedAgain(); };
+    stores.merged = [store] { store->Merged(); };
     // The profile's Keystore key also keeps the vault unlocked across
     // restarts. It works only while the phone is unlocked.
     stores.protect = Protect;
@@ -226,6 +228,19 @@ SIGNIN_JNI(void, attach)(JNIEnv*, jclass, jlong view, jboolean secure)
     if (!view || !gSignIns || !WebKit()) return;
     WebKit().verifies(secure);
     WebKit().handler(reinterpret_cast<void*>(view), Request, nullptr, nullptr);
+}
+
+SIGNIN_JNI(jboolean, listUnopenable)(JNIEnv*, jclass)
+{
+    const auto store = gSignIns;
+    return store && store->Unopenable();
+}
+
+// Keeps a list that no key of this device opens under another name (true): a new one begins, which Sync fills again.
+SIGNIN_JNI(jboolean, setAsideList)(JNIEnv*, jclass)
+{
+    const auto store = gSignIns;
+    return store && !store->SetAside().empty();
 }
 
 SIGNIN_JNI(void, answer)(JNIEnv*, jclass, jlong id, jint account, jboolean verified)

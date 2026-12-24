@@ -600,7 +600,9 @@ profile format matches the compiler's.
   Select website passwords or form details to use Summit's own save and
   fill prompts in normal tabs. **Saved sign-ins** lets you review and
   remove Summit logins and passkeys. Locally saved sign-ins use Android
-  Keystore. The sync password unlocks the encrypted connection after a
+  Keystore. A list whose key is gone (Android lost it, or the profile comes
+  from a copy) is kept beside the new one as `sign-ins-old-1.bin`, and Sync
+  puts back what the vault has (#961). The sync password unlocks the encrypted connection after a
   restart. Android Autofill remains a separate service. Its credentials
   are outside the vault.
 - **Saved passwords: Android's Autofill framework** (#487), as Chrome (131 and

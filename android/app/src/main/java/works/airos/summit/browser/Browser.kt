@@ -59,6 +59,8 @@ class Browser private constructor(private val appContext: Context) {
   companion object {
     /** The address of the page of new Tor tabs (tor's progress, then its search). */
     const val TOR_PAGE = "summit:tor"
+    // After the first page.
+    private const val SIGN_INS_CHECK_MS = 5000L
     /** Tor tabs search with DuckDuckGo's onion service, as Brave's and air/OS's do (core tor::kTorSearchPrefix). */
     private const val TOR_SEARCH = "https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/?q="
     private const val TAG = "Summit"
@@ -307,6 +309,12 @@ class Browser private constructor(private val appContext: Context) {
     val result = JSONObject(SummitCore.open(Profiles.directory(appContext).absolutePath,
       appContext.applicationInfo.nativeLibraryDir + "/libsummit_rclone.so"))
     if (result.optString("error").isNotEmpty()) Log.w(TAG, "profile: ${result.optString("error")}")
+    handler.postDelayed({
+      works.airos.summit.core.SignIns.checkList {
+        android.widget.Toast.makeText(appContext, "Your saved sign-ins can’t be opened on this device. Summit kept the file and began a new list.",
+          android.widget.Toast.LENGTH_LONG).show()
+      }
+    }, SIGN_INS_CHECK_MS)
     extensions.profileOpened()
     SummitCore.useAssets(appContext.assets)
     // Once this object is made: the questions' own state comes later in it.

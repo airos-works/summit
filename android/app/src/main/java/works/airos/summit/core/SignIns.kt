@@ -25,6 +25,7 @@ import works.airos.summit.browser.Profiles
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -58,13 +59,30 @@ object SignIns {
     }
   }
 
+  // The key that sealed the list is not on this device: a profile from a copy, or Android lost it. Not set by a locked
+  // device or a Keystore that fails for the moment.
+  @Volatile private var keyLost = false
+
+  /** Starts a new list when the saved one can never be opened again. told: then, on the main thread. */
+  fun checkList(told: () -> Unit) {
+    Thread({
+      if (listUnopenable() && keyLost && setAsideList()) {
+        android.util.Log.w("Summit", "the saved sign-ins cannot be opened with this device's key: kept as a file, a new list begins")
+        Handler(Looper.getMainLooper()).post(told)
+      }
+    }, "Saved sign-ins").start()
+  }
+
   // Called from LocalSignIns under its write lock. Missing decryption
   // keys and bad tags fail the read and never create replacement keys.
   @JvmStatic fun protect(seal: Boolean, bytes: ByteArray): ByteArray? {
     try {
       if (lock.isDeviceLocked) return null
       val keys = KeyStore.getInstance(PROVIDER).apply { load(null) }
-      val key = keys.getKey(keyAlias, null) as? SecretKey ?: if (seal) createKey() else return null
+      val key = keys.getKey(keyAlias, null) as? SecretKey ?: if (seal) createKey() else {
+        keyLost = true
+        return null
+      }
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
       if (seal) {
         cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -75,7 +93,8 @@ object SignIns {
       }
       cipher.updateAAD(keyAlias.encodeToByteArray())
       return if (seal) cipher.iv + cipher.doFinal(bytes) else cipher.doFinal(bytes, 12, bytes.size - 12)
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+      if (error is AEADBadTagException) keyLost = true
       return null
     } finally {
       bytes.fill(0)
@@ -83,6 +102,8 @@ object SignIns {
   }
 
   @JvmStatic external fun attach(view: Long, secure: Boolean)
+  @JvmStatic private external fun listUnopenable(): Boolean
+  @JvmStatic private external fun setAsideList(): Boolean
   @JvmStatic private external fun answer(request: Long, account: Int, verified: Boolean)
   @JvmStatic private external fun answerProvider(request: Long, json: String)
 
