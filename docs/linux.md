@@ -2796,6 +2796,9 @@ cannot be written to, a notice says so and the file goes to the usual one
 dialog for each download; the choice of folder and this switch stay on the
 device, sync leaves them out.
 
+Copy Image in a picture's menu puts the picture itself on the clipboard, as
+PNG and as the page's markup, without loading it again.
+
 The downloads button in the toolbar (shown once there is a download; Ctrl+Shift+Y)
 opens a list of them with their progress, as Firefox's panel words it
 (`src/core/DownloadText`): cancel one, try a failed one again, open a finished

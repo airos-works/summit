@@ -5642,6 +5642,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     auto* menu = new QMenu(page);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     WebKitWebView* view = info.tab->view();
+    std::function<void()> beforeCopy; // items that go above the one that copies the address
     auto addUrlActions = [&](const std::string& url, const QString& open, const QString& save, const QString& copy, const QString& saveAs) {
         QString address = qt(url);
         menu->addAction(open, this, [this, address] {
@@ -5715,6 +5716,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         // A link as every copied address (#822), and the other one of the two
         // where they differ: with its tracking parameters, or without (#324).
         const QString copied = link ? qt(browser().copiedAddress(url, m_model->isPrivate())) : address;
+        if (beforeCopy)
+            beforeCopy();
         menu->addAction(copy, this, [copied] { QGuiApplication::clipboard()->setText(copied); });
         if (link) {
             if (copied != address)
@@ -5769,9 +5772,13 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
     if (!info.linkUrl.empty())
         addUrlActions(info.linkUrl, QStringLiteral("Open Link in New Tab"), QStringLiteral("Download Linked File"), QStringLiteral("Copy Link"),
             QStringLiteral("Save Linked File As…"));
-    if (!info.imageUrl.empty())
+    if (!info.imageUrl.empty()) {
+        // The picture itself, as the page has it: nothing is loaded again (#954).
+        beforeCopy = [&] { engineItems(WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD, QStringLiteral("Copy Image"), 1); };
         addUrlActions(info.imageUrl, QStringLiteral("Open Image in New Tab"), QStringLiteral("Download Image"), QStringLiteral("Copy Image Address"),
             QStringLiteral("Save Image As…"));
+        beforeCopy = nullptr;
+    }
     if (!info.mediaUrl.empty())
         addUrlActions(info.mediaUrl, QStringLiteral("Open Media in New Tab"), QString(), QStringLiteral("Copy Media Address"),
             QStringLiteral("Save Media As…"));

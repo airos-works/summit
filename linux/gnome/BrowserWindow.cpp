@@ -5766,6 +5766,8 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         AppendItem(part, "Open Image in New Tab", "win.open-new-tab", info.imageUrl);
         AppendItem(part, "Save Image As…", "win.save-link-as", info.imageUrl);
         AppendItem(part, "Download Image", "win.download", info.imageUrl);
+        // The picture itself, as the page has it: nothing is loaded again (#954).
+        engineItems(WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD, "Copy Image", 1, part);
         AppendItem(part, "Copy Image Address", "win.copy-text", info.imageUrl);
     }
     if (!info.mediaUrl.empty()) {
