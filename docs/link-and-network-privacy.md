@@ -981,7 +981,9 @@ From the privacy audit of 5 December 2026 (#406).
   on a reused HTTP/2 connection. For a proxy the browser can check literal
   addresses and localhost, but the proxy resolves other names. Tor tabs
   refuse local connection prompts. The app keeps track of the answer's
-  lifetime so expiring or removing a grant takes effect on the next load.
+  lifetime so expiring or removing a grant takes effect on the next load. On
+  Linux an answer without "Remember for this site" holds for the page that
+  asked, until it is left or loaded again.
 - **Extensions**: the background worker, pages and pop-up of an extension reach
   a host on this computer or the local network when the person granted the
   extension that host (at installation or later), without another question.

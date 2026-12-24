@@ -400,6 +400,9 @@ private:
     bool fScriptNoAnswer = false; // the page is for an error of the script in use
     // The load that runs has its page already (WEBKIT_LOAD_COMMITTED).
     bool fCommitted = false;
+    // What the person answered about the local network without "Remember", by
+    // permission: it holds for the page that asked.
+    std::map<std::string, bool> fNetworkAnswers;
     // A proxy's question that was answered while a page loaded, until the
     // proxy has let a page through (#1002): the page's host, and whether
     // another load started since.

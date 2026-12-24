@@ -8212,6 +8212,16 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         webkit_permission_request_deny(request);
         return;
     }
+    // A page can try again every few seconds: one question is enough.
+    if (network) {
+        if (auto answer = tab.fNetworkAnswers.find(network); answer != tab.fNetworkAnswers.end()) {
+            if (answer->second)
+                webkit_permission_request_allow(request);
+            else
+                webkit_permission_request_deny(request);
+            return;
+        }
+    }
     // No site may ask to send notifications (#730); those allowed did above.
     if (fProfile.blockNotificationRequests && permissions == std::vector<std::string> { "notifications" }) {
         webkit_permission_request_deny(request);
@@ -8254,7 +8264,8 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             // The page left while its question was up. Don't save an answer.
             allow = false;
             remember = false;
-        }
+        } else if (!remember && g_object_get_data(G_OBJECT(owned->request), "summit-network-permission"))
+            owned->tab->fNetworkAnswers[owned->permissions.front()] = allow;
         if (remember && owned->rememberable) {
             for (auto& permission : owned->permissions)
                 fProfile.SetSitePermission(permission, owned->origin, allow);
@@ -8450,6 +8461,7 @@ void Browser::configurePage(Tab& tab)
         case WEBKIT_LOAD_COMMITTED: {
             // The page that shows from now on.
             tab->fCommitted = true;
+            tab->fNetworkAnswers.clear();
             tab->fHttpsOnlyRounds.Reset();
             {
                 const bool entered = tab->entering();
