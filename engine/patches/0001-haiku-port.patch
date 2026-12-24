@@ -76753,7 +76753,7 @@ index 0000000000000000000000000000000000000000..68601af34a5c5fc996b10167fe54fd62
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..a926c13a5f14bd7932d6c4dffd2b5ead34e44576
+index 0000000000000000000000000000000000000000..e2142697ee1751cf3cd5e63e87c2d605d6c30dfc
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/FragmentedMP4ParserHaiku.cpp
 @@ -0,0 +1,1007 @@
@@ -77454,7 +77454,7 @@ index 0000000000000000000000000000000000000000..a926c13a5f14bd7932d6c4dffd2b5ead
 +        if (!info)
 +            return true;
 +        if (isType(type, "tfdt")) {
-+            if (length < 8 || payload[0] > 1 || length != (payload[0] ? 12u : 8u)) return false;
++            if (length < 8 || payload[0] > 1 || length < (payload[0] ? 12u : 8u)) return false; // Twitch adds four bytes at the end.
 +            baseDecodeTime = payload[0] ? be64(payload + 4) : be32(payload + 4);
 +            return true;
 +        }
@@ -172995,10 +172995,10 @@ index 0000000000000000000000000000000000000000..0ffc6490863eae088199d9c0467b1182
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..06154c9fb12c6cd61f7a1eb924e5575bace93722
+index 0000000000000000000000000000000000000000..8f851b0fdd64e5c21e801086e52e5621adc1d267
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
-@@ -0,0 +1,1924 @@
+@@ -0,0 +1,1938 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -173032,6 +173032,7 @@ index 0000000000000000000000000000000000000000..06154c9fb12c6cd61f7a1eb924e5575b
 +#include <wtf/glib/GUniquePtr.h>
 +#endif
 +#include <algorithm>
++#include <atomic>
 +#include <cerrno>
 +#include <cstdarg>
 +#include <cstdio>
@@ -173252,7 +173253,20 @@ index 0000000000000000000000000000000000000000..06154c9fb12c6cd61f7a1eb924e5575b
 +{
 +    struct timespec now;
 +    clock_gettime(CLOCK_MONOTONIC, &now);
-+    return static_cast<uint64_t>(now.tv_sec) * NGTCP2_SECONDS + static_cast<uint64_t>(now.tv_nsec);
++    ngtcp2_tstamp time = static_cast<uint64_t>(now.tv_sec) * NGTCP2_SECONDS + static_cast<uint64_t>(now.tv_nsec);
++#if PLATFORM(HAIKU)
++    // Haiku's monotonic clock can differ between CPUs (airos-works/haiku#418), and ngtcp2 stops the process when
++    // a connection's time goes back. Never return less than the latest time.
++    static std::atomic<ngtcp2_tstamp> latest;
++    ngtcp2_tstamp last = latest.load(std::memory_order_relaxed);
++    while (time > last) {
++        if (latest.compare_exchange_weak(last, time, std::memory_order_relaxed))
++            return time;
++    }
++    return last;
++#else
++    return time;
++#endif
 +}
 +
 +// The certificate authorities verification trusts.
