@@ -170068,8 +170068,121 @@ index 0000000000000000000000000000000000000000..36f2d13505b55cf6abb5af24c339adfe
 +};
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/NetworkProcess/soup/ConnectLimitSummit.h b/Source/WebKit/NetworkProcess/soup/ConnectLimitSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6b5d02a6575f88c37652129def37e82daba8d2e0
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/ConnectLimitSummit.h
+@@ -0,0 +1,107 @@
++/*
++ * Copyright (C) 2026 The Summit Authors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Library General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Library General Public License for more details.
++ */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <WebCore/NetworkStateNotifier.h>
++#include <algorithm>
++#include <libsoup/soup.h>
++#include <wtf/Function.h>
++#include <wtf/RunLoop.h>
++#include <wtf/glib/GRefPtr.h>
++
++namespace WebKit {
++
++// How long a request may take to get its connection (#976): name lookup, TCP,
++// proxy and TLS. libsoup has no such limit. It does not run while the request
++// waits for another one's connection to the host (libsoup has not given the
++// message one yet) or while the device is offline, and its owner stops it for
++// a question to the person and when the request is sent. It counts in steps, so
++// that the time a device sleeps or the process is frozen is one step at most.
++class ConnectLimitSummit {
++    WTF_MAKE_NONCOPYABLE(ConnectLimitSummit);
++public:
++    static constexpr Seconds direct { 60_s };
++    static constexpr Seconds throughTor { 120_s };
++
++    explicit ConnectLimitSummit(Function<void()>&& reached)
++        : m_reached(WTF::move(reached))
++        , m_timer(RunLoop::mainSingleton(), "ConnectLimitSummit::Timer"_s, [this] { fired(); })
++    {
++    }
++
++    // Goes on from the time already counted.
++    void start(SoupMessage* message, Seconds limit)
++    {
++        m_message = message;
++        m_limit = limit;
++        schedule();
++    }
++
++    void stop()
++    {
++        m_timer.stop();
++        m_message = nullptr;
++        m_connectionIsOpenedForIt = false;
++    }
++
++    void reset()
++    {
++        stop();
++        m_counted = 0_s;
++    }
++
++    // The connection is being opened by a preconnection the request waits for
++    // (SoupNetworkSession::sendWhenCertificateCheckedSummit).
++    void setConnectionIsOpenedForIt(bool isOpened) { m_connectionIsOpenedForIt = isOpened; }
++
++private:
++    static constexpr Seconds longestStep { 5_s };
++
++    void schedule()
++    {
++        m_step = std::min(longestStep, m_limit - m_counted);
++        m_timer.startOneShot(std::max(m_step, 0_s));
++    }
++
++    void fired()
++    {
++        if (!m_message)
++            return;
++        bool connects = m_connectionIsOpenedForIt || soup_message_get_connection_id(m_message.get());
++        if (connects && WebCore::NetworkStateNotifier::singleton().onLine())
++            m_counted += m_step;
++        if (m_counted < m_limit) {
++            schedule();
++            return;
++        }
++        reset();
++        // May delete this.
++        m_reached();
++    }
++
++    const Function<void()> m_reached;
++    RunLoop::Timer m_timer;
++    GRefPtr<SoupMessage> m_message;
++    Seconds m_limit { direct };
++    Seconds m_counted;
++    Seconds m_step;
++    bool m_connectionIsOpenedForIt { false };
++};
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083add6d7408 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f81ee863f1 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -170145,7 +170258,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      if (request.url().protocolIsInHTTPFamily()) {
          auto url = request.url();
          if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
-@@ -169,16 +213,61 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -169,16 +213,62 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -170162,6 +170275,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      if (RegistrableDomain(m_currentRequest.firstPartyForCookies()).isEmpty())
          m_currentRequest.setAllowCookies(false);
 +#if USE(SUMMIT)
++    m_requestStartedSummit = false;
 +    {
 +        // Onion names only in the Tor session, refused before any lookup
 +        // (RFC 7686, #357); no Referer from an onion site to another host.
@@ -170207,7 +170321,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +275,19 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +276,19 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -170227,7 +170341,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -220,8 +322,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -220,8 +323,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      if (blockCookies)
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
      m_isBlockingCookies = blockCookies;
@@ -170244,7 +170358,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
      else
          g_signal_connect(m_soupMessage.get(), "hsts-enforced", G_CALLBACK(hstsEnforced), this);
-@@ -244,10 +354,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -244,10 +355,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
@@ -170275,7 +170389,17 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +421,40 @@ void NetworkDataTaskSoup::resume()
+@@ -256,6 +387,9 @@ void NetworkDataTaskSoup::clearRequest()
+     m_state = State::Completed;
+ 
+     stopTimeout();
++#if USE(SUMMIT)
++    m_connectLimitSummit.stop();
++#endif
+     m_pendingResult = nullptr;
+     m_file = nullptr;
+     m_inputStream = nullptr;
+@@ -291,13 +425,43 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -170298,12 +170422,15 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
 +            auto send = [this, protectedThis = WTF::move(protectedThis), blockResolvedHost, heldMessage = m_soupMessage]() mutable {
 +            if (!m_soupMessage || m_soupMessage != heldMessage)
 +                return;
++            startConnectLimitSummit();
++            m_connectLimitSummit.setConnectionIsOpenedForIt(true);
 +            SoupNetworkSession::sendWhenCertificateCheckedSummit(soupSession(), m_soupMessage.get(), m_cancellable.get(), blockResolvedHost, [this, protectedThis = WTF::move(protectedThis), message = m_soupMessage]() mutable {
 +                // Cleared (or another request) meanwhile. A request cancelled
 +                // meanwhile is still sent, at once ended by its cancellable,
 +                // so that its callback clears it as usual.
 +                if (!m_soupMessage || m_soupMessage != message)
 +                    return;
++                m_connectLimitSummit.setConnectionIsOpenedForIt(false);
 +                if (m_checksCloakSummit && state() == State::Running && checkResolvedNameSummit()) {
 +                    sendCloakedEventSummit();
 +                    didFail(blockedByContentBlockerError(m_currentRequest));
@@ -170318,7 +170445,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +462,16 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +469,16 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -170335,7 +170462,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
          }
          return;
      }
-@@ -312,9 +479,15 @@ void NetworkDataTaskSoup::resume()
+@@ -312,9 +486,15 @@ void NetworkDataTaskSoup::resume()
      if (m_file && !m_cancellable) {
          m_networkLoadMetrics.fetchStart = MonotonicTime::now();
          m_cancellable = adoptGRef(g_cancellable_new());
@@ -170351,7 +170478,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      }
  
      if (m_pendingResult) {
-@@ -324,7 +497,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +504,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -170360,7 +170487,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -336,6 +509,42 @@ void NetworkDataTaskSoup::resume()
+@@ -336,6 +516,42 @@ void NetworkDataTaskSoup::resume()
      }
  }
  
@@ -170403,7 +170530,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  void NetworkDataTaskSoup::cancel()
  {
      if (m_state == State::Canceling || m_state == State::Completed)
-@@ -362,6 +571,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
+@@ -362,6 +578,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
  
  void NetworkDataTaskSoup::timeoutFired()
  {
@@ -170418,7 +170545,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      if (m_state == State::Canceling || m_state == State::Completed || !m_client) {
          clearRequest();
          return;
-@@ -374,6 +591,10 @@ void NetworkDataTaskSoup::timeoutFired()
+@@ -374,6 +598,10 @@ void NetworkDataTaskSoup::timeoutFired()
  
  void NetworkDataTaskSoup::startTimeout()
  {
@@ -170429,7 +170556,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      if (m_firstRequest.timeoutInterval() > 0)
          m_timeoutSource.startOneShot(1_s * m_firstRequest.timeoutInterval());
  }
-@@ -416,12 +637,97 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +644,150 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -170439,6 +170566,8 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
 +            task->m_currentRequest.url(), "Local network permission required"_s });
 +        return;
 +    }
++    if (error && task->resendAfterPreconnectEndedSummit(error.get()))
++        return;
 +    // Stopped once its name was resolved: a cloaked tracker (#484).
 +    if (error && !task->m_cloakedBySummit.isNull()) {
 +        task->sendCloakedEventSummit();
@@ -170465,6 +170594,57 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  }
  
 +#if USE(SUMMIT)
++// libsoup gives a request the connection a preconnect has begun, still with the
++// preconnect's cancellable (soup_session_steal_preconnection). When the time
++// limit of PreconnectTask ends that, the request fails as cancelled although
++// nobody cancelled it, and it was never sent. It goes again, once, on a
++// connection of its own.
++bool NetworkDataTaskSoup::resendAfterPreconnectEndedSummit(GError* error)
++{
++    if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED) || !m_cancellable || g_cancellable_is_cancelled(m_cancellable.get())
++        || m_requestStartedSummit || m_resentSummit || hasPendingStreamBody())
++        return false;
++
++    m_resentSummit = true;
++    // The time limit and the timing are the load's, not the connection's.
++    std::optional<Seconds> timeLeft;
++    if (m_timeoutSource.isActive())
++        timeLeft = m_timeoutSource.secondsUntilFire();
++    auto request = m_currentRequest;
++    auto wasBlockingCookies = m_isBlockingCookies ? WasBlockingCookies::Yes : WasBlockingCookies::No;
++    clearRequest();
++    m_networkLoadMetrics.responseEnd = { };
++    m_networkLoadMetrics.complete = false;
++
++    createRequest(WTF::move(request), wasBlockingCookies);
++    if (m_soupMessage) {
++        m_state = State::Suspended;
++        resume();
++        if (timeLeft)
++            m_timeoutSource.startOneShot(*timeLeft);
++    }
++    return true;
++}
++
++void NetworkDataTaskSoup::startConnectLimitSummit()
++{
++    if (!m_soupMessage || m_requestStartedSummit || m_shouldPreconnectOnly == PreconnectOnly::Yes)
++        return;
++    m_connectLimitSummit.start(m_soupMessage.get(), static_cast<NetworkSessionSoup&>(*m_session).connectLimitSummit(m_currentRequest.url()));
++}
++
++void NetworkDataTaskSoup::connectLimitReachedSummit()
++{
++    if (m_state == State::Canceling || m_state == State::Completed || !m_client)
++        return;
++
++    // The error of a connection the system gives up.
++    RefPtr<NetworkDataTaskSoup> protectedThis(this);
++    ResourceError error { String::fromLatin1(g_quark_to_string(G_IO_ERROR)), G_IO_ERROR_TIMED_OUT, m_currentRequest.url(), "Connection timed out"_s };
++    invalidateAndCancel();
++    dispatchDidCompleteWithError(error);
++}
++
 +void NetworkDataTaskSoup::networkEventCallbackSummit(SoupMessage* soupMessage, GSocketClientEvent event, GIOStream*, NetworkDataTaskSoup* task)
 +{
 +    // The connection is not made yet: the request is never sent.
@@ -170527,7 +170707,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -466,11 +772,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -466,11 +832,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      return std::nullopt;
  }
  
@@ -170557,7 +170737,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +821,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +881,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -170605,7 +170785,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +875,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +935,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -170616,7 +170796,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +1004,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +1064,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -170633,7 +170813,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -646,6 +1025,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
+@@ -646,6 +1085,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
  
  void NetworkDataTaskSoup::completeAuthentication(const AuthenticationChallenge& challenge, const Credential& credential)
  {
@@ -170644,7 +170824,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      switch (challenge.protectionSpace().authenticationScheme()) {
      case ProtectionSpace::AuthenticationScheme::Default:
      case ProtectionSpace::AuthenticationScheme::HTTPBasic:
-@@ -698,6 +1081,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
+@@ -698,6 +1141,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
  void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  {
      ASSERT(m_soupMessage);
@@ -170655,7 +170835,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
          if (!m_initialCredential.isEmpty() || challenge.previousFailureCount()) {
              // The stored credential wasn't accepted, stop using it. There is a race condition
-@@ -744,6 +1131,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+@@ -744,6 +1191,14 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  
  void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
  {
@@ -170665,21 +170845,23 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
 +    // while they were typing. It starts anew with every answer; a task whose
 +    // page is gone is cancelled as ever.
 +    stopTimeout();
++    m_connectLimitSummit.reset();
 +#endif
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
          if (m_state == State::Canceling || m_state == State::Completed) {
              cancelAuthentication(challenge);
-@@ -758,6 +1152,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+@@ -758,6 +1213,10 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
              return;
          }
  
 +#if USE(SUMMIT)
 +        startTimeout();
++        startConnectLimitSummit();
 +#endif
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
              if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
                  // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
-@@ -854,6 +1251,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -854,6 +1313,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      URL redirectedURL = URL(m_response.url(), m_response.httpHeaderField(HTTPHeaderName::Location).impl());
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
@@ -170689,7 +170871,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      request.setURL(WTF::move(redirectedURL));
  
      m_networkLoadMetrics.hasCrossOriginRedirect = m_networkLoadMetrics.hasCrossOriginRedirect || !SecurityOrigin::create(m_currentRequest.url())->canRequest(request.url(), WebCore::EmptyOriginAccessPatterns::singleton());
-@@ -914,11 +1314,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -914,11 +1376,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      clearRequest();
  
      auto response = ResourceResponse(m_response);
@@ -170711,7 +170893,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
          if (request.url().protocolIsInHTTPFamily()) {
              m_networkLoadMetrics.fetchStart = { };
              m_networkLoadMetrics.responseEnd = { };
-@@ -1093,6 +1502,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1564,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -170728,7 +170910,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1790,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1852,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -170749,7 +170931,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1815,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1877,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -170765,11 +170947,13 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +1909,30 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1971,32 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
 +#if USE(SUMMIT)
++    task->m_requestStartedSummit = true;
++    task->m_connectLimitSummit.reset();
 +    // A pooled connection, including one taken over from another message,
 +    // need not emit a resolution event on this request.
 +    if (task->m_checksCloakSummit && task->checkResolvedNameSummit()) {
@@ -170796,7 +170980,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      task->didStartRequest();
  }
  
-@@ -1495,6 +1956,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
+@@ -1495,6 +2020,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
  void NetworkDataTaskSoup::protocolUpgradedViaHSTS(SoupMessage* soupMessage)
  {
      m_response = ResourceResponse::syntheticRedirectResponse(m_currentRequest.url(), soupURIToURL(soup_message_get_uri(soupMessage)));
@@ -170807,7 +170991,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      continueHTTPRedirection();
  }
  
-@@ -1543,6 +2008,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +2072,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -170824,10 +171008,18 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..a8808793a56f7464835981051aed083a
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-index 0a7e52d01dd56d51e8436587c304e53f72d738f6..98ab0e69d8b0f837971adb6385f800afecfbd4bf 100644
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..cb3874ab89c377f75520e01c83378ab4770b8e32 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-@@ -34,6 +34,10 @@
+@@ -25,6 +25,7 @@
+ 
+ #pragma once
+ 
++#include "ConnectLimitSummit.h"
+ #include "NetworkDataTask.h"
+ #include "NetworkLoadParameters.h"
+ #include <WebCore/FrameIdentifier.h>
+@@ -34,6 +35,10 @@
  #include <wtf/RunLoop.h>
  #include <wtf/glib/GRefPtr.h>
  #include <wtf/text/CString.h>
@@ -170838,7 +171030,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..98ab0e69d8b0f837971adb6385f800af
  
  namespace WebKit {
  
-@@ -68,6 +72,7 @@ private:
+@@ -68,6 +73,7 @@ private:
      bool shouldBlockCookies(const WebCore::ResourceRequest&, WasBlockingCookies) const;
      void createRequest(WebCore::ResourceRequest&&, WasBlockingCookies);
      void clearRequest();
@@ -170846,7 +171038,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..98ab0e69d8b0f837971adb6385f800af
  
      struct SendRequestData {
          WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(SendRequestData);
-@@ -138,11 +143,20 @@ private:
+@@ -138,11 +144,23 @@ private:
  #endif
  
      static void startingCallback(SoupMessage*, NetworkDataTaskSoup*);
@@ -170854,6 +171046,9 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..98ab0e69d8b0f837971adb6385f800af
 +    // CNAME uncloaking (#484): the request's name was resolved.
 +    static void networkEventCallbackSummit(SoupMessage*, GSocketClientEvent, GIOStream*, NetworkDataTaskSoup*);
 +    bool checkResolvedNameSummit();
++    bool resendAfterPreconnectEndedSummit(GError*);
++    void startConnectLimitSummit();
++    void connectLimitReachedSummit();
 +    void sendCloakedEventSummit();
 +#endif
      bool shouldAllowHSTSPolicySetting() const;
@@ -170867,7 +171062,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..98ab0e69d8b0f837971adb6385f800af
      static void restartedCallback(SoupMessage*, NetworkDataTaskSoup*);
      void didRestart();
  
-@@ -160,7 +174,29 @@ private:
+@@ -160,7 +178,32 @@ private:
      WebCore::ContentSniffingPolicy m_shouldContentSniff;
      PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
      GRefPtr<SoupMessage> m_soupMessage;
@@ -170882,6 +171077,9 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..98ab0e69d8b0f837971adb6385f800af
 +    WebCore::IPAddressSpace m_localNetworkGuardSummit { WebCore::IPAddressSpace::Loopback };
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkAllowedSummit;
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkStopSummit;
++    bool m_requestStartedSummit { false };
++    bool m_resentSummit { false };
++    ConnectLimitSummit m_connectLimitSummit { [this] { connectLimitReachedSummit(); } };
 +    bool m_mayHaveSentRequestSummit { false };
 +    // Whether an upgraded load has a short time to be answered in.
 +    bool m_limitsAnswerSummit { true };
@@ -171046,10 +171244,10 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..74327540ee220804ca1cc97c025d98ba
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced18077354d 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff137069ecb1 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-@@ -26,17 +26,35 @@
+@@ -26,17 +26,36 @@
  #include "config.h"
  #include "NetworkSessionSoup.h"
  
@@ -171075,6 +171273,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
 +#include "SummitTLSSessionsSoup.h"
 +#include <WebCore/RegistrableDomain.h>
 +#include <WebCore/ResourceError.h>
++#include <WebCore/SecurityOrigin.h>
 +#include <wtf/JSONValues.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/glib/GUniquePtr.h>
@@ -171085,7 +171284,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +83,26 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +84,26 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -171112,7 +171311,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -74,6 +112,20 @@ SoupSession* NetworkSessionSoup::soupSession() const
+@@ -74,6 +113,20 @@ SoupSession* NetworkSessionSoup::soupSession() const
      return m_networkSession->soupSession();
  }
  
@@ -171133,7 +171332,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
  void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, SoupCookiePersistentStorageType storageType)
  {
      CheckedPtr storageSession = networkStorageSession();
-@@ -86,6 +138,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -86,6 +139,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
          jar = adoptGRef(soup_cookie_jar_text_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      case SoupCookiePersistentStorageType::SQLite:
@@ -171144,7 +171343,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
          jar = adoptGRef(soup_cookie_jar_db_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      }
-@@ -96,7 +152,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -96,7 +153,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -171158,13 +171357,36 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
  }
  
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
-@@ -108,8 +170,20 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +171,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
 -RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& request, const String& protocol, const ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
-+RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& originalRequest, const String& protocol, const ClientOrigin& clientOrigin, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
++#if USE(SUMMIT)
++Seconds NetworkSessionSoup::connectLimitSummit(const URL& url) const
  {
++    // Tor builds a circuit first. A SOCKS proxy on this computer is most likely Tor's.
++    if (isTorSummit() || isOnionHostSummit(url.host()))
++        return ConnectLimitSummit::throughTor;
++    auto isLocalSOCKS = [](const UTF8CString& proxy) {
++        URL proxyURL { String::fromUTF8(proxy.span()).releaseImpl() };
++        return proxyURL.protocol().startsWith("socks"_s) && SecurityOrigin::isLocalHostOrLoopbackIPAddress(proxyURL.host());
++    };
++    auto& settings = m_networkSession->proxySettingsSummit();
++    if (settings.mode != SoupNetworkProxySettings::Mode::Custom)
++        return ConnectLimitSummit::direct;
++    if (isLocalSOCKS(settings.defaultProxyURL))
++        return ConnectLimitSummit::throughTor;
++    for (auto& proxy : settings.proxyMap.values()) {
++        if (isLocalSOCKS(proxy))
++            return ConnectLimitSummit::throughTor;
++    }
++    return ConnectLimitSummit::direct;
++}
++#endif
++
++RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& originalRequest, const String& protocol, const ClientOrigin& clientOrigin, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
++{
 +#if USE(SUMMIT)
 +    // Onion names only through tor (#357); no Referer from an onion page to
 +    // another host.
@@ -171180,7 +171402,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +202,15 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +226,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -171189,14 +171411,16 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
 +    if (!shouldBlockCookies && SummitSecureDNS::uncloakingEnabled() && NetworkProcess::singleton().checksCloakedTrackersSoup(webPageProxyID)
 +        && RegistrableDomain(topURL).matches(request.url()))
 +        SummitSecureDNS::limitCloakedCookies(session, soupMessage.get());
-+    return WebSocketTask::create(channel, request, session, soupMessage.get(), protocol);
++    Ref task = WebSocketTask::create(channel, request, session, soupMessage.get(), protocol);
++    task->startConnectLimitSummit(connectLimitSummit(request.url()));
++    return task;
 +#else
      return WebSocketTask::create(channel, request, soupSession(), soupMessage.get(), protocol);
 +#endif
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +225,370 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +251,370 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -171345,8 +171569,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
 +{
 +    static const bool partitions = g_strcmp0(g_getenv("SUMMIT_CONNECTION_PARTITION"), "0");
 +    return partitions;
-+}
-+
+ }
+ 
 +// SUMMIT_SITE_SESSIONS_LOG=1: the sites' SoupSessions as they are made and dropped.
 +static bool logsSiteSessionsSummit()
 +{
@@ -171475,8 +171699,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
 +    if (m_blendInSummit)
 +        return "en-US,en;q=0.9"_s;
 +    return userAcceptLanguagesSummit();
- }
- 
++}
++
 +void NetworkSessionSoup::setNetworkSettingsSummit(const String& json)
 +{
 +    // core/NetworkSettings' "partition" (#327), on unless the settings say otherwise.
@@ -171568,7 +171792,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..c4cf597195221a0d775f8b6559eeced1
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-index a9d89e25d7196f428f5c7e46e1582644f922ad6d..2c0cc41fc3487bdfa860a36b5374acde6f004bf1 100644
+index a9d89e25d7196f428f5c7e46e1582644f922ad6d..b15c2e9db38eedbeb32a5b9997beebc805404ff6 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 @@ -26,14 +26,25 @@
@@ -171597,7 +171821,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..2c0cc41fc3487bdfa860a36b5374acde
  class SoupNetworkSession;
  struct SoupNetworkProxySettings;
  }
-@@ -67,6 +78,77 @@ public:
+@@ -67,6 +78,79 @@ public:
      void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
      void setProxySettings(const WebCore::SoupNetworkProxySettings&);
  
@@ -171615,6 +171839,8 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..2c0cc41fc3487bdfa860a36b5374acde
 +    // not ready) is a closed loopback port: nothing loads.
 +    void setTorSettingsSummit(const String& json);
 +    bool isTorSummit() const { return m_torSummit.enabled; }
++    // How long a request to the address may take to get its connection (#976).
++    Seconds connectLimitSummit(const URL&) const;
 +    // Tor Browser's Accept-Language, for every request of a Tor session.
 +    static UTF8CString torAcceptLanguagesSummit();
 +    // The user's languages, as the network process builds them for every
@@ -171675,7 +171901,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..2c0cc41fc3487bdfa860a36b5374acde
  private:
      RefPtr<WebSocketTask> createWebSocketTask(WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, NetworkSocketChannel&, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker) final;
      void clearCredentials(WallTime) final;
-@@ -74,6 +156,26 @@ private:
+@@ -74,6 +158,26 @@ private:
  
      const std::unique_ptr<WebCore::SoupNetworkSession> m_networkSession;
      bool m_persistentCredentialStorageEnabled { true };
@@ -173818,10 +174044,49 @@ index 0000000000000000000000000000000000000000..055998b2f88ab30742ff09d468cb3a6e
 +
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp
-index bfa64435c9e6eb5eb81979f595fbcbd2a1269459..d8776d9c5fe78d44c2657710451e46fa9a557f93 100644
+index bfa64435c9e6eb5eb81979f595fbcbd2a1269459..8da72ed4fde1d99b971ebddeacd37e4a5e558765 100644
 --- a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp
-@@ -272,6 +272,23 @@ void WebSocketTask::cancel()
+@@ -108,6 +108,9 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, const WebCore::Resou
+         }, this);
+ 
+     g_signal_connect(msg, "starting", G_CALLBACK(+[](SoupMessage* msg, WebSocketTask* task) {
++#if USE(SUMMIT)
++        task->m_connectLimitSummit.reset();
++#endif
+         task->m_request.updateFromSoupMessageHeaders(soup_message_get_request_headers(msg));
+         protect(task->m_channel)->didSendHandshakeRequest(WTF::move(task->m_request));
+     }), this);
+@@ -262,8 +265,28 @@ void WebSocketTask::close(int32_t code, const String& reason)
+         soup_websocket_connection_close(m_connection.get(), code, makeUTF8CString(reason).legacyCStringPointer());
+ }
+ 
++#if USE(SUMMIT)
++void WebSocketTask::startConnectLimitSummit(Seconds limit)
++{
++    if (m_handshakeMessage && !m_connection)
++        m_connectLimitSummit.start(m_handshakeMessage.get(), limit);
++}
++
++void WebSocketTask::connectLimitReachedSummit()
++{
++    if (m_connection || g_cancellable_is_cancelled(m_cancellable.get()))
++        return;
++    Ref protectedThis { *this };
++    g_cancellable_cancel(m_cancellable.get());
++    didFail("Connection timed out"_s);
++}
++#endif
++
+ void WebSocketTask::cancel()
+ {
++#if USE(SUMMIT)
++    m_connectLimitSummit.stop();
++#endif
+     g_cancellable_cancel(m_cancellable.get());
+ 
+     if (m_connection) {
+@@ -272,6 +295,23 @@ void WebSocketTask::cancel()
      }
  }
  
@@ -173846,19 +174111,39 @@ index bfa64435c9e6eb5eb81979f595fbcbd2a1269459..d8776d9c5fe78d44c2657710451e46fa
  {
  }
 diff --git a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h
-index 954d62c55d8d9081431ec14beec851331c9ee22c..b85e2e0830ce68da2a994bcee270447a63b20e9f 100644
+index 954d62c55d8d9081431ec14beec851331c9ee22c..fdca9ea3e27a91ae89ff33d12ac083824381909a 100644
 --- a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h
-@@ -47,6 +47,9 @@ public:
+@@ -25,6 +25,7 @@
+ 
+ #pragma once
+ 
++#include "ConnectLimitSummit.h"
+ #include <WebCore/ResourceRequest.h>
+ #include <libsoup/soup.h>
+ #include <wtf/RunLoop.h>
+@@ -47,6 +48,10 @@ public:
  
      void cancel();
      void resume();
 +#if USE(SUMMIT)
 +    void proxyChangedSummit();
++    void startConnectLimitSummit(Seconds);
 +#endif
  
      SessionSet* sessionSet() { return nullptr; }
  
+@@ -73,6 +78,10 @@ private:
+     bool m_receivedDidClose { false };
+     String m_delayErrorMessage;
+     RunLoop::Timer m_delayFailTimer;
++#if USE(SUMMIT)
++    void connectLimitReachedSummit();
++    ConnectLimitSummit m_connectLimitSummit { [this] { connectLimitReachedSummit(); } };
++#endif
+ };
+ 
+ } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp b/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp
 index 71feb4b6b04090325766475e772fc0a37291b04b..97452110aed8ac8eb47eed6f967fe832dab238a0 100644
 --- a/Source/WebKit/NetworkProcess/storage/CacheStorageMemoryStore.cpp
