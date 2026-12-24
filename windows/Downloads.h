@@ -4,6 +4,7 @@
 #include "core/DownloadHistory.h"
 
 #include <WebKit/WKDownloadRef.h>
+#include <thread>
 
 // engine/windows: a download of its own, for one that is made again.
 extern "C" __declspec(dllimport) WKDownloadRef WKSummitStartDownload(WKContextRef, WKWebsiteDataStoreRef, WKURLRef);
@@ -26,6 +27,9 @@ public:
         // to partial.
         Owned<WKDownloadRef> handle;
         fs::path partial;
+        // Says to other Summits that partial is in use, as long as this
+        // process lives (#788).
+        std::unique_ptr<void, decltype(&CloseHandle)> held { nullptr, CloseHandle };
         // Windows checks the finished file before it gets its name.
         bool saving = false;
         double rate = 0; // bytes a second lately
@@ -86,6 +90,7 @@ private:
     std::map<WKDownloadRef, std::pair<bool, bool>> fAsking;
     uint64_t fNext = 1;
     std::unique_ptr<Check> fCheck;
+    std::jthread fLeftovers;
     UINT_PTR fCheckTimer = 0, fChangeTimer = 0;
     size_t fCancelling = 0;
     bool fQuitting = false, fFailed = false;

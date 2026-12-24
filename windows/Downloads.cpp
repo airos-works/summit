@@ -8,6 +8,7 @@
 #include <atomic>
 #include <ctime>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <system_error>
 #include <thread>
@@ -47,6 +48,37 @@ bool saveFile(const fs::path& partial, const fs::path& target, const std::wstrin
     attachment->Release();
     return ok && !stop.stop_requested()
         && MoveFileExW(partial.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+// A file that is being downloaded is "{GUID}.download", which says nothing
+// about it. When everything stops at once (a power cut, all processes ended)
+// nobody removes it; the next start does (#788).
+constexpr wchar_t kPartial[] = L".download";
+
+std::wstring heldName(const std::wstring& guid) { return L"Local\\SummitDownload-" + guid; }
+
+void removeLeftovers(const fs::path& folder, const std::stop_token& stop)
+{
+    WIN32_FIND_DATAW found;
+    const auto search = FindFirstFileW((folder / (std::wstring(L"{*}") + kPartial)).c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE) return;
+    do {
+        const fs::path name = found.cFileName;
+        const auto guid = name.stem().wstring();
+        GUID id;
+        if (name.extension() != kPartial || guid.size() != 38 || FAILED(IIDFromString(guid.c_str(), &id))
+            || (found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
+        if (const auto held = OpenMutexW(SYNCHRONIZE, FALSE, heldName(guid).c_str())) {
+            CloseHandle(held);
+            continue;
+        }
+        // Not while anybody has it open: a Summit in another session, or one
+        // from before the mutex.
+        const auto file = CreateFileW((folder / name).c_str(), DELETE, 0, nullptr, OPEN_EXISTING,
+            FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    } while (!stop.stop_requested() && FindNextFileW(search, &found));
+    FindClose(search);
 }
 }
 
@@ -103,6 +135,7 @@ DownloadList::DownloadList(Application& app) : fApp(app), fFile(app.path.parent_
     std::ifstream in(fFile, std::ios::binary);
     std::stringstream text;
     if (in) text << in.rdbuf();
+    std::set<fs::path> folders { downloadsFolder() };
     for (auto& record : DecodeDownloads(text.str())) {
         if (fItems.size() >= kKept) break;
         auto item = std::make_unique<Item>();
@@ -111,9 +144,18 @@ DownloadList::DownloadList(Application& app) : fApp(app), fFile(app.path.parent_
         // The engine cannot continue a download of an earlier run.
         if (item->record.state == State::Active || item->record.state == State::Paused) {
             item->record.state = State::Failed;
+            if (!item->record.path.empty()) folders.insert(item->target().parent_path());
             if (item->record.error.empty()) item->record.error = "Summit stopped while it downloaded";
         }
         fItems.push_back(std::move(item));
+    }
+    try {
+        fLeftovers = std::jthread([folders = std::move(folders)](std::stop_token stop) {
+            for (auto& folder : folders)
+                if (!folder.empty() && !stop.stop_requested()) removeLeftovers(folder, stop);
+        });
+    } catch (const std::system_error&) {
+        // The next start tries again.
     }
 }
 
@@ -251,7 +293,8 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         fail(*item, "Summit could not create the file");
         return nullptr;
     }
-    item->partial = target.parent_path() / (std::wstring(unique) + L".download");
+    item->held.reset(CreateMutexW(nullptr, FALSE, heldName(unique).c_str()));
+    item->partial = target.parent_path() / (std::wstring(unique) + kPartial);
     started(*item);
     return wkString(item->partial.wstring()).release();
 }
