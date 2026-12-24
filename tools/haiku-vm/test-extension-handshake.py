@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import functools
+import http.client
 import http.server
 import json
 import os
@@ -17,6 +18,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE.parents[1] / 'tests/fixtures/extensions/content-helpers'
@@ -52,8 +55,29 @@ def mcp_forward(env):
         tunnel.wait(timeout=10)
 
 
+def wait_for_summit(env, url):
+    # ssh takes a connection also while nothing listens in the VM yet, and then
+    # closes it. Any answer over HTTP, a refusal too, is Summit's own.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 90
+    while True:
+        try:
+            opener.open(url, timeout=10).close()
+            return
+        except urllib.error.HTTPError as answer:
+            answer.close()
+            return
+        except (OSError, http.client.HTTPException) as error:
+            if time.monotonic() >= deadline:
+                subprocess.run([HERE / 'ssh.sh', 'ps | grep Summit; tail -40 /Data/handshake.log'],
+                               stdin=subprocess.DEVNULL, env=env, timeout=60)
+                raise SystemExit(f'Summit does not answer in the test VM: {error}')
+        time.sleep(0.5)
+
+
 def privacy(env, token):
     with mcp_forward(env) as url:
+        wait_for_summit(env, url)
         for kind in ('normal', 'private'):
             print(f'Testing privacy defaults in a {kind} window', flush=True)
             command = [sys.executable, HERE.parent / 'privacy-selftest.py', '--require-all',
