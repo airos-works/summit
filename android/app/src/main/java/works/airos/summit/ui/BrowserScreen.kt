@@ -927,6 +927,18 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           .clickable(onClickLabel = "Leave the site’s search") { input.leaveSite(back = true) }.padding(horizontal = 8.dp, vertical = 4.dp))
       Spacer(Modifier.width(8.dp))
     }
+    fun go() {
+      // Focus goes to the page. Clearing it instead would hand it straight
+      // back to this field, the window's first focusable view (and the
+      // page's view is inside this Compose hierarchy, so clearing Compose's
+      // focus clears the page's too).
+      val text = value.text
+      val preferred = input.rows.firstOrNull { it.preferred }?.takeIf { input.rowsFor == text && input.site == null }
+      // Before the focus goes: the field leaves the site's search with it.
+      if (preferred == null) submitAddress(browser, tab, input, text)
+      if (!browser.focusPage()) focusManager.clearFocus()
+      if (preferred != null) choosePage(browser, tab, preferred, text)
+    }
     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
       BasicTextField(
         value = value,
@@ -939,18 +951,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = fieldColors["toolbar_field_text"]?.let { Color(it) } ?: MaterialTheme.colorScheme.onSurface),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
-        keyboardActions = KeyboardActions(onGo = {
-          // Focus goes to the page. Clearing it instead would hand it straight
-          // back to this field, the window's first focusable view (and the
-          // page's view is inside this Compose hierarchy, so clearing Compose's
-          // focus clears the page's too).
-          val text = value.text
-          val preferred = input.rows.firstOrNull { it.preferred }?.takeIf { input.rowsFor == text && input.site == null }
-          // Before the focus goes: the field leaves the site's search with it.
-          if (preferred == null) submitAddress(browser, tab, input, text)
-          if (!browser.focusPage()) focusManager.clearFocus()
-          if (preferred != null) choosePage(browser, tab, preferred, text)
-        }),
+        keyboardActions = KeyboardActions(onGo = { go() }),
         modifier = Modifier.fillMaxWidth().focusRequester(requester)
           .appendTextContextMenuComponents {
             item("summit.pasteAndGo", "Paste and Go") { close(); pasteAndGo() }
@@ -979,11 +980,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
                 input.selected = rows.getOrNull(index)
                 true
               }
-              android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+              // After the letters typed before it: they come from the input method, and the key can overtake them.
+              android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> browser.later {
                 // Ctrl: www. and .com around one word; Alt: in a new tab (#824). The two go together.
+                if (!focused) return@later
                 val text = value.text
                 val chosen = input.selected
-                if (chosen == null && !key.isCtrlPressed && !key.isAltPressed) return@onPreviewKeyEvent false
+                if (chosen == null && !key.isCtrlPressed && !key.isAltPressed) return@later go()
                 val word = if (key.isCtrlPressed && chosen == null && input.site == null) JSONArray(AddressNative.wordAddress(text)).getString(0) else ""
                 val row = chosen ?: input.rows.firstOrNull { it.preferred }
                   ?.takeIf { word.isEmpty() && input.rowsFor == text && input.site == null }
@@ -993,8 +996,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
                 if (!command) enterAddress(browser, tab, input, text, row, word, newTab = key.isAltPressed)
                 if (!browser.focusPage()) focusManager.clearFocus()
                 if (command) enterAddress(browser, tab, input, text, row, word, newTab = false)
-                true
-              }
+              }.let { true }
               else -> false
             }
           }.onFocusChanged { state ->
