@@ -27,6 +27,39 @@ std::string InternetSetting(const wchar_t* name)
     return text;
 }
 
+void WatchInternetSettings(std::function<void()> changed)
+{
+    struct Watch {
+        std::function<void()> changed;
+        HANDLE event = nullptr;
+        HKEY key = nullptr;
+
+        bool arm()
+        {
+            // Twice: the key may have been deleted and made again.
+            for (int i = 0; i < 2; ++i) {
+                if (!key && RegOpenKeyExW(HKEY_CURRENT_USER, settings, 0, KEY_NOTIFY, &key)) return false;
+                if (!RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_THREAD_AGNOSTIC, event, TRUE)) return true;
+                RegCloseKey(key);
+                key = nullptr;
+            }
+            return false;
+        }
+    };
+    static Watch* watch = nullptr;
+    if (watch) return;
+    watch = new Watch { std::move(changed), CreateEventW(nullptr, FALSE, FALSE, nullptr) };
+    if (!watch->event || !watch->arm()) return;
+    HANDLE wait = nullptr;
+    // What is written in several steps (the server, then the switch) counts as
+    // one change. Armed again before anybody reads, so none is missed.
+    RegisterWaitForSingleObject(&wait, watch->event, [](void*, BOOLEAN) {
+        Sleep(50);
+        watch->arm();
+        watch->changed();
+    }, nullptr, INFINITE, WT_EXECUTEDEFAULT);
+}
+
 network::ProxySettings ProxyInForce(network::ProxySettings chosen)
 {
     // "This server" without one yet: still Windows'.

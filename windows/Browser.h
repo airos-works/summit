@@ -857,6 +857,7 @@ struct Application {
     void scriptCommand(Window&, const std::string& command);
     // Windows’ proxy may have changed while Summit follows it.
     void checkProxy();
+    void watchProxy();
     network::ProxySettings proxyInForce() const;
     network::ProxySettings proxyApplied;
     void applyTracking();

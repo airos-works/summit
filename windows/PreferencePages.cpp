@@ -4,6 +4,7 @@
 #include "Browser.h"
 #include "Clearing.h"
 #include "LinkRules.h"
+#include "MainThread.h"
 #include "Mcp.h"
 #include "Menu.h"
 #include "SinceLastVisit.h"
@@ -1079,6 +1080,14 @@ void Application::signedInAtProxy(const std::string& server, std::optional<std::
 void Application::checkProxy()
 {
     if (proxyInForce() != proxyApplied) applyProxy();
+}
+
+// At once, also with no window in front.
+void Application::watchProxy()
+{
+    WatchInternetSettings([] {
+        onMain([] { if (shared) shared->checkProxy(); });
+    });
 }
 
 // The notice of a script in Windows' settings, and its buttons (#879).
