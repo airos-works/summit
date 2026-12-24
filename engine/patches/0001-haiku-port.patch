@@ -121058,7 +121058,7 @@ index 6338ddb506596848b3115f2215800003e432cd8b..659f1956980714f771244d43c9e3ee57
      using SinkAudioDataCallback = Function<void(GRefPtr<GstSample>&&, WTF::MediaTime&&)>;
      void setSinkAudioCallback(SinkAudioDataCallback&&);
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp
-index f797e51c4659ad6ed388c9ce36ec3f297cf8401f..466504734235f0175713100284d4336a2d68eede 100644
+index f797e51c4659ad6ed388c9ce36ec3f297cf8401f..6603c5a0ca2834c5f766291c154b63f6d939b56c 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp
 @@ -150,9 +150,17 @@ GstElement* GStreamerCapturer::createSource() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
@@ -121082,6 +121082,57 @@ index f797e51c4659ad6ed388c9ce36ec3f297cf8401f..466504734235f0175713100284d4336a
      } else {
          ASSERT(m_device);
          ASSERT(gst_device_has_classes(m_device->device(), GST_ELEMENT_FACTORY_KLASS_SRC));
+@@ -191,17 +199,36 @@ GstElement* GStreamerCapturer::createSource() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
+ 
+     if (m_deviceType == CaptureDevice::DeviceType::Camera) {
+         GRefPtr srcPad = adoptGRef(gst_element_get_static_pad(m_src.get(), "src"));
++#if USE(SUMMIT)
++        // Android's camera (summitcamerasrc) says how its pictures are turned: that follows the device's rotation.
++        bool saysRotation = gstObjectHasProperty(m_src.get(), "summit-rotation"_s);
++        gst_pad_add_probe(srcPad.get(), static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_PUSH | GST_PAD_PROBE_TYPE_BUFFER), [](GstPad* pad, GstPadProbeInfo* info, gpointer saysRotation) -> GstPadProbeReturn {
++#else
+         gst_pad_add_probe(srcPad.get(), static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_PUSH | GST_PAD_PROBE_TYPE_BUFFER), [](GstPad*, GstPadProbeInfo* info, gpointer) -> GstPadProbeReturn {
++#endif
+             VideoFrameTimeMetadata metadata;
+             metadata.captureTime = MonotonicTime::now().secondsSinceEpoch();
+             auto buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+             auto [rotation, isMirrored] = webkitGstBufferGetVideoRotation(buffer);
++#if USE(SUMMIT)
++            if (saysRotation) {
++                GRefPtr source = adoptGRef(gst_pad_get_parent_element(pad));
++                int degrees = 0;
++                if (source)
++                    g_object_get(source.get(), "summit-rotation", &degrees, nullptr);
++                rotation = degrees == 90 ? VideoFrame::Rotation::Right : degrees == 180 ? VideoFrame::Rotation::UpsideDown : degrees == 270 ? VideoFrame::Rotation::Left : VideoFrame::Rotation::None;
++            }
++#endif
+ 
+             auto modifiedBuffer = webkitGstBufferSetVideoFrameMetadata(GRefPtr(buffer), metadata, rotation, isMirrored);
+             if (modifiedBuffer)
+                 gst_pad_probe_info_set_buffer(info, modifiedBuffer.leakRef());
+             return GST_PAD_PROBE_OK;
++#if USE(SUMMIT)
++        }, GINT_TO_POINTER(saysRotation), nullptr);
++#else
+         }, nullptr, nullptr);
++#endif
+     }
+ 
+     return m_src.get();
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.h
+index 194d8a22c44c7c249c9af4e0fa848f77a1991615..a75679ff15c21f4cd8fcc123087aa3f4ea151764 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.h
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.h
+@@ -89,6 +89,9 @@ public:
+ 
+     CaptureDevice::DeviceType deviceType() const { return m_deviceType; }
+     const String& devicePersistentId() const { return m_device ? m_device->persistentId() : emptyString(); }
++#if USE(SUMMIT)
++    GstDevice* gstDeviceSummit() const { return m_device ? m_device->device() : nullptr; }
++#endif
+ 
+     void stopDevice(bool disconnectSignals);
+ 
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
 index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da256555d35e 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
@@ -121401,7 +121452,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274ec
  {
      ASCIILiteral sourceType;
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
-index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..8ad3b92c6795fda72a7f383f965add45462ed0ff 100644
+index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8ac2e1323 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 @@ -24,6 +24,9 @@
@@ -121456,7 +121507,21 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..8ad3b92c6795fda72a7f383f965add45
  VideoCaptureFactory& GStreamerVideoCaptureSource::factory()
  {
      static NeverDestroyed<GStreamerVideoCaptureSourceFactory> factory;
-@@ -150,11 +181,34 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
+@@ -144,17 +175,48 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
+     , m_deviceType(CaptureDevice::DeviceType::Camera)
+ {
+     initializeVideoCaptureSourceDebugCategory();
++#if USE(SUMMIT) && OS(ANDROID)
++    // Android's cameras say which way they face, for the facingMode constraint.
++    if (auto* camera = m_capturer->gstDeviceSummit()) {
++        GUniquePtr<GstStructure> properties(gst_device_get_properties(camera));
++        auto facing = properties ? gstStructureGetString(properties.get(), "summit-facing"_s) : UTF8CStringView { };
++        setFacingMode(facing == "front"_s ? VideoFacingMode::User : facing == "back"_s ? VideoFacingMode::Environment : VideoFacingMode::Unknown);
++    }
++#endif
+     m_capturer->addObserver(*this);
+ 
+     auto& singleton = GStreamerVideoCaptureDeviceManager::singleton();
      singleton.registerCapturer(m_capturer.copyRef());
  }
  
@@ -121492,6 +121557,18 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..8ad3b92c6795fda72a7f383f965add45
      m_capturer->stop();
  
      if (m_capturer->isCapturingDisplay()) {
+@@ -255,7 +317,11 @@ const RealtimeMediaSourceCapabilities& GStreamerVideoCaptureSource::capabilities
+     capabilities.setDeviceId(hashedId());
+     updateCapabilities(capabilities);
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    capabilities.addFacingMode(facingMode());
++#else
+     capabilities.addFacingMode(VideoFacingMode::Unknown);
++#endif
+ 
+     m_capabilities = WTF::move(capabilities);
+ 
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
 index 1706f092ed42a96b2dfd7eebb5a9c611537e33d7..a46dad779d0ecc24b807156d872f324ed883d862 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
