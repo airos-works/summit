@@ -1,6 +1,7 @@
 #include "Favicon.h"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -106,6 +107,30 @@ bool RasterizeSvg(std::string_view data, int size, Image& out)
     return false;
 }
 
+namespace {
+// BI_BITFIELDS describes each channel by a contiguous range of bits.
+// Validate once per icon, then expand each sample to the full byte range.
+struct ColourField {
+    unsigned shift = 0;
+    uint32_t maximum = 0;
+
+    bool Set(uint32_t mask, unsigned depth, uint32_t& used)
+    {
+        if (!mask || (mask & used) || (depth == 16 && mask > 0xffff)) return false;
+        used |= mask;
+        shift = std::countr_zero(mask);
+        maximum = mask >> shift;
+        return !(maximum & (maximum + 1));
+    }
+
+    uint8_t Read(uint32_t pixel) const
+    {
+        const auto value = (pixel >> shift) & maximum;
+        return uint8_t((uint64_t(value) * 255 + maximum / 2) / maximum);
+    }
+};
+}
+
 bool DecodeDIB(std::string_view dib, Image& out)
 {
     if (dib.size() < 40) return false;
@@ -116,12 +141,32 @@ bool DecodeDIB(std::string_view dib, Image& out)
     uint32_t colours = Read32(dib, 32);
     // Icons store the colour image and its AND mask one above the other.
     const int32_t height = doubledHeight / 2;
-    if (header > dib.size() || width <= 0 || height <= 0 || width > 1024 || height > 1024) return false;
-    if (compression != 0 && !(compression == 3 && depth == 32)) return false;
-    if (depth != 1 && depth != 4 && depth != 8 && depth != 24 && depth != 32) return false;
+    if (header < 40 || header > dib.size() || width <= 0 || height <= 0 || width > 1024 || height > 1024) return false;
+    if (compression != 0 && !(compression == 3 && (depth == 16 || depth == 32))) return false;
+    if (depth != 1 && depth != 4 && depth != 8 && depth != 16 && depth != 24 && depth != 32) return false;
     if (depth <= 8 && (!colours || colours > (1u << depth))) colours = 1u << depth;
     if (depth > 8) colours = 0;
-    size_t offset = header + (compression == 3 && header == 40 ? 12 : 0);
+    size_t offset = header;
+    ColourField red, green, blue, alpha;
+    if (compression == 3) {
+        // BITMAPINFOHEADER puts three masks after the header. Later
+        // headers include the masks and may also specify an alpha field.
+        if (header == 40) offset += 12;
+        if (offset < 52 || offset > dib.size()) return false;
+        uint32_t used = 0;
+        if (!red.Set(Read32(dib, 40), depth, used) || !green.Set(Read32(dib, 44), depth, used)
+            || !blue.Set(Read32(dib, 48), depth, used)) return false;
+        if (header >= 56 && Read32(dib, 52)) {
+            if (!alpha.Set(Read32(dib, 52), depth, used)) return false;
+        } else if (depth == 32 && !(used & 0xff000000)) {
+            // ICO commonly stores alpha in the otherwise unused high byte.
+            alpha = {24, 255};
+        }
+    } else if (depth == 16) {
+        red = {10, 31};
+        green = {5, 31};
+        blue = {0, 31};
+    }
     const size_t palette = offset;
     offset += colours * 4;
     const size_t stride = ((size_t(width) * depth + 31) / 32) * 4;
@@ -138,7 +183,14 @@ bool DecodeDIB(std::string_view dib, Image& out)
         const auto row = dib.substr(offset + stride * (height - 1 - y), stride);
         for (int32_t x = 0; x < width; ++x) {
             uint8_t* pixel = &out.rgba[(size_t(y) * width + x) * 4];
-            if (depth == 32 || depth == 24) {
+            if (depth == 16 || compression == 3) {
+                const uint32_t sample = depth == 16 ? Read16(row, x * 2) : Read32(row, x * 4);
+                pixel[0] = red.Read(sample);
+                pixel[1] = green.Read(sample);
+                pixel[2] = blue.Read(sample);
+                pixel[3] = alpha.maximum ? alpha.Read(sample) : 255;
+                anyAlpha = anyAlpha || (alpha.maximum && pixel[3]);
+            } else if (depth == 32 || depth == 24) {
                 const size_t at = size_t(x) * (depth / 8);
                 pixel[0] = uint8_t(row[at + 2]);
                 pixel[1] = uint8_t(row[at + 1]);

@@ -969,6 +969,33 @@ int main()
         auto png = EncodePNG(scaled);
         CHECK(png.size() > 8 && png.substr(1, 3) == "PNG" && png.find("IEND") != std::string::npos);
         CHECK(!IsIco("\x89PNG") && SelectIcoEntry("junk").kind == IcoEntryKind::None);
+
+        // 16-bit BI_RGB defaults to RGB555. Two rows and an AND mask.
+        std::string rgb555 = dib(2, 16, std::string("\x1f\0\xe0\x03\0\x7c\xff\x7f", 8)
+            + std::string("\0\0\0\0\x40\0\0\0", 8), {});
+        Image colour;
+        CHECK(DecodeDIB(rgb555, colour));
+        CHECK(colour.rgba == std::vector<uint8_t>({255, 0, 0, 255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 255, 0, 255}));
+        auto fields = [&](unsigned depth, unsigned red, unsigned green, unsigned blue, unsigned pixel) {
+            auto data = dib(1, depth, {}, {});
+            data[16] = 3; // BI_BITFIELDS
+            for (unsigned word : {red, green, blue, pixel}) le32(data, word);
+            return data;
+        };
+        auto rgb565 = fields(16, 0xf800, 0x07e0, 0x001f, 0x07ff);
+        CHECK(DecodeDIB(rgb565, colour) && colour.rgba == std::vector<uint8_t>({0, 255, 255, 255}));
+        auto rgba = fields(32, 0xff, 0xff00, 0xff0000, 0xff0040ff);
+        CHECK(DecodeDIB(rgba, colour) && colour.rgba == std::vector<uint8_t>({255, 64, 0, 255}));
+        rgba[0] = 56; // embedded masks, including alpha
+        rgba.insert(52, std::string("\0\0\0\xff", 4));
+        rgba[59] = char(128);
+        CHECK(DecodeDIB(rgba, colour) && colour.rgba == std::vector<uint8_t>({255, 64, 0, 128}));
+        CHECK(!DecodeDIB(rgb565.substr(0, 50), colour));
+        CHECK(!DecodeDIB(rgb565.substr(0, 55), colour));
+        CHECK(!DecodeDIB(fields(16, 0xf800, 0x07e0, 0x003f, 0), colour)); // overlap
+        CHECK(!DecodeDIB(fields(16, 0xf800, 0x07e0, 0x10000, 0), colour)); // outside pixel
+        CHECK(!DecodeDIB(fields(16, 0xf800, 0x07e0, 0x0015, 0), colour)); // non-contiguous
+
         // SVG favicons: a red square on the left half of a 2:1 picture, centred.
         const std::string svg = "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 32\">"
             "<rect x=\"0\" y=\"0\" width=\"32\" height=\"32\" fill=\"#ff0000\"/></svg>";

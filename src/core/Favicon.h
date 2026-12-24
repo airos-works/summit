@@ -34,7 +34,7 @@ bool IsIco(std::string_view data);
 // The entry closest to wanted pixels (preferring larger over smaller, then
 // deeper colour). PNG entries still need an image decoder.
 IcoEntry SelectIcoEntry(std::string_view data, int wanted = 32);
-// Decodes an uncompressed 1/4/8/24/32-bit DIB from an .ico, with its mask.
+// Decodes an uncompressed 1/4/8/16/24/32-bit DIB from an .ico, including colour and transparency masks.
 bool DecodeDIB(std::string_view dib, Image& out);
 // Whether the data is an SVG image (an <svg> element near the start).
 bool IsSvg(std::string_view data);
