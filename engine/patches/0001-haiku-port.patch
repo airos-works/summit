@@ -194698,6 +194698,28 @@ index e78fae27ce9e85c80768b0adf0a2cbd0aa7bf8bd..e26b82ef9b3efcac7fdc5d74e7a49a9b
  }
  #endif
  
+diff --git a/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp b/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp
+index 5e894dbc4867b7981ac92f7b15287d23c68fb9cb..53c6dc04bc7103384e5c7cbfcbc742b06a1aa7ba 100644
+--- a/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp
++++ b/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp
+@@ -55,9 +55,17 @@ IconDatabase::IconDatabase(const String& path, AllowDatabaseWrite allowDatabaseW
+     ASSERT(isMainRunLoop());
+     m_clearLoadedIconsTimer.setPriority(RunLoopSourcePriority::ReleaseUnusedResourcesTimer);
+ 
++#if USE(SUMMIT)
++    // The browser waited here for the disk before its first window (summit#869).
++    // On WPE every question goes through the queue, so one that comes before the
++    // database is open waits there. The destructor waits for the queue, so this
++    // stays valid.
++    m_workQueue->dispatch([this, path = crossThreadCopy(path), allowDatabaseWrite] {
++#else
+     // We initialize the database synchronously, it's hopefully fast enough because it makes
+     // the implementation a lot simpler.
+     m_workQueue->dispatchSync([&] {
++#endif
+         if (allowDatabaseWrite == AllowDatabaseWrite::No && (path.isNull() || !FileSystem::fileExists(path.impl())))
+             return;
+ 
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp
 index cfd60b91989f00d7f8d306a58465b4711e286efd..13f3d2496b797c98e038f665f7d36008ac1a3dbf 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp
