@@ -312,6 +312,7 @@ public:
         // As the browser's own clearing: also from the profile's backup copies.
         auto removal = Browser::historyRemoval(0);
         removal(fBrowser.profile());
+        fBrowser.clearTabLists();
         fBrowser.dropTabChanges();
         fBrowser.sinceLastVisit().forgetAll();
         fBrowser.updateFamiliarHosts();

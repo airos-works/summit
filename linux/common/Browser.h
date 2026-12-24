@@ -1469,6 +1469,10 @@ public:
     // Removes the history of the last seconds since the epoch (0: all of it,
     // with the recently closed tabs).
     static std::function<void(summit::Profile&)> historyRemoval(int64_t since);
+    // The open tabs' Back and Forward lead to no cleared page (#915): their
+    // lists are emptied, with a site only those that lead to one of its pages.
+    // The page that shows stays. Call it before the session is saved.
+    void clearTabLists(const std::string& site = {});
 
     const std::vector<std::unique_ptr<Window>>& windows() const { return fWindows; }
     // tor: a private window with Tor (#556).

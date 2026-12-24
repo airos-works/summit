@@ -99,6 +99,8 @@ extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSessio
 extern "C" void webkit_summit_set_website_policies_function(WebKitNetworkSession*, WebKitWebsitePolicies* (*)(const char* uri, void*), void*);
 // The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
 extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
+// Empties a page's back/forward list; the page that shows stays (#915, UIProcess/API/glib/WebKitWebView.cpp).
+extern "C" void webkit_summit_web_view_clear_back_forward_list(WebKitWebView*);
 extern "C" void webkit_summit_network_session_forget_site_sign_ins(WebKitNetworkSession*, const char* site);
 extern "C" void webkit_summit_settings_set_network_prediction(WebKitSettings*, gboolean);
 extern "C" void webkit_summit_settings_set_webrtc_ip_policy(WebKitSettings*, guint);
@@ -3242,6 +3244,45 @@ std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
         return [](summit::Profile& profile) { profile.ClearHistory(); };
     }
     return [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); };
+}
+
+namespace {
+// Whether a page's back/forward list leads to a page of site.
+bool ListNamesSite(WebKitWebView* view, const std::string& site)
+{
+    auto* list = webkit_web_view_get_back_forward_list(view);
+    bool found = false;
+    for (GList* items : { webkit_back_forward_list_get_back_list(list), webkit_back_forward_list_get_forward_list(list) }) {
+        for (GList* item = items; item && !found; item = item->next) {
+            auto* entry = WEBKIT_BACK_FORWARD_LIST_ITEM(item->data);
+            for (const char* uri : { webkit_back_forward_list_item_get_uri(entry), webkit_back_forward_list_item_get_original_uri(entry) })
+                found |= uri && summit::RegistrableDomain(uri) == site;
+        }
+        g_list_free(items);
+    }
+    return found;
+}
+} // namespace
+
+void Browser::clearTabLists(const std::string& site)
+{
+    for (auto& window : fWindows) {
+        for (auto& tab : window->tabs()) {
+            if (tab->unrecorded())
+                continue;
+            if (!site.empty() && !(tab->fView ? ListNamesSite(tab->fView, site) : tab->sessionState().find(site) != std::string::npos))
+                continue;
+            // A form that did not arrive has a list of its own beside the page's.
+            tab->fUnsentForm = nullptr;
+            if (tab->fView)
+                webkit_summit_web_view_clear_back_forward_list(tab->fView);
+            // A sleeping tab loads its address again, without a list.
+            if (tab->fState)
+                webkit_web_view_session_state_unref(std::exchange(tab->fState, nullptr));
+            tab->fCanGoBack = tab->fCanGoForward = false;
+            changed(*tab, HistoryChanged);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- follower mode (#336)
@@ -9310,6 +9351,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     if (choices.history) {
         auto removal = historyRemoval(since);
         removal(fProfile);
+        clearTabLists();
         dropTabChanges();
         fSinceLastVisit->forgetSince(since);
         // What was learned of the sites' own dark versions went with it (#739).
@@ -9802,6 +9844,7 @@ void Browser::forgetSite(const std::string& site)
         std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return summit::RegistrableDomain(certificate.host) == site; });
     };
     forget(fProfile);
+    clearTabLists(site);
     fPageTools->sitesChanged();
     dropTabChanges();
     fSinceLastVisit->forgetSite(site);
@@ -9834,6 +9877,7 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
     if (work.Has("history")) {
         removal = historyRemoval(0);
         removal(fProfile);
+        clearTabLists();
         fSinceLastVisit->forgetAll();
         fProtections->forgetStatisticsSince(0);
     }
