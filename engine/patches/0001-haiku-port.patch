@@ -207688,10 +207688,10 @@ index 0000000000000000000000000000000000000000..5a514c2908d2cce005eb49ea1f12ac83
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ea0697acb9c6a396cf7596ca0101f53b39628e87
+index 0000000000000000000000000000000000000000..69b2a90b98715b09e2517cff1a61cd74d70aec23
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,892 @@
+@@ -0,0 +1,908 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -207872,6 +207872,15 @@ index 0000000000000000000000000000000000000000..ea0697acb9c6a396cf7596ca0101f53b
 +    // (the page started another navigation, closed or crashed), a notice
 +    // with "identifier" and "withdrawn" (true) follows.
 +    B_WEBKIT_AUTHENTICATION_REQUESTED = 'waut',
++    // Back, Forward or Reload leads to the answer of a form (POST) that is not
++    // kept any more: to show it, the form has to be sent again (summit#912).
++    // Sent only to views that asked for it (SetFormResendRequests). Fields:
++    // "view", "identifier" (uint64), "url" (without credentials) and
++    // "main_frame" (bool). Nothing is sent until AnswerFormResend; with no, the
++    // page stays as it is. When the load no longer waits (another navigation,
++    // the page closed or crashed), a notice with "identifier" and "withdrawn"
++    // (true) follows, and the form was not sent.
++    B_WEBKIT_FORM_RESEND_REQUESTED = 'wfrs',
 +    // The page requests a native fullscreen transition. Fields: "view",
 +    // "fullscreen" (bool), "request" (uint64). Change the window on its looper,
 +    // then call CompleteFullScreenRequest. A zero request only restores the
@@ -208116,6 +208125,7 @@ index 0000000000000000000000000000000000000000..ea0697acb9c6a396cf7596ca0101f53b
 +#define B_WEBKIT_HAS_LEAN_LOADING 1
 +#define B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD 1
 +#define B_WEBKIT_HAS_SESSION_STATE 1
++#define B_WEBKIT_HAS_FORM_RESEND 1
 +#define B_WEBKIT_HAS_PAGE_PICTURE 1
 +#define B_WEBKIT_HAS_LINK_ROUTER 1
 +#define B_WEBKIT_HAS_FORCE_PASTE 1
@@ -208450,6 +208460,9 @@ index 0000000000000000000000000000000000000000..ea0697acb9c6a396cf7596ca0101f53b
 +    // authentication challenges. Off by default: the page then gets the
 +    // server's own 401 or 407 response, as without a name and password.
 +    void SetAuthenticationRequests(bool enabled);
++    // Sends B_WEBKIT_FORM_RESEND_REQUESTED before a form is sent again. Off by
++    // default: it is then sent without a question. Never for WebDriver.
++    void SetFormResendRequests(bool enabled);
 +    // Summit #645, #632: main-frame link clicks the host takes instead of
 +    // the page, as B_WEBKIT_LINK_OPEN_REQUESTED: a left click with exactly
 +    // previewModifiers (B_SHIFT_KEY, B_OPTION_KEY...; 0: none) ("preview"),
@@ -208474,6 +208487,9 @@ index 0000000000000000000000000000000000000000..ea0697acb9c6a396cf7596ca0101f53b
 +    // unknown, withdrawn and answered identifiers are ignored.
 +    static void AnswerAuthentication(uint64 identifier, const char* name, const char* password,
 +        uint32 persistence = B_WEBKIT_CREDENTIAL_FOR_SESSION);
++    // Answers B_WEBKIT_FORM_RESEND_REQUESTED. Any thread; unknown, withdrawn
++    // and answered identifiers are ignored.
++    static void AnswerFormResend(uint64 identifier, bool send);
 +    // Stops the request that asked: its load fails as cancelled.
 +    static void CancelAuthentication(uint64 identifier);
 +    // Sends B_WEBKIT_PASSKEY_REQUESTED for the view's WebAuthn requests:
@@ -208586,10 +208602,10 @@ index 0000000000000000000000000000000000000000..ea0697acb9c6a396cf7596ca0101f53b
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f57498522da099705ad37ee55a4f0fb0e11c9a3f
+index 0000000000000000000000000000000000000000..d8df5f6674db71df0fc15e74f86fb21bb4c24abf
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1813 @@
+@@ -0,0 +1,1827 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -209563,6 +209579,20 @@ index 0000000000000000000000000000000000000000..f57498522da099705ad37ee55a4f0fb0
 +    WTF::RunLoop::mainSingleton().dispatch([identifier, answer, name = copyTextHaiku(name), password = copyTextHaiku(password), persistence] {
 +        answerAuthenticationHaiku(identifier, answer, stringHaiku(name), stringHaiku(password), persistence == B_WEBKIT_CREDENTIAL_FOR_SESSION);
 +    });
++}
++
++void BWebKitView::SetFormResendRequests(bool enabled)
++{
++#if USE(SUMMIT)
++    m_state->asksForFormResend = enabled;
++#endif
++}
++
++void BWebKitView::AnswerFormResend(uint64 identifier, bool send)
++{
++#if USE(SUMMIT)
++    WTF::RunLoop::mainSingleton().dispatch([identifier, send] { answerFormResendHaiku(identifier, send); });
++#endif
 +}
 +
 +void BWebKitView::CancelAuthentication(uint64 identifier)
@@ -289060,10 +289090,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f57065d8e8
+index 0000000000000000000000000000000000000000..4f976418d3359f06af0a2c64974f881b1b09b44f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4688 @@
+@@ -0,0 +1,4791 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -289241,6 +289271,7 @@ index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f5
 +#include <wtf/NeverDestroyed.h>
 +#include <string>
 +#include <wtf/RunLoop.h>
++#include <wtf/SetForScope.h>
 +#include <wtf/TZoneMallocInlines.h>
 +#include <wtf/text/CString.h>
 +#include <algorithm>
@@ -290053,6 +290084,79 @@ index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f5
 +}
 +
 +#if USE(SUMMIT)
++// Showing the answer to a sent form again sends the form a second time
++// (summit#912). The decision about such a load waits here, on the main thread,
++// until the host answers B_WEBKIT_FORM_RESEND_REQUESTED or the page moves on.
++struct PendingFormResendHaiku {
++    std::weak_ptr<WebViewStateHaiku> state;
++    String url;
++    bool mainFrame;
++    CompletionHandler<void(bool)> answer;
++};
++
++static std::unordered_map<uint64_t, PendingFormResendHaiku>& pendingFormResendsHaiku()
++{
++    static NeverDestroyed<std::unordered_map<uint64_t, PendingFormResendHaiku>> pending;
++    return pending.get();
++}
++
++static void askAboutFormResendHaiku(const std::shared_ptr<WebViewStateHaiku>& state, URL url, bool mainFrame, CompletionHandler<void(bool)>&& answer)
++{
++    url.removeCredentials();
++    // The same load once more: it takes the place of the one WebKit gave up.
++    for (auto& [identifier, pending] : pendingFormResendsHaiku()) {
++        if (pending.state.lock() == state && pending.mainFrame == mainFrame && pending.url == url.string()) {
++            std::exchange(pending.answer, WTF::move(answer))(false);
++            return;
++        }
++    }
++    static uint64_t lastIdentifier;
++    uint64_t identifier = ++lastIdentifier;
++    BMessage message(B_WEBKIT_FORM_RESEND_REQUESTED);
++    message.AddUInt64("identifier", identifier);
++    message.AddString("url", makeUTF8CString(url.string()).legacyCStringPointer());
++    message.AddBool("main_frame", mainFrame);
++    // Nobody to ask: nothing is sent.
++    if (sendToHostHaiku(state, message) != B_OK) {
++        answer(false);
++        return;
++    }
++    pendingFormResendsHaiku().emplace(identifier, PendingFormResendHaiku { state, url.string(), mainFrame, WTF::move(answer) });
++}
++
++void answerFormResendHaiku(uint64_t identifier, bool send)
++{
++    ASSERT(RunLoop::isMain());
++    if (auto pending = pendingFormResendsHaiku().extract(identifier))
++        pending.mapped().answer(send);
++}
++
++static void withdrawFormResendsHaiku(const WebViewStateHaiku& state)
++{
++    Vector<uint64_t> identifiers;
++    for (auto& [identifier, pending] : pendingFormResendsHaiku()) {
++        auto owner = pending.state.lock();
++        if (!owner || owner.get() == &state)
++            identifiers.append(identifier);
++    }
++    for (auto identifier : identifiers) {
++        auto pending = pendingFormResendsHaiku().extract(identifier);
++        if (!pending)
++            continue;
++        auto owner = pending.mapped().state.lock();
++        pending.mapped().answer(false);
++        if (owner && !owner->closed) {
++            BMessage message(B_WEBKIT_FORM_RESEND_REQUESTED);
++            message.AddUInt64("identifier", identifier);
++            message.AddBool("withdrawn", true);
++            sendToHostHaiku(owner, message);
++        }
++    }
++}
++
++// Set while a decision that the host answered with yes is made again.
++static bool formResendAnsweredHaiku;
++
 +// Blend in (summit#539): a page that blends in as Safari on macOS has none of
 +// the interfaces Safari lacks: WebUSB, WebHID, Web Bluetooth (navigator.usb,
 +// .hid, .bluetooth and their USB*, HID*, Bluetooth* interfaces) and the
@@ -290248,6 +290352,26 @@ index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f5
 +            listener->ignore();
 +            return;
 +        }
++#if USE(SUMMIT)
++        if (action->navigationType() == NavigationType::FormResubmitted && !formResendAnsweredHaiku && !page.isControlledByAutomation()) {
++            if (auto state = m_state.lock(); state && !state->closed && state->asksForFormResend) {
++                const bool mainFrame = action->targetFrame() && action->targetFrame()->isMainFrame();
++                if (traceMainFrame)
++                    SUMMIT_NAV_TRACE("the host is asked whether the form is sent again");
++                askAboutFormResendHaiku(state, url, mainFrame, [weakPage = WeakPtr { page }, weakState = m_state, action = Ref { action.get() }, listener = Ref { listener.get() }](bool send) mutable {
++                    RefPtr page = weakPage.get();
++                    if (!send || !page || page->isClosed()) {
++                        listener->ignore();
++                        return;
++                    }
++                    // Every other rule for a load still counts.
++                    SetForScope answered(formResendAnsweredHaiku, true);
++                    CloseNavigationClientHaiku { WTF::move(weakState) }.decidePolicyForNavigationAction(*page, WTF::move(action), WTF::move(listener));
++                });
++                return;
++            }
++        }
++#endif
 +        bool previewClick = false, leavesSite = false, routed = false;
 +#if USE(SUMMIT)
 +        // Summit #645, #632 (SetLinkOpenRules): a left click with the host's
@@ -290706,6 +290830,9 @@ index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f5
 +        if (!state || state->closed)
 +            return true;
 +        withdrawAuthenticationsHaiku(*state);
++#if USE(SUMMIT)
++        withdrawFormResendsHaiku(*state);
++#endif
 +        // Let WebKit reload a visible page once after the compositor has
 +        // exhausted recovery (#356). Never resubmit a form or loop if the
 +        // fresh process also fails. Other exits still go to the host.
@@ -290777,6 +290904,9 @@ index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f5
 +            syncDeviceInterfacesHaiku(page, *state);
 +#endif
 +            withdrawAuthenticationsHaiku(*state);
++#if USE(SUMMIT)
++            withdrawFormResendsHaiku(*state);
++#endif
 +            navigationChangedHaiku(state);
 +            if (navigation)
 +                trackLoadHaiku(state, navigation, page);
@@ -292183,6 +292313,9 @@ index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f5
 +    m_state->inspectionWorld = nullptr;
 +    m_state->dialogs->cancelAll(true);
 +    withdrawAuthenticationsHaiku(*m_state);
++#if USE(SUMMIT)
++    withdrawFormResendsHaiku(*m_state);
++#endif
 +    BMessage dismissDialogs(javaScriptDialogsCancelHaiku);
 +    sendToView(dismissDialogs);
 +    m_state->presenter.close();
@@ -295171,10 +295304,10 @@ index 0000000000000000000000000000000000000000..6d3d1658f17a7eb672046b25e6e7fe20
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ebf3036e23fe2ce26edf5fd022d169a13428e6f4
+index 0000000000000000000000000000000000000000..d13a06657ef0a0ffea81880694987f236baa4540
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,337 @@
+@@ -0,0 +1,344 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -295334,6 +295467,9 @@ index 0000000000000000000000000000000000000000..ebf3036e23fe2ce26edf5fd022d169a1
 +    // The host answers HTTP authentication challenges
 +    // (BWebKitView::SetAuthenticationRequests).
 +    std::atomic<bool> asksForAuthentication { false };
++#if USE(SUMMIT)
++    std::atomic<bool> asksForFormResend { false };
++#endif
 +    // The host asks the user about passkeys, Summit's own WebAuthn
 +    // authenticator (BWebKitView::SetPasskeyRequests).
 +    std::atomic<bool> asksForPasskeys { false };
@@ -295488,6 +295624,10 @@ index 0000000000000000000000000000000000000000..ebf3036e23fe2ce26edf5fd022d169a1
 +// request.
 +enum class AuthenticationAnswerHaiku : uint8_t { SignIn, Continue, Cancel };
 +void answerAuthenticationHaiku(uint64_t identifier, AuthenticationAnswerHaiku, const String& user, const String& password, bool forSession);
++#if USE(SUMMIT)
++// Main thread only. Answers a B_WEBKIT_FORM_RESEND_REQUESTED identifier.
++void answerFormResendHaiku(uint64_t identifier, bool send);
++#endif
 +#if ENABLE(WEB_AUTHN)
 +// Main thread only. Answers a B_WEBKIT_PASSKEY_REQUESTED identifier: the
 +// passkey chosen (get), 0 to create one, or negative to decline
