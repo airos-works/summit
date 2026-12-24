@@ -571,6 +571,11 @@ profile format matches the compiler's.
   gets it from the start. The first download that takes longer than two
   seconds asks for permission for notifications, once; without it the
   download goes on, and Android lists Summit among the active apps.
+- **The place of downloads** (#954). Settings › Downloads has the folder, chosen
+  in Android's picker and kept on this device only, and **Ask where to save each
+  file**, which opens the picker before a download begins; Cancel there cancels
+  it. A folder that is gone or refuses the file is said, and the file goes to
+  the shared Downloads.
 - **After a crash** of Summit itself (#956, `CrashReports.kt`) the next start
   shows a report and asks whether to open GitHub's form with it. For native
   code it is read from what Android keeps of an app's last exits: the signal

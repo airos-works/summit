@@ -34,6 +34,31 @@ class MainActivity : ComponentActivity() {
     filesDone?.invoke(uri?.let { listOf(it) })
     filesDone = null
   }
+  // One question at a time, in the order the downloads came.
+  private val places = ArrayDeque<Triple<String, String, (android.net.Uri?) -> Unit>>()
+  private val pickPlace = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    browser.leftForResult = false
+    places.removeFirstOrNull()?.third?.invoke(result.data?.data?.takeIf { result.resultCode == RESULT_OK })
+    askForPlace()
+  }
+  private fun askForPlace() {
+    val (name, type, _) = places.firstOrNull() ?: return
+    browser.leftForResult = true
+    runCatching {
+      pickPlace.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+        .setType(type.ifBlank { "application/octet-stream" }).putExtra(Intent.EXTRA_TITLE, name)
+        .apply { browser.downloads.folder?.let { putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it) } })
+    }.onFailure {
+      browser.leftForResult = false
+      places.removeFirstOrNull()?.third?.invoke(null)
+    }
+  }
+  private var folderDone: ((android.net.Uri?) -> Unit)? = null
+  private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    browser.leftForResult = false
+    folderDone?.invoke(uri)
+    folderDone = null
+  }
   private val pickMany = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
     browser.leftForResult = false
     filesDone?.invoke(uris)
@@ -238,6 +263,15 @@ class MainActivity : ComponentActivity() {
     // A picker that this window was made anew behind (another text size) has no one left to answer.
     browser.leftForResult = false
     ScreenProjection.attach(this)
+    browser.placePicker = Browser.PlacePicker { name, type, done ->
+      places.addLast(Triple(name, type, done))
+      if (places.size == 1) askForPlace()
+    }
+    browser.folderPicker = Browser.FolderPicker { done ->
+      folderDone = done
+      browser.leftForResult = true
+      pickFolder.launch(browser.downloads.folder)
+    }
     browser.filePicker = Browser.FilePicker { mimeTypes, multiple, done ->
       filesDone?.invoke(null)
       filesDone = done
@@ -415,6 +449,9 @@ class MainActivity : ComponentActivity() {
     browser.saveSession(wait = isFinishing)
     browser.systemPermissions = null
     browser.filePicker = null
+    browser.placePicker = null
+    browser.folderPicker = null
+    while (true) (places.removeFirstOrNull() ?: break).third(null)
     browser.pageShare.sheet = null
     if (isFinishing) browser.pageShare.closed()
     ScreenProjection.detach(this)

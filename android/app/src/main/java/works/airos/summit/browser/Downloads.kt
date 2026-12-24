@@ -1,6 +1,7 @@
 package works.airos.summit.browser
 
 import android.content.ContentValues
+import android.content.Intent
 import android.content.Context
 import android.os.Environment
 import android.provider.MediaStore
@@ -15,6 +16,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.wpewebkit.wpeview.WPEDownload
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import java.io.File
 
 /** DownloadsJni.cpp: the list kept with the profile (core/DownloadHistory.h, as on the desktops). */
@@ -39,6 +43,7 @@ class Downloads(private val context: Context) {
 
     /** As many as the desktops' lists keep. */
     private const val KEPT = 100
+    private const val FOLDER = "downloadFolder"
     internal const val NOT_SECURE = "No secure connection"
   }
 
@@ -56,11 +61,16 @@ class Downloads(private val context: Context) {
     internal var download: WPEDownload? = null
     var finalUrl = ""
     var mimeType = ""
-    /** The file in the shared Downloads (where it will be, while it downloads into the cache). */
+    /**
+     * The file in the shared Downloads (where it will be, while it downloads into the cache), or the content: address
+     * of a document in the folder or the place the person chose (#954).
+     */
     var path = ""
     internal var savedAs = ""
+    internal var target: Uri? = null
     // MediaStore may rename a file on collision, even adding a suffix after its extension.
-    val displayName get() = if (state == "done" && id != 0L) File(path).name else name
+    internal var savedName = ""
+    val displayName get() = savedName.ifEmpty { if (state == "done" && id != 0L) File(path).name else name }
     var error = ""
     /** Why it failed, for the person, where Summit knows. */
     var why = ""
@@ -100,6 +110,8 @@ class Downloads(private val context: Context) {
       item.state = if (state == "done") "done" else "failed"
       item.cancelled = state == "cancelled"
       item.error = record.optString("error")
+      // The place was chosen before the download began, so there is an empty file.
+      if (state == "stopped" && item.path.startsWith("content:")) deleteDocument(Uri.parse(item.path))
       if (state == "stopped") item.why = "Summit closed while it downloaded"
       else if (item.error.startsWith(NOT_SECURE)) item.why = item.error
       // Its number is not chrome.downloads' (0): extensions hear of this run's.
@@ -167,9 +179,46 @@ class Downloads(private val context: Context) {
   /** Where a file came from (the address it was downloaded from), for the shared Downloads and the open question. */
   private val origins = HashMap<String, String>()
 
+  /** Asks for the place of a file (Android's picker), which is null if there is to be none. Set by Browser. */
+  var askPlace: ((name: String, type: String, done: (Uri?) -> Unit) -> Boolean)? = null
+
+  /** The folder for downloads (#954), a tree of Android's picker; null: the shared Downloads. */
+  val folder: Uri? get() = AndroidSettings.string(context, FOLDER).takeIf { it.isNotEmpty() }?.let(Uri::parse)
+
+  fun setFolder(tree: Uri?) {
+    val access = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    val before = folder
+    if (tree != null && !runCatching { context.contentResolver.takePersistableUriPermission(tree, access) }.isSuccess) return
+    AndroidSettings.setString(context, FOLDER, tree?.toString().orEmpty())
+    // Reading stays: the list opens files of the folder before.
+    if (before != null && before != tree)
+      runCatching { context.contentResolver.releasePersistableUriPermission(before, Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+  }
+
+  /** The folder's name; null when it is gone or may not be used any more. */
+  fun folderName(tree: Uri): String? = documentName(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)))
+
+  private fun documentName(document: Uri): String? = runCatching {
+    context.contentResolver.query(document, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+      if (it.moveToFirst()) it.getString(0) else null
+    }
+  }.getOrNull()
+
+  private fun deleteDocument(document: Uri) {
+    runCatching { DocumentsContract.deleteDocument(context.contentResolver, document) }
+  }
+
   fun start(download: WPEDownload, private: Boolean = false, tor: Boolean = false, referrer: String = "",
             recorded: Boolean = !private) {
     val name = safeName(download.suggestedFileName.ifBlank { download.url.lastPathSegment ?: "download" })
+    val asked = works.airos.summit.core.SummitCore.flag("askDownloadPlace") && askPlace?.invoke(name, download.mimeType) { place ->
+      if (place == null) download.cancel() else begin(download, name, private, tor, referrer, recorded, place)
+    } == true
+    if (!asked) begin(download, name, private, tor, referrer, recorded, null)
+  }
+
+  private fun begin(download: WPEDownload, name: String, private: Boolean, tor: Boolean, referrer: String, recorded: Boolean,
+                    place: Uri?) {
     val dir = File(Profiles.cache(context), "downloads").apply { mkdirs() }
     val partial = File(dir, "${System.nanoTime()}-$name")
     val item = Item(name, (download.requestedUrl ?: download.url).toString(), private, tor)
@@ -181,6 +230,13 @@ class Downloads(private val context: Context) {
     // Where it will be: the shared Downloads (MediaStore may give it another name if this one is taken).
     val nominal = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name).path
     item.path = nominal
+    if (place != null) {
+      item.path = place.toString()
+      item.savedName = documentName(place) ?: name
+      // For the list after a restart; a private tab's file is in no list then.
+      if (recorded) runCatching { context.contentResolver.takePersistableUriPermission(place, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    }
+    item.target = place
     item.recorded = recorded
     item.started = System.currentTimeMillis() / 1000
     items.add(0, item)
@@ -212,23 +268,22 @@ class Downloads(private val context: Context) {
         item.received = partial.length()
         item.saving = true
         scope.launch {
-          val (uri, path) = withContext(Dispatchers.IO) {
-            val saved = publishUri(partial, name, mime,
-              if (record) item.finalUrl else null, if (record) referrer else null)
-            partial.delete()
-            saved to saved?.let { sharedPath(it) }
+          val saved = withContext(Dispatchers.IO) {
+            publish(partial, name, mime, place, if (record) item.finalUrl else null, if (record) referrer else null).also { partial.delete() }
           }
           item.saving = false
           active.remove(item)
-          item.state = if (uri != null) "done" else "failed"
-          if (uri != null) {
-            item.path = path ?: nominal
+          item.state = if (saved != null) "done" else "failed"
+          if (saved != null) {
+            item.path = saved.path.ifEmpty { nominal }
+            item.savedName = saved.name
             // downloads.open() and show() of this file use the shared copy.
-            if (!private || item in items) published[item.path] = uri
+            if (!private || item in items) published[item.path] = saved.uri
             if (!private) origins[item.path] = item.finalUrl
           } else item.error = "FILE_FAILED"
           // A Tor tab's file (#357): the app that opens it connects outside Tor if it loads anything.
-          tell(item, if (item.state != "done") "Could not save $name"
+          tell(item, if (saved == null) "Could not save $name"
+            else if (saved.elsewhere) "The folder for downloads can’t be used. ${item.displayName} is in Downloads."
             else if (tor) "Downloaded ${item.displayName}. An app that opens it may connect outside Tor."
             else "Downloaded ${item.displayName}")
           item.finished = System.currentTimeMillis() / 1000
@@ -245,6 +300,7 @@ class Downloads(private val context: Context) {
         item.cancelled = item.cancelled || errorCode == WPEDownload.ERROR_CANCELLED
         item.error = description
         partial.delete()
+        place?.let(::deleteDocument)
         Log.w("Summit", "a download failed: $description")
         if (!item.cancelled) tell(item, "Could not download $name")
         item.finished = System.currentTimeMillis() / 1000
@@ -284,6 +340,7 @@ class Downloads(private val context: Context) {
     item.cancelled = true
     // WPEDownload.cancel detaches its listener. No onFailed callback follows.
     download.cancel()
+    item.target?.let(::deleteDocument)
     item.download = null
     active.remove(item)
     item.state = "failed"
@@ -295,7 +352,9 @@ class Downloads(private val context: Context) {
   }
 
   /** The entry of a file Summit saved in the shared Downloads, or null once it is gone. */
-  private fun sharedUri(path: String): android.net.Uri? = runCatching {
+  private fun sharedUri(path: String): android.net.Uri? = if (path.startsWith("content:")) {
+    Uri.parse(path).takeIf { documentName(it) != null }
+  } else runCatching {
     @Suppress("DEPRECATION")
     context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID),
       "${MediaStore.MediaColumns.DATA} = ?", arrayOf(path), null)?.use {
@@ -369,7 +428,8 @@ class Downloads(private val context: Context) {
   fun publishExtensionDownload(file: File): android.net.Uri? {
     published[file.path]?.let { return it }
     if (!file.isFile) return null
-    val uri = publishUri(file, file.name, mimeTypeOf(file)) ?: return null
+    val saved = publish(file, file.name, mimeTypeOf(file)) ?: return null
+    val uri = saved.uri
     published[file.path] = uri
     items.add(0, Item(file.name, "").apply {
       received = file.length()
@@ -377,7 +437,8 @@ class Downloads(private val context: Context) {
       state = "done"
       // The engine's copy, which the extension names; the next start finds the shared one.
       path = file.path
-      savedAs = sharedPath(uri).orEmpty()
+      savedAs = saved.path
+      savedName = saved.name
       recorded = true
       started = System.currentTimeMillis() / 1000
       finished = started
@@ -388,28 +449,32 @@ class Downloads(private val context: Context) {
   }
 
   /** downloads.open(): the file in the app that handles its type; a risky one only once the person agrees (#436). */
-  fun open(file: File, originalName: String = file.name) {
-    if (works.airos.summit.core.SummitCore.riskyToOpen(file.name) ||
-        (originalName != file.name && works.airos.summit.core.SummitCore.riskyToOpen(originalName))) {
-      val from = origins[file.path]?.let { android.net.Uri.parse(it).host }.orEmpty()
-      confirmOpen(file.name, from) { openNow(file, originalName) }
+  fun open(file: File) = open(file.path, file.name, file.name)
+
+  fun open(item: Item) = open(item.path, item.displayName, item.name)
+
+  private fun open(path: String, name: String, originalName: String) {
+    if (works.airos.summit.core.SummitCore.riskyToOpen(name) ||
+        (originalName != name && works.airos.summit.core.SummitCore.riskyToOpen(originalName))) {
+      val from = origins[path]?.let { android.net.Uri.parse(it).host }.orEmpty()
+      confirmOpen(name, from) { openNow(path, name, originalName) }
       return
     }
-    openNow(file, originalName)
+    openNow(path, name, originalName)
   }
 
-  private fun openNow(file: File, originalName: String) {
+  private fun openNow(path: String, name: String, originalName: String) {
     // A file of an earlier run (#950) is found by its place; it is not put there a second time.
-    val uri = published[file.path] ?: sharedUri(file.path) ?: publishExtensionDownload(file)
+    val uri = published[path] ?: sharedUri(path) ?: if (path.startsWith("content:")) null else publishExtensionDownload(File(path))
     if (uri == null) {
-      Toast.makeText(context, "${file.name} was moved or deleted", Toast.LENGTH_SHORT).show()
+      Toast.makeText(context, "$name was moved or deleted", Toast.LENGTH_SHORT).show()
       findFiles()
       return
     }
     val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mimeTypeOf(File(originalName)))
       .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(intent) }.onFailure {
-      Toast.makeText(context, "No app opens ${file.name}", Toast.LENGTH_SHORT).show()
+      Toast.makeText(context, "No app opens $name", Toast.LENGTH_SHORT).show()
     }
   }
 
@@ -425,6 +490,35 @@ class Downloads(private val context: Context) {
 
   fun mimeTypeOf(file: File) =
     java.net.URLConnection.guessContentTypeFromName(file.name) ?: "application/octet-stream"
+
+  /** elsewhere: in the shared Downloads, as the folder the person chose cannot be used. */
+  private class Saved(val uri: Uri, val path: String, val name: String, val elsewhere: Boolean = false)
+
+  /** Where the person said for this file, in the folder for downloads, or in the shared Downloads. Null: not saved. */
+  private fun publish(file: File, name: String, type: String, place: Uri? = null, from: String? = null, referrer: String? = null): Saved? {
+    if (place != null) return if (write(file, place)) Saved(place, place.toString(), documentName(place) ?: name) else null
+    val tree = folder
+    if (tree != null) {
+      val document = runCatching {
+        DocumentsContract.createDocument(context.contentResolver,
+          DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)),
+          type.ifBlank { "application/octet-stream" }, name)
+      }.onFailure { Log.w("Summit", "the folder for downloads: ${it.javaClass.simpleName}") }.getOrNull()
+      if (document != null && write(file, document)) return Saved(document, document.toString(), documentName(document) ?: name)
+    }
+    val shared = publishUri(file, name, type, from, referrer) ?: return null
+    val path = sharedPath(shared).orEmpty()
+    return Saved(shared, path, if (path.isEmpty()) name else File(path).name, elsewhere = tree != null)
+  }
+
+  /** All of the file, or nothing. */
+  private fun write(file: File, document: Uri): Boolean {
+    val whole = runCatching {
+      requireNotNull(context.contentResolver.openOutputStream(document, "wt")).use { out -> file.inputStream().use { it.copyTo(out) } } == file.length()
+    }.onFailure { Log.w("Summit", "saving a download: ${it.javaClass.simpleName}") }.getOrDefault(false)
+    if (!whole) deleteDocument(document)
+    return whole
+  }
 
   private fun publishUri(file: File, name: String, mimeType: String, from: String? = null, referrer: String? = null): android.net.Uri? = runCatching {
     val values = ContentValues().apply {

@@ -189,6 +189,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       SecuritySettings(browser)
     }
     SettingsPage.Downloads -> {
+      DownloadPlaceSettings(browser)
       Toggle("Record where downloads came from", "recordDownloadOrigin",
         "Apps that list your Downloads can show the address of each file (never for private tabs).")
     }

@@ -300,12 +300,13 @@ class Browser private constructor(private val appContext: Context) {
       if (item.visibleIn(selected?.private == true, privateLocked)) {
         showBarMessage(when (item.state) {
           "active" -> BarMessage(text, "View", item) { showDownloads?.invoke() }
-          "done" -> BarMessage(text, "Open", item) { downloads.open(java.io.File(item.path), item.name) }
+          "done" -> BarMessage(text, "Open", item) { downloads.open(item) }
           else -> BarMessage(text, download = item)
         })
       }
     }
     downloads.onBegan = { transfers.began() }
+    downloads.askPlace = { name, type, done -> placePicker?.pick(name, type, done) != null }
     downloads.confirmOpen = { name, site, open ->
       ask(Question("Open $name?", (if (site.isNotEmpty()) "It came from $site. " else "") +
         "Files of this kind can install or run programs, or open as web pages with access to your device's files.",
@@ -2386,6 +2387,12 @@ class Browser private constructor(private val appContext: Context) {
     fun pick(mimeTypes: List<String>, multiple: Boolean, done: (List<android.net.Uri>?) -> Unit)
   }
   var filePicker: FilePicker? = null
+
+  /** Android's picker for a new file (#954), and for a folder; null when the person chose none. */
+  fun interface PlacePicker { fun pick(name: String, type: String, done: (android.net.Uri?) -> Unit) }
+  var placePicker: PlacePicker? = null
+  fun interface FolderPicker { fun pick(done: (android.net.Uri?) -> Unit) }
+  var folderPicker: FolderPicker? = null
 
   // ---------------------------------------------------------------- context menus
 

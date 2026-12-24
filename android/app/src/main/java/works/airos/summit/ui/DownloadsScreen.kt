@@ -30,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.Downloads
-import java.io.File
 
 @Composable
 internal fun DownloadsScreen(browser: Browser, private: Boolean, onDone: () -> Unit) {
@@ -119,7 +118,7 @@ private fun DownloadRow(downloads: Downloads, item: Downloads.Item, onRetry: (Do
         if (item.state == "active" && !item.saving) {
           IconButton(onClick = { downloads.cancel(item.id) }) { Icon(SummitIcons.Close, "Cancel ${item.name}") }
         } else if (item.state == "done" && !item.missing) {
-          TextButton(onClick = { downloads.open(File(item.path), item.name) }) { Text("Open") }
+          TextButton(onClick = { downloads.open(item) }) { Text("Open") }
         } else if (item.mayRetry) {
           TextButton(onClick = { onRetry(item) }) { Text("Try Again") }
         }
