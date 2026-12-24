@@ -678,6 +678,7 @@ void Tab::fail(WKErrorRef reason)
             error = string(adopt(WKErrorCopyLocalizedDescription(reason)).get());
         auto url = urlString(adopt(WKErrorCopyFailingURL(reason)).get());
         if (!url.empty()) record.url = url;
+        if (!window.tor && window.app.proxyApplied.mode == "pac") error = L"Nothing was sent: Windows uses a proxy script.";
     } else error = L"The web process stopped. Reload to try again.";
     if (error.empty()) error = L"Check the address and your internet connection.";
     asked.clear();

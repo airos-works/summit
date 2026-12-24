@@ -102,6 +102,7 @@ int main()
     Expect(!nlohmann::json::parse(EngineSettingsJSON(choices, {}, true, true)).contains("processDefault"), "a private session never is");
     Expect(!nlohmann::json::parse(EngineSettingsJSON(choices, {}, false)).contains("processDefault"), "a container's is not");
 
+    choices.proxy.withoutScript = "http://intranet.example/proxy.pac";
     const auto round = FromJSON(ToJSON(choices));
     Expect(round == choices, "profile round trip");
     Expect(FromJSON(nlohmann::json::parse(R"({"proxy":{"mode":"weird"},"secureDNS":{"mode":"x"}})")) == NetworkChoices(),

@@ -536,6 +536,7 @@ nlohmann::json ToJSON(const NetworkChoices& choices)
         { "proxy", { { "mode", choices.proxy.mode }, { "http", choices.proxy.http }, { "https", choices.proxy.https },
             { "socks", choices.proxy.socks }, { "socksResolves", choices.proxy.socksResolves }, { "bypass", choices.proxy.bypass },
             { "tls", choices.proxy.tls }, { "pacURL", choices.proxy.pacURL }, { "pacScript", choices.proxy.pacScript },
+            { "withoutScript", choices.proxy.withoutScript },
             { "exitLocation", choices.proxy.exitLocation } } },
         { "secureDNS", { { "mode", choices.dns.mode }, { "provider", choices.dns.provider }, { "nextDNSId", choices.dns.nextDNSId },
             { "customURL", choices.dns.customURL } } },
@@ -562,6 +563,7 @@ NetworkChoices FromJSON(const nlohmann::json& value)
             choices.proxy.mode = "system";
         choices.proxy.pacURL = text(*proxy, "pacURL", "");
         choices.proxy.pacScript = text(*proxy, "pacScript", "");
+        choices.proxy.withoutScript = text(*proxy, "withoutScript", "");
         if (choices.proxy.mode == "pac" && choices.proxy.pacURL.empty() && choices.proxy.pacScript.empty()) choices.proxy.mode = "system";
         choices.proxy.http = text(*proxy, "http", "");
         choices.proxy.https = text(*proxy, "https", "");

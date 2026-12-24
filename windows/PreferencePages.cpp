@@ -513,14 +513,32 @@ PreferencePage privacy(Application& app)
     return page;
 }
 
+// Of Windows' proxy settings.
+std::string internetSetting(const wchar_t* name)
+{
+    constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, nullptr, &size) || size < sizeof(wchar_t) || size > 65536) return {};
+    std::wstring value(size / sizeof(wchar_t), L'\0');
+    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, value.data(), &size)) return {};
+    return utf8(value.c_str());
+}
+
 PreferencePage network(Application& app)
 {
     auto& proxy = app.profile.network.proxy;
     PreferencePage page { "network", L"Network", L"\uE839" };
     auto& rows = page.rows;
     rows.push_back(names(app, "proxy-manual", L"Proxy", proxy.mode, { { "system", L"Windows’ proxy" }, { "none", L"No proxy" }, { "manual", L"This server" } },
-        app.proxyApplied.mode == "pac" ? L"Windows uses a proxy script, which Summit can’t follow: nothing loads until you choose “No proxy” or a server. Tor windows always use Tor."
+        app.proxyApplied.mode == "pac" ? L"Windows uses a proxy script, which Summit can’t follow: nothing loads until you go on without it or give a server. Tor windows always use Tor."
             : L"For pages, sync, updates, filter lists and language files. Tor windows always use Tor.", &Application::applyProxy));
+    if (proxy.mode == "system" && !proxy.withoutScript.empty() && app.proxyApplied.mode == "system" && proxy.withoutScript == internetSetting(L"AutoConfigURL"))
+        rows.push_back(action("proxy-script", L"Windows’ proxy script is not followed", wide(proxy.withoutScript) + L"\nPages load without a proxy.",
+            { { L"Stop loading without it", [&app](int) {
+                  app.profile.network.proxy.withoutScript.clear();
+                  app.applyProxy();
+                  app.schedule();
+              } } }));
     const auto server = !proxy.socks.empty() ? "socks5://" + proxy.socks : !proxy.https.empty() ? proxy.https : proxy.http;
     rows.push_back(text("proxy-server", L"Proxy server", server, L"proxy.example:8080", [&app](const std::wstring& typed) -> std::wstring {
         auto value = Trim(utf8(typed));
@@ -992,15 +1010,6 @@ namespace {
 std::mutex ownProxyLock;
 network::ProxySettings ownProxy;
 
-std::string internetSetting(const wchar_t* name)
-{
-    constexpr auto key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
-    DWORD size = 0;
-    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, nullptr, &size) || size < sizeof(wchar_t) || size > 65536) return {};
-    std::wstring value(size / sizeof(wchar_t), L'\0');
-    if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, value.data(), &size)) return {};
-    return utf8(value.c_str());
-}
 }
 
 // The person's proxy, or Windows' when they follow that. The engine by itself
@@ -1016,7 +1025,10 @@ network::ProxySettings Application::proxyInForce() const
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", L"ProxyEnable", RRF_RT_REG_DWORD, nullptr, &on, &size)) on = 0;
     if (on)
         if (auto proxy = network::ProxyFromWindows(internetSetting(L"ProxyServer"), internetSetting(L"ProxyOverride")); proxy.Manual()) return proxy;
-    if (chosen.pacURL = internetSetting(L"AutoConfigURL"); !chosen.pacURL.empty()) chosen.mode = "pac";
+    if (auto script = internetSetting(L"AutoConfigURL"); !script.empty() && script != chosen.withoutScript) {
+        chosen.mode = "pac";
+        chosen.pacURL = std::move(script);
+    }
     return chosen;
 }
 
@@ -1062,7 +1074,7 @@ void Application::scriptCommand(Window& window, const std::string& command)
 {
     if (command == "proxy-settings") return showPreferences("network", "proxy-manual");
     if (command != "proxy-none") return;
-    profile.network.proxy.mode = "none";
+    profile.network.proxy.withoutScript = proxyApplied.pacURL;
     applyProxy();
     schedule();
     refreshPreferences();

@@ -30,6 +30,10 @@ struct ProxySettings {
     // WPAD), or pacScript's text (an extension's pacScript.data).
     std::string mode = "system";
     std::string pacURL, pacScript;
+    // Mode "system": the desktop's own script (its address) that the person
+    // went on without because Summit cannot follow it (#879). Another script
+    // is asked about again, and a proxy set there is followed.
+    std::string withoutScript;
     // "host:port"; empty for none. A SOCKS proxy alone carries everything; with
     // an HTTP proxy too, it carries only what the others do not.
     std::string http, https, socks;
