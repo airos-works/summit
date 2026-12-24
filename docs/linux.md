@@ -367,6 +367,12 @@ hardware where the machine can:
   Direct streams need the `hls` and `dash` plugins from gst-plugins-bad.
   The AppImage carries both. Media Source, blobs and MediaStream still
   use playbin3. See the [direct streaming test](streaming-media.md#direct-streaming-test).
+  FFmpeg's decoders (gst-libav) hold back the last pictures they are given,
+  so the engine empties them when no new video arrives. That also costs them
+  the pictures the next ones build on. The engine now does it only when the
+  video it has is about to run out, and then has the pictures since the last
+  key frame decoded again, unseen. Before, live streams that come in small
+  pieces (Twitch) ended with "Failed to send data for decoding" (#895).
   Fedora's own Mesa leaves out H.264 and HEVC in
   VA-API (on Fedora 45 the workstation's GeForce offers only MPEG-2): for
   them install `mesa-va-drivers-freeworld` from RPM Fusion. Intel's driver
