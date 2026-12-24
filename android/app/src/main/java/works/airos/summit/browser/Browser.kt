@@ -1333,6 +1333,8 @@ class Browser private constructor(private val appContext: Context) {
     extensions.syncTabs(tab)
   }
 
+  val bookmarkEdit = BookmarkEdit(this)
+
   /** The tab whose name or icon the person changes (TabLabelDialog), and which of the two. */
   class LabelEdit(val tab: Tab, val icon: Boolean)
   var labelEdit by mutableStateOf<LabelEdit?>(null)

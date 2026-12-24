@@ -465,7 +465,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         if (panel == Panel.Page && !editing && !menuOpen) {
           SavedDetailsPrompt(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
-        if ((panel == Panel.Page || panel == Panel.Tabs) && !editing && !menuOpen) {
+        if ((panel == Panel.Page || panel == Panel.Tabs || panel == Panel.Library) && !editing && !menuOpen) {
           MessageBar(browser, Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 64.dp))
         }
         PrivacyReportHost(browser)
@@ -479,6 +479,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           )
         }
         browser.labelEdit?.let { TabLabelDialog(browser, it) }
+        browser.bookmarkEdit.edit?.let { BookmarkDialog(browser.bookmarkEdit, it) }
         browser.connectionInfo?.let { ConnectionSheet(browser, it) }
         browser.contextMenu?.let { PageContextMenu(browser, it) }
         CaptureDialogs(browser)
@@ -728,10 +729,9 @@ private fun ReloadStop(browser: Browser, tab: Tab?) {
 @Composable
 private fun BookmarkStar(browser: Browser, tab: Tab?) {
   val url = tab?.url.orEmpty()
-  var bookmarked by remember(url) { mutableStateOf(url.isNotEmpty() && SummitCore.isBookmarked(url)) }
-  ToolIcon(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, "Bookmark", enabled = url.startsWith("http")) {
-    bookmarked = SummitCore.toggleBookmark(url, tab?.title.orEmpty())
-    browser.extensions.bookmarksChanged()
+  val bookmarked = remember(url, browser.bookmarksVersion) { url.isNotEmpty() && SummitCore.isBookmarked(url) }
+  ToolIcon(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Edit bookmark" else "Bookmark", enabled = url.startsWith("http")) {
+    tab?.let(browser.bookmarkEdit::star)
   }
 }
 

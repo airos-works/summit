@@ -182,11 +182,8 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
   MenuCard {
     if (web) {
       val bookmarked = remember(tab.url) { SummitCore.isBookmarked(tab.url) }
-      MenuRow(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Remove Bookmark" else "Add Bookmark",
-        onClick = run {
-          SummitCore.toggleBookmark(tab.url, tab.title)
-          browser.extensions.bookmarksChanged()
-        })
+      MenuRow(if (bookmarked) SummitIcons.Star else SummitIcons.StarOutline, if (bookmarked) "Edit Bookmark…" else "Add Bookmark",
+        onClick = run { browser.bookmarkEdit.star(tab) })
     }
     MenuRow(SummitIcons.Search, "Find on Page", onClick = run { browser.startFind() })
     translations.firstOrNull()?.let { (label, action) -> MenuRow(SummitIcons.Translate, label, onClick = run(action)) }

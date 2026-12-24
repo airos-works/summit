@@ -443,6 +443,14 @@ profile format matches the compiler's.
   key, Shift+F10 or Alt+Down on them, or Alt+Shift+Left and Right anywhere)
   list the pages there, the nearest first
   (#829). Icons are the ones the tab has shown since Summit started.
+- **Bookmarks and folders** (#941, `BookmarkEdit.kt`, `BookmarkViews.kt`).
+  The star, or Ctrl+D, keeps a page in Other Bookmarks; on a page that is
+  kept it opens the bookmark: name, address, folder, Delete. The Library
+  shows the folders as they are in the profile (`core/Bookmarks.h`), so also
+  those that come by Sync: Other Bookmarks at the top, the Bookmarks Bar as
+  its first row. ⋮ on a row edits, moves it one place up or down, or deletes
+  it; Undo puts it back where it was, a folder with all in it. A search looks
+  through every folder.
 - **Zoom** (#950), in the page's menu and with Ctrl and +, - or 0: the shared
   steps, kept for the site in `profile.json` (`siteZoom`) as on the desktops
   ([private windows, zoom](browser-privacy.md#zoom)). It zooms the whole page

@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import works.airos.summit.browser.BookmarkEdit
 import works.airos.summit.browser.Browser
 import works.airos.summit.core.SummitCore
 import java.text.DateFormat
@@ -53,13 +55,14 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   var revision by remember { mutableIntStateOf(0) }
   var confirmClear by remember { mutableStateOf(false) }
   var query by remember(section) { mutableStateOf("") }
+  var folder by remember { mutableLongStateOf(BookmarkEdit.OTHER) }
   val searching = query.isNotBlank()
   val archived = remember(section, browser.archive.version) { if (section == 2) browser.archive.pages().size else 0 }
   val syncsTabs = remember(section) { section == 2 && browser.deviceTabs.devices() != null }
   // History lists the latest 400 visits; a search looks through all of them.
-  val all = remember(section, revision, searching, browser.bookmarkFiles.version) {
+  val all = remember(section, revision, searching) {
     when (section) {
-      0 -> SummitCore.bookmarkPages()
+      0 -> emptyList() // BookmarkList
       1 -> SummitCore.readingListPages()
       else -> SummitCore.historyPages(if (searching) 0 else 400)
     }
@@ -74,18 +77,18 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       Text(listOf("Bookmarks", "Reading List", "History")[section], style = MaterialTheme.typography.titleLarge,
         modifier = Modifier.weight(1f).padding(12.dp))
-      if (section == 0) BookmarkFilesMenu(browser)
+      if (section == 0) BookmarkFilesMenu(browser) { browser.bookmarkEdit.newFolder(folder) }
       if (section == 2) TextButton(onClick = { confirmClear = true }) { Text("Clear") }
       TextButton(onClick = onDone) { Text("Done") }
     }
     LibrarySearch(query, listOf("Search bookmarks", "Search the reading list", "Search history")[section]) { query = it }
-    LazyColumn(Modifier.weight(1f)) {
+    if (section == 0) BookmarkList(browser, query, folder, Modifier.weight(1f), { folder = it }, onOpen)
+    else LazyColumn(Modifier.weight(1f)) {
       if (pages.isEmpty()) {
         item {
           Text(
             if (searching) "Nothing matches \u201c${query.trim()}\u201d."
-            else listOf("No bookmarks yet. Tap ☆ or Add Bookmark to keep a page here.",
-              "Pages saved to read later appear here.", "Pages you visit appear here.")[section],
+            else if (section == 1) "Pages saved to read later appear here." else "Pages you visit appear here.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(24.dp),
           )
@@ -128,14 +131,9 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
             Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
-          if (section != 1) {
+          if (section == 2) {
             IconButton(onClick = {
-              if (section == 0) {
-                SummitCore.toggleBookmark(page.url, page.title)
-                browser.extensions.bookmarksChanged()
-              } else {
-                browser.privacy.removeHistory(page.url)
-              }
+              browser.privacy.removeHistory(page.url)
               revision++
             }) { Icon(SummitIcons.Close, "Remove") }
           }
@@ -157,9 +155,9 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   }
 }
 
-/** Import and Export of the bookmarks (#823), and what came of it. */
+/** A new folder, Import and Export of the bookmarks (#823), and what came of it. */
 @Composable
-private fun BookmarkFilesMenu(browser: Browser) {
+private fun BookmarkFilesMenu(browser: Browser, onNewFolder: () -> Unit) {
   val files = browser.bookmarkFiles
   var open by remember { mutableStateOf(false) }
   // The system's file picker covers Summit: that is not leaving it (private tabs stay unlocked).
@@ -178,8 +176,12 @@ private fun BookmarkFilesMenu(browser: Browser) {
     if (runCatching(launch).isFailure) browser.leftForResult = false
   }
   Box {
-    IconButton(onClick = { open = true }, enabled = !files.working) { Icon(SummitIcons.More, "Import and export") }
+    IconButton(onClick = { open = true }, enabled = !files.working) { Icon(SummitIcons.More, "New folder, import and export") }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      DropdownMenuItem(text = { Text("New folder…") }, onClick = {
+        open = false
+        onNewFolder()
+      })
       DropdownMenuItem(text = { Text("Import bookmarks…") }, onClick = { choose { import.launch(BOOKMARK_FILES) } })
       DropdownMenuItem(text = { Text("Export bookmarks…") }, onClick = { choose { export.launch("bookmarks.html") } })
     }
