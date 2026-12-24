@@ -48,7 +48,39 @@ GtkWidget* RowButton(const char* icon, const char* tooltip, uint64_t id, void (*
     return button;
 }
 
+constexpr const char* kDragged = "summit-dragged-download";
+
+// A finished download's row drags its file, always as a copy. One whose file
+// is gone doesn't.
+GdkContentProvider* PrepareDrag(GtkDragSource* source, double, double y, GtkListBox* list)
+{
+    auto* row = gtk_list_box_get_row_at_y(list, static_cast<int>(y));
+    const uint64_t id = row ? DownloadOf(G_OBJECT(row)) : 0;
+    const std::string path = id ? browser().downloads().fileToDrag(id) : "";
+    if (path.empty())
+        return nullptr;
+    g_object_set_data(G_OBJECT(source), kDownloadKey, GSIZE_TO_POINTER(id));
+    auto* widget = GTK_WIDGET(list);
+    g_autofree char* type = g_content_type_guess(path.c_str(), nullptr, 0, nullptr);
+    g_autoptr(GIcon) icon = g_content_type_get_icon(type);
+    g_autoptr(GtkIconPaintable) picture = gtk_icon_theme_lookup_by_gicon(gtk_icon_theme_get_for_display(gtk_widget_get_display(widget)), icon, 48,
+        gtk_widget_get_scale_factor(widget), gtk_widget_get_direction(widget), static_cast<GtkIconLookupFlags>(0));
+    gtk_drag_source_set_icon(source, GDK_PAINTABLE(picture), 0, 0);
+    g_autoptr(GFile) file = g_file_new_for_path(path.c_str());
+    GFile* files[] = { file };
+    auto* dragged = gdk_file_list_new_from_array(files, 1);
+    auto* content = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, dragged);
+    g_boxed_free(GDK_TYPE_FILE_LIST, dragged);
+    return content;
+}
+
 } // namespace
+
+bool BrowserWindow::dragsDownload(GdkDrop* drop)
+{
+    auto* drag = gdk_drop_get_drag(drop);
+    return drag && g_object_get_data(G_OBJECT(drag), kDragged);
+}
 
 GtkWidget* BrowserWindow::buildDownloadsButton()
 {
@@ -65,13 +97,33 @@ GtkWidget* BrowserWindow::buildDownloadsButton()
     gtk_widget_set_size_request(scrolled, 380, -1);
     fDownloadsList = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(fDownloadsList), GTK_SELECTION_NONE);
-    gtk_widget_add_css_class(fDownloadsList, "navigation-sidebar");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fDownloadsList), GTK_ACCESSIBLE_PROPERTY_LABEL, "Downloads", -1);
+    // Room for the list's shadow, which the scrolled window would cut off.
+    for (auto* margin : { gtk_widget_set_margin_top, gtk_widget_set_margin_bottom, gtk_widget_set_margin_start, gtk_widget_set_margin_end })
+        margin(fDownloadsList, 4);
+    auto* empty = adw_status_page_new();
+    adw_status_page_set_icon_name(ADW_STATUS_PAGE(empty), "folder-download-symbolic");
+    adw_status_page_set_title(ADW_STATUS_PAGE(empty), "No Downloads");
+    gtk_widget_add_css_class(empty, "compact");
+    gtk_list_box_set_placeholder(GTK_LIST_BOX(fDownloadsList), empty);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), fDownloadsList);
     // A finished download's row opens its file.
     g_signal_connect(fDownloadsList, "row-activated", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, BrowserWindow* self) {
         browser().downloads().open(DownloadOf(G_OBJECT(row)));
         gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fDownloadsButton));
     }), this);
+    auto* drag = gtk_drag_source_new();
+    gtk_drag_source_set_actions(drag, GDK_ACTION_COPY);
+    g_signal_connect(drag, "prepare", G_CALLBACK(PrepareDrag), fDownloadsList);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(+[](GtkDragSource*, GdkDrag* drag, BrowserWindow* self) {
+        g_object_set_data(G_OBJECT(drag), kDragged, GINT_TO_POINTER(1));
+        // The page under the list may be where it goes.
+        gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fDownloadsButton));
+    }), this);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(+[](GtkDragSource* source, GdkDrag*, gboolean, gpointer) {
+        browser().downloads().draggedAway(DownloadOf(G_OBJECT(source)));
+    }), nullptr);
+    gtk_widget_add_controller(fDownloadsList, GTK_EVENT_CONTROLLER(drag));
     gtk_box_append(GTK_BOX(box), scrolled);
 
     auto* footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -212,15 +264,11 @@ void BrowserWindow::fillDownloads()
         }
     }
     gtk_list_box_remove_all(GTK_LIST_BOX(fDownloadsList));
-    if (downloads.items().empty()) {
-        auto* empty = gtk_label_new("No downloads");
-        gtk_widget_add_css_class(empty, "dim-label");
-        gtk_widget_set_margin_top(empty, 18);
-        gtk_widget_set_margin_bottom(empty, 18);
-        gtk_list_box_append(GTK_LIST_BOX(fDownloadsList), empty);
-        gtk_list_box_row_set_activatable(gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), 0), FALSE);
-        return;
-    }
+    // The card is the rows'; without any the status page shows.
+    if (downloads.items().empty())
+        gtk_widget_remove_css_class(fDownloadsList, "boxed-list");
+    else
+        gtk_widget_add_css_class(fDownloadsList, "boxed-list");
     for (auto& owned : downloads.items()) {
         auto& item = *owned;
         auto* row = gtk_list_box_row_new();
@@ -228,8 +276,10 @@ void BrowserWindow::fillDownloads()
         g_object_set_data(G_OBJECT(row), "summit-state", GINT_TO_POINTER(static_cast<int>(item.record.state) + 1));
         gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), item.record.state == State::Succeeded);
         auto* line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        gtk_widget_set_margin_top(line, 4);
-        gtk_widget_set_margin_bottom(line, 4);
+        gtk_widget_set_margin_top(line, 6);
+        gtk_widget_set_margin_bottom(line, 6);
+        gtk_widget_set_margin_start(line, 12);
+        gtk_widget_set_margin_end(line, 6);
         auto* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
         gtk_widget_set_hexpand(text, TRUE);
         std::string name = item.record.filename.empty() ? item.record.url : item.record.filename;

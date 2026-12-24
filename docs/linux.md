@@ -1305,7 +1305,7 @@ both with a script in every frame, in the world of its script for selections:
   and any drop with a folder in it (the page's process cannot read one), goes to the window.
 - **Out of a page.** When the engine starts a drag, Summit starts the desktop's with the link, picture (its address and markup)
   or text. Over the page it came from, the pointer goes on to the engine, so that the page sees one drag. A page's own data is
-  offered as it set it, but only http and https addresses: no page can hand out the address of a file. A drag the page allows
+  offered as it set it, but only http and https addresses: no page can hand out the address of a file (the downloads list can). A drag the page allows
   only as a move stays inside. Escape ends a drag. When it ends
   so, or in another program, the page gets no drop, and its `dragend` says "none".
 
@@ -2820,7 +2820,14 @@ PNG and as the page's markup, without loading it again.
 The downloads button in the toolbar (shown once there is a download; Ctrl+Shift+Y)
 opens a list of them with their progress, as Firefox's panel words it
 (`src/core/DownloadText`): cancel one, try a failed one again, open a finished
-file or show it in the file manager. The list is kept in
+file or show it in the file manager. A finished row can be dragged to the
+desktop, another program, a page that takes files or the tab strip (#1040):
+the file is copied, never moved, and the list closes to show what is under it.
+A row whose file is gone, or that is not finished, doesn't drag. It is the one
+drag out of Summit that may name a file here, as the person chose it
+(`dragsDownload` in each shell; see "Drag and drop in pages"). On KDE a
+finished file opens with the desktop's single or double click, Return or the
+row's Open button; the arrow keys go through the rows. The list is kept in
 `~/.local/share/summit/downloads.json` in air/OS's format, without private
 windows' downloads. The engine cannot continue a download of an earlier run,
 so one that Summit's quitting cut off comes back as failed, to be tried again.

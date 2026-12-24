@@ -114,7 +114,7 @@ struct PageDropRead {
         , x(x)
         , y(y)
         , index(index)
-        , own(gdk_drop_get_drag(drop) != nullptr)
+        , own(gdk_drop_get_drag(drop) && !BrowserWindow::dragsDownload(drop))
     {
     }
     ~PageDropRead()
@@ -148,7 +148,7 @@ void BrowserWindow::installPageDrops(GtkWidget* page)
         auto* formats = gdk_drop_get_formats(drop);
         // The kinds: what it is comes with the drop.
         PageDrop what;
-        if (OffersList(formats) && OffersFiles(drop) && !gdk_drop_get_drag(drop))
+        if (OffersList(formats) && OffersFiles(drop) && (!gdk_drop_get_drag(drop) || dragsDownload(drop)))
             what.files = { "" };
         else {
             what.uris = OffersList(formats) ? "x" : "";
@@ -309,7 +309,7 @@ void BrowserWindow::installDrops()
             self->markDrop(nullptr, nullptr);
             const auto urls = Dropped(value);
             auto* drop = gtk_drop_target_get_current_drop(target);
-            if (urls.empty() || !Browser::shared().openDropped(*self->fModel, urls, index, drop && gdk_drop_get_drag(drop)))
+            if (urls.empty() || !Browser::shared().openDropped(*self->fModel, urls, index, drop && gdk_drop_get_drag(drop) && !dragsDownload(drop)))
                 return FALSE;
             gtk_window_present(GTK_WINDOW(self->fWindow));
             return TRUE;

@@ -456,6 +456,19 @@ std::string Downloads::statusText(const Item& item) const
     return summit::DownloadStatusText(status);
 }
 
+std::string Downloads::fileToDrag(uint64_t id) const
+{
+    const auto* item = find(id);
+    std::error_code ignored;
+    return item && item->record.state == State::Succeeded && std::filesystem::is_regular_file(item->record.path, ignored) ? item->record.path : "";
+}
+
+void Downloads::draggedAway(uint64_t id) const
+{
+    if (const auto* item = find(id); item && item->isPrivate)
+        RecentFiles().keepOut(item->record.path, 60);
+}
+
 double Downloads::fraction(const Item& item) const
 {
     return summit::DownloadFraction(item.record.received, item.record.expected);

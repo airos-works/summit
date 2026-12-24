@@ -142,6 +142,9 @@ public:
     static BrowserWindow* fromWindowId(uint64_t);
     // Import from Another Browser (#726, ImportWindow.cpp).
     void showImport();
+    // Whether it is a file from the downloads list, which the person chose. Any
+    // other drag out of Summit may be a page's.
+    static bool dragsDownload(GdkDrop*);
 
 private:
     BrowserWindow() = default;

@@ -107,7 +107,7 @@ bool BrowserWindow::dragOverPage(QDropEvent* event, QPoint point)
         page->dragGoesOn(page->mapFrom(this, point), drop);
         return accept();
     }
-    const bool own = event->source() != nullptr;
+    const bool own = event->source() && !dragsDownload(event);
     const PageDrop what = ForPage(event->mimeData(), own);
     if (what.empty()) {
         PageDrops::left();
@@ -209,7 +209,7 @@ bool BrowserWindow::openDrop(QDropEvent* event, QPoint point)
     const size_t index = dropIndexAt(point, &mark);
     markDrop({});
     // After the drag, which the other application waits for.
-    QTimer::singleShot(0, this, [this, urls = Dropped(event->mimeData()), index, own = event->source() != nullptr] {
+    QTimer::singleShot(0, this, [this, urls = Dropped(event->mimeData()), index, own = event->source() && !dragsDownload(event)] {
         if (Browser::shared().openDropped(*m_model, urls, index, own)) {
             activateWindow();
             raise();

@@ -81,6 +81,12 @@ public:
     const Item* find(uint64_t id) const;
     // The second line of its row (core/DownloadText).
     std::string statusText(const Item&) const;
+    // The file of a finished download while it is there, or nothing: only that
+    // can be dragged out of the list.
+    std::string fileToDrag(uint64_t id) const;
+    // It went to another program: a private window's stays out of the
+    // desktop's list of recent files.
+    void draggedAway(uint64_t id) const;
     // How much has arrived, 0 to 1; -1 when the size is unknown.
     double fraction(const Item&) const;
     bool running() const;

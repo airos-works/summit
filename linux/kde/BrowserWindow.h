@@ -298,6 +298,9 @@ public:
     void markDrop(const QRect& place);
     bool openableDrag(QDropEvent*, QPoint point);
     bool openDrop(QDropEvent*, QPoint point);
+    // Whether it is a file from the downloads list, which the person chose. Any
+    // other drag out of Summit may be a page's.
+    static bool dragsDownload(const QDropEvent*);
     bool dragOverPage(QDropEvent*, QPoint point);
     void dragLeaveEvent(QDragLeaveEvent*) override;
     QWidget* m_dropMark = nullptr;
@@ -553,6 +556,8 @@ private:
     // Downloads (BrowserWindowDownloads.cpp).
     void showDownloads(bool byItself = false); // byItself: a download started
     void fillDownloads();
+    void openDownload(uint64_t id);
+    void dragDownload(uint64_t id);
     // BrowserWindowLook.cpp: the paintbrush (#637) and its panel, the
     // toolbar's media button and the sidebar's cards (#646).
     void buildTweaksButton();
@@ -750,7 +755,7 @@ private:
     // Block Element's rule (#320).
     QPointer<QDialog> m_blockElement;
     uint64_t m_blockSession = 0;
-    QWidget* m_downloadsRows = nullptr;
+    QPointer<QListWidget> m_downloadsList;
     std::string m_downloadsShape; // the rows' downloads and states, as made
 };
 

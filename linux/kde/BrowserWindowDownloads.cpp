@@ -3,20 +3,27 @@
 // has it.
 #include "BrowserWindow.h"
 
-#include <QCoreApplication>
+#include <QApplication>
+#include <QDrag>
+#include <QDropEvent>
+#include <QFile>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QListWidget>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QScrollArea>
+#include <QScrollBar>
 #include <QStyle>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -29,8 +36,8 @@ namespace summit::kde {
 
 namespace {
 
-constexpr const char* kDownload = "summitDownload";
 constexpr const char* kPanel = "downloadsPanel";
+constexpr const char* kDragSource = "downloadDrag";
 
 Browser& browser()
 {
@@ -70,35 +77,58 @@ void SetProgress(QProgressBar* progress, double fraction)
         progress->setRange(0, 0); // busy
 }
 
-// A row: a double click opens a finished download's file.
-class DownloadRow final : public QFrame {
+// The list: an item view, for its keys, the desktop's single or double click
+// and its drags. Each row's texts and buttons are a widget over its item.
+class DownloadsList final : public QListWidget {
 public:
-    DownloadRow(uint64_t id, bool openable, QWidget* parent)
-        : QFrame(parent)
-        , m_id(id)
-        , m_openable(openable)
+    // Gives a finished download's file to a drag.
+    std::function<void(uint64_t)> dragged;
+
+    explicit DownloadsList(QWidget* parent)
+        : QListWidget(parent)
     {
-        setProperty(kDownload, QVariant::fromValue<qulonglong>(id));
-        if (openable)
-            setCursor(Qt::PointingHandCursor);
+        setAccessibleName(QStringLiteral("Downloads"));
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        setDragDropMode(QAbstractItemView::DragOnly);
+        setMouseTracking(true);
+        connect(this, &QListWidget::itemSelectionChanged, this, [this] { colorRows(); });
+    }
+
+    int rowsHeight() const
+    {
+        int height = 2 * frameWidth();
+        for (int row = 0; row < count(); ++row)
+            height += sizeHintForRow(row);
+        return height;
+    }
+
+    // The texts of the selected row, on its highlight.
+    void colorRows()
+    {
+        for (int row = 0; row < count(); ++row) {
+            const bool selected = item(row)->isSelected();
+            auto* widget = itemWidget(item(row));
+            if (!widget)
+                continue;
+            for (auto* label : widget->findChildren<QLabel*>())
+                label->setForegroundRole(selected ? QPalette::HighlightedText : label->objectName() == QLatin1String("status") ? QPalette::PlaceholderText : QPalette::Text);
+        }
     }
 
 protected:
-    void mouseDoubleClickEvent(QMouseEvent* event) override
+    void startDrag(Qt::DropActions) override
     {
-        if (!m_openable || event->button() != Qt::LeftButton)
-            return QFrame::mouseDoubleClickEvent(event);
-        browser().downloads().open(m_id);
-        for (QWidget* panel = parentWidget(); panel; panel = panel->parentWidget())
-            if (panel->objectName() == QLatin1String(kPanel)) {
-                panel->close();
-                break;
-            }
+        if (auto* current = currentItem(); current && dragged)
+            dragged(current->data(Qt::UserRole).toULongLong());
     }
 
-private:
-    uint64_t m_id;
-    bool m_openable;
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QListWidget::resizeEvent(event);
+        scheduleDelayedItemsLayout();
+    }
 };
 
 // The panel. A click on the button that opened it only closes it (the
@@ -173,17 +203,15 @@ void BrowserWindow::showDownloads(bool byItself)
     panel->setFrameShape(QFrame::StyledPanel);
     auto* layout = new QVBoxLayout(panel);
     layout->setContentsMargins(6, 6, 6, 6);
-    auto* scroll = new QScrollArea(panel);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_downloadsRows = new QWidget(scroll);
-    auto* rows = new QVBoxLayout(m_downloadsRows);
-    rows->setContentsMargins(0, 0, 0, 0);
-    rows->setSpacing(2);
-    rows->addStretch();
-    scroll->setWidget(m_downloadsRows);
-    layout->addWidget(scroll, 1);
+    auto* list = new DownloadsList(panel);
+    m_downloadsList = list;
+    // The desktop's click, or Return: a finished download's file opens.
+    connect(list, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) { openDownload(item->data(Qt::UserRole).toULongLong()); });
+    // Outside the list's own event: it can go while the drag lasts.
+    list->dragged = [this](uint64_t id) {
+        QMetaObject::invokeMethod(this, [this, id] { dragDownload(id); }, Qt::QueuedConnection);
+    };
+    layout->addWidget(list, 1);
 
     auto* footer = new QHBoxLayout;
     auto* clear = new QPushButton(QStringLiteral("&Clear List"), panel);
@@ -203,11 +231,10 @@ void BrowserWindow::showDownloads(bool byItself)
     m_downloadsPanel = panel;
     m_downloadsShape.clear();
     connect(panel, &QObject::destroyed, this, [this] {
-        m_downloadsRows = nullptr;
         m_downloadsShape.clear();
     });
     fillDownloads();
-    panel->resize(420, std::clamp(m_downloadsRows->sizeHint().height() + 60, 120, 480));
+    panel->resize(420, std::clamp(list->rowsHeight() + footer->sizeHint().height() + 30, 120, 480));
     // Under the button, right edges aligned (the button may have just been
     // shown: the toolbar places it first).
     if (auto* toolbarLayout = m_downloadsButton->parentWidget()->layout())
@@ -217,6 +244,53 @@ void BrowserWindow::showDownloads(bool byItself)
     panel->move(byItself ? std::max(0, corner.x() - panel->width()) : corner.x() - panel->width(), corner.y());
     panel->show();
     panel->raise();
+    if (!byItself)
+        list->setFocus(Qt::PopupFocusReason);
+}
+
+void BrowserWindow::openDownload(uint64_t id)
+{
+    const auto* item = browser().downloads().find(id);
+    if (!item || item->record.state != State::Succeeded)
+        return;
+    // It can ask first, in the window.
+    if (m_downloadsPanel)
+        m_downloadsPanel->close();
+    browser().downloads().open(id);
+}
+
+// A finished download's file, to another program or a page: always a copy.
+// One whose file is gone doesn't drag.
+void BrowserWindow::dragDownload(uint64_t id)
+{
+    const std::string path = browser().downloads().fileToDrag(id);
+    if (path.empty() || !(QApplication::mouseButtons() & Qt::LeftButton))
+        return;
+    auto* source = new QObject(this);
+    source->setObjectName(QLatin1String(kDragSource));
+    auto* drag = new QDrag(source);
+    auto* data = new QMimeData;
+    // The name's own bytes: one that is not UTF-8 is a file too.
+    data->setUrls({ QUrl::fromEncoded("file://" + QByteArray::fromStdString(path).toPercentEncoding("/")) });
+    drag->setMimeData(data);
+    const auto type = QMimeDatabase().mimeTypeForFile(QFile::decodeName(path.c_str()), QMimeDatabase::MatchExtension);
+    drag->setPixmap(QIcon::fromTheme(type.iconName(), QIcon::fromTheme(type.genericIconName(), style()->standardIcon(QStyle::SP_FileIcon))).pixmap(QSize(32, 32), devicePixelRatioF()));
+    // The page under the list may be where it goes. The drag starts from the
+    // list, so that goes once the drag is on its way.
+    QTimer::singleShot(0, source, [panel = m_downloadsPanel] {
+        if (panel)
+            panel->close();
+    });
+    QPointer<BrowserWindow> self(this);
+    drag->exec(Qt::CopyAction);
+    browser().downloads().draggedAway(id);
+    if (self)
+        source->deleteLater();
+}
+
+bool BrowserWindow::dragsDownload(const QDropEvent* event)
+{
+    return event->source() && event->source()->objectName() == QLatin1String(kDragSource);
 }
 
 void BrowserWindow::downloadStarted()
@@ -238,45 +312,53 @@ void BrowserWindow::downloadsChanged()
 
 void BrowserWindow::fillDownloads()
 {
-    if (!m_downloadsRows)
+    auto* list = static_cast<DownloadsList*>(m_downloadsList.data());
+    if (!list)
         return;
     auto& downloads = browser().downloads();
-    auto* rows = static_cast<QVBoxLayout*>(m_downloadsRows->layout());
+    const auto describe = [&](QListWidgetItem* row, const Downloads::Item& item) {
+        const std::string& name = item.record.filename.empty() ? item.record.url : item.record.filename;
+        row->setData(Qt::AccessibleTextRole, qt(name + ", " + downloads.statusText(item)));
+    };
     // The same downloads in the same states: the rows change in place (a
     // click on one of their buttons is not lost to rows made again).
     std::string shape = Shape(downloads);
     if (shape == m_downloadsShape && !shape.empty()) {
-        for (auto* row : m_downloadsRows->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
-            QVariant id = row->property(kDownload);
-            auto* item = id.isValid() ? downloads.find(id.toULongLong()) : nullptr;
-            if (!item)
+        for (int index = 0; index < list->count(); ++index) {
+            auto* row = list->item(index);
+            auto* item = downloads.find(row->data(Qt::UserRole).toULongLong());
+            auto* widget = list->itemWidget(row);
+            if (!item || !widget)
                 continue;
-            if (auto* status = row->findChild<QLabel*>(QStringLiteral("status")))
+            describe(row, *item);
+            if (auto* status = widget->findChild<QLabel*>(QStringLiteral("status")))
                 SetStatus(status, qt(downloads.statusText(*item)));
-            if (auto* progress = row->findChild<QProgressBar*>(QStringLiteral("progress")))
+            if (auto* progress = widget->findChild<QProgressBar*>(QStringLiteral("progress")))
                 SetProgress(progress, downloads.fraction(*item));
         }
         return;
     }
     m_downloadsShape = shape;
-    while (rows->count() > 1) {
-        auto* entry = rows->takeAt(0);
-        delete entry->widget();
-        delete entry;
-    }
+    // The same download stays the current one.
+    const auto current = list->currentItem() ? list->currentItem()->data(Qt::UserRole) : QVariant();
+    const bool selected = list->currentItem() && list->currentItem()->isSelected();
+    const int scrolled = list->verticalScrollBar()->value();
+    list->clear();
     if (downloads.items().empty()) {
-        auto* empty = new QLabel(QStringLiteral("No downloads"), m_downloadsRows);
-        empty->setAlignment(Qt::AlignCenter);
-        empty->setEnabled(false);
-        empty->setMinimumHeight(48);
-        rows->insertWidget(0, empty);
+        auto* empty = new QListWidgetItem(QStringLiteral("No downloads"), list);
+        empty->setTextAlignment(Qt::AlignCenter);
+        empty->setFlags(Qt::NoItemFlags);
+        empty->setSizeHint(QSize(0, 48));
         return;
     }
-    int index = 0;
     for (auto& owned : downloads.items()) {
         auto& item = *owned;
         uint64_t id = item.id;
-        auto* row = new DownloadRow(id, item.record.state == State::Succeeded, m_downloadsRows);
+        auto* entry = new QListWidgetItem(list);
+        entry->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(id));
+        entry->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | (item.record.state == State::Succeeded ? Qt::ItemIsDragEnabled : Qt::NoItemFlags));
+        describe(entry, item);
+        auto* row = new QWidget;
         auto* line = new QHBoxLayout(row);
         line->setContentsMargins(6, 4, 4, 4);
         auto* text = new QVBoxLayout;
@@ -308,6 +390,10 @@ void BrowserWindow::fillDownloads()
             line->addWidget(RowButton("dialog-cancel", QStyle::SP_DialogCancelButton, QStringLiteral("Cancel"), row, [id] { browser().downloads().cancel(id); }));
             break;
         case State::Succeeded:
+            line->addWidget(RowButton("document-open", QStyle::SP_FileIcon, QStringLiteral("Open"), row, [self = QPointer(this), id] {
+                if (self)
+                    self->openDownload(id);
+            }));
             line->addWidget(RowButton("document-open-folder", QStyle::SP_DirOpenIcon, QStringLiteral("Show in Folder"), row, [id] { browser().downloads().show(id); }));
             break;
         default:
@@ -315,8 +401,14 @@ void BrowserWindow::fillDownloads()
             line->addWidget(RowButton("edit-clear-history", QStyle::SP_LineEditClearButton, QStringLiteral("Remove from List"), row, [id] { browser().downloads().remove(id); }));
             break;
         }
-        rows->insertWidget(index++, row);
+        entry->setSizeHint(QSize(0, row->sizeHint().height()));
+        list->setItemWidget(entry, row);
+        if (current.isValid() && current.toULongLong() == id)
+            list->setCurrentItem(entry, selected ? QItemSelectionModel::ClearAndSelect : QItemSelectionModel::NoUpdate);
     }
+    list->colorRows();
+    list->doItemsLayout();
+    list->verticalScrollBar()->setValue(scrolled);
 }
 
 } // namespace summit::kde
