@@ -978,7 +978,8 @@ From the privacy audit of 5 December 2026 (#406).
   loads in WebKit's network process. A LAN page also needs permission to
   request loopback. DNS, TCP and TLS setup can take place before the prompt.
   The patched libsoup stops before sending HTTP headers or a body, including
-  on a reused HTTP/2 connection. For a proxy the browser can check literal
+  on a reused HTTP/2 connection. A WebSocket stops before it connects and
+  opens again when the site may go there. For a proxy the browser can check literal
   addresses and localhost, but the proxy resolves other names. Tor tabs
   refuse local connection prompts. The app keeps track of the answer's
   lifetime so expiring or removing a grant takes effect on the next load. On
