@@ -11,15 +11,17 @@ namespace summit::sync {
 // the live URL and transport security independently of the script. It must
 // cancel on navigation, suppress private pages and show its own chooser.
 struct DetailOffer {
-    enum Kind { None, Address, HistoryValue, Password, Card, SaveAddress, SavePassword, SaveCard } kind = None;
+    enum Kind { None, Address, HistoryValue, Password, NewPassword, Card, SaveAddress, SavePassword, SaveCard } kind = None;
     std::string origin, summary;
     std::vector<autofill::Entry> entries;
     AutoFillAddress address;
     AutoFillCard card;
     std::vector<std::string> keys; // the form's, for a card
-    Login login;
+    Login login; // for NewPassword the one suggested (#953)
+    std::vector<int> newFields; // that take it
     bool update = false;
     bool Saving() const { return kind == SaveAddress || kind == SavePassword || kind == SaveCard; }
+    bool OfPassword() const { return SignIn() || kind == NewPassword; }
     bool SignIn() const { return kind == Password || kind == SavePassword; }
     bool OfCard() const { return kind == Card || kind == SaveCard; }
     bool Matches(const std::string& url, bool secure) const;

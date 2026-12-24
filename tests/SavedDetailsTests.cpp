@@ -84,6 +84,28 @@ int main(int argc, char** argv)
     CHECK(store.Forget(saved[0]) && FillDetail(query, 0, store).empty());
     CHECK(store.Summaries(saved) && saved.empty());
 
+    // A sign-up form's new password (#953).
+    const Json mail {{"type", "email"}, {"autocomplete", "username"}}, fresh {{"type", "password"}, {"autocomplete", "new-password"}, {"rules", "minlength: 8; maxlength: 12; allowed: digit, lower"}, {"max", 12}};
+    const Json signUp {{"type", "field"}, {"topFrame", true}, {"frameOrigin", origin}, {"focused", 1}, {"fields", {mail, fresh, fresh}}};
+    auto made = login(signUp);
+    CHECK(made.kind == DetailOffer::NewPassword && made.OfPassword() && !made.SignIn() && !made.Saving() && made.entries.size() == 1);
+    CHECK(made.login.password.size() == 12 && made.entries[0].detail == made.login.password);
+    CHECK(Json::parse(FillDetail(made, 0, store)) == Json({{"newPassword", made.login.password}, {"fields", {1, 2}}}));
+    CHECK(FillDetail(made, 1, store).empty());
+    other = signUp;
+    other["fields"] = Json::array({mail, Json{{"type", "password"}, {"autocomplete", "current-password"}}});
+    CHECK(login(other).kind == DetailOffer::Password);
+    for (const Json& wrong : {Json(7), Json("x"), Json::array({1, 2}), Json()}) {
+        other["fields"] = wrong;
+        CHECK(login(other).kind == DetailOffer::Password);
+    }
+    profile.suggestPasswords = false;
+    CHECK(login(signUp).kind == DetailOffer::Password);
+    profile.suggestPasswords = true;
+    profile.passwordNever.insert(origin);
+    CHECK(login(signUp).kind == DetailOffer::Password);
+    profile.passwordNever.clear();
+
     auto form = [&](const Json& message) { return Details(profile, forms, Forms, url, true, false, message); };
     Json address {{"topFrame", true}, {"frameOrigin", origin}, {"type", "submit"},
         {"history", Json::array({{"q", "summit"}, {"q", "4111111111111111"}})},

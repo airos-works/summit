@@ -740,7 +740,9 @@ window.addEventListener('pagehide', leave);
 const offer = (field) => {
   const passwords = inputsOf(field.form || document).filter((input) => isPassword(input) && shown(input));
   const fresh = passwords.filter((input) => (input.autocomplete || '').includes('new-password'));
-  if (fresh.length && fresh.includes(field)) {
+  // The browser's own list offers a new password as well (#953).
+  const native = separateChooser && !dialogAsks;
+  if (!native && fresh.length && fresh.includes(field)) {
     const characters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_!@#';
     const bytes = crypto.getRandomValues(new Uint8Array(20));
     const generated = Array.from(bytes, (byte) => characters[byte % characters.length]).join('');
@@ -748,7 +750,7 @@ const offer = (field) => {
     return;
   }
   const password = passwords.find((input) => !fresh.includes(input));
-  if (!password || window !== window.top || field === offered) return;
+  if ((!password && !(native && passwords.includes(field))) || window !== window.top || field === offered) return;
   if (dialogAsks) {
     // Whoever types the name and goes on with Tab is typing the password
     // too: a question now would take those keys.
@@ -758,13 +760,25 @@ const offer = (field) => {
   const serial = ++offers;
   offered = field;
   const rect = field.getBoundingClientRect();
+  const described = native && isPassword(field) ? inputsOf(field.form || document).filter((input) => input === field || shown(input)).slice(0, 40) : [];
   post({ type: 'field', left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: window.innerWidth,
+    focused: described.indexOf(field), fields: described.map((input) => ({ type: input.type, autocomplete: (input.getAttribute('autocomplete') || '').slice(0, 100),
+      name: (input.name || '').slice(0, 100), id: (input.id || '').slice(0, 100), rules: (input.getAttribute('passwordrules') || '').slice(0, 500),
+      min: Math.max(0, input.minLength), max: Math.max(0, input.maxLength) })),
     text: isPassword(field) ? '' : String(field.value || '').slice(0, 200) }).then((reply) => {
     if (serial !== offers) return;
     if (reply || separateChooser) offered = null;
     if (!reply || (separateChooser && document.activeElement !== field)) return;
     let account = null;
     try { account = JSON.parse(reply); } catch (error) { return; }
+    if (account && typeof account.newPassword === 'string' && Array.isArray(account.fields)) {
+      for (const input of account.fields.map((index) => described[index])) {
+        if (!isPassword(input) || !visible(input)) continue;
+        setValue(input, account.newPassword);
+        edited.add(input);
+      }
+      return;
+    }
     if (!account || typeof account.password !== 'string' || !visible(password)) return;
     const username = usernameFor(password, false);
     if (username && account.username && visible(username)) setValue(username, String(account.username));
@@ -791,6 +805,8 @@ if (separateChooser) {
 document.addEventListener('input', (event) => {
   if (event.isTrusted && event.target === offered && !isPassword(offered))
     post({ type: 'filter', text: String(offered.value || '').slice(0, 200) }).catch(() => {});
+  // Who types a password wants none from the list.
+  else if (event.isTrusted && event.target === offered && !dialogAsks && separateChooser) leave();
 }, true);
 })();)js";
 

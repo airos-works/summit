@@ -649,6 +649,11 @@ Saved sign-ins, addresses, cards and what was typed before are listed right unde
 chose, and Escape closes the list. Enter without a choice is the page's. A page can neither read nor click the list, and
 clicks in its first 0.4 seconds do nothing, as a page could put a field under a click meant for something else.
 
+A field for a new password gets **Use a strong password** there (#953, `src/core/PasswordSuggestion`): 20 characters, or
+what the site's `passwordrules`, `minlength` and `maxlength` allow. It goes into the field and its repetition and is saved
+without a question when the form is sent. Not in sign-in forms, in private windows, where saving is off or on sites never
+to be asked about; **Suggest strong passwords** in Preferences switches it off.
+
 ## Debugging tools and summit-cli
 
 Preferences > Developer turns on the same MCP server as on air/OS and Linux

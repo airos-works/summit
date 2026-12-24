@@ -1,6 +1,7 @@
 #include "SavedDetails.h"
 #include "Address.h"
 #include "ExtensionPrivacy.h"
+#include "PasswordSuggestion.h"
 #include "Protocol.h"
 #include "SyncRecords.h"
 #include "SyncVault.h"
@@ -16,6 +17,31 @@ std::string Field(const Json& data, const char* field, size_t limit = 1024)
     if (it == data.end() || !it->is_string()) return {};
     const auto& value = it->get_ref<const std::string&>();
     return value.size() <= limit && value.find('\0') == value.npos ? value : std::string();
+}
+}
+
+namespace {
+void SuggestNew(DetailOffer& offer, const Json& message)
+{
+    const auto list = message.find("fields"), focused = message.find("focused");
+    if (list == message.end() || !list->is_array() || list->size() > 40 || focused == message.end() || !focused->is_number_integer()) return;
+    std::vector<passwords::FormField> fields;
+    for (const auto& item : *list) {
+        if (!item.is_object()) return;
+        const auto number = [&](const char* key) {
+            const auto it = item.find(key);
+            return it != item.end() && it->is_number_unsigned() ? int(std::min<uint64_t>(it->get<uint64_t>(), 100000)) : 0;
+        };
+        fields.push_back({ int(fields.size()), Field(item, "type"), Field(item, "autocomplete"), Field(item, "name"), Field(item, "id"),
+            Field(item, "rules"), number("min"), number("max") });
+    }
+    auto taking = passwords::NewPasswordFields(fields, focused->get<int>());
+    auto password = taking.empty() ? std::string() : passwords::SuggestPassword(fields, taking);
+    if (password.empty()) return;
+    offer.kind = DetailOffer::NewPassword;
+    offer.newFields = std::move(taking);
+    offer.entries.push_back({ "Use a strong password", password, {}, {} });
+    offer.login = { offer.origin, {}, std::move(password) };
 }
 }
 
@@ -36,7 +62,11 @@ DetailOffer Details(Profile& profile, FormHistory& forms, uint32_t enabled, cons
     const auto type = Field(message, "type");
     if (passwords) {
         if (!(enabled & Logins)) return {};
-        if (type == "field") offer.kind = DetailOffer::Password;
+        if (type == "field") {
+            offer.kind = DetailOffer::Password;
+            // Not where it could not be kept: the person would never see it again.
+            if (profile.suggestPasswords && SavePasswordsInForce(profile, false) && !profile.passwordNever.contains(offer.origin)) SuggestNew(offer, message);
+        }
         else if (type == "submit" && SavePasswordsInForce(profile, false) && !profile.passwordNever.contains(offer.origin)) {
             offer.login = {offer.origin, Field(message, "username", 4096), Field(message, "password", 65536)};
             if (offer.login.password.empty()) return {};
@@ -184,6 +214,8 @@ std::string FillDetail(const DetailOffer& offer, size_t choice, LocalSignIns& st
         WipeCards(saved);
         return result;
     }
+    if (offer.kind == DetailOffer::NewPassword)
+        return Json{{"newPassword", offer.login.password}, {"fields", offer.newFields}}.dump(-1, ' ', true);
     if (offer.kind != DetailOffer::Password) return entry.values;
     std::vector<Login> logins;
     if (!store.LoginsFor(offer.origin, logins)) return {};

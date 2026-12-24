@@ -779,6 +779,7 @@ PreferencePage passwords(Application& app)
     const bool closed = app.sync && app.sync->store().Unopenable();
     rows.push_back(toggle(app, "save-passwords", L"Offer to save passwords", app.profile.savePasswords, status.connected && status.locked
         ? L"Not while Summit Sync is locked: unlock it to save and fill passwords." : L"After you sign in to a site. Never in private or Tor windows."));
+    rows.push_back(toggle(app, "suggest-passwords", L"Suggest strong passwords", app.profile.suggestPasswords, L"Under a field for a new password. The one you take is saved when the form is sent."));
     if (closed) rows.push_back(action("saved-passwords", L"Saved sign-ins", L"Windows cannot open them any more. They were saved for another Windows account, or its password was reset.",
         { { L"Start a new list…", [&app](int) { startNewSignIns(owner(), app); } } }));
     else rows.push_back(action("saved-passwords", L"Saved sign-ins", L"The passwords and passkeys on this computer. They are as safe as your Windows account: Windows protects them for it, and asks who you are before a password is shown or copied.",

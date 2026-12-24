@@ -144,6 +144,9 @@ struct WinSync::Impl {
     // The list under a field (#968), and what it offers.
     std::shared_ptr<Pending> listed;
     FieldList fieldList;
+    // The suggested passwords that were taken: saved without a question when
+    // their form is sent (#953).
+    std::vector<sync::Login> taken;
     std::vector<uint64_t> rejected;
     bool prompting = false;
     bool settingsOpen = false;
@@ -197,6 +200,7 @@ struct WinSync::Impl {
         if (scripts) WKUserContentControllerRemoveAllUserMessageHandlers(scripts.get());
         fieldList.close();
         pending.reset();
+        for (auto& login : taken) sync::Erase(login.password);
         service.reset();
     }
 
@@ -271,10 +275,26 @@ struct WinSync::Impl {
             task->listener.reset(listener);
             return self.offerList(std::move(task), json);
         }
+        if (self.saveSuggested(task->offer)) return reply(listener);
         self.fieldList.close();
         self.pending = std::move(task);
         self.app.setSyncTimer(USER_TIMER_MINIMUM);
         reply(listener);
+    }
+
+    bool saveSuggested(sync::DetailOffer& offer)
+    {
+        if (offer.kind != sync::DetailOffer::SavePassword) return false;
+        const auto found = std::ranges::find_if(taken, [&](const auto& login) { return login.origin == offer.origin && login.password == offer.login.password; });
+        if (found == taken.end()) return false;
+        // Known already, with this name: nothing to do.
+        if (!sync::PopulateSignIns(offer, store)) return true;
+        if (!store.Save(offer.login)) return false;
+        for (const auto& window : app.windows)
+            if (!window->privateMode && !window->closing && window->hwnd == GetForegroundWindow())
+                window->showToast(L"Saved the new password" + (offer.login.user.empty() ? std::wstring() : L" for " + wide(DisplayText(offer.login.user, 100))),
+                    L"Saved sign-ins", [] { if (auto* app = Application::shared) showSignIns(GetActiveWindow(), *app); });
+        return true;
     }
 
     // The entries under the field (#968); one that is chosen is filled.
@@ -315,8 +335,8 @@ struct WinSync::Impl {
         const auto field = message.value("history", sync::Json());
         task->field = field.is_string() ? field.get<std::string>() : std::string();
         fieldList.open(*tab, { number("left"), number("top"), number("right"), number("bottom") }, number("width"), rows,
-            offer.SignIn() ? L"saved sign-in" : offer.OfCard() ? L"saved card" : offer.kind == sync::DetailOffer::Address ? L"saved address" : L"earlier entry",
-            offer.SignIn() ? L"saved sign-ins" : offer.OfCard() ? L"saved cards" : offer.kind == sync::DetailOffer::Address ? L"saved addresses" : L"earlier entries",
+            offer.kind == sync::DetailOffer::NewPassword ? L"suggestion" : offer.SignIn() ? L"saved sign-in" : offer.OfCard() ? L"saved card" : offer.kind == sync::DetailOffer::Address ? L"saved address" : L"earlier entry",
+            offer.kind == sync::DetailOffer::NewPassword ? L"suggestions" : offer.SignIn() ? L"saved sign-ins" : offer.OfCard() ? L"saved cards" : offer.kind == sync::DetailOffer::Address ? L"saved addresses" : L"earlier entries",
             std::move(actions));
         if (!fieldList.isOpen()) listed.reset();
     }
@@ -343,7 +363,7 @@ struct WinSync::Impl {
         auto& offer = task.offer;
         auto* window = active(task.page);
         auto current = [&] {
-            return active(task.page) && (enabled() & (offer.SignIn() ? sync::Logins : sync::Forms))
+            return active(task.page) && (enabled() & (offer.OfPassword() ? sync::Logins : sync::Forms))
                 && offer.Matches(committed(task.page), engine.secure(task.page));
         };
         if (!window || !current()) return;
@@ -352,6 +372,13 @@ struct WinSync::Impl {
             const bool verified = hello.verify(window->hwnd, offer.OfCard() ? L"Fill in a saved payment card" : L"Use saved Summit sign-ins");
             prompting = before;
             if (!verified || !current()) return;
+        }
+        if (offer.kind == sync::DetailOffer::NewPassword) {
+            if (taken.size() > 20) {
+                sync::Erase(taken.front().password);
+                taken.erase(taken.begin());
+            }
+            taken.push_back(offer.login);
         }
         auto answer = sync::FillDetail(offer, choice, store, &cards);
         reply(task.listener.get(), answer);
