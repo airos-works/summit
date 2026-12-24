@@ -976,10 +976,13 @@ From the privacy audit of 5 December 2026 (#406).
   turns it off on air/OS.
 - **Android and Linux** (#544) apply the connected-address check to HTTP
   loads in WebKit's network process. A LAN page also needs permission to
-  request loopback. DNS, TCP and TLS setup can take place before the prompt.
-  The patched libsoup stops before sending HTTP headers or a body, including
-  on a reused HTTP/2 connection. A WebSocket stops before it connects and
-  opens again when the site may go there. For a proxy the browser can check literal
+  request loopback. Requests and WebSockets stop once
+  the address is known, before they connect, and go on when the site may go
+  there; `localhost`, `.local` names and address literals are not looked up
+  before that. Of a name with several addresses the ones the site may reach
+  are used, without a question. Preconnections to a local address end. A
+  request on an open connection stops before anything of it is sent. For a
+  proxy the browser can check literal
   addresses and localhost, but the proxy resolves other names. Tor tabs
   refuse local connection prompts. The app keeps track of the answer's
   lifetime so expiring or removing a grant takes effect on the next load. On
