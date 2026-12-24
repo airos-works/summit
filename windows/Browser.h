@@ -110,9 +110,12 @@ enum Command : unsigned {
     SiteInfo = 317, // Connection.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
+    ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
+    BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };
+class BookmarkPages;
 class WinSync;
 class WinSinceLastVisit;
 class WinExtensions;
@@ -477,6 +480,36 @@ struct Window {
     void shareLink(const std::string& url, const std::string& title);
     void shareSelection();
     void exportBookmarks();
+    // Bookmarks.cpp (#936): the page of all bookmarks, and menus of folders.
+    void showBookmarks();
+    void bookmarkItems(HMENU, const BookmarkNode& folder);
+    void openBookmark(const std::string& url, bool behind = false);
+    void openBookmarkFolder(int64_t);
+    // BookmarkBar.cpp (#931): the row under the toolbar, whose entries are
+    // buttons of the window; the first barCount fit.
+    RECT bookmarksRect {};
+    std::vector<std::wstring> barTexts;
+    size_t barCount = 0;
+    struct BarDrag {
+        int64_t id = 0; // the entry that is held
+        POINT start {};
+        bool moving = false;
+        int64_t into = 0; // a folder, or before the child at index
+        size_t index = size_t(-1);
+        RECT marker {};
+    } barDrag;
+    int bookmarksRow() const; // its height, 0 when it is not shown
+    void layoutBookmarks(const RECT& row, const std::function<void(Button)>& place);
+    void paintBookmark(const Painter&, const Colors&, const Button&) const;
+    void paintBarMark(const Painter&, const Colors&) const;
+    void popBookmarks(const BookmarkNode& folder, RECT from);
+    void openBarEntry(unsigned id, bool behind);
+    void barMenu(int64_t id, POINT screen);
+    bool barContextMenu(POINT client, bool keyboard);
+    bool barPlace(POINT client);
+    bool barMouse(UINT message, POINT client);
+    void endBarDrag();
+    bool dropOnBar(POINT client, const std::vector<PageRecord>&);
     std::shared_ptr<Sharing> sharing;
     void searchFor(Tab& from, const std::string& terms);
     // PageTools.cpp. The bars above the page while it is scrolled down
@@ -533,7 +566,8 @@ struct Window {
     void mediaChanged();
     // An APPCOMMAND_MEDIA_ command; false without a player.
     bool playPause(int command);
-    std::vector<std::string> menuURLs;
+    std::vector<std::string> menuURLs; // or a bookmark folder to open: this and its id
+    static constexpr std::string_view kBookmarkFolderScheme = "summit-folder:";
     unsigned hover = 0;
     Window(Application&, bool privateMode, bool tor = false, bool compact = false);
     // Where what this window opens in a tab goes: itself, or for a small
@@ -805,6 +839,9 @@ struct Application {
     // read-only profile), by PageKind.
     Owned<WKUserContentControllerRef> pageScripts[3];
     std::unique_ptr<PageTools> tools;
+    std::unique_ptr<BookmarkPages> bookmarkPages;
+    void showBookmarksBar(bool);
+    void bookmarksChanged(); // by a person, an import or Sync
     // The Tor session (#609): its own store, network process and preferences
     // while a Tor window is open, and the tor that Summit runs for it.
     Owned<WKWebsiteDataStoreRef> torStore;

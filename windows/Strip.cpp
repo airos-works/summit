@@ -448,7 +448,10 @@ void Window::endDrag(bool drop)
     hideDropPanel();
     if (!done.key && !done.resizing) return;
     if (GetCapture() == hwnd) ReleaseCapture();
-    if (done.moving && drop && !done.resizing && done.join < 0) {
+    barDrag = {};
+    if (const auto* moved = done.moving && drop && done.key > 0 && !privateMode ? findTab(done.key) : nullptr; moved && dropOnBar(done.now, { moved->record })) {
+        // A bookmark of it.
+    } else if (done.moving && drop && !done.resizing && done.join < 0) {
         if (auto* moved = findTab(done.key)) putInFolder(*moved, -done.join);
     } else if (done.moving && drop && !done.resizing && (done.join || done.tile)) {
         auto* moved = findTab(done.key);
@@ -510,7 +513,8 @@ bool Window::stripMouse(UINT msg, POINT point)
                     || std::abs(point.y - drag.start.y) >= GetSystemMetricsForDpi(SM_CYDRAG, dpi) + px(2))) drag.moving = true;
             if (drag.moving) {
                 dragOverPage(point);
-                if (drag.tile) drag.marker = {}, drag.join = 0;
+                barDrag = {};
+                if (drag.tile || (drag.key > 0 && !privateMode && barPlace(point))) drag.marker = {}, drag.join = 0;
                 else dropPlace(point);
                 invalidate();
             }

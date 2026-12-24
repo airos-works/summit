@@ -372,7 +372,9 @@ void Window::dropMark(std::optional<POINT> point)
 {
     if (drag.moving || drag.resizing) return;
     drag = {};
-    if (point && (PtInRect(&stripRect, *point) || PtInRect(&sideRect, *point))) dropPlace(*point);
+    barDrag = {};
+    if (point && barPlace(*point)) { }
+    else if (point && (PtInRect(&stripRect, *point) || PtInRect(&sideRect, *point))) dropPlace(*point);
     InvalidateRect(hwnd, &tabRow, FALSE);
     InvalidateRect(hwnd, &sideRect, FALSE);
 }
@@ -405,6 +407,12 @@ void Window::dropped(POINT point, const std::vector<fs::path>& files, const std:
             GetPrivateProfileStringW(L"InternetShortcut", L"URL", L"", address, DWORD(std::size(address)), file.c_str());
             if (const auto link = utf8(address); link.starts_with("https://") || link.starts_with("http://")) urls.push_back(link);
         } else urls.push_back(fileURL(file));
+    }
+    if (PtInRect(&bookmarksRect, point) && !urls.empty()) {
+        std::vector<PageRecord> pages;
+        for (const auto& url : urls) pages.push_back({ url });
+        dropOnBar(point, pages);
+        return;
     }
     int64_t first = 0;
     for (const auto& url : urls) {

@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "CrashNotes.h"
+#include "core/BookmarkQueries.h"
 #include "FilterLists.h"
 #include "BusyTabs.h"
 #include "DeviceTabs.h"
@@ -107,6 +108,7 @@ void Window::layout()
     if (fullscreen || !width) {
         stripRect = {};
         layoutStrip();
+        bookmarksRect = {};
         return;
     }
     auto button = [&](unsigned id, int x, int y, const wchar_t* glyph, const wchar_t* help) {
@@ -194,12 +196,21 @@ void Window::layout()
     if (tab() && app.translation && app.translation->offered(*tab()))
         pageButton(TranslateMenu, L"\uE8C1", app.translation->active(*tab()) ? L"Translated page: original or other languages" : L"Translate this page");
     layoutAddress();
-    if (replacing) replacing->place({ 0, toolbar + px(50), width, bars + top });
+    const int row = bookmarksRow();
+    SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, px(500));
+    layoutBookmarks(row ? RECT { 0, toolbar + px(47), width, toolbar + px(47) + row } : RECT {}, [&](Button entry) {
+        tool.uId = entry.id;
+        tool.rect = entry.rect;
+        tool.lpszText = const_cast<wchar_t*>(entry.help);
+        buttons.push_back(entry);
+        SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+    });
+    if (replacing) replacing->place({ 0, toolbar + px(50) + row, width, bars + top });
     if (finding) {
-        MoveWindow(find, width - px(371), toolbar + px(57), px(237), px(22), TRUE);
-        button(FindPrev, width - px(112), toolbar + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
-        button(FindNext, width - px(78), toolbar + px(52), L"\uE70D", L"Next match (Enter)");
-        button(EndFind, width - px(44), toolbar + px(52), L"\uE711", L"Close find (Esc)");
+        MoveWindow(find, width - px(371), toolbar + row + px(57), px(237), px(22), TRUE);
+        button(FindPrev, width - px(112), toolbar + row + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
+        button(FindNext, width - px(78), toolbar + row + px(52), L"\uE70D", L"Next match (Enter)");
+        button(EndFind, width - px(44), toolbar + row + px(52), L"\uE711", L"Close find (Esc)");
     }
     if (noticed && tab() && tab()->captureKinds())
         button(StopCapture, width - px(42), noticeRect.top + px(2), L"\uE71A", L"Stop");
@@ -564,7 +575,7 @@ void Window::paint(HDC target, RECT dirty)
             text(cap, smallFont, soft, L"Tab");
             text({ cap.right + px(8), hintRect.top, hintRect.right, hintRect.bottom }, smallFont, soft, palette->hint.c_str(), DT_LEFT);
         }
-        if (finding) fill({ tabRow.right - px(382), addressRect.bottom + px(10), tabRow.right - px(124), addressRect.bottom + px(42) }, input, 7);
+        if (const int down = addressRect.bottom + bookmarksRow(); finding) fill({ tabRow.right - px(382), down + px(10), tabRow.right - px(124), down + px(42) }, input, 7);
         for (auto& b : buttons) {
             auto* glyph = b.glyph;
             bool selected = false;
@@ -605,6 +616,10 @@ void Window::paint(HDC target, RECT dirty)
                 text(b.rect, smallFont, RGB(255, 255, 255), status.c_str());
                 continue;
             }
+            if (b.id >= BarEntry && b.id < BarEntryEnd) {
+                paintBookmark(painter, color, b);
+                continue;
+            }
             if (b.id == RemoteControl) {
                 if (hover == b.id) fill(b.rect, over, 6);
                 paintRobot(buffer, b.rect, px(ui::robotSize));
@@ -623,6 +638,7 @@ void Window::paint(HDC target, RECT dirty)
             text(b.rect, icons, !b.enabled ? faint :
                 selected ? accent : ink, glyph);
         }
+        paintBarMark(painter, color);
         paintFocus(painter, color);
         fill({ 0, tabRow.bottom - 1, tabRow.right, tabRow.bottom }, strip);
         if (tab()->loading) {
@@ -720,8 +736,7 @@ void Window::menu(unsigned kind)
         separator(menu);
         pages(menu, profile.history, 30);
     };
-    if (kind == BookmarksMenu) pages(root, profile.bookmarks.Pages(), 1000);
-    else if (kind == TorMenu) {
+    if (kind == TorMenu) {
         auto status = torStatus();
         add(root, 0, status.c_str(), false);
         separator(root);
@@ -792,10 +807,24 @@ void Window::menu(unsigned kind)
                 add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
         }
         auto bookmarks = submenu(L"&Bookmarks");
-        add(bookmarks, ImportBrowser, L"&Import from another browser…");
-        add(bookmarks, ExportBookmarksFile, L"&Export bookmarks…", profile.bookmarks.Count());
+        const auto* marked = profile.bookmarks.FindURL(tab()->record.url);
+        add(bookmarks, Star, ((marked ? L"&Remove bookmark\t" : L"&Bookmark this page\t") + shortcutFor("bookmark")).c_str(), tab()->page && !tab()->failed);
+        add(bookmarks, EditBookmark, L"&Edit bookmark…", marked);
+        if (!compact) add(bookmarks, BookmarkTabs, L"Bookmark all &tabs…");
+        add(bookmarks, NewBookmarkFolder, L"New &folder…");
+        add(bookmarks, ShowBookmarks, (L"&Show all bookmarks\t" + shortcutFor("show-bookmarks")).c_str());
+        if (!compact) add(bookmarks, BookmarksBar, (L"Bookmarks &bar\t" + shortcutFor("bookmarks-bar")).c_str(), true, profile.showBookmarksBar);
         separator(bookmarks);
-        pages(bookmarks, profile.bookmarks.Pages(), 1000);
+        add(bookmarks, ImportBrowser, L"&Import from another browser…");
+        add(bookmarks, ExportBookmarksFile, L"E&xport bookmarks…", profile.bookmarks.Count());
+        separator(bookmarks);
+        const auto items = [&](const BookmarkNode& folder) { return BookmarkMenuFolder(folder, profile.bookmarks, profile.history); };
+        if (!profile.bookmarks.Bar().children.empty()) {
+            auto bar = CreatePopupMenu();
+            bookmarkItems(bar, items(profile.bookmarks.Bar()));
+            AppendMenuW(bookmarks, MF_POPUP, reinterpret_cast<UINT_PTR>(bar), L"On the ba&r");
+        }
+        if (profile.bookmarks.Bar().children.empty() || !profile.bookmarks.Other().children.empty()) bookmarkItems(bookmarks, items(profile.bookmarks.Other()));
         history(submenu(L"&History"));
         add(root, Downloads, L"&Downloads\tCtrl+J");
         separator(root);

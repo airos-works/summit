@@ -223,7 +223,7 @@ int Window::barsHeight() const
 {
     RECT client {};
     if (replacing) GetClientRect(hwnd, &client);
-    return px((vertical() || compact ? 0 : 38) + (finding ? 88 : 50) + (replacing ? replacing->height(client.right) : 0));
+    return px((vertical() || compact ? 0 : 38) + (finding ? 88 : 50) + (replacing ? replacing->height(client.right) : 0)) + bookmarksRow();
 }
 
 // The keyboard, a menu, a list or a drag needs them, or the pointer is at the

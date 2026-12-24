@@ -395,6 +395,9 @@ PreferencePage tabs(Application& app)
         layoutWindows(app);
         app.schedule();
     };
+    rows.push_back(toggle(app, "show-bookmarks-bar", L"Show the bookmarks bar under the toolbar", profile.showBookmarksBar, L"The folder Bookmarks Bar, once there is something in it."));
+    rows.back().words = L"favorites bar, bookmark toolbar";
+    rows.back().toggle = [&app](bool on) { app.showBookmarksBar(on); };
     rows.push_back(heading(L"Opening and closing"));
     rows.push_back(toggle(app, "tab-cards", L"Show a card with the page when pointing at a tab", tabs.hoverCards, L"Its address, memory use and, except in private windows, a picture of the page."));
     rows.push_back(toggle(app, "tab-switcher", L"Show cards of the tabs while Ctrl+Tab is held", tabs.switcherCards));

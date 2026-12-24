@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Bookmarks.h"
 #include "GroupPanel.h"
 #include "LiveFolders.h"
 #include "MainThread.h"
@@ -389,6 +390,7 @@ private:
         if (fKind == Message) return fKey == 1 ? window.notice() : fKey == 2 ? window.toast : window.tab()->failed ? window.tab()->failureText() : std::wstring();
         if (const auto* button = this->button(window)) {
             std::wstring help = button->help;
+            if (button->id >= BarEntry && button->id < BarEntryEnd) return help.substr(0, help.find(L'\n'));
             if (const auto at = help.rfind(L" ("); at != help.npos && help.ends_with(L')')) help.resize(at);
             return help;
         }
@@ -647,6 +649,8 @@ bool Window::chromeKey(unsigned key, bool shift)
         else if (auto* named = findTab(focusKey)) renameTab(*named);
         return true;
     case VK_DELETE:
+        if (const auto& all = app.profile.bookmarks.Bar().children; !focusInStrip && focusKey >= BarEntry && focusKey < BarEntryEnd && size_t(focusKey - BarEntry) < all.size())
+            deleteBookmark(*this, all[size_t(focusKey - BarEntry)].id);
         if (!focusInStrip) return true;
         if (folder) return true;
         if (group) closeGroup(-focusKey);

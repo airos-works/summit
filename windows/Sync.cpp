@@ -505,6 +505,7 @@ void WinSync::tick()
         app.setBlocker();
     }
     if (changed & sync::Preferences) app.tools->changed();
+    if (changed & sync::Bookmarks) app.bookmarksChanged();
     if (changed & sync::kProfileData) {
         for (auto& window : app.windows) {
             if (changed & sync::Preferences)

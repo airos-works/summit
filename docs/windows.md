@@ -86,7 +86,8 @@ that directory. Quit Summit before uninstalling.
   it shows ([how](#hidden-tabs-and-covered-windows-692)).
 * Ctrl+H opens the history search. Filter by title, address or local time.
   Each page shows up to 100 visits. Enter opens the selected result.
-* Ctrl+D toggles a bookmark, Ctrl+B opens bookmarks, Ctrl+F finds text and
+* Ctrl+D toggles a bookmark, Ctrl+B shows all of them and Ctrl+Shift+B the
+  [bookmarks bar](#bookmarks-936-931). Ctrl+F finds text and
   F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
 * Ctrl+Shift+N opens a private window with a separate, ephemeral data store.
   Closing the last private window discards that store. Files you download
@@ -424,6 +425,31 @@ The code is `windows/LiveFolders.cpp`: `LiveFolders` makes the requests for the 
 one window's list, a tree view so that screen readers know it. A folder counts as hidden while its window is
 minimized, on another desktop or wholly behind others. WebKit's C API does not give out cookies, so
 `src/core/EngineCookies` reads the ones for the site from the engine's own store (`Data\Cookies.sqlite`).
+
+## Bookmarks (#936, #931)
+
+Bookmarks are in folders, **Bookmarks Bar** and **Other Bookmarks** at the top, as on the other platforms
+([bookmarks.md](bookmarks.md)). Synced folders arrive as folders.
+
+* **Ctrl+B**, or **Bookmarks › Show all bookmarks** in the Summit menu, opens the shared page: search, folders, renaming,
+  editing, dragging and deleting. What you change there, in the menus and on the bar can be taken back with **Undo** in
+  the message that follows.
+* The **Bookmarks** menu has the folders as submenus, 300 entries in each at most; the page has all of them. Ctrl and a
+  click open an entry behind the tab. **Open all in tabs** is at a folder's end.
+* **Edit bookmark…** (also a right click on the star) has the name, address, folder, tags, keywords and description.
+  **Bookmark all tabs…** asks for the name of a new folder and where to put it.
+* The **bookmarks bar** under the toolbar shows the folder of that name once there is something in it. A click opens an
+  entry; Ctrl or the middle button opens it in a new tab; a folder opens as a menu; what does not fit is behind the arrow
+  at the end. Drag entries to move them or put them into a folder, and drop tabs and links on the bar to bookmark them.
+  A right click has open, edit, move and delete. Ctrl+Shift+B, **Bookmarks › Bookmarks bar** and Preferences › Tabs
+  show or hide it.
+* With the keyboard: F6 to the toolbar and the arrow keys to an entry; Enter opens it, Shift+F10 has its menu, with
+  **Move left** and **Move right**, and Delete deletes it.
+* Bookmarklets run in the web page that is shown.
+
+The page is a file in the profile (`Pages`), written again each time it loads and removed when Summit closes: the engine's
+interface for Windows has no addresses of an application's own. Its changes are links with a word that is made at each
+start and that only the page knows. Code: `windows/Bookmarks.cpp`, `windows/BookmarkBar.cpp`.
 
 ## Import from another browser
 

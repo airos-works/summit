@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Bookmarks.h"
 #include "SiteWarnings.h"
 #include "DeviceTabs.h"
 #include "Extensions.h"
@@ -76,7 +77,7 @@ void Tab::load()
     WKPageRestoreFromSessionState(page, data.get());
     // A state without a page, or from another version of the engine.
     // The engine would refuse a local file that it restores (loadURL).
-    if (saved.url.starts_with("file:") || (urlString(adopt(WKPageCopyActiveURL(page)).get()).empty() && urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty()))
+    if (saved.url.starts_with("file:") || BookmarkPages::is(saved.url) || (urlString(adopt(WKPageCopyActiveURL(page)).get()).empty() && urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty()))
         loadURL(page, saved.url);
     changed();
 }

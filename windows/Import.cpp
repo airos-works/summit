@@ -423,8 +423,7 @@ private:
             if (!bookmarks) notes.push_back(got.bookmarks.source + " has no bookmarks to import.");
             if (!history && got.file.empty()) notes.push_back(got.bookmarks.source + " has no history to import.");
             if (changed) {
-                app.schedule();
-                for (auto& window : app.windows) if (!window->closing) window->chrome();
+                app.bookmarksChanged();
             }
         } else if (!got.bookmarksError.empty()) notes.push_back(got.bookmarksError);
         for (auto& note : got.imported.notes) notes.push_back(std::move(note));

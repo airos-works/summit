@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Bookmarks.h"
 #include "SiteWarnings.h"
 #include "core/LinkPrivacy.h"
 #include "core/LoadError.h"
@@ -130,6 +131,7 @@ void Tab::connect()
     nav.decidePolicyForNavigationAction = [](WKPageRef sender, WKNavigationActionRef action,
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (from(info).warned(action, listener)) return;
+        if (from(info).window.app.bookmarkPages->navigation(from(info), action, listener)) return;
         if (WKNavigationActionShouldPerformDownload(action)) {
             const auto file = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
             if (from(info).overHttps(file).empty()) WKFramePolicyListenerDownload(listener);
@@ -207,7 +209,7 @@ void Tab::connect()
             tab.window.noticeChanged(tab);
         }
         // Not the load that was asked for.
-        if (!tab.asked.empty() && withoutScheme(urlString(adopt(WKPageCopyProvisionalURL(tab.page)).get()))
+        if (!tab.asked.empty() && withoutScheme(tab.window.app.bookmarkPages->address(urlString(adopt(WKPageCopyProvisionalURL(tab.page)).get())))
             != withoutScheme(urlString(adopt(WKURLCreateWithUTF8CString(tab.asked.c_str())).get()))) tab.asked.clear();
         tab.addressChanged();
         tab.window.app.tools->starting(tab);
@@ -587,7 +589,7 @@ std::string Tab::arrivedURL() const
     const auto url = [](WKURLRef value) { return urlString(adopt(value).get()); };
     // The active address is that of the load under way, if there is one.
     const bool going = !url(WKPageCopyPendingAPIRequestURL(page)).empty() || !url(WKPageCopyProvisionalURL(page)).empty();
-    return url(going ? WKPageCopyCommittedURL(page) : WKPageCopyActiveURL(page));
+    return window.app.bookmarkPages->address(url(going ? WKPageCopyCommittedURL(page) : WKPageCopyActiveURL(page)));
 }
 
 void Tab::reload(bool fromOrigin)
@@ -742,6 +744,7 @@ void Tab::finished()
         window.app.schedule();
     }
     changed();
+    window.app.bookmarkPages->finished(*this);
 }
 
 void Tab::fail(WKErrorRef reason)
@@ -772,7 +775,7 @@ void Tab::fail(WKErrorRef reason)
         const auto domain = utf8(string(adopt(WKErrorCopyDomain(reason)).get()));
         if (ClassifyLoadFailure(domain, code) == LoadFailure::None) return changed();
         auto url = urlString(adopt(WKErrorCopyFailingURL(reason)).get());
-        if (!url.empty()) record.url = url;
+        if (!url.empty()) record.url = window.app.bookmarkPages->address(url);
         explainFailure(domain, code, record.url, string(adopt(WKErrorCopyLocalizedDescription(reason)).get()));
         if (!window.tor && window.app.proxyApplied.mode == "pac") {
             error = L"Nothing was sent: Windows uses a proxy script.";

@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Bookmarks.h"
 #include "CrashNotes.h"
 #include "FilterLists.h"
 #include "Share.h"
@@ -338,8 +339,7 @@ void Window::navigate(std::string url)
     dismiss();
     closeFind();
     if (url == "summit:history") { showHistory(); return; }
-    if (url == "summit:bookmarks") { menu(BookmarksMenu); return; }
-    if (url.starts_with("summit:") && url != "summit:home") {
+    if (url.starts_with("summit:") && url != "summit:home" && !BookmarkPages::is(url)) {
         MessageBoxW(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
         return;
     }
@@ -532,7 +532,7 @@ void Window::command(unsigned id)
     auto& profile = app.profile;
     hideSearchButton();
     // What opens at the bars, or shows there, brings them back.
-    if (lift && (id == Star || id == Menu || id == TabList || id == BookmarksMenu || id == HistoryMenu || id == ExtensionMenu || id == TorMenu || id == TranslateMenu)) showBars();
+    if (lift && (id == Star || id == Menu || id == TabList || id == HistoryMenu || id == ExtensionMenu || id == TorMenu || id == TranslateMenu)) showBars();
     if (compact)
         switch (id) {
         // For the tabs of the browser window.
@@ -568,10 +568,17 @@ void Window::command(unsigned id)
     case Star:
         if (page && !tab()->failed) {
             if (!profile.RemoveBookmark(tab()->record.url)) profile.AddBookmark(tab()->record, false);
-            app.schedule();
-            chrome();
+            app.bookmarksChanged();
         }
         break;
+    case ShowBookmarks: showBookmarks(); break;
+    case EditBookmark:
+        if (const auto* node = profile.bookmarks.FindURL(tab()->record.url)) editBookmark(*this, node->id);
+        break;
+    case BookmarkTabs: bookmarkTabs(*this); break;
+    case NewBookmarkFolder: makeBookmarkFolder(*this); break;
+    case BookmarksBar: app.showBookmarksBar(!profile.showBookmarksBar); break;
+    case BarMore: openBarEntry(id, false); break;
     case NewTab: open(); break;
     case CloseTab: closeByUser(tab()); break;
     case UndoClose:
@@ -671,8 +678,8 @@ void Window::command(unsigned id)
     case EndFind: showFind(false); break;
     case Fullscreen: toggleFullscreen(); break;
     case TabList:
-    case Menu:
-    case BookmarksMenu: menu(id); break;
+    case Menu: menu(id); break;
+    case BookmarksMenu: showBookmarks(); break;
     case HistoryMenu: showHistory(); break;
     case ExtensionMenu:
     case ManageExtensions:
@@ -752,6 +759,10 @@ void Window::command(unsigned id)
         invalidate();
         break;
     default:
+        if (id >= BarEntry && id < BarEntryEnd) {
+            openBarEntry(id, GetKeyState(VK_CONTROL) < 0);
+            break;
+        }
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
@@ -774,7 +785,7 @@ void Window::command(unsigned id)
             app.schedule();
         } else if (id >= TorBridges && id - TorBridges < summit::tor::BridgeChoices().size())
             app.setTorBridges(summit::tor::BridgeChoices()[id - TorBridges].id);
-        else if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) navigate(menuURLs[id - ChoosePage]);
+        else if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) openBookmark(menuURLs[id - ChoosePage], GetKeyState(VK_CONTROL) < 0);
         else if (id >= ChooseTab && id < ChoosePage) select(id - ChooseTab);
         else if (id >= AgentProvider && id - AgentProvider < UserAgentPresets().size()) {
             profile.userAgent = UserAgentPresets()[id - AgentProvider].id;
@@ -1116,6 +1127,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_CAPTURECHANGED:
         if (reinterpret_cast<HWND>(l) != hwnd && (drag.key || drag.resizing)) endDrag(false);
         if (reinterpret_cast<HWND>(l) != hwnd) endSplitter();
+        if (reinterpret_cast<HWND>(l) != hwnd) endBarDrag();
         if (reinterpret_cast<HWND>(l) != hwnd && gesture.strokes.Active()) endGesture();
         return 0;
     case WM_NOTIFY:
@@ -1133,6 +1145,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             }
             return 0;
         }
+        if (focusKey && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd && barContextMenu({}, true)) return 0;
         if ((focusKey == Back || focusKey == Forward) && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
             stepsMenu(unsigned(focusKey));
             return 0;
@@ -1199,6 +1212,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         return TRUE;
     case WM_MOUSEMOVE: {
         if (splitMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
+        if (barMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) {
             if (hover) InvalidateRect(hwnd, &tabRow, FALSE);
             hover = 0;
@@ -1225,6 +1239,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
         if (splitMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
+        barMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         heldButton = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         if (heldButton == Back || heldButton == Forward) SetTimer(hwnd, holdTimer, 500, nullptr);
@@ -1235,7 +1250,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         KillTimer(hwnd, holdTimer);
         if (msg == WM_LBUTTONUP && splitMouse(msg, point)) return 0;
+        if (barMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
+        if (msg == WM_RBUTTONUP && barContextMenu(point, false)) return 0;
         // A pane without a page has no window of its own.
         if (const auto* shown = shownTiling(); shown && PtInRect(&pageRect, point))
             for (auto id : shown->Tabs())
@@ -1255,7 +1272,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         else if (id == ReaderView) {
             ClientToScreen(hwnd, &point);
             readerMenu(point);
-        } else if (msg == WM_RBUTTONUP && (id == Back || id == Forward)) stepsMenu(id);
+        } else if (msg == WM_MBUTTONUP && id >= BarEntry && id < BarEntryEnd) openBarEntry(id, true);
+        else if (msg == WM_RBUTTONUP && id == Star) command(EditBookmark);
+        else if (msg == WM_RBUTTONUP && (id == Back || id == Forward)) stepsMenu(id);
         else if (id == TranslateMenu) command(id);
         return 0;
     }

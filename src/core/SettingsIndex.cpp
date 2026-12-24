@@ -70,7 +70,7 @@ const std::vector<Setting> kSettings {
         "Check for a new build of Summit once a day", "", "", "Automatically install updates"},
     {"vertical-tabs", "Show vertical tabs on the left", "general", "sidebar, side tabs, tab list, appearance", All4},
     {"tab-icons-only", "Show only icons in the vertical tabs", "general", "collapse sidebar, narrow sidebar, tab icons, appearance", W},
-    {"show-bookmarks-bar", "Show the bookmarks bar under the toolbar", "general", "favorites bar, bookmark toolbar, appearance", D},
+    {"show-bookmarks-bar", "Show the bookmarks bar under the toolbar", "general", "favorites bar, bookmark toolbar, appearance", All4},
     {"website-colors", "Use website colours for the toolbar and the selected tab", "general", "website colors, theme, tint, appearance", D},
     {"style-haiku", "Look of buttons and tabs", "general", "theme, style, appearance, haiku, safari", A, "Haiku: buttons and tabs like other Haiku applications"},
     {"style-safari", "Safari-like toolbar and tabs", "general", "theme, style, appearance, flat toolbar", A, "Safari-like: a flat toolbar with the tabs underneath"},

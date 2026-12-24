@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Bookmarks.h"
 #include "CrashNotes.h"
 #include "SiteWarnings.h"
 #include "DeviceTabs.h"
@@ -123,8 +124,10 @@ std::string urlString(WKURLRef url)
     return url ? utf8(string(adopt(WKURLCopyString(url)).get())) : std::string();
 }
 
-void loadURL(WKPageRef page, const std::string& url)
+void loadURL(WKPageRef page, const std::string& address)
 {
+    const auto file = application && application->bookmarkPages ? application->bookmarkPages->file(address) : std::string();
+    const auto& url = file.empty() ? address : file;
     auto target = adopt(WKURLCreateWithUTF8CString(url.c_str()));
     // The engine lets a page read "/", which no path on a drive is below.
     if (url.size() > 10 && url.starts_with("file:///") && std::isalpha(static_cast<unsigned char>(url[8])) && url[9] == ':' && url[10] == '/') {
@@ -322,6 +325,7 @@ Application::Application()
     if (startup.entry) startup.context = startup.now();
     startIcons(path.parent_path() / L"Icons");
     downloads = std::make_unique<DownloadList>(*this);
+    bookmarkPages = std::make_unique<BookmarkPages>(*this);
     takeProxy();
     watchProxy();
     startBlocker();
