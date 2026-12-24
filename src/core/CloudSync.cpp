@@ -661,6 +661,9 @@ std::string Service::Impl::Sync(Transport& remote)
         account->receipt.clear();
         account->Save(path);
     }
+    const bool startedAgain = secrets && stores.startedAgain && stores.startedAgain();
+    if (startedAgain)
+        std::erase_if(account->checkpoint.baseline, [](const auto& row) { return row.first.starts_with("l/") || row.first.starts_with("k/"); });
     const auto previous = archive.clock;
     auto result = Merge(archive, account->checkpoint, before, groups, account->device, choices);
     Check();
@@ -722,6 +725,7 @@ std::string Service::Impl::Sync(Transport& remote)
     account->receipt.clear();
     account->lastSync = std::time(nullptr);
     account->Save(path);
+    if (startedAgain && stores.merged) stores.merged();
 
     // Only snapshots actually read, authenticated and included in the
     // verified replacement can be retired. Concurrent writes remain.

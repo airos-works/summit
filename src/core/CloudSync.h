@@ -114,6 +114,12 @@ struct Stores {
     std::function<void(bool)> enablePasskeyBackup;
     std::function<bool(uint32_t categories, Secrets&)> read;
     std::function<bool(uint32_t categories, const Secrets& expected, const Secrets& replacement)> save;
+    // Optional, on the worker: whether the store began anew since the last
+    // sync (its file was lost, or cannot be opened any more). What it lacks
+    // then comes back from the vault, instead of being deleted there. merged
+    // is called after a sync that took it in.
+    std::function<bool()> startedAgain;
+    std::function<void()> merged;
     // Optional, on the worker. Seals (or opens) the keys of an unlocked
     // vault with a key only this app can use on this device (Android
     // Keystore, the air/OS password vault, the Linux Secret Service,

@@ -156,6 +156,8 @@ struct WinSync::Impl {
         stores.save = [this](uint32_t groups, const sync::Secrets& before, const sync::Secrets& after) {
             return store.Replace(groups, before, after);
         };
+        stores.startedAgain = [this] { return store.StartedAgain(); };
+        stores.merged = [this] { store.Merged(); };
         wchar_t path[32768];
         auto size = GetModuleFileNameW(nullptr, path, std::size(path));
         auto helper = fs::path(std::wstring(path, size)).replace_filename(L"summit-rclone.exe");

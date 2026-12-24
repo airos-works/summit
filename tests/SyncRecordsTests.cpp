@@ -301,6 +301,54 @@ static void PhoneAndWindowsStore()
     CHECK(!store.Read(Logins | Passkeys, existing));
 }
 
+static void NewListOfSignIns()
+{
+    const auto folder = std::filesystem::temp_directory_path() / ("sign-ins-" + Hex(RandomBytes(16)));
+    std::filesystem::create_directories(folder);
+    const auto path = folder / "sign-ins.bin";
+    char account = 'a';
+    const LocalSignIns::Protect protect = [&](bool seal, std::string_view input, std::string& out) {
+        if (!seal && (input.empty() || input.front() != account)) return false;
+        out = seal ? account + std::string(input) : std::string(input.substr(1));
+        return true;
+    };
+    const auto bytes = [](const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string {std::istreambuf_iterator<char>(in), {}};
+    };
+    const Login one {"https://one.example", "sam", "first"}, two {"https://one.example", "pat", "second"};
+    std::vector<Login> all;
+    {
+        LocalSignIns store(path, protect);
+        CHECK(store.StartedAgain() && !store.Unopenable() && store.SetAside().empty());
+        CHECK(store.Save(one) && store.Save(two) && store.StartedAgain());
+        CHECK(store.Merged() && !store.StartedAgain());
+        CHECK(store.Change(one.origin, one.user, {one.origin, "sam", "other"}));
+        CHECK(!store.Change(one.origin, one.user, {one.origin, "pat", "other"}) && !store.Change(one.origin, "nobody", one));
+        CHECK(!store.Change(one.origin, one.user, {"https://two.example", "sam", "other"}) && !store.Change(one.origin, one.user, {one.origin, "sam", ""}));
+        CHECK(store.Change(one.origin, one.user, {one.origin, "samuel", "other"}));
+        CHECK(store.All(all) && all.size() == 2 && std::ranges::count(all, Login {one.origin, "samuel", "other"}) == 1);
+        CHECK(!store.StartedAgain());
+    }
+    // The same files for another account of the system.
+    const auto before = bytes(path);
+    account = 'b';
+    LocalSignIns store(path, protect);
+    CHECK(store.Unopenable() && !store.StartedAgain() && !store.Merged());
+    LocalSignIns::Added added;
+    CHECK(!store.Save(one) && !store.All(all) && !store.Add({one}, added) && !store.Change(one.origin, "samuel", one));
+    CHECK(!store.Forget(one.origin, "samuel") && bytes(path) == before);
+    std::ofstream(folder / "sign-ins-old-1.bin") << "earlier";
+    const auto kept = store.SetAside();
+    CHECK(kept == folder / "sign-ins-old-2.bin" && bytes(kept) == before && bytes(folder / "sign-ins-old-1.bin") == "earlier");
+    CHECK(!store.Unopenable() && store.StartedAgain() && store.All(all) && all.empty());
+    CHECK(store.Save(one) && store.StartedAgain() && store.SetAside().empty());
+    // A file that goes while Summit runs is a fault, not an empty list.
+    std::filesystem::remove(path);
+    CHECK(!store.All(all) && !store.Unopenable() && !store.Save(two));
+    std::filesystem::remove_all(folder);
+}
+
 static void DifferentVersions()
 {
     Archive drive;
@@ -635,6 +683,7 @@ int main()
     OpenTabs();
     LateHistoryTitle();
     PhoneAndWindowsStore();
+    NewListOfSignIns();
     IndependentSites();
     DifferentVersions();
     Spaces();

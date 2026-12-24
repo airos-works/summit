@@ -60,6 +60,8 @@ struct Browser {
     // A stand-in for Android Keystore: unavailable while the phone is locked.
     bool phoneLocked = false;
     unsigned reads = 0;
+    // The sign-in store's file was lost, or could not be opened any more.
+    bool startedAgain = false;
     std::vector<SyncedTab> tabs;
     summit::ProfileWriter writer;
     std::unique_ptr<Service> service;
@@ -88,6 +90,8 @@ struct Browser {
             secrets = after;
             return true;
         };
+        stores.startedAgain = [this] { return startedAgain; };
+        stores.merged = [this] { startedAgain = false; };
         if (!name.empty()) {
             stores.openTabs = [this] { return tabs; };
             stores.deviceName = std::move(name);
@@ -575,6 +579,58 @@ static void Conflicts(const fs::path& helper, const fs::path& root, const std::s
     CHECK(a.secrets == b.secrets);
 }
 
+static void NewStore(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "new-store", true);
+    setup.categories = Logins;
+    Browser a(root / "a", helper), b(root / "b", helper);
+    const Login one {"https://one.example", "sam", "first"}, two {"https://two.example", "sam", "second"},
+        three {"https://three.example", "sam", "third"};
+    a.secrets.logins = {one, two};
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    // Saved before Sync was connected, one of them on both devices.
+    b.secrets.logins = {two, three};
+    b.service->Connect(setup);
+    b.Wait();
+    CHECK(b.secrets.logins.size() == 3);
+    auto sync = [](Browser& browser) { browser.service->SyncNow(); browser.Wait(); };
+    sync(a);
+    const auto count = [](const Browser& browser, const Login& login) { return std::ranges::count(browser.secrets.logins, login); };
+    CHECK(a.secrets.logins.size() == 3 && count(a, one) == 1 && count(a, two) == 1 && count(a, three) == 1);
+    // The store of one device starts again, and gets a new sign-in first.
+    const Login four {"https://four.example", "sam", "fourth"};
+    b.secrets.logins = {four};
+    b.startedAgain = true;
+    sync(b);
+    CHECK(!b.startedAgain && b.secrets.logins.size() == 4 && count(b, one) == 1 && count(b, four) == 1);
+    sync(a);
+    CHECK(a.secrets == b.secrets);
+    // From then on what is missing was deleted.
+    std::erase(b.secrets.logins, one);
+    sync(b);
+    sync(a);
+    CHECK(a.secrets.logins.size() == 3 && !count(a, one));
+    // A changed password stays a question, also for a new store.
+    b.secrets.logins = {{two.origin, two.user, "changed"}};
+    b.startedAgain = true;
+    b.service->SyncNow();
+    CHECK(!b.Wait(false).passwordConflict.empty() && b.startedAgain && b.secrets.logins.size() == 1);
+    b.service->ResolvePassword(true);
+    b.Wait();
+    CHECK(!b.startedAgain && b.secrets.logins.size() == 3);
+    sync(a);
+    CHECK(a.secrets == b.secrets && count(a, {two.origin, two.user, "changed"}) == 1);
+    // Disconnected and joined again: neither lost nor doubled.
+    b.service->Disconnect();
+    b.Wait();
+    b.service->Connect(setup);
+    b.Wait();
+    sync(a);
+    CHECK(a.secrets == b.secrets && a.secrets.logins.size() == 3);
+}
+
 int main(int argc, char** argv)
 {
     CHECK(argc == 5);
@@ -756,6 +812,7 @@ int main(int argc, char** argv)
     c.service->Cancel();
     CHECK(!c.Wait().connected && !fs::exists(c.root / "sync-account.bin"));
     Conflicts(helper, root / "conflicts", url);
+    NewStore(helper, root / "new-store", url);
     ConcurrentWriters(helper, root / "parallel", url);
     Nextcloud(helper, root / "nextcloud", drive, url);
     Intervals(helper, root / "intervals", url);

@@ -60,18 +60,25 @@ Secrets LocalSignIns::Data::Selected(uint32_t categories) const
     return selected;
 }
 
-bool LocalSignIns::Load(Data& data)
+bool LocalSignIns::Load(Data& data, Problem* problem)
 {
+    if (problem) *problem = Problem::Reading;
     try {
-        if (!std::filesystem::exists(fPath)) return !fOpened;
+        if (!std::filesystem::exists(fPath)) {
+            data.fresh = true;
+            return !fOpened;
+        }
         std::ifstream file(fPath, std::ios::binary | std::ios::ate);
         const auto size = file.tellg();
         if (!file || size <= 0 || static_cast<size_t>(size) > kMaxFile) return false;
         std::string bytes(static_cast<size_t>(size), '\0'), clear;
-        if (!file.seekg(0).read(bytes.data(), size) || !fProtect(false, bytes, clear) || clear.size() > kMaxFile) return false;
+        if (!file.seekg(0).read(bytes.data(), size)) return false;
+        if (problem) *problem = Problem::Opening;
+        if (!fProtect(false, bytes, clear) || clear.size() > kMaxFile) return false;
         auto doc = Json::from_cbor(clear, true, false);
         Erase(clear);
         if (doc.at("version") != 1 || !doc.at("logins").is_array() || !doc.at("keys").is_array()) return false;
+        data.fresh = doc.value("fresh", false);
         std::set<ID> logins, keys;
         for (const auto& row : doc.at("logins")) {
             Login login {row.at("origin"), row.at("user"), row.at("password")};
@@ -87,6 +94,7 @@ bool LocalSignIns::Load(Data& data)
             data.keys.push_back(std::move(key));
         }
         fOpened = true;
+        if (problem) *problem = Problem::None;
         return true;
     } catch (...) {
         return false;
@@ -109,7 +117,9 @@ bool LocalSignIns::Write(const Data& data)
                 {"hidden", p.hidden}, {"eligible", item.eligible}, {"backedUp", item.backedUp}, {"id", Binary(p.id)},
                 {"handle", Binary(p.handle)}, {"key", Binary(p.key)}, {"prf", Binary(p.prf)}, {"blob", Binary(p.blob)}});
         }
-        auto clear = Json::to_cbor(Json{{"version", 1}, {"logins", std::move(logins)}, {"keys", std::move(keys)}});
+        Json document {{"version", 1}, {"logins", std::move(logins)}, {"keys", std::move(keys)}};
+        if (data.fresh) document["fresh"] = true;
+        auto clear = Json::to_cbor(document);
         std::string encrypted;
         const bool ok = clear.size() <= kMaxFile
             && fProtect(true, {reinterpret_cast<const char*>(clear.data()), clear.size()}, encrypted);
@@ -271,5 +281,77 @@ bool LocalSignIns::Forget(const std::string& origin, const std::string& user)
     Data data;
     if (!Load(data)) return false;
     return std::erase_if(data.logins, [&](auto& login) { return login.origin == origin && login.user == user; }) && Write(data);
+}
+
+bool LocalSignIns::All(std::vector<Login>& out)
+{
+    std::lock_guard lock(fMutex);
+    Data data;
+    if (!Load(data)) return false;
+    out.swap(data.logins);
+    return true;
+}
+
+bool LocalSignIns::Change(const std::string& origin, const std::string& user, const Login& after)
+{
+    std::lock_guard lock(fMutex);
+    Data data;
+    if (!ValidLogin(after) || after.origin != origin || !Load(data)) return false;
+    Login* found = nullptr;
+    for (auto& login : data.logins) {
+        if (login.origin != origin) continue;
+        if (login.user == user) found = &login;
+        else if (login.user == after.user) return false;
+    }
+    if (!found) return false;
+    Erase(found->password);
+    *found = after;
+    return Write(data);
+}
+
+bool LocalSignIns::Unopenable()
+{
+    std::lock_guard lock(fMutex);
+    Data data;
+    Problem problem = Problem::None;
+    return !Load(data, &problem) && problem == Problem::Opening;
+}
+
+std::filesystem::path LocalSignIns::SetAside()
+{
+    std::lock_guard lock(fMutex);
+    Data data;
+    Problem problem = Problem::None;
+    if (Load(data, &problem) || problem != Problem::Opening) return {};
+    for (int number = 1; number < 1000; ++number) {
+        auto name = fPath.stem();
+        name += "-old-" + std::to_string(number);
+        name += fPath.extension();
+        const auto kept = fPath.parent_path() / name;
+        std::error_code error;
+        if (std::filesystem::exists(kept, error) || error) continue;
+        std::filesystem::rename(fPath, kept, error);
+        if (error) return {};
+        fOpened = false;
+        return kept;
+    }
+    return {};
+}
+
+bool LocalSignIns::StartedAgain()
+{
+    std::lock_guard lock(fMutex);
+    Data data;
+    return Load(data) && data.fresh;
+}
+
+bool LocalSignIns::Merged()
+{
+    std::lock_guard lock(fMutex);
+    Data data;
+    if (!Load(data)) return false;
+    if (!data.fresh) return true;
+    data.fresh = false;
+    return Write(data);
 }
 }
