@@ -433,6 +433,13 @@ void BrowserWindow::StepTabChange(bool redo)
         // between those of a group.
         if (!standIn && !reopened->empty())
             std::stable_partition(order.begin(), order.end(), [&](int64 id) { return id != fStandInTab; });
+        // Nor any other one opened since (#920).
+        KeepGroupsWhole(order, saved, [&](int64 id) {
+            const auto* tab = FindTabByID(id);
+            int64 outer = tab ? tab->group : 0;
+            for (auto* group = FindTabGroup(outer); group && group->parent; group = FindTabGroup(outer)) outer = group->parent;
+            return outer;
+        });
         for (size_t i = 0; i < order.size(); ++i) if (order[i] != open[i]) moved.push_back(order[i]);
         for (const int64 id : order)
             strip.push_back(std::move(*std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; })));

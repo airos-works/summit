@@ -105,6 +105,15 @@ int main()
     Expect(OrderAfterUndo(Ids { 1, 9, 3, 8 }, Ids { 3, 2, 1 }) == Ids { 3, 8, 1, 9 }, "closed since, opened since");
     Expect(OrderAfterUndo(Ids { 9, 8, 1 }, Ids { 1 }) == Ids { 9, 8, 1 }, "opened first");
     Expect(OrderAfterUndo(Ids { 1, 2 }, Ids { }) == Ids { 1, 2 }, "nothing saved");
+    // Tabs below 10 are in group 1, those from 20 in group 2.
+    auto whole = [](Ids order, const Ids& saved) {
+        KeepGroupsWhole(order, saved, [](int id) { return id < 10 ? 1 : id >= 20 ? 2 : 0; });
+        return order;
+    };
+    Expect(whole({ 1, 11, 2, 12, 3, 13 }, { 1, 2, 3 }) == Ids { 1, 2, 3, 11, 12, 13 }, "opened since: behind the group");
+    Expect(whole({ 11, 1, 2, 12, 21, 22 }, { 1, 2, 21, 22 }) == Ids { 11, 1, 2, 12, 21, 22 }, "beside the groups: where they are");
+    Expect(whole({ 1, 11, 2, 21, 12, 22 }, { 1, 2, 21, 22 }) == Ids { 1, 2, 11, 21, 22, 12 }, "each behind its group");
+    Expect(whole({ 1, 4, 2 }, { 1, 2 }) == Ids { 1, 4, 2 }, "opened since in the group");
 
     // The session keeps names and icons, for closed tabs too.
     Profile profile;
