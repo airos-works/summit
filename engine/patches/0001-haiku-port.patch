@@ -199726,7 +199726,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..eaab33e0097019b5e8e5a187d359c612e1fed365 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..5e1a76dea735e6c6bb1855fd2b37cef87aed4bdd 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,28 @@
@@ -200122,7 +200122,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..eaab33e0097019b5e8e5a187d359c612
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3960,181 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3960,192 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -200197,6 +200197,17 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..eaab33e0097019b5e8e5a187d359c612
 +{
 +    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
 +    getPage(webView).setPageZoomFactor(zoom > 0 ? zoom : 1);
++}
++
++// Clear History (summit#915): forgets the pages Back and Forward lead to. The
++// page that shows stays, as the only entry; a page that has loaded nothing is
++// left alone.
++extern "C" WEBKIT_API void webkit_summit_web_view_clear_back_forward_list(WebKitWebView*);
++
++void webkit_summit_web_view_clear_back_forward_list(WebKitWebView* webView)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    protect(getPage(webView).backForwardList())->clear();
 +}
 +
 +// The main frame's scroll offset in CSS pixels, each time the page scrolls
@@ -200304,7 +200315,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..eaab33e0097019b5e8e5a187d359c612
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6677,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6688,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -205082,10 +205093,10 @@ index 0000000000000000000000000000000000000000..62263c2e72b3e1d79a0967d6c0859921
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitSessionState.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitSessionState.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..50f7ec3ddadadcc623543021e231dcd1c52ab99b
+index 0000000000000000000000000000000000000000..e431ed90cb3798ced4492b471e15313b243fd4d9
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitSessionState.cpp
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,377 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// A tab's back/forward list as bytes the browser keeps with its session, closed
@@ -205105,6 +205116,7 @@ index 0000000000000000000000000000000000000000..50f7ec3ddadadcc623543021e231dcd1
 +#include "WebKitView.h"
 +
 +#include "SessionState.h"
++#include "WebBackForwardList.h"
 +#include "WebPageProxy.h"
 +#include "WebViewPrivate.h"
 +#include "WebViewStateHaiku.h"
@@ -205448,6 +205460,19 @@ index 0000000000000000000000000000000000000000..50f7ec3ddadadcc623543021e231dcd1
 +        client->restoreSessionStateHaiku(WTF::move(restored));
 +    });
 +    return B_OK;
++}
++
++void BWebKitView::ClearBackForwardList()
++{
++    if (m_status != B_OK)
++        return;
++    RunLoop::mainSingleton().dispatch([state = m_state] {
++        RefPtr<WebView> client = state->closed ? nullptr : state->client;
++        RefPtr page = client ? client->page() : nullptr;
++        if (!page || page->isClosed())
++            return;
++        protect(page->backForwardList())->clear();
++    });
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitVersion.h.in b/Source/WebKit/UIProcess/API/haiku/WebKitVersion.h.in
 new file mode 100644
@@ -207194,10 +207219,10 @@ index 0000000000000000000000000000000000000000..5a514c2908d2cce005eb49ea1f12ac83
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8f0276b129ecb3d7a3695e3ade6e9610ab800fa
+index 0000000000000000000000000000000000000000..ea0697acb9c6a396cf7596ca0101f53b39628e87
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,887 @@
+@@ -0,0 +1,892 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -207753,6 +207778,11 @@ index 0000000000000000000000000000000000000000..d8f0276b129ecb3d7a3695e3ade6e961
 +    // the blob is not a valid one: nothing is done, and the host loads the
 +    // tab's address instead. Any thread.
 +    status_t RestoreSessionState(const void* data, size_t size);
++    // Clear History (#915): forgets the pages Back and Forward lead to. The
++    // page that shows stays, as the only entry; its history.state and place
++    // are kept. SessionState() gives the short list once WebKit's main thread
++    // has done this, so it can be called right after. Any thread.
++    void ClearBackForwardList();
 +    // For the word of the last context menu that reported "misspelled":
 +    // replace it with word (B_WEBKIT_SPELLING_REPLACE), accept it in every
 +    // page until the browser quits (IGNORE), or add it to the word list
