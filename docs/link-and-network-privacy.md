@@ -962,8 +962,8 @@ From the privacy audit of 5 December 2026 (#406).
   address's space (`ResourceResponseCurl.cpp`; through a proxy the URL's
   host decides). Any public site may ask (as in Chrome; Brave asks only for
   sites on a list). Pages on the local network or this computer, `file:`
-  and Summit's own pages reach local addresses as before; so do extension
-  pages, which do not have the check. A public page that is not a secure
+  and Summit's own pages reach local addresses as before; extensions reach
+  the hosts they were granted (below). A public page that is not a secure
   context (http) cannot reach them at all. On air/OS the request is stopped
   before anything is sent once the connection's address turns out to be
   local, asked about, and sent again if allowed; WebSockets ask before the
@@ -978,6 +978,13 @@ From the privacy audit of 5 December 2026 (#406).
   addresses and localhost, but the proxy resolves other names. Tor tabs
   refuse local connection prompts. The app keeps track of the answer's
   lifetime so expiring or removing a grant takes effect on the next load.
+- **Extensions**: the background worker, pages and pop-up of an extension reach
+  a host on this computer or the local network when the person granted the
+  extension that host (at installation or later), without another question.
+  Without the grant they are refused, also where the server allows it with CORS
+  headers, and the console names the missing `host_permissions`. A grant taken
+  back holds from the next request on. Content scripts have their page's rules.
+  Test: `tests/fixtures/local-network-extension`.
 - **Service workers and shared workers** are judged as their own context,
   for their loads (#551) and their WebSockets (#555): the network process
   checks that the worker runs in the process that sent the load or opened the

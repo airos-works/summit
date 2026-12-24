@@ -1,0 +1,10 @@
+{
+    "manifest_version": 3,
+    "name": "Local network test",
+    "version": "1.0",
+    "background": { "service_worker": "worker.js" },
+    "permissions": ["storage", "tabs"],
+    "host_permissions": ["http://127.0.0.2/*"],
+    "optional_host_permissions": ["http://127.0.0.4/*"],
+    "content_scripts": [{ "matches": ["http://127.0.0.5/page"], "js": ["content.js"] }]
+}
