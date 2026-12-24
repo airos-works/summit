@@ -16046,10 +16046,18 @@ index 5d935c5a13416b1d042d737ec4c9728e095ffec6..1ff5a724b655c84a6d65d5ef5a38927e
  [
      Conditional=MEDIA_STREAM,
 diff --git a/Source/WebCore/Modules/mediastream/PeerConnectionBackend.cpp b/Source/WebCore/Modules/mediastream/PeerConnectionBackend.cpp
-index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc6030e27d 100644
+index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..a2a04986068319d747bef9e725af7948996896a7 100644
 --- a/Source/WebCore/Modules/mediastream/PeerConnectionBackend.cpp
 +++ b/Source/WebCore/Modules/mediastream/PeerConnectionBackend.cpp
-@@ -323,11 +323,11 @@ void PeerConnectionBackend::createAnswerFailed(Exception&& exception)
+@@ -44,6 +44,7 @@
+ #include "RTCDtlsTransport.h"
+ #include "RTCIceCandidate.h"
+ #include "RTCPeerConnection.h"
++#include "RTCPeerConnectionIceErrorEvent.h"
+ #include "RTCPeerConnectionIceEvent.h"
+ #include "RTCRtpCapabilities.h"
+ #include "RTCSctpTransportBackend.h"
+@@ -323,11 +324,11 @@ void PeerConnectionBackend::createAnswerFailed(Exception&& exception)
      });
  }
  
@@ -16063,7 +16071,7 @@ index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc
      m_setDescriptionCallback = WTF::move(callback);
      doSetLocalDescription(sessionDescription);
  }
-@@ -384,12 +384,14 @@ void PeerConnectionBackend::setLocalDescriptionSucceeded(std::optional<Descripti
+@@ -384,12 +385,14 @@ void PeerConnectionBackend::setLocalDescriptionSucceeded(std::optional<Descripti
      if (transceiverStates)
          DEBUG_LOG(LOGIDENTIFIER, "Transceiver states: ", *transceiverStates);
      ASSERT(m_setDescriptionCallback);
@@ -16079,7 +16087,7 @@ index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc
  
          if (descriptionStates) {
              peerConnection.updateDescriptions(WTF::move(*descriptionStates));
-@@ -401,7 +403,7 @@ void PeerConnectionBackend::setLocalDescriptionSucceeded(std::optional<Descripti
+@@ -401,7 +404,7 @@ void PeerConnectionBackend::setLocalDescriptionSucceeded(std::optional<Descripti
          if (peerConnection.isClosed())
              return;
  
@@ -16088,7 +16096,7 @@ index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc
              // Compute track related events.
              Vector<MediaStreamAndTrackItem> removeList;
              Vector<Ref<MediaStreamTrack>> muteTrackList;
-@@ -414,11 +416,11 @@ void PeerConnectionBackend::setLocalDescriptionSucceeded(std::optional<Descripti
+@@ -414,11 +417,11 @@ void PeerConnectionBackend::setLocalDescriptionSucceeded(std::optional<Descripti
                          break;
                      }
                  }
@@ -16105,7 +16113,7 @@ index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc
                  }
                  transceiver->setFiredDirection(transceiverState.firedDirection);
              }
-@@ -461,6 +463,7 @@ void PeerConnectionBackend::setRemoteDescription(const RTCSessionDescription& se
+@@ -461,6 +464,7 @@ void PeerConnectionBackend::setRemoteDescription(const RTCSessionDescription& se
      ASSERT(!m_peerConnection->isClosed());
  
      m_setDescriptionCallback = WTF::move(callback);
@@ -16113,7 +16121,7 @@ index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc
      doSetRemoteDescription(sessionDescription);
  }
  
-@@ -472,7 +475,7 @@ void PeerConnectionBackend::setRemoteDescriptionSucceeded(std::optional<Descript
+@@ -472,7 +476,7 @@ void PeerConnectionBackend::setRemoteDescriptionSucceeded(std::optional<Descript
          DEBUG_LOG(LOGIDENTIFIER, "Transceiver states: ", *transceiverStates);
      ASSERT(m_setDescriptionCallback);
  
@@ -16122,7 +16130,7 @@ index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc
          if (peerConnection.isClosed())
              return;
  
-@@ -490,6 +493,8 @@ void PeerConnectionBackend::setRemoteDescriptionSucceeded(std::optional<Descript
+@@ -490,6 +494,8 @@ void PeerConnectionBackend::setRemoteDescriptionSucceeded(std::optional<Descript
  
          peerConnection.updateTransceiversAfterSuccessfulRemoteDescription();
          peerConnection.updateSctpBackend(WTF::move(sctpBackend), maxMessageSize);
@@ -16131,8 +16139,31 @@ index 4ce808d54ec67bea277b8e1a2ff19fd050a40968..11377e6f6eec575e5fe306ecf9dc9cbc
  
          if (descriptionStates) {
              peerConnection.updateDescriptions(WTF::move(*descriptionStates));
+@@ -700,6 +706,22 @@ void PeerConnectionBackend::newICECandidate(String&& sdp, String&& mid, unsigned
+     });
+ }
+ 
++#if USE(SUMMIT)
++// A STUN or TURN server that was not found, did not answer or refused (summit#884).
++// The event has no local address and port, whatever the page may know: they are
++// optional, and the candidates say what it may see.
++void PeerConnectionBackend::iceCandidateErrorSummit(String&& serverURL, int errorCode, String&& errorText)
++{
++    if (errorCode < 300 || errorCode > 799)
++        return;
++    ActiveDOMObject::queueTaskKeepingObjectAlive(protect(m_peerConnection).get(), TaskSource::Networking, [serverURL = WTF::move(serverURL), errorCode, errorText = WTF::move(errorText)](auto& peerConnection) mutable {
++        if (peerConnection.isClosed())
++            return;
++        peerConnection.dispatchEvent(RTCPeerConnectionIceErrorEvent::create(Event::CanBubble::No, Event::IsCancelable::No, { }, { }, WTF::move(serverURL), static_cast<uint16_t>(errorCode), WTF::move(errorText)));
++    });
++}
++#endif
++
+ void PeerConnectionBackend::newDataChannel(UniqueRef<RTCDataChannelHandler>&& channelHandler, String&& label, RTCDataChannelInit&& channelInit)
+ {
+     protect(m_peerConnection)->dispatchDataChannelEvent(WTF::move(channelHandler), WTF::move(label), WTF::move(channelInit));
 diff --git a/Source/WebCore/Modules/mediastream/PeerConnectionBackend.h b/Source/WebCore/Modules/mediastream/PeerConnectionBackend.h
-index 37be7d8b7dbb03ea4fdfd3fdc7b53162d40fa65b..57f536ea8c9daf6165ded58058008b383ea7e978 100644
+index 37be7d8b7dbb03ea4fdfd3fdc7b53162d40fa65b..83ce1f94c9028ceaf5f03f5e78e03f73ce7041cf 100644
 --- a/Source/WebCore/Modules/mediastream/PeerConnectionBackend.h
 +++ b/Source/WebCore/Modules/mediastream/PeerConnectionBackend.h
 @@ -109,7 +109,7 @@ public:
@@ -16144,7 +16175,17 @@ index 37be7d8b7dbb03ea4fdfd3fdc7b53162d40fa65b..57f536ea8c9daf6165ded58058008b38
      void setRemoteDescription(const RTCSessionDescription&, Function<void(ExceptionOr<void>&&)>&&);
      void addIceCandidate(RTCIceCandidate*, Function<void(ExceptionOr<void>&&)>&&);
  
-@@ -286,7 +286,7 @@ private:
+@@ -158,6 +158,9 @@ public:
+     using TransceiverStates = Vector<TransceiverState>;
+ 
+     void newICECandidate(String&& sdp, String&& mid, unsigned short sdpMLineIndex, String&& serverURL, std::optional<DescriptionStates>&&);
++#if USE(SUMMIT)
++    void iceCandidateErrorSummit(String&& serverURL, int errorCode, String&& errorText);
++#endif
+     void newDataChannel(UniqueRef<RTCDataChannelHandler>&&, String&&, RTCDataChannelInit&&);
+ 
+     virtual void disableICECandidateFiltering();
+@@ -286,7 +289,7 @@ private:
  #endif
      String m_logIdentifierString;
      bool m_finishedGatheringCandidates { false };
@@ -18009,7 +18050,7 @@ index 6a9c7864add53e69952566785f5c2e47f30214b4..8a74220247fb931f07f11e5671da4a07
      const RefPtr<LibWebRTCIceTransportBackendObserver> m_observer;
  };
 diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
-index 454f3b7c058dab7f7037a9617a063bbef82ac613..3a1ac074a074b85d24ec56d1f6eacced7d112ad7 100644
+index 454f3b7c058dab7f7037a9617a063bbef82ac613..2c923b0ab78f434e87ce5bf89ae9471372ff7807 100644
 --- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
 +++ b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.cpp
 @@ -162,6 +162,13 @@ bool LibWebRTCMediaEndpoint::setConfiguration(webrtc::PeerConnectionInterface::R
@@ -18067,6 +18108,38 @@ index 454f3b7c058dab7f7037a9617a063bbef82ac613..3a1ac074a074b85d24ec56d1f6eacced
      if (!sessionDescription) {
          protect(m_peerConnectionBackend)->setRemoteDescriptionFailed(Exception { ExceptionCode::SyntaxError, fromStdString(error.description) });
          return;
+@@ -665,6 +656,17 @@ void LibWebRTCMediaEndpoint::addIceCandidate(std::unique_ptr<webrtc::IceCandidat
+     });
+ }
+ 
++#if USE(SUMMIT)
++void LibWebRTCMediaEndpoint::OnIceCandidateError(const std::string&, int, const std::string& url, int errorCode, const std::string& errorText)
++{
++    callOnMainThread([protectedThis = Ref { *this }, url = fromStdString(url), errorCode, errorText = fromStdString(errorText)]() mutable {
++        if (protectedThis->isStopped())
++            return;
++        protect(protectedThis->m_peerConnectionBackend)->iceCandidateErrorSummit(WTF::move(url), errorCode, WTF::move(errorText));
++    });
++}
++#endif
++
+ void LibWebRTCMediaEndpoint::OnIceCandidate(const webrtc::IceCandidate *rtcCandidate)
+ {
+     ASSERT(rtcCandidate);
+diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.h b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.h
+index 60650fe6f81f1d67956779e5a4f50dd2329c1bd5..63ce9fc228d92f51a5a25698729a85daa03d4ed2 100644
+--- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.h
++++ b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCMediaEndpoint.h
+@@ -149,6 +149,9 @@ private:
+     void OnStandardizedIceConnectionChange(webrtc::PeerConnectionInterface::IceConnectionState) final;
+     void OnIceGatheringChange(webrtc::PeerConnectionInterface::IceGatheringState) final;
+     void OnIceCandidate(const webrtc::IceCandidate*) final;
++#if USE(SUMMIT)
++    void OnIceCandidateError(const std::string& address, int port, const std::string& url, int errorCode, const std::string& errorText) final;
++#endif
+ 
+     void createSessionDescriptionSucceeded(std::unique_ptr<webrtc::SessionDescriptionInterface>&&);
+     void createSessionDescriptionFailed(ExceptionCode, const char*);
 diff --git a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpReceiverBackend.cpp b/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpReceiverBackend.cpp
 index 31a911dc5879e90aca1b8d5254914a333ae9e19d..f040531874b70d1221966e113a413508c93df3ae 100644
 --- a/Source/WebCore/Modules/mediastream/libwebrtc/LibWebRTCRtpReceiverBackend.cpp
