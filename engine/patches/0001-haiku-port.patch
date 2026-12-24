@@ -72969,6 +72969,188 @@ index 20b59841e8e994e38a2bee9cc1a73759e083e644..6405aae1d12c5c5bad990dbdd3923e18
          // Complete a data flow suspension that was deferred because of this seek.
          suspendDataFlowIfNeeded();
      }
+diff --git a/Source/WebCore/platform/graphics/gstreamer/mse/WebKitMediaSourceGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/mse/WebKitMediaSourceGStreamer.cpp
+index a1edcbff28111d6c474958fd00b270d9d927e1fa..104c95b054690f7f7157db9a2a1faee70aac6b71 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/mse/WebKitMediaSourceGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/mse/WebKitMediaSourceGStreamer.cpp
+@@ -180,6 +180,24 @@ struct Stream : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<Stream> {
+         bool hasPoppedFirstObject { false };
+ 
+         MonotonicTime stillFrameWorkaroundTime { MonotonicTime::infinity() };
++
++        // What the decoder needs to go on after a still-frame event: draining it also makes it forget its
++        // reference frames, so a delta unit that follows can only be decoded once the samples since the
++        // last sync sample have been decoded again. Video only.
++        Vector<GRefPtr<GstBuffer>> buffersSinceSyncSample;
++        size_t bytesSinceSyncSample { 0 };
++        bool canReplaySinceSyncSample { false };
++        bool wasDecoderDrained { false };
++        GstClockTime lastPushedEndTime { GST_CLOCK_TIME_NONE };
++        GstClockTime lastPushedDuration { 0 };
++
++        void forgetBuffersSinceSyncSample()
++        {
++            buffersSinceSyncSample.clear();
++            bytesSinceSyncSample = 0;
++            canReplaySinceSyncSample = false;
++            wasDecoderDrained = false;
++        }
+     };
+     DataMutex<StreamingMembers> streamingMembersDataMutex;
+ };
+@@ -466,6 +484,58 @@ static void webKitMediaSrcWaitForPadLinkedOrFlush(GstPad* pad, DataMutexLocker<S
+     GST_DEBUG_OBJECT(pad, "Finished waiting for the pad to be linked.");
+ }
+ 
++#if OS(ANDROID)
++// Playback goes on after the drain without this there.
++static constexpr bool replaysAfterStillFrame = false;
++#else
++static constexpr bool replaysAfterStillFrame = true;
++#endif
++
++// Decoding a long group of pictures again takes longer than the stall it is meant to hide.
++static constexpr size_t maximumBuffersToReplay = 300;
++static constexpr size_t maximumBytesToReplay = 32 * MB;
++
++static void webKitMediaSrcRememberBuffer(Stream::StreamingMembers& streamingMembers, const GRefPtr<GstBuffer>& buffer)
++{
++    if (!GST_BUFFER_FLAG_IS_SET(buffer.get(), GST_BUFFER_FLAG_DELTA_UNIT)) {
++        streamingMembers.forgetBuffersSinceSyncSample();
++        streamingMembers.canReplaySinceSyncSample = true;
++    } else if (!streamingMembers.canReplaySinceSyncSample)
++        return;
++
++    streamingMembers.bytesSinceSyncSample += gst_buffer_get_size(buffer.get());
++    if (streamingMembers.buffersSinceSyncSample.size() >= maximumBuffersToReplay || streamingMembers.bytesSinceSyncSample > maximumBytesToReplay) {
++        // The decoder is not drained again before the next sync sample.
++        streamingMembers.forgetBuffersSinceSyncSample();
++        return;
++    }
++    streamingMembers.buffersSinceSyncSample.append(buffer);
++}
++
++// How long the video already sent downstream lasts. Zero when the pipeline is not playing.
++static Seconds webKitMediaSrcTimeUntilLastPushedEnd(Stream* stream, const Stream::StreamingMembers& streamingMembers)
++{
++    if (!GST_CLOCK_TIME_IS_VALID(streamingMembers.lastPushedEndTime))
++        return 0_s;
++
++    GstElement* element = GST_ELEMENT_CAST(stream->source);
++    GRefPtr<GstClock> clock;
++    GstClockTime baseTime;
++    {
++        auto locker = GstObjectLocker(element);
++        if (GST_STATE(element) != GST_STATE_PLAYING || !GST_ELEMENT_CLOCK(element))
++            return 0_s;
++        clock = GST_ELEMENT_CLOCK(element);
++        baseTime = element->base_time;
++    }
++
++    GstClockTime endRunningTime = gst_segment_to_running_time(&streamingMembers.segment, GST_FORMAT_TIME, streamingMembers.lastPushedEndTime);
++    GstClockTime now = gst_clock_get_time(clock.get());
++    if (!GST_CLOCK_TIME_IS_VALID(endRunningTime) || !GST_CLOCK_TIME_IS_VALID(now) || now < baseTime || endRunningTime <= now - baseTime)
++        return 0_s;
++    return Seconds::fromNanoseconds(endRunningTime - (now - baseTime));
++}
++
+ // Called with STREAM_LOCK.
+ static void webKitMediaSrcLoop(void* userData)
+ {
+@@ -563,6 +633,21 @@ static void webKitMediaSrcLoop(void* userData)
+         if (streamingMembers->isFlushing || object)
+             break;
+ 
++        // Draining costs the decoder its reference frames, and the frames it holds back are not due yet while
++        // earlier ones are still to be shown: wait until the video that was sent has almost run out.
++        Seconds drainBeforeEnd = std::clamp(Seconds::fromNanoseconds(streamingMembers->lastPushedDuration) * 4, 250_ms, 5_s);
++        if (auto remaining = webKitMediaSrcTimeUntilLastPushedEnd(stream.get(), *streamingMembers); remaining > drainBeforeEnd) {
++            // The clock can stop meanwhile (pause), so look again from time to time.
++            streamingMembers->stillFrameWorkaroundTime = MonotonicTime::now() + std::clamp(remaining - drainBeforeEnd, 20_ms, 500_ms);
++            continue;
++        }
++
++        if (replaysAfterStillFrame && !streamingMembers->canReplaySinceSyncSample) {
++            GST_DEBUG_OBJECT(pad, "No buffers have been pushed for some time, but too much would have to be decoded again after draining the decoder");
++            streamingMembers->stillFrameWorkaroundTime = MonotonicTime::infinity();
++            continue;
++        }
++
+         // As of currently (GStreamer 1.28) avdec_* elements don't start a task (thread) in their srcpads, so
+         // decoded frames are only propagated downstream when an encoded frame or EOS event is fed
+         // to the sinkpad.
+@@ -581,6 +666,7 @@ static void webKitMediaSrcLoop(void* userData)
+         GRefPtr<GstEvent> event = adoptGRef(gst_video_event_new_still_frame(TRUE));
+         gst_pad_push_event(pad, event.leakRef());
+ 
++        streamingMembers->wasDecoderDrained = true;
+         streamingMembers->stillFrameWorkaroundTime = MonotonicTime::infinity();
+     }
+ 
+@@ -611,6 +697,7 @@ static void webKitMediaSrcLoop(void* userData)
+         if (!gst_caps_is_equal(gst_sample_get_caps(sample.get()), streamingMembers->previousCaps.get())) {
+             // This sample needs new caps (typically because of a quality change).
+             streamingMembers->previousCaps = gst_sample_get_caps(sample.get());
++            streamingMembers->forgetBuffersSinceSyncSample();
+             // This CAPS event may block, so we release the lock and reevaluate later if there's been a flush in the meantime.
+             streamingMembers.runUnlocked([&stream, &sample, &pad]() {
+ #ifdef GST_DISABLE_GST_DEBUG
+@@ -634,6 +721,46 @@ static void webKitMediaSrcLoop(void* userData)
+         auto isBufferEncrypted = areEncryptedCaps(gst_sample_get_caps(sample.get()));
+         sample.clear();
+ 
++        if (replaysAfterStillFrame && stream->track->type() == GStreamerTrackType::Video) {
++            if (streamingMembers->wasDecoderDrained && GST_BUFFER_FLAG_IS_SET(buffer.get(), GST_BUFFER_FLAG_DELTA_UNIT)) {
++                GST_DEBUG_OBJECT(pad, "Decoding %zu buffers again after the decoder was drained", streamingMembers->buffersSinceSyncSample.size());
++                // Those pictures have been shown already. Decoders do not drop them for being DECODE_ONLY, and give
++                // them the time of the last one that was shown: a segment that starts after it leaves them out.
++                auto& segment = streamingMembers->segment;
++                GstClockTime runningTime = gst_segment_to_running_time(&segment, GST_FORMAT_TIME, streamingMembers->lastPushedEndTime);
++                if (GST_CLOCK_TIME_IS_VALID(runningTime)) {
++                    segment.base = runningTime;
++                    segment.start = segment.time = streamingMembers->lastPushedEndTime;
++                }
++                auto buffersToReplay = streamingMembers->buffersSinceSyncSample;
++                GRefPtr<GstEvent> segmentEvent = adoptGRef(gst_event_new_segment(&segment));
++                streamingMembers.runUnlocked([&]() {
++                    gst_pad_push_event(pad, segmentEvent.leakRef());
++                    for (auto& bufferToReplay : buffersToReplay) {
++                        GRefPtr<GstBuffer> copy = adoptGRef(gst_buffer_copy(bufferToReplay.get()));
++                        GST_BUFFER_FLAG_SET(copy.get(), GST_BUFFER_FLAG_DECODE_ONLY);
++                        GST_BUFFER_DURATION(copy.get()) = 0;
++                        // Pushing the new buffer below meets the same error, if there is one, and handles it.
++                        if (gst_pad_push(pad, copy.leakRef()) != GST_FLOW_OK)
++                            break;
++                    }
++                });
++                if (streamingMembers->isFlushing) {
++                    gst_pad_pause_task(pad);
++                    return;
++                }
++            }
++            streamingMembers->wasDecoderDrained = false;
++            webKitMediaSrcRememberBuffer(*streamingMembers, buffer);
++
++            if (GST_BUFFER_PTS_IS_VALID(buffer.get())) {
++                streamingMembers->lastPushedDuration = GST_BUFFER_DURATION_IS_VALID(buffer.get()) && GST_BUFFER_DURATION(buffer.get()) ? GST_BUFFER_DURATION(buffer.get()) : 1;
++                GstClockTime end = GST_BUFFER_PTS(buffer.get()) + streamingMembers->lastPushedDuration;
++                if (!GST_CLOCK_TIME_IS_VALID(streamingMembers->lastPushedEndTime) || end > streamingMembers->lastPushedEndTime)
++                    streamingMembers->lastPushedEndTime = end;
++            }
++        }
++
+         bool pushingFirstBuffer = !streamingMembers->hasPushedFirstBuffer;
+         if (pushingFirstBuffer) {
+             GST_DEBUG_OBJECT(pad, "Sending first buffer on this pad.");
+@@ -780,6 +907,8 @@ static void webKitMediaSrcStreamFlush(Stream* stream, bool isSeekingFlush, bool
+             GST_DEBUG_OBJECT(stream->pad.get(), "StreamingMembers mutex taken, using it to set isFlushing = false.");
+             streamingMembers->isFlushing = false;
+             streamingMembers->doesNeedSegmentEvent = true;
++            streamingMembers->forgetBuffersSinceSyncSample();
++            streamingMembers->lastPushedEndTime = GST_CLOCK_TIME_NONE;
+ 
+             if (!gst_check_version(1, 22, 0)) {
+                 // In older GST versions STREAM_COLLECTION event is delivered to decodebin3
 diff --git a/Source/WebCore/platform/graphics/haiku/AffineTransformHaiku.cpp b/Source/WebCore/platform/graphics/haiku/AffineTransformHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..a44519f5a93c601024b885f451e3502892c6514b
