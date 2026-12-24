@@ -2127,6 +2127,11 @@ Browser& Browser::shared()
     return *sShared;
 }
 
+bool Browser::started()
+{
+    return sShared;
+}
+
 std::string Browser::start(WPEDisplay* display)
 {
     if (sShared)

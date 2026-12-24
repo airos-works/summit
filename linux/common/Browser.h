@@ -1384,6 +1384,8 @@ class Browser {
 public:
     // The browser of this process, made by start().
     static Browser& shared();
+    // Whether start() was called: another start can ask this one for a window before.
+    static bool started();
     // Opens the profile and starts the engine on display, the interface's
     // WPE display (made the engine's primary display). Returns an error
     // message, or "" when it started.

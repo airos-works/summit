@@ -2891,6 +2891,13 @@ an AppArmor profile make the user namespaces that needs: the `.deb` installs
 `/etc/apparmor.d/summit` and loads it. With NVIDIA's driver the sandbox also
 gets `/dev/nvidia-uvm`, for CUDA (video decoding).
 
+A start asks bubblewrap for a small sandbox first, in the background
+(`linux/common/SandboxCheck.cpp`, #988). When it cannot make one, as on a system
+that forbids user namespaces, a message says so before any window opens: what
+bubblewrap wrote, what can be done (`SandboxAdvice.h`), **Copy Details**, **Try
+Again** and **Quit**. Summit never goes on without the sandbox. Under WebDriver
+the text goes to the terminal only, and Summit ends.
+
 ### WebGL in the GPU process (#475)
 
 On GBM displays with EGL image and DMA-BUF import support, WebKit sends

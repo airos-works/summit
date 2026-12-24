@@ -3,6 +3,7 @@
 // (GApplication's D-Bus uniqueness, as the GNOME shell has it: Qt's event
 // loop on Linux is GLib's, which also delivers GApplication's calls).
 #include "../common/Profiler.h"
+#include "../common/SandboxCheck.h"
 #include "../common/StartGuard.h"
 #include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
@@ -20,6 +21,7 @@
 
 #include <sys/stat.h>
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QBuffer>
 #include <QAbstractSpinBox>
@@ -652,6 +654,28 @@ private:
     WPEView* m_view; // the widget keeps a reference
 };
 
+// The sandbox cannot be made (#988): what is wrong, before anything of the engine starts. Whether to try again.
+bool showSandboxProblem(const summit::desktop::SandboxProblem& problem)
+{
+    QMessageBox box(QMessageBox::Critical, QStringLiteral("Summit"), QString::fromUtf8(summit::desktop::kSandboxProblemTitle) + QStringLiteral("."), QMessageBox::NoButton);
+    box.setInformativeText(QStringLiteral("%1\n\n%2\n\n%3").arg(QString::fromUtf8(summit::desktop::kSandboxProblemText), QString::fromStdString(problem.advice), QString::fromStdString(problem.reason)));
+    box.setTextFormat(Qt::PlainText);
+    box.setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    auto* quit = box.addButton(QStringLiteral("Quit"), QMessageBox::RejectRole);
+    auto* copy = box.addButton(QStringLiteral("Copy Details"), QMessageBox::ActionRole);
+    auto* again = box.addButton(QStringLiteral("Try Again"), QMessageBox::AcceptRole);
+    // Copying does not close the message.
+    copy->disconnect();
+    QObject::connect(copy, &QPushButton::clicked, &box, [&] {
+        QGuiApplication::clipboard()->setText(QString::fromStdString(problem.details()));
+        copy->setText(QStringLiteral("Copied"));
+    });
+    box.setDefaultButton(again);
+    box.setEscapeButton(quit);
+    box.exec();
+    return box.clickedButton() == again;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -709,6 +733,8 @@ int main(int argc, char** argv)
     for (const char* name : { "new-window", "new-private-window" }) {
         auto* action = g_simple_action_new(name, nullptr);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction* action, GVariant*, gpointer) {
+            if (!Browser::started())
+                return; // (the sandbox's message is open)
             const bool isPrivate = !strcmp(g_action_get_name(G_ACTION(action)), "new-private-window");
             if (!isPrivate)
                 Browser::shared().openWaitingSession(); // (#978)
@@ -720,12 +746,16 @@ int main(int argc, char** argv)
     {
         auto* action = g_simple_action_new("open-app", G_VARIANT_TYPE_STRING);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
+            if (!Browser::started())
+                return;
             openWebApp(g_variant_get_string(parameter, nullptr));
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
         action = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING_ARRAY);
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
+            if (!Browser::started())
+                return;
             Browser::shared().openInPrivateWindow(summit::desktop::Strings(parameter));
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
@@ -753,6 +783,9 @@ int main(int argc, char** argv)
         return status;
     }
 
+    // Its answer is there when Qt is.
+    summit::desktop::BeginSandboxCheck();
+
     // The engine's frames reach Qt's OpenGL as EGL images: Qt on X11 must
     // use EGL as Wayland does (its xcb default is GLX), and every widget's
     // context shares with the one whose EGL display the engine uses.
@@ -771,6 +804,8 @@ int main(int argc, char** argv)
     summit::kde::nameFieldsByLabels();
     summit::kde::preparePageAccessibility();
 
+    if (!summit::desktop::WaitForSandbox([](const auto& problem) { return !summit::desktop::AutomationRequested() && showSandboxProblem(problem); }))
+        return 1;
     std::string startError = Browser::start(summit::kde::wpeDisplayQt());
     if (!startError.empty()) {
         QMessageBox::critical(nullptr, QStringLiteral("Summit"), QStringLiteral("Summit could not start: %1").arg(QString::fromStdString(startError)));

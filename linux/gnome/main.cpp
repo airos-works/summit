@@ -2,6 +2,7 @@
 // browser window; launching Summit again opens a window in the running one
 // (GApplication's D-Bus uniqueness).
 #include "../common/Profiler.h"
+#include "../common/SandboxCheck.h"
 #include "../common/StartGuard.h"
 #include "../common/SessionEnd.h"
 #include "../common/DefaultBrowser.h"
@@ -137,8 +138,57 @@ std::string gFirstWebApp;
 // addresses beside --private-window.
 std::vector<std::string> gFirstPrivateURLs;
 
+// The sandbox cannot be made (#988): what is wrong, before anything of the engine starts. Whether to try again.
+bool ShowSandboxProblem(const summit::desktop::SandboxProblem& problem)
+{
+    struct Answer {
+        GMainLoop* loop = g_main_loop_new(nullptr, FALSE);
+        std::string details;
+        bool again = false;
+    } answer;
+    answer.details = problem.details();
+    auto* dialog = adw_alert_dialog_new(summit::desktop::kSandboxProblemTitle, (std::string(summit::desktop::kSandboxProblemText) + "\n\n" + problem.advice).c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "quit", "_Quit", "again", "_Try Again", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "again", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "again");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "quit");
+    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    auto* reason = gtk_label_new(problem.reason.c_str());
+    gtk_label_set_wrap(GTK_LABEL(reason), TRUE);
+    gtk_label_set_wrap_mode(GTK_LABEL(reason), PANGO_WRAP_WORD_CHAR);
+    gtk_label_set_selectable(GTK_LABEL(reason), TRUE);
+    gtk_label_set_justify(GTK_LABEL(reason), GTK_JUSTIFY_CENTER);
+    gtk_widget_add_css_class(reason, "monospace");
+    gtk_widget_add_css_class(reason, "dim-label");
+    gtk_box_append(GTK_BOX(box), reason);
+    auto* copy = gtk_button_new_with_mnemonic("_Copy Details");
+    gtk_widget_set_halign(copy, GTK_ALIGN_CENTER);
+    g_signal_connect(copy, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) {
+        gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(button)), static_cast<Answer*>(data)->details.c_str());
+        gtk_button_set_label(button, "Copied");
+    }), &answer);
+    gtk_box_append(GTK_BOX(box), copy);
+    adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        auto& answer = *static_cast<Answer*>(data);
+        answer.again = !g_strcmp0(response, "again");
+        g_main_loop_quit(answer.loop);
+    }), &answer);
+    // The reason is the first thing that takes the focus: not selected by that.
+    gboolean selects = TRUE;
+    g_object_get(gtk_settings_get_default(), "gtk-label-select-on-focus", &selects, nullptr);
+    g_object_set(gtk_settings_get_default(), "gtk-label-select-on-focus", FALSE, nullptr);
+    adw_dialog_present(ADW_DIALOG(dialog), nullptr); // in a window of its own: there is none yet
+    g_main_loop_run(answer.loop);
+    g_object_set(gtk_settings_get_default(), "gtk-label-select-on-focus", selects, nullptr);
+    g_main_loop_unref(answer.loop);
+    return answer.again;
+}
+
 void Startup(GApplication* application, gpointer)
 {
+    if (!summit::desktop::WaitForSandbox([](const auto& problem) { return !summit::desktop::AutomationRequested() && ShowSandboxProblem(problem); }))
+        exit(1);
     std::string error = Browser::start(summit_wpe_display_gtk_get());
     if (!error.empty()) {
         // As KDE's: nothing is open, so nothing after this can work.
@@ -396,6 +446,8 @@ void Startup(GApplication* application, gpointer)
 
 void Quit(GApplication* app)
 {
+    if (!Browser::started())
+        exit(1); // (the sandbox's message is open)
     Browser::shared().quit();
     // Close every window: each closes its tabs.
     GList* windows = g_list_copy(gtk_application_get_windows(GTK_APPLICATION(app)));
@@ -470,6 +522,8 @@ void OpenFirstWindows(GApplication* application)
 
 void Activate(GApplication* application, gpointer)
 {
+    if (!Browser::started())
+        return; // (the sandbox's message is open)
     if (Browser::shared().automation()) {
         // WebDriver's sessions open the windows (as air/OS's); Summit runs
         // on without any until the driver ends it.
@@ -517,6 +571,8 @@ void Activate(GApplication* application, gpointer)
 
 void Open(GApplication* application, GFile** files, int count, const char*, gpointer)
 {
+    if (!Browser::started())
+        return;
     std::vector<std::string> urls;
     for (int i = 0; i < count; ++i) {
         g_autofree char* uri = g_file_get_uri(files[i]);
@@ -1013,6 +1069,8 @@ int main(int argc, char** argv)
     g_signal_connect(application, "startup", G_CALLBACK(+[](GApplication* application, gpointer) {
         FollowSessionEnd([application] { Quit(application); });
     }), nullptr);
+    // Its answer is there when GTK is (Startup).
+    summit::desktop::BeginSandboxCheck();
     int status = g_application_run(G_APPLICATION(application), argc, argv);
     g_object_unref(application);
     return status;
