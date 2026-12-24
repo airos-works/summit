@@ -317,7 +317,7 @@ void BrowserWindow::showShieldPanel()
         change("https-only", on ? (everywhere ? -1 : 1) : (everywhere ? 0 : -1));
     });
     auto* httpsState = label(tab->secure() ? QStringLiteral("This page came over a secure connection (HTTPS).")
-            : continued ? tab->isTor() ? QStringLiteral("Not secure: http allowed for this site until the Tor windows close.") : QStringLiteral("Not secure: http allowed for this site until Summit quits.")
+            : continued ? tab->isTor() ? QStringLiteral("Not secure: http allowed for this site until the Tor windows close.") : tab->isPrivate() ? QStringLiteral("Not secure: http allowed for this site until the private windows close.") : QStringLiteral("Not secure: http allowed for this site until Summit quits.")
             : tab->url().rfind("https://", 0) == 0 ? QStringLiteral("This page's certificate is not one Summit trusts.")
                                                     : QStringLiteral("Not secure: this page came over http."));
     httpsState->setEnabled(false);

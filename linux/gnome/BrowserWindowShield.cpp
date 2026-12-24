@@ -349,7 +349,7 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     // this page's connection is.
     const bool continued = browser().siteHttpContinued(*tab);
     const char* httpsState = tab->secure() ? "This page came over a secure connection (HTTPS)."
-        : continued ? tab->isTor() ? "Not secure: http allowed for this site until the Tor windows close." : "Not secure: http allowed for this site until Summit quits."
+        : continued ? tab->isTor() ? "Not secure: http allowed for this site until the Tor windows close." : tab->isPrivate() ? "Not secure: http allowed for this site until the private windows close." : "Not secure: http allowed for this site until Summit quits."
         : tab->url().rfind("https://", 0) == 0 ? "This page's certificate is not one Summit trusts." : "Not secure: this page came over http.";
     auto* https = add(SwitchRow("Only HTTPS", httpsState, !continued && browser().siteHttpsOnly(*tab)), false);
     g_object_set_data(G_OBJECT(https), "summit-everywhere", GINT_TO_POINTER(profile.httpsOnly));
