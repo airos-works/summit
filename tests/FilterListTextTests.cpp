@@ -1,6 +1,6 @@
 #include "core/FilterListText.h"
 
-#include <cstdlib>
+#include "TestPosix.h"
 #include <iostream>
 
 using namespace summit;
