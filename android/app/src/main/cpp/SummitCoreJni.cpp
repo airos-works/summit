@@ -206,6 +206,9 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
 }
 
 // Only lifecycle and deletion barriers wait for durable storage.
+// PrivacyJni.cpp (#819).
+void KeepQuitNote();
+
 SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass, jboolean wait)
 {
     std::lock_guard lock(gLock);
@@ -214,6 +217,7 @@ SUMMIT_JNI(jstring, save)(JNIEnv* env, jclass, jboolean wait)
     if (!gWritable)
         return ToJava(env, "profile is read-only");
     gProfileWriter.Schedule(gProfile, gProfilePath);
+    KeepQuitNote();
     return ToJava(env, wait ? gProfileWriter.Flush() : std::string());
 }
 

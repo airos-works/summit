@@ -16,6 +16,7 @@
 #include "core/PrivacyStats.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "core/QuitClearing.h"
 #include "core/SiteForgetting.h"
 
 #include <jni.h>
@@ -267,17 +268,67 @@ SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson,
     }
 }
 
-// The sites whose cookies and data stay when everything else is cleared
-// (the shields' "keep signed in", SiteShields::keepSignedIn).
-SUMMIT_PRIVACY_JNI(jstring, keptSites)(JNIEnv* env, jclass)
+// "When Summit quits, clear" (#819, core/QuitClearing.h): what is to be cleared is noted while Summit runs.
+static std::unique_ptr<summit::quitclearing::Note> gQuitNote;
+
+static json QuitWorkJSON(const summit::quitclearing::Work& work) { return { { "choices", work.choices }, { "kept", work.kept } }; }
+
+// With gLock held, with every save of the profile.
+void KeepQuitNote()
+{
+    if (gQuitNote)
+        gQuitNote->Keep(gProfile);
+}
+
+// {"choices": ["history", "cookies", "cache", "downloads"], "kept": [sites]} of the settings now.
+SUMMIT_PRIVACY_JNI(jstring, quitWork)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);
-    json sites = json::array();
-    for (const auto& [site, shields] : gProfile.siteShields) {
-        if (shields.keepSignedIn)
-            sites.push_back(site);
+    KeepQuitNote();
+    return ToJava(env, QuitWorkJSON(summit::quitclearing::WorkOf(gProfile)).dump());
+}
+
+// The start: what the last run was to clear and did not, as quitWork; "" for nothing.
+SUMMIT_PRIVACY_JNI(jstring, quitNoteBegin)(JNIEnv* env, jclass, jstring path)
+{
+    std::lock_guard lock(gLock);
+    const std::filesystem::path file = ToString(env, path);
+    // A version before #819 noted only the engine's types, with the kept sites' addresses.
+    if (std::ifstream stream(file, std::ios::binary); stream) {
+        const auto old = json::parse(stream, nullptr, false);
+        stream.close();
+        if (old.is_object() && old.contains("types") && old["types"].is_array()) {
+            summit::quitclearing::Work work;
+            for (const auto& type : old["types"])
+                if (type.is_string())
+                    work.choices.insert(type == "Cache" ? "cache" : "cookies");
+            if (old.contains("kept") && old["kept"].is_array())
+                for (const auto& site : old["kept"])
+                    if (site.is_string())
+                        if (auto host = summit::linkprivacy::HostOf(site.get<std::string>()); !host.empty())
+                            work.kept.insert(std::string(host));
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << QuitWorkJSON(work).dump();
+        }
     }
-    return ToJava(env, sites.dump());
+    gQuitNote = std::make_unique<summit::quitclearing::Note>(file);
+    const auto left = gQuitNote->Begin(gProfile);
+    return ToJava(env, left ? QuitWorkJSON(*left).dump() : std::string());
+}
+
+// What the last run left is gone (or that run goes on).
+SUMMIT_PRIVACY_JNI(void, quitNoteCleared)(JNIEnv*, jclass)
+{
+    std::lock_guard lock(gLock);
+    if (gQuitNote)
+        gQuitNote->Cleared(gProfile);
+}
+
+// Summit quits and has cleared all of it.
+SUMMIT_PRIVACY_JNI(void, quitNoteEnd)(JNIEnv*, jclass)
+{
+    std::lock_guard lock(gLock);
+    if (gQuitNote)
+        gQuitNote->End();
 }
 
 // The site of url as the shields and Forget This Site name it ("" for none).

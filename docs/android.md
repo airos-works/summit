@@ -816,15 +816,21 @@ profile format matches the compiler's.
   exit*, which counts swiping the app away): while something is chosen the
   page menu has **Quit**, and removing Summit from the recent apps counts
   too. Closing the last tab does not (a home tab opens, as before), nor does
-  Android ending a background Summit. Quit hides the task at once and ends
-  the process once the engine finished (at most 10 s). For the recent apps a
-  service that runs only while something is chosen (`QuitWatch`,
-  `stopWithTask="false"`) gets `onTaskRemoved`; Android has already ended the
-  engine's processes then, so history and downloads go at once and the rest
-  is written to `profile/clear-on-quit.json` and cleared as Summit next
-  starts, before its tabs load (also for a Quit cut short). Android stops
-  services a few minutes after an app went to the background: a removal
-  after that is not seen.
+  Android ending a background Summit whose window it brings back. Quit hides
+  the task at once and ends the process once the engine finished (at most
+  10 s). For the recent apps a service that runs only while something is
+  chosen (`QuitWatch`, `stopWithTask="false"`) gets `onTaskRemoved`; Android
+  has already ended the engine's processes then, so history and downloads go
+  at once, Summit ends its process too, and the rest goes as it next starts. While something is chosen,
+  `profile/clear-on-quit.json` says so from the start on (`core/QuitClearing.h`,
+  #819): after a crash, a forced stop, an update, a Quit cut short or a removal
+  that Summit was not told of (Android stops services a few minutes after an
+  app went to the background), all of it is cleared at the next start, before
+  the tabs load: ordinary tabs wait for the cookies and site data to go
+  (`Browser.loadWaiting`), say so after ten seconds, and never load before. How
+  the last process ended is Android's own record (`ApplicationExitInfo`). Debug
+  builds: `setprop debug.summit.clearing` with `delay8000`, `never` or
+  `delay8000,nohold` to try it.
 - **Bounce tracking** (#326): Settings › *Forget sites that pages only
   bounce through* (on), as Linux's: a site a main-frame navigation went
   through to another site without a tap (server redirect, a page that moved

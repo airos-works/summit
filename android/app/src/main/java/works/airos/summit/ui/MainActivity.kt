@@ -229,7 +229,9 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    works.airos.summit.browser.Privacy.taskRestored = savedInstanceState != null
     browser = Browser.get(this)
+    if (works.airos.summit.browser.Privacy.mayHaveLeftOver(this)) browser.privacy
     browser.attach(this)
     // A picker that this window was made anew behind (another text size) has no one left to answer.
     browser.leftForResult = false

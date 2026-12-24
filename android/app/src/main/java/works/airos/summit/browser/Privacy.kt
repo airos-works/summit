@@ -1,5 +1,6 @@
 package works.airos.summit.browser
 
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -31,7 +32,10 @@ object PrivacyNative {
   @JvmStatic external fun forgetHistorySince(since: Long): Int
   @JvmStatic external fun forgetSite(url: String): String
   @JvmStatic external fun scrubBackups(profileJson: String, kind: String, argument: String)
-  @JvmStatic external fun keptSites(): String
+  @JvmStatic external fun quitWork(): String
+  @JvmStatic external fun quitNoteBegin(path: String): String
+  @JvmStatic external fun quitNoteCleared()
+  @JvmStatic external fun quitNoteEnd()
   @JvmStatic external fun siteOf(url: String): String
   @JvmStatic external fun domainOf(url: String): String
   @JvmStatic external fun shieldSitesOf(domain: String): String
@@ -68,6 +72,8 @@ class Privacy private constructor(private val appContext: Context, private val b
     private const val LINK_LIST_INTERVAL_S = 7 * 24 * 3600L
     /** Bounces are looked at every ten minutes (SUMMIT_TEST_BOUNCE_SWEEP: seconds, for tests). */
     private val BOUNCE_SWEEP_MS = (System.getenv("SUMMIT_TEST_BOUNCE_SWEEP")?.toLongOrNull()?.takeIf { it > 0 } ?: 600L) * 1000
+    /** Pages that still wait for the last run's data to go say so. */
+    private const val CLEARING_SAID_MS = 10_000L
 
     /** The ranges Clear Browsing Data offers, as air/OS's Preferences and Linux's: seconds back from now, 0 all time. */
     val RANGES = listOf(3600L to "The last hour", 86400L to "The last 24 hours", 7 * 86400L to "The last 7 days",
@@ -84,6 +90,14 @@ class Privacy private constructor(private val appContext: Context, private val b
       }
 
     fun instanceOrNull(): Privacy? = instance
+
+    /** Android gives the window of an earlier process back (#819). Before the first [get]. */
+    var taskRestored = false
+
+    private fun noteFile(context: Context) = Profiles.directory(context).resolve("clear-on-quit.json")
+
+    /** The last run may have left something to clear: that goes before anything of the profile is shown. */
+    fun mayHaveLeftOver(context: Context) = noteFile(context).exists()
   }
 
   /** What Clear Browsing Data and the quit clearing remove. */
@@ -96,8 +110,6 @@ class Privacy private constructor(private val appContext: Context, private val b
   private val profileJson = profileDir.resolve("profile.json").absolutePath
   private val bouncesFile = profileDir.resolve("bounce-sites.json").absolutePath
   private val linkListDir = profileDir.resolve("link-privacy").absolutePath
-  /** Cookies and data still to clear from a quit that ended before the engine finished (types, kept sites). */
-  private val pendingQuitFile = profileDir.resolve("clear-on-quit.json")
   private val bounceSweep = object : Runnable {
     override fun run() {
       sweepBounces()
@@ -118,9 +130,8 @@ class Privacy private constructor(private val appContext: Context, private val b
     handler.postDelayed({ updateLinkLists() }, 180_000)
     PrivacyNative.loadBounces(bouncesFile)
     handler.postDelayed(bounceSweep, BOUNCE_SWEEP_MS)
-    // Before the restored tabs load (the engine's requests follow the clearing in order): what the last quit could
-    // not finish, as when Android ended the engine's processes with the removed task.
-    resumeQuitClearing()
+    // Before the restored tabs load, which wait for it (Browser.loadWaiting).
+    clearLeftOver()
   }
 
   // ---------------------------------------------------------------- settings
@@ -231,54 +242,49 @@ class Privacy private constructor(private val appContext: Context, private val b
 
   // ---------------------------------------------------------------- quitting
 
+  /** What Settings › When Summit quits says, and the sites kept signed in, which keep their cookies and data. */
+  private class QuitWork(json: JSONObject) {
+    val choices = strings(json.getJSONArray("choices"))
+    val kept = strings(json.getJSONArray("kept"))
+
+    private fun strings(list: JSONArray) = (0 until list.length()).map { list.getString(it) }.toSet()
+  }
+
+  /** The last run's cookies and site data are still there: no ordinary page loads yet. */
+  internal var clearing = false
+    private set
+
+  private fun cleared() {
+    if (!clearing) return
+    clearing = false
+    Log.i(TAG, "the last run's cookies and site data are gone")
+    // Also when the engine answers at once, while the browser is still being made.
+    handler.post { browser.loadWaiting() }
+  }
+
+  /** What the last run was to clear is still being cleared: it stays noted when Summit quits meanwhile. */
+  private var leftOver = false
+
   /**
    * Clears what Settings › When Summit quits says (#529, #328 on air/OS): from the page menu's Quit (offered while
    * something is to be cleared, as Firefox for Android's "Delete browsing data on quit" and Brave's "Clear data on
-   * exit" do), or when Summit's task is removed from the recent apps. Sites kept signed in keep their cookies and
-   * data. done: once the engine finished, or after ten seconds; what it had not cleared then is cleared at the
-   * next start.
+   * exit" do); [quitWithTask] is for a removal from the recent apps. done: once the engine finished, or after ten
+   * seconds. What it had not cleared then stays noted and is cleared at the next start.
    */
-  fun clearOnQuit(deferEngine: Boolean = false, done: () -> Unit) {
-    val choices = quitChoices()
-    if (choices.isEmpty()) return done()
-    if ("history" in choices) {
-      PrivacyNative.forgetHistorySince(0)
-      browser.hardened.refreshFamiliarHosts()
-      saveAndScrub("history", "0")
-    }
-    if ("downloads" in choices) browser.downloads.clearFinished()
-    val types = dataTypes("cookies" in choices, "cache" in choices)
-    val trackingRecords = "history" in choices || "cookies" in choices
-    if (types.isEmpty() && !trackingRecords) return done()
-    val kept = JSONArray(PrivacyNative.keptSites())
-    val keptUrls = (0 until kept.length()).map { "https://${kept.getString(it)}/" }.toSet()
-    // Written first: what the engine has not finished when the process ends is cleared at the next start.
-    runCatching {
-      pendingQuitFile.writeText(JSONObject().put("types", JSONArray(types.map { it.name }))
-        .put("trackingRecords", trackingRecords).put("kept", JSONArray(keptUrls.toList())).toString())
-    }
-    // A removed task's engine processes were ended before Android said so (and the engine would still answer that it
-    // cleared): the next start clears.
-    if (deferEngine) {
-      Log.i(TAG, "website data is cleared at the next start")
-      return done()
-    }
+  private fun clearOnQuit(done: () -> Unit) {
+    val work = QuitWork(JSONObject(PrivacyNative.quitWork()))
+    if (work.choices.isEmpty()) return done()
     var finished = false
-    val pending = AtomicInteger(1)
-    val failed = java.util.concurrent.atomic.AtomicBoolean(false)
-    val finish = {
-      if (!finished && pending.decrementAndGet() <= 0) {
-        finished = true
-        // The engine's processes can end first (Android ends them with a removed task): then the next start clears.
-        if (failed.get()) Log.i(TAG, "website data is cleared at the next start")
-        else {
-          Log.i(TAG, "cleared what quitting clears")
-          pendingQuitFile.delete()
-        }
-        done()
-      }
+    val whole = !leftOver
+    clearOwn(work)
+    clearChosen(work) { cleared ->
+      if (finished) return@clearChosen
+      finished = true
+      // The engine's processes can end first (Android ends them with a removed task): then the next start clears.
+      if (cleared && whole) PrivacyNative.quitNoteEnd()
+      Log.i(TAG, if (cleared) "cleared what quitting clears" else "website data is cleared at the next start")
+      done()
     }
-    runQuitClearing(types, trackingRecords, keptUrls, pending, failed, finish)
     handler.postDelayed({
       if (!finished) {
         finished = true
@@ -305,47 +311,133 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
   }
 
-  private fun runQuitClearing(types: Set<WebsiteDataType>, trackingRecords: Boolean, keptUrls: Set<String>,
-    pending: AtomicInteger, failed: java.util.concurrent.atomic.AtomicBoolean, finish: () -> Unit) {
-    val clearIcons = "history" in quitChoices()
+  /**
+   * The task was removed from the recent apps. The engine's processes were ended before Android said so (and the engine
+   * would still answer that it cleared): the next start clears their part. Android can leave this process running, and
+   * Summit opened again soon would go on in it, with nothing cleared: so it ends here.
+   */
+  fun quitWithTask() {
+    val work = QuitWork(JSONObject(PrivacyNative.quitWork()))
+    if (work.choices.isEmpty()) return
+    browser.saveSession(wait = true)
+    clearOwn(work)
+    save()
+    Log.i(TAG, "website data is cleared at the next start")
+    android.os.Process.killProcess(android.os.Process.myPid())
+  }
+
+  /** History and the downloads list, which are Summit's own. */
+  private fun clearOwn(work: QuitWork) {
+    if ("history" in work.choices) {
+      PrivacyNative.forgetHistorySince(0)
+      browser.hardened.refreshFamiliarHosts()
+      PrivacyReport.get(appContext).forgetSince(0)
+      saveAndScrub("history", "0")
+    }
+    if ("downloads" in work.choices) browser.downloads.clearFinished()
+  }
+
+  /** done: whether the engine cleared all of its part. sitesDone: whether it cleared the cookies and site data. */
+  private fun clearChosen(work: QuitWork, sitesDone: (Boolean) -> Unit = {}, done: (Boolean) -> Unit) {
+    val history = "history" in work.choices
+    // The cache, which can take seconds, apart from what a page could still send.
+    val kinds = listOf(dataTypes("cookies" in work.choices, false), dataTypes(false, "cache" in work.choices)).filter { it.isNotEmpty() }
     // Since Last Visit's pages go with the cookies, the kept sites' stay.
-    if (WebsiteDataType.Cookies in types)
-      SinceLastVisit.forgetSiteData(kept = keptUrls.map { PrivacyNative.domainOf(it) }, wait = true)
-    for (context in browser.persistentContexts()) {
-      if (clearIcons) context.clearFavicons()
-      if (trackingRecords) {
+    val cookies = "cookies" in work.choices
+    if (cookies) SinceLastVisit.forgetSiteData(kept = work.kept.toList(), wait = true)
+    val keptUrls = work.kept.map { "https://$it/" }.toSet()
+    val pending = AtomicInteger(1)
+    var whole = true
+    fun finish() {
+      if (pending.decrementAndGet() == 0) done(whole)
+    }
+    val sites = AtomicInteger(1)
+    var sitesGone = true
+    fun siteDone() {
+      if (sites.decrementAndGet() == 0) sitesDone(sitesGone)
+    }
+    if (kinds.isNotEmpty() || history) for (context in browser.persistentContexts()) {
+      if (history) context.clearFavicons()
+      if (history || cookies) {
         pending.incrementAndGet()
         context.clearTrackingPreventionData { finish() }
       }
-      if (types.isNotEmpty()) {
+      for (types in kinds) {
+        val ofSites = WebsiteDataType.Cookies in types
         pending.incrementAndGet()
+        if (ofSites) sites.incrementAndGet()
         context.clearWebsiteDataExcept(types, keptUrls) { cleared ->
-          if (cleared != true) failed.set(true)
+          if (cleared != true) whole = false
+          if (ofSites) {
+            if (cleared != true) sitesGone = false
+            siteDone()
+          }
           finish()
         }
       }
     }
+    siteDone()
     finish()
   }
 
-  private fun resumeQuitClearing() {
-    val text = runCatching { pendingQuitFile.readText() }.getOrNull() ?: return
-    val saved = runCatching { JSONObject(text) }.getOrNull()
-    if (saved == null) {
-      pendingQuitFile.delete()
-      return
+  /**
+   * The start (#819): a last run that did not get to clear, as after a crash or a removal from the recent apps that
+   * Summit was not told of, has it cleared now, before the restored tabs load.
+   */
+  private fun clearLeftOver() {
+    val left = PrivacyNative.quitNoteBegin(noteFile(appContext).path).ifEmpty { return }
+    if (taskRestored && endedByAndroid()) return PrivacyNative.quitNoteCleared()
+    Log.i(TAG, "clearing what the last run was to clear when it quit")
+    leftOver = true
+    val work = QuitWork(JSONObject(left))
+    val test = clearingTest()
+    if ("cookies" in work.choices && "nohold" !in test) {
+      clearing = true
+      handler.postDelayed({ if (clearing) browser.sayWaiting() }, CLEARING_SAID_MS)
     }
-    val names = saved.optJSONArray("types") ?: JSONArray()
-    val types = (0 until names.length()).mapNotNull { i ->
-      WebsiteDataType.values().firstOrNull { it.name == names.getString(i) }
-    }.toSet()
-    val kept = saved.optJSONArray("kept") ?: JSONArray()
-    val keptUrls = (0 until kept.length()).map { kept.getString(it) }.toSet()
-    Log.i(TAG, "clearing what the last quit left")
-    val pending = AtomicInteger(1)
-    val failed = java.util.concurrent.atomic.AtomicBoolean(false)
-    runQuitClearing(types, saved.optBoolean("trackingRecords"), keptUrls, pending, failed) {
-      if (pending.decrementAndGet() <= 0 && !failed.get()) pendingQuitFile.delete()
+    clearOwn(work)
+    when {
+      "never" in test -> Unit
+      "delay" in test -> handler.postDelayed({ clearAtStart(work) }, test.filter { it.isDigit() }.toLongOrNull() ?: 3000)
+      else -> clearAtStart(work)
+    }
+  }
+
+  private fun clearAtStart(work: QuitWork, tries: Int = 3) {
+    clearChosen(work, sitesDone = { gone ->
+      when {
+        gone -> cleared()
+        tries > 1 -> handler.postDelayed({ clearAtStart(work, tries - 1) }, 1000)
+        else -> browser.sayWaiting()
+      }
+    }) { cleared ->
+      if (!cleared) return@clearChosen
+      leftOver = false
+      PrivacyNative.quitNoteCleared()
+    }
+  }
+
+  /** Debug builds: "delay8000" clears eight seconds late, "never" not at all, "nohold" lets the pages load at once. */
+  private fun clearingTest(): String {
+    if (!works.airos.summit.BuildConfig.DEBUG) return ""
+    return runCatching { ProcessBuilder("getprop", "debug.summit.clearing").start().inputStream.bufferedReader().readText().trim() }.getOrDefault("")
+  }
+
+  /**
+   * Android ends an app in the background when it needs the memory, and brings its task back when the person returns:
+   * that is no quit. A crash, a forced stop and an update are.
+   */
+  private fun endedByAndroid(): Boolean {
+    val activities = appContext.getSystemService(android.app.ActivityManager::class.java)
+    val last = runCatching { activities.getHistoricalProcessExitReasons(null, 0, 0) }.getOrNull()
+      ?.firstOrNull { it.processName == appContext.packageName } ?: return true
+    return when (last.reason) {
+      ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE, ApplicationExitInfo.REASON_FREEZER,
+      ApplicationExitInfo.REASON_DEPENDENCY_DIED, ApplicationExitInfo.REASON_PERMISSION_CHANGE, ApplicationExitInfo.REASON_OTHER,
+      ApplicationExitInfo.REASON_UNKNOWN -> true
+      // How an Android that cannot tell reports the end for memory.
+      ApplicationExitInfo.REASON_SIGNALED -> !android.app.ActivityManager.isLowMemoryKillReportSupported()
+      else -> false
     }
   }
 

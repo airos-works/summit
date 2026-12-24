@@ -1156,6 +1156,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** Loads the page anew, or the address the person asked for while no page of it shows yet (#812, #821). */
   fun reload(tab: Tab) {
+    if (tab in waiting) return
     val asked = if (tab.loading && tab.url != tab.committedUrl) tab.url else ""
     if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url) else tab.page?.reload()
   }
@@ -1193,6 +1194,10 @@ class Browser private constructor(private val appContext: Context) {
       page = null
     }
     if (page != null) {
+      if (target in waiting) {
+        if (waitingSaid) sayWaiting(target)
+        return
+      }
       privacy.applyScripts(target, page, url)
       page.loadUrl(url)
     } else if (target === visibleTab) show(target)
@@ -1328,9 +1333,48 @@ class Browser private constructor(private val appContext: Context) {
     }
     configure(tab, page)
     energySaver.start()
+    if (privacy.clearing && !tab.private && !tab.tor) {
+      Log.i(TAG, "tab ${tab.id} waits for the last run's data to go")
+      waiting += tab
+      if (waitingSaid) sayWaiting(tab)
+    } else firstLoad(tab, page)
+    return page
+  }
+
+  /** Tabs with a page that loads once the last run's cookies and site data are gone (#819). */
+  private val waiting = LinkedHashSet<Tab>()
+
+  private var waitingSaid = false
+
+  /** The clearing takes long, or failed: the tabs say so. They load once it is done after all, never before. */
+  internal fun sayWaiting() {
+    waitingSaid = true
+    for (tab in waiting) sayWaiting(tab)
+  }
+
+  private fun sayWaiting(tab: Tab) {
+    val page = tab.page ?: return
+    if (!tab.url.startsWith("http")) return
+    tab.failedLoad = tab.url
+    tab.errorPageComing = true
+    page.loadAlternateHtml(ErrorPage.html("Clearing is not done yet",
+      "You chose to clear cookies and website data when Summit quits. Summit does that now, before a site can see them, " +
+        "and this page opens when it is done. If that takes long, quit Summit and start it again, or open the page in a private tab.", again = false),
+      tab.url, tab.url)
+    tab.loading = false
+  }
+
+  internal fun loadWaiting() {
+    waitingSaid = false
+    val tabs = waiting.toList()
+    waiting.clear()
+    for (tab in tabs) tab.page?.let { firstLoad(tab, it) }
+  }
+
+  private fun firstLoad(tab: Tab, page: WebPage) {
     val state = tab.state
     tab.state = null
-    if (offTheRecord.restoreQuestion(tab, page)) return page
+    if (offTheRecord.restoreQuestion(tab, page)) return
     if (tab.tor && (!torState.ready || tab.url.isEmpty() || tab.url == "about:blank" || tab.url == TOR_PAGE)) {
       // The Tor page: tor's progress, then its search; an address waits there for tor.
       val wanted = tab.torPending ?: tab.url.takeIf { it.startsWith("http") }
@@ -1347,7 +1391,6 @@ class Browser private constructor(private val appContext: Context) {
       privacy.applyScripts(tab, page, tab.url)
       page.loadUrl(tab.url)
     }
-    return page
   }
 
   private fun configure(tab: Tab, page: WebPage) {
@@ -1472,6 +1515,8 @@ class Browser private constructor(private val appContext: Context) {
       // The stores' card's links (summit-extension:…) and the Tor and onion pages' buttons are the browser's to act on.
       override fun shouldOverrideUrlLoading(page: WebPage, request: org.wpewebkit.wpeview.WPEResourceRequest): Boolean {
         val url = request.url.toString()
+        // Whatever asks for it: a site would get the cookies that are to go (#819).
+        if (tab in waiting && url.startsWith("http")) return true
         if (url.startsWith("summit-tor:") || url.startsWith("summit-onion:")) {
           torPageAction(tab, url)
           return true
