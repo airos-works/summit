@@ -4,6 +4,7 @@
 // a saved account answers by itself, and otherwise a sheet over the window
 // asks the user (AuthenticationPrompt). Passkeys of Summit's own WebAuthn
 // authenticator (#111) are asked about the same way (PasskeyPrompt).
+#include "AppNetwork.h"
 #include "AuthenticationPrompt.h"
 #include "PasskeyPrompt.h"
 #include "FingerprintReader.h"
@@ -127,6 +128,8 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
             ProxyAuthentication(identifier);
             return;
         }
+        // Refused for a page: Summit's own requests do not try it either.
+        if (request.failures) ForgetProxyAccount(request.host + ":" + std::to_string(request.port));
     }
     // Private windows neither fill in nor save passwords. The key store may
     // wait for the user (to allow Summit, or unlock the keyring): it is asked
@@ -320,6 +323,7 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
         if (cancel) gProxySignIns.Cancel(proxy, SignInPage(answered.tab));
         else gProxySignIns.Typed(proxy, SignInPage(answered.tab),
             unrecorded ? std::nullopt : std::optional(httpsignin::ProxySignIns::Account { user, password }));
+        if (!cancel && !unrecorded) SetProxyAccount(answered.host + ":" + std::to_string(answered.port), user, password);
     }
     // The others waiting for the same server and realm get the same answer;
     // Cancel shows the server's own page, as other browsers do.

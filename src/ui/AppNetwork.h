@@ -1,7 +1,6 @@
 #pragma once
 // The network settings of Summit's own requests (#329, #338): the profile's
-// proxy and secure DNS, given to every libcurl handle the application makes
-// (summit::network::ApplyToCurl). The engine's requests get the same settings
+// proxy and secure DNS, the way of every summit::network::OwnRequest. The engine's requests get the same settings
 // per session (BWebKitContext::SetNetworkSettings).
 #include "core/NetworkSettings.h"
 #include <Messenger.h>
@@ -16,6 +15,10 @@ void SetAppUpdateTor(bool enabled, uint16_t port = 0, bool connecting = false);
 // installs the hooks. Any thread. Before anything that makes requests starts.
 // paused: the network lock's reason (#419); nothing leaves until it is empty.
 void SetAppNetwork(const network::NetworkChoices&, const std::vector<std::string>& systemNameServers, const std::string& paused);
+// The name and password that the person typed for a proxy ("host:port") on a
+// page: Summit's own requests and sync use them too. Any thread.
+void SetProxyAccount(const std::string& server, const std::string& user, const std::string& password);
+void ForgetProxyAccount(const std::string& server);
 // The system's name servers (resolv.conf), for automatic secure DNS.
 std::vector<std::string> SystemNameServers();
 

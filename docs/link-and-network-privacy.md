@@ -162,6 +162,10 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   a few wrong tries. What was typed stays in memory for that proxy, as the key
   store can be slow; not in private windows. Cancel holds for the page until it is loaded anew. The
   rule is `httpsignin::ProxySignIns` (`src/core/HttpSignIn.h`).
+- **Summit's own requests** go one way (`network::OwnRequest`,
+  `src/core/OwnRequest.h`): each address, also one a server redirects to, gets the
+  proxy that is set for it, with the name and password typed for that proxy or
+  saved in the key store. A refused account is not sent again until one is typed.
 - With only the HTTP proxy filled in, pages with https go directly
   (`ProxyToOfferForHttps`, #875). GNOME and KDE say so below the HTTPS field;
   **Use It for https Too** puts the same proxy there. Nothing changes without
@@ -395,7 +399,7 @@ resolver, so in Automatic mode it uses DNS over HTTPS when the requests do.
 A private or Tor session that has no settings loads nothing. They
 cannot retry a failed lookup, so in Automatic mode they use the system's
 resolver (the same provider); a chosen provider is always used. Summit's own
-requests use the same proxy and secure DNS (`summit::network::ApplyToCurl`,
+requests use the same proxy and secure DNS (`summit::network::OwnRequest`,
 set up by `ui/AppNetwork.cpp`).
 
 Checked on the X399 with a logging SOCKS5 proxy and tcpdump on its network

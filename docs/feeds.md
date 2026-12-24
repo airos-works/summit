@@ -96,7 +96,7 @@ Summit is not running.
 
 - **No cookies and no Referer.** Requests carry Summit's feed reader user
   agent and an `Accept` for feed types, and go through the profile's proxy
-  and secure DNS settings (`network::ApplyToCurl`, as the update checker's
+  and secure DNS settings (`network::OwnRequest`, as the update checker's
   and the translation models' do). Redirects are followed for http(s) only,
   at most five.
 - **Conditional requests.** The feed's `ETag` and `Last-Modified` are kept and

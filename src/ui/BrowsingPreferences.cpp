@@ -8,7 +8,9 @@
 #include "core/Address.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/PasswordHealth.h"
+#include <chrono>
 #include <curl/curl.h>
 #include <openssl/crypto.h>
 #include <openssl/sha.h>
@@ -525,28 +527,20 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
                 for (unsigned char byte : digest) { sha1 += hex[byte >> 4]; sha1 += hex[byte & 15]; }
                 const std::string url = "https://api.pwnedpasswords.com/range/" + sha1.substr(0, 5);
                 std::string body;
-                CURL* curl = curl_easy_init();
-                if (!curl) { error = "libcurl did not start"; continue; }
+                network::OwnRequest request(url);
                 curl_slist* headers = curl_slist_append(nullptr, "Add-Padding: true");
-                curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-                network::ApplyToCurl(curl, url);
-                curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-                curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
-                curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
-                curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-                curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* out) {
+                curl_easy_setopt(request.Handle(), CURLOPT_HTTPHEADER, headers);
+                request.TimeLimit(std::chrono::seconds(30));
+                request.Body(+[](char* data, size_t size, size_t count, void* out) {
                     auto* text = static_cast<std::string*>(out);
                     if (text->size() < 4 * 1024 * 1024) text->append(data, size * count);
                     return size * count;
-                });
-                curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
-                const CURLcode result = curl_easy_perform(curl);
-                long status = 0;
-                curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+                }, &body);
+                const CURLcode result = request.Perform();
                 curl_slist_free_all(headers);
-                curl_easy_cleanup(curl);
-                if (result != CURLE_OK || status != 200) {
-                    error = result != CURLE_OK ? curl_easy_strerror(result) : "the server answered " + std::to_string(status);
+                if (result != CURLE_OK || request.Status() != 200) {
+                    error = result != CURLE_OK ? request.Error() : "the server answered " + std::to_string(request.Status());
+                    while (error.ends_with('.')) error.pop_back();
                     continue;
                 }
                 if (const unsigned long count = BreachCount(body, sha1))

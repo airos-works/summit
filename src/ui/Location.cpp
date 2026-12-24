@@ -10,6 +10,8 @@
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
+#include <chrono>
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <cstdio>
@@ -90,29 +92,18 @@ bool Post(const std::string& body, std::string& response, std::string& error)
         error = summit::OwnConnectionOffText("location");
         return false;
     }
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    CURL* curl = curl_easy_init();
-    if (!curl) {
-        error = "BeaconDB could not be reached";
-        return false;
-    }
+    summit::network::OwnRequest request(std::string("https://") + kHost + "/v1/geolocate");
+    auto* curl = request.Handle();
     struct curl_slist* headers = curl_slist_append(nullptr, "Content-Type: application/json");
-    curl_easy_setopt(curl, CURLOPT_URL, (std::string("https://") + kHost + "/v1/geolocate").c_str());
-    summit::network::ApplyToCurl(curl, std::string("https://") + kHost + "/v1/geolocate");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, Collect);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
-    const CURLcode result = curl_easy_perform(curl);
-    long status = 0;
-    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    request.TimeLimit(std::chrono::seconds(20));
+    request.Body(Collect, &response);
+    const CURLcode result = request.Perform();
+    const long status = request.Status();
     curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
     if (result != CURLE_OK) {
-        error = std::string("BeaconDB could not be reached: ") + curl_easy_strerror(result);
+        error = "BeaconDB could not be reached: " + request.Error();
         return false;
     }
     if (status == 404) {

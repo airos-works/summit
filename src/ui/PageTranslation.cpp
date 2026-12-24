@@ -18,6 +18,8 @@
 #include <Roster.h>
 #include <Window.h>
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
+#include <chrono>
 #include <curl/curl.h>
 #include <openssl/evp.h>
 #include <nlohmann/json.hpp>
@@ -124,33 +126,22 @@ void FetchModel(const TranslationModelFile& model, const std::filesystem::path& 
     // Summit's own connections (#625): said where the download was asked for.
     if (!summit::OwnConnectionAllowed("translation-models"))
         throw std::runtime_error(summit::OwnConnectionOffText("translation-models"));
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) throw std::runtime_error("Could not start the language download.");
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, model.url.c_str());
-    summit::network::ApplyToCurl(handle, model.url);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 4L);
+    summit::network::OwnRequest request(model.url);
+    request.Protocols("https", "https", 4);
+    request.Body(WriteModel, &transfer);
+    request.TimeLimit(std::chrono::seconds(180));
+    auto* handle = request.Handle();
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 180L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteModel);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, TransferProgress);
     curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
-    const auto result = curl_easy_perform(handle);
-    long status = 0; curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+    const auto result = request.Perform();
     if (transfer.cancelled) throw std::runtime_error("Translation cancelled.");
-    if (result != CURLE_OK || status != 200)
+    if (result != CURLE_OK || request.Status() != 200)
         throw std::runtime_error("Could not download language files. Check your connection and try again.");
     if (transfer.count != model.size || std::fflush(transfer.file)
         || !VerifiedFile(path, model, transfer.cancelled))

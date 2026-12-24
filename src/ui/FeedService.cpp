@@ -3,6 +3,8 @@
 #include "FeedService.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
+#include <chrono>
 #include <Application.h>
 #include <Autolock.h>
 #include <MessageRunner.h>
@@ -65,31 +67,21 @@ size_t Header(char* data, size_t size, size_t count, void* context)
 // One request, with no cookies and the session's proxy rules.
 Response Get(const std::string& url, const std::string& etag, const std::string& lastModified)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     Response response;
     // Summit's own connections (#625): said beside the feed.
     if (!OwnConnectionAllowed("feeds")) {
         response.error = OwnConnectionOffText("feeds");
         return response;
     }
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) { response.error = "Could not start the request."; return response; }
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     // Also the generic user agent of Summit's own requests (#417): a feed's
     // server learns nothing of Summit from it.
-    network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, network::RedirectProtocols(url));
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
+    network::OwnRequest request(url);
+    request.Protocols("http,https", network::RedirectProtocols(url), 5);
+    request.Body(Body, &response);
+    request.TimeLimit(std::chrono::seconds(45));
+    auto* handle = request.Handle();
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 45L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Body);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &response);
     curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, Header);
     curl_easy_setopt(handle, CURLOPT_HEADERDATA, &response);
     struct curl_slist* headers = nullptr;
@@ -98,14 +90,13 @@ Response Get(const std::string& url, const std::string& etag, const std::string&
     if (!etag.empty()) headers = curl_slist_append(headers, ("If-None-Match: " + etag).c_str());
     if (!lastModified.empty()) headers = curl_slist_append(headers, ("If-Modified-Since: " + lastModified).c_str());
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
-    const auto result = curl_easy_perform(handle);
+    const auto result = request.Perform();
     curl_slist_free_all(headers);
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
-    char* effective = nullptr;
-    if (curl_easy_getinfo(handle, CURLINFO_EFFECTIVE_URL, &effective) == CURLE_OK && effective) response.finalURL = effective;
+    response.status = request.Status();
+    response.finalURL = request.URL();
     if (result == CURLE_WRITE_ERROR && response.body.size() + 1 > kMaxBody) response.error = "The feed is larger than 8 MB.";
     else if (result == CURLE_UNSUPPORTED_PROTOCOL) response.error = "The server sent this feed on to an address that is not https.";
-    else if (result != CURLE_OK) response.error = curl_easy_strerror(result);
+    else if (result != CURLE_OK) response.error = request.Error();
     else if (response.status >= 400) response.error = "The server answered " + std::to_string(response.status) + ".";
     return response;
 }

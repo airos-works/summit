@@ -2,6 +2,8 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "SessionRequest.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
+#include <chrono>
 #include <Looper.h>
 #include <Message.h>
 #include <MessageRunner.h>
@@ -48,21 +50,16 @@ std::string Sha256(const unsigned char* data, size_t size)
 // accepted that certificate; empty otherwise. Only connects: nothing is asked.
 std::string AcceptedKey(const std::string& url, const std::vector<std::string>& accepted)
 {
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) return {};
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
+    network::OwnRequest request(url);
+    request.TimeLimit(std::chrono::seconds(30));
+    auto* handle = request.Handle();
     curl_easy_setopt(handle, CURLOPT_CONNECT_ONLY, 1L);
     curl_easy_setopt(handle, CURLOPT_CERTINFO, 1L);
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_certinfo* shown = nullptr;
-    if (curl_easy_perform(handle) != CURLE_OK || curl_easy_getinfo(handle, CURLINFO_CERTINFO, &shown) != CURLE_OK
+    if (request.Perform() != CURLE_OK || curl_easy_getinfo(handle, CURLINFO_CERTINFO, &shown) != CURLE_OK
         || !shown || shown->num_of_certs < 1)
         return {};
     // The first one is the server's own.
@@ -98,31 +95,20 @@ std::string AcceptedKey(const std::string& url, const std::vector<std::string>& 
 SessionResponse Get(const std::string& url, const std::string& accept, const std::string& cookies, size_t limit,
     const std::vector<std::string>& accepted)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     SessionResponse response;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) {
-        response.error = "Could not start the request.";
-        return response;
-    }
-    auto* handle = curl.get();
     Body body;
     body.limit = limit;
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    network::ApplyToCurl(handle, url);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 0L);
+    network::OwnRequest request(url);
+    request.Protocols("http,https", "https", 0);
+    request.Body(Receive, &body);
+    request.TimeLimit(std::chrono::seconds(30));
+    auto* handle = request.Handle();
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Receive);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
     if (!cookies.empty()) curl_easy_setopt(handle, CURLOPT_COOKIE, cookies.c_str());
     auto* headers = curl_slist_append(nullptr, ("Accept: " + accept).c_str());
     curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
-    auto result = curl_easy_perform(handle);
+    auto result = request.Perform();
     if (result == CURLE_PEER_FAILED_VERIFICATION && !accepted.empty()) {
         if (const auto key = AcceptedKey(url, accepted); !key.empty()) {
             // In place of the usual check: only the holder of that
@@ -130,17 +116,15 @@ SessionResponse Get(const std::string& url, const std::string& accept, const std
             curl_easy_setopt(handle, CURLOPT_PINNEDPUBLICKEY, key.c_str());
             curl_easy_setopt(handle, CURLOPT_SSL_VERIFYPEER, 0L);
             curl_easy_setopt(handle, CURLOPT_SSL_VERIFYHOST, 0L);
-            result = curl_easy_perform(handle);
+            result = request.Perform();
         }
     }
     curl_slist_free_all(headers);
     if (result != CURLE_OK) {
-        response.error = body.tooLong ? "The answer is too long." : curl_easy_strerror(result);
+        response.error = body.tooLong ? "The answer is too long." : request.Error();
         return response;
     }
-    long status = 0;
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
-    response.status = int(status);
+    response.status = int(request.Status());
     response.body = std::move(body.text);
     return response;
 }

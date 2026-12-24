@@ -24,7 +24,9 @@
 #include <Window.h>
 #include <image.h>
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "OwnConnectionsUI.h"
+#include <chrono>
 #include <curl/curl.h>
 #include <openssl/evp.h>
 #include <algorithm>
@@ -335,35 +337,19 @@ int TransferProgress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off
 // whatever the status; error says why there was no answer at all.
 void Fetch(const std::string& url, bool api, Transfer& transfer)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
     auto& response = transfer.response;
-    if (!curl) {
-        response.error = "libcurl did not start";
-        return;
-    }
-    auto* handle = curl.get();
+    auto request = network::OwnRequest::Update(url);
     // A test server named by SUMMIT_UPDATE_API may be plain HTTP; GitHub never is.
     const char* protocols = std::getenv("SUMMIT_UPDATE_API") ? "http,https" : "https";
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 8L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
-    if (!summit::network::ApplyToUpdateCurl(handle, url)) {
-        response.error = "Tor is unavailable. Check the connection in Preferences › Privacy › Tor.";
-        return;
-    }
+    request.Protocols(protocols, protocols, 8);
+    request.Body(WriteBody, &transfer);
+    if (api) request.TimeLimit(std::chrono::seconds(60));
+    auto* handle = request.Handle();
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
-    if (api) curl_easy_setopt(handle, CURLOPT_TIMEOUT, 60L);
     // A download may take a while on a slow line, but not stall.
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 512L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteBody);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
     curl_easy_setopt(handle, CURLOPT_HEADERDATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, TransferProgress);
@@ -376,14 +362,16 @@ void Fetch(const std::string& url, bool api, Transfer& transfer)
         headers.reset(list);
         curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
     }
-    const CURLcode result = curl_easy_perform(handle);
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &response.status);
+    const CURLcode result = request.Perform();
+    response.status = request.Status();
     if (transfer.cancelled && *transfer.cancelled) {
         response.cancelled = true;
         response.error = "cancelled";
     } else if (transfer.tooLarge) response.error = "the answer was larger than expected";
     else if (transfer.writeFailed) response.error = "the file could not be written (" + std::string(std::strerror(errno)) + ")";
-    else if (result != CURLE_OK) response.error = curl_easy_strerror(result);
+    else if (result == CURLE_COULDNT_RESOLVE_PROXY && network::HasUpdateCurlHook())
+        response.error = "Tor is unavailable. Check the connection in Preferences › Privacy › Tor.";
+    else if (result != CURLE_OK) response.error = request.Error();
 }
 
 // A small answer kept in memory: the API's JSON, or a text file of a release (api false).

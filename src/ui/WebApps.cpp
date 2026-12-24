@@ -12,7 +12,8 @@
 #include <SymLink.h>
 #include <Directory.h>
 #include "core/NetworkSettings.h"
-#include "core/WebAppIconRequest.h"
+#include "core/OwnRequest.h"
+#include "core/WebAppIcon.h"
 #include <curl/curl.h>
 #include <OS.h>
 #include <algorithm>
@@ -49,20 +50,14 @@ size_t Collect(char* data, size_t size, size_t count, void* target)
 std::string Download(const std::string& url, const std::string& page)
 {
     std::string body;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) return body;
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    summit::network::ApplyToCurl(handle, url);
-    const WebAppIconRequest rules(handle, page, url);
-    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, Collect);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
-    long status = 0;
-    if (curl_easy_perform(handle) != CURLE_OK || curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status) != CURLE_OK
-        || status < 200 || status >= 300)
-        body.clear();
+    network::OwnRequest request(url);
+    // The page names the icon's address.
+    request.Protocols("http,https", network::RedirectProtocols(url), 5);
+    request.OnlyIf([&page](const std::string& address, const std::string& connected) { return MayFetchForPage(page, address, connected); });
+    request.Body(Collect, &body);
+    request.TimeLimit(std::chrono::seconds(30));
+    curl_easy_setopt(request.Handle(), CURLOPT_CONNECTTIMEOUT, 15L);
+    if (request.Perform() != CURLE_OK || request.Status() < 200 || request.Status() >= 300) body.clear();
     return body;
 }
 

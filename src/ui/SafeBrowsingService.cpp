@@ -9,6 +9,7 @@
 #include <MessageRunner.h>
 #include <StringView.h>
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -100,35 +101,19 @@ int Progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 Download Fetch(const std::string& url, const std::string& etag, const std::string& lastModified, bool plainHTTP,
     const std::atomic<bool>& stopping, std::string& error)
 {
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
     Download download;
     download.stopping = &stopping;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl) {
-        error = "libcurl did not start";
-        return download;
-    }
-    auto* handle = curl.get();
+    auto request = network::OwnRequest::Update(url);
     const char* protocols = plainHTTP ? "http,https" : "https";
-    curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, protocols);
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, protocols);
-    if (!summit::network::ApplyToUpdateCurl(handle, url)) {
-        error = "Waiting for Tor to connect.";
-        return download;
-    }
+    request.Protocols(protocols, protocols, 5);
+    request.Body(WriteBody, &download);
+    request.TimeLimit(std::chrono::minutes(10));
+    auto* handle = request.Handle();
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 20L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 256L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 600L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     // The lists compress about tenfold.
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteBody);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &download);
     curl_easy_setopt(handle, CURLOPT_HEADERFUNCTION, WriteHeader);
     curl_easy_setopt(handle, CURLOPT_HEADERDATA, &download);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, Progress);
@@ -140,11 +125,12 @@ Download Fetch(const std::string& url, const std::string& etag, const std::strin
     if (!lastModified.empty()) list = curl_slist_append(list, ("If-Modified-Since: " + lastModified).c_str());
     headers.reset(list);
     if (list) curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
-    const CURLcode result = curl_easy_perform(handle);
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &download.status);
+    const CURLcode result = request.Perform();
+    download.status = request.Status();
     if (stopping.load()) error = "stopped";
     else if (download.tooLarge) error = "the list was larger than expected";
-    else if (result != CURLE_OK) error = curl_easy_strerror(result);
+    else if (result == CURLE_COULDNT_RESOLVE_PROXY && network::HasUpdateCurlHook()) error = "Waiting for Tor to connect.";
+    else if (result != CURLE_OK) error = request.Error();
     return download;
 }
 

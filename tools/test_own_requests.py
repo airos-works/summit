@@ -11,9 +11,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAKER = 'src/core/OwnRequest.cpp'
 NOT_YET = {
     'android/app/src/main/cpp/ContentBlockerJni.cpp',
-    'src/ui/AppNetwork.cpp', 'src/ui/BrowsingPreferences.cpp', 'src/ui/FeedService.cpp', 'src/ui/Location.cpp',
-    'src/ui/PageTranslation.cpp', 'src/ui/SafeBrowsingService.cpp', 'src/ui/SessionRequest.cpp', 'src/ui/UpdateChecker.cpp',
-    'src/ui/WebApps.cpp',
 }
 MAKES = re.compile(r'\bcurl_easy_(?:init|duphandle)\s*\(|\bsoup_session_new\w*\s*\(|\bQNetworkAccessManager\s*[({]')
 failures = []
