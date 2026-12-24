@@ -2482,6 +2482,17 @@ void JNIWebKitWebViewCache::nativeAccessibilityAction(JNIEnv*, jobject, jlong na
             JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, static_cast<guint64>(node), action);
 }
 
+// The engine ends a named world, and what its scripts kept, once nothing refers to it, which is as soon as an evaluation
+// is over. An empty user script, never added to a page, keeps it for the next one.
+static void keepWorld(const char* name)
+{
+    static auto& worlds = *new std::unordered_map<std::string, WebKitUserScript*>;
+    auto& script = worlds[name];
+    if (!script)
+        script = webkit_user_script_new_for_world("", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, name, nullptr, nullptr);
+}
+
 // A script with a world name runs in that isolated world, apart from the scripts of the page.
 void JNIWebKitWebViewCache::nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script,
     jstring worldName, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
@@ -2492,6 +2503,8 @@ void JNIWebKitWebViewCache::nativeEvaluateJavascript(JNIEnv* env, jobject, jlong
     // Each content is released while its string still holds the Java reference.
     JNI::String worldString(worldName);
     auto world = worldString.getContent();
+    if (world.get())
+        keepWorld(world.get());
     webkit_web_view_evaluate_javascript(bridge->m_webView, JNI::String(script).getContent().get(), -1, world.get(),
         nullptr, nullptr, holder ? onEvalJavascriptReady : nullptr, holder);
 }

@@ -701,7 +701,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val page = tab.page ?: return
     if (!ready || tab.private) return
     val item = ExtensionsNative.storeItem(tab.url).takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
-    if (item == null || tab.storeOfferDismissed == tab.url) {
+    // An error page of Summit's own has the store's address, and a title that is no extension's.
+    if (item == null || tab.storeOfferDismissed == tab.url || tab.failedLoad.isNotEmpty()) {
       if (tab.storeOfferShown) page.evaluateJavascriptInWorld(STORE_OFFER_WORLD, ExtensionsNative.storeOfferScript(""), null)
       tab.storeOfferShown = false
       return
