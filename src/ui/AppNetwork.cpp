@@ -5,7 +5,15 @@
 #include "core/OwnRequest.h"
 #include "core/RequestRoute.h"
 #include <curl/curl.h>
+#include <NetworkAddress.h>
+#include <NetworkDevice.h>
+#include <NetworkInterface.h>
+#include <NetworkRoster.h>
 #include <OS.h>
+#include <net/if.h>
+#include <net/if_media.h>
+#include <algorithm>
+#include <map>
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitContext.h>
 #endif
@@ -327,6 +335,55 @@ std::vector<std::string> SystemNameServers()
         return network::NameServers(text.str());
     }
     return {};
+}
+
+namespace {
+std::mutex gScriptMutex;
+std::map<const void*, SessionProxyScript> gScripts;
+}
+
+void SetSessionProxyScript(const void* session, std::optional<SessionProxyScript> script)
+{
+    std::lock_guard lock(gScriptMutex);
+    if (script) gScripts[session] = std::move(*script);
+    else gScripts.erase(session);
+}
+
+std::optional<SessionProxyScript> ProxyScriptOfSession(const void* session)
+{
+    std::lock_guard lock(gScriptMutex);
+    const auto found = gScripts.find(session);
+    return found == gScripts.end() ? std::nullopt : std::optional(found->second);
+}
+
+std::string NetworkIdentity()
+{
+    std::vector<std::string> parts = SystemNameServers();
+    BNetworkRoster& roster = BNetworkRoster::Default();
+    BNetworkInterface interface;
+    uint32 cookie = 0;
+    while (roster.GetNextInterface(&cookie, interface) == B_OK) {
+        const uint32 flags = interface.Flags();
+        if ((flags & IFF_LOOPBACK) || !(flags & IFF_UP) || !(flags & IFF_LINK)) continue;
+        for (int32 i = 0; i < interface.CountAddresses(); ++i) {
+            BNetworkInterfaceAddress address;
+            if (interface.GetAddressAt(i, address) != B_OK) continue;
+            // IPv6 addresses for privacy change in the same network.
+            const BNetworkAddress& where = address.Address();
+            if (where.Family() != AF_INET || where.IsEmpty() || where.IsWildcard() || where.IsLinkLocal()) continue;
+            parts.push_back(std::string(interface.Name()) + "=" + where.ToString(false).String());
+        }
+        // Two wireless networks often give the same addresses.
+        if (BNetworkDevice device(interface.Name()); device.IsWireless()) {
+            uint32 next = 0;
+            wireless_network network;
+            if (device.GetNextAssociatedNetwork(next, network) == B_OK) parts.push_back(network.name);
+        }
+    }
+    std::sort(parts.begin(), parts.end());
+    std::string identity;
+    for (const auto& part : parts) identity += part + "\n";
+    return identity;
 }
 
 namespace {

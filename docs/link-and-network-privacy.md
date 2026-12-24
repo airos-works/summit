@@ -723,9 +723,8 @@ text (`script`); the network process (`CurlProxyAutoConfigHaiku`):
 
 - fetches the script once, without any proxy and without cookies (http,
   https or file; redirects to http(s) only; 1 MB at most), at the moment the
-  settings arrive; the first request waits for it (20 s at most). A script
-  that cannot be fetched or that throws means no proxy (DIRECT), as in
-  Firefox and Chrome, and is fetched again 30 s later;
+  settings arrive (not while the network lock holds); the first request waits
+  for it (20 s at most);
 - runs it in a JavaScriptCore context of its own (no DOM, no `fetch`, no
   network; a 2 s time limit per call) with the standard helpers
   (`dnsDomainIs`, `shExpMatch`, `isInNet`, `isPlainHostName`,
@@ -739,10 +738,35 @@ text (`script`); the network process (`CurlProxyAutoConfigHaiku`):
 - uses the answer's first entry: `DIRECT`, `PROXY`/`HTTP` (http), `HTTPS`
   (TLS to the proxy), `SOCKS5` (names resolved by the proxy) or
   `SOCKS`/`SOCKS4`. Failover to the following entries is not done.
-  `localhost` and loopback addresses never go through it.
+  `localhost` and loopback addresses never go through it. An empty answer is
+  `DIRECT`.
+
+A script that cannot be loaded is not passed over: whoever names one wants a
+proxy. Nothing goes out while it cannot be fetched, is no script or throws
+when it is run, and nothing goes to an address for which it throws or names
+nothing usable. That holds for a script of Preferences and of an extension
+(whatever its `mandatory` says), for pages, web sockets, WebRTC, name lookups
+and Summit's own requests. The script is asked again when something is to be
+loaded 30 s later, or as soon as the network has changed. The page in the tab
+(`LoadFailure::ProxyScript`, the words are in `core/ProxyScript.h`) names the
+script and offers **Try Again**, which loads it again at once, and **Load
+Without the Proxy**: directly, until the network changes or Summit quits, for
+normal windows (with Summit's own requests) and private windows each for
+themselves; private windows ask again after the last one was closed. Tor
+windows never use the script.
+
+Automatic detection is the exception, as nobody named that script: no `wpad`
+name, a 404 or 410, or an answer without `FindProxyForURL` (a network's
+sign-in page, a provider that answers for every name) means that the network
+has none, and requests go directly. A script that is found but fails, and a
+server that does not answer, stop everything as above. It is looked for again
+after 30 s and in every new network.
+
+With a script there is no looking up of names ahead of the requests
+(`<link rel=dns-prefetch>`).
 
 An extension's `proxy.onRequest` answer still wins over the script for its
-requests. WebRTC relays, WebTransport, name lookups and secure DNS follow
+requests, but while the script cannot be used they are stopped too. WebRTC relays, WebTransport, name lookups and secure DNS follow
 the script's answer for the relay's or page's host as they follow a manual
 proxy. Summit's own requests (updates, lists, feeds, the store) take the
 script's answer from the engine (`BWebKitContext::ProfileProxyForURL`, the

@@ -10,6 +10,7 @@
 #include "core/Protocol.h"
 #include "SharedProfile.h"
 #include "core/LoadError.h"
+#include <Application.h>
 #include <Button.h>
 #include <CardLayout.h>
 #include <LayoutBuilder.h>
@@ -100,8 +101,10 @@ class LoadErrorView : public BView {
 public:
     // torURL: an onion site's address, which the page offers to open in a Tor window (#331).
     // httpURL: HTTPS-Only's page (#343) offers to go on to it over http.
+    // choice: a proxy script's page asks the application (kProxyScriptChoice),
+    // to load it again or to go on without it.
     LoadErrorView(int64 tab, const LoadFailureText& text, const std::string& address, const std::string& torURL = {},
-        const std::string& httpURL = {})
+        const std::string& httpURL = {}, const BMessage* choice = nullptr)
         : BView("load-error", B_WILL_DRAW), fTitle(text.title), fExplanation(text.explanation), fAddress(address)
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
@@ -111,7 +114,13 @@ public:
         heading->SetFont(&font);
         auto* lines = new BGroupView(B_VERTICAL, 2);
         lines->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
-        for (const auto& line : WrapText(text.explanation)) lines->AddChild(TextLine("explanation", line, B_TRUNCATE_END));
+        for (size_t start = 0; start < text.explanation.size();) {
+            const auto end = std::min(text.explanation.find('\n', start), text.explanation.size());
+            if (start) lines->AddChild(TextLine("explanation", " ", B_TRUNCATE_END));
+            for (const auto& line : WrapText(text.explanation.substr(start, end - start)))
+                lines->AddChild(TextLine("explanation", line, B_TRUNCATE_END));
+            start = end + 1;
+        }
         auto* retry = new BMessage(kRetryFailedLoad);
         retry->AddInt64("tab", tab);
         // Not the window's default button: Return in the address field or a
@@ -146,6 +155,16 @@ public:
             BLayoutBuilder::Group<>(buttons).AddGlue().Add(fRetry).Add(fTorButton).AddGlue();
             action = buttons;
             fSafeFirst = true;
+        } else if (choice) {
+            fRetry->SetMessage(new BMessage(*choice));
+            auto* go = new BMessage(*choice);
+            go->AddBool("without", true);
+            fWithout = new BButton("without-proxy", "Load Without the Proxy", go);
+            fWithout->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
+            auto* buttons = new BGroupView(B_HORIZONTAL, 8);
+            buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
+            BLayoutBuilder::Group<>(buttons).AddGlue().Add(fRetry).Add(fWithout).AddGlue();
+            action = buttons;
         }
         BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
             .AddGlue(1)
@@ -161,7 +180,10 @@ public:
     void AttachedToWindow() override
     {
         BView::AttachedToWindow();
-        fRetry->SetTarget(Window());
+        if (fWithout) {
+            fRetry->SetTarget(be_app);
+            fWithout->SetTarget(be_app);
+        } else fRetry->SetTarget(Window());
         if (fTorButton) fTorButton->SetTarget(Window());
         // A string view asks for the fractional width of its text, and the
         // layout rounds it down: each line lost its last letters to an
@@ -188,6 +210,7 @@ public:
         const char* label = fSafeFirst ? "Go Back" : loading ? "Trying Again…" : "Try Again";
         if (std::strcmp(fRetry->Label(), label)) fRetry->SetLabel(label);
         fRetry->SetEnabled(!loading);
+        if (fWithout) fWithout->SetEnabled(!loading);
     }
     void FocusButton() { (fTorButton && !fSafeFirst ? fTorButton : fRetry)->MakeFocus(); }
     bool HasFocus(BView* focus) const
@@ -199,6 +222,7 @@ private:
     const std::string fTitle, fExplanation, fAddress;
     BButton* fRetry;
     BButton* fTorButton = nullptr;
+    BButton* fWithout = nullptr;
     bool fSafeFirst = false;
 };
 
@@ -284,8 +308,22 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
     // latest: a newer one (Try Again) clears them, and the page stays as it is.
     if (!view || tab.errorGeneration == tab.loadGeneration) {
         const auto failure = FailureOf(tab);
-        const auto text = DescribeLoadFailure(failure == LoadFailure::None ? LoadFailure::Other : failure,
+        auto text = DescribeLoadFailure(failure == LoadFailure::None ? LoadFailure::Other : failure,
             tab.errorURL, tab.loadErrorDescription);
+        std::optional<BMessage> choice;
+        if (failure == LoadFailure::ProxyScript) {
+            if (const auto script = ProxyScriptOfSession(fWebKitContext.get())) {
+                const auto fault = tab.loadErrorCode == 2 ? network::ProxyScriptFault::NotAScript
+                    : tab.loadErrorCode == 3 ? network::ProxyScriptFault::NoAnswer : network::ProxyScriptFault::NotLoaded;
+                const auto page = network::ProxyScriptProblem(script->from, fault, script->name, script->address);
+                text.title = page.title;
+                text.explanation.clear();
+                for (const auto& paragraph : page.paragraphs) text.explanation += (text.explanation.empty() ? "" : "\n") + paragraph;
+                choice.emplace(kProxyScriptChoice);
+                choice->AddBool("private", fPrivate);
+                choice->AddString("script", script->script.c_str());
+            }
+        }
         tab.errorTitle = text.title;
         const std::string address = DisplayURL(tab.errorURL);
         if (!view || !view->Shows(text, address)) {
@@ -294,7 +332,7 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
             std::string httpURL;
             if (failure == LoadFailure::HttpsOnly && !fTor && tab.errorURL.rfind("http://", 0) == 0) httpURL = tab.errorURL;
             auto* made = new LoadErrorView(tab.id, text, address, failure == LoadFailure::Onion && !fTor ? tab.errorURL : std::string(),
-                httpURL);
+                httpURL, choice ? &*choice : nullptr);
             const bool hadFocus = view && view->HasFocus(CurrentFocus());
             const int32 index = view ? fCards->IndexOfView(view) : -1;
             if (view) {
@@ -360,6 +398,12 @@ void BrowserWindow::RetryFailedLoad(Tab& tab)
     if (AskBeforeContact(tab, url)) return;
     static_cast<LoadErrorView*>(tab.errorView)->SetLoading(true);
     tab.view->LoadURL(LoadableURL(url).c_str());
+}
+
+void BrowserWindow::RetryProxyScriptLoads()
+{
+    for (auto& tab : fTabs)
+        if (tab.errorView && tab.loadErrorDomain == "SummitProxyScript") RetryFailedLoad(tab);
 }
 
 // Per context (normal windows share one; each private session has its own).

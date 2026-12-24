@@ -2071,6 +2071,7 @@ int main()
     CHECK(LoadFailureThrough("socks5://p:1", LoadFailure::HostNotFound) == LoadFailure::HostNotFound);
     CHECK(LoadFailureThrough("http://p:1", LoadFailure::Reset) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 7) == LoadFailure::Refused);
+    CHECK(ClassifyLoadFailure("SummitProxyScript", 1) == LoadFailure::ProxyScript);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 56) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 28) == LoadFailure::TimedOut);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 35) == LoadFailure::Secure);

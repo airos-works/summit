@@ -40,6 +40,7 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
     if (domain == "SummitSecureDNS") return LoadFailure::SecureDNS;
     if (domain == "SummitOnion") return LoadFailure::Onion;
     if (domain == "SummitNetworkLock") return LoadFailure::NetworkLock;
+    if (domain == "SummitProxyScript") return LoadFailure::ProxyScript;
     // The port reports WebKit's network errors in WebKitErrorDomain.
     if ((domain == "WebKitNetworkError" || domain == "WebKitErrorDomain") && code == 305) return LoadFailure::HttpsOnly;
     if (IsMediaTakeover(domain, code)) return LoadFailure::None;
@@ -131,6 +132,8 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
             "send to it."};
     case LoadFailure::NetworkLock:
         return {"Loading is paused", description.empty() ? std::string("Summit paused loading pages.") : description};
+    case LoadFailure::ProxyScript:
+        return {"The proxy script could not be loaded", "Nothing was sent to " + host + "."};
     case LoadFailure::None:
     case LoadFailure::Other:
         break;

@@ -2027,6 +2027,8 @@ private:
     bool LeaveLoadErrorView(Tab& tab);
     // Try Again (the button, Return, Reload): the address that failed.
     void RetryFailedLoad(Tab& tab);
+    // Those that failed for the proxy script (kProxyScriptAgain).
+    void RetryProxyScriptLoads();
     // Offline error pages load again once the network is back.
     void CheckNetworkForErrorPages();
     // A state notification whose load error is a media document taking the

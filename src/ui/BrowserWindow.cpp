@@ -9409,6 +9409,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kRetryFailedLoad:
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) RetryFailedLoad(*target);
             break;
+        case kProxyScriptAgain: RetryProxyScriptLoads(); break;
         case kContinueOverHttp:
             if (auto* target = FindTabByID(message->GetInt64("tab", 0))) ContinueOverHttp(*target, message->GetString("url", ""));
             break;

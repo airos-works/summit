@@ -28,6 +28,9 @@ enum class LoadFailure {
     HttpsOnly,
     // The network lock (SummitNetworkLock, #419): the VPN went down.
     NetworkLock,
+    // The proxy script could not be loaded or used (SummitProxyScript):
+    // nothing goes around it. core/ProxyScript.h has the page's words.
+    ProxyScript,
     Other,
 };
 // The kind of the engine's error: its domain and code as the engine reports

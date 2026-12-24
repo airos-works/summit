@@ -3,7 +3,9 @@
 // proxy and secure DNS, the way of every summit::network::OwnRequest. The engine's requests get the same settings
 // per session (BWebKitContext::SetNetworkSettings).
 #include "core/NetworkSettings.h"
+#include "core/ProxyScript.h"
 #include <Messenger.h>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +30,20 @@ void SetProxyAccount(const std::string& server, const std::string& user, const s
 void ForgetProxyAccount(const std::string& server);
 // The system's name servers (resolv.conf), for automatic secure DNS.
 std::vector<std::string> SystemNameServers();
+
+// The proxy script that a session (its context) uses, for its error page.
+// Any thread.
+struct SessionProxyScript {
+    network::ProxyScriptFrom from = network::ProxyScriptFrom::Preferences;
+    std::string name; // the extension's
+    std::string script; // its address or text
+    std::string address; // empty when it is given as text
+};
+void SetSessionProxyScript(const void* session, std::optional<SessionProxyScript>);
+std::optional<SessionProxyScript> ProxyScriptOfSession(const void* session);
+// Which network this is: the addresses, the routes' name servers and the
+// wireless network's name. Another text is another network.
+std::string NetworkIdentity();
 
 // Captive portals (#343). The probe is Safari's (Summit's own requests say
 // they are Safari's): a network that answers it with anything but its

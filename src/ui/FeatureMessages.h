@@ -205,6 +205,12 @@ constexpr uint32 kRetryFailedLoad = 'lerr';
 // HTTPS-Only's error page (#343): go on to the site's http page ("tab", "url").
 constexpr uint32 kContinueOverHttp = 'lhtp';
 constexpr uint32 kCheckNetwork = 'lenc';
+// The error page of a proxy script that cannot be loaded, to the application:
+// load it again, or go on "without" the "script", in normal or "private"
+// windows. The application answers those windows with kProxyScriptAgain once
+// the sessions know, and they load the pages that failed for it.
+constexpr uint32 kProxyScriptChoice = 'lpsc';
+constexpr uint32 kProxyScriptAgain = 'lpsa';
 // The application to a window: show "text" in the notice bar until the user
 // dismisses it (kDismissWindowNotice). A damaged profile was restored (#93).
 // Instead of OK, up to three "button" labels with their "reply" messages: a

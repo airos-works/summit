@@ -22,6 +22,9 @@ int main()
     Expect(page.paragraphs.front().find("secret") == std::string::npos && page.paragraphs.front().find("http://office.example/p.pac?a@b") != std::string::npos, "no password in the page");
     Expect(page.paragraphs.back().find("sign in") != std::string::npos, "a network's sign-in page");
 
+    page = ProxyScriptProblem(ProxyScriptFrom::Preferences, ProxyScriptFault::NoAnswer, "", "http://office.example/p.pac");
+    Expect(page.paragraphs.front().find("failed when Summit asked it for this site") != std::string::npos && page.title != "The proxy script could not be loaded", "fails for one site");
+
     Expect(LooksLikeProxyScript("\n// office\nfunction FindProxyForURL(url, host) { return \"DIRECT\"; }"), "a script");
     Expect(!LooksLikeProxyScript("<html>FindProxyForURL</html>") && !LooksLikeProxyScript("") && !LooksLikeProxyScript("sign in"), "no script");
 

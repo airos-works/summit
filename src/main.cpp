@@ -915,6 +915,10 @@ public:
             StopHolding();
             return;
         }
+        if (message->what == summit::kProxyScriptChoice) {
+            ProxyScriptChosen(*message);
+            return;
+        }
         if (message->what == summit::kSafeModeRestore || message->what == summit::kSafeModeExtensions) {
             SafeModeMessage(message->what);
             return;
@@ -2158,6 +2162,11 @@ public:
             // their tabs only when memory is short.
             if (!fQuitting && summit::BrowserWindow::MemoryIsShort())
                 for (const auto& record : fWindows) record.messenger.SendMessage(summit::kCheckMemory);
+            // Pages that load without their proxy script do so in this network only.
+            if (!fQuitting && (!fPassedScripts[0].empty() || !fPassedScripts[1].empty()) && summit::NetworkIdentity() != fPassedScriptsNetwork) {
+                for (auto& scripts : fPassedScripts) scripts.clear();
+                GiveNetworkSettings();
+            }
             // Every 10 s the windows' Energy Saver and busy-tab checks, every
             // 30 s the power source (#626, #640).
             ++fEnergyTicks;
@@ -3179,6 +3188,7 @@ private:
         });
         AddHandler(permissions.get());
         context->SetPermissionListener(BMessenger(permissions.get()));
+        if (!fPrivateContext && fOffTheRecord.empty()) fPassedScripts[1].clear();
         GiveSessionSettings(*context, true, 0);
         return permissions;
     }
@@ -4071,6 +4081,36 @@ private:
     std::map<uint64, ContainerDataRequest> fContainerDataRequests;
     uint64 fNextContainerDataRequest = 0;
 #endif
+    // "Load Without the Proxy" on the page of a proxy script that cannot be
+    // loaded: until the network changes or Summit quits; private windows
+    // ask for themselves, and again after the last one closed.
+    static std::string ScriptOf(const summit::network::ProxySettings& proxy)
+    {
+        return proxy.mode != "pac" ? std::string() : proxy.pacScript.empty() ? summit::Trim(proxy.pacURL) : proxy.pacScript;
+    }
+    void PassScript(summit::network::ProxySettings& proxy, bool privateSession) const
+    {
+        if (!fPassedScripts[privateSession].count(ScriptOf(proxy))) return;
+        proxy = {};
+        proxy.mode = "none";
+    }
+    void ProxyScriptChosen(const BMessage& message)
+    {
+        const bool privateSession = message.GetBool("private", false);
+        const std::string script = message.GetString("script", "");
+        if (message.GetBool("without", false) && !script.empty()) {
+            // The other kind's choice was made in this network too, or ended.
+            const auto network = summit::NetworkIdentity();
+            if (network != fPassedScriptsNetwork) for (auto& scripts : fPassedScripts) scripts.clear();
+            fPassedScriptsNetwork = network;
+            fPassedScripts[privateSession].insert(script);
+        }
+        // New settings load the script again at once.
+        ++fScriptAttempt;
+        GiveNetworkSettings();
+        for (const auto& record : fWindows)
+            if (record.privateBrowsing == privateSession && !record.tor) record.messenger.SendMessage(summit::kProxyScriptAgain);
+    }
     // A session's network settings (proxy, secure DNS, GPC, partitioning) and
     // navigation filter: the profile's, a container's own proxy, or an
     // extension's proxy (#329), which wins as in Chrome.
@@ -4083,9 +4123,23 @@ private:
                 choices.proxy = found->second;
             return choices;
         });
-        if (const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy) choices.proxy = *extension;
+        const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy;
+        if (extension) choices.proxy = *extension;
+        std::optional<summit::SessionProxyScript> script;
+        PassScript(choices.proxy, privateSession);
+        if (choices.proxy.mode == "pac") {
+            script.emplace();
+            script->script = ScriptOf(choices.proxy);
+            if (choices.proxy.pacScript.empty()) script->address = script->script;
+            if (extension) {
+                script->from = summit::network::ProxyScriptFrom::Extension;
+                script->name = privateSession ? fExtensionPrivateProxyName : fExtensionProxyName;
+            }
+        }
+        summit::SetSessionProxyScript(&context, script);
         summit::SetSessionProxy(&context, choices.proxy);
         auto json = nlohmann::json::parse(summit::network::EngineSettingsJSON(choices, fNameServers, privateSession, !privateSession && !container));
+        if (script) json["proxy"]["attempt"] = fScriptAttempt;
         // HSTS (#407): the profile's and each container's hosts in a file,
         // a private session's in memory only.
         nlohmann::json hsts;
@@ -4277,6 +4331,7 @@ private:
         fNameServers = summit::SystemNameServers();
         auto choices = fShared->Read([](const summit::Profile& profile) { return profile.network; });
         if (fExtensionProxy) choices.proxy = *fExtensionProxy;
+        PassScript(choices.proxy, false);
         summit::SetAppNetwork(choices, fNameServers, fNetworkPaused);
     }
     void GiveNetworkSettings()
@@ -4364,18 +4419,18 @@ private:
     // set when Summit last ran (core/ExtensionProxyStart.h). True for a change.
     bool ChooseExtensionProxy()
     {
-        const auto old = std::make_tuple(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionProxyFailed);
+        const auto old = std::make_tuple(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionPrivateProxyName, fExtensionProxyFailed);
         for (const bool privateSession : { false, true }) {
             const auto& [text, name] = fReportedProxy[privateSession];
             const auto* saved = summit::network::SavedProxyInForce(fSavedProxies, privateSession, text.empty() ? std::string() : name);
             const auto value = saved ? saved->value : nlohmann::json::parse(text, nullptr, false);
             auto& proxy = privateSession ? fExtensionPrivateProxy : fExtensionProxy;
             proxy = value.is_object() ? summit::network::ProxyFromExtension(value) : std::nullopt;
+            (privateSession ? fExtensionPrivateProxyName : fExtensionProxyName) = !proxy ? "" : saved ? saved->name : name;
             if (privateSession) continue;
-            fExtensionProxyName = !proxy ? "" : saved ? saved->name : name;
             fExtensionProxyFailed = proxy && saved && saved->state == summit::network::SavedExtensionProxy::State::Failed;
         }
-        return old != std::tie(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionProxyFailed);
+        return old != std::tie(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionPrivateProxyName, fExtensionProxyFailed);
     }
     // At the start, before a page or anything of Summit's own asks for something.
     void ReadSavedExtensionProxies()
@@ -4919,11 +4974,16 @@ private:
     bool fNetworkFilesReady = false;
     std::string fNetworkPaused, fVpnTimeZone;
     bool fWatchingVpn = false, fNetworkLockWaived = false;
-    std::string fExtensionProxyName;
+    std::string fExtensionProxyName, fExtensionPrivateProxyName;
     bool fExtensionProxyFailed = false; // its extension could not be loaded
     std::pair<std::string, std::string> fReportedProxy[2]; // the value and its extension's name; [1]: private windows
     std::vector<summit::network::SavedExtensionProxy> fSavedProxies;
     std::vector<std::string> fSavedProxyIDs;
+    // Proxy scripts that normal [0] and private [1] windows go on without,
+    // and the network they do so in.
+    std::set<std::string> fPassedScripts[2];
+    std::string fPassedScriptsNetwork;
+    int fScriptAttempt = 0;
     // windows: 0 normal windows, 1 private ones, -1 Tor windows: those
     // start with no saved answers, and every protection on with no site
     // excepted (#462), as in Tor Browser.
