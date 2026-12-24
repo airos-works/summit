@@ -119616,10 +119616,20 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-index 205a281fbb6f6a857f79404db47600657f19fcc8..d8d34689afb7b10a7e4b8611818ebe8a1ea764ec 100644
+index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274eccbf59d1b 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-@@ -289,9 +289,65 @@ public:
+@@ -144,6 +144,9 @@ private:
+ };
+ 
+ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSrc*, bool isEmpty = false);
++#if USE(SUMMIT)
++static void webkitMediaStreamSrcPostStreamCollectionWhenPlaying(WebKitMediaStreamSrc*);
++#endif
+ 
+ 
+ class InternalSource final : public MediaStreamTrackPrivateObserver,
+@@ -289,8 +292,64 @@ public:
          }
  
          m_hasPushedInitialSample = true;
@@ -119673,19 +119683,42 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..d8d34689afb7b10a7e4b8611818ebe8a
 +        m_enoughData = false;
 +        m_needsDiscont = true;
 +        flush();
-     }
- 
++    }
++
 +    bool isPlayingSummit()
 +    {
 +        auto locker = GstObjectLocker(m_src.get());
 +        return GST_STATE(m_src.get()) == GST_STATE_PLAYING && GST_STATE_PENDING(m_src.get()) == GST_STATE_VOID_PENDING;
-+    }
+     }
 +#endif
-+
+ 
      void trackStarted(MediaStreamTrackPrivate&) final { };
      void trackMutedChanged(MediaStreamTrackPrivate&) final { };
-     void trackSettingsChanged(MediaStreamTrackPrivate&) final { };
-@@ -362,6 +418,8 @@ public:
+@@ -306,7 +365,11 @@ public:
+         GST_INFO_OBJECT(m_src.get(), "Track ended, parent: %" GST_PTR_FORMAT, parent.get());
+         sourceStopped();
+         m_isEnded = true;
++#if USE(SUMMIT)
++        webkitMediaStreamSrcPostStreamCollectionWhenPlaying(WEBKIT_MEDIA_STREAM_SRC(parent.get()));
++#else
+         webkitMediaStreamSrcEnsureStreamCollectionPosted(WEBKIT_MEDIA_STREAM_SRC(parent.get()));
++#endif
+     }
+ 
+     void sourceStopped() final
+@@ -333,7 +396,11 @@ public:
+ 
+         createGstStream();
+         if (auto parent = m_parent.get())
++#if USE(SUMMIT)
++            webkitMediaStreamSrcPostStreamCollectionWhenPlaying(WEBKIT_MEDIA_STREAM_SRC(parent.get()));
++#else
+             webkitMediaStreamSrcEnsureStreamCollectionPosted(WEBKIT_MEDIA_STREAM_SRC(parent.get()));
++#endif
+ 
+         if (track.isVideo()) {
+             m_enoughData = false;
+@@ -362,6 +429,8 @@ public:
              captureSize.setWidth(roundUpToMultipleOf(2, captureSize.width()));
              captureSize.setHeight(roundUpToMultipleOf(2, captureSize.height()));
              sample = gstVideoFrame->resizedSample(captureSize);
@@ -119694,7 +119727,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..d8d34689afb7b10a7e4b8611818ebe8a
          }
  
          if (!m_track)
-@@ -653,6 +711,9 @@ private:
+@@ -653,6 +722,9 @@ private:
      bool m_hasPushedInitialSample { false };
      bool m_enoughData { false };
      bool m_needsDiscont { false };
@@ -119704,6 +119737,119 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..d8d34689afb7b10a7e4b8611818ebe8a
      String m_padName;
      bool m_isObserving { false };
      const RefPtr<AudioTrackPrivateMediaStream> m_audioTrack;
+@@ -721,6 +793,11 @@ struct _WebKitMediaStreamSrcPrivate {
+     bool firstVideoSampleSeen { false };
+     Vector<RefPtr<PadProbeHandle<PadProbeData>>> probes;
+     Vector<RefPtr<PadProbeData>> probeData;
++#if USE(SUMMIT)
++    // Both under the object's lock.
++    bool isPaused { false };
++    bool shouldPostStreamCollection { false };
++#endif
+ };
+ 
+ enum {
+@@ -768,7 +845,11 @@ void WebKitMediaStreamObserver::activeStatusChanged()
+     GST_DEBUG_OBJECT(element, "MediaStream active status changed to %s", boolForPrinting(isActive));
+     if (isActive)
+         return;
++#if USE(SUMMIT)
++    webkitMediaStreamSrcPostStreamCollectionWhenPlaying(element);
++#else
+     webkitMediaStreamSrcEnsureStreamCollectionPosted(element);
++#endif
+ }
+ 
+ static void webkitMediaStreamSrcCleanup(WebKitMediaStreamSrc* self, const RefPtr<InternalSource>& source)
+@@ -979,8 +1060,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+     switch (transition) {
+     case GST_STATE_CHANGE_READY_TO_PAUSED: {
+         noPreroll = true;
++#if USE(SUMMIT)
++        auto locker = GstObjectLocker(self);
++        self->priv->isPaused = true;
++#endif
+         break;
+     }
++#if USE(SUMMIT)
++    case GST_STATE_CHANGE_PLAYING_TO_PAUSED: {
++        auto locker = GstObjectLocker(self);
++        self->priv->isPaused = true;
++        break;
++    }
++#endif
+     default:
+         break;
+     }
+@@ -992,8 +1084,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+     }
+ 
+     switch (transition) {
++#if USE(SUMMIT)
++    case GST_STATE_CHANGE_PAUSED_TO_PLAYING: {
++        bool shouldPostStreamCollection;
++        {
++            auto locker = GstObjectLocker(self);
++            self->priv->isPaused = false;
++            shouldPostStreamCollection = std::exchange(self->priv->shouldPostStreamCollection, false);
++        }
++        if (shouldPostStreamCollection) {
++            // Not from within the change of state. If the video is paused again before, the list waits again.
++            callOnMainThread([weakSelf = GThreadSafeWeakPtr<GstElement>(element)] mutable {
++                if (auto self = weakSelf.get())
++                    webkitMediaStreamSrcPostStreamCollectionWhenPlaying(WEBKIT_MEDIA_STREAM_SRC(self.get()));
++            });
++        }
++        break;
++    }
++#endif
+     case GST_STATE_CHANGE_PAUSED_TO_READY: {
+         auto locker = GstObjectLocker(self);
++#if USE(SUMMIT)
++        self->priv->isPaused = false;
++        self->priv->shouldPostStreamCollection = false;
++#endif
+         gst_flow_combiner_reset(self->priv->flowCombiner.get());
+         break;
+     }
+@@ -1124,6 +1238,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
+     GST_DEBUG_OBJECT(self, "Stream collection posted");
+ }
+ 
++#if USE(SUMMIT)
++// The playback elements act on the list in the thread that posts it, this one, and wait there for the threads of
++// the streams that end. While the video is paused, these stand still in its sinks for as long as the main thread
++// does not play or stop it: the page would hang for good (summit#998). So they get the list when the video plays.
++static void webkitMediaStreamSrcPostStreamCollectionWhenPlaying(WebKitMediaStreamSrc* self)
++{
++    ASSERT(isMainThread());
++    bool isPaused;
++    {
++        auto locker = GstObjectLocker(self);
++        if (self->priv->isPaused)
++            self->priv->shouldPostStreamCollection = true;
++        isPaused = self->priv->isPaused;
++    }
++    if (isPaused) {
++        // The player itself has to know now, for the ended event. It listens to the pipeline's own bus, which the
++        // playback elements do not read.
++        GRefPtr<GstObject> pipeline = GST_OBJECT_CAST(self);
++        while (GRefPtr parent = adoptGRef(gst_object_get_parent(pipeline.get())))
++            pipeline = WTF::move(parent);
++        GRefPtr bus = adoptGRef(gst_element_get_bus(GST_ELEMENT_CAST(pipeline.get())));
++        auto streamCollection = webkitMediaStreamSrcCreateStreamCollection(self, false);
++        GST_DEBUG_OBJECT(self, "Paused, the playback elements get the stream collection when they play");
++        if (bus && pipeline.get() != GST_OBJECT_CAST(self))
++            gst_bus_post(bus.get(), gst_message_new_stream_collection(GST_OBJECT_CAST(self), streamCollection.get()));
++        return;
++    }
++    webkitMediaStreamSrcEnsureStreamCollectionPosted(self);
++}
++#endif
++
+ void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc* self, MediaStreamTrackPrivate* track, bool consumerIsVideoPlayer)
+ {
+     ASCIILiteral sourceType;
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..8ad3b92c6795fda72a7f383f965add45462ed0ff 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
