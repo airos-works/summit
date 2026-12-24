@@ -553,7 +553,7 @@ void Window::command(unsigned id)
             return;
         }
     switch (id) {
-    case Back: if (page && WKPageCanGoBack(page)) WKPageGoBack(page); break;
+    case Back: if (tab()->warning) tab()->leaveWarning(); else if (page && WKPageCanGoBack(page)) WKPageGoBack(page); break;
     case Forward: if (page && WKPageCanGoForward(page)) WKPageGoForward(page); break;
     case StopLoading: tab()->stop(); break;
     case RefreshFromOrigin:
@@ -755,7 +755,7 @@ void Window::command(unsigned id)
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
-            if (httpCommand(chosen)) break;
+            if (httpCommand(chosen) || warningCommand(chosen)) break;
             if (!tor && app.scriptNotice()) app.scriptCommand(*this, chosen);
             else if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);

@@ -65,7 +65,10 @@ These direct sources were evaluated on 1 November 2026.
   `shared.example/SignIn?from=mail`. It leaves `shared.example/signin`,
   `shared.example/SignIn/other` and `sub.shared.example/SignIn` alone.
   Wildcards, exceptions and host-only rules in this feed are ignored.
-- `src/core/SafeBrowsingUpdate.h` handles signed updates for all three
+- `src/core/SafeBrowsingUpdater.{h,cpp}` (`tests/SafeBrowsingUpdaterTests.cpp`) keeps the lists, their schedule, the
+  switch and the lookup for Windows (#901), whose windows and texts are in `windows/SiteWarnings.cpp`. air/OS
+  (`src/ui/SafeBrowsingService`) and Linux (`linux/common/SafeBrowsing`) have their own code for the same.
+- `src/core/SafeBrowsingUpdate.h` handles signed updates for all
   ports. A production download with fewer than 1,000 distinct entries
   leaves the last good copy in place. Validators apply only to the first
   publisher and only after successfully loading the corresponding cache.

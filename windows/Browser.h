@@ -42,6 +42,7 @@ extern "C" __declspec(dllimport) void WKSummitUsePolicy(WKPageRef, WKNavigationA
 // The same with policies of our own for the page (a site's autoplay answer).
 extern "C" __declspec(dllimport) void WKSummitUsePolicyWith(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef, WKWebsitePoliciesRef);
 
+namespace summit::safebrowsing { class Updater; }
 namespace summit::win {
 namespace fs = std::filesystem;
 
@@ -137,6 +138,7 @@ class LiveList;
 class Translation;
 struct Application;
 struct Window;
+struct SiteWarning;
 struct Tab {
     Window& window;
     // Unique in the process and the same while the tab is open (answers that come later find it by this).
@@ -265,6 +267,11 @@ struct Tab {
     // Connection.cpp (#937). secure: the engine's word for the page that is
     // shown; unverified: the load failed over the site's certificate.
     bool secure = false, unverified = false;
+    // SiteWarnings.cpp (#901): the warning that the tab shows.
+    std::shared_ptr<const SiteWarning> warning;
+    bool warned(WKNavigationActionRef, WKFramePolicyListenerRef);
+    void warn(const SiteWarning&);
+    void leaveWarning();
     void noteConnection();
     Connection connection() const;
     void addressChanged();
@@ -563,6 +570,8 @@ struct Window {
     std::optional<TranslationNotice> translationNotice() const;
     std::optional<TranslationNotice> httpNotice() const;
     bool httpCommand(const std::string&);
+    std::optional<TranslationNotice> warningNotice() const;
+    bool warningCommand(const std::string&);
     // The button and the notice's buttons, to tell whether they changed.
     std::wstring translationLook() const;
     void translationChanged(Tab&);
@@ -921,6 +930,11 @@ struct Application {
     bool blockerStarted = false;
     bool holdNavigation(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
     void letNavigationGo(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+    // The lists of fraudulent and malicious sites (SiteWarnings.cpp, #901).
+    std::unique_ptr<safebrowsing::Updater> siteWarnings;
+    void startSiteWarnings();
+    SiteWarning warningFor(const Window&, const std::string& url) const;
+    bool warned(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
     // Media that play by themselves on url's site (#730); nothing: the default.
     std::optional<bool> siteAutoplay(const std::string& url) const;
     void setSiteAutoplay(const std::string& url, std::optional<bool> allowed);

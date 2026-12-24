@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "SiteWarnings.h"
 #include "core/LinkPrivacy.h"
 #include "core/LoadError.h"
 #include "MainThread.h"
@@ -128,6 +129,7 @@ void Tab::connect()
     nav.base = { 3, this };
     nav.decidePolicyForNavigationAction = [](WKPageRef sender, WKNavigationActionRef action,
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
+        if (from(info).warned(action, listener)) return;
         if (WKNavigationActionShouldPerformDownload(action)) {
             const auto file = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
             if (from(info).overHttps(file).empty()) WKFramePolicyListenerDownload(listener);
@@ -200,6 +202,10 @@ void Tab::connect()
         tab.awaitingTitle.clear();
         tab.failed = false;
         tab.error.clear();
+        if (tab.warning) {
+            tab.warning.reset();
+            tab.window.noticeChanged(tab);
+        }
         // Not the load that was asked for.
         if (!tab.asked.empty() && withoutScheme(urlString(adopt(WKPageCopyProvisionalURL(tab.page)).get()))
             != withoutScheme(urlString(adopt(WKURLCreateWithUTF8CString(tab.asked.c_str())).get()))) tab.asked.clear();
@@ -378,6 +384,11 @@ void Tab::navigate(std::string url, bool forPage)
         httpsSentAt = GetTickCount64();
     }
     takeSignIn(next.url);
+    if (const auto found = window.app.warningFor(window, next.url); !found.url.empty()) {
+        record.tabName = next.tabName;
+        return warn(found);
+    }
+    warning.reset();
     const auto target = next.url;
     // The record follows the page that is shown.
     const bool stays = page && (asked.empty() || !arrivedURL().empty());
@@ -746,6 +757,7 @@ void Tab::fail(WKErrorRef reason)
     if (reason) {
         auto code = WKErrorGetErrorCode(reason);
         if (code == kWKErrorCodeCancelled || code == kWKErrorCodeFrameLoadInterruptedByPolicyChange) {
+            if (warning) return changed(); // stopped by it
             // Stopped; or another address was asked for, which comes now.
             if (urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty() && urlString(adopt(WKPageCopyProvisionalURL(page)).get()).empty()) {
                 // Of a file it is told before the download (showNothing).
@@ -788,8 +800,8 @@ void Tab::showFailure()
     }
     record.title = utf8(errorTitle);
     show(false);
+    window.noticeChanged(*this);
     if (window.tab() == this) window.announce(failureText());
-    if (!httpOffer.empty()) window.noticeChanged(*this);
     if (window.onScreen(*this)) window.invalidate();
     changed();
 }

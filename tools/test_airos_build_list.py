@@ -14,6 +14,7 @@ NOT_BUILT = {
     'src/core/FrequentSites.cpp': "Android's start page",
     'src/core/LocalCards.cpp': 'cards on Windows, which has no key store of the system for them',
     'src/core/LocalSignIns.cpp': 'sync on Windows and Android, which have no key store of the system for it',
+    'src/core/SafeBrowsingUpdater.cpp': 'Windows; air/OS has src/ui/SafeBrowsingService.cpp',
     'src/core/SavedDetails.cpp': 'sync on Windows and Android',
     'src/core/VideoCodecHelp.cpp': 'codecs from the packages of a Linux distribution',
 }

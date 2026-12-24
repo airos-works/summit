@@ -10,6 +10,7 @@
 #include "Mcp.h"
 #include "Menu.h"
 #include "SinceLastVisit.h"
+#include "SiteWarnings.h"
 #include "FilterLists.h"
 #include "Sync.h"
 #include "Translation.h"
@@ -46,6 +47,19 @@ extern "C" __declspec(dllimport) void WKSummitWebsiteDataStoreSetCrossSiteCookie
 // those of core/SettingsIndex, whose lines say which rows Windows has.
 namespace summit::win {
 namespace {
+// The day of a time in seconds, as this computer writes dates; with the hour.
+std::wstring dayText(int64_t seconds, bool hour = false)
+{
+    const auto ticks = uint64_t(seconds + 11644473600) * 10000000;
+    const FILETIME time { DWORD(ticks), DWORD(ticks >> 32) };
+    SYSTEMTIME utc, here;
+    wchar_t day[80] {};
+    if (FileTimeToSystemTime(&time, &utc) && SystemTimeToTzSpecificLocalTime(nullptr, &utc, &here))
+        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &here, nullptr, day, int(std::size(day)), nullptr);
+    wchar_t clock[40] {};
+    if (hour && *day) GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &here, nullptr, clock, int(std::size(clock)));
+    return *clock ? std::wstring(day) + L", " + clock : day;
+}
 using Kind = PreferenceRow::Kind;
 using Row = PreferenceRow;
 
@@ -516,6 +530,20 @@ PreferencePage privacy(Application& app)
             app.schedule();
         }, true } }));
     rows.back().words = L"third-party cookies, cookie exceptions";
+    if (app.siteWarnings) {
+        const auto state = app.siteWarnings->Current();
+        Row row;
+        row.kind = Kind::Toggle;
+        row.id = "safe-browsing";
+        row.title = L"Warn about fraudulent and malicious websites";
+        row.detail = L"Before the page opens. Addresses are compared with lists on this computer and never leave it.";
+        row.on = state.enabled;
+        row.toggle = [&app](bool on) { app.siteWarnings->SetEnabled(on); };
+        rows.push_back(std::move(row));
+        rows.push_back(action("safe-browsing-update", L"Lists of fraudulent and malicious websites",
+            wide(safebrowsing::Updater::Describe(state, utf8(dayText(state.lastUpdate, true)))).c_str(),
+            { { L"Update Now", [&app](int) { app.siteWarnings->UpdateNow(); } } }));
+    }
     rows.push_back(heading(L"Connections"));
     rows.push_back(names(app, "webrtc-ip-policy-field", L"WebRTC may use", profile.webrtcIPPolicy, {
         { "default", L"Every network" }, { "default_public_and_private_interfaces", L"The default network" },

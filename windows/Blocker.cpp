@@ -27,6 +27,61 @@ static void answered(uint64_t request, const char* error, int64_t size, double s
     ContentBlockerService::Shared().EngineAnswered(request, error ? error : "", size, seconds);
 }
 
+// A list or patch, as Summit's own request.
+ContentBlockerPlatform::Download fetchList(const std::string& url, const std::string& etag, const std::string& modified, bool plainHTTP,
+    const std::atomic<bool>& stopping, std::string& error)
+{
+    using Download = ContentBlockerPlatform::Download;
+    struct Transfer {
+        const std::atomic<bool>& stopping;
+        Download result {};
+    } transfer { stopping };
+    auto request = summit::network::OwnRequest::Update(url);
+    auto* easy = request.Handle();
+    if (!easy) {
+        error = "Could not create the list downloader.";
+        return {};
+    }
+    curl_slist* headers = nullptr;
+    auto conditional = [&](std::string key, const std::string& value) {
+        if (value.empty() || value.find_first_of("\r\n") != std::string::npos) return;
+        if (auto* list = curl_slist_append(headers, (key + ": " + value).c_str())) headers = list;
+    };
+    conditional("If-None-Match", etag);
+    conditional("If-Modified-Since", modified);
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> owner(headers, curl_slist_free_all);
+    const char* protocols = plainHTTP ? "http,https" : "https";
+    request.Protocols(protocols, protocols, 5);
+    request.TimeLimit(std::chrono::seconds(45));
+    request.Body(+[](char* bytes, size_t width, size_t n, void* context) -> size_t {
+        auto& body = static_cast<Transfer*>(context)->result.body;
+        size_t length = width * n;
+        if (length > 32 * 1024 * 1024 - body.size()) return 0;
+        body.append(bytes, length);
+        return length;
+    }, &transfer);
+    curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &transfer);
+    curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+        return static_cast<Transfer*>(context)->stopping ? 1 : 0;
+    });
+    if (request.Perform() != CURLE_OK) {
+        error = stopping ? "List download interrupted." : request.Error();
+        return {};
+    }
+    auto& result = transfer.result;
+    result.status = request.Status();
+    curl_header* header = nullptr;
+    if (curl_easy_header(easy, "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
+        result.etag = header->value;
+    if (curl_easy_header(easy, "Last-Modified", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
+        result.lastModified = header->value;
+    return std::move(result);
+}
+
 class WindowsBlocker final : public ContentBlockerPlatform {
 public:
     WindowsBlocker()
@@ -126,54 +181,7 @@ public:
     Download Fetch(const std::string& url, const std::string& etag, const std::string& modified, bool plainHTTP,
         const std::atomic<bool>& stopping, std::string& error) override
     {
-        struct Transfer {
-            const std::atomic<bool>& stopping;
-            Download result {};
-        } transfer { stopping };
-        auto request = summit::network::OwnRequest::Update(url);
-        auto* easy = request.Handle();
-        if (!easy) {
-            error = "Could not create the list downloader.";
-            return {};
-        }
-        curl_slist* headers = nullptr;
-        auto conditional = [&](std::string key, const std::string& value) {
-            if (value.empty() || value.find_first_of("\r\n") != std::string::npos) return;
-            if (auto* list = curl_slist_append(headers, (key + ": " + value).c_str())) headers = list;
-        };
-        conditional("If-None-Match", etag);
-        conditional("If-Modified-Since", modified);
-        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> owner(headers, curl_slist_free_all);
-        const char* protocols = plainHTTP ? "http,https" : "https";
-        request.Protocols(protocols, protocols, 5);
-        request.TimeLimit(std::chrono::seconds(45));
-        request.Body(+[](char* bytes, size_t width, size_t n, void* context) -> size_t {
-            auto& body = static_cast<Transfer*>(context)->result.body;
-            size_t length = width * n;
-            if (length > 32 * 1024 * 1024 - body.size()) return 0;
-            body.append(bytes, length);
-            return length;
-        }, &transfer);
-        curl_easy_setopt(easy, CURLOPT_HTTPHEADER, headers);
-        curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
-        curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 10L);
-        curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(easy, CURLOPT_XFERINFODATA, &transfer);
-        curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-            return static_cast<Transfer*>(context)->stopping ? 1 : 0;
-        });
-        if (request.Perform() != CURLE_OK) {
-            error = stopping ? "List download interrupted." : request.Error();
-            return {};
-        }
-        auto& result = transfer.result;
-        result.status = request.Status();
-        curl_header* header = nullptr;
-        if (curl_easy_header(easy, "ETag", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
-            result.etag = header->value;
-        if (curl_easy_header(easy, "Last-Modified", 0, CURLH_HEADER, -1, &header) == CURLHE_OK)
-            result.lastModified = header->value;
-        return std::move(result);
+        return fetchList(url, etag, modified, plainHTTP, stopping, error);
     }
 
 private:
@@ -267,7 +275,8 @@ void Application::releaseNavigations()
     if (!protectionChecked) checkProtection();
     auto navigations = std::exchange(held, { });
     for (auto& navigation : navigations) {
-        letNavigationGo(navigation.page, navigation.action, navigation.listener);
+        if (!warned(navigation.page, navigation.action, navigation.listener))
+            letNavigationGo(navigation.page, navigation.action, navigation.listener);
         WKRelease(navigation.listener);
         WKRelease(navigation.action);
         WKRelease(navigation.page);

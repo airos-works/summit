@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "CrashNotes.h"
+#include "SiteWarnings.h"
 #include "DeviceTabs.h"
 #include "LiveFolders.h"
 #include "PageTools.h"
@@ -324,6 +325,7 @@ Application::Application()
     takeProxy();
     watchProxy();
     startBlocker();
+    startSiteWarnings();
     // Before WinSync: its content controller carries Since Last Visit's script.
     if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
     tools = std::make_unique<PageTools>(*this);
@@ -349,6 +351,7 @@ Application::~Application()
     endSystemMedia();
     removeNotification();
     ContentBlockerService::Shared().Stop();
+    siteWarnings.reset();
     stopTracking();
     if (saveTimer) KillTimer(nullptr, saveTimer);
     if (updateTimer) KillTimer(nullptr, updateTimer);

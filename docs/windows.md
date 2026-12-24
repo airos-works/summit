@@ -332,6 +332,13 @@ always about the page that is there, not about one that is on its way, and it is
 icon is a button with a name for screen readers, which opens what it means. The rules and words are
 `src/core/Connection.h`.
 
+A page on the lists of fraudulent and malicious sites, and one that the filter lists block whole, does not open (#901,
+`windows/SiteWarnings.cpp`; [safe-browsing.md](safe-browsing.md), [content-blocker.md](content-blocker.md)). A red page in
+its place says why, with **Go Back** and **Visit This Site Anyway** in the bar above it. The address is looked up before
+the engine has it, so nothing is asked of its server or of a name server first: for typed addresses, links, redirects,
+Back, restored tabs and links from other programs. A listed frame is not loaded, and a listed download is stopped.
+**Preferences → Privacy** has the switch, the age of the lists and **Update Now**.
+
 The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick

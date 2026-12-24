@@ -218,8 +218,8 @@ const std::vector<Setting> kSettings {
     {"own-connection-live-folders", "Live folders", "privacy", "own connections, github, gitlab, pull requests, merge requests, issues", D, "", kOwnGNOME, kOwnKDE},
     {"own-connection-password-check", "Password breach check", "privacy", "own connections, have i been pwned, leaked passwords", D, "", kOwnGNOME, kOwnKDE},
 
-    {"safe-browsing", "Warn about fraudulent and malicious websites", "security", "safe browsing, phishing, malware, scam, dangerous sites", D},
-    {"safe-browsing-update", "Update the lists of fraudulent websites", "security", "safe browsing lists, phishing lists", D, "Update Now", "Update Now", "Update Now"},
+    {"safe-browsing", "Warn about fraudulent and malicious websites", "security", "safe browsing, phishing, malware, scam, dangerous sites", All4},
+    {"safe-browsing-update", "Update the lists of fraudulent websites", "security", "safe browsing lists, phishing lists", All4, "Update Now", "Update Now", "Update Now", "Lists of fraudulent and malicious websites"},
 
     // Network.
     {"proxy-manual", "Proxy", "network", "http proxy, socks, socks5, pac, manual proxy, system proxy, https proxy, socks5 host", All4, "Manual proxy", "Connect", "Connect", "Proxy"},

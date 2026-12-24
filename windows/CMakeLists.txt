@@ -160,6 +160,7 @@ target_sources(Summit PRIVATE Share.cpp)
 target_sources(Summit PRIVATE BusyTabs.cpp)
 target_sources(Summit PRIVATE Clearing.cpp)
 target_sources(Summit PRIVATE JumpList.cpp ExportBookmarks.cpp SearchSuggestions.cpp LoadErrors.cpp FilterLists.cpp BlockElement.cpp Connection.cpp FieldList.cpp HttpsOnly.cpp SecureFiles.cpp CrashNotes.cpp)
+target_sources(Summit PRIVATE SiteWarnings.cpp "${core}/BeforeContact.cpp" "${core}/SafeBrowsing.cpp" "${core}/SafeBrowsingUpdater.cpp")
 target_link_libraries(Summit PRIVATE iphlpapi)
 # Saved passwords (#935); credui and secur32 ask for the Windows password.
 target_sources(Summit PRIVATE Passwords.cpp IdentityCheck.cpp AutoFillLists.cpp)

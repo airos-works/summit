@@ -2,6 +2,7 @@
 #include "DownloadPanel.h"
 #include "MainThread.h"
 #include "Menu.h"
+#include "SiteWarnings.h"
 #include "core/LoadError.h"
 #include "FileDialogs.h"
 #include <shellapi.h>
@@ -258,6 +259,14 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
     if (fQuitting) return nullptr;
     auto* item = find(key);
     std::error_code ignored;
+    // From an address that is known for malware or deception (#901).
+    if (const auto source = urlString(adopt(WKURLResponseCopyURL(response)).get()); fApp.siteWarnings->Check(source) != safebrowsing::Threat::None) {
+        if (item) fail(*item, "Summit stopped it: the address is on a list of dangerous sites");
+        fAsking.erase(key);
+        for (auto& window : fApp.windows)
+            if (GetActiveWindow() == window->hwnd) window->showToast(L"Summit stopped a download from a dangerous site.");
+        return nullptr;
+    }
     // One made again goes where it would have gone, unless a file is there now.
     fs::path target = item ? item->target() : fs::path();
     // One that ended without https never had a place.

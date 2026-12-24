@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "SiteWarnings.h"
 #include "DeviceTabs.h"
 #include "Extensions.h"
 #include "GroupPanel.h"
@@ -59,9 +60,11 @@ void Tab::load()
     // address alone.
     if (saved.sessionState.empty() || window.tor || (window.app.extensions && !window.privateMode && window.app.extensions->starting())) {
         navigate(saved.url);
-        record.title = saved.title;
+        // A warning has its own.
+        if (!failed) record.title = saved.title;
         return;
     }
+    if (const auto found = window.app.warningFor(window, saved.url); !found.url.empty()) return warn(found);
     failed = false;
     error.clear();
     loading = true;
