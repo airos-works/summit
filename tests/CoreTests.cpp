@@ -1679,6 +1679,20 @@ int main()
         load = Profile::LoadOrRestore(file, monday + 6 * 86400 + 2);
         CHECK(!load.error.empty() && load.restoredFrom.empty() && load.writable && !load.damagedCopy.empty());
         CHECK(load.profile.homeURL.empty() && !std::filesystem::exists(file));
+        // Read, with something left out (#896): the file as it was is kept
+        // once, and goes with a cleared history like the other copies.
+        for (const auto& copy : Profile::DamagedCopies(file)) std::filesystem::remove(copy);
+        { std::ofstream out(file); out << R"({"version":1,"tabs":[],"selected":0,"bookmarks":[],"history":[{"url":"https://kept.example/","title":""},{"url":5}]})"; }
+        for (int start = 0; start < 3; ++start) {
+            load = Profile::LoadOrRestore(file, monday + 6 * 86400 + 10 + start);
+            CHECK(load.error.empty() && load.writable && load.damagedCopy.empty() && load.profile.leftOut == 1 && load.profile.history.size() == 1);
+        }
+        CHECK(Profile::DamagedCopies(file).size() == 1);
+        CHECK(load.profile.Save(file, error) && Profile::LoadOrRestore(file, monday + 6 * 86400 + 20).profile.leftOut == 0);
+        CHECK(Profile::DamagedCopies(file).size() == 1
+            && std::filesystem::file_size(Profile::DamagedCopies(file).front()) < std::filesystem::file_size(file));
+        Profile::ScrubBackups(file, [](Profile& copy) { copy.ClearHistory(); });
+        CHECK(Profile::DamagedCopies(file).empty());
         // A newer Summit's profile is left as it is, and not written.
         { std::ofstream out(file); out << R"({"version":2,"tabs":[],"selected":0,"bookmarks":[],"history":[]})"; }
         load = Profile::LoadOrRestore(file, monday + 7 * 86400);

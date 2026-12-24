@@ -308,6 +308,8 @@ static void DecodeTabStates(const json& value, std::vector<PageRecord>& tabs)
             tabs[i].sessionState = std::move(*decoded);
     }
 }
+// Entries that FromJSON() left out of the file it reads now.
+static thread_local size_t leftOutNow = 0;
 static PageRecord DecodePage(const json& item)
 {
     auto url = item.at("url").get<std::string>();
@@ -360,10 +362,14 @@ static std::vector<PageRecord> Decode(const json& value, size_t limit, bool tabs
     if (!value.is_array()) throw std::runtime_error("Invalid profile list");
     std::vector<PageRecord> pages;
     for (const auto& item : value) {
-        if (pages.size() >= limit) break;
+        if (pages.size() >= limit) {
+            ++leftOutNow;
+            break;
+        }
         try {
             pages.push_back(DecodePage(item));
         } catch (const std::exception&) {
+            ++leftOutNow;
             if (tabs) pages.push_back({"summit:home", ""});
         }
     }
@@ -372,11 +378,12 @@ static std::vector<PageRecord> Decode(const json& value, size_t limit, bool tabs
 // Of a window; one with more is kept with the first of them.
 static constexpr size_t kMaxWindowTabs = 20000;
 // Reads one part of the file; what is odd in it is left out.
-template<typename Part> static bool Odd(Part part)
+template<typename Part> static void Odd(Part part)
 {
-    try { part(); } catch (const std::exception&) { return true; }
-    return false;
+    try { part(); } catch (const std::exception&) { ++leftOutNow; }
 }
+// Whether a list is full; what comes after is left out.
+static bool Full(size_t size, size_t limit) { return size >= limit && ++leftOutNow; }
 // Folders have "children", bookmarks "url", separators "separator": true.
 static json EncodeBookmarks(const std::vector<BookmarkNode>& nodes)
 {
@@ -426,7 +433,10 @@ static void DecodeBookmarks(const json& value, BookmarkNode& folder, size_t dept
             && (!modified->is_number_unsigned() || modified->get<uint64_t>() <= uint64_t(INT64_MAX)))
             node.modified = std::max(int64_t(0), modified->get<int64_t>());
         if (auto children = item.find("children"); children != item.end()) {
-            if (depth + 1 > kMaxBookmarkDepth || folders >= kMaxBookmarkFolders) continue;
+            if (depth + 1 > kMaxBookmarkDepth || folders >= kMaxBookmarkFolders) {
+                ++leftOutNow;
+                continue;
+            }
             node.folder = true;
             ++folders;
             DecodeBookmarks(*children, node, depth + 1, bookmarks, folders, separators);
@@ -436,9 +446,11 @@ static void DecodeBookmarks(const json& value, BookmarkNode& folder, size_t dept
             ++separators;
         } else {
             auto url = item.find("url");
-            if (url == item.end() || !url->is_string() || bookmarks >= kMaxBookmarks) continue;
+            if (url == item.end() || !url->is_string() || bookmarks >= kMaxBookmarks || !IsBookmarkableURL(url->get_ref<const std::string&>())) {
+                ++leftOutNow;
+                continue;
+            }
             node.url = url->get<std::string>();
-            if (!IsBookmarkableURL(node.url)) continue;
             ++bookmarks;
         }
         if (!node.separator) {
@@ -521,6 +533,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
 {
     error.clear();
     Profile profile;
+    leftOutNow = 0;
     try {
         if (j.at("version") != 1) throw std::runtime_error(kUnknownVersion);
         if (auto receipt = j.find("syncReceipt"); receipt != j.end() && receipt->is_string()) {
@@ -530,7 +543,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         }
         profile.lastClosedSessionID = Value(j, "lastClosedSessionID", uint64_t { 0 });
         if (auto closed = j.find("closedSessions"); closed != j.end() && closed->is_array()) {
-            size_t before = closed->size() > 25 ? closed->size() - 25 : 0; // the newest are last
+            size_t before = Full(closed->size(), 26) ? closed->size() - 25 : 0; // the newest are last
             const uint64_t lastSavedID = profile.lastClosedSessionID;
             std::set<uint64_t> usedIDs;
             uint64_t previous = 0;
@@ -1148,7 +1161,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         }
         if (auto zoom = j.find("siteZoom"); zoom != j.end() && zoom->is_object()) {
             for (const auto& [site, value] : zoom->items()) {
-                if (profile.siteZoom.size() >= 5000) break;
+                if (Full(profile.siteZoom.size(), 5000)) break;
                 if (!value.is_number()) continue;
                 const double factor = value.get<double>();
                 // Unusable entries are dropped rather than failing the profile.
@@ -1161,7 +1174,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 if (area.is_string()) profile.RememberExtensionActionArea(id, area.get_ref<const std::string&>());
         if (auto unpinned = j.find("unpinnedExtensions"); unpinned != j.end() && unpinned->is_array()) {
             for (const auto& identifier : *unpinned) {
-                if (profile.unpinnedExtensions.size() >= 1000) break;
+                if (Full(profile.unpinnedExtensions.size(), 1000)) break;
                 if (!identifier.is_string()) continue;
                 const auto text = identifier.get<std::string>();
                 if (!text.empty() && text.size() <= 255) profile.unpinnedExtensions.insert(text);
@@ -1173,7 +1186,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 size_t count = 0;
                 // Unusable entries are dropped rather than failing the profile.
                 for (const auto& [origin, allowed] : origins.items()) {
-                    if (++count > 10000) break;
+                    if (Full(count++, 10000)) break;
                     if (allowed.is_boolean()) profile.SetSitePermission(permission, origin, allowed.get<bool>());
                     // A timed answer (#344): dropped once its time is up,
                     // also when that was while Summit was not running.
@@ -1259,7 +1272,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         }
         if (auto trusted = j.find("trustedCertificates"); trusted != j.end() && trusted->is_array()) {
             for (const auto& item : *trusted) {
-                if (profile.trustedCertificates.size() >= 1000) break;
+                if (Full(profile.trustedCertificates.size(), 1000)) break;
                 Odd([&] {
                     TrustedCertificate certificate;
                     certificate.host = item.at("host").get<std::string>();
@@ -1276,6 +1289,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             }
         }
     } catch (const std::exception& e) { error = e.what(); return {}; }
+    profile.leftOut = leftOutNow;
     return profile;
 }
 
@@ -1971,6 +1985,25 @@ void Profile::ScrubBackups(const std::filesystem::path& path, const std::functio
     // Whoever clears the profile holds its lock: nobody else writes it.
     RemoveUnfinishedProfiles(path, 0);
 }
+static std::filesystem::path DamagedName(const std::filesystem::path& path, int64_t now)
+{
+    auto damaged = path.parent_path() / path.stem();
+    damaged += ".damaged-" + Stamp(now, true);
+    damaged += path.extension();
+    return damaged;
+}
+// Something in the file was left out, and the next save goes over it (#896):
+// a copy for a week, as of a damaged file; one, however often it is read.
+static void KeepAsItIs(const std::filesystem::path& path, int64_t now)
+{
+    std::error_code ignored;
+    for (const auto& copy : Profile::DamagedCopies(path))
+        if (ReadProfileFile(copy, kMaxProfileFile) == ReadProfileFile(path, kMaxProfileFile))
+            return;
+    try {
+        if (const auto data = ReadProfileFile(path, kMaxProfileFile)) WriteFileAtomically(DamagedName(path, now), *data);
+    } catch (const std::exception&) { }
+}
 ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t now, std::chrono::milliseconds wait)
 {
     ProfileLoad result;
@@ -1992,7 +2025,10 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         result.profile = Load(path, result.error);
     }
     const bool unreadable = result.error == kUnreadable;
-    if (present && result.error.empty()) return result;
+    if (present && result.error.empty()) {
+        if (result.profile.leftOut) KeepAsItIs(path, now);
+        return result;
+    }
     if (result.error == kUnknownVersion) {
         result.writable = false;
         return result;
@@ -2019,9 +2055,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
                                                     : " Summit shows a copy of it, and nothing is saved until Summit starts again and can read it.";
     } else if (present) {
         // Kept for whoever wants to look, out of the way of the next save.
-        auto damaged = path.parent_path() / path.stem();
-        damaged += ".damaged-" + Stamp(now, true);
-        damaged += path.extension();
+        const auto damaged = DamagedName(path, now);
         std::filesystem::rename(path, damaged, ignored);
         if (!ignored) result.damagedCopy = damaged;
         else result.writable = false;

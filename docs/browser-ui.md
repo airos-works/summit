@@ -488,7 +488,9 @@ per-command choice and press again are not offered.
   `profile.json.1` and the day's first save as `profile-backup-DATE.json`
   (three days); a damaged `profile.json` is moved to
   `profile.damaged-DATE.json` (deleted after a week, or by a clearing) and
-  the newest readable copy loaded
+  the newest readable copy loaded. One entry that is too long, too many or odd
+  does not make the file damaged: it is left out, and the file as it was is
+  kept once under the same name (#896)
   (`Profile::LoadOrRestore`), which a bar under the toolbar says until it is
   dismissed. The profile folder's `lock` file is held (`flock`) while Summit
   runs (#93, [issue-fixes-2026-10-20-app.md](issue-fixes-2026-10-20-app.md)).

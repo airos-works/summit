@@ -851,6 +851,9 @@ struct Profile {
     // them (#425). A copy that cannot be read is deleted, and so are the
     // damaged copies LoadOrRestore() set aside.
     static void ScrubBackups(const std::filesystem::path& path, const std::function<void(Profile&)>& removal);
+    // Entries that FromJSON() left out: too long, too many, or of no known
+    // form. LoadOrRestore() then keeps the file as it was (#896).
+    size_t leftOut = 0;
     // Set when FromJSON() took a password out of an address: the next Save()
     // takes it out of the copies too, once (snapshots share it).
     std::shared_ptr<std::atomic<bool>> cleanCopies;
