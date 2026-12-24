@@ -243,7 +243,7 @@ void linkRows(Application& app, std::vector<Row>& rows)
     rows.back().select = std::exchange(select, -1);
     std::vector<std::wstring> sites;
     for (const auto& rewrite : rules.rewrites) sites.push_back(wide(rewrite.from) + L"\t" + wide(rewrite.to) + (rewrite.enabled ? L"" : L" (off)"));
-    rows.push_back(list("link-rewrites-list", L"Sites to replace", L"Another site opens instead, with the rest of the address.", sites, {
+    rows.push_back(list("link-rewrites", L"Sites to replace", L"Another site opens instead, with the rest of the address.", sites, {
         { L"Add…", [&app](int) {
             routing::HostRewrite rewrite;
             if (!askForm(owner(), L"Add Site to Replace", { { L"Instead of", {}, L"www.example.com" }, { L"Open", {}, L"old.example.com" } }, L"Add", {}, nullptr,
@@ -357,7 +357,7 @@ PreferencePage searchPage(Application& app)
     std::sort(own.begin(), own.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
     for (const auto& engine : own) items.push_back(wide(engine.name) + L"\t" + wide(engine.keyword));
     rows.push_back(heading(L"Your own engines"));
-    rows.push_back(list("custom-engines", L"Search engines and site searches", L"Type the keyword and a space, or press Tab after it, to search with one.", items, {
+    rows.push_back(list("own-search-engines", L"Search engines and site searches", L"Type the keyword and a space, or press Tab after it, to search with one.", items, {
         { L"Add…", [&app](int) { editEngine(app, {}); } },
         { L"Edit…", [&app, own](int item) { editEngine(app, own[size_t(item)]); }, true },
         { L"Make default", [&app, own](int item) { if (app.profile.ChooseSearchEngine(own[size_t(item)].id)) app.schedule(); }, true },
@@ -490,7 +490,7 @@ PreferencePage privacy(Application& app)
     std::vector<std::string> sites(profile.contentBlockingOff.begin(), profile.contentBlockingOff.end());
     std::vector<std::wstring> items;
     for (const auto& site : sites) items.push_back(wide(site));
-    rows.push_back(list("blocker-sites-off", L"Do not block on these sites", L"A site includes its subdomains.", items, {
+    rows.push_back(list("content-blocking-sites", L"Do not block on these sites", L"A site includes its subdomains.", items, {
         { L"Add…", [&app](int) {
             if (const auto site = askSite(L"Do not block on a site"); !site.empty()) app.setBlockerOff(site, true);
         } },
@@ -695,7 +695,7 @@ PreferencePage languagesPage(Application& app)
         }, true } }));
         rows.back().words = L"translation rules, always translate, never translate";
     };
-    rules("translation-always", L"Always translated", L"Pages in these languages are translated without asking.", &TranslationPreferences::always, false);
+    rules("add-rule", L"Always translated", L"Pages in these languages are translated without asking.", &TranslationPreferences::always, false);
     rules("translation-never", L"Never offered", L"Pages in these languages stay as they are.", &TranslationPreferences::never, false);
     rules("translation-never-sites", L"Sites never offered", L"Pages of these sites stay as they are.", &TranslationPreferences::neverSites, true);
     return page;

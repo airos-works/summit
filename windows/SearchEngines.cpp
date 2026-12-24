@@ -23,7 +23,7 @@ return await new Blob(parts).text();
 void refused(Tab& tab, const std::wstring& why)
 {
     tab.window.showToast(why, L"Add your own…", [] {
-        showPreferences("search", "custom-engines");
+        showPreferences("search", "own-search-engines");
         editEngine(*Application::shared, {});
     });
 }
