@@ -121,7 +121,7 @@ void BrowserWindow::ReadingListCommand(const BMessage& message)
                 std::erase_if(list, [&](const ReadingListItem& item) { return item.id == id; });
                 return list.size() != size ? SharedProfile::kReadingListChanged : 0;
             }, BMessenger(this));
-            if (IsReadingListID(id)) std::remove((ReadingListDirectory() / ReadingListArchiveName(id)).c_str());
+            RemoveReadingListArchive(ReadingListDirectory(), id);
             fStatus->SetText("Removed from the Reading List");
             break;
         }
@@ -156,7 +156,7 @@ void BrowserWindow::AddToReadingList(const std::string& url, const std::string& 
         return id.empty() ? 0 : SharedProfile::kReadingListChanged;
     }, BMessenger(this));
     for (const auto& gone : dropped)
-        if (IsReadingListID(gone)) std::remove((ReadingListDirectory() / ReadingListArchiveName(gone)).c_str());
+        RemoveReadingListArchive(ReadingListDirectory(), gone);
     if (id.empty()) return;
     fStatus->SetText("Added to the Reading List");
     if (!archiveFrom) return;
@@ -386,7 +386,7 @@ bool BrowserWindow::ReadingListPageRequest(Tab& tab, const std::string& source, 
             std::erase_if(list, [](const ReadingListItem& item) { return item.read != 0; });
             return gone.empty() ? 0 : SharedProfile::kReadingListChanged;
         }, BMessenger(this));
-        for (const auto& id : gone) std::remove((ReadingListDirectory() / ReadingListArchiveName(id)).c_str());
+        for (const auto& id : gone) RemoveReadingListArchive(ReadingListDirectory(), id);
         return true;
     }
     if (command.what) ReadingListCommand(command);
