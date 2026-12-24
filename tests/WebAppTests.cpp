@@ -67,6 +67,15 @@ int main()
     check(plan.startURL == "https://mail.example/inbox/today", "page as start");
     check(plan.scope == "https://mail.example/inbox/", "page directory as scope");
     check(plan.iconURL == "https://mail.example/favicon.ico", "page icon");
+    auto vector = PlanWebApp(R"({"url":"https://a.example/app/","manifest":{"icons":[{"src":"icon.svg","sizes":"any"}]}})");
+    check(vector.iconURL == "https://a.example/app/icon.svg", "SVG-only manifest");
+    vector = PlanWebApp(R"({"url":"https://a.example/","icons":[{"src":"/logo","type":"image/svg+xml","sizes":"any"}]})");
+    check(vector.iconURL == "https://a.example/logo", "SVG page fallback");
+    vector = PlanWebApp(R"({"url":"https://a.example/","manifest":{"icons":[{"src":"logo.SVG#app","sizes":"64x64"}]},
+        "icons":[{"src":"small.png","sizes":"32x32"}]})");
+    check(vector.iconURL == "https://a.example/small.png", "prefer page raster before manifest SVG");
+    vector = PlanWebApp(R"({"url":"https://a.example/","icons":[{"src":"mask.svg","purpose":"monochrome"}]})");
+    check(vector.iconURL.empty(), "monochrome stays excluded");
 
     // A start address on another site is not accepted.
     plan = PlanWebApp(R"({"url":"https://x.example/","manifestURL":"https://x.example/m.json",

@@ -11,10 +11,6 @@ namespace {
 using nlohmann::json;
 
 bool StartsWith(const std::string& text, const char* prefix) { return text.rfind(prefix, 0) == 0; }
-bool EndsWith(const std::string& text, const std::string& suffix)
-{
-    return text.size() >= suffix.size() && text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
 
 std::string Text(const json& object, const char* key)
 {
@@ -48,19 +44,26 @@ int IconSize(const std::string& sizes)
     return best;
 }
 
-// Haiku shows icons at 16 to 64 pixels: the smallest one of at least 64
-// pixels, else the largest; PNG and ICO before SVG, which needs a renderer.
-std::string ChooseIcon(const json& icons, const std::string& base)
+// Keep the existing raster preference across both sources. The desktop
+// can use an SVG directly on Linux, and FaviconCache rasterizes it on Haiku.
+std::string ChooseIcon(const json& icons, const std::string& base, std::string& svg)
 {
     std::string chosen;
     int chosenScore = -1;
     if (!icons.is_array()) return chosen;
     for (const auto& icon : icons) {
-        const auto src = Text(icon, "src");
-        if (src.empty()) continue;
-        const auto type = Text(icon, "type");
-        const auto purpose = Text(icon, "purpose");
-        if (type.find("svg") != std::string::npos || EndsWith(src, ".svg") || purpose == "monochrome") continue;
+        const auto src = Trimmed(Text(icon, "src"));
+        if (src.empty() || Text(icon, "purpose") == "monochrome") continue;
+        auto type = Text(icon, "type");
+        type = Trimmed(type.substr(0, type.find(';')));
+        auto path = src.substr(0, src.find_first_of("?#"));
+        for (auto* text : {&type, &path})
+            for (char& c : *text)
+                if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (type == "image/svg+xml" || path.ends_with(".svg")) {
+            if (svg.empty()) svg = ResolveURL(base, src);
+            continue;
+        }
         const int size = IconSize(Text(icon, "sizes"));
         const int score = size >= 64 ? 100000 - size : size;
         if (score > chosenScore) { chosenScore = score; chosen = ResolveURL(base, src); }
@@ -238,8 +241,10 @@ WebAppPlan PlanWebApp(const std::string& pageInfo)
         plan.scope = path == origin ? path + "/" : path.substr(0, path.rfind('/') + 1);
     }
     plan.display = Text(manifest, "display");
-    plan.iconURL = ChooseIcon(manifest.is_object() && manifest.contains("icons") ? manifest["icons"] : json(), base);
-    if (plan.iconURL.empty()) plan.iconURL = ChooseIcon(info.contains("icons") ? info["icons"] : json(), pageURL);
+    std::string svg;
+    plan.iconURL = ChooseIcon(manifest.is_object() && manifest.contains("icons") ? manifest["icons"] : json(), base, svg);
+    if (plan.iconURL.empty()) plan.iconURL = ChooseIcon(info.contains("icons") ? info["icons"] : json(), pageURL, svg);
+    if (plan.iconURL.empty()) plan.iconURL = svg;
     if (plan.name.size() > 200) plan.name.resize(200);
     return plan;
 }
