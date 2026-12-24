@@ -79,6 +79,7 @@
 #include "core/UserAgent.h"
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
+#include "core/ExtensionProxyStart.h"
 #include "core/QuitClearing.h"
 #include "core/Spelling.h"
 #include "core/TestingSwitches.h"
@@ -571,6 +572,7 @@ public:
             StartupError("Could not open the WebKit profile: " + std::string(std::strerror(fWebKitContext->InitCheck())));
             return;
         }
+        ReadSavedExtensionProxies();
         // Before sync, the lists and all else that asks for something.
         GiveAppNetworkSettings();
         // Set up encryption before any page can request a passkey.
@@ -2076,10 +2078,18 @@ public:
             return;
         }
         if (message->what == kExtensionPrivacyChanged) {
+            // Blend in's language follows fingerprinting protection in force (#472).
+            auto protection = [this] {
+                return fShared->Read([](const summit::Profile& profile) {
+                    return std::pair(summit::FingerprintingProtectionInForce(profile, false), summit::FingerprintingProtectionInForce(profile, true));
+                });
+            };
+            const auto before = protection();
             summit::SetExtensionPrivacyValues(message->GetString("regular", ""), message->GetString("private", ""));
             ApplyExtensionPrivacy();
-            // Blend in's language follows fingerprinting protection in force (#472).
-            GiveNetworkSettings();
+            // Not when nothing changed, as at each start: every session would
+            // load a proxy script again.
+            if (protection() != before) GiveNetworkSettings();
             // Windows read the WebRTC policy in force again (#339).
             fShared->Change([](summit::Profile&) -> uint32 { return summit::SharedProfile::kSettingsChanged; });
             SendPreferencesState(); // Which extension controls what (#449).
@@ -4326,15 +4336,69 @@ private:
     }
     void ExtensionProxyChanged(const BMessage& message)
     {
-        auto parse = [](const char* text) -> std::optional<summit::network::ProxySettings> {
-            if (!text || !*text) return std::nullopt;
-            return summit::network::ProxyFromExtension(nlohmann::json::parse(text, nullptr, false));
-        };
-        fExtensionProxy = parse(message.GetString("regular", ""));
-        fExtensionPrivateProxy = parse(message.GetString("private", ""));
-        fExtensionProxyName = fExtensionProxy ? message.GetString("regular_extension", "") : "";
-        GiveNetworkSettings();
+        for (const bool privateSession : { false, true })
+            fReportedProxy[privateSession] = { message.GetString(privateSession ? "private" : "regular", ""),
+                message.GetString(privateSession ? "private_extension" : "regular_extension", "") };
+        if (ChooseExtensionProxy()) GiveNetworkSettings();
         SendPreferencesState();
+    }
+    // What the engine reports, or what an extension that does not run yet had
+    // set when Summit last ran (core/ExtensionProxyStart.h). True for a change.
+    bool ChooseExtensionProxy()
+    {
+        const auto old = std::make_tuple(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionProxyFailed);
+        for (const bool privateSession : { false, true }) {
+            const auto& [text, name] = fReportedProxy[privateSession];
+            const auto* saved = summit::network::SavedProxyInForce(fSavedProxies, privateSession, text.empty() ? std::string() : name);
+            const auto value = saved ? saved->value : nlohmann::json::parse(text, nullptr, false);
+            auto& proxy = privateSession ? fExtensionPrivateProxy : fExtensionProxy;
+            proxy = value.is_object() ? summit::network::ProxyFromExtension(value) : std::nullopt;
+            if (privateSession) continue;
+            fExtensionProxyName = !proxy ? "" : saved ? saved->name : name;
+            fExtensionProxyFailed = proxy && saved && saved->state == summit::network::SavedExtensionProxy::State::Failed;
+        }
+        return old != std::tie(fExtensionProxy, fExtensionPrivateProxy, fExtensionProxyName, fExtensionProxyFailed);
+    }
+    // At the start, before a page or anything of Summit's own asks for something.
+    void ReadSavedExtensionProxies()
+    {
+        std::vector<summit::InstalledExtension> installed;
+        std::string error;
+        if (fSafeMode || !fAutomation.empty() || !summit::ExtensionCatalog(fProfile / "Extensions").Load(installed, error)) return;
+        for (const auto& extension : installed) {
+            if (!extension.enabled) continue;
+            auto value = summit::network::SavedProxyValue(nlohmann::json::parse(
+                ReadSmallFile(fProfile / "WebKit" / "WebExtensions" / extension.identifier / "State.json"), nullptr, false));
+            if (!value.is_object()) continue;
+            fSavedProxies.push_back({ extension.name, extension.installationOrder, true, extension.allowPrivateBrowsing, {}, std::move(value) });
+            fSavedProxyIDs.push_back(extension.identifier);
+        }
+        ChooseExtensionProxy();
+    }
+    // The extensions as they load, fail to, or are turned off or removed.
+    void UpdateSavedExtensionProxies()
+    {
+        if (fSavedProxies.empty() || !fExtensions) return;
+        using State = summit::network::SavedExtensionProxy::State;
+        for (size_t i = 0; i < fSavedProxies.size(); ++i) {
+            auto& saved = fSavedProxies[i];
+            const auto& entries = fExtensions->Entries();
+            const auto entry = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) { return entry.installation.identifier == fSavedProxyIDs[i]; });
+            // Not listed yet, before the catalogue is read.
+            if (entry == entries.end()) {
+                if (fExtensions->IsReady()) saved.enabled = false;
+                continue;
+            }
+            saved.enabled = entry->installation.enabled;
+            saved.inPrivate = entry->installation.allowPrivateBrowsing;
+            saved.state = entry->loaded ? State::Running : !entry->error.empty() ? State::Failed : State::Waiting;
+            // From here on the engine has its value, also when it is turned off and on.
+            if (entry->loaded) saved.value = nullptr;
+        }
+        if (ChooseExtensionProxy()) {
+            GiveNetworkSettings();
+            SendPreferencesState();
+        }
     }
     // Forget when closed (#328) and bounce trackers (#326).
     void StartForgetting()
@@ -4843,6 +4907,10 @@ private:
     std::string fNetworkPaused, fVpnTimeZone;
     bool fWatchingVpn = false, fNetworkLockWaived = false;
     std::string fExtensionProxyName;
+    bool fExtensionProxyFailed = false; // its extension could not be loaded
+    std::pair<std::string, std::string> fReportedProxy[2]; // the value and its extension's name; [1]: private windows
+    std::vector<summit::network::SavedExtensionProxy> fSavedProxies;
+    std::vector<std::string> fSavedProxyIDs;
     // windows: 0 normal windows, 1 private ones, -1 Tor windows: those
     // start with no saved answers, and every protection on with no site
     // excepted (#462), as in Tor Browser.
@@ -5702,6 +5770,7 @@ private:
                 state.AddMessage("network_container", &container);
             }
             state.AddString("extension_proxy", fExtensionProxyName.c_str());
+            state.AddBool("extension_proxy_failed", fExtensionProxyFailed);
             state.AddString("secure_dns_mode", profile.network.dns.mode.c_str());
             state.AddString("secure_dns_provider", profile.network.dns.provider.c_str());
             state.AddString("secure_dns_nextdns", profile.network.dns.nextDNSId.c_str());
@@ -6501,6 +6570,7 @@ private:
 
     void RefreshExtensions()
     {
+        UpdateSavedExtensionProxies();
         if (fAwaitingStartupPage && fExtensions && (fExtensions->IsReady() || !fExtensions->CatalogError().empty())) {
             fAwaitingStartupPage = false;
             const summit::ExtensionController::Entry* winner = nullptr;

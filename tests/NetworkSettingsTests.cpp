@@ -1,3 +1,4 @@
+#include "core/ExtensionProxyStart.h"
 #include "core/NetworkSettings.h"
 #include "core/WebAppIcon.h"
 #include <iostream>
@@ -196,6 +197,32 @@ int main()
     Expect(CurlResolveEntry(dns) == "dns.quad9.net:443:9.9.9.9,[2620:fe::fe]", "a provider's known addresses");
     dns.url = "https://dns.example:8443/q";
     Expect(CurlResolveEntry(dns) == "dns.example:8443:9.9.9.9,[2620:fe::fe]", "a provider's port");
+
+    {
+        using State = SavedExtensionProxy::State;
+        const auto state = nlohmann::json::parse(R"({"PermissionGrants":{"version":1,"permissions":{"proxy":0}},"ProxySettings":{"value":{"mode":"direct"}}})");
+        Expect(SavedProxyValue(state).value("mode", "") == "direct", "the saved value");
+        auto without = state;
+        without["PermissionGrants"]["permissions"] = nlohmann::json::object();
+        Expect(SavedProxyValue(without).is_null() && SavedProxyValue(nlohmann::json(3)).is_null() && SavedProxyValue({}).is_null(), "no permission, no value");
+        const auto value = SavedProxyValue(state);
+        std::vector<SavedExtensionProxy> all { { "Old", 1, true, true, State::Waiting, value }, { "New", 2, true, false, State::Waiting, value } };
+        auto name = [&](bool privateSession, const char* running) {
+            const auto* saved = SavedProxyInForce(all, privateSession, running);
+            return saved ? saved->name : std::string();
+        };
+        Expect(name(false, "") == "New" && name(true, "") == "Old", "the newest one, and in private windows the newest allowed there");
+        all[0].state = State::Running;
+        Expect(name(false, "Old") == "New" && name(true, "Old").empty(), "an older one that runs does not replace it");
+        all[1].state = State::Failed;
+        Expect(name(false, "Old") == "New", "nor when the newer one cannot be loaded");
+        all[1].state = State::Running;
+        Expect(name(false, "New").empty() && name(false, "").empty(), "one that runs speaks for itself, also when it cleared its proxy");
+        all[0].state = State::Waiting;
+        Expect(name(false, "New").empty() && name(false, "") == "Old", "an older one counts when the newer has none");
+        all[0].enabled = false;
+        Expect(name(false, "").empty() && name(true, "").empty(), "one that was turned off does not");
+    }
 
     if (failures) {
         std::cerr << failures << " failure(s)\n";

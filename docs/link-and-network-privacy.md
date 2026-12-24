@@ -182,6 +182,11 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
 - *The proxy is controlled by the extension NAME*: an extension's
   `chrome.proxy.settings` / `browser.proxy.settings` value wins (the extension
   installed last), as in Chrome; the controls are disabled until it clears it.
+  At the start its last value is in force from the first request on, until the
+  extension has loaded and set or cleared its own (`src/core/ExtensionProxyStart.h`;
+  the value is the one the extension's state keeps for it). One that loads and sets nothing keeps
+  it, as in Chrome. When the extension cannot be loaded, its proxy stays in use
+  and Preferences says so: turning the extension off or removing it ends that.
 - **Secure DNS**: Off; Automatic (default: when the system's name server is
   one of the providers below, Summit asks it over HTTPS instead; when that
   fails, the system's resolver is used); a provider (Cloudflare, Cloudflare

@@ -400,7 +400,9 @@ void NetworkPreferences::ShowState(const BMessage& state)
     }
     const std::string extension = state.GetString("extension_proxy", "");
     fControlledByExtension = !extension.empty();
-    fExtension->SetText(fControlledByExtension ? ("The proxy is controlled by the extension " + extension + ".").c_str() : "");
+    fExtension->SetText(fControlledByExtension ? (state.GetBool("extension_proxy_failed", false)
+        ? extension + " could not be loaded; the proxy it set stays in use. Turn it off in Extensions to set your own."
+        : "The proxy is controlled by the extension " + extension + ".").c_str() : "");
     SetVisible(fExtension, fControlledByExtension);
     if (!fApply->IsEnabled() && (!fChecking || fControlledByExtension || Fields() != fProxies[fShown])) ShowProxy();
     // Secure DNS.
