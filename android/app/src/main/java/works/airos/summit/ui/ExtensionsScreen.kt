@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -193,14 +192,14 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
       }
       var site by remember(extension.identifier) { mutableStateOf("") }
       var oneDay by remember(extension.identifier) { mutableStateOf(false) }
-      OutlinedTextField(value = site, onValueChange = { site = it }, singleLine = true, label = { Text("Allow on a site (example.com)") },
+      val refusal = remember(extension.identifier) { Refusal() }
+      EntryField(site, { site = it }, refusal, label = "Allow on a site (example.com)",
         modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked = oneDay, onCheckedChange = { oneDay = it })
         Text("For one day", modifier = Modifier.weight(1f))
         TextButton(onClick = {
-          problem = extensions.allowSite(extension.identifier, site, oneDay)
-          if (problem == null) site = ""
+          if (refusal.check(extensions.allowSite(extension.identifier, site, oneDay).orEmpty())) site = ""
         }) { Text("Allow") }
       }
     }

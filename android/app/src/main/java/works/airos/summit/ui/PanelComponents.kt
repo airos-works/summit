@@ -11,26 +11,33 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -46,6 +53,53 @@ internal fun Modifier.panelEntrance(destination: Any = Unit): Modifier {
     translationY = (1f - progress.value) * 12.dp.toPx()
   }
 }
+
+/** Why a field's text was not taken (#839), in words. */
+internal class Refusal {
+  var text by mutableStateOf("")
+    private set
+  /** The last try is over with the field still the place to go on. */
+  internal var stay = true
+    private set
+  internal var tries by mutableIntStateOf(0)
+    private set
+
+  /** problem: "" when it was taken, which is the answer. stay: the field takes the focus back. */
+  fun check(problem: String, stay: Boolean = true): Boolean {
+    text = problem
+    this.stay = stay
+    if (problem.isNotEmpty()) tries++
+    return problem.isEmpty()
+  }
+
+  fun clear() {
+    text = ""
+  }
+}
+
+/** A field that says under itself why its text was not taken; a screen reader says it too, again at each try. */
+@Composable
+internal fun EntryField(value: String, onValueChange: (String) -> Unit, refusal: Refusal, modifier: Modifier = Modifier,
+  label: String = "", placeholder: String = "", singleLine: Boolean = true, minLines: Int = 1, focus: FocusRequester = remember { FocusRequester() },
+  keyboardOptions: KeyboardOptions = KeyboardOptions.Default) {
+  val view = LocalView.current
+  LaunchedEffect(refusal.tries) {
+    if (refusal.text.isEmpty()) return@LaunchedEffect
+    if (refusal.stay) focus.requestFocus()
+    say(view, refusal.text)
+  }
+  OutlinedTextField(value, onValueChange = {
+    refusal.clear()
+    onValueChange(it)
+  }, singleLine = singleLine, minLines = minLines, label = if (label.isEmpty()) null else ({ Text(label) }),
+    placeholder = if (placeholder.isEmpty()) null else ({ Text(placeholder) }), isError = refusal.text.isNotEmpty(),
+    supportingText = if (refusal.text.isEmpty()) null else ({ Text(refusal.text) }), keyboardOptions = keyboardOptions,
+    modifier = modifier.focusRequester(focus).semantics { if (refusal.text.isNotEmpty()) error(refusal.text) })
+}
+
+/** A live region is silent when its text is the same again. */
+@Suppress("DEPRECATION")
+internal fun say(view: android.view.View, text: String) = view.announceForAccessibility(text)
 
 /** A choice of few: its name and what is chosen, which opens the list. */
 @Composable

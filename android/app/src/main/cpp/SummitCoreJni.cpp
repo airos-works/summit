@@ -812,6 +812,13 @@ SUMMIT_JNI(jboolean, forgetExtensionSearchEngine)(JNIEnv* env, jclass, jstring i
     return gProfile.ForgetExtensionSearchEngine(ToString(env, identifier));
 }
 
+// A list of sites as typed, with spaces between them.
+static std::string SiteWords(std::string text)
+{
+    std::replace_if(text.begin(), text.end(), [](char c) { return c == ',' || c == ';' || c == '\n' || c == '\t'; }, ' ');
+    return text;
+}
+
 SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring valueString)
 {
     std::lock_guard lock(gLock);
@@ -842,8 +849,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "unloadUnusedMinutes") gProfile.unloadUnusedMinutes = std::clamp(std::atoi(value.c_str()), 0, 7 * 24 * 60);
     else if (key == "keepAwakeSites") {
         gProfile.keepAwakeSites.clear();
-        std::replace_if(value.begin(), value.end(), [](char c) { return c == ',' || c == ';' || c == '\n' || c == '\t'; }, ' ');
-        std::istringstream words(value);
+        std::istringstream words(SiteWords(value));
         for (std::string word; words >> word && gProfile.keepAwakeSites.size() < 500;)
             if (auto site = summit::energy::NormalizeSite(word); !site.empty()
                 && std::find(gProfile.keepAwakeSites.begin(), gProfile.keepAwakeSites.end(), site) == gProfile.keepAwakeSites.end())
@@ -1140,29 +1146,45 @@ SUMMIT_JNI(jstring, proxySettings)(JNIEnv* env, jclass)
         { "bypass", proxy.bypass } }).dump());
 }
 
-// Changes them; "" or why not (a server that is not host:port).
+// Changes them: {}, or why not, for each field (a server that is not host:port, #839).
 SUMMIT_JNI(jstring, setProxySettings)(JNIEnv* env, jclass, jstring settingsJson)
 {
     json value = json::parse(ToString(env, settingsJson), nullptr, false);
     if (!value.is_object())
-        return ToJava(env, "not JSON");
-    summit::network::ProxySettings proxy;
+        return ToJava(env, R"({"mode":"not JSON"})");
+    std::lock_guard lock(gLock);
+    // What this screen does not show stays as it is.
+    auto proxy = gProfile.network.proxy;
     proxy.mode = value.value("mode", "system");
     if (proxy.mode != "system" && proxy.mode != "none" && proxy.mode != "manual")
-        return ToJava(env, "unknown mode");
+        return ToJava(env, R"({"mode":"unknown mode"})");
+    json problems = json::object();
     for (auto [key, field] : { std::pair { "http", &proxy.http }, std::pair { "https", &proxy.https }, std::pair { "socks", &proxy.socks } }) {
-        *field = value.value(key, "");
-        while (!field->empty() && field->back() == ' ')
-            field->pop_back();
-        while (!field->empty() && field->front() == ' ')
-            field->erase(0, 1);
-        if (!field->empty() && !summit::network::ValidHostPort(*field))
-            return ToJava(env, std::string(key == std::string("socks") ? "SOCKS" : key == std::string("http") ? "HTTP" : "HTTPS")
-                + " proxy: give a host and port, such as proxy.example.com:8080");
+        auto text = summit::Trim(value.value(key, ""));
+        if (text.empty() || summit::network::ValidHostPort(text))
+            *field = std::move(text);
+        else if (proxy.mode == "manual") // Otherwise the fields are not shown.
+            problems[key] = "Write the proxy's name and port, such as proxy.example.com:8080.";
     }
+    if (!problems.empty())
+        return ToJava(env, problems.dump());
     proxy.bypass = value.value("bypass", proxy.bypass);
-    std::lock_guard lock(gLock);
     gProfile.network.proxy = proxy;
+    return ToJava(env, "{}");
+}
+
+SUMMIT_JNI(jstring, proxyToOfferForHttps)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, summit::network::ProxyToOfferForHttps(gProfile.network.proxy));
+}
+
+SUMMIT_JNI(jstring, siteListProblem)(JNIEnv* env, jclass, jstring sites)
+{
+    std::istringstream words(SiteWords(ToString(env, sites)));
+    for (std::string word; words >> word;)
+        if (summit::energy::NormalizeSite(word).empty())
+            return ToJava(env, "\u201c" + word + "\u201d is not a site's name. Write it as in example.com.");
     return ToJava(env, "");
 }
 
@@ -1205,9 +1227,9 @@ SUMMIT_JNI(jstring, setSecureDnsSettings)(JNIEnv* env, jclass, jstring settingsJ
         return ToJava(env, "unknown provider");
     if (dns.mode == "provider" && dns.provider == "nextdns"
         && (dns.nextDNSId.empty() || dns.nextDNSId.find_first_not_of("abcdefABCDEF0123456789") != std::string::npos))
-        return ToJava(env, "NextDNS needs its configuration ID (letters a-f and digits)");
+        return ToJava(env, "A NextDNS configuration ID has only digits and the letters a to f.");
     if (dns.mode == "custom" && !summit::network::ValidDoHURL(dns.customURL))
-        return ToJava(env, "Give an https:// address, such as https://dns.example/dns-query");
+        return ToJava(env, "Write the server's whole address, starting with https://.");
     std::lock_guard lock(gLock);
     gProfile.network.dns = dns;
     return ToJava(env, "");

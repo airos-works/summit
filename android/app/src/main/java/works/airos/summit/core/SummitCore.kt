@@ -61,6 +61,10 @@ object SummitCore {
   @JvmStatic fun savingTrouble(reason: String) {
     android.os.Handler(android.os.Looper.getMainLooper()).post { works.airos.summit.browser.Browser.instanceOrNull()?.savingTrouble(reason) }
   }
+  /** The first word of a list of sites that is none, as a sentence (#839), or "". */
+  @JvmStatic external fun siteListProblem(sites: String): String
+  /** core/NetworkSettings' ProxyToOfferForHttps (#875). */
+  @JvmStatic external fun proxyToOfferForHttps(): String
   @JvmStatic external fun isBookmarked(url: String): Boolean
   @JvmStatic external fun toggleBookmark(url: String, title: String): Boolean
 

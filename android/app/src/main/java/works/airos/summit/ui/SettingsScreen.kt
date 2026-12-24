@@ -33,8 +33,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
@@ -412,12 +418,18 @@ private fun EnergySettings(browser: Browser) {
     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
   var sites by remember { mutableStateOf(SummitCore.setting("keepAwakeSites")) }
-  OutlinedTextField(sites, onValueChange = {
+  val refusal = remember { Refusal() }
+  var typing by remember { mutableStateOf(false) }
+  EntryField(sites, {
     sites = it
     SummitCore.setSetting("keepAwakeSites", it)
-  }, label = { Text("Keep these sites awake") }, placeholder = { Text("mail.example.com, example.org") },
+  }, refusal, label = "Keep these sites awake", placeholder = "mail.example.com, example.org",
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).onFocusChanged {
+      // Saved as it is typed, so a word is wrong only once the field is left.
+      if (typing && !it.isFocused) refusal.check(SummitCore.siteListProblem(sites), stay = false)
+      typing = it.isFocused
+    })
 }
 
 /** Preferences › Privacy › Trackers and ads on air/OS (#318, #320, #337): the same choices, the same lists. */
@@ -559,14 +571,11 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Add a List")
       var address by remember { mutableStateOf("") }
-      var addError by remember { mutableStateOf("") }
-      OutlinedTextField(address, onValueChange = { address = it; addError = "" }, singleLine = true,
-        placeholder = { Text("https://example.com/list.txt") }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-      if (addError.isNotEmpty()) Text(addError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.padding(horizontal = 16.dp))
+      val refusal = remember { Refusal() }
+      EntryField(address, { address = it }, refusal, placeholder = "https://example.com/list.txt",
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
       TextButton(onClick = {
-        addError = blocker.addList(address)
-        if (addError.isEmpty()) address = ""
+        if (refusal.check(blocker.addList(address))) address = ""
         lists = blocker.lists()
       }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Add") }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -580,7 +589,11 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
         Text("Line $line: $reason", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
           modifier = Modifier.padding(horizontal = 16.dp))
       }
-      TextButton(onClick = { blocker.setMyFilters(filters) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply My Filters") }
+      val view = LocalView.current
+      TextButton(onClick = {
+        blocker.setMyFilters(filters)
+        problems.firstOrNull()?.let { (line, reason) -> say(view, "Line $line: $reason") }
+      }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply My Filters") }
       Text(
         "The lists are those of uBlock Origin and Brave (EasyList, EasyPrivacy, uBlock Origin's lists, Brave's list of cloaked " +
           "trackers), under their own licences (GPL-3.0, CC BY-SA 3.0, MPL-2.0).",
@@ -633,7 +646,11 @@ private fun TorSettings(browser: Browser) {
     Text(summary, style = MaterialTheme.typography.bodySmall,
       color = if (errors != null && errors.length() > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-    TextButton(onClick = { change("customBridges", lines) }, enabled = lines != settings.optString("customBridges"),
+    val view = LocalView.current
+    TextButton(onClick = {
+      change("customBridges", lines)
+      if (errors != null && errors.length() > 0) say(view, summary)
+    }, enabled = lines != settings.optString("customBridges"),
       modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use These Bridges") }
   }
   val automatic = settings.optBoolean("openOnionAutomatically")
@@ -684,15 +701,25 @@ private fun ProxySettings(browser: Browser) {
   var https by remember { mutableStateOf(saved.optString("https")) }
   var socks by remember { mutableStateOf(saved.optString("socks")) }
   var bypass by remember { mutableStateOf(saved.optString("bypass")) }
-  var message by remember { mutableStateOf("") }
+  var applied by remember { mutableStateOf(false) }
+  val refusals = remember { listOf("http", "https", "socks", "bypass").associateWith { Refusal() } }
+  // The proxy to use for https too, while only the HTTP field is filled in (#875).
+  var offer by remember { mutableStateOf(SummitCore.proxyToOfferForHttps()) }
+  val httpsFocus = remember { FocusRequester() }
+  val view = LocalView.current
+  val directly = "Only the HTTP proxy is filled in: pages with https, nearly all, go directly."
   fun apply() {
-    val error = SummitCore.setProxySettings(org.json.JSONObject().put("mode", mode).put("http", http).put("https", https)
-      .put("socks", socks).put("bypass", bypass).toString())
-    message = error.ifEmpty { if (mode == "manual") "Applied." else "" }
-    if (error.isEmpty()) {
-      SummitCore.save()
-      browser.extensions.reapplyProxy()
-    }
+    val problems = org.json.JSONObject(SummitCore.setProxySettings(org.json.JSONObject().put("mode", mode).put("http", http).put("https", https)
+      .put("socks", socks).put("bypass", bypass).toString()))
+    applied = problems.length() == 0
+    // The last one refused has the focus: the first of them.
+    for ((field, refusal) in refusals.entries.reversed()) refusal.check(problems.optString(field), stay = problems.keys().asSequence().firstOrNull() == field)
+    if (!applied) return
+    SummitCore.save()
+    browser.extensions.reapplyProxy()
+    val before = offer
+    offer = SummitCore.proxyToOfferForHttps()
+    if (before.isEmpty() && offer.isNotEmpty()) say(view, directly)
   }
   for ((id, label) in listOf("system" to "The network's proxy (Android's Wi-Fi settings)", "none" to "No proxy",
     "manual" to "Manual")) {
@@ -705,20 +732,28 @@ private fun ProxySettings(browser: Browser) {
     }
   }
   if (mode == "manual") {
-    for ((label, value, set) in listOf<Triple<String, String, (String) -> Unit>>(
-      Triple("HTTP proxy (host:port)", http) { http = it },
-      Triple("HTTPS proxy (host:port)", https) { https = it },
-      Triple("SOCKS 5 proxy (host:port)", socks) { socks = it },
-      Triple("No proxy for", bypass) { bypass = it },
-    )) {
-      OutlinedTextField(value, onValueChange = set, singleLine = true, label = { Text(label) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp))
+    val place = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+    fun typed(set: (String) -> Unit): (String) -> Unit = {
+      applied = false
+      set(it)
     }
+    EntryField(http, typed { http = it }, refusals.getValue("http"), place, "HTTP proxy (host:port)")
+    EntryField(https, typed { https = it }, refusals.getValue("https"), place, "HTTPS proxy (host:port)", focus = httpsFocus)
+    if (offer.isNotEmpty()) {
+      Text(directly, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+      TextButton(onClick = {
+        https = offer
+        apply()
+        httpsFocus.requestFocus()
+      }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Use It for https Too") }
+    }
+    EntryField(socks, typed { socks = it }, refusals.getValue("socks"), place, "SOCKS 5 proxy (host:port)")
+    EntryField(bypass, typed { bypass = it }, refusals.getValue("bypass"), place, "No proxy for")
     TextButton(onClick = { apply() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply") }
   }
-  if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall,
-    color = if (message == "Applied.") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-    modifier = Modifier.padding(horizontal = 16.dp))
+  if (applied && mode == "manual") Text("Applied.", style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
   Text("An extension that sets a proxy takes precedence. Tor tabs always use Tor.", style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
@@ -735,12 +770,11 @@ private fun SecureDnsSettings(browser: Browser) {
   var provider by remember { mutableStateOf(saved.optString("provider", "cloudflare")) }
   var nextDns by remember { mutableStateOf(saved.optString("nextDNSId")) }
   var custom by remember { mutableStateOf(saved.optString("customURL")) }
-  var message by remember { mutableStateOf("") }
+  val refusal = remember { Refusal() }
   fun apply() {
     val error = SummitCore.setSecureDnsSettings(org.json.JSONObject().put("mode", mode).put("provider", provider)
       .put("nextDNSId", nextDns).put("customURL", custom).toString())
-    message = error
-    if (error.isEmpty()) {
+    if (refusal.check(error)) {
       SummitCore.save()
       browser.extensions.reapplyNetwork()
       saved = org.json.JSONObject(SummitCore.secureDnsSettings(browser.extensions.nameServers()))
@@ -757,6 +791,7 @@ private fun SecureDnsSettings(browser: Browser) {
     val selected = mode == id && (id != "provider" || provider == providerId)
     Row(Modifier.fillMaxWidth().clickable {
       mode = id
+      refusal.clear()
       if (providerId.isNotEmpty()) provider = providerId
       // NextDNS and Custom wait for their field.
       if (!(id == "provider" && providerId == "nextdns" && nextDns.isBlank()) && !(id == "custom" && custom.isBlank())) apply()
@@ -767,13 +802,11 @@ private fun SecureDnsSettings(browser: Browser) {
   }
   if ((mode == "provider" && provider == "nextdns") || mode == "custom") {
     val nextDnsField = mode == "provider"
-    OutlinedTextField(if (nextDnsField) nextDns else custom, onValueChange = { if (nextDnsField) nextDns = it else custom = it },
-      singleLine = true, label = { Text(if (nextDnsField) "NextDNS configuration ID" else "DNS over HTTPS address (https://…)") },
+    EntryField(if (nextDnsField) nextDns else custom, { if (nextDnsField) nextDns = it else custom = it }, refusal,
+      label = if (nextDnsField) "NextDNS configuration ID" else "DNS over HTTPS address (https://…)",
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp))
     TextButton(onClick = { apply() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Apply") }
   }
-  if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-    modifier = Modifier.padding(horizontal = 16.dp))
   Text("In use: " + saved.optString("inUse"), style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
   Text("A provider is always used, and a page it cannot look up does not load. Tor tabs never use it: Tor looks their " +

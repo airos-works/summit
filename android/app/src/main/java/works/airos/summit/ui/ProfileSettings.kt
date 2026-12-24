@@ -13,7 +13,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,6 +86,7 @@ fun ProfileSettings(browser: Browser) {
       TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Manage") }
     }
     if (show) {
+      val refusal = remember { Refusal() }
       Text("Profiles have separate tabs, history, bookmarks, extensions, site data, saved sign-ins and sync connections.", style = MaterialTheme.typography.bodySmall)
       for (id in profiles.keys()) {
         if (id != active) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -95,11 +95,10 @@ fun ProfileSettings(browser: Browser) {
         }
       }
       Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(name, { name = it.take(128) }, singleLine = true, modifier = Modifier.weight(1f), label = { Text("New profile") })
+        EntryField(name, { name = it.take(128) }, refusal, Modifier.weight(1f), "New profile")
         TextButton(enabled = name.isNotBlank(), onClick = {
           data = Profiles.entries(context, name)
-          error = data.optString("error")
-          if (error.isEmpty()) name = ""
+          if (refusal.check(data.optString("error"))) name = ""
         }) { Text("Create") }
       }
       if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)

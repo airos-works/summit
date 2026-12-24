@@ -916,6 +916,11 @@ profile format matches the compiler's.
   `proxy.settings` takes precedence; where it names no proxy that can be followed,
   the tabs keep the one of Settings. Tor tabs keep Tor.
   Every session uses the network settings.
+- **Entries that are not taken** (#839): `EntryField` (`ui/PanelComponents.kt`)
+  says why in a sentence under the field and speaks it, again at each try, and
+  the field keeps the focus: proxy, secure DNS, filter lists, an extension's
+  sites, sites without fingerprinting protection, a new profile's name. The
+  sites to keep awake are checked when the field is left.
 - **Secure DNS** (#484): Settings › Network › Secure DNS: Off, Automatic (DNS over
   HTTPS when the network's name server is a provider Summit knows, its
   servers from `ConnectivityManager`, followed when the network changes),

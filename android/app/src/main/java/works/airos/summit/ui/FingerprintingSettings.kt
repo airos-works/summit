@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -122,6 +121,7 @@ fun FingerprintingSettings(browser: Browser) {
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
+    val refusal = remember { Refusal() }
     for (site in sites) {
       Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(site, modifier = Modifier.weight(1f))
@@ -132,10 +132,11 @@ fun FingerprintingSettings(browser: Browser) {
       }
     }
     Row(Modifier.fillMaxWidth().padding(start = 32.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-      OutlinedTextField(adding, onValueChange = { adding = it }, singleLine = true, placeholder = { Text("example.com") },
+      EntryField(adding, { adding = it }, refusal, placeholder = "example.com",
         modifier = Modifier.weight(1f))
       TextButton(onClick = {
-        if (adding.isNotBlank() && fingerprinting.setSiteOff(adding, true)) {
+        val taken = adding.isNotBlank() && fingerprinting.setSiteOff(adding, true)
+        if (refusal.check(if (taken) "" else "This is not a site's name. Write it as in example.com.")) {
           adding = ""
           sites = fingerprinting.sitesOff()
         }

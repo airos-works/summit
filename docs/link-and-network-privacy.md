@@ -167,7 +167,7 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   proxy that is set for it, with the name and password typed for that proxy or
   saved in the key store. A refused account is not sent again until one is typed.
 - With only the HTTP proxy filled in, pages with https go directly
-  (`ProxyToOfferForHttps`, #875). GNOME and KDE say so below the HTTPS field;
+  (`ProxyToOfferForHttps`, #875). GNOME, KDE and Android say so below the HTTPS field;
   **Use It for https Too** puts the same proxy there. Nothing changes without
   it.
 - *The proxy is controlled by the extension NAME*: an extension's
