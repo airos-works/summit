@@ -349,8 +349,11 @@ bool BrowserWindow::LeaveLoadErrorView(Tab& tab)
 void BrowserWindow::RetryFailedLoad(Tab& tab)
 {
     if (!tab.errorView || tab.loading || !PrepareTabNavigation(tab)) return;
+    // A copy: a question takes the error page's place, and its address.
+    const std::string url = tab.errorURL;
+    if (AskBeforeContact(tab, url)) return;
     static_cast<LoadErrorView*>(tab.errorView)->SetLoading(true);
-    tab.view->LoadURL(LoadableURL(tab.errorURL).c_str());
+    tab.view->LoadURL(LoadableURL(url).c_str());
 }
 
 // Per context (normal windows share one; each private session has its own).
@@ -367,7 +370,7 @@ void BrowserWindow::ContinueOverHttp(Tab& tab, const std::string& url)
         std::lock_guard lock(sContinuedOverHttpLock);
         sContinuedOverHttp.emplace(fWebKitContext.get(), host);
     }
-    tab.view->LoadURL(url.c_str());
+    LoadIn(tab, std::string(url));
 }
 
 // A captive portal answered (#343): its sign-in page in a tab of its own,

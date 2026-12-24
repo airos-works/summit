@@ -245,6 +245,13 @@ void SafeBrowsingService::Start(const std::filesystem::path& directory, const st
 #endif
 }
 
+bool SafeBrowsingService::WaitForLists(std::chrono::milliseconds longest)
+{
+    if (fListsRead || !fEnabled) return true;
+    std::unique_lock lock(fMutex);
+    return fStarted && fRead.wait_for(lock, longest, [this] { return fListsRead.load(); });
+}
+
 void SafeBrowsingService::Stop()
 {
 #ifdef B_WEBKIT_HAS_NAVIGATION_CHECK
@@ -351,6 +358,11 @@ void SafeBrowsingService::Run()
         if (auto list = safebrowsing::HashList::Load(safebrowsing::ListPath(fDirectory, feed), error))
             fDatabase.SetList(feed.list, std::move(*list));
     }
+    {
+        std::lock_guard lock(fMutex);
+        fListsRead = true;
+    }
+    fRead.notify_all();
     const bool complete = std::all_of(fFeeds.begin(), fFeeds.end(), [this](const Feed& feed) {
         return fDatabase.Count(feed.list) != 0;
     });

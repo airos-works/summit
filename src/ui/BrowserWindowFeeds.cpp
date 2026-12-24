@@ -531,7 +531,7 @@ bool BrowserWindow::FeedsPageRequest(Tab& tab, const std::string& source, const 
         const auto feedURL = link->Field("url");
         if (feedURL != previewed || !PrepareTabNavigation(tab)) return true;
         fFeedRawShown[tab.id].insert(feedURL);
-        tab.view->LoadURL(feedURL.c_str());
+        LoadIn(tab, feedURL);
     }
     return true;
 }

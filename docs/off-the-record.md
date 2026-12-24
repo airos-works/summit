@@ -16,7 +16,7 @@ Summit way.
   warning, with a short explanation, **Visit Normally** and **Visit Off the
   Record**, and a note that off the record is not invisible (the network can
   still see which sites are visited).
-  - For a listed site the question comes before the request is made. For the
+  - For a listed site the question comes before any connection to it. For the
     header, it comes when the response arrives, before the page is committed;
     the cookies that response sets are held back and dropped (see below).
   - **Visit Off the Record** loads the address again in a fresh session of its

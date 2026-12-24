@@ -800,7 +800,7 @@ void BrowserWindow::ReloadPage(Tab& tab, bool fromOrigin)
 {
     // A tab without a page has nothing the engine could reload, and while an
     // address the user entered is under way they mean that one (#812, #821).
-    if (const auto address = AddressToLoad(tab.askedURL, !tab.hasPage, tab.url); !address.empty()) tab.view->LoadURL(LoadableURL(address).c_str());
+    if (const auto address = AddressToLoad(tab.askedURL, !tab.hasPage, tab.url); !address.empty()) LoadIn(tab, address);
     else if (fromOrigin) tab.view->ReloadFromOrigin();
     else tab.view->Reload();
 }
@@ -1714,7 +1714,7 @@ void BrowserWindow::SearchCommand(const BMessage& message, uint64 identifier, Ta
     else {
         if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
         if (tab->id == fSelected) fAddress->SetText(DisplayURL(url).c_str());
-        tab->view->LoadURL(url.c_str());
+        LoadIn(*tab, url);
         tab->pageRevision = fPagesRevision;
     }
     fWebKitContext->RespondToBrowserCommandWithData(identifier, B_OK, "null");

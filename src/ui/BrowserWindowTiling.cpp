@@ -263,7 +263,7 @@ void BrowserWindow::ApplyTiling()
             auto* tab = FindTabByID(id);
             if (!tab) continue;
             tab->lastSelected = now;
-            if (!fRestoringSession && !tab->deferredURL.empty() && !tab->unloadedView && !HoldPage(*tab)) {
+            if (!fRestoringSession && !tab->safetyView && !tab->deferredURL.empty() && !tab->unloadedView && !HoldPage(*tab)) {
                 LoadDeferredTab(*tab);
                 fWebKitContext->SetBrowserTabDiscarded(tab->view, false);
             }

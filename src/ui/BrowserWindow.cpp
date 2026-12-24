@@ -2721,7 +2721,7 @@ void BrowserWindow::ShowLinkPreview(Tab&& page, int64 source)
     ShowTabStatus(preview);
     RefreshNoticeBar();
     RefreshChrome();
-    preview.view->LoadURL(LoadableURL(preview.url).c_str());
+    LoadIn(preview, preview.url);
 }
 
 void BrowserWindow::FinishLinkPreview(int64 page, bool keep, bool select)
@@ -2964,7 +2964,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
         if (tab && !tab->sessionState.empty()) {
             tab->deferredURL = LoadableURL(address.url);
             LoadDeferredTab(*tab);
-        } else webView->LoadURL(LoadableURL(address.url).c_str());
+        } else if (tab) LoadIn(*tab, address.url);
+        else webView->LoadURL(LoadableURL(address.url).c_str());
     }
 #else
     if (!adopted) webView->LoadURL(LoadableURL(address.url).c_str(), select);
@@ -3118,10 +3119,13 @@ void BrowserWindow::LoadDeferredTab(Tab& tab)
     const std::string url = std::exchange(tab.deferredURL, {});
 #ifdef B_WEBKIT_HAS_SESSION_STATE
     // Back and Forward work as before, and the page returns to where it was.
+    SafeBrowsingService::Shared().WaitForLists(std::chrono::milliseconds(500));
     if (!tab.sessionState.empty() && tab.view->RestoreSessionState(tab.sessionState.data(), tab.sessionState.size()) == B_OK)
         return;
-#endif
+    LoadIn(tab, url);
+#else
     tab.view->LoadURL(url.c_str());
+#endif
 }
 
 std::string BrowserWindow::DiscardTab(int64 id, bool force)
@@ -3245,7 +3249,7 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     tab.historyTitleKey.clear();
     tab.lastVisit = 0;
     tab.nextTransition = 0;
-    if (PrepareTabNavigation(tab)) webView->LoadURL(LoadableURL(url).c_str());
+    if (PrepareTabNavigation(tab)) LoadIn(tab, url);
     if (auto* active = ActiveTab()) ShowCard(TabCard(*active));
     if (focused || tab.id == fSelected) webView->MakeFocus();
     SyncBrowserWindow();
@@ -3635,7 +3639,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fTabs[i].view->WebPage()->ResendNotifications();
 #else
         ShowTabStatus(fTabs[i]);
-        if (!fRestoringSession && !fTabs[i].deferredURL.empty() && !HoldPage(fTabs[i])) {
+        // Not under a question about another address: Go Back loads it.
+        if (!fRestoringSession && !fTabs[i].safetyView && !fTabs[i].deferredURL.empty() && !HoldPage(fTabs[i])) {
             LoadDeferredTab(fTabs[i]);
             fWebKitContext->SetBrowserTabDiscarded(fTabs[i].view, false);
         }
@@ -4253,6 +4258,7 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
         }
         if (keyword && keyword->post) {
 #if SUMMIT_MODERN_WEBKIT
+            if (AskBeforeContact(*tab, address.url)) return;
             if (tab->view->LoadForm(address.url.c_str(), keyword->postData.c_str()) != B_OK) {
                 ShowError("The bookmark's search request could not be opened.");
                 return;
@@ -4262,10 +4268,14 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
             return;
 #endif
         } else {
-            tab->view->LoadURL(LoadableURL(address.url).c_str());
 #if SUMMIT_MODERN_WEBKIT
-            tab->askedURL = address.url;
-            tab->askedGeneration = tab->loadGeneration;
+            if (!AskBeforeContact(*tab, address.url)) {
+                tab->view->LoadURL(LoadableURL(address.url).c_str());
+                tab->askedURL = address.url;
+                tab->askedGeneration = tab->loadGeneration;
+            }
+#else
+            tab->view->LoadURL(LoadableURL(address.url).c_str());
 #endif
         }
         NavigationTrace("LoadURL returned");
@@ -4637,6 +4647,8 @@ void BrowserWindow::PreconnectTo(const std::string& url)
     if (fPreconnected.size() > 64) fPreconnected.clear();
     bigtime_t& last = fPreconnected[origin];
     if (last && now - last < 10000000) return;
+    // Not where a question comes first.
+    if (QuestionFor(*tab, url) != ContactQuestion::None || QuestionFor(*tab, origin + "/") != ContactQuestion::None) return;
     last = now;
     tab->view->Preconnect((origin + "/").c_str());
 #else
@@ -4805,6 +4817,13 @@ void BrowserWindow::RespondToCommand(uint64 identifier, status_t status, const s
 
 void BrowserWindow::LoadForPage(Tab& tab, const std::string& url)
 {
+    if (AskBeforeContact(tab, url)) return;
+    if (!tab.deferredURL.empty()) {
+        // Instead of the page that waited in the tab.
+        tab.deferredURL.clear();
+        RemoveUnloadedPage(tab);
+        fWebKitContext->SetBrowserTabDiscarded(tab.view, false);
+    }
 #ifdef B_WEBKIT_HAS_LOAD_FOR_PAGE
     tab.view->LoadURLForPage(url.c_str());
 #else
@@ -5168,7 +5187,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
             }
             if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
             if (tab->id == fSelected) fAddress->SetText(DisplayURL(address.url).c_str());
-            tab->view->LoadURL(LoadableURL(address.url).c_str());
+            LoadIn(*tab, address.url);
             tab->pageRevision = fPagesRevision;
             RespondToCommand(identifier, B_OK);
             return;
@@ -9297,7 +9316,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const std::string site = std::exchange(target->lookAlike, {});
             target->lookAlikeSite.clear();
             if (message->GetBool("go", false) && !site.empty() && target->view && PrepareTabNavigation(*target))
-                target->view->LoadURL(("https://" + site + "/").c_str());
+                LoadIn(*target, "https://" + site + "/");
             RefreshNoticeBar();
             break;
         }

@@ -192,6 +192,62 @@ private:
 };
 }
 
+ContactQuestion BrowserWindow::QuestionFor(const Tab& tab, const std::string& url) const
+{
+    ContactFacts facts;
+    if (!Unrecorded(tab) && fWebApp.empty()) facts.asksForOffTheRecord = AsksForOffTheRecord;
+    facts.dangerous = [](const std::string& address) { return SafeBrowsingService::Shared().Check(address) != safebrowsing::Threat::None; };
+    facts.blockedPage = [&](const std::string& address) {
+        const auto choices = ShieldChoicesFor(CrossSiteCookieSite(address), Unrecorded(tab));
+        return !choices.shields.off && !choices.blockerOff
+            && !ContentBlockerService::Shared().PageBlockedBy(address, Unrecorded(tab)).empty();
+    };
+    return QuestionBeforeContact(url, facts);
+}
+
+bool BrowserWindow::AskBeforeContact(Tab& tab, const std::string& url)
+{
+#ifdef B_WEBKIT_HAS_NAVIGATION_CHECK
+    if (!url.starts_with("http:") && !url.starts_with("https:")) return false;
+    // Not known in the first moments of a start.
+    SafeBrowsingService::Shared().WaitForLists(std::chrono::milliseconds(500));
+    const auto question = QuestionFor(tab, url);
+    if (question == ContactQuestion::None) return false;
+    // The page on its way would take the question's place when it comes.
+    if (tab.loading) tab.view->Stop();
+    // As the engine tells of a navigation that it stopped.
+    const auto user = url.find("://") + 3;
+    const auto end = url.find_first_of("/?#", user), at = url.substr(0, end).rfind('@');
+    BMessage stopped(B_WEBKIT_NAVIGATION_BLOCKED);
+    stopped.AddMessenger("view", BMessenger(tab.view));
+    stopped.AddString("url", (at != std::string::npos && at > user ? url.substr(0, user) + url.substr(at + 1) : url).c_str());
+    switch (question) {
+    case ContactQuestion::OffTheRecord:
+#ifdef B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD
+        stopped.what = B_WEBKIT_REQUEST_OFF_THE_RECORD;
+        stopped.AddString("reason", "list");
+        return OffTheRecordMessage(stopped);
+#else
+        return false;
+#endif
+    case ContactQuestion::Dangerous:
+        stopped.AddString("reason", safebrowsing::ThreatName(SafeBrowsingService::Shared().Check(url)));
+        break;
+    default:
+        stopped.AddString("reason", "blocked-page");
+        break;
+    }
+    return SafeBrowsingMessage(stopped);
+#else
+    return false;
+#endif
+}
+
+void BrowserWindow::LoadIn(Tab& tab, const std::string& url)
+{
+    if (!AskBeforeContact(tab, url)) tab.view->LoadURL(LoadableURL(url).c_str());
+}
+
 bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
 {
     switch (message.what) {
@@ -295,6 +351,11 @@ void BrowserWindow::UpdateSafetyWarning(Tab& tab)
         RemoveSafetyWarning(tab, false);
         return;
     }
+    // So does the error page of another address.
+    if (tab.errorView && tab.errorGeneration == tab.loadGeneration && tab.loadGeneration != tab.safetyGeneration) {
+        RemoveSafetyWarning(tab, false);
+        return;
+    }
     if (!tab.loading) tab.safetyGeneration = tab.loadGeneration;
 }
 
@@ -340,9 +401,11 @@ void BrowserWindow::RemoveSafetyWarning(Tab& tab, bool focus)
 {
     if (!tab.safetyView) return;
     auto* view = static_cast<SafetyWarningView*>(tab.safetyView);
-    if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView : tab.view);
+    if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView
+            : tab.unloadedView ? tab.unloadedView : tab.view);
     if (tab.id == fSelected) {
-        ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView : tab.view);
+        ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView
+            : tab.unloadedView ? tab.unloadedView : tab.view);
         if (focus || view->HasFocus(CurrentFocus())) tab.view->MakeFocus();
     }
     tab.safetyView = nullptr;
@@ -368,7 +431,14 @@ void BrowserWindow::LeaveSafetyWarning(Tab& tab)
     // The listed page never loaded: the page before it is still there.
     const bool back = tab.safetyBack;
     RemoveSafetyWarning(tab);
-    if (!back && PrepareTabNavigation(tab)) tab.view->LoadURL(LoadableURL(HomeAddress()).c_str());
+    if (!tab.deferredURL.empty()) {
+        // The page that waited in the tab: as when the tab is selected.
+        if (!HoldPage(tab) && PrepareTabNavigation(tab)) {
+            LoadDeferredTab(tab);
+            fWebKitContext->SetBrowserTabDiscarded(tab.view, false);
+        }
+        ShowUnloadedPage(tab);
+    } else if (!back && PrepareTabNavigation(tab)) tab.view->LoadURL(LoadableURL(HomeAddress()).c_str());
     if (tab.id == fSelected) ShowTabStatus(tab);
 }
 }

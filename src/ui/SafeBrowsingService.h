@@ -3,6 +3,7 @@
 #include <GroupView.h>
 #include <SupportDefs.h>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <memory>
@@ -52,6 +53,9 @@ public:
     safebrowsing::Threat Check(std::string_view url) const;
     // "Visit This Site Anyway": that address is not checked again until Summit quits.
     void AllowURL(std::string_view url);
+    // Before the first page of a start: until the lists kept from last time
+    // are in memory, this long at most. False: they are not.
+    bool WaitForLists(std::chrono::milliseconds longest);
     bool Enabled() const { return fEnabled.load(); }
     void SetEnabled(bool);
     // Preferences › Security › Update Now.
@@ -81,7 +85,8 @@ private:
     std::atomic<bool> fStopping { false };
     std::atomic<bool> fUpdating { false };
     mutable std::mutex fMutex;
-    std::condition_variable fWake;
+    std::condition_variable fWake, fRead;
+    std::atomic<bool> fListsRead { false };
     bool fUpdateRequested = false;
     int64 fLastUpdate = 0;
     std::string fLastError;

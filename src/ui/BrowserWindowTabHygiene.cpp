@@ -245,7 +245,7 @@ bool BrowserWindow::ResetPinnedTab(int64 id, CloseAction action)
         if (!error.empty()) {
             // It could not be unloaded (Developer Tools, an error page...):
             // it goes back to its page loaded.
-            if (tab->view && PrepareTabNavigation(*tab)) tab->view->LoadURL(LoadableURL(target).c_str());
+            if (tab->view && PrepareTabNavigation(*tab)) LoadIn(*tab, target);
         } else {
             // As a pin just opened: its page, no back list.
             tab->sessionState.clear();

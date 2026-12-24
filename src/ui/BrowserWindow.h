@@ -1,4 +1,5 @@
 #pragma once
+#include "core/BeforeContact.h"
 #include "core/AutoPictureInPicture.h"
 #include "core/DarkPages.h"
 #include "core/FindReplace.h"
@@ -1412,7 +1413,7 @@ private:
     void RespondToCommand(uint64 identifier, status_t, const std::vector<BWebKitView*>& = { }, const char* error = nullptr);
     bool PrepareTabNavigation(const Tab&);
     // Loads it in place of a load the page started, and counts as that (#795).
-    static void LoadForPage(Tab&, const std::string& url);
+    void LoadForPage(Tab&, const std::string& url);
     std::vector<OpenCommand> fOpenCommands;
     std::vector<CloseCommand> fCloseCommands;
     // Tabs opened for windows.create(), per extension. This single-window
@@ -2050,6 +2051,12 @@ private:
     // when another page shows.
     void UpdateSafetyWarning(Tab& tab);
     void ShowSafetyWarning(Tab& tab, const std::string& url, const std::string& reason);
+    // Where a tab loads an address: the engine connects to it before it asks
+    // about the navigation, so what has to be asked is asked here first
+    // (core/BeforeContact.h). True: the tab shows the question instead.
+    void LoadIn(Tab& tab, const std::string& url);
+    bool AskBeforeContact(Tab& tab, const std::string& url);
+    ContactQuestion QuestionFor(const Tab& tab, const std::string& url) const;
     void RemoveSafetyWarning(Tab& tab, bool focus = true);
     // The tab's warning in front when the tab is selected.
     void ShowSafetyWarningCard(Tab& tab);

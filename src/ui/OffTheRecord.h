@@ -10,6 +10,7 @@
 #include <SupportDefs.h>
 #include <memory>
 #include <string>
+#include <vector>
 
 class BWebKitContext;
 
@@ -39,6 +40,11 @@ constexpr uint32 kOffTheRecordIndicator = 'otri';
 void AddOffTheRecordContext(uint64 token, std::shared_ptr<BWebKitContext> context);
 std::shared_ptr<BWebKitContext> FindOffTheRecordContext(uint64 token);
 void RemoveOffTheRecordContext(uint64 token);
+// Whether the site of url asks before a visit whether to go off the record:
+// the engine's "request-otr" site policy of the ordinary windows, known here
+// too, for a question before the engine has the address. Any thread.
+bool AsksForOffTheRecord(const std::string& url);
+void SetAsksForOffTheRecord(const std::vector<std::string>& hosts, bool asks);
 
 // One visit, held by its tabs; the last one to let go ends it.
 struct OffTheRecordVisit {

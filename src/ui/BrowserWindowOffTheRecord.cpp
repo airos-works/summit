@@ -62,6 +62,31 @@ OffTheRecordVisit::~OffTheRecordVisit()
     if (be_app) be_app->PostMessage(&ended);
 }
 
+// What the engine's "request-otr" policy holds, for a question before the
+// engine has the address.
+static std::mutex sAskingLock;
+static std::map<std::string, bool, std::less<>> sAsking;
+
+void SetAsksForOffTheRecord(const std::vector<std::string>& hosts, bool asks)
+{
+    std::lock_guard guard(sAskingLock);
+    for (const auto& host : hosts) sAsking[host] = asks;
+}
+
+bool AsksForOffTheRecord(const std::string& url)
+{
+    const std::string whole = linkprivacy::HostOf(url);
+    std::lock_guard guard(sAskingLock);
+    // The nearest entry: the host's, or a domain's above it.
+    for (std::string_view host = whole; !host.empty();) {
+        if (const auto found = sAsking.find(host); found != sAsking.end()) return found->second;
+        const auto dot = host.find('.');
+        if (dot == std::string_view::npos) break;
+        host.remove_prefix(dot + 1);
+    }
+    return false;
+}
+
 std::shared_ptr<BWebKitContext> BrowserWindow::TabContext(const Tab& tab) const
 {
     if (tab.offTheRecord) return tab.offTheRecord->context;
@@ -108,7 +133,10 @@ bool BrowserWindow::OffTheRecordMessage(BMessage& message)
         // Visited normally: not asked again for the host until Summit quits
         // (the engine keeps the choice in memory; containers share it).
         const std::string host = linkprivacy::HostOf(url);
-        if (!host.empty()) fWebKitContext->SetSitePermission("request-otr", host.c_str(), 0);
+        if (!host.empty()) {
+            fWebKitContext->SetSitePermission("request-otr", host.c_str(), 0);
+            SetAsksForOffTheRecord({ host }, false);
+        }
         if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
         return true;
     }

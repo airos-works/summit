@@ -71,6 +71,13 @@ These direct sources were evaluated on 1 November 2026.
   publisher and only after successfully loading the corresponding cache.
   `src/ui/SafeBrowsingService.{h,cpp}` supplies the air/OS transport,
   updater thread, `settings.json` and Preferences › Security.
+- Where a tab loads an address (`BrowserWindow::LoadIn`, `AskBeforeContact`),
+  Summit asks before the engine has it: the engine connects to an address at
+  once, before it asks about the navigation. The rule and the order of the
+  questions (off the record, dangerous, blocked by a filter list) are
+  `src/core/BeforeContact.h`'s. A listed address gets no connection and no
+  name lookup, neither typed, restored nor opened by an extension. The first
+  page of a start waits at most half a second for the lists kept from last time.
 - The engine (`BWebKitSetNavigationCheck`, `B_WEBKIT_HAS_NAVIGATION_CHECK` in
   `WebKitView.h`) asks the browser about every main-frame http(s)
   navigation and each of its server redirects in

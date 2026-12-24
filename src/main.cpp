@@ -3224,6 +3224,7 @@ private:
                 for (auto& host : summit::requestotr::ParseList(own)) hosts.push_back(std::move(host));
         }
         for (const auto& host : hosts) fWebKitContext->SetSitePermission("request-otr", host.c_str(), 1);
+        summit::SetAsksForOffTheRecord(hosts, true);
         std::fprintf(stderr, "Summit: %zu sites offer an off-the-record visit\n", hosts.size());
     }
     // Tor windows (#330): one context for all of them, a session of its own

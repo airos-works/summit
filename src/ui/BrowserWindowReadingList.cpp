@@ -134,7 +134,7 @@ void BrowserWindow::ReadingListCommand(const BMessage& message)
                 return std::string();
             });
             if (url.empty() || !PrepareTabNavigation(*tab)) break;
-            tab->view->LoadURL(url.c_str());
+            LoadIn(*tab, url);
             break;
         }
     }
