@@ -709,10 +709,12 @@ window shows), `windows/McpTools.cpp` (the tools), and the shared
 3. Open **Extensions** on the toolbar to choose an action for this tab.
    Extensions have no access to private windows. The
    [Windows API notes](extensions.md#windows) list current limitations.
-4. To update, select the running extension and choose a newer file for
-   the same extension. Review any new access before you approve it.
-   Updates are manual. Installing a new version of Summit keeps extensions
-   and their settings in the profile.
+4. Running extensions from the two stores are looked up once a day, and at
+   once with **Check for updates**. A new version that asks for no more access
+   installs by itself; one that does waits for **Review update**. **Update
+   automatically** turns this off for one extension. A newer file of the same
+   extension can be chosen as well. Installing a new version of Summit keeps
+   extensions and their settings in the profile.
 5. **Disable** stops the extension and keeps its settings for **Enable**.
    **Remove** asks before deleting its package and saved settings.
    Reload open tabs to clear changes a script has already made to a page.

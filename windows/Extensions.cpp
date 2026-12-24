@@ -3,7 +3,10 @@
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionStoreDownload.h"
+#include "core/ExtensionBlocklist.h"
+#include "core/OwnConnections.h"
 #include "core/StoreOffer.h"
+#include "core/UpdateCheck.h"
 #include "MainThread.h"
 #include "Menu.h"
 #include "Script.h"
@@ -23,7 +26,8 @@ using nlohmann::json;
 
 namespace {
 constexpr unsigned managerID = 106, reviewID = 107, listID = 510, detailsID = 511,
-    installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517, linkID = 518;
+    installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517, linkID = 518,
+    automaticID = 519, checkID = 520;
 constexpr UINT_PTR stageTimer = 1;
 
 // The browser-command bridge uses four-character message codes on each port.
@@ -170,6 +174,15 @@ struct WinExtensions::Impl {
     std::map<std::string, std::optional<FirefoxItem>> firefoxItems; // Empty: asked, or no answer.
     std::set<std::string> firefoxFailed;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    // Updates from the stores: one round of questions at a time, then what it
+    // found is installed one after the other. A version that wants more access
+    // waits for the person's Review update.
+    struct Found { std::string identifier; std::shared_ptr<ExtensionUpdateCheck> check; };
+    std::vector<Found> found;
+    std::map<std::string, std::shared_ptr<ExtensionUpdateCheck>> waiting;
+    std::shared_ptr<std::atomic<bool>> stopping = std::make_shared<std::atomic<bool>>(false);
+    bool checking = false, fetchingList = false;
+    bool silent = false; // The update that is being installed asks nothing.
 
     struct Action {
         std::string extension, load, page;
@@ -202,6 +215,7 @@ struct WinExtensions::Impl {
     ~Impl()
     {
         if (download) *download = true;
+        *stopping = true;
         WKSummitExtensionsDisconnect();
         closePopup(false);
     }
@@ -272,6 +286,13 @@ struct WinExtensions::Impl {
             return;
         }
         starting = false;
+        // Those installed before there were updates (#900): nobody has
+        // chosen yet, and the other platforms look for them by themselves.
+        for (auto& entry : entries) {
+            std::string error;
+            if (!entry.source.empty() && !entry.autoUpdate && !entry.checked
+                && catalog.Modify(entry.identifier, [](InstalledExtension& record) { record.autoUpdate = true; }, error)) entry.autoUpdate = true;
+        }
         for (const auto& window : app.windows) {
             if (window->privateMode || window->closing) continue;
             sync(*window);
@@ -328,6 +349,12 @@ struct WinExtensions::Impl {
         EnableWindow(GetDlgItem(manager, developerID), available);
         EnableWindow(GetDlgItem(manager, enableID), available && entry);
         EnableWindow(GetDlgItem(manager, updateID), available && enabled);
+        SetDlgItemTextW(manager, updateID, entry && waiting.contains(entry->identifier) ? L"Review &update..." : L"&Update from file...");
+        const bool stores = std::ranges::any_of(entries, [](const auto& one) { return !one.source.empty(); });
+        EnableWindow(GetDlgItem(manager, checkID), available && stores && !checking);
+        ShowWindow(GetDlgItem(manager, automaticID), entry && !entry->source.empty() ? SW_SHOW : SW_HIDE);
+        EnableWindow(GetDlgItem(manager, automaticID), available);
+        CheckDlgButton(manager, automaticID, entry && entry->autoUpdate ? BST_CHECKED : BST_UNCHECKED);
         EnableWindow(GetDlgItem(manager, removeID), available && entry);
         EnableWindow(GetDlgItem(manager, linkID), available);
         EnableWindow(GetDlgItem(manager, IDCANCEL), !busy || (download && !*download));
@@ -337,8 +364,15 @@ struct WinExtensions::Impl {
             L"Open an extension’s page in the Chrome Web Store or on Firefox Add-ons and choose Install Extension, or choose an XPI, CRX3 or ZIP file here. Summit checks its signature and shows the access it requests before you decide whether to install it.");
         auto note = status;
         if (starting) note = L"Checking installed packages…";
+        if (note.empty() && checking) note = L"Looking for updates…";
+        if (note.empty() && entry && !entry->blockReason.empty()) note = L"Summit turned this extension off. " + wide(entry->blockReason);
+        if (note.empty() && entry && told.contains(entry->identifier)) note = told.at(entry->identifier);
+        if (note.empty() && entry && waiting.contains(entry->identifier))
+            note = L"Version " + line(waiting.at(entry->identifier)->newVersion) + L" asks for more access. Choose Review update to see it.";
         if (note.empty() && entry && failures.contains(entry->identifier))
             note = L"Could not start this extension. " + wide(failures.at(entry->identifier));
+        if (note.empty() && entry && failedUpdates.contains(entry->identifier))
+            note = L"The last update could not be installed. " + wide(failedUpdates.at(entry->identifier));
         if (note.empty() && entry && !enabled)
             note = L"Enable this extension to run it or update it from a file.";
         if (note.empty()) note = L"Extensions run only in regular windows. Reload open tabs after making changes.";
@@ -376,9 +410,13 @@ struct WinExtensions::Impl {
     void finish(std::wstring message = {}, std::string id = {})
     {
         busy = false;
+        const bool quiet = std::exchange(silent, false);
         staged.reset();
         updating.reset();
+        current.reset();
         storeIdentity.clear();
+        if (!found.empty())
+            onMain([this, alive = std::weak_ptr<bool>(alive)] { if (!alive.expired()) nextUpdate(); });
         std::string error;
         if (!catalog.Load(entries, error)) {
             ready = false;
@@ -390,12 +428,18 @@ struct WinExtensions::Impl {
             sync(*window);
             for (const auto& tab : window->tabs) if (tab->storeOffer) offer(*tab);
         }
-        if (manager && IsWindowEnabled(GetDlgItem(manager, listID)))
+        // An update that came by itself leaves the keyboard where it is.
+        if (manager && !quiet && IsWindowEnabled(GetDlgItem(manager, listID)))
             SetFocus(GetDlgItem(manager, entries.empty() ? installID : listID));
     }
 
     void fail(const std::string& reason)
     {
+        if (silent) {
+            const auto name = updating ? updating->name : std::string();
+            if (updating) failedUpdates[updating->identifier] = reason;
+            return finish(line(name) + L" was not updated. " + wide(reason));
+        }
         finish(wide(reason));
         if (manager)
             MessageBoxW(manager, wide(reason).c_str(), L"Summit extensions", MB_OK | MB_ICONWARNING);
@@ -422,7 +466,11 @@ struct WinExtensions::Impl {
             }
             running.insert(entry.identifier);
             std::string error;
-            bool saved = updating ? catalog.Replace(*staged, entry, error) : catalog.Install(*staged, entry, error);
+            auto kept = entry;
+            // From a store, updates come from there too, unless turned off.
+            kept.autoUpdate = updating ? updating->autoUpdate : !entry.source.empty();
+            if (updating) kept.checked = updating->checked;
+            bool saved = updating ? catalog.Replace(*staged, kept, error) : catalog.Install(*staged, kept, error);
             if (!saved) {
                 return stop(entry, [this, error](std::string problem) {
                     if (!problem.empty()) return fail(error + " Restart Summit to stop the unsaved version.");
@@ -431,7 +479,9 @@ struct WinExtensions::Impl {
                 });
             }
             failures.erase(entry.identifier);
-            auto message = updating ? L"Updated. Reload open tabs to use this version." : L"Installed. Reload open tabs to use the extension.";
+            waiting.erase(entry.identifier);
+            failedUpdates.erase(entry.identifier);
+            auto message = updating && silent ? line(entry.name) + L" was updated to version " + line(entry.version) + L". Reload open tabs to use it." : updating ? L"Updated. Reload open tabs to use this version." : L"Installed. Reload open tabs to use the extension.";
             if (updating && !catalog.RemovePackage(updating->package, error))
                 return finish(L"Updated. Could not delete the previous package. " + wide(error), entry.identifier);
             finish(message, entry.identifier);
@@ -459,13 +509,46 @@ struct WinExtensions::Impl {
             discard(prepared);
             return fail(problem.what());
         }
-        if (!manager || !confirm(manager, review, updating ? &*updating : nullptr)) {
+        if (silent) {
+            // As on the other platforms: only what asks for nothing new.
+            if (!ExtensionAccessBeyond(*updating, review.entry.permissions, review.entry.origins).empty()) {
+                discard(prepared);
+                const auto name = line(updating->name);
+                waiting[updating->identifier] = std::exchange(current, nullptr);
+                waiting[updating->identifier]->package = std::move(staged);
+                finish();
+                for (const auto& window : app.windows)
+                    if (!window->privateMode && !window->closing && window->hwnd == GetForegroundWindow())
+                        window->showToast(L"The new version of " + name + L" asks for more access.", L"Review…", [this, id = window->id] {
+                            for (const auto& window : app.windows) if (window->id == id) return manage(*window);
+                        });
+                return;
+            }
+        } else if (!manager || !confirm(manager, review, updating ? &*updating : nullptr)) {
             discard(prepared);
+            // It can still be reviewed later.
+            if (current) {
+                current->package = std::move(staged);
+                waiting[updating->identifier] = std::exchange(current, nullptr);
+            }
             return finish(L"Cancelled. No changes were made.");
         }
         status = L"Starting the extension…";
         details();
         if (!updating) return apply(std::move(review), {});
+        if (!silent) return replace(review, prepared);
+        // It may save what it holds, as on the other platforms.
+        call({ { "op", "extensionsChanged" }, { "event", "update_available" }, { "extension", review.entry.identifier },
+            { "json", json { { "version", review.entry.version } }.dump() } });
+        std::thread([this, alive = std::weak_ptr<bool>(alive), review = std::move(review), prepared] {
+            Sleep(3000);
+            onMain([this, alive, review, prepared] { if (!alive.expired()) replace(review, prepared); });
+        }).detach();
+    }
+
+    // The new version in place of the running one, with the access it had.
+    void replace(const ExtensionArchiveReview& review, const json& prepared)
+    {
         call({ { "op", "setHostAccess" }, { "extension", updating->identifier }, { "changes", "{}" } },
             [this, review, prepared](const json& accessReply) {
                 if (!ExtensionReplySucceeded(accessReply)) {
@@ -484,9 +567,148 @@ struct WinExtensions::Impl {
             });
     }
 
+    // ---- Updates from the stores (#900) ----
+
+    // manual: the person asked; every one, also those not due yet.
+    void round(bool manual)
+    {
+        if (!ready || starting || busy || checking || !found.empty() || (!manual && ScheduledConnectionsWait())) return;
+        const auto now = int64_t(std::time(nullptr));
+        fetchList(now);
+        auto checks = std::make_shared<std::vector<std::shared_ptr<ExtensionUpdateCheck>>>();
+        const bool allowed = OwnConnectionAllowed("extension-updates");
+        for (const auto& entry : entries) {
+            if (!allowed || !running.contains(entry.identifier) || entry.source.empty() || waiting.contains(entry.identifier)) continue;
+            if (!manual && (!entry.autoUpdate || !UpdateCheckDue(entry.checked, now))) continue;
+            auto check = std::make_shared<ExtensionUpdateCheck>();
+            check->identifier = entry.identifier;
+            check->source = entry.source;
+            check->version = entry.version;
+            checks->push_back(std::move(check));
+        }
+        if (checks->empty()) {
+            if (manual) {
+                status = !allowed ? wide(OwnConnectionOffText("extension-updates"))
+                    : waiting.empty() ? L"No running extension comes from the Chrome Web Store or Firefox Add-ons." : L"";
+                details();
+            }
+            return;
+        }
+        checking = true;
+        status.clear();
+        if (manager) details();
+        std::thread([this, manual, checks, catalog = catalog, folder = root / "Downloads", stop = stopping, alive = std::weak_ptr<bool>(alive)] {
+            for (const auto& check : *checks)
+                if (!*stop) CheckExtensionStoreUpdate(*check, catalog, folder, *stop);
+            onMain([this, manual, checks, alive] {
+                if (!alive.expired()) checked(manual, *checks);
+            });
+        }).detach();
+    }
+
+    void checked(bool manual, const std::vector<std::shared_ptr<ExtensionUpdateCheck>>& checks)
+    {
+        checking = false;
+        const auto now = int64_t(std::time(nullptr));
+        size_t failed = 0;
+        for (const auto& check : checks) {
+            const auto entry = std::ranges::find(entries, check->identifier, &InstalledExtension::identifier);
+            if (entry == entries.end()) continue;
+            std::string error;
+            if (catalog.Modify(entry->identifier, [now](InstalledExtension& record) { record.checked = now; }, error)) entry->checked = now;
+            if (!check->error.empty()) ++failed;
+            if (check->verdict == "malware" || check->verdict == "disabled")
+                told[entry->identifier] = check->verdict == "malware" ? L"The Chrome Web Store marks this extension as malware. Remove it."
+                    : L"Mozilla has disabled this extension on Firefox Add-ons. Remove it unless you are sure it is safe.";
+            else told.erase(entry->identifier);
+            if (check->package) found.push_back({ check->identifier, check });
+        }
+        if (manual && found.empty())
+            status = failed ? L"Some extensions could not be checked for updates." : L"All extensions are up to date.";
+        if (manager) details();
+        nextUpdate();
+    }
+
+    void nextUpdate()
+    {
+        // The person's own work in the manager goes first; the next one
+        // starts when it is done (finish).
+        if (busy || found.empty()) return;
+        auto next = std::move(found.front());
+        found.erase(found.begin());
+        const auto entry = std::ranges::find(entries, next.identifier, &InstalledExtension::identifier);
+        if (entry == entries.end() || !running.contains(next.identifier)) return nextUpdate();
+        update(*entry, next.check, true);
+    }
+
+    void update(InstalledExtension entry, std::shared_ptr<ExtensionUpdateCheck> check, bool quiet)
+    {
+        busy = true;
+        silent = quiet;
+        updating = std::move(entry);
+        storeIdentity = updating->identifier;
+        staged = std::move(check->package);
+        current = std::move(check);
+        status = L"Updating " + line(updating->name) + L"…";
+        if (manager) details();
+        call({ { "op", "prepare" }, { "path", utf8(staged->Path().wstring()) } },
+            [this](const json& reply) { reviewPackage(reply); });
+    }
+
+    // Summit's list of malicious extensions: one that is on it stops, and
+    // does not start again (RestoreExtensionArchive).
+    void fetchList(int64_t now)
+    {
+        if (fetchingList || entries.empty() || ScheduledConnectionsWait() || !OwnConnectionAllowed("extension-blocklist")
+            || !ExtensionBlocklistDue(root, now)) return;
+        fetchingList = true;
+        std::thread([this, root = root, stop = stopping, alive = std::weak_ptr<bool>(alive)] {
+            std::string text, error;
+            const bool saved = FetchExtensionBlocklist(root, *stop, text, error) && SaveExtensionBlocklist(root, text, error);
+            onMain([this, saved, alive] {
+                if (alive.expired()) return;
+                fetchingList = false;
+                if (saved) stopListed();
+            });
+        }).detach();
+    }
+
+    void stopListed()
+    {
+        const auto list = LoadExtensionBlocklist(root);
+        for (const auto& entry : entries) {
+            const auto listed = list.find(entry.identifier);
+            if (listed == list.end() || entry.blockOverridden || !running.contains(entry.identifier)) continue;
+            stop(entry, [this, entry, why = ExtensionBlocklistReason(listed->second)](std::string error) {
+                if (!error.empty()) return;
+                catalog.Modify(entry.identifier, [&why](InstalledExtension& record) { record.blockReason = why; record.enabled = false; }, error);
+                catalog.Load(entries, error);
+                redraw();
+                for (const auto& window : app.windows)
+                    if (!window->privateMode && !window->closing && window->hwnd == GetForegroundWindow())
+                        window->showToast(L"Summit turned off " + line(entry.name) + L": it is on a list of malicious extensions.");
+            });
+            return onMain([this, alive = std::weak_ptr<bool>(alive)] { if (!alive.expired()) stopListed(); });
+        }
+    }
+
+    void setAutomatic(const InstalledExtension& entry)
+    {
+        const bool on = IsDlgButtonChecked(manager, automaticID) == BST_CHECKED;
+        std::string error;
+        // A choice was made: startNext does not make it again.
+        if (!catalog.Modify(entry.identifier, [on](InstalledExtension& record) { record.autoUpdate = on; if (!record.checked) record.checked = 1; }, error))
+            status = wide(error);
+        const auto id = entry.identifier;
+        catalog.Load(entries, error);
+        redraw(id);
+    }
+
     void choose(bool update)
     {
         if (update && (!selected() || !running.contains(selected()->identifier))) return;
+        if (update)
+            if (auto ready = waiting.extract(selected()->identifier); !ready.empty()) return this->update(*selected(), ready.mapped(), false);
         std::wstring path(32768, L'\0');
         OPENFILENAMEW file { sizeof(file) };
         file.hwndOwner = manager;
@@ -600,6 +822,9 @@ struct WinExtensions::Impl {
                 return fail(error);
             }
             failures.erase(entry.identifier);
+            failedUpdates.erase(entry.identifier);
+            waiting.erase(entry.identifier);
+            told.erase(entry.identifier);
             call({ { "op", "removeData" }, { "extension", entry.identifier },
                     { "package", utf8(catalog.PackagePath(entry).wstring()) } }, [this, entry](const json& reply) {
                 std::string error;
@@ -635,7 +860,7 @@ struct WinExtensions::Impl {
             const auto package = std::exchange(self->given, {});
             const auto item = std::exchange(self->wanted, std::nullopt);
             if (!package.empty() || item) {
-                if (!self->ready || self->busy || self->starting) self->fail("Extensions are still starting. Try again in a moment.");
+                if (!self->ready || self->busy || self->starting) self->fail(self->busy ? "Another extension is being installed. Try again in a moment." : "Extensions are still starting. Try again in a moment.");
                 else if (item) self->fetch(*item);
                 else self->stage(package);
             }
@@ -670,6 +895,8 @@ struct WinExtensions::Impl {
             case updateID: self->choose(true); break;
             case removeID: if (entry) self->remove(*entry); break;
             case developerID: self->developer(); break;
+            case automaticID: if (entry) self->setAutomatic(*entry); break;
+            case checkID: self->round(true); break;
             default: return FALSE;
             }
         } catch (const std::exception& error) {
@@ -754,6 +981,9 @@ struct WinExtensions::Impl {
     // A package dropped on a window: for the manager when it opens.
     fs::path given;
     std::optional<ExtensionStoreItem> wanted;
+    std::shared_ptr<ExtensionUpdateCheck> current; // The update being installed.
+    std::map<std::string, std::string> failedUpdates;
+    std::map<std::string, std::wstring> told; // A store's own warning.
 
     void installFromStore(Window& window, const ExtensionStoreItem& item)
     {
@@ -1023,6 +1253,7 @@ void WinExtensions::closed(Window& window)
 
 void WinExtensions::menu(Window& window) { m_impl->menu(window); }
 void WinExtensions::manage(Window& window) { m_impl->manage(window); }
+void WinExtensions::update() { m_impl->round(false); }
 void WinExtensions::offer(Tab& tab) { m_impl->offer(tab); }
 void WinExtensions::offerChosen(Tab& tab, const std::string& link) { m_impl->offerChosen(tab, link); }
 

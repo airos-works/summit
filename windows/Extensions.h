@@ -22,6 +22,8 @@ public:
     // On an extension's page in one of the stores, in an ordinary window:
     // Install Extension, or Manage Extension (core/StoreOffer.h).
     void offer(Tab&);
+    // From time to time: looks for updates that are due.
+    void update();
     void offerChosen(Tab&, const std::string& link);
 private:
     struct Impl;

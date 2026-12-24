@@ -671,6 +671,7 @@ void Application::check()
         if (UpdateCheckDue(last, std::time(nullptr)))
             update(nullptr, true);
     }
+    if (extensions) extensions->update();
     updateTimer = SetTimer(nullptr, 0, UpdateCheckDelaySeconds(false) * 1000, [](HWND, UINT, UINT_PTR, DWORD) {
         if (application) application->check();
     });

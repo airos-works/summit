@@ -53,7 +53,7 @@ BEGIN
     DEFPUSHBUTTON "Cancel", IDCANCEL, 250, 151, 61, 17
 END
 
-106 DIALOGEX 0, 0, 442, 260
+106 DIALOGEX 0, 0, 442, 280
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Summit - Extensions"
 FONT 9, "Segoe UI"
@@ -67,9 +67,11 @@ BEGIN
     PUSHBUTTON "&Disable", 513, 189, 174, 69, 17
     PUSHBUTTON "&Update from file...", 514, 263, 174, 94, 17
     PUSHBUTTON "&Remove...", 515, 362, 174, 69, 17
-    LTEXT "", 516, 11, 199, 420, 26, SS_NOPREFIX
-    AUTOCHECKBOX "De&veloper mode (allow unsigned packages)", 517, 11, 233, 286, 13, WS_TABSTOP
-    DEFPUSHBUTTON "Close", IDCANCEL, 362, 230, 69, 18
+    PUSHBUTTON "Chec&k for updates", 520, 11, 195, 84, 17
+    AUTOCHECKBOX "Update automa&tically", 519, 189, 197, 160, 13, WS_TABSTOP
+    LTEXT "", 516, 11, 219, 420, 26, SS_NOPREFIX
+    AUTOCHECKBOX "De&veloper mode (allow unsigned packages)", 517, 11, 253, 286, 13, WS_TABSTOP
+    DEFPUSHBUTTON "Close", IDCANCEL, 362, 250, 69, 18
 END
 
 107 DIALOGEX 0, 0, 352, 256

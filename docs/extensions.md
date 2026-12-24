@@ -554,9 +554,10 @@ and the [reading light test](windows.md#testing-extensions).
   declarations. It rejects other required permissions before installation.
   Permission approval alone doesn't implement every method in a namespace.
 * The offer on a store's page is `core/StoreOffer` in a script world of its
-  own, the download `core/ExtensionStoreDownload`; both end in the review of
+  own, the download `core/ExtensionStoreDownload`, the search for updates
+  `core/ExtensionUpdateCheck`; all three end in the review of
   `core/ExtensionArchiveInstall` (`windows/Extensions.cpp`, #900).
-* There is no automatic extension update, folder import, optional access prompt, private access switch or
+* There is no folder import, optional access prompt, private access switch or
   local file access.
   Windows has no extension integration for native messaging, downloads,
   bookmarks, history, sidebars, keyboard commands or context menus.
