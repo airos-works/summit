@@ -36,7 +36,7 @@ git apply --whitespace=nowarn \
     "$root/engine/patches/0001-haiku-port.patch"
 
 fetch() { # URL FILE
-    [ -s "$2" ] || curl -fsSL --retry 3 -o "$2" "$1"
+    [ -s "$2" ] || curl -fsSL --retry 8 --retry-all-errors --retry-max-time 600 -o "$2" "$1"
 }
 fetch https://github.com/shaka-project/shaka-packager/releases/download/v3.4.2/packager-linux-x64 "$out/packager"
 echo "7bdefe5a25fe84535c6c1a425f4c3c6b65fa85c441c2aeba01254b3c0f4b1956  $out/packager" | sha256sum -c --quiet
