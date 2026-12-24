@@ -195176,7 +195176,7 @@ index 0000000000000000000000000000000000000000..964df248231137e87da9c37afbb37b84
 +}
 +#endif
 diff --git a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
-index 55c44d5be0c04091ef77d2a9bc129d8919205f36..bc07544c595c9dae4d5e6fd82c9d8cb5c8c88292 100644
+index 55c44d5be0c04091ef77d2a9bc129d8919205f36..aff147dd0585d444117922481729953ada7c3743 100644
 --- a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
 +++ b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
 @@ -24,8 +24,16 @@
@@ -195196,14 +195196,18 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..bc07544c595c9dae4d5e6fd82c9d8cb5
  #include <JavaScriptCore/Options.h>
  #include <WebCore/ProcessIdentifier.h>
  #include <signal.h>
-@@ -46,14 +54,84 @@
+@@ -46,14 +54,205 @@
  #include <glib-unix.h>
  #endif
  
 +#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++#include <execinfo.h>
 +#include <fcntl.h>
++#include <sys/prctl.h>
 +#include <sys/socket.h>
++#include <sys/wait.h>
 +#include <time.h>
++#include <ucontext.h>
 +#include <unistd.h>
 +#endif
 +
@@ -195241,14 +195245,131 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..bc07544c595c9dae4d5e6fd82c9d8cb5
 +        nanosleep(&pause, nullptr);
 +    }
 +}
++
++// What a crashed web process leaves for the browser (summit#956): numbers and the system's list of the program's files
++// in memory, as Summit's core/CrashReport.h describes, in a memory file that ProcessLauncherGLib.cpp made. No memory of
++// the page goes in. Nothing here may allocate.
++static int s_crashNoteSummit = -1;
++
++struct CrashNoteWriterSummit {
++    char buffer[4096];
++    size_t used { 0 };
++
++    void flush()
++    {
++        for (size_t written = 0; written < used;) {
++            auto count = write(s_crashNoteSummit, buffer + written, used - written);
++            if (count <= 0)
++                break;
++            written += count;
++        }
++        used = 0;
++    }
++    void add(const char* text, size_t length)
++    {
++        for (size_t i = 0; i < length; ++i) {
++            if (used == sizeof(buffer))
++                flush();
++            buffer[used++] = text[i];
++        }
++    }
++    void add(const char* text) { add(text, strlen(text)); }
++    void number(uint64_t value, unsigned base)
++    {
++        char digits[24];
++        size_t count = 0;
++        do
++            digits[count++] = "0123456789abcdef"[value % base];
++        while (value /= base);
++        while (count)
++            add(&digits[--count], 1);
++    }
++    void frame(uintptr_t address)
++    {
++        add("frame ");
++        number(address, 16);
++        add("\n");
++    }
++};
++
++// In a copy of the crashed process, whose other threads and locks are not there.
++static void writeCrashNoteSummit(int signal, siginfo_t* info, void* context)
++{
++    // A second fault, for example on a stack that cannot be followed, just ends the copy.
++    for (int each : { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP, SIGSYS, SIGALRM })
++        ::signal(each, SIG_DFL);
++    prctl(PR_SET_DUMPABLE, 0);
++    sigset_t none;
++    sigemptyset(&none);
++    sigprocmask(SIG_SETMASK, &none, nullptr);
++    alarm(3);
++
++    CrashNoteWriterSummit note;
++    note.add("summit-crash 1\nsignal ");
++    note.number(signal, 10);
++    if (info && info->si_code > 0 && (signal == SIGSEGV || signal == SIGBUS)) {
++        note.add("\naddress ");
++        note.number(reinterpret_cast<uintptr_t>(info->si_addr), 16);
++    }
++    note.add("\n");
++    if (int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC); maps >= 0) {
++        char part[4096];
++        bool lineStart = true;
++        for (ssize_t size; (size = read(maps, part, sizeof(part))) > 0;) {
++            for (ssize_t i = 0; i < size; ++i) {
++                if (lineStart)
++                    note.add("map ");
++                lineStart = part[i] == '\n';
++                note.add(&part[i], 1);
++            }
++        }
++        close(maps);
++    }
++    uintptr_t at = 0;
++    if (auto* state = static_cast<ucontext_t*>(context)) {
++#if CPU(X86_64)
++        at = state->uc_mcontext.gregs[REG_RIP];
++#elif CPU(ARM64)
++        at = state->uc_mcontext.pc;
++#endif
++    }
++    if (at)
++        note.frame(at);
++    // Whole already: the callers follow when the stack can be read, which it cannot always be below compiled scripts.
++    note.add("end\n");
++    note.flush();
++
++    void* frames[80];
++    int found = backtrace(frames, std::size(frames));
++    int first = 0;
++    while (first < found && reinterpret_cast<uintptr_t>(frames[first]) != at)
++        ++first;
++    for (int i = first == found ? 0 : first + 1; i < found; ++i)
++        note.frame(reinterpret_cast<uintptr_t>(frames[i]));
++    note.flush();
++}
 +WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
 +
 +// The kernel closes a crashed process's connections when its core dump is written, which takes systemd-coredump seconds:
 +// until then the browser took the process for a busy one, and the page looked frozen (#845). A copy of this process ends
 +// them as soon as the dump has begun. Not earlier: a thread of this one would see its connection closed, and exit
 +// without the dump.
-+static void endConnectionsDuringCoreDumpSummit(int signal, siginfo_t* info, void*)
++static void endConnectionsDuringCoreDumpSummit(int signal, siginfo_t* info, void* context)
 +{
++    if (s_crashNoteSummit >= 0) {
++        auto writer = _Fork();
++        if (!writer) {
++            writeCrashNoteSummit(signal, info, context);
++            _exit(0);
++        }
++        // Before the connection closes: the browser reads the note then.
++        for (int i = 0; writer > 0 && i < 2000 && !waitpid(writer, nullptr, WNOHANG); ++i) {
++            struct timespec pause { 0, 2'000'000 };
++            nanosleep(&pause, nullptr);
++        }
++        s_crashNoteSummit = -1;
++    }
++
 +    auto parent = getpid();
 +    if (!_Fork()) {
 +        waitForCoreDumpOfParentSummit(parent);
@@ -195281,7 +195402,7 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..bc07544c595c9dae4d5e6fd82c9d8cb5
  #if ENABLE(BREAKPAD)
      installBreakpadExceptionHandler();
  #endif
-@@ -84,6 +162,51 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
+@@ -84,6 +283,64 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
      if (!m_parameters.processIdentifier->toUInt64() || m_parameters.connectionIdentifier.handle.value() <= 0)
          return false;
  
@@ -195304,6 +195425,19 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..bc07544c595c9dae4d5e6fd82c9d8cb5
 +
 +#if PLATFORM(HAIKU) || USE(SUMMIT)
 +    for (auto& arg : argvSpan.subspan(argIndex)) {
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++        constexpr auto crashNote = "--crash-note="_s;
++        if (auto view = StringView::fromLatin1(arg); view.startsWith(crashNote)) {
++            if (auto descriptor = parseInteger<int>(view.substring(crashNote.length())); descriptor && *descriptor > STDERR_FILENO) {
++                setCloseOnExec(*descriptor);
++                s_crashNoteSummit = *descriptor;
++                // Its first call loads the unwinder, which a crashed process should not.
++                std::array<void*, 1> frame;
++                backtrace(frame.data(), frame.size());
++            }
++            continue;
++        }
++#endif
 +#if PLATFORM(HAIKU)
 +        // The spare (prewarmed) web process (ProcessLauncherHaiku.cpp); the
 +        // Cocoa ports hand the same key over through XPC.
@@ -198275,7 +198409,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..46bd36787b3143281908cccdf70d5be708bd004b 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..eaab33e0097019b5e8e5a187d359c612e1fed365 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -71,9 +71,28 @@
@@ -198853,7 +198987,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..46bd36787b3143281908cccdf70d5be7
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6677,222 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6677,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -199019,6 +199153,17 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..46bd36787b3143281908cccdf70d5be7
 +extern "C" WEBKIT_API void webkit_summit_web_view_set_picture_in_picture_size(WebKitWebView*, int width, int height);
 +extern "C" WEBKIT_API void webkit_summit_web_view_picture_in_picture_command(WebKitWebView*, const char* command);
 +extern "C" WEBKIT_API void webkit_summit_web_view_exit_picture_in_picture(WebKitWebView*);
++#if ENABLE(BUBBLEWRAP_SANDBOX)
++// Inside web-process-terminated: what the crashed process left (summit#956), once, or NULL. From a process that is
++// not trusted. Free with g_free().
++extern "C" WEBKIT_API char* webkit_summit_take_web_process_crash_note(void);
++
++char* webkit_summit_take_web_process_crash_note(void)
++{
++    auto note = std::exchange(WebProcessProxy::lastCrashNoteSummit(), { });
++    return note.isEmpty() ? nullptr : g_strndup(reinterpret_cast<const char*>(note.span().data()), note.size());
++}
++#endif
 +
 +void webkit_summit_web_view_set_picture_in_picture_handler(WebKitWebView* webView, WebKitSummitPictureInPictureFunc handler, gpointer userData)
 +{
@@ -210392,6 +210537,20 @@ index 14ce883e2551a3091b89d7a154f7be009148f756..3af7c207209a5d7f09879c6ce7ffaada
      wpe_view_event(view, event.get());
  #endif
  }
+diff --git a/Source/WebKit/UIProcess/AuxiliaryProcessProxy.h b/Source/WebKit/UIProcess/AuxiliaryProcessProxy.h
+index e82b748de9d8e3a441747208e53cc308c1053171..57f0da399fe94ef4216979bebbc4cac604e0f014 100644
+--- a/Source/WebKit/UIProcess/AuxiliaryProcessProxy.h
++++ b/Source/WebKit/UIProcess/AuxiliaryProcessProxy.h
+@@ -194,6 +194,9 @@ public:
+     bool isSuspended() const { return m_isSuspended; }
+ 
+     ProcessID processID() const { return m_processLauncher ? m_processLauncher->processID() : 0; }
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    Vector<uint8_t> crashNoteSummit() const { return m_processLauncher ? m_processLauncher->crashNote() : Vector<uint8_t> { }; }
++#endif
+     // Use in termination reports, since `terminate()` clears `processID()`.
+     ProcessID lastProcessID() const { return processID() ?: m_terminatedProcessID; }
+ 
 diff --git a/Source/WebKit/UIProcess/DisplayLink.cpp b/Source/WebKit/UIProcess/DisplayLink.cpp
 index a757f16e75a3d8d66ba317f05e0e36d9825d45e0..247561d0c75dc157fcd044fa452d30e6490c910d 100644
 --- a/Source/WebKit/UIProcess/DisplayLink.cpp
@@ -258660,10 +258819,21 @@ index baae00eb3e76b28e6039f6924fc7dbd5b6d9c4aa..1dfa7d243a053974d48d8d6b15c8d3a3
  
  void WebInspectorUIProxy::platformSetForcedAppearance(WebCore::InspectorFrontendClient::Appearance)
 diff --git a/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h b/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
-index a083ccf142a092afe2cdf791c520c0d1411152d7..48c529f1ac85f7b891e939d0639061c5560e283e 100644
+index a083ccf142a092afe2cdf791c520c0d1411152d7..fdb2d6fd6e7a23b7d5741fb2a86dee0aab1c38e6 100644
 --- a/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
 +++ b/Source/WebKit/UIProcess/Launcher/ProcessLauncher.h
-@@ -64,7 +64,7 @@ OBJC_CLASS BERenderingProcess;
+@@ -43,6 +43,10 @@
+ #include <wtf/win/Win32Handle.h>
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#include <wtf/unix/UnixFileDescriptor.h>
++#endif
++
+ #if PLATFORM(COCOA)
+ #include "XPCEventHandler.h"
+ #endif
+@@ -64,7 +68,7 @@ OBJC_CLASS BERenderingProcess;
  
  namespace WebKit {
  
@@ -258672,7 +258842,7 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..48c529f1ac85f7b891e939d0639061c5
  enum class SandboxPermission {
      ReadOnly,
      ReadWrite,
-@@ -99,6 +99,13 @@ struct ProcessLaunchOptions {
+@@ -99,6 +103,13 @@ struct ProcessLaunchOptions {
  #endif
  #endif
  
@@ -258686,7 +258856,7 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..48c529f1ac85f7b891e939d0639061c5
  #if PLATFORM(PLAYSTATION)
      String processPath { };
      int32_t userId { -1 };
-@@ -150,6 +157,12 @@ public:
+@@ -150,6 +161,14 @@ public:
      ProcessID processID() const { return m_processID; }
  
      void terminateProcess(const String& reason = { });
@@ -258695,16 +258865,19 @@ index a083ccf142a092afe2cdf791c520c0d1411152d7..48c529f1ac85f7b891e939d0639061c5
 +    static void launchDelayedNow();
 +    // What the last launch with keepErrorOutput wrote, or why it failed.
 +    static String errorOutput();
++    // What the web process wrote when it crashed (summit#956), or nothing.
++    Vector<uint8_t> crashNote() const;
 +#endif
      void invalidate();
  
  #if USE(EXTENSIONKIT)
-@@ -203,6 +216,9 @@ private:
+@@ -203,6 +222,10 @@ private:
  
      const LaunchOptions m_launchOptions;
      bool m_isLaunching { true };
 +#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
 +    bool m_hasWaited { false };
++    UnixFileDescriptor m_crashNote;
 +#endif
      ProcessID m_processID { 0 };
  
@@ -259892,16 +260065,21 @@ index fcf58c1010da8d53d7f9d436e65849d073c10a02..440fa785112e14d8aa51407dd03591b5
          flags.add({ FlatpakSpawnFlags::Sandbox, FlatpakSpawnFlags::NoNetwork });
          // The current working directory might not be visible in the sub-sandbox.
 diff --git a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
-index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0b1657eea 100644
+index 561f000249ceb54e4629342d9943239b0e47e3b3..583eafe6cf083564687d81d21d6396b50b2c49bd 100644
 --- a/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
 +++ b/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
-@@ -36,8 +36,13 @@
+@@ -33,11 +33,18 @@
+ #include "FlatpakLauncher.h"
+ #include "IPCUtilities.h"
+ #include "ProcessExecutablePath.h"
++#include <algorithm>
  #include <errno.h>
  #include <fcntl.h>
  #include <glib.h>
 +#include <glib-unix.h>
 +#include <string>
 +#include <string_view>
++#include <sys/mman.h>
  #include <sys/socket.h>
 +#include <unistd.h>
  #include <wtf/FileSystem.h>
@@ -259909,7 +260087,7 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0
  #include <wtf/RunLoop.h>
  #include <wtf/UniStdExtras.h>
  #include <wtf/glib/GUniquePtr.h>
-@@ -77,8 +82,108 @@ static int connectionOptions()
+@@ -77,8 +84,141 @@ static int connectionOptions()
      return IPC::PlatformConnectionOptions::SetCloexecOnClient | IPC::PlatformConnectionOptions::SetCloexecOnServer;
  }
  
@@ -259987,6 +260165,39 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0
 +    return String::fromUTF8WithLatin1Fallback(std::span { kept.data(), kept.size() }).trim(isASCIIWhitespace<char16_t>);
 +}
 +
++// The note of a crash (summit#956) is a memory file, as the sandbox lets a web process write nowhere. It cannot grow
++// or shrink: the web process is not trusted, and the browser reads it.
++static constexpr size_t crashNoteSize = 2 * MB;
++
++static UnixFileDescriptor createCrashNote()
++{
++    UnixFileDescriptor file { memfd_create("summit-crash-note", MFD_CLOEXEC | MFD_ALLOW_SEALING), UnixFileDescriptor::Adopt };
++    if (!file || ftruncate(file.value(), crashNoteSize) || fcntl(file.value(), F_ADD_SEALS, F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL))
++        return { };
++    return file;
++}
++
++Vector<uint8_t> ProcessLauncher::crashNote() const
++{
++    Vector<uint8_t> note;
++    while (m_crashNote && note.size() < crashNoteSize) {
++        std::array<uint8_t, 65536> buffer;
++        auto count = pread(m_crashNote.value(), buffer.data(), buffer.size(), note.size());
++        if (count < 0 && errno == EINTR)
++            continue;
++        if (count <= 0)
++            break;
++        auto part = std::span { buffer }.first(count);
++        // What was never written is zero.
++        if (auto end = std::ranges::find(part, 0); end != part.end()) {
++            note.append(part.first(end - part.begin()));
++            break;
++        }
++        note.append(part);
++    }
++    return note;
++}
++
 +static Vector<Function<void()>>& delayedLaunches()
 +{
 +    static NeverDestroyed<Vector<Function<void()>>> launches;
@@ -260018,7 +260229,7 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0
  #if ENABLE(BUBBLEWRAP_SANDBOX)
      RELEASE_ASSERT(m_launchOptions.processType != ProcessLauncher::ProcessType::DBusProxy);
  #endif
-@@ -111,6 +216,13 @@ void ProcessLauncher::launchProcess()
+@@ -111,6 +251,13 @@ void ProcessLauncher::launchProcess()
  
          WPEProcessLaunchOptions* options = wpe_process_launch_options_new(processType,
              static_cast<guint64>(m_launchOptions.processIdentifier.toUInt64()), webkitSocketPair.client.value());
@@ -260032,7 +260243,7 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0
          GUniqueOutPtr<GError> error;
          m_processID = wpe_process_manager_launch(processManager, options, &error.outPtr());
          wpe_process_launch_options_free(options);
-@@ -167,6 +279,16 @@ void ProcessLauncher::launchProcess()
+@@ -167,6 +314,28 @@ void ProcessLauncher::launchProcess()
      realExecutablePath = FileSystem::fileSystemRepresentation(executablePath.impl());
      unsigned nargs = 4; // size of the argv array for g_spawn_async()
  
@@ -260045,11 +260256,23 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0
 +    if (lockdown)
 +        nargs++;
 +#endif
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    UnixFileDescriptor crashNote;
++    GUniquePtr<gchar> crashNoteArgument;
++    if (m_launchOptions.processType == ProcessLauncher::ProcessType::Web) {
++        m_crashNote = createCrashNote();
++        crashNote = m_crashNote.duplicate();
++    }
++    if (crashNote) {
++        crashNoteArgument.reset(g_strdup_printf("--crash-note=%d", crashNote.value()));
++        nargs++;
++    }
++#endif
 +
  #if ENABLE(DEVELOPER_MODE)
      Vector<UTF8CString> prefixArgs;
      if (!m_launchOptions.processCmdPrefix.isNull()) {
-@@ -192,6 +314,10 @@ void ProcessLauncher::launchProcess()
+@@ -192,6 +361,14 @@ void ProcessLauncher::launchProcess()
      argv[i++] = const_cast<char*>(realExecutablePath.legacyCStringPointer());
      argv[i++] = processIdentifier.get();
      argv[i++] = webkitSocket.get();
@@ -260057,10 +260280,14 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0
 +    if (lockdown)
 +        argv[i++] = const_cast<char*>("--lockdown");
 +#endif
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (crashNoteArgument)
++        argv[i++] = crashNoteArgument.get();
++#endif
  #if ENABLE(DEVELOPER_MODE)
      if (configureJSCForTesting)
          argv[i++] = const_cast<char*>("--configure-jsc-for-testing");
-@@ -211,6 +337,10 @@ void ProcessLauncher::launchProcess()
+@@ -211,11 +388,22 @@ void ProcessLauncher::launchProcess()
      auto environment = ConfigFile::singleton().environment();
      if (environment)
          g_subprocess_launcher_set_environ(launcher.get(), environment.get());
@@ -260071,7 +260298,19 @@ index 561f000249ceb54e4629342d9943239b0e47e3b3..aaa8fe7ee254142cded81eeae2efeac0
      int webkitClientSocketValue = webkitSocketPair.client.release();
      g_subprocess_launcher_take_fd(launcher.get(), webkitClientSocketValue, webkitClientSocketValue);
  #if OS(LINUX)
-@@ -263,6 +393,10 @@ void ProcessLauncher::launchProcess()
+     Vector<int> flatpakInheritedFDs { webkitClientSocketValue };
+ #endif
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    if (crashNote) {
++        int descriptor = crashNote.release();
++        g_subprocess_launcher_take_fd(launcher.get(), descriptor, descriptor);
++        flatpakInheritedFDs.append(descriptor);
++    }
++#endif
+ 
+ #if USE(SYSPROF_CAPTURE)
+     UnixFileDescriptor sysprofFd;
+@@ -263,6 +451,10 @@ void ProcessLauncher::launchProcess()
  
      if (error) {
          g_warning("Unable to spawn a new child process: %s", error->message);
@@ -272247,7 +272486,7 @@ index 16dea50af344758cc3831e2df403e7a01414685d..883e10c8ad3d058adcf27cc741975c4e
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed706b29f844 100644
+index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb945518a528 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -272396,7 +272635,38 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
  #endif
      ASSERT(!m_gpuProcessConnectionIdentifier);
      m_gpuProcessConnectionIdentifier = identifier;
-@@ -2084,6 +2159,10 @@ bool WebProcessProxy::detectAndHandleTermination()
+@@ -1929,6 +2004,14 @@ ProcessTerminationReason WebProcessProxy::terminationReason() const
+     return ProcessTerminationReason::NonMainFrameWebContentProcessCrash;
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++Vector<uint8_t>& WebProcessProxy::lastCrashNoteSummit()
++{
++    static NeverDestroyed<Vector<uint8_t>> note;
++    return note;
++}
++#endif
++
+ void WebProcessProxy::didClose(IPC::Connection& connection)
+ {
+ #if OS(DARWIN)
+@@ -1937,7 +2020,15 @@ void WebProcessProxy::didClose(IPC::Connection& connection)
+     WEBPROCESSPROXY_RELEASE_LOG_ERROR(Process, "didClose (web process crash)");
+ #endif
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // For the pages' web-process-terminated, which comes during the call below (summit#956).
++    lastCrashNoteSummit() = crashNoteSummit();
++#endif
++
+     processDidTerminateOrFailedToLaunch(terminationReason());
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    lastCrashNoteSummit().clear();
++#endif
+ }
+ 
+ struct PageProcessTermination {
+@@ -2084,6 +2175,10 @@ bool WebProcessProxy::detectAndHandleTermination()
  void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
  {
      logInvalidMessage(connection, messageName);
@@ -272407,7 +272677,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
  
      WebProcessPool::didReceiveInvalidMessage(messageName);
  
-@@ -2097,6 +2176,9 @@ void WebProcessProxy::didBecomeUnresponsive()
+@@ -2097,6 +2192,9 @@ void WebProcessProxy::didBecomeUnresponsive()
      Ref protectedThis { *this };
  
      m_isResponsive = NoOrMaybe::No;
@@ -272417,7 +272687,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
  
      auto isResponsiveCallbacks = WTF::move(m_isResponsiveCallbacks);
  
-@@ -2119,6 +2201,9 @@ void WebProcessProxy::didBecomeResponsive()
+@@ -2119,6 +2217,9 @@ void WebProcessProxy::didBecomeResponsive()
  {
      WEBPROCESSPROXY_RELEASE_LOG(Process, "didBecomeResponsive:");
      m_isResponsive = NoOrMaybe::Maybe;
@@ -272427,7 +272697,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
  
      for (Ref page : pages())
          page->processDidBecomeResponsive(*this);
-@@ -2181,6 +2266,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
+@@ -2181,6 +2282,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
  
      protect(processPool())->processDidFinishLaunching(*this);
      m_backgroundResponsivenessTimer->updateState();
@@ -272445,7 +272715,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
  
  #if ENABLE(IPC_TESTING_API)
      if (m_ignoreInvalidMessageForTesting)
-@@ -2350,6 +2446,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -2350,6 +2462,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -272458,7 +272728,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
      return true;
  }
  
-@@ -2372,6 +2474,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2372,6 +2490,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  
@@ -272479,7 +272749,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
      // shutDownProcess() can re-entrantly trigger maybeShutDown() when
      // cancelAsyncReplyHandlers() releases shutdown-preventing scope tokens.
      if (state() == State::Terminated || m_isShuttingDown || !canTerminateAuxiliaryProcess())
-@@ -3528,10 +3644,19 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType,
+@@ -3528,10 +3660,19 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType,
  
  void WebProcessProxy::setRemoteWorkerUserAgent(const String& userAgent)
  {
@@ -272502,10 +272772,10 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed70
  
  void WebProcessProxy::updateRemoteWorkerPreferencesStore(const WebPreferencesStore& store)
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.h b/Source/WebKit/UIProcess/WebProcessProxy.h
-index 8b08691948f421529b70531d0e15db41f06d7112..8f8ba77101a28e2cdb5c99e316479bd5aba63059 100644
+index 8b08691948f421529b70531d0e15db41f06d7112..a095df3ebbbbc8e9af699ff90ea66cf3fc358e99 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.h
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.h
-@@ -296,6 +296,12 @@ public:
+@@ -296,6 +296,16 @@ public:
      static Ref<WebProcessProxy> fromConnection(const IPC::Connection&);
      static Vector<Ref<WebProcessProxy>> allProcesses();
      static Vector<Ref<WebPageProxy>> globalPages();
@@ -272514,11 +272784,15 @@ index 8b08691948f421529b70531d0e15db41f06d7112..8f8ba77101a28e2cdb5c99e316479bd5
 +    // process, those started later included (WebProcess::setLowPowerModeSummit).
 +    static void setLowPowerModeSummit(bool enabled);
 +    static bool lowPowerModeSummit();
++#if ENABLE(BUBBLEWRAP_SANDBOX)
++    // What the web process that just ended left when it crashed (summit#956).
++    static Vector<uint8_t>& lastCrashNoteSummit();
++#endif
 +#endif
      NODELETE static WebPageProxy* webPage(WebPageProxyIdentifier);
      NODELETE static WebPageProxy* webPage(WebCore::PageIdentifier);
      NODELETE static WebPageProxy* audioCapturingWebPage();
-@@ -493,6 +499,11 @@ public:
+@@ -493,6 +503,11 @@ public:
      void stopDisplayLink(DisplayLinkObserverID, WebCore::PlatformDisplayID);
      void setDisplayLinkPreferredFramesPerSecond(DisplayLinkObserverID, WebCore::PlatformDisplayID, WebCore::FramesPerSecond);
      void setDisplayLinkForDisplayWantsFullSpeedUpdates(WebCore::PlatformDisplayID, bool wantsFullSpeedUpdates);
