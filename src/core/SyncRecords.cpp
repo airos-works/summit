@@ -49,6 +49,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(showBookmarksBar);
     FIELD(verticalTabs);
     FIELD(verticalTabsCollapsed);
+    FIELD(addressInSidebar);
     FIELD(spaces);
     FIELD(showVpnButton);
     FIELD(zoomTextOnly);

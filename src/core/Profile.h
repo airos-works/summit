@@ -380,6 +380,9 @@ struct Profile {
     // interface scale); 0 for the front end's own default. Dragging the
     // sidebar under its minimum collapses it instead (verticalTabsCollapsed).
     int verticalTabsWidth = 0;
+    // The address field at the top of the sidebar, and not in the toolbar
+    // (#1036). Only with vertical tabs that are not collapsed.
+    bool addressInSidebar = false;
     // Spaces (#629, Spaces.h): the profile's list, synced as one record per
     // space, and the container each space's new tabs open in (this device's).
     SpaceMap spaces;

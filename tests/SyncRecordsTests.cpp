@@ -810,6 +810,7 @@ int main()
     pa.homeURL = "https://home.example.org/";
     pa.verticalTabs = true;
     pa.verticalTabsCollapsed = true;
+    pa.addressInSidebar = true;
     pa.network.gpc = false;
     pa.network.proxy.http = "private-proxy";
     pa.mcpToken = "private-mcp";
@@ -852,7 +853,7 @@ int main()
     CHECK(joined.sent == 1 && joined.received > 8);
     CHECK(pb.mcpToken == "local" && !pb.mcpEnabled && pb.windows.empty() && pb.translation.history.empty());
     CHECK(pb.translation.autoBlendIn && pb.translation.target == "en");
-    CHECK(pb.verticalTabs && pb.verticalTabsCollapsed);
+    CHECK(pb.verticalTabs && pb.verticalTabsCollapsed && pb.addressInSidebar);
     CHECK(pb.homeURL == pa.homeURL && !pb.network.gpc && pb.network.proxy.http.empty());
     CHECK(pb.sitePermissions.empty() && pb.trustedCertificates.empty());
     CHECK(pb.siteZoom == pa.siteZoom && pb.siteShields == pa.siteShields);

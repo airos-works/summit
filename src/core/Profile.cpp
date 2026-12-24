@@ -824,6 +824,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto tabs = j.find("verticalTabs"); tabs != j.end() && tabs->is_boolean()) profile.verticalTabs = tabs->get<bool>();
         if (auto collapsed = j.find("verticalTabsCollapsed"); collapsed != j.end() && collapsed->is_boolean())
             profile.verticalTabsCollapsed = collapsed->get<bool>();
+        if (auto address = j.find("addressInSidebar"); address != j.end() && address->is_boolean())
+            profile.addressInSidebar = address->get<bool>();
         if (auto width = j.find("verticalTabsWidth"); width != j.end() && width->is_number_integer())
             profile.verticalTabsWidth = std::clamp(width->get<int>(), 0, 1000);
         if (auto spaces = j.find("spaces"); spaces != j.end() && spaces->is_object() && spaces->size() <= 4 * kMaxSpaces) {
@@ -2386,7 +2388,7 @@ std::string Profile::Serialize(uint64_t count) const
                 return list;
             }()},
             {"homeURL", homeURL}, {"showBookmarksBar", showBookmarksBar}, {"verticalTabs", verticalTabs},
-            {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"showVpnButton", showVpnButton},
+            {"verticalTabsCollapsed", verticalTabsCollapsed}, {"verticalTabsWidth", verticalTabsWidth}, {"addressInSidebar", addressInSidebar}, {"showVpnButton", showVpnButton},
             {"spaces", [&] {
                 json list = json::object();
                 for (const auto& [id, space] : spaces)
