@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] auth: forget the sign-ins of some hosts
+
+soup_auth_manager_clear_cached_credentials () forgets those of every host.
+"Forget This Site" needs those of one site's hosts.
+
+Ours, not upstream as of December 2026.
+
+---
+--- a/libsoup/auth/soup-auth-manager.c
++++ b/libsoup/auth/soup-auth-manager.c
+@@ -871,6 +871,43 @@
+         g_mutex_unlock (&priv->mutex);
+ }
+ 
++typedef struct {
++	SoupAuthHostMatch matches;
++	gpointer user_data;
++} HostMatch;
++
++static gboolean
++auth_host_matches (gpointer uri, gpointer host, gpointer data)
++{
++	HostMatch *match = data;
++
++	return match->matches (g_uri_get_host (uri), match->user_data);
++}
++
++/**
++ * soup_auth_manager_clear_credentials_for_hosts: (skip)
++ * @manager: a #SoupAuthManager
++ * @matches: (scope call): whether to forget the credentials of a host
++ * @user_data: data for @matches
++ *
++ * Clear the cached credentials of some hosts, whatever their ports. Those of
++ * proxies stay.
++ */
++void
++soup_auth_manager_clear_credentials_for_hosts (SoupAuthManager   *manager,
++					       SoupAuthHostMatch  matches,
++					       gpointer           user_data)
++{
++        SoupAuthManagerPrivate *priv = soup_auth_manager_get_instance_private (manager);
++	HostMatch match = { matches, user_data };
++
++	g_return_if_fail (SOUP_IS_AUTH_MANAGER (manager));
++
++        g_mutex_lock (&priv->mutex);
++	g_hash_table_foreach_remove (priv->auth_hosts, auth_host_matches, &match);
++        g_mutex_unlock (&priv->mutex);
++}
++
+ static void
+ soup_auth_manager_session_feature_init (SoupSessionFeatureInterface *feature_interface,
+ 					gpointer interface_data)
+--- a/libsoup/auth/soup-auth-manager.h
++++ b/libsoup/auth/soup-auth-manager.h
+@@ -22,4 +22,11 @@
+ SOUP_AVAILABLE_IN_ALL
+ void soup_auth_manager_clear_cached_credentials (SoupAuthManager *manager);
+ 
++typedef gboolean (*SoupAuthHostMatch) (const char *host, gpointer user_data);
++
++SOUP_AVAILABLE_IN_ALL
++void soup_auth_manager_clear_credentials_for_hosts (SoupAuthManager   *manager,
++						    SoupAuthHostMatch  matches,
++						    gpointer           user_data);
++
+ G_END_DECLS
