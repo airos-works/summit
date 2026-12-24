@@ -276,8 +276,15 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   restoration of approved extensions across restarts. Local CRX, ZIP/XPI and
   folder packages, and the web extension inside a Safari extension's
   `.app`, are also supported.
-- Published uBlock Origin and Dark Reader have passed native runtime suites;
-  1Password has verified sign-in, inline filling, and
+- What works is written down per extension, version and date. Current
+  Bitwarden, uBlock Origin Lite and Dark Reader from the Chrome Web Store were
+  tried on Linux in December 2026, and
+  [the table](docs/extensions.md#tested-store-extensions) says what works and
+  what does not: Bitwarden cannot fill a login in that version (#1070),
+  uBlock Origin Lite starts blocking only some time after each start (#1072),
+  and Dark Reader darkens pages but its popup does not load.
+- On air/OS, earlier versions of uBlock Origin and Dark Reader passed native
+  runtime suites, and 1Password was verified with sign-in, inline filling and
   [Web Authentication/passkey integration](docs/webauthn-passkeys.md);
   [chrome.debugger](docs/webextensions-debugger.md) is there for extensions
   such as Claude in Chrome. This is not a promise that every Chrome, Firefox,

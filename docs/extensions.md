@@ -199,6 +199,49 @@ sections.
 | `webRequest` | 25 | all | all |
 | `windows` | 16 | all | all |
 
+## Tested store extensions
+
+A password manager, a content blocker and a page changer, taken from the
+Chrome Web Store as anybody gets them and used on a test page and a test
+account (#1045). A cell says what was seen, with that version, on that day.
+"Not tested" means exactly that. This is no promise for other extensions.
+
+### Linux, package `0.1.0.git20261223.2312`, 24 December 2026
+
+Ubuntu 26.04, in a container, once with the GNOME and once with the KDE
+browser.
+
+| Bitwarden 2026.11.2 | GNOME | KDE |
+| --- | --- | --- |
+| Install from its store page | **No**: the store gives no package, because Summit names a Chrome version that is too old | **No**, the same |
+| Install from the store's signed file | Yes | Yes |
+| Popup opens, sign in, saved logins listed | Yes, with a server of one's own on a public address. **No** with a server on the local network: the request is refused, and Bitwarden shows no error. | The same |
+| Fill a saved login from the popup | **No** (#1070) | **No** (#1070) |
+| Menu inside the login field | **No**, it does not appear | **No** |
+| Fill by shortcut or context menu, offer to save a new login | Not tested | Not tested |
+| After a restart | Signed in, locked; the master password opens it | Not tested |
+
+| uBlock Origin Lite 2026.1223.54 | GNOME | KDE |
+| --- | --- | --- |
+| Install from its store page | Yes | Yes |
+| Popup opens | Yes | Yes |
+| Blocks: requests to five listed hosts, counted at the server | **Partly**: 0 of 5 arrive once its rules are ready, 5 of 5 before that | **Partly**, the same |
+| After a restart | **Partly**: blocks nothing until its rules are compiled again, minutes on a very busy test machine (#1072) | **Partly**, the same |
+
+| Dark Reader 4.9.138 | GNOME | KDE |
+| --- | --- | --- |
+| Install from its store page | Yes | Yes |
+| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)` | Yes, the same |
+| Popup | **No**: it stays at "Loading, please wait", because Summit on Linux refuses the list of fonts it asks for | **No**, the same |
+| Change its settings | Not possible without the popup | The same |
+| Still dark after a restart | Yes | Yes |
+
+### air/OS and Windows
+
+These three have not been tested there with their current versions. Earlier
+results with older versions are in
+[the survey of September 2026](extension-survey-2026-09-26.md).
+
 ## air/OS
 
 Everything in the table works on air/OS, with these limits (each issue's
