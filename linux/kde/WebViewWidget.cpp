@@ -35,8 +35,10 @@ namespace summit::kde {
 
 namespace {
 
-// A touchpad that brings nothing for so long has ended its scroll (X11).
-constexpr int kScrollPauseMs = 150;
+// A touchpad that brings nothing for so long has ended its scroll (X11). Longer
+// than the 150 ms of which the engine takes the speed of a glide: Qt gives a
+// mouse wheel's turns there as pixels too, and a wheel never glides.
+constexpr int kScrollPauseMs = 200;
 
 WPEModifiers wpeModifiers(Qt::KeyboardModifiers keys, Qt::MouseButtons buttons = Qt::NoButton)
 {
