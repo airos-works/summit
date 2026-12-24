@@ -130,6 +130,7 @@ std::optional<Report> Parse(std::string_view note)
 
 std::string Fault(const Report& report)
 {
+    if (!report.exception.empty()) return "Exception " + report.exception;
     if (report.code) {
         const char* meaning = report.code == 0xc0000005 ? " (bad memory access)" : report.code == 0xc00000fd ? " (stack overflow)"
             : report.code == 0xc000001d ? " (illegal instruction)" : report.code == 0x80000003 ? " (a check of the program failed)" : "";
@@ -159,7 +160,7 @@ std::string IssueURL(const Report& report, const About& about)
     // Filed under the first frame of Summit's or the engine's own code.
     std::string at;
     for (const auto& frame : report.frames) {
-        if (!frame.starts_with("libWPEWebKit") && !frame.starts_with("summit") && !frame.starts_with("Summit") && !frame.starts_with("WebKit")) continue;
+        if (!frame.starts_with("libWPEWebKit") && !frame.starts_with("summit") && !frame.starts_with("Summit") && !frame.starts_with("libsummit") && !frame.starts_with("works.airos.summit") && !frame.starts_with("WebKit")) continue;
         at = " in " + frame;
         break;
     }

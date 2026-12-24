@@ -959,6 +959,8 @@ private fun SecuritySettings(browser: Browser) {
     if (enabled) TextButton(onClick = updates::checkNow, enabled = !updates.running && !updates.downloading && !updates.ready,
       modifier = Modifier.padding(horizontal = 8.dp)) { Text(if (updates.running) "Checking…" else "Check now") }
   }
+  Toggle("Ask to send a report after a crash", "askAfterCrash",
+    "The next start shows the report and asks. Nothing is sent without you.")
   val installed = remember { UserCertificates.count() }
   AndroidToggle("Trust certificate authorities you installed", AndroidSettings.TRUST_USER_CAS,
     "For networks that inspect encrypted traffic, such as a company's. " +

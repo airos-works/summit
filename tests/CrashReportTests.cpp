@@ -65,6 +65,11 @@ int main()
     write("crash-3.note", "summit-crash 1\nsignal 6\n", 0);
     Expect(!Take(folder) && !fs::exists(folder / "crash-3.note"), "one cut short goes too");
     fs::remove_all(folder);
+    Report thrown;
+    thrown.exception = "java.lang.IllegalStateException";
+    thrown.frames = { "android.os.Handler.post(Handler.java:1)", "works.airos.summit.browser.Browser.show(Browser.kt:7)" };
+    Expect(Fault(thrown) == "Exception java.lang.IllegalStateException", "an exception's class");
+    Expect(IssueURL(thrown, { "1", "Android 16" }).find("IllegalStateException%20in%20works.airos.summit") != std::string::npos, "filed under Summit's own code");
     if (!failures) std::cout << "crash report: all right\n";
     return failures ? 1 : 0;
 }

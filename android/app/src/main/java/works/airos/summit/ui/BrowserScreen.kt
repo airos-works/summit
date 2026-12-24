@@ -478,6 +478,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             dismissButton = { TextButton(onClick = { browser.answerQuestion(false) }) { Text(question.no) } },
           )
         }
+        CrashReportDialog(browser)
         browser.labelEdit?.let { TabLabelDialog(browser, it) }
         if (panel == Panel.Page) PageDialogs(browser)
         browser.bookmarkEdit.edit?.let { BookmarkDialog(browser.bookmarkEdit, it) }

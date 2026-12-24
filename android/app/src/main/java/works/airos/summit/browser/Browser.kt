@@ -220,6 +220,7 @@ class Browser private constructor(private val appContext: Context) {
   internal var lastInput = 0L
   val downloads = Downloads(appContext)
   val transfers = Transfers(appContext, this)
+  val crashReports = CrashReports(appContext)
   var showDownloads: (() -> Unit)? = null
   /** Summit's WebExtensions (the same engine code as air/OS's). */
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
@@ -324,6 +325,8 @@ class Browser private constructor(private val appContext: Context) {
     SummitCore.useAssets(appContext.assets)
     // Once this object is made: the questions' own state comes later in it.
     handler.post { askAboutOwnConnections() }
+    // Not over the first page's start.
+    handler.postDelayed({ crashReports.look() }, 4000)
     Profiles.finishDeletions(appContext)
     // Before the network process starts: it reads the file once (#480).
     UserCertificates.update(appContext)

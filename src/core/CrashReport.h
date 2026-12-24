@@ -30,6 +30,7 @@ struct Report {
     std::string version;
     int signal = 0;
     uint32_t code = 0; // Windows' exception code
+    std::string exception; // the class of a Java or Kotlin exception; never its message
     std::vector<std::string> frames; // "libWPEWebKit-2.0.so.1+0x1a2b"
     bool page = false; // not Summit itself but a page's process; said by the platform
 };

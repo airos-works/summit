@@ -571,6 +571,13 @@ profile format matches the compiler's.
   gets it from the start. The first download that takes longer than two
   seconds asks for permission for notifications, once; without it the
   download goes on, and Android lists Summit among the active apps.
+- **After a crash** of Summit itself (#956, `CrashReports.kt`) the next start
+  shows a report and asks whether to open GitHub's form with it. For native
+  code it is read from what Android keeps of an app's last exits: the signal
+  and each code address as a library's name and distance. An exception in
+  Kotlin or Java leaves a note with its class and places, not its message. It
+  is asked about once, not over a private tab; Settings › Security switches it
+  off. A page's process that ends has its own page in the tab, and no report.
 - **Settings**. Search by category or by a control such as “secure DNS”.
   Back returns to the filtered list. Done applies the settings and returns
   to browsing.

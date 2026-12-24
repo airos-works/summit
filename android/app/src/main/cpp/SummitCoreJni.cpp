@@ -788,6 +788,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "contentBlocking") value = gProfile.contentBlocking;
     else if (key == "extensionDeveloperMode") value = flag(gProfile.extensionDeveloperMode);
     else if (key == "recordDownloadOrigin") value = flag(gProfile.recordDownloadOrigin);
+    else if (key == "askAfterCrash") value = flag(gProfile.askAfterCrash);
     else if (key == "globalPrivacyControl") value = flag(gProfile.network.gpc);
     else if (key == "hardenedEverywhere") value = flag(gProfile.hardenedEverywhere);
     else if (key == "hardenedMode") value = gProfile.hardenedEverywhere ? "everywhere"
@@ -904,6 +905,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "vpnTimeZoneLookup") gProfile.vpnTimeZoneLookup = on;
     else if (key == "extensionDeveloperMode") gProfile.extensionDeveloperMode = on;
     else if (key == "recordDownloadOrigin") gProfile.recordDownloadOrigin = on;
+    else if (key == "askAfterCrash") gProfile.askAfterCrash = on;
     else if (key == "globalPrivacyControl") gProfile.network.gpc = on;
     else if (key == "hardenedEverywhere") gProfile.hardenedEverywhere = on;
     else if (key == "hardenedMode") {

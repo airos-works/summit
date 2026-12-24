@@ -6,6 +6,7 @@ import android.util.Log
 import java.io.File
 import org.wpewebkit.WPEApplication
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.CrashReports
 
 /**
  * The engine's auxiliary processes (web content, network, GPU) are services of
@@ -28,6 +29,7 @@ class SummitApplication : WPEApplication() {
       }
     }
     super.onCreate()
+    if (processKind == ProcessKind.MAIN) CrashReports.watch(this)
   }
 
   override fun onTrimMemory(level: Int) {
