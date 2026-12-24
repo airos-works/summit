@@ -51,6 +51,58 @@ int main()
     bounces.Expire(900 + Bounces::kInteractionSeconds + 1);
     Expect(!bounces.InteractedWith("signin.example"), "interactions expire");
 
+    // A site is one with all its hosts (#952): none of its data goes while a
+    // host of it is in use.
+    const int64_t ripe = 1000 + Bounces::kGraceSeconds;
+    {
+        Bounces used; // acted on, before and after the bounce
+        used.Interacted("mail.example.com", 900);
+        Expect(!used.Record("example.com", 1000) && !used.Record("login.example.com", 1000), "a used host's site is no bounce tracker");
+        used.Record("example.org", 1000);
+        used.Interacted("mail.example.org", 1100);
+        Expect(used.DueUnused(ripe, {}).empty() && used.WaitingCount() == 0, "using a host ends the wait for its site");
+        Expect(used.InteractedWith("example.com") && used.InteractedWith("www.example.com") && !used.InteractedWith("example.net"),
+            "an interaction is the site's");
+        used.Interacted("www.example.com", 100);
+        Expect(used.ToJSON()["interacted"]["example.com"] == 900, "an older visit read from the history takes nothing back");
+        used.Record("tracker.example", 1000);
+        used.Remove("mail.example.com");
+        Expect(!used.InteractedWith("example.com") && used.WaitingCount() == 1, "a removed site leaves no record");
+    }
+    // Open in a tab, kept signed in, allowed cross-site cookies: the caller's hosts.
+    for (const char* why : { "open in a tab", "kept signed in", "allowed cross-site cookies" }) {
+        Bounces bounced;
+        bounced.Record("example.com", 1000);
+        bounced.Record("tracker.example", 1000);
+        Expect(bounced.DueUnused(ripe - 1, { "mail.example.com" }).empty(), std::string("not before the time: ") + why);
+        Expect(bounced.DueUnused(ripe, { "mail.example.com" }) == std::vector<std::string>({ "tracker.example" }),
+            std::string("a site with a host ") + why + " stays, others go");
+        bounced.Forgotten("tracker.example");
+        Expect(bounced.WaitingCount() == 0 && bounced.InteractedWith("example.com") && bounced.DueUnused(ripe + 1, {}).empty(),
+            std::string("and counts as used from then on: ") + why);
+    }
+    // Other people's sites below a hosting suffix are not the same site.
+    {
+        Bounces hosted;
+        hosted.Interacted("me.github.io", 900);
+        Expect(hosted.Record("you.github.io", 1000), "another site of the same host");
+    }
+    // Records of older versions, by host.
+    {
+        const auto old = nlohmann::json { { "waiting", { { "login.example.com", 1000 }, { "example.org", 1000 }, { "t.tracker.example", 1000 }, { "plain.example", 1000 } } },
+            { "interacted", { { "example.com", 500 }, { "mail.example.org", 700 }, { "www.example.org", 600 } } } };
+        auto read = Bounces::FromJSON(old);
+        Expect(read.Due(ripe) == std::vector<std::string>({ "plain.example", "t.tracker.example" }), "a used site is not waited for");
+        Expect(read.InteractedWith("example.com") && read.InteractedWith("example.org"), "used hosts are used sites");
+        Expect(read.ToJSON()["interacted"] == nlohmann::json({ { "example.com", 500 }, { "example.org", 700 } }), "the latest use of any host counts");
+        auto visited = read;
+        visited.HostsToSites({ "tracker.example", "plain.example" });
+        Expect(visited.Due(ripe) == std::vector<std::string>({ "plain.example" }), "a host of a site in the history says too little about it");
+        read.HostsToSites({});
+        Expect(read.Due(ripe) == std::vector<std::string>({ "plain.example", "tracker.example" }), "a host becomes its site");
+        Expect(Bounces::FromJSON(read.ToJSON()).ToJSON() == read.ToJSON(), "converted once");
+    }
+
     Expect(QuitDataTypes({}) == 0 && QuitDataTypes({ "cache" }) == 2 && QuitDataTypes({ "cookies" }) == (1 | 4 | 8 | 16 | 32)
             && QuitDataTypes({ "history" }) == 32,
         "quit data types");

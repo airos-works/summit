@@ -42,28 +42,45 @@ private:
 // navigated on by itself, a known redirector), kept for an hour (as
 // Chromium's bounce tracking mitigations), then forgotten unless the user
 // interacted with the site meanwhile or before (a sign-in provider: the
-// engine's interaction records, or a site kept signed in).
+// engine's interaction records, or a site kept signed in). A site is one with
+// all its hosts, as its cookies are: whoever used mail.example.com has used
+// example.com, and a bounce through that takes nothing away.
 class Bounces {
 public:
     static constexpr int64_t kGraceSeconds = 3600;
-    // A bounce through site; false when it was already waiting.
+    // A bounce through site (or a host of it); false when it was already
+    // waiting, or is used.
     bool Record(const std::string& site, int64_t now);
     // The user acted on the site: not a bounce tracker.
     void Interacted(const std::string& site, int64_t now);
-    bool InteractedWith(const std::string& site) const { return fInteracted.count(site) > 0; }
+    bool InteractedWith(const std::string& site) const;
     // Waiting sites that are due, oldest first; they stay until Forgotten or
     // Interacted.
     std::vector<std::string> Due(int64_t now) const;
+    // Those of them that nothing uses: to forget now. used: hosts or sites open
+    // in tabs, kept signed in or allowed cross-site cookies, which count as
+    // acted on from now.
+    std::vector<std::string> DueUnused(int64_t now, const std::set<std::string>& used);
     void Forgotten(const std::string& site) { fWaiting.erase(site); }
+    // Forget This Site…: nothing of it stays here either.
+    void Remove(const std::string& site);
     size_t WaitingCount() const { return fWaiting.size(); }
     // Interactions are remembered for 45 days (Chromium's default).
     static constexpr int64_t kInteractionSeconds = 45 * 24 * 3600;
     void Expire(int64_t now);
 
     nlohmann::json ToJSON() const;
+    // Older records are by host, in "interacted" too: a waiting site of which
+    // any host was used is left out.
     static Bounces FromJSON(const nlohmann::json&);
+    // Waiting hosts become their sites, for a caller that removes a whole
+    // site's data (Linux, whose records were by host before #952). Records of
+    // a use end after 45 days, so a host whose site is in visited, those of the
+    // history, says too little about all of it and is dropped.
+    void HostsToSites(const std::set<std::string>& visited);
 
 private:
+    // fInteracted by registrable domain.
     std::map<std::string, int64_t> fWaiting, fInteracted;
 };
 

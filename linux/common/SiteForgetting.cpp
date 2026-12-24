@@ -1,6 +1,7 @@
 #include "SiteForgetting.h"
 
 #include "Browser.h"
+#include "core/LogText.h"
 #include "core/PrivacyStats.h"
 
 #include <nlohmann/json.hpp>
@@ -52,7 +53,7 @@ std::set<std::string> SiteForgetting::openSites() const
     std::set<std::string> open;
     bool any = false;
     for (const auto& window : fBrowser.windows()) {
-        any |= !window->isPrivate();
+        any |= !window->isPrivate() && window->webApp().empty() && !window->small();
         for (const auto& tab : window->tabs()) {
             if (tab->unrecorded())
                 continue;
@@ -60,8 +61,9 @@ std::set<std::string> SiteForgetting::openSites() const
                 open.insert(std::move(site));
         }
     }
-    // The last window's tabs come back with the next one, Safe Mode's saved
-    // ones when it is left.
+    // The last session's tabs come back with the next window of a session: a
+    // web app's or a small window opened first, after a crash too, does not
+    // end the wait. Safe Mode's saved ones come when it is left.
     if (!any || fBrowser.fKeepSavedSession)
         open.merge(sessionSites());
     return open;
@@ -70,7 +72,8 @@ std::set<std::string> SiteForgetting::openSites() const
 std::set<std::string> SiteForgetting::sessionSites() const
 {
     std::set<std::string> sites;
-    for (const auto& window : fBrowser.savedSession()) {
+    // Safe Mode offers the saved session whatever the start is to open.
+    for (const auto& window : fBrowser.fKeepSavedSession ? fBrowser.profile().windows : fBrowser.savedSession()) {
         for (const auto& page : window.tabs)
             if (auto site = summit::RegistrableDomain(page.url); !site.empty())
                 sites.insert(std::move(site));
@@ -163,7 +166,7 @@ void SiteForgetting::due()
     if (sites.empty())
         return look();
     for (const auto& site : sites)
-        g_message("Summit: forgetting %s (its last tab closed)", site.c_str());
+        g_message("Summit: forgetting %s (its last tab closed)", log::Site(site));
     // Noted until its data is gone.
     remove(std::move(sites), [] { Browser::shared().siteForgetting().look(); });
 }

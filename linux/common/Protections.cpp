@@ -4,6 +4,7 @@
 #include "core/ListsManifest.h"
 
 #include "Browser.h"
+#include "SiteForgetting.h"
 
 #include "core/ContentBlockerService.h"
 #include "core/ExtensionStoreDownload.h"
@@ -678,20 +679,13 @@ void Protections::start(const std::filesystem::path& directory)
         if (file) {
             std::stringstream text;
             text << file.rdbuf();
-            auto saved = nlohmann::json::parse(text.str(), nullptr, false);
+            fBounces = summit::forgetting::Bounces::FromJSON(nlohmann::json::parse(text.str(), nullptr, false));
             // By host until #952; a site's data is its whole domain's.
-            for (const char* key : { "waiting", "interacted" }) {
-                if (!saved.is_object() || !saved.contains(key) || !saved[key].is_object())
-                    continue;
-                auto sites = nlohmann::json::object();
-                for (const auto& [host, time] : saved[key].items()) {
-                    const auto site = summit::RegistrableDomain(host);
-                    if (time.is_number_integer() && !site.empty())
-                        sites[site] = std::max(sites.value(site, int64_t(0)), time.get<int64_t>());
-                }
-                saved[key] = std::move(sites);
-            }
-            fBounces = summit::forgetting::Bounces::FromJSON(saved);
+            std::set<std::string> visited;
+            for (const auto& page : fBrowser.profile().history)
+                visited.insert(summit::RegistrableDomain(page.url));
+            fBounces.HostsToSites(visited);
+            fBouncesDirty = true;
         } else {
             const int64_t now = Now();
             for (const auto& page : fBrowser.profile().history) {
@@ -796,7 +790,7 @@ void Protections::interacted(const std::string& url)
 
 void Protections::forgetBouncesSite(const std::string& site)
 {
-    fBounces.Forgotten(site);
+    fBounces.Remove(site);
     fBouncesDirty = true;
 }
 
@@ -807,22 +801,18 @@ void Protections::sweepBounces()
     fBouncesDirty = true;
     auto& profile = fBrowser.profile();
     if (profile.forgetBounceTrackers) {
-        std::set<std::string> exempt;
-        for (const auto& site : profile.crossSiteCookieSites)
-            exempt.insert(summit::RegistrableDomain(site));
+        std::set<std::string> used(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
         for (const auto& [site, entry] : profile.siteShields) {
             if (entry.keepSignedIn)
-                exempt.insert(summit::RegistrableDomain(site));
+                used.insert(site);
         }
         for (const auto& window : fBrowser.windows()) {
             for (const auto& tab : window->tabs())
-                exempt.insert(Browser::webSite(tab->url()));
+                used.insert(Browser::webSite(tab->url()));
         }
-        for (const auto& site : fBounces.Due(now)) {
-            if (exempt.contains(site)) {
-                fBounces.Interacted(site, now);
-                continue;
-            }
+        // What the last session had open and may open again.
+        used.merge(fBrowser.siteForgetting().sessionSites());
+        for (const auto& site : fBounces.DueUnused(now, used)) {
             fBounces.Forgotten(site);
             g_message("Summit: forgetting %s (a site only bounced through)", log::Site(site));
             fBrowser.forgetSiteData(site);

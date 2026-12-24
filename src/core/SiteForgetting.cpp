@@ -28,15 +28,19 @@ int64_t ClosedSites::NextDue() const
 
 bool Bounces::Record(const std::string& site, int64_t now)
 {
-    if (site.empty() || fInteracted.count(site)) return false;
+    if (site.empty() || InteractedWith(site)) return false;
     return fWaiting.emplace(site, now).second;
 }
 
+bool Bounces::InteractedWith(const std::string& site) const { return fInteracted.count(RegistrableDomain(site)) > 0; }
+
 void Bounces::Interacted(const std::string& site, int64_t now)
 {
-    if (site.empty()) return;
-    fWaiting.erase(site);
-    fInteracted[site] = now;
+    const auto domain = RegistrableDomain(site);
+    if (domain.empty()) return;
+    std::erase_if(fWaiting, [&](const auto& entry) { return RegistrableDomain(entry.first) == domain; });
+    auto& latest = fInteracted[domain];
+    latest = std::max(latest, now);
 }
 
 std::vector<std::string> Bounces::Due(int64_t now) const
@@ -48,6 +52,27 @@ std::vector<std::string> Bounces::Due(int64_t now) const
     std::vector<std::string> sites;
     for (auto& [seen, site] : due) sites.push_back(std::move(site));
     return sites;
+}
+
+void Bounces::Remove(const std::string& site)
+{
+    const auto domain = RegistrableDomain(site);
+    std::erase_if(fWaiting, [&](const auto& entry) { return RegistrableDomain(entry.first) == domain; });
+    fInteracted.erase(domain);
+}
+
+std::vector<std::string> Bounces::DueUnused(int64_t now, const std::set<std::string>& used)
+{
+    auto due = Due(now);
+    if (due.empty()) return due;
+    std::set<std::string> domains;
+    for (const auto& host : used) domains.insert(RegistrableDomain(host));
+    std::erase_if(due, [&](const auto& site) {
+        if (!domains.count(RegistrableDomain(site))) return false;
+        Interacted(site, now);
+        return true;
+    });
+    return due;
 }
 
 void Bounces::Expire(int64_t now)
@@ -73,7 +98,28 @@ Bounces Bounces::FromJSON(const nlohmann::json& value)
         for (const auto& [site, time] : found->items())
             if (time.is_number_integer() && !site.empty()) (*map)[site] = time.get<int64_t>();
     }
+    std::map<std::string, int64_t> interacted;
+    for (const auto& [host, time] : bounces.fInteracted) {
+        const auto domain = RegistrableDomain(host);
+        if (domain.empty()) continue;
+        auto& latest = interacted[domain];
+        latest = std::max(latest, time);
+    }
+    bounces.fInteracted = std::move(interacted);
+    std::erase_if(bounces.fWaiting, [&](const auto& entry) { return bounces.InteractedWith(entry.first); });
     return bounces;
+}
+
+void Bounces::HostsToSites(const std::set<std::string>& visited)
+{
+    std::map<std::string, int64_t> waiting;
+    for (const auto& [host, time] : fWaiting) {
+        const auto site = RegistrableDomain(host);
+        if (site.empty() || (site != host && visited.count(site))) continue;
+        const auto [entry, added] = waiting.emplace(site, time);
+        if (!added) entry->second = std::min(entry->second, time);
+    }
+    fWaiting = std::move(waiting);
 }
 
 uint32_t QuitDataTypes(const std::set<std::string>& choices)

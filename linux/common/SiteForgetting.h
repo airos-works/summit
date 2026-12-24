@@ -59,6 +59,9 @@ public:
     void fetch(std::function<void(std::vector<SiteData>)>);
     void remove(std::vector<std::string> sites, std::function<void()> done);
 
+    // The sites of the saved session, which may open again.
+    std::set<std::string> sessionSites() const;
+
 private:
     // Which sites to forget, by registrable domain as their data is.
     struct Choices {
@@ -68,7 +71,6 @@ private:
     };
     Choices choices() const;
     std::set<std::string> openSites() const;
-    std::set<std::string> sessionSites() const;
     void note(const std::set<std::string>& open, const Choices&);
     void write(std::set<std::string>);
     void due();

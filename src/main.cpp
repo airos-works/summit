@@ -4605,18 +4605,14 @@ private:
             fBouncesDirty = true;
             const bool enabled = fShared->Read([](const summit::Profile& profile) { return profile.forgetBounceTrackers; });
             if (enabled && fWebKitContext) {
-                const auto open = OpenSites();
-                auto exempt = fShared->Read([](const summit::Profile& profile) {
+                auto used = fShared->Read([](const summit::Profile& profile) {
                     std::set<std::string> sites(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
                     for (const auto& [site, entry] : profile.siteShields)
                         if (entry.keepSignedIn) sites.insert(site);
                     return sites;
                 });
-                for (const auto& site : fBounces.Due(now)) {
-                    if (open.count(site) || exempt.count(site)) {
-                        fBounces.Interacted(site, now);
-                        continue;
-                    }
+                used.merge(OpenSites());
+                for (const auto& site : fBounces.DueUnused(now, used)) {
                     // Tracking prevention's own record of the user's clicks
                     // and keys in the site's pages (a sign-in provider).
                     fWebKitContext->HadUserInteraction(site.c_str(), [this, site](bool interacted) {
@@ -4689,8 +4685,7 @@ private:
             });
             summit::ContentBlockerService::Shared().SetWebFonts(webFonts, fontSites);
         }
-        fBounces.Interacted(site, 0);
-        fBounces.Forgotten(site);
+        fBounces.Remove(site);
         // Its zoom, handlers, statistics, icons, downloads and the profile's
         // backup copies (#425, #426).
         fShared->ForgetSite(site, BMessenger());

@@ -238,7 +238,11 @@ allowed cross-site cookies, or tracking prevention recorded the user's
 interaction with them (`BWebKitContext::HadUserInteraction`,
 `WebsiteDataStore::hasHadUserInteraction`): a sign-in provider the user typed
 a password into is never forgotten. Interactions are remembered for 45 days
-(Chromium's bounce tracking mitigations' default).
+(Chromium's bounce tracking mitigations' default). A site is one with all its
+hosts, as its cookies are: whoever used `mail.example.com` (or has it open,
+signed in or allowed) has used `example.com`. Linux removes the whole domain's
+data, so records of older versions that name a host become their site's when
+they are read (`HostsToSites`), unless the history has a page of that site.
 
 ### Network settings per session (#325, #327, #329, #338)
 

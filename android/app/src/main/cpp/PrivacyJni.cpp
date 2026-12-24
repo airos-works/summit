@@ -445,22 +445,22 @@ SUMMIT_PRIVACY_JNI(void, interacted)(JNIEnv* env, jclass, jstring url)
 SUMMIT_PRIVACY_JNI(jstring, dueBounces)(JNIEnv* env, jclass, jstring openUrlsJson)
 {
     const int64_t now = Now();
-    std::set<std::string> exempt;
+    std::set<std::string> used;
     bool on;
     {
         std::lock_guard lock(gLock);
         on = gProfile.forgetBounceTrackers;
-        exempt.insert(gProfile.crossSiteCookieSites.begin(), gProfile.crossSiteCookieSites.end());
+        used.insert(gProfile.crossSiteCookieSites.begin(), gProfile.crossSiteCookieSites.end());
         for (const auto& [site, shields] : gProfile.siteShields) {
             if (shields.keepSignedIn)
-                exempt.insert(site);
+                used.insert(site);
         }
     }
     auto open = json::parse(ToString(env, openUrlsJson), nullptr, false);
     if (open.is_array()) {
         for (const auto& url : open) {
             if (url.is_string())
-                exempt.insert(WebSite(url.get<std::string>()));
+                used.insert(WebSite(url.get<std::string>()));
         }
     }
     json result = json::array();
@@ -469,11 +469,7 @@ SUMMIT_PRIVACY_JNI(jstring, dueBounces)(JNIEnv* env, jclass, jstring openUrlsJso
     gBouncesDirty = true;
     if (!on)
         return ToJava(env, result.dump());
-    for (const auto& site : gBounces.Due(now)) {
-        if (exempt.contains(site)) {
-            gBounces.Interacted(site, now);
-            continue;
-        }
+    for (const auto& site : gBounces.DueUnused(now, used)) {
         gBounces.Forgotten(site);
         result.push_back(site);
     }

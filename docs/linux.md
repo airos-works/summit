@@ -527,7 +527,8 @@ certificate exceptions and bounce tracking protection.
   closes" on, or "Forget this site" chosen in a site's shield, its cookies,
   storage and cache go 30 seconds after its last tab closed (or went to
   another site). Pinned tabs count as open, and so do those of the session
-  that the next start opens again. Quitting forgets the others at once;
+  that the next start opens again, or that Safe Mode keeps until it is
+  restored. Private and off-the-record tabs count for nothing. Quitting forgets the others at once;
   `sites-to-forget.json` beside the profile notes them while they are open, so
   that the next start forgets them after a crash. "Sites to keep" (the
   shield's "Keep it") are never forgotten and keep their cookies when Summit
