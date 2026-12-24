@@ -385,7 +385,15 @@ void Window::applyStrip(const StripState& state)
     std::vector<Tab*> now;
     for (const auto& tab : fTabs)
         now.push_back(tab.get());
-    order = summit::OrderAfterUndo(now, order);
+    const auto saved = order;
+    order = summit::OrderAfterUndo(now, saved);
+    // A tab opened since goes behind the tabs of a group, not between them (#920).
+    summit::KeepGroupsWhole(order, saved, [this](const Tab* tab) {
+        int64_t outer = tab->fGroup;
+        for (const auto* around = group(outer); around && around->parent; around = group(outer))
+            outer = around->parent;
+        return outer;
+    });
     std::stable_partition(order.begin(), order.end(), [](Tab* tab) { return tab->fPinned; });
     applyOrder(order);
     if (fSelected)
