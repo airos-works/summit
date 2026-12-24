@@ -392,6 +392,16 @@ private:
     bool fScriptNoAnswer = false; // the page is for an error of the script in use
     // The load that runs has its page already (WEBKIT_LOAD_COMMITTED).
     bool fCommitted = false;
+    // A proxy's question that was answered while a page loaded, until the
+    // proxy has let a page through (#1002): the page's host, and whether
+    // another load started since.
+    struct ProxyAnswer {
+        std::shared_ptr<WebKitAuthenticationRequest> request;
+        std::shared_ptr<WebKitCredential> credential;
+        std::string host;
+        bool restarted = false;
+    };
+    std::optional<ProxyAnswer> fProxyAnswer;
     // A page the filter lists block whole (#636): the list whose warning
     // shows (empty for Safe Browsing's).
     std::string fSafetyList;
@@ -1698,6 +1708,8 @@ public:
     static summit::httpsignin::Request signInRequest(WebKitAuthenticationRequest*);
     // Its Cancel. A page that a proxy does not let through says so (#882).
     void cancelSignIn(WebKitAuthenticationRequest*);
+    // The http page came after https had failed: the proxy took the answer.
+    void proveProxyAnswer(Tab&);
     // Summit's privacy protections (#483).
     Protections& protections() { return *fProtections; }
     // Saved passwords of web forms (#487).

@@ -4824,9 +4824,44 @@ void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& us
                 browser.giveOwnRequestWay();
         }), new ProxySignIn { user, password }, [](gpointer data, GClosure*) { delete static_cast<ProxySignIn*>(data); }, G_CONNECT_DEFAULT);
     }
-    auto* credential = webkit_credential_new(user.c_str(), password.c_str(), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-    webkit_authentication_request_authenticate(request, credential);
-    webkit_credential_free(credential);
+    std::shared_ptr<WebKitCredential> credential(webkit_credential_new(user.c_str(), password.c_str(), WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION), webkit_credential_free);
+    const auto* id = static_cast<const uint64_t*>(g_object_get_data(G_OBJECT(request), kAskingTab));
+    if (auto* tab = id ? findTab(*id) : nullptr; tab && tab->fView && webkit_authentication_request_is_for_proxy(request)) {
+        const char* uri = webkit_web_view_get_uri(tab->fView);
+        tab->fProxyAnswer = Tab::ProxyAnswer { { WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)), g_object_unref }, credential, summit::linkprivacy::HostOf(uri ? uri : "") };
+    }
+    webkit_authentication_request_authenticate(request, credential.get());
+}
+
+// The engine says "authenticated" at the end of the load that asked. When
+// https failed and http follows, that load ends without an answer from the
+// site, and nobody would hear that the proxy took the password (#1002).
+void Browser::proveProxyAnswer(Tab& tab)
+{
+    if (!tab.fProxyAnswer)
+        return;
+    auto* resource = webkit_web_view_get_main_resource(tab.fView);
+    auto* response = resource ? webkit_web_resource_get_response(resource) : nullptr;
+    const auto status = response ? webkit_uri_response_get_status_code(response) : 0;
+    if (status < 200)
+        return; // a page of Summit's own, or a load without an answer
+    const auto answer = *std::exchange(tab.fProxyAnswer, std::nullopt);
+    const std::string url = webkit_uri_response_get_uri(response);
+    if (!answer.restarted || !url.starts_with("http://") || summit::linkprivacy::HostOf(url) != answer.host || status == 407 || status >= 500)
+        return;
+    // Pages over http can have another proxy, or none.
+    const auto choice = proxyChoice(session(tab));
+    if (choice.mode == ProxyChoice::Mode::None)
+        return;
+    if (choice.mode == ProxyChoice::Mode::Custom) {
+        const auto http = std::ranges::find(choice.schemes, "http", &std::pair<std::string, std::string>::first);
+        std::string host;
+        unsigned port = 0;
+        if (!ProxyPlace(http != choice.schemes.end() ? http->second : choice.fallback, host, port)
+            || ProxySignInKey(host, port) != ProxySignInKey(webkit_authentication_request_get_host(answer.request.get()), webkit_authentication_request_get_port(answer.request.get())))
+            return;
+    }
+    g_signal_emit_by_name(answer.request.get(), "authenticated", answer.credential.get());
 }
 
 void Browser::cancelSignIn(WebKitAuthenticationRequest* request)
@@ -8234,6 +8269,9 @@ void Browser::configurePage(Tab& tab)
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
             tab->fProxyAttempt = nullptr;
+            // The engine's http after https, for one.
+            if (tab->fProxyAnswer)
+                tab->fProxyAnswer->restarted = true;
             tab->fCommitted = false;
             tab->fStoppedUnshown = false;
             if (const bool entered = tab->entering(); tab->fAddress.Started(), entered != tab->entering())
@@ -8317,6 +8355,7 @@ void Browser::configurePage(Tab& tab)
         }
         case WEBKIT_LOAD_FINISHED: {
             tab->fLoading = false;
+            browser.proveProxyAnswer(*tab);
             tab->fLoadStart = summit::LoadStart::Page;
             tab->fProgress = 1;
             const bool entered = tab->entering();
@@ -8608,6 +8647,9 @@ void Browser::configurePage(Tab& tab)
         default:
             break;
         }
+        // Asked again: the proxy did not take the last answer.
+        if (webkit_authentication_request_is_for_proxy(request))
+            tab->fProxyAnswer.reset();
         // Another site's picture or frame: the server's own answer shows.
         if (const char* page = webkit_web_view_get_uri(tab->view()); !summit::httpsignin::Asks(Browser::signInRequest(request), page ? page : "")) {
             webkit_authentication_request_authenticate(request, nullptr);
