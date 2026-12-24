@@ -33257,7 +33257,7 @@ index 0000000000000000000000000000000000000000..3056f91b58ac84de315485744d2cce2b
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a4677d4d682 100644
+index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1ba3de53ad 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 @@ -49,8 +49,22 @@
@@ -33500,7 +33500,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
      String requestId = WTF::UUID::createVersion4Weak().toString();
      double frameId;
      double parentFrameId;
-@@ -269,16 +408,158 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -269,16 +408,168 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          frameURL = url;
  
      ResourceLoadInfo resourceLoadInfo { url, mainDocumentURL, frameURL, resourceType, mainFrameContext, requestMethod };
@@ -33530,6 +33530,16 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
 +    // site's own requests are not blocked, except by the lists of trackers
 +    // behind its own names ("summit-cname-", #341).
 +    const bool summitStandard = ruleListFilter("summit-level-standard"_s) == ShouldSkipRuleList::Yes;
++    // More marker lists, with the site's other choices. The names of lists the
++    // navigation leaves off are those there were then; one that came into use
++    // later (the first start, an update) has to follow the choices as well.
++    const bool summitOff = ruleListFilter("summit-level-off"_s) == ShouldSkipRuleList::Yes;
++    const bool summitCookieNoticesShown = ruleListFilter("summit-level-cookie-notices-shown"_s) == ShouldSkipRuleList::Yes;
++    const bool summitAnnoyancesShown = ruleListFilter("summit-level-annoyances-shown"_s) == ShouldSkipRuleList::Yes;
++    auto summitLeftOff = [&](const String& identifier) {
++        return isSummitContentRuleList(identifier) && (summitOff || (summitStandard && identifier.endsWith("-aggressive"_s))
++            || (summitCookieNoticesShown && identifier.startsWith("summit-cookies-"_s)) || (summitAnnoyancesShown && identifier.startsWith("summit-annoyances-"_s)));
++    };
 +    const bool firstParty = !mainDocumentURL.isEmpty() && RegistrableDomain { url } == RegistrableDomain { mainDocumentURL };
 +    auto summitSpares = [&](const String& identifier) {
 +        return summitStandard && firstParty && isSummitContentRuleList(identifier) && !identifier.startsWith("summit-cname-"_s);
@@ -33555,7 +33565,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
 +    auto actions = actionsForLoad(resourceLoadInfo, [&](const String& identifier) {
 +        if (summitSkipsOwn && (summitSpares(identifier) || (ownHost && isSummitContentRuleList(identifier))))
 +            return ShouldSkipRuleList::Yes;
-+        if (summitHidingOnly(identifier))
++        if (summitHidingOnly(identifier) || summitLeftOff(identifier))
 +            return ShouldSkipRuleList::Yes;
 +        return ruleListFilter(identifier);
 +    });
@@ -33659,7 +33669,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
              WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
                  if (results.summary.redirected)
                      return;
-@@ -309,7 +590,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -309,7 +600,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }, [&] (const ModifyHeadersAction& action) {
                  if (initiatingDocumentLoader.allowsActiveContentRuleListActionsForURL(contentRuleListIdentifier, url)) {
                      result.modifiedHeaders = true;
@@ -33672,7 +33682,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
                  }
              }, [&] (const RedirectAction& redirectAction) {
                  auto extensionBaseURL = m_contentExtensions.get(contentRuleListIdentifier)->extensionBaseURL();
-@@ -358,6 +644,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -358,6 +654,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          }
  
          if (!actionsFromContentRuleList.sawIgnorePreviousRules) {
@@ -33691,7 +33701,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
              if (RefPtr styleSheetContents = globalDisplayNoneStyleSheet(contentRuleListIdentifier)) {
                  if (resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument }))
                      initiatingDocumentLoader.addPendingContentExtensionSheet(contentRuleListIdentifier, *styleSheetContents);
-@@ -366,9 +664,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -366,9 +674,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }
          }
  
@@ -33725,7 +33735,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
      if (currentDocument) {
          if (results.summary.madeHTTPS) {
              ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
-@@ -480,6 +802,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+@@ -480,6 +812,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
  
  void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
  {
@@ -33737,7 +33747,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
      if (results.summary.blockedCookies)
          request.setAllowCookies(false);
  
-@@ -488,11 +815,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -488,11 +825,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          request.upgradeInsecureRequest();
      }
  
@@ -33764,7 +33774,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..4ec03cc68d3965f28c268b638d004a46
  
      if (redirectURL.isEmpty()) {
          for (auto& pair : results.summary.redirectActions)
-@@ -504,7 +844,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -504,7 +854,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          results.results.removeAllMatching([](const auto& pair) {
              return !pair.second.shouldNotifyApplication();
          });
@@ -181986,10 +181996,10 @@ index 0000000000000000000000000000000000000000..b7e61c20f49444f022e88f07ca5e0382
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..af27e98d0c00ab05e8e25b81397337a3db5fcb71
+index 0000000000000000000000000000000000000000..59c26a88db0c7f32d180f911fa3c939c94e5a20e
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -0,0 +1,554 @@
+@@ -0,0 +1,562 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -182268,7 +182278,7 @@ index 0000000000000000000000000000000000000000..af27e98d0c00ab05e8e25b81397337a3
 +    // (ContentExtensionsBackend's Summit pass); the cookie notice and
 +    // annoyance groups where the user shows them. Frames and subresources
 +    // follow the main frame's choice. As UIProcess/haiku/WebView.cpp does.
-+    if (m_active.isEmpty() || isExtensionPageWPE(page) || !action.targetFrame() || !action.targetFrame()->isMainFrame()
++    if (isExtensionPageWPE(page) || !action.targetFrame() || !action.targetFrame()->isMainFrame()
 +        || !action.request().url().protocolIsInHTTPFamily())
 +        return policies;
 +    // The session's own choices (#558: the application gives the normal
@@ -182303,6 +182313,14 @@ index 0000000000000000000000000000000000000000..af27e98d0c00ab05e8e25b81397337a3
 +    }
 +    if (!contentBlockerOff && blockingLevel < 2)
 +        off.add(standardLevelMarker());
++    // What a list that comes into use after this navigation follows
++    // (ContentExtensionsBackend).
++    if (contentBlockerOff)
++        off.add("summit-level-off"_s);
++    if (cookieNoticesShown)
++        off.add("summit-level-cookie-notices-shown"_s);
++    if (annoyancesShown)
++        off.add("summit-level-annoyances-shown"_s);
 +    // A copy: the policies the application gave may be shared.
 +    policies = policies ? policies->copy() : page.configuration().defaultWebsitePolicies().copy();
 +    policies->setContentExtensionEnablement({ WebCore::ContentExtensionDefaultEnablement::Enabled, WTF::move(off) });
@@ -195782,7 +195800,7 @@ index 5e7b52b44030885ad32837caabb908dd942fa7ad..5db9d8aae0c7bd13ab09c096a999d156
      static std::error_code parseRuleList(const WTF::String&, WebCore::ContentExtensions::CSSSelectorsAllowed);
  
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-index 7041da0725473afb0f2d30179e9c4df399961872..0ec9d9d3c53b9014b24df2101c6f6266aaafd9fc 100644
+index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bdcde8720c 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 @@ -34,6 +34,11 @@
@@ -196047,7 +196065,24 @@ index 7041da0725473afb0f2d30179e9c4df399961872..0ec9d9d3c53b9014b24df2101c6f6266
  static WTF::String getContentRuleListSourceFromMappedFile(const MappedData& mappedData)
  {
      ASSERT(!RunLoop::isMain());
-@@ -593,8 +767,8 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+@@ -580,7 +754,15 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+         bool actionsMatchingEverythingValid = validateContentRuleListActionsMatchingEverything(identifier, contentRuleList->data,  contentRuleList->metaData);
+ 
+         if (versionMismatch || fileSizeMismatch || !actionsMatchingEverythingValid) {
+-            if (auto sourceFromOldVersion = getContentRuleListSourceFromMappedFile(*contentRuleList); actionsMatchingEverythingValid && !sourceFromOldVersion.isEmpty()) {
++#if USE(SUMMIT)
++            // Summit compiles its own lists again itself, from newer sources,
++            // and uses the package's until then: half a minute of compiling
++            // here would only hold those up (summit#903).
++            const bool recover = !identifier.startsWith("summit-"_s) || identifier.startsWith("summit-pkg-"_s);
++#else
++            const bool recover = true;
++#endif
++            if (auto sourceFromOldVersion = recover ? getContentRuleListSourceFromMappedFile(*contentRuleList) : WTF::String { }; actionsMatchingEverythingValid && !sourceFromOldVersion.isEmpty()) {
+                 RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath).isolatedCopy(), sourceFromOldVersion = WTF::move(sourceFromOldVersion).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), cssSelectorsAllowed, completionHandler = WTF::move(completionHandler)] mutable {
+                     protectedThis->compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(sourceFromOldVersion), cssSelectorsAllowed, WTF::move(completionHandler));
+                 });
+@@ -593,8 +775,8 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
              return;
          }
  
@@ -196058,7 +196093,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..0ec9d9d3c53b9014b24df2101c6f6266
          });
      });
  }
-@@ -622,17 +796,113 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
+@@ -622,17 +804,113 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
      compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::Yes, WTF::move(completionHandler));
  }
  
@@ -196172,7 +196207,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..0ec9d9d3c53b9014b24df2101c6f6266
      }
  
      m_workQueue->dispatch([protectedThis = Ref { *this }, filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), json = WTF::move(json).isolatedCopy(), parsedRules = crossThreadCopy(WTF::move(parsedRules).value()), storePath = m_storePath.isolatedCopy(), completionHandler = WTF::move(completionHandler), cssSelectorsAllowed] () mutable {
-@@ -657,9 +927,8 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
+@@ -657,9 +935,8 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
              return;
          }
  
@@ -286472,10 +286507,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a3ecd9d63542024b395fbe66790067d8f45f485
+index 0000000000000000000000000000000000000000..5666251d893b9e54a5f72ed64e5b81f57065d8e8
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4681 @@
+@@ -0,0 +1,4688 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -287948,8 +287983,7 @@ index 0000000000000000000000000000000000000000..6a3ecd9d63542024b395fbe66790067d
 +        // requests (ContentExtensionsBackend's Summit pass); the cookie
 +        // notice and annoyance groups where the user shows them. Frames and
 +        // subresources follow the main frame's choice.
-+        if (action->targetFrame() && action->targetFrame()->isMainFrame() && action->request().url().protocolIsInHTTPFamily()
-+            && !ContentBlockerHaiku::singleton().activeIdentifiers().isEmpty()) {
++        if (action->targetFrame() && action->targetFrame()->isMainFrame() && action->request().url().protocolIsInHTTPFamily()) {
 +            HashSet<String> off;
 +            for (auto& identifier : ContentBlockerHaiku::singleton().activeIdentifiers()) {
 +                if (contentBlockerOff || (blockingLevel < 2 && identifier.endsWith("-aggressive"_s))
@@ -287959,6 +287993,14 @@ index 0000000000000000000000000000000000000000..6a3ecd9d63542024b395fbe66790067d
 +            }
 +            if (!contentBlockerOff && blockingLevel < 2)
 +                off.add(ContentBlockerHaiku::standardLevelMarker());
++            // What a list that comes into use after this navigation follows
++            // (ContentExtensionsBackend).
++            if (contentBlockerOff)
++                off.add("summit-level-off"_s);
++            if (cookieNoticesShown)
++                off.add("summit-level-cookie-notices-shown"_s);
++            if (annoyancesShown)
++                off.add("summit-level-annoyances-shown"_s);
 +            if (!policies)
 +                policies = page.configuration().defaultWebsitePolicies().copy();
 +            policies->setContentExtensionEnablement({ ContentExtensionDefaultEnablement::Enabled, WTF::move(off) });
