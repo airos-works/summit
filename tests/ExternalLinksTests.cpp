@@ -25,15 +25,20 @@ int main()
 
     // Every scheme of Summit's own pages and cards, as the sources have them:
     // the application acts on it before it looks for another program.
+    // Built on one machine and run on another, as air/OS's are, the test has no sources.
     std::set<std::string> own;
     const std::regex pattern("summit-[a-z]+:");
-    for (const char* folder : { "/src/core", "/android/app/src/main/java" })
+    const bool sources = std::filesystem::exists(std::string(SUMMIT_SOURCE_DIR) + "/src/core");
+    for (const char* folder : { "/src/core", "/android/app/src/main/java" }) {
+        if (!sources) break;
         for (const auto& file : std::filesystem::recursive_directory_iterator(std::string(SUMMIT_SOURCE_DIR) + folder)) {
             if (!file.is_regular_file()) continue;
             std::ifstream stream(file.path(), std::ios::binary);
             const std::string text { std::istreambuf_iterator<char>(stream), {} };
             for (std::sregex_iterator found(text.begin(), text.end(), pattern), end; found != end; ++found) own.insert(found->str());
         }
+    }
+    if (!sources) own = { "summit-otr:", "summit-extension:", "summit-https:", "summit-tor:" };
     CHECK(own.contains("summit-otr:") && own.contains("summit-extension:") && own.contains("summit-https:") && own.contains("summit-tor:"));
     for (const auto& scheme : own) CHECK(Own(scheme + "x?token=1") && !MayHandOn(scheme + "x?token=1"));
     for (const char* url : { "mailto:a@b.example", "summitapp:x", "https://summit-a.example/", "web+summit-a:x", "" }) CHECK(!Own(url));

@@ -1,3 +1,6 @@
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #include "core/ClosedPipe.h"
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
@@ -247,9 +250,11 @@ static void TestSignals()
     // the write only fails.
     CHECK(write(pair[0], "x", 1) == -1);
     close(pair[0]);
+#if !defined(__APPLE__) || !TARGET_OS_IPHONE // iOS starts no other programs
     // A program that Summit starts has the default again.
     const int status = std::system("kill -PIPE $$; exit 3");
     CHECK(WIFSIGNALED(status) || WEXITSTATUS(status) == 128 + SIGPIPE);
+#endif
 
     HttpOptions options;
     options.address = "127.0.0.1";
