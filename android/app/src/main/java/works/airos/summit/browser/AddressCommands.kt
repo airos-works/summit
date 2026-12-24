@@ -60,7 +60,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "bookmark" to { tab -> if (!SummitCore.isBookmarked(tab.url)) SummitCore.toggleBookmark(tab.url, tab.title) },
     "add-reading-list" to { tab -> SummitCore.addToReadingList(tab.url, tab.title) },
     "copy-clean-link" to { tab -> copy(browser.privacy.cleanLink(tab.url)) },
-    "copy-address" to { tab -> copy(tab.url) },
+    "copy-address" to { tab -> copy(browser.privacy.copiedAddress(tab, tab.url)) },
   )
   // On a phone these open tabs, not windows.
   private val names = mapOf("new-private-window" to "New Private Tab")

@@ -103,7 +103,8 @@ only Copy Clean Link cleans. GNOME, KDE, air/OS and Windows use it for Copy Addr
 bookmark), Copy as Markdown, a link's Copy Link, E-mail Page and Share. Where the
 copy differs from the address, the page's and the link's context menu has **Copy
 Original Address** or **Copy Original Link** as well, and Copy Clean Link only
-while the setting is off.
+while the setting is off. Android has the same in the page menu's More and in the
+link menu, for Copy Address, Copy as Markdown, Copy Link with Highlight and Share.
 
 The highlight's terms come from `resources/text-fragment/selection-link.js`,
 run in an isolated world of Summit's own (the page's scripts cannot see or

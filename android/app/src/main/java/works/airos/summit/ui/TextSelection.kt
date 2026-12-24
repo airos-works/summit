@@ -170,7 +170,7 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
         }
         if (tab.url.startsWith("https://") || tab.url.startsWith("http://")) {
           TextButton(onClick = {
-            selection.highlightLink(browser.privacy.cleanLink(tab.url)) { link, message ->
+            selection.highlightLink(browser.privacy.copiedAddress(tab, tab.url)) { link, message ->
               if (link != null) {
                 context.getSystemService(android.content.ClipboardManager::class.java)
                   ?.setPrimaryClip(ClipData.newPlainText("Link", link))

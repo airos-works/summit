@@ -394,10 +394,10 @@ profile format matches the compiler's.
 - **Window sizes**: phones get the address field at the top and Back,
   Forward, Share, Bookmarks, Tabs and the ⋮ menu at the bottom (as on air/OS
   Mobile). **Share** opens Android's share sheet directly with the page's
-  clean link (#529). The **⋮ menu** is laid out like Firefox's. It starts
+  address (#529, by the rule of all copied addresses, #822). The **⋮ menu** is laid out like Firefox's. It starts
   with tiles for Bookmarks, History, Downloads and saved
   Sign-ins. Cards follow for this page (bookmark, Find on Page, Translate, a
-  Desktop Site switch, and **More** for Add to Reading List, Copy Clean Link,
+  Desktop Site switch, and **More** for Add to Reading List, Copy Address,
   Block Element…, off-the-record visits and a new Tor connection), for new
   tabs (private, container, Tor), for Extensions (the extensions' toolbar
   actions, then Manage Extensions) and Settings, and for Close Tab and Quit.
@@ -530,7 +530,7 @@ profile format matches the compiler's.
   bookmark keyword comes first. See [Bangs](bangs.md).
 - **Links to share** (#644, #694). A selection's bar has *Copy link with
   highlight*, a link that opens the page at the passage. The page menu's
-  *More* has *Copy as Markdown* beside *Copy Clean Link*. See
+  *More* has *Copy as Markdown* beside *Copy Address*. See
   [Copy Address, Copy as Markdown, Copy Link with Highlight](link-and-network-privacy.md).
 - **Reader view** (#639, #694). The article button in the address field shows
   an article alone; the button or Back returns to the page. *Always use
@@ -840,9 +840,12 @@ profile format matches the compiler's.
   157 / 216 / 573 µs for the whole decision; the same work natively takes
   about 4 µs. The
   shield's *Remove tracking parameters from links* keeps a site's
-  parameters (not in private tabs, #463). *Copy Clean Link* in the page
-  menu and the link menu, and *Share*, give the address without any listed
-  parameter (`clean-urls` too).
+  parameters (not in private tabs, #463). *Copy Address* and
+  *Copy as Markdown* in the page menu, the link menu and *Share* follow one rule
+  (#822): without any listed parameter (`clean-urls` too) while Settings ›
+  *Remove tracking parameters* is on, always from private tabs. *Copy Original
+  Address* is there where they differ, and *Copy Clean Link* while the setting is
+  off.
 - **HTTPS-Only** (#343): Settings › *Always use HTTPS*, and the shield's
   *Only HTTPS* per site (on where Settings is off, or off where it is on).
   A main-frame http navigation goes to its https address instead, except

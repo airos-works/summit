@@ -62,10 +62,10 @@ import works.airos.summit.core.SummitCore
 internal fun canShare(browser: Browser, tab: Tab?) =
   tab != null && (tab.url.startsWith("https://") || tab.url.startsWith("http://")) && !(tab.private && browser.privateLocked)
 
-/** The toolbar's Share: the tab's address, without its tracking parameters (#529), straight to Android's share sheet. */
+/** The toolbar's Share: the tab's address, as every command gives it (#822), straight to Android's share sheet. */
 internal fun sharePage(context: Context, browser: Browser, tab: Tab) {
   val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-    .putExtra(Intent.EXTRA_TEXT, browser.privacy.cleanLink(tab.url))
+    .putExtra(Intent.EXTRA_TEXT, browser.privacy.copiedAddress(tab, tab.url))
     .putExtra(Intent.EXTRA_SUBJECT, tab.title)
   runCatching { context.startActivity(Intent.createChooser(send, null)) }
 }
@@ -204,13 +204,15 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         if (slv.isTracked(tab)) add(Triple(SummitIcons.History, "Stop Tracking Changes") { slv.untrack(tab, tell) })
         else add(Triple(SummitIcons.History, "Track Changes") { slv.track(tab, tell) })
       }
-      // The address without its tracking parameters (#529, Copy Clean Link as on air/OS and Linux).
-      if (web) add(Triple(SummitIcons.Copy, "Copy Clean Link") {
-        context.getSystemService(android.content.ClipboardManager::class.java)
-          ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", browser.privacy.cleanLink(tab.url)))
-      })
+      // By the one rule of all copied addresses (#822), and the other one of the two where they differ.
+      fun copyAddress(url: String) = context.getSystemService(android.content.ClipboardManager::class.java)
+        ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url)) ?: Unit
+      if (web) add(Triple(SummitIcons.Copy, "Copy Address") { copyAddress(browser.privacy.copiedAddress(tab, tab.url)) })
+      if (web) browser.privacy.otherAddress(tab, tab.url)?.let { (original, url) ->
+        add(Triple(SummitIcons.Copy, if (original) "Copy Original Address" else "Copy Clean Link") { copyAddress(url) })
+      }
       if (web) add(Triple(SummitIcons.Copy, "Copy as Markdown") {
-        val link = SummitCore.markdownLink(tab.title, browser.privacy.sharingAddress(tab))
+        val link = SummitCore.markdownLink(tab.title, browser.privacy.copiedAddress(tab, tab.url))
         context.getSystemService(android.content.ClipboardManager::class.java)
           ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", link))
       })

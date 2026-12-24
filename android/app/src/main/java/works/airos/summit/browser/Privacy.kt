@@ -48,6 +48,7 @@ object PrivacyNative {
   @JvmStatic external fun updateLinkLists(directory: String): String
   @JvmStatic external fun filterNavigation(url: String, source: String, isPrivate: Boolean): String
   @JvmStatic external fun cleanForSharing(url: String): String
+  @JvmStatic external fun copiedAddress(url: String, remove: Boolean, privateOrTor: Boolean): String
   @JvmStatic external fun httpsOnlyAddress(url: String, isPrivate: Boolean): String
   @JvmStatic external fun allowHttp(url: String)
   @JvmStatic external fun scriptsOff(url: String): Boolean
@@ -492,12 +493,21 @@ class Privacy private constructor(private val appContext: Context, private val b
     PrivacyNative.filterNavigation(url, source, tab.private || tab.tor).ifEmpty { null }
       ?.also { PrivacyReport.get(appContext).parametersStripped(tab) }
 
-  /** Copy Clean Link and Share: the address without the tracking parameters the lists know. */
+  /** Copy Clean Link: the address without the tracking parameters the lists know, whatever the setting. */
   fun cleanLink(url: String): String = if (url.startsWith("http")) PrivacyNative.cleanForSharing(url) else url
 
-  /** The tab's address as Copy as Markdown gives it: clean where Remove tracking parameters is on, as on Linux. */
-  fun sharingAddress(tab: Tab): String = if (tab.private || tab.tor ||
-    settings().optBoolean("removeTrackingParameters", true)) cleanLink(tab.url) else tab.url
+  /**
+   * An address as every other command copies or sends it (#822, the core's CopiedAddress, as on Linux): clean while
+   * Remove tracking parameters is on and always from private and Tor tabs, else character for character as it is.
+   */
+  fun copiedAddress(tab: Tab?, url: String): String =
+    PrivacyNative.copiedAddress(url, settings().optBoolean("removeTrackingParameters", true), tab != null && (tab.private || tab.tor))
+
+  /** The other one of the two, where they differ: what the command is called, and the address. */
+  fun otherAddress(tab: Tab?, url: String): Pair<Boolean, String>? {
+    if (copiedAddress(tab, url) != url) return true to url
+    return cleanLink(url).takeIf { it != url }?.let { false to it }
+  }
 
   // ---------------------------------------------------------------- HTTPS-Only and Block scripts
 

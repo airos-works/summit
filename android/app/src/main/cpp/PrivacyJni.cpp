@@ -654,6 +654,18 @@ SUMMIT_PRIVACY_JNI(jstring, filterNavigation)(JNIEnv* env, jclass, jstring urlSt
 
 // Copy Clean Link and Share: url without any tracking parameter the lists
 // name, on any site.
+// What every command that copies or sends an address gives (#822).
+SUMMIT_PRIVACY_JNI(jstring, copiedAddress)(JNIEnv* env, jclass, jstring urlString, jboolean remove, jboolean privateOrTor)
+{
+    const std::string url = ToString(env, urlString);
+    std::shared_ptr<const summit::linkprivacy::Rules> rules;
+    {
+        std::lock_guard lock(gPrivacyLock);
+        rules = gRules;
+    }
+    return ToJava(env, summit::linkprivacy::CopiedAddress(rules.get(), url, remove, privateOrTor));
+}
+
 SUMMIT_PRIVACY_JNI(jstring, cleanForSharing)(JNIEnv* env, jclass, jstring urlString)
 {
     const std::string url = ToString(env, urlString);

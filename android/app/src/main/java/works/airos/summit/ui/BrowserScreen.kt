@@ -1348,12 +1348,14 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
       if (browser.previewTarget(tab, url).isNotEmpty()) add("Preview Link" to { browser.previewLink(tab, url) })
       if (page && !tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
       if (page && !tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
-      add("Copy link" to { copy("Link", url) })
-      // #529: without its tracking parameters, as Firefox's Copy Clean Link; Share sends the clean link too.
-      val clean = browser.privacy.cleanLink(url)
-      if (clean != url) add("Copy clean link" to { copy("Link", clean) })
+      // By the one rule of all copied addresses (#822), and the other one of the two where they differ.
+      val copied = browser.privacy.copiedAddress(tab, url)
+      add("Copy link" to { copy("Link", copied) })
+      browser.privacy.otherAddress(tab, url)?.let { (original, other) ->
+        add((if (original) "Copy original link" else "Copy clean link") to { copy("Link", other) })
+      }
       if (menu.linkText.isNotBlank()) add("Copy link text" to { copy("Link text", menu.linkText.trim()) })
-      add("Share link" to { share(clean) })
+      add("Share link" to { share(copied) })
       if (page) add("Download link" to { browser.downloadFromPage(tab, url) })
     }
     if (menu.imageUrl.isNotEmpty()) {
