@@ -784,7 +784,12 @@ supported (the network process there has no PAC evaluator).
   with another site's certificate. Only an address asked for as `https://` and
   an HSTS host show the certificate error. When an error page comes all the
   same (the proxy did not answer), its **Try Again** loads the address that was
-  asked for, not the https one (#1016). **Always use HTTPS** in Preferences › Privacy (HTTPS-Only,
+  asked for, not the https one (#1016). A name typed without a scheme
+  (`example.com`) goes the same way, certificate errors included, unless this
+  profile's history has an https page of that host: then it stays on https, and
+  the failure page offers the http address as a button. Private and Tor windows
+  only read the history for this, they add nothing to it. A name typed with a
+  port stays on https. **Always use HTTPS** in Preferences › Privacy (HTTPS-Only,
   #343; always on in Tor windows) goes further: a failed upgrade stops at
   "This site doesn't offer a secure connection" with **Go Back** and
   **Continue to http Site** (that host, for the session). Local addresses

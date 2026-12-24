@@ -1,6 +1,7 @@
 // Which http addresses go over https instead, in ordinary and Tor windows.
 #include "core/Address.h"
 #include "core/HttpsOnly.h"
+#include "core/Profile.h"
 #include <iostream>
 
 using summit::HttpsOnly;
@@ -135,9 +136,29 @@ int main()
         Expect(SecureFile("http://dl.example.com/f", Window::Tor, false).Start(rule) == "https://dl.example.com/f", "not another host of the site");
     }
 
-    // Try Again loads what was asked for (#1016).
+    // An address without a scheme goes over https first, with a way back (#1016).
     {
-        using summit::AddressToTryAgain;
+        using namespace summit;
+        const auto load = [](const char* typed, bool mayUseHttp = true) { return AddressToLoad(ResolveAddress(typed), mayUseHttp); };
+        Expect(load("example.com") == "http://example.com", "typed without a scheme");
+        Expect(load("example.com/a?b=c:d") == "http://example.com/a?b=c:d", "a colon in the path is no port");
+        Expect(load("example.com", false) == "https://example.com", "https first is off, or the host has https");
+        Expect(load("example.com:8443/a") == "https://example.com:8443/a", "a port of its own");
+        Expect(load("https://example.com/") == "https://example.com/", "typed as https");
+        Expect(load("http://example.com/") == "http://example.com/", "typed as http");
+        Expect(load("192.168.1.1") == "http://192.168.1.1", "the local network");
+        Expect(load("two words") == ResolveAddress("two words").url, "a search");
+        Expect(ResolveAddress("example.com").url == "https://example.com", "kept as https elsewhere");
+
+        Profile profile;
+        profile.history.push_back({"https://www.example.com/a", "A", 1});
+        profile.history.push_back({"http://plain.example/", "P", 1});
+        Expect(profile.OpenedOverHttps("https://www.example.com"), "the host has had https");
+        Expect(profile.OpenedOverHttps("https://WWW.example.com/b?c"), "whatever its page");
+        Expect(!profile.OpenedOverHttps("https://example.com/"), "another host of the site");
+        Expect(!profile.OpenedOverHttps("https://plain.example/"), "opened over http only");
+        Expect(!profile.OpenedOverHttps(""), "no address");
+
         Expect(AddressToTryAgain("http://example.com/a?b", "https://example.com/a?b") == "http://example.com/a?b", "what was asked for");
         Expect(AddressToTryAgain("http://example.com", "https://example.com/") == "http://example.com", "an empty path");
         Expect(AddressToTryAgain("http://example.com:80/", "https://example.com/") == "http://example.com:80/", "the port of the scheme");

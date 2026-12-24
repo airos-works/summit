@@ -421,6 +421,9 @@ private:
     // The page's address as it was asked for, before the engine tried it over
     // https (Try Again, #1016).
     std::string fAskedUrl;
+    // Typed without a scheme and loaded over https because its host has had it:
+    // the http address its failure page offers.
+    std::string fHttpOffer;
     summit::HttpsOnlyRounds fHttpsOnlyRounds;
     // The question whether the failed page's proxy can be reached (#923).
     std::shared_ptr<void> fProxyAttempt;
@@ -1786,6 +1789,9 @@ public:
     // Whether HTTPS-Only applies to url's site: the shield's choice for it,
     // else Preferences'; and to the tab's page, a Tor window's always.
     bool siteHttpsOnly(const std::string& url) const;
+    // What an address that was typed loads (#1016). offer: the http address the
+    // failure page offers when it stays https because its host has had it.
+    std::string addressToLoad(const summit::Address&, bool tor, std::string& offer) const;
     bool siteHttpsOnly(const Tab&) const;
     // Whether the HTTPS-Only page's Continue let the http pages of the tab's site through.
     bool siteHttpContinued(const Tab&) const;

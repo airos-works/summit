@@ -270,9 +270,19 @@ Address ResolveAddress(std::string_view input, const std::function<bool(std::str
     for (std::string_view suffix : {".local", ".lan", ".internal", ".home.arpa", ".localdomain", ".home", ".corp",
              ".intranet", ".private", ".test", ".localhost"})
         privateName = privateName || (bareHost.size() > suffix.size() && bareHost.ends_with(suffix));
-    if (!whitespace && (local || domain))
-        return {(local || onion || ipv4 || privateName ? "http://" : "https://") + text, {}, false};
+    if (!whitespace && (local || domain)) {
+        const bool http = local || onion || ipv4 || privateName;
+        return {(http ? "http://" : "https://") + text, {}, false, {}, {}, !http};
+    }
     return {SearchURL(text), {}, true, text};
+}
+
+std::string AddressToLoad(const Address& address, bool mayUseHttp)
+{
+    if (!address.guessed || !mayUseHttp || !address.url.starts_with("https://")) return address.url;
+    const auto host = std::string_view(address.url).substr(8, address.url.find_first_of("/?#", 8) - 8);
+    if (host.find(':') != std::string_view::npos) return address.url;
+    return "http://" + address.url.substr(8);
 }
 
 std::string AddressToTryAgain(std::string_view asked, std::string_view failed)

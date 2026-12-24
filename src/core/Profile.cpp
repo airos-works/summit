@@ -3079,6 +3079,14 @@ void Profile::ClearHistory()
     ForgetSentTabs([](const auto&) { return true; });
 }
 
+bool Profile::OpenedOverHttps(std::string_view url) const
+{
+    const auto host = AddressHost(url);
+    return !host.empty() && std::any_of(history.begin(), history.end(), [&](const auto& page) {
+        return page.url.starts_with("https://") && AddressHost(page.url) == host;
+    });
+}
+
 bool Profile::RememberTypedRedirect(TypedRedirect redirect, int64_t now)
 {
     redirect.url = WithoutUserInfo(redirect.url);

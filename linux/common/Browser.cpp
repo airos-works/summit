@@ -1980,24 +1980,42 @@ void Window::go(const std::string& text, Tab* target)
     std::string trimmed = summit::Trim(text);
     if (trimmed.empty())
         return;
-    std::string url;
+    std::string url, http;
     if (auto keyword = fBrowser->fProfile.bookmarks.ResolveKeyword(trimmed))
         url = keyword->url;
     else if (auto tor = fTor ? Browser::torAddress(trimmed) : std::nullopt)
         url = *tor; // an onion site, or DuckDuckGo's onion service
     else
-        url = resolve(trimmed, target).url;
+        url = fBrowser->addressToLoad(resolve(trimmed, target), fTor, http);
     if (url.empty())
         return;
     if (!target && fSelected && fGoInNewTab) {
         fBrowser->noteUserGesture();
-        newTab(url, true, newTabAfter(), 0, fSelected->container());
+        newTab(url, true, newTabAfter(), 0, fSelected->container()).fHttpOffer = http;
         return;
     }
     Tab& tab = target ? *target : (fSelected ? *fSelected : newTab(url));
     // A typed address is the user's: a download it starts is not the page's.
     fBrowser->noteUserGesture();
     fBrowser->navigate(tab, url);
+    tab.fHttpOffer = http;
+}
+
+std::string Browser::addressToLoad(const summit::Address& address, bool tor, std::string& offer) const
+{
+    // Always on here but in tests (the engine reads the same variable).
+    static const bool httpsFirst = g_strcmp0(g_getenv("SUMMIT_HTTPS_FIRST"), "0") != 0;
+    const std::string http = summit::AddressToLoad(address, httpsFirst);
+    // With HTTPS-Only (always in a Tor window) the page asks before http anyway.
+    if (http == address.url || tor || siteHttpsOnly(http))
+        return http;
+    std::string known = address.url;
+    if (g_autofree gchar* ascii = g_hostname_to_ascii(summit::AddressHost(http).c_str()))
+        known = std::string("https://") + ascii;
+    if (!fProfile.OpenedOverHttps(known))
+        return http;
+    offer = http;
+    return summit::AddressToLoad(address, false);
 }
 
 namespace {
@@ -7365,6 +7383,12 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         showWarningPage(tab, http, text.title, { text.explanation }, "http", "Continue to the http Page");
         return;
     }
+    // Typed without a scheme, and https because the host has had it (#1016).
+    if (uri && !tab.fHttpOffer.empty() && summit::AddressToTryAgain(tab.fHttpOffer, uri) == tab.fHttpOffer) {
+        showWarningPage(tab, uri, text.title, { text.explanation, summit::KnownSecureText(WebHost(uri)) },
+            "load-http", "Continue to the http Page", "load-again", "Try Again");
+        return;
+    }
     std::string html = ErrorPageHtml(text.title, text.explanation);
     loadErrorPage(tab, html, uri ? again.c_str() : nullptr);
 }
@@ -7677,6 +7701,11 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         continueWithoutVpn();
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
+    } else if (action == "load-http" && url.starts_with("https://")) {
+        // The page of a host that has had https before (#1016).
+        tab.fHttpOffer.clear();
+        tab.fBrowserNavigation = "http://" + url.substr(8);
+        loadIn(tab, "http://" + url.substr(8));
     } else if (action == "load-again") {
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
@@ -8388,8 +8417,9 @@ void Browser::configurePage(Tab& tab)
             if (entered != tab->entering())
                 changes |= AddressChanged;
             const char* uri = tab->fUrl.c_str();
-            // Not Safe Browsing's warning (#483) for a listed page.
-            if (showed && !tab->unrecorded() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
+            // Not Safe Browsing's warning (#483) for a listed page, nor a page
+            // that says why another did not open.
+            if (showed && !tab->fErrorPage && !tab->unrecorded() && g_str_has_prefix(uri, "http") && (tab->fSafetyToken.empty() || tab->fSafetyURL != uri)) {
                 summit::PageRecord page;
                 page.url = uri;
                 page.title = tab->fTitle;

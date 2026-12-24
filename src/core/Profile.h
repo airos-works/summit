@@ -557,6 +557,10 @@ struct Profile {
     // What a TypedRedirectWatch returned; false when nothing changed. now:
     // seconds since the epoch.
     bool RememberTypedRedirect(TypedRedirect, int64_t now);
+    // Whether the history has an https page of url's host (as the engine writes
+    // it, xn--). A name typed without a scheme then does not go to http by
+    // itself (#1016). Only reads, so private windows may ask too.
+    bool OpenedOverHttps(std::string_view url) const;
     // Private windows' engine (#624): empty for the one above; a built-in
     // one or one of the user's own.
     std::string privateSearchEngine;

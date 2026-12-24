@@ -56,6 +56,11 @@ private:
     std::string fLast;
 };
 
+// The failure page of a name typed without a scheme whose host has had https
+// (Profile::OpenedOverHttps): why it is not tried over http by itself. The page
+// offers the http address with "Continue to the http Page".
+std::string KnownSecureText(const std::string& host);
+
 // One file to download, by the same rule as pages: over https first. When that
 // fails, or an https address leads to an http one, a Tor window and HTTPS-Only
 // ask (strict); otherwise the http address is loaded without a word, as

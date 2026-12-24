@@ -88,6 +88,12 @@ void HttpsOnlyRounds::Reset()
     fLast.clear();
 }
 
+std::string KnownSecureText(const std::string& host)
+{
+    return host + " has opened over a secure connection before, so Summit doesn't switch to http by itself. "
+        "Continue over http only if you know that the site has given up secure connections.";
+}
+
 std::string SecureFile::Start(const HttpsOnly& rule)
 {
     fUpgraded = false;
