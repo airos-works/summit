@@ -54,16 +54,16 @@ void Application::startSiteWarnings()
 SiteWarning Application::warningFor(const Window& window, const std::string& url) const
 {
     SiteWarning found;
-    const bool unrecorded = window.privateMode || window.tor;
+    const auto kind = BrowsingKindOf(window.privateMode, window.tor);
     ContactFacts facts;
     facts.dangerous = [&](const std::string& address) {
-        found.threat = siteWarnings ? siteWarnings->Check(address) : Threat::None;
+        found.threat = siteWarnings ? siteWarnings->Check(address, kind) : Threat::None;
         return found.threat != Threat::None;
     };
     facts.blockedPage = [&](const std::string& address) {
         const auto choices = profile.ShieldChoices(CrossSiteCookieSite(address));
         if (choices.shields.off || choices.shields.compatibility || choices.blockerOff) return false;
-        found.block = ContentBlockerService::Shared().PageBlockedBy(address, unrecorded);
+        found.block = ContentBlockerService::Shared().PageBlockedBy(address, kind);
         return !found.block.empty();
     };
     if (QuestionBeforeContact(url, facts) != ContactQuestion::None) found.url = url;
@@ -158,11 +158,12 @@ bool Window::warningCommand(const std::string& command)
         return true;
     }
     const auto found = current.warning;
+    const auto kind = BrowsingKindOf(privateMode, tor);
     if (found->threat != Threat::None) {
-        app.siteWarnings->AllowURL(found->url);
+        app.siteWarnings->AllowURL(found->url, kind);
         // The site may send the same address on to https.
-        if (found->url.starts_with("http://")) app.siteWarnings->AllowURL("https" + found->url.substr(4));
-    } else ContentBlockerService::Shared().SetPageAllowed(found->url, privateMode || tor);
+        if (found->url.starts_with("http://")) app.siteWarnings->AllowURL("https" + found->url.substr(4), kind);
+    } else ContentBlockerService::Shared().SetPageAllowed(found->url, kind);
     current.warning.reset();
     current.navigate(found->url, true);
     return true;

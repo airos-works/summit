@@ -66,21 +66,21 @@ int main()
         // A new profile: the lists come by themselves.
         Updater updater;
         std::atomic<int> changes { 0 };
-        CHECK(updater.Check("http://malware1.example/") == Threat::None);
+        CHECK(updater.Check("http://malware1.example/", summit::BrowsingKind::Ordinary) == Threat::None);
         updater.Start(folder, Publisher, [&] { ++changes; }, soon);
         CHECK(Wait([&] { return updater.Current().lastUpdate != 0; }));
         const auto status = updater.Current();
         CHECK(status.enabled && status.error.empty() && status.phishing == 2400 && status.malware == 1200 && changes >= 2);
         CHECK(Updater::Describe(status, "today") == "Lists updated today. 2,400 phishing entries and 1,200 malware addresses.");
-        CHECK(updater.Check("https://malware7.example/a/b?c") == Threat::Malware);
-        CHECK(updater.Check("https://www.phish3.example/") == Threat::Phishing);
-        CHECK(updater.Check("https://other.example/") == Threat::None);
-        updater.AllowURL("https://malware7.example/a/b?c");
-        CHECK(updater.Check("https://malware7.example/a/b?c") == Threat::None);
-        CHECK(updater.Check("https://malware8.example/") == Threat::Malware);
+        CHECK(updater.Check("https://malware7.example/a/b?c", summit::BrowsingKind::Ordinary) == Threat::Malware);
+        CHECK(updater.Check("https://www.phish3.example/", summit::BrowsingKind::Ordinary) == Threat::Phishing);
+        CHECK(updater.Check("https://other.example/", summit::BrowsingKind::Ordinary) == Threat::None);
+        updater.AllowURL("https://malware7.example/a/b?c", summit::BrowsingKind::Ordinary);
+        CHECK(updater.Check("https://malware7.example/a/b?c", summit::BrowsingKind::Ordinary) == Threat::None);
+        CHECK(updater.Check("https://malware8.example/", summit::BrowsingKind::Ordinary) == Threat::Malware);
         // Off: nothing is looked up; the choice is kept.
         updater.SetEnabled(false);
-        CHECK(updater.Check("https://malware8.example/") == Threat::None);
+        CHECK(updater.Check("https://malware8.example/", summit::BrowsingKind::Ordinary) == Threat::None);
     }
     const int asked = Asked();
     {
@@ -90,7 +90,7 @@ int main()
         updater.Start(folder, Publisher, {}, soon);
         CHECK(!updater.Enabled());
         updater.SetEnabled(true);
-        CHECK(updater.Check("https://malware7.example/a/b?c") == Threat::Malware);
+        CHECK(updater.Check("https://malware7.example/a/b?c", summit::BrowsingKind::Ordinary) == Threat::Malware);
         CHECK(Asked() == asked);
         // By hand: conditional, and nothing new.
         updater.UpdateNow();
@@ -100,7 +100,7 @@ int main()
         { std::lock_guard lock(gMutex); gDown = true; }
         updater.UpdateNow();
         CHECK(Wait([&] { return !updater.Current().error.empty(); }));
-        CHECK(updater.Check("https://malware8.example/") == Threat::Malware);
+        CHECK(updater.Check("https://malware8.example/", summit::BrowsingKind::Ordinary) == Threat::Malware);
         CHECK(Updater::Describe(updater.Current(), "today").starts_with("Could not update the lists; last updated today."));
     }
     {
@@ -108,7 +108,7 @@ int main()
         std::ofstream(folder / "settings.json") << "{\"enabled\": \"yes\", \"lastUpdate\": [], \"feeds\": 3";
         Updater updater;
         updater.Start(folder, Publisher, {}, soon);
-        CHECK(updater.Enabled() && updater.Check("https://malware8.example/") == Threat::Malware);
+        CHECK(updater.Enabled() && updater.Check("https://malware8.example/", summit::BrowsingKind::Ordinary) == Threat::Malware);
     }
     {
         // Only Tor windows: nothing by schedule, but what a person asks for.

@@ -46,9 +46,10 @@ public:
 
     // None when it is off, when the address is on no list, or allowed. The
     // first pages of a start wait a moment for the lists on disk.
-    Threat Check(std::string_view url) const;
-    // Until Summit quits.
-    void AllowURL(std::string_view url) { fDatabase.AllowURL(url); }
+    Threat Check(std::string_view url, BrowsingKind) const;
+    // In windows of that kind; private and Tor windows' until the last one closes.
+    void AllowURL(std::string_view url, BrowsingKind kind) { fDatabase.AllowURL(url, kind); }
+    void WindowsClosed(BrowsingKind kind) { fDatabase.WindowsClosed(kind); }
     // For tests: never open a real malicious site to see the warning.
     bool AddTestEntry(Threat threat, std::string_view url) { return fDatabase.AddTestEntry(threat, url); }
     bool Enabled() const { return fEnabled; }

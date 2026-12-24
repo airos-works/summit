@@ -2637,7 +2637,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
         // Safe Browsing (#435, #483): nothing from a listed address.
         auto* request = webkit_download_get_request(download);
         const char* source = request ? webkit_uri_request_get_uri(request) : nullptr;
-        if (auto threat = source ? browser->fSafeBrowsing->check(source) : summit::safebrowsing::Threat::None;
+        if (auto threat = source ? browser->fSafeBrowsing->check(source, kindOf(session)) : summit::safebrowsing::Threat::None;
             threat != summit::safebrowsing::Threat::None) {
             g_message("Summit: safe browsing stopped a download from a %s address: %s", log::Plain(summit::safebrowsing::ThreatName(threat)), log::Address(source));
             if (!webkit_network_session_is_ephemeral(session))
@@ -3888,6 +3888,8 @@ void Browser::tabsChanged()
         window->scheduleCleanUp();
     if (fSiteForgetting && !fQuitting)
         fSiteForgetting->look();
+    // The last off the record tab may have closed.
+    forgetAnswersUnlessOpen(summit::BrowsingKind::Private);
 }
 
 void Browser::closeWindow(Window& window)
@@ -3956,6 +3958,7 @@ void Browser::endPrivateBrowsing()
     DesktopScript::shared().privateClosed();
     g_clear_object(&fPrivateSession);
     fAllowedCertificates[1].clear();
+    forgetAnswersUnlessOpen(summit::BrowsingKind::Private);
     if (fExtensions)
         fExtensions->privateSessionCreated(nullptr);
     if (fProtections)
@@ -4062,7 +4065,7 @@ void Browser::endTorBrowsing()
     if (fProtections)
         fProtections->privateSessionsChanged();
     fAllowedCertificates[2].clear();
-    fHttpsOnly.TorWindowsClosed();
+    forgetAnswersUnlessOpen(summit::BrowsingKind::Tor);
     fTorGenerations.clear();
     fTorSecret.clear();
     stopTorUnlessUsed();
@@ -6467,7 +6470,7 @@ std::unique_ptr<Browser::FileDownload> Browser::FileDownload::following() const
 std::unique_ptr<Browser::FileDownload> Browser::fileIn(const Tab& tab, const std::string& url) const
 {
     auto wanted = std::make_unique<FileDownload>();
-    wanted->file = summit::SecureFile(url, httpsWindow(tab), siteHttpsOnly(url));
+    wanted->file = summit::SecureFile(url, kindOf(tab), siteHttpsOnly(url));
     wanted->tab = tab.id();
     wanted->isPrivate = tab.isPrivate();
     return wanted;
@@ -7460,9 +7463,35 @@ bool Browser::siteHttpsOnly(const std::string& url) const
     return shields.httpsOnly || (fProfile.httpsOnly && !shields.httpsOnlyOff);
 }
 
-summit::HttpsOnly::Window Browser::httpsWindow(const Tab& tab)
+summit::BrowsingKind Browser::kindOf(const Tab& tab)
 {
-    return tab.isTor() ? summit::HttpsOnly::Window::Tor : summit::HttpsOnly::Window::Ordinary;
+    return summit::BrowsingKindOf(tab.unrecorded(), tab.isTor());
+}
+
+summit::BrowsingKind Browser::kindOf(WebKitNetworkSession* session)
+{
+    return summit::BrowsingKindOf(madeAs(session, SessionKind::Private) || madeAs(session, SessionKind::OffTheRecord), madeAs(session, SessionKind::Tor));
+}
+
+bool Browser::kindOpen(summit::BrowsingKind kind) const
+{
+    for (const auto& window : fWindows) {
+        if (summit::BrowsingKindOf(window->isPrivate(), window->isTor()) == kind)
+            return true;
+    }
+    return kind == summit::BrowsingKind::Private && !offTheRecordSessions().empty();
+}
+
+void Browser::forgetAnswersUnlessOpen(summit::BrowsingKind kind)
+{
+    if (kindOpen(kind))
+        return;
+    fHttpsOnly.WindowsClosed(kind);
+    if (fSafeBrowsing)
+        fSafeBrowsing->windowsClosed(kind);
+    summit::ContentBlockerService::Shared().WindowsClosed(kind);
+    fDownloadSites.WindowsClosed(kind);
+    fHeldDownloads.WindowsClosed(kind);
 }
 
 bool Browser::siteHttpsOnly(const Tab& tab) const
@@ -7472,7 +7501,7 @@ bool Browser::siteHttpsOnly(const Tab& tab) const
 
 bool Browser::siteHttpContinued(const Tab& tab) const
 {
-    return !WebHost(tab.fUrl).empty() && fHttpsOnly.Allowed(tab.fUrl, httpsWindow(tab));
+    return !WebHost(tab.fUrl).empty() && fHttpsOnly.Allowed(tab.fUrl, kindOf(tab));
 }
 
 std::optional<std::string> Browser::httpsOnlyAddress(const Tab& tab, const std::string& url) const
@@ -7481,7 +7510,7 @@ std::optional<std::string> Browser::httpsOnlyAddress(const Tab& tab, const std::
     // address is tried over https first, http when that fails). HTTPS-Only
     // sends the page to the https address itself, which has no fallback:
     // when it fails, the HTTPS-Only page offers the http one.
-    return fHttpsOnly.AddressInstead(url, httpsWindow(tab), !tab.isTor() && siteHttpsOnly(url));
+    return fHttpsOnly.AddressInstead(url, kindOf(tab), !tab.isTor() && siteHttpsOnly(url));
 }
 
 bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const char* url, const char* method)
@@ -7539,7 +7568,7 @@ std::optional<summit::ContentBlockerService::PageBlock> Browser::pageBlock(const
     const auto choices = fProfile.ShieldChoices(summit::CrossSiteCookieSite(address));
     if (choices.shields.off || choices.shields.compatibility || choices.blockerOff)
         return std::nullopt;
-    auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, tab.unrecorded() || tab.isTor());
+    auto block = summit::ContentBlockerService::Shared().PageBlockedBy(address, kindOf(tab));
     return block.empty() ? std::nullopt : std::optional(std::move(block));
 }
 
@@ -7578,7 +7607,7 @@ summit::ContactQuestion Browser::questionBeforeContact(const Tab& tab, const std
     summit::ContactFacts facts;
     if (!tab.unrecorded() && tab.window().webApp().empty())
         facts.asksForOffTheRecord = [this](const std::string& address) { return offTheRecordListed(address); };
-    facts.dangerous = [this](const std::string& address) { return fSafeBrowsing->check(address) != summit::safebrowsing::Threat::None; };
+    facts.dangerous = [this, &tab](const std::string& address) { return fSafeBrowsing->check(address, kindOf(tab)) != summit::safebrowsing::Threat::None; };
     facts.blockedPage = [this, &tab](const std::string& address) { return pageBlock(tab, address).has_value(); };
     return summit::QuestionBeforeContact(url, facts);
 }
@@ -7603,7 +7632,7 @@ bool Browser::askBeforeContact(Tab& tab, const std::string& url)
 
 bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
 {
-    const auto threat = fSafeBrowsing->check(url);
+    const auto threat = fSafeBrowsing->check(url, kindOf(tab));
     if (threat == summit::safebrowsing::Threat::None)
         return stopBlockedPage(tab, url, mainFrame);
     g_message("Summit: safe browsing stopped a %s (%s): %s", mainFrame ? "page" : "frame", log::Plain(summit::safebrowsing::ThreatName(threat)), log::Address(url));
@@ -7656,8 +7685,8 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
     tab.fSafetyURL.clear();
     if (action == "http") {
         // HTTPS-Only's Continue: the site's http pages until Summit quits, or
-        // in a Tor window until the last one closes.
-        fHttpsOnly.Allow(url, httpsWindow(tab));
+        // in a private or a Tor window until the last one closes.
+        fHttpsOnly.Allow(url, kindOf(tab));
         if (!tab.isTor() || log::Names())
             g_message("Summit: https-only: http allowed for %s until quit", log::Site(summit::CrossSiteCookieSite(url)));
         tab.fBrowserNavigation = url;
@@ -7747,13 +7776,13 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         // A page the filter lists block (#636): the site is not stopped
         // again, kept with the profile (a private window's until its
         // session ends), as on air/OS.
-        summit::ContentBlockerService::Shared().SetPageAllowed(url, tab.unrecorded() || tab.isTor());
+        summit::ContentBlockerService::Shared().SetPageAllowed(url, kindOf(tab));
         g_message("Summit: content blocker: visiting %s anyway", log::Address(url));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
     } else if (action == "visit") {
-        // Allowed until Summit quits, as on air/OS.
-        fSafeBrowsing->allowURL(url);
+        // In windows of this kind: until Summit quits, or the last private or Tor one closes.
+        fSafeBrowsing->allowURL(url, kindOf(tab));
         g_message("Summit: safe browsing: visiting %s anyway", log::Address(url));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
@@ -7868,7 +7897,7 @@ void Browser::answerFormQuestion(Tab& tab, bool send)
     const bool person = tab.fLoadStart == summit::LoadStart::Person;
     tab.fFormRefused = !send;
     if (send && question->overHttp)
-        fHttpsOnly.Allow(question->url, httpsWindow(tab));
+        fHttpsOnly.Allow(question->url, kindOf(tab));
     if (!send || !tab.fView || !tab.window().onScreen(tab)) {
         tab.fLoadStart = summit::LoadStart::Page;
         webkit_policy_decision_ignore(question->decision);
@@ -9504,7 +9533,7 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
         fHttpsOnly.Forget(site);
     // Forget takes back a visit despite the blocked page warning (#636).
     if (permission == "forget")
-        summit::ContentBlockerService::Shared().SetPageAllowed(site, false, false);
+        summit::ContentBlockerService::Shared().SetPageAllowed(site, summit::BrowsingKind::Ordinary, false);
     fProtections->siteChanged(site);
     applyHardened();
     applyCrossSiteCookies();
@@ -9682,7 +9711,8 @@ void Browser::forgetSite(const std::string& site)
     }
     for (uint64_t id : downloads)
         fDownloads->remove(id);
-    std::erase_if(fDownloadSites, [&](const auto& entry) { return ofSite(entry.first); });
+    for (const auto kind : summit::kBrowsingKinds)
+        std::erase_if(fDownloadSites[kind], [&](const auto& entry) { return ofSite(entry.first); });
     for (const auto& host : hosts)
         fProtections->siteChanged(host);
     applyHardened();
@@ -9818,22 +9848,27 @@ bool Browser::holdDownload(WebKitDownload* download)
     last = fGestures;
     if (!repeated)
         return false;
-    if (auto known = fDownloadSites.find(site); known != fDownloadSites.end())
+    const auto kind = kindOf(*tab);
+    if (auto known = fDownloadSites[kind].find(site); known != fDownloadSites[kind].end())
         return !known->second;
     auto* request = webkit_download_get_request(download);
     const char* uri = request ? webkit_uri_request_get_uri(request) : nullptr;
-    auto& held = fHeldDownloads[site];
+    auto& held = fHeldDownloads[kind][site];
     if (uri && held.size() < 20)
         held.push_back(fileIn(*tab, uri));
     if (held.size() > 1 || !tab->fWindow->delegate())
         return true;
     g_message("Summit: %s wants to download multiple files: held", log::Site(site));
     tab->fWindow->delegate()->confirm(site + " wants to download multiple files",
-        "The page started another download without you clicking or pressing a key. Allow this site to download multiple files "
-        "until Summit quits?", "Allow", [this, site](bool allow) {
-            fDownloadSites[site] = allow;
-            auto held = std::move(fHeldDownloads[site]);
-            fHeldDownloads.erase(site);
+        std::string("The page started another download without you clicking or pressing a key. Allow this site to download multiple files ")
+        + (kind == summit::BrowsingKind::Ordinary ? "until Summit quits?" : kind == summit::BrowsingKind::Tor ? "until the last Tor window closes?" : "until the last private window closes?"),
+        "Allow", [this, site, kind](bool allow) {
+            auto held = std::move(fHeldDownloads[kind][site]);
+            fHeldDownloads[kind].erase(site);
+            // The question may go with its window, the last of its kind.
+            if (!kindOpen(kind))
+                return;
+            fDownloadSites[kind][site] = allow;
             if (!allow)
                 return;
             for (const auto& file : held)

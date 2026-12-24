@@ -485,7 +485,7 @@ void Downloads::retry(uint64_t id)
     if (!session)
         return;
     auto wanted = std::make_unique<Browser::FileDownload>();
-    wanted->file = summit::SecureFile(url, isTor ? summit::HttpsOnly::Window::Tor : summit::HttpsOnly::Window::Ordinary,
+    wanted->file = summit::SecureFile(url, summit::BrowsingKindOf(isPrivate, isTor),
         item->record.httpsOnly || fBrowser.siteHttpsOnly(url));
     wanted->isPrivate = isPrivate;
     // The download made again takes its place at the top of the list.

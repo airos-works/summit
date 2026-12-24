@@ -309,29 +309,32 @@ bool DownloadList::mayFollow(WKDownloadRef key)
     const auto found = fAsking.find(key);
     if (found == fAsking.end() || found->second.site.empty()) return true;
     const auto asking = std::pair(found->second.isPrivate, found->second.isTor);
-    const auto site = found->second.site, about = (asking.second ? "tor " : asking.first ? "private " : "") + site;
-    if (const auto known = fSites.find(about); known != fSites.end()) {
+    const auto kind = BrowsingKindOf(asking.first, asking.second);
+    const auto site = found->second.site;
+    if (const auto known = fSites[kind].find(site); known != fSites[kind].end()) {
         if (!known->second) fAsking.erase(found);
         return known->second;
     }
-    if (const auto held = fHeld.find(about); held != fHeld.end()) {
+    if (const auto held = fHeld[kind].find(site); held != fHeld[kind].end()) {
         const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(key)).get())).get());
         if (held->second.size() < 20 && (url.starts_with("https://") || url.starts_with("http://"))) held->second.push_back(url);
         fAsking.erase(found);
         return false;
     }
-    fHeld[about];
+    fHeld[kind][site];
     WKRetain(key);
     const auto kept = adopt(key);
     const auto owner = IsWindow(found->second.owner) ? found->second.owner : GetActiveWindow();
     const bool allow = askQuestion(owner, wide(DisplayText(site, 100)) + L" wants to download multiple files",
-        L"The page started another download without you clicking or pressing a key. Allow this site to download multiple files until Summit is closed?",
+        std::wstring(L"The page started another download without you clicking or pressing a key. Allow this site to download multiple files until ")
+        + (kind == BrowsingKind::Ordinary ? L"Summit is closed?" : kind == BrowsingKind::Tor ? L"the last Tor window closes?" : L"the last private window closes?"),
         L"Allow", nullptr, nullptr, nullptr, true);
     if (!shared || fQuitting) return false;
-    fSites[about] = allow;
-    const auto held = fHeld.extract(about);
+    const auto held = fHeld[kind].extract(site);
+    const bool open = kind == BrowsingKind::Ordinary || windowOpen(asking.second);
+    if (open) fSites[kind][site] = allow;
     if (!allow) fAsking.erase(key);
-    else if (!held.empty() && ((!asking.first && !asking.second) || windowOpen(asking.second)))
+    else if (!held.empty() && open)
         for (const auto& url : held.mapped()) {
             if (asking.second) startSecure(std::make_shared<SecureFile>(url, HttpsOnly::Window::Tor, true));
             else start(url, asking.first);
@@ -357,7 +360,12 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
 {
     if (fQuitting) return nullptr;
     // From an address that is known for malware or deception (#901).
-    if (const auto source = urlString(adopt(WKURLResponseCopyURL(response)).get()); fApp.siteWarnings->Check(source) != safebrowsing::Threat::None) {
+    // The first answer comes before the download is in the list.
+    const auto* listed = find(key);
+    const auto waiting = fAsking.find(key);
+    const auto kind = listed ? BrowsingKindOf(listed->isPrivate, listed->isTor)
+        : waiting != fAsking.end() ? BrowsingKindOf(waiting->second.isPrivate, waiting->second.isTor) : BrowsingKind::Ordinary;
+    if (const auto source = urlString(adopt(WKURLResponseCopyURL(response)).get()); fApp.siteWarnings->Check(source, kind) != safebrowsing::Threat::None) {
         if (auto* item = find(key)) fail(*item, "Summit stopped it: the address is on a list of dangerous sites");
         fAsking.erase(key);
         for (auto& window : fApp.windows)

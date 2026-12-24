@@ -80,6 +80,8 @@ public:
     // Downloads of private windows leave the list with the last private
     // window, those of Tor windows with the last Tor window. The files stay.
     void windowClosed();
+    // The last window of the kind closed.
+    void answersEnd(BrowsingKind kind) { fSites.WindowsClosed(kind); fHeld.WindowsClosed(kind); }
     // Tor stays up for it although its windows are closed.
     bool runsInTor() const;
     // As clear(), and those that are running are not kept for the next start.
@@ -122,8 +124,8 @@ private:
     };
     bool mayFollow(WKDownloadRef); // asks
     // Until Summit ends; private and Tor windows' sites apart.
-    std::map<std::string, bool> fSites;
-    std::map<std::string, std::vector<std::string>> fHeld; // while the question shows
+    PerBrowsingKind<std::map<std::string, bool>> fSites;
+    PerBrowsingKind<std::map<std::string, std::vector<std::string>>> fHeld; // while the question shows
     std::map<WKDownloadRef, Asking> fAsking;
     uint64_t fNext = 1;
     std::unique_ptr<Check> fCheck;

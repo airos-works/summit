@@ -54,9 +54,20 @@ int main()
     Expect(to("http://example.net/", Window::Ordinary, true) != same, "not in an ordinary window");
     rule.Forget("example.net");
     Expect(rule.Allowed("http://example.net/", Window::Tor), "forgetting a site is about ordinary windows");
-    rule.TorWindowsClosed();
+    rule.WindowsClosed(Window::Tor);
     Expect(to("http://example.net/", Window::Tor) != same, "gone with the Tor windows");
     Expect(rule.Allowed("http://www.example.com/", Window::Ordinary), "and nothing else with it");
+    // Private windows have their own, too.
+    Expect(!rule.Allowed("http://www.example.com/", Window::Private), "an ordinary window's Continue is not a private one's");
+    rule.Allow("http://example.info/", Window::Private);
+    Expect(rule.Allowed("http://example.info/", Window::Private) && !rule.Allowed("http://example.info/", Window::Ordinary)
+        && !rule.Allowed("http://example.info/", Window::Tor), "a private window's Continue counts there only");
+    rule.WindowsClosed(Window::Tor);
+    Expect(rule.Allowed("http://example.info/", Window::Private), "and stays when the Tor windows close");
+    rule.WindowsClosed(Window::Private);
+    Expect(!rule.Allowed("http://example.info/", Window::Private), "gone with the private windows");
+    rule.WindowsClosed(Window::Ordinary);
+    Expect(rule.Allowed("http://www.example.com/", Window::Ordinary), "an ordinary window's stays until Summit quits");
     rule.Allow("http://img.example.com/", Window::Ordinary);
     rule.Allow("http://example.org/", Window::Ordinary);
     rule.Forget("example.com");
@@ -68,7 +79,7 @@ int main()
         rule.Allow(url, Window::Tor);
         Expect(to(url, Window::Tor) == same, std::string("Continue counts, no loop: ") + url);
     }
-    rule.TorWindowsClosed();
+    rule.WindowsClosed(Window::Tor);
     Expect(to("http:///x", Window::Tor) != same, "an address that cannot be read is no exception");
     rule.Allow("not an address", Window::Tor);
     Expect(!rule.Allowed("", Window::Tor), "nothing for no site");

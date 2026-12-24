@@ -583,21 +583,21 @@ SUMMIT_BLOCKER_JNI(void, forgetEmbeds)(JNIEnv* env, jclass, jstring site)
 }
 
 // The list that blocks a page whole (#636: mostly Badware risks), or null: {"list", "text": why the page was stopped,
-// "dangerous"}. unrecorded: a private or Tor tab's page.
-SUMMIT_BLOCKER_JNI(jstring, pageBlocked)(JNIEnv* env, jclass, jstring urlString, jboolean unrecorded)
+// "dangerous"}. kind: BrowsingKind of the page's tab (0 ordinary, 1 private, 2 Tor).
+SUMMIT_BLOCKER_JNI(jstring, pageBlocked)(JNIEnv* env, jclass, jstring urlString, jint kind)
 {
     const std::string url = ToString(env, urlString);
-    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(url, unrecorded);
+    const auto block = summit::ContentBlockerService::Shared().PageBlockedBy(url, static_cast<summit::BrowsingKind>(kind));
     if (block.empty())
         return nullptr;
     return ToJava(env, json({ { "list", block.list }, { "dangerous", block.dangerous },
         { "text", summit::ContentBlockerService::PageBlockExplanation(block, summit::LoadFailureHost(url)) } }).dump());
 }
 
-// Visit This Site Anyway, kept for the site (until the last private tab closes for a private one); or forget it.
-SUMMIT_BLOCKER_JNI(void, setPageAllowed)(JNIEnv* env, jclass, jstring url, jboolean unrecorded, jboolean allowed)
+// Visit This Site Anyway, kept for the site (until the last tab of the kind closes for a private or a Tor one); or forget it.
+SUMMIT_BLOCKER_JNI(void, setPageAllowed)(JNIEnv* env, jclass, jstring url, jint kind, jboolean allowed)
 {
-    summit::ContentBlockerService::Shared().SetPageAllowed(ToString(env, url), unrecorded, allowed);
+    summit::ContentBlockerService::Shared().SetPageAllowed(ToString(env, url), static_cast<summit::BrowsingKind>(kind), allowed);
 }
 
 // A frame a list blocks whole was stopped: the shield counts it. The page's count now, or -1 when it had it already.

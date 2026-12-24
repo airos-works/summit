@@ -931,6 +931,7 @@ struct Application {
     void save();
     void check();
     void updateScheduledConnections();
+    void answersEnd(BrowsingKind);
     void startBlocker();
     void startBlockerService();
     void setBlocker();

@@ -1,4 +1,5 @@
 #pragma once
+#include "BrowsingKind.h"
 #include <map>
 #include <optional>
 #include <set>
@@ -10,11 +11,11 @@ namespace summit {
 // In memory only. Not locked: one thread, or the caller's lock.
 //
 // In a Tor window it always applies, whatever Preferences and the site's
-// shield say. A Continue there counts in Tor windows only, until the last one
-// closes; one in another window does not count there.
+// shield say. A Continue counts in windows of the same kind only, in private
+// and in Tor windows until the last one of the kind closes.
 class HttpsOnly {
 public:
-    enum class Window { Ordinary, Tor };
+    using Window = BrowsingKind;
 
     // The https address to load in place of url, or nullopt to load url as it
     // is. chosen: whether Preferences or the site's shield ask for it.
@@ -26,12 +27,10 @@ public:
     // Takes back the Continues in ordinary windows for a site, whichever of its
     // hosts they were for; an address or a host.
     void Forget(const std::string& site);
-    void TorWindowsClosed() { fTor.clear(); }
+    void WindowsClosed(Window window) { fHosts.WindowsClosed(window); }
 
 private:
-    std::set<std::string>& Hosts(Window window) { return window == Window::Tor ? fTor : fOrdinary; }
-    const std::set<std::string>& Hosts(Window window) const { return window == Window::Tor ? fTor : fOrdinary; }
-    std::set<std::string> fOrdinary, fTor;
+    PerBrowsingKind<std::set<std::string>> fHosts;
 };
 
 // One per tab. A site whose https address redirects back to http would go

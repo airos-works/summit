@@ -3169,6 +3169,13 @@ private:
     void GivePrivateSessionsToBlocker()
     {
         summit::ContentBlockerService::Shared().SetPrivateSessions(fPrivateContext || fTorContext || !fOffTheRecord.empty());
+        // What was answered in windows of a kind goes with the last of them.
+        auto end = [](summit::BrowsingKind kind) {
+            summit::ContentBlockerService::Shared().WindowsClosed(kind);
+            summit::SafeBrowsingService::Shared().WindowsClosed(kind);
+        };
+        if (!fPrivateContext && fOffTheRecord.empty()) end(summit::BrowsingKind::Private);
+        if (!fTorContext) end(summit::BrowsingKind::Tor);
     }
     // What a private session's context is given (private windows', and an
     // off-the-record visit's, #345): its downloads, the trusted
@@ -5207,7 +5214,7 @@ private:
         // blocked page warning (#636).
         if (permission == "forget") {
             summit::ContentBlockerService::Shared().SetEmbedsAllowed(site, false);
-            summit::ContentBlockerService::Shared().SetPageAllowed(site, false, false);
+            summit::ContentBlockerService::Shared().SetPageAllowed(site, summit::BrowsingKind::Ordinary, false);
         }
         if (fWebKitContext) GiveShieldPolicies(*fWebKitContext, site, choices);
         // Private and Tor windows keep their own choices (#463, #462).

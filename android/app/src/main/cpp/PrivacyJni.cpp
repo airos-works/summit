@@ -607,7 +607,7 @@ SUMMIT_PRIVACY_JNI(jboolean, updateSafeBrowsing)(JNIEnv* env, jclass, jstring di
 
 SUMMIT_PRIVACY_JNI(jstring, safeBrowsingThreat)(JNIEnv* env, jclass, jstring url)
 {
-    const auto* name = safe::ThreatName(gSafeBrowsing.Check(ToString(env, url)));
+    const auto* name = safe::ThreatName(gSafeBrowsing.Listed(ToString(env, url)));
     return name ? ToJava(env, name) : nullptr;
 }
 

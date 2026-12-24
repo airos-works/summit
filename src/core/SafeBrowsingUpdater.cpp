@@ -40,14 +40,14 @@ void Updater::Stop()
     if (fThread.joinable()) fThread.join();
 }
 
-Threat Updater::Check(std::string_view url) const
+Threat Updater::Check(std::string_view url, BrowsingKind kind) const
 {
     if (!fEnabled || fStopping) return Threat::None;
     if (!fRead) {
         std::unique_lock lock(fReadMutex);
         fReadDone.wait_for(lock, std::chrono::milliseconds(fTimes.wait), [this] { return fRead || !fThread.joinable(); });
     }
-    return fDatabase.Check(url);
+    return fDatabase.Check(url, kind);
 }
 
 void Updater::SetEnabled(bool enabled)

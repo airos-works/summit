@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -50,9 +51,16 @@ public:
     void Stop();
     // The list url is on, None when it is on none, checking is off, or the
     // user chose to visit it anyway. Any thread, a few microseconds.
-    safebrowsing::Threat Check(std::string_view url) const;
-    // "Visit This Site Anyway": that address is not checked again until Summit quits.
-    void AllowURL(std::string_view url);
+    safebrowsing::Threat Check(std::string_view url, BrowsingKind) const;
+    // The same for the engine's check, which does not know whose page it is: a
+    // window whose choice lets the page through passes it briefly.
+    safebrowsing::Threat Listed(std::string_view url) const;
+    // "Visit This Site Anyway": that address is not checked again in windows of
+    // the kind, until Summit quits or the last private or Tor window closes.
+    void AllowURL(std::string_view url, BrowsingKind);
+    void WindowsClosed(BrowsingKind);
+    // The window's answer for one address that the engine stopped: for a few seconds.
+    void PassBriefly(const std::string& url);
     // Before the first page of a start: until the lists kept from last time
     // are in memory, this long at most. False: they are not.
     bool WaitForLists(std::chrono::milliseconds longest);
@@ -93,6 +101,8 @@ private:
     std::vector<Feed> fFeeds;
     std::thread fThread;
     bool fStarted = false;
+    mutable std::mutex fPassedMutex;
+    std::map<std::string, std::chrono::steady_clock::time_point> fPassed; // PassBriefly's
 };
 
 // Preferences › Security: the setting, when the lists were last brought up to

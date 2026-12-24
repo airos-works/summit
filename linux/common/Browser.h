@@ -1797,7 +1797,13 @@ public:
     bool siteHttpsOnly(const Tab&) const;
     // Whether the HTTPS-Only page's Continue let the http pages of the tab's site through.
     bool siteHttpContinued(const Tab&) const;
-    static summit::HttpsOnly::Window httpsWindow(const Tab&);
+    // Whose answers count for the tab, or for what a session loads.
+    static summit::BrowsingKind kindOf(const Tab&);
+    static summit::BrowsingKind kindOf(WebKitNetworkSession*);
+    // The answers given in windows of the kind go with the last of them (off
+    // the record tabs are of the private kind).
+    bool kindOpen(summit::BrowsingKind) const;
+    void forgetAnswersUnlessOpen(summit::BrowsingKind);
 
     // Certificate exceptions (#409, #483): certificates the person chose to
     // trust for a host although they failed verification ("Continue" on the
@@ -2657,13 +2663,13 @@ private:
     void clearWebsiteDataOf(WebKitNetworkSession*, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     bool fQuitCleared = false;
     // Downloads a page starts by itself (#436): the second one without a
-    // click or key press in between waits for the user's answer, per site
-    // for the session.
+    // click or key press in between waits for the user's answer, per site,
+    // in windows of the same kind.
     bool holdDownload(WebKitDownload*);
     uint64_t fGestures = 1;
-    std::map<std::string, bool> fDownloadSites; // site: allowed
+    summit::PerBrowsingKind<std::map<std::string, bool>> fDownloadSites; // site: allowed
     std::map<uint64_t, uint64_t> fLastDownloadGesture; // tab id: fGestures then
-    std::map<std::string, std::vector<std::shared_ptr<FileDownload>>> fHeldDownloads; // by site
+    summit::PerBrowsingKind<std::map<std::string, std::vector<std::shared_ptr<FileDownload>>>> fHeldDownloads; // by site
     void guardFile(WebKitDownload*, WebKitNetworkSession*, std::unique_ptr<FileDownload>);
     void fileFailed(WebKitDownload*, FileDownload&, bool byPerson);
     void askAboutFile(uint64_t item, std::shared_ptr<FileDownload>);

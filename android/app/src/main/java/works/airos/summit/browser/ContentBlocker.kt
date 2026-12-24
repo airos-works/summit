@@ -37,8 +37,8 @@ object ContentBlockerNative {
   @JvmStatic external fun embedsStopped(site: String, privateTab: Boolean): Boolean
   @JvmStatic external fun allowEmbeds(site: String, always: Boolean, frames: Array<String>): Boolean
   @JvmStatic external fun forgetEmbeds(site: String)
-  @JvmStatic external fun pageBlocked(url: String, unrecorded: Boolean): String?
-  @JvmStatic external fun setPageAllowed(url: String, unrecorded: Boolean, allowed: Boolean)
+  @JvmStatic external fun pageBlocked(url: String, kind: Int): String?
+  @JvmStatic external fun setPageAllowed(url: String, kind: Int, allowed: Boolean)
   @JvmStatic external fun frameStopped(page: Long, url: String, list: String): Int
 
   /** The lists stopped another request of a page (stopped: its count now), on the main thread. */
@@ -178,7 +178,7 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     // ... and "Visit This Site Anyway" (#636).
     if (permission == "forget") {
       ContentBlockerNative.forgetEmbeds(site)
-      ContentBlockerNative.setPageAllowed(site, unrecorded = false, allowed = false)
+      ContentBlockerNative.setPageAllowed(site, kind = 0, allowed = false)
     }
     if (running && (permission == "web-fonts" || permission == "forget")) ContentBlockerNative.applyWebFonts()
     val policies = answer.optJSONArray("policies") ?: JSONArray()
@@ -210,13 +210,13 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
    */
   fun pageBlock(tab: Tab, url: String): PageBlock? {
     if (!running) return null
-    val found = JSONObject(ContentBlockerNative.pageBlocked(url, tab.private || tab.tor) ?: return null)
+    val found = JSONObject(ContentBlockerNative.pageBlocked(url, tab.kind) ?: return null)
     val choices = shieldChoices(url)
     if (!tab.private && !tab.tor && (choices.optBoolean("off") || choices.optBoolean("blockerOff"))) return null
     return PageBlock(found.getString("list"), found.getString("text"), found.optBoolean("dangerous"))
   }
 
-  fun allowPage(tab: Tab, url: String) = ContentBlockerNative.setPageAllowed(url, tab.private || tab.tor, allowed = true)
+  fun allowPage(tab: Tab, url: String) = ContentBlockerNative.setPageAllowed(url, tab.kind, allowed = true)
 
   /** A frame that pageBlock stopped. */
   fun frameStopped(tab: Tab, url: String, block: PageBlock) {

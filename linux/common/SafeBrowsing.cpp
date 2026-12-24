@@ -107,7 +107,7 @@ void SafeBrowsing::start(const std::filesystem::path& directory)
     fThread = std::thread([this] { run(); });
 }
 
-Threat SafeBrowsing::check(std::string_view url) const
+Threat SafeBrowsing::check(std::string_view url, summit::BrowsingKind kind) const
 {
     if (!fEnabled || fStopping)
         return Threat::None;
@@ -121,7 +121,7 @@ Threat SafeBrowsing::check(std::string_view url) const
         if (!read || waited >= 20)
             g_message("Summit: safe browsing: a page waited %lld ms for the lists%s", static_cast<long long>(waited), read ? "" : ", which are not read yet");
     }
-    return fDatabase.Check(url);
+    return fDatabase.Check(url, kind);
 }
 
 void SafeBrowsing::setEnabled(bool enabled)

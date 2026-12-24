@@ -545,23 +545,37 @@ bool Database::AddTestEntry(Threat threat, std::string_view urlOrHost)
     return true;
 }
 
-void Database::AllowURL(std::string_view url)
+void Database::AllowURL(std::string_view url, BrowsingKind kind)
 {
     if (!Canonicalize(url)) return;
     const auto hash = Hash(url.substr(0, url.find('#')));
     if (!hash) return;
     std::unique_lock lock(fMutex);
-    fAllowed.insert(hash);
+    fAllowed[kind].insert(hash);
 }
 
-Threat Database::Check(std::string_view url) const
+void Database::WindowsClosed(BrowsingKind kind)
+{
+    std::unique_lock lock(fMutex);
+    fAllowed.WindowsClosed(kind);
+}
+
+Threat Database::Check(std::string_view url, BrowsingKind kind) const
+{
+    const auto threat = Listed(url);
+    if (threat == Threat::None) return threat;
+    const auto hash = Hash(url.substr(0, url.find('#')));
+    std::shared_lock lock(fMutex);
+    return fAllowed[kind].contains(hash) ? Threat::None : threat;
+}
+
+Threat Database::Listed(std::string_view url) const
 {
     const auto canonical = Canonicalize(url);
     if (!canonical) return Threat::None;
     std::vector<uint64_t> hashes;
     for (const auto& expression : Expressions(*canonical)) hashes.push_back(ExpressionHash(expression));
     std::shared_lock lock(fMutex);
-    if (!fAllowed.empty() && fAllowed.contains(Hash(url.substr(0, url.find('#'))))) return Threat::None;
     const auto& malware = fLists[static_cast<size_t>(List::Malware)];
     const auto& domains = fLists[static_cast<size_t>(List::Phishing)];
     const auto& pages = fLists[static_cast<size_t>(List::PhishingURLs)];

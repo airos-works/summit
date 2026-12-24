@@ -60,18 +60,18 @@ std::optional<std::string> HttpsOnly::AddressInstead(const std::string& url, Win
 
 void HttpsOnly::Allow(const std::string& url, Window window)
 {
-    if (const std::string host = Host(url); !host.empty()) Hosts(window).insert(host);
+    if (const std::string host = Host(url); !host.empty()) fHosts[window].insert(host);
 }
 
 bool HttpsOnly::Allowed(const std::string& url, Window window) const
 {
     const std::string host = Host(url);
-    return !host.empty() && Hosts(window).contains(host);
+    return !host.empty() && fHosts[window].contains(host);
 }
 
 void HttpsOnly::Forget(const std::string& site)
 {
-    std::erase_if(fOrdinary, [site = Site(site)](const std::string& host) { return Site(host) == site; });
+    std::erase_if(fHosts[Window::Ordinary], [site = Site(site)](const std::string& host) { return Site(host) == site; });
 }
 
 bool HttpsOnlyRounds::Another(const std::string& https)

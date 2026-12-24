@@ -46,9 +46,11 @@ public:
     void start(const std::filesystem::path& directory);
     // The list url is on; None when it is on none, checking is off, or the
     // user chose to visit it anyway. Any thread, a few microseconds.
-    summit::safebrowsing::Threat check(std::string_view url) const;
-    // "Visit This Site Anyway": that address is not checked again until Summit quits.
-    void allowURL(std::string_view url) { fDatabase.AllowURL(url); }
+    summit::safebrowsing::Threat check(std::string_view url, summit::BrowsingKind) const;
+    // "Visit This Site Anyway": that address is not checked again in windows of
+    // the kind, until Summit quits or the last private or Tor window closes.
+    void allowURL(std::string_view url, summit::BrowsingKind kind) { fDatabase.AllowURL(url, kind); }
+    void windowsClosed(summit::BrowsingKind kind) { fDatabase.WindowsClosed(kind); }
     bool enabled() const { return fEnabled.load(); }
     void setEnabled(bool);
     // Preferences › Security › Update Now.

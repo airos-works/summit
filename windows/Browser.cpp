@@ -508,16 +508,27 @@ void Application::closed(Window* window)
     if (wasTor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) {
         torStore.reset();
         torSecret.clear();
-        httpsOnly.TorWindowsClosed();
+        answersEnd(BrowsingKind::Tor);
         if (tor && !downloads->runsInTor()) tor->stop();
     }
-    if (wasPrivate && !wasTor && std::ranges::none_of(windows, [](auto& w) { return w->privateMode && !w->tor; }))
+    if (wasPrivate && !wasTor && std::ranges::none_of(windows, [](auto& w) { return w->privateMode && !w->tor; })) {
         privateStore.reset();
+        answersEnd(BrowsingKind::Private);
+    }
     if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
         ContentBlockerService::Shared().SetPrivateSessions(false);
     if (wasPrivate) downloads->windowClosed();
     if (windows.empty()) clearAtQuit([this] { downloads->quit(); });
     else schedule();
+}
+
+// What was answered in windows of a kind goes with the last of them.
+void Application::answersEnd(BrowsingKind kind)
+{
+    httpsOnly.WindowsClosed(kind);
+    if (siteWarnings) siteWarnings->WindowsClosed(kind);
+    ContentBlockerService::Shared().WindowsClosed(kind);
+    downloads->answersEnd(kind);
 }
 
 // ---- Tor windows (#609) ----

@@ -24,6 +24,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   // Tabs in a separate store must never be reported as the extension's
   // default cookie store, including when they have been discarded.
   val isolated get() = tor || visit != null || container != null
+  /** summit::BrowsingKind: what the person answers in a tab counts in tabs of its kind only. */
+  val kind get() = if (tor) 2 else if (private || visit != null) 1 else 0
   /** Kept with the closed tabs: nothing of private and Tor tabs or of a visit off the record is. */
   val recorded get() = !private && !tor && visit == null
   /** HTTPS can still ask for an off-the-record visit until the response commits. */

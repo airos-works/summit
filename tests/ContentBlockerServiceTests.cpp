@@ -721,19 +721,26 @@ int main(int argc, char** argv)
     if (phase == "second") {
         // Pages the lists block whole (#636): the bundled Badware risks list
         // has ||vlc.de^$doc; its exceptions and the user's choices win.
-        const auto block = service.PageBlockedBy("https://www.vlc.de/download", false);
+        const auto block = service.PageBlockedBy("https://www.vlc.de/download", BrowsingKind::Ordinary);
         Expect(block.list == "ublock-badware" && block.dangerous && !block.title.empty(), "badware page blocked: " + block.list);
-        Expect(service.PageBlockedBy("https://www.videolan.org/", false).empty(), "a page not on the lists");
-        Expect(service.PageBlockedBy("https://grab.onelink.me/x?af_dp=grab%3A%2F%2Fopen%3Fa", false).empty(), "an exception wins");
-        service.SetPageAllowed("https://vlc.de/", true);
-        Expect(!service.PageBlockedBy("https://vlc.de/", false).empty(), "a private visit anyway is not a normal one's");
-        Expect(service.PageBlockedBy("https://vlc.de/", true).empty() && service.PageBlockedBy("https://vlc.de/").empty(),
-            "a private visit anyway");
+        Expect(service.PageBlockedBy("https://www.videolan.org/", BrowsingKind::Ordinary).empty(), "a page not on the lists");
+        Expect(service.PageBlockedBy("https://grab.onelink.me/x?af_dp=grab%3A%2F%2Fopen%3Fa", BrowsingKind::Ordinary).empty(), "an exception wins");
+        service.SetPageAllowed("https://vlc.de/", BrowsingKind::Private);
+        Expect(!service.PageBlockedBy("https://vlc.de/", BrowsingKind::Ordinary).empty(), "a private visit anyway is not a normal one's");
+        Expect(service.PageBlockedBy("https://vlc.de/", BrowsingKind::Private).empty(), "a private visit anyway");
+        Expect(!service.PageBlockedBy("https://vlc.de/", BrowsingKind::Tor).empty(), "nor a Tor window's");
+        Expect(!service.PageBlockedBy("https://vlc.de/", std::nullopt).empty(), "it counts for nobody else");
+        service.SetPageAllowed("https://audacity.de/", BrowsingKind::Tor);
+        service.WindowsClosed(BrowsingKind::Tor);
+        Expect(!service.PageBlockedBy("https://audacity.de/", BrowsingKind::Tor).empty() && service.PageBlockedBy("https://vlc.de/", BrowsingKind::Private).empty(),
+            "gone with the Tor windows, the private one stays");
         service.SetPrivateSessions(true);
         service.SetPrivateSessions(false);
-        Expect(!service.PageBlockedBy("https://vlc.de/", true).empty(), "forgotten when private sessions end");
-        service.SetPageAllowed("https://www.vlc.de/x", false);
-        Expect(service.PageBlockedBy("https://vlc.de/", false).empty(), "visit anyway remembered");
+        Expect(!service.PageBlockedBy("https://vlc.de/", BrowsingKind::Private).empty(), "forgotten when private sessions end");
+        service.SetPageAllowed("https://www.vlc.de/x", BrowsingKind::Ordinary);
+        Expect(service.PageBlockedBy("https://vlc.de/", BrowsingKind::Ordinary).empty(), "visit anyway remembered");
+        Expect(!service.PageBlockedBy("https://vlc.de/", BrowsingKind::Private).empty() && !service.PageBlockedBy("https://vlc.de/", BrowsingKind::Tor).empty(),
+            "for ordinary windows only");
         std::string settings;
         {
             std::ifstream in(state / "settings.json");
@@ -743,26 +750,26 @@ int main(int argc, char** argv)
         }
         Expect(settings.find("\"pagesAllowed\"") != std::string::npos && settings.find("\"vlc.de\"") != std::string::npos,
             "visit anyway saved with the profile");
-        service.SetPageAllowed("https://vlc.de/", false, false);
-        Expect(!service.PageBlockedBy("https://vlc.de/", false).empty(), "forgotten");
-        service.SetPageAllowed("https://vlc.de/", false);
-        service.SetPageAllowed("https://audacity.de/", false);
+        service.SetPageAllowed("https://vlc.de/", BrowsingKind::Ordinary, false);
+        Expect(!service.PageBlockedBy("https://vlc.de/", BrowsingKind::Ordinary).empty(), "forgotten");
+        service.SetPageAllowed("https://vlc.de/", BrowsingKind::Ordinary);
+        service.SetPageAllowed("https://audacity.de/", BrowsingKind::Ordinary);
         service.ForgetSite("vlc.de");
-        Expect(!service.PageBlockedBy("https://vlc.de/", false).empty() && service.PageBlockedBy("https://audacity.de/", false).empty(),
+        Expect(!service.PageBlockedBy("https://vlc.de/", BrowsingKind::Ordinary).empty() && service.PageBlockedBy("https://audacity.de/", BrowsingKind::Ordinary).empty(),
             "Forget This Site forgets its visit anyway only");
         service.ForgetSite("audacity.de");
         service.PassPageBriefly("http://vlc.de/");
-        Expect(service.PageBlockedBy("https://vlc.de/").empty() && service.PageBlockedBy("http://www.vlc.de/a").empty()
-                && !service.PageBlockedBy("https://audacity.de/").empty(), "a site passed for a while");
+        Expect(service.PageBlockedBy("https://vlc.de/", std::nullopt).empty() && service.PageBlockedBy("http://www.vlc.de/a", std::nullopt).empty()
+                && !service.PageBlockedBy("https://audacity.de/", std::nullopt).empty(), "a site passed for a while");
         service.SetPageSitesOff({ "audacity.de" });
-        Expect(service.PageBlockedBy("https://audacity.de/").empty(), "blocker off for the site");
+        Expect(service.PageBlockedBy("https://audacity.de/", std::nullopt).empty(), "blocker off for the site");
         service.SetPageSitesOff({ });
         service.SetLevel(contentblocker::Level::Off);
-        Expect(service.PageBlockedBy("https://audacity.de/", false).empty() && !service.PageBlockedBy("https://audacity.de/", true).empty(),
+        Expect(service.PageBlockedBy("https://audacity.de/", BrowsingKind::Ordinary).empty() && !service.PageBlockedBy("https://audacity.de/", BrowsingKind::Private).empty(),
             "Off: private sessions only");
         service.SetLevel(contentblocker::Level::Standard);
         const auto started = std::chrono::steady_clock::now();
-        for (int i = 0; i < 10000; ++i) service.PageBlockedBy("https://www.example" + std::to_string(i) + ".com/articles/a-page?id=1", false);
+        for (int i = 0; i < 10000; ++i) service.PageBlockedBy("https://www.example" + std::to_string(i) + ".com/articles/a-page?id=1", BrowsingKind::Ordinary);
         std::printf("page check: %.2f us a navigation\n",
             std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count() / 10000);
         // Web fonts (#639): a blocked font file is the fonts list's, only

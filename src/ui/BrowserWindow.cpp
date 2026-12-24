@@ -10107,12 +10107,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // A download from a listed site (#435): stopped, as Chrome's
             // Safe Browsing stops one.
             if (const std::string url = message->GetString("url", ""); !url.empty()) {
-                const auto threat = SafeBrowsingService::Shared().Check(url);
+                BMessenger view;
+                Tab* tab = message->FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
+                if (!tab) tab = ActiveTab();
+                const auto threat = SafeBrowsingService::Shared().Check(url, tab ? KindOf(*tab) : BrowsingKindOf(fPrivate, fTor));
                 if (threat != safebrowsing::Threat::None) {
                     cancelDownload();
-                    BMessenger view;
-                    Tab* tab = message->FindMessenger("view", &view) == B_OK ? FindTab(view) : nullptr;
-                    if (!tab) tab = ActiveTab();
                     if (!Unrecorded(tab)) PrivacyStatsService::Shared().RecordDangerousBlocked();
                     if (tab) {
                         tab->notice = "Summit stopped a download from " + DisplayText(linkprivacy::HostOf(url), 80)

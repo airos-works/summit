@@ -1,4 +1,5 @@
 #pragma once
+#include "BrowsingKind.h"
 #include "core/ContentBlocker.h"
 #include <atomic>
 #include <chrono>
@@ -232,10 +233,10 @@ public:
     // url before it is requested, and its title; empty when none does. Not
     // when the user chose to visit the site anyway (SetPageAllowed), its
     // blocker is off (SetPageSitesOff), or the lists are not in use for the
-    // page: privateSession says whose page it is, or nothing when that is
+    // page: kind says whose page it is, or nothing when that is
     // not known (air/OS's engine check: the lists apply when any session
-    // uses them, and the window lets a page through for a session that does
-    // not, PassPageBriefly). Any thread; a few microseconds.
+    // uses them, ordinary windows' choices count, and the window lets a page
+    // through for a session that does not use them, PassPageBriefly). Any thread; a few microseconds.
     struct PageBlock {
         std::string list, title;
         // A security list's (Badware risks, the malware and phishing URL
@@ -243,15 +244,16 @@ public:
         bool dangerous = false;
         bool empty() const { return list.empty(); }
     };
-    PageBlock PageBlockedBy(const std::string& url, std::optional<bool> privateSession = std::nullopt) const;
+    PageBlock PageBlockedBy(const std::string& url, std::optional<BrowsingKind> kind) const;
     // A PageBlock's list and title for a list's name.
     PageBlock PageBlockOf(const std::string& list) const;
     // The warning's Visit This Site Anyway: the site's (CrossSiteCookieSite)
     // pages are not stopped again, as long as the profile keeps it
-    // (settings.json, "pagesAllowed") for a normal session, until private
-    // sessions end (SetPrivateSessions(false)) for a private one. allowed
-    // false forgets it (the shield panel's Forget).
-    void SetPageAllowed(const std::string& url, bool privateSession, bool allowed = true);
+    // (settings.json, "pagesAllowed") for an ordinary window, until the last
+    // window of the kind closes (WindowsClosed) for a private or a Tor one.
+    // allowed false forgets it, whatever the kind (the shield panel's Forget).
+    void SetPageAllowed(const std::string& url, BrowsingKind, bool allowed = true);
+    void WindowsClosed(BrowsingKind);
     // Forget This Site: the choices settings.json keeps for a registrable
     // domain and its hosts (pagesAllowed, embedSites).
     void ForgetSite(const std::string& site);
@@ -432,7 +434,8 @@ private:
     // are.
     mutable std::mutex fPageMutex;
     std::shared_ptr<const contentblocker::DocumentBlocks> fPages;
-    std::set<std::string> fPagesAllowed, fPagesAllowedPrivate, fPageSitesOff;
+    std::set<std::string> fPagesAllowed, fPageSitesOff;
+    PerBrowsingKind<std::set<std::string>> fPagesAllowedHere; // private and Tor windows'
     std::map<std::string, std::chrono::steady_clock::time_point> fPagesPassed;
     std::thread fThread;
 };

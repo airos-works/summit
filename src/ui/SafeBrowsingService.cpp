@@ -43,11 +43,11 @@ int64 Now() { return int64(std::time(nullptr)); }
 const char* EngineCheck(const char* url, void*)
 {
     const std::string address = url ? url : "";
-    const auto threat = SafeBrowsingService::Shared().Check(address);
+    const auto threat = SafeBrowsingService::Shared().Listed(address);
     if (threat != Threat::None) return safebrowsing::ThreatName(threat);
     // Pages the filter lists block whole (#636): the window asks the
     // blocker which list, for the tab's session.
-    if (!ContentBlockerService::Shared().PageBlockedBy(address).empty()) return "blocked-page";
+    if (!ContentBlockerService::Shared().PageBlockedBy(address, std::nullopt).empty()) return "blocked-page";
     return nullptr;
 }
 
@@ -251,15 +251,38 @@ void SafeBrowsingService::Stop()
     if (fThread.joinable()) fThread.join();
 }
 
-safebrowsing::Threat SafeBrowsingService::Check(std::string_view url) const
+safebrowsing::Threat SafeBrowsingService::Check(std::string_view url, BrowsingKind kind) const
 {
     if (!fEnabled || fStopping) return Threat::None;
-    return fDatabase.Check(url);
+    return fDatabase.Check(url, kind);
 }
 
-void SafeBrowsingService::AllowURL(std::string_view url)
+safebrowsing::Threat SafeBrowsingService::Listed(std::string_view url) const
 {
-    fDatabase.AllowURL(url);
+    if (!fEnabled || fStopping) return Threat::None;
+    const auto threat = fDatabase.Listed(url);
+    if (threat == Threat::None) return threat;
+    std::lock_guard lock(fPassedMutex);
+    const auto passed = fPassed.find(std::string(url.substr(0, url.find('#'))));
+    return passed != fPassed.end() && passed->second > std::chrono::steady_clock::now() ? Threat::None : threat;
+}
+
+void SafeBrowsingService::PassBriefly(const std::string& url)
+{
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard lock(fPassedMutex);
+    std::erase_if(fPassed, [&](const auto& entry) { return entry.second <= now; });
+    fPassed[url.substr(0, url.find('#'))] = now + std::chrono::seconds(10);
+}
+
+void SafeBrowsingService::AllowURL(std::string_view url, BrowsingKind kind)
+{
+    fDatabase.AllowURL(url, kind);
+}
+
+void SafeBrowsingService::WindowsClosed(BrowsingKind kind)
+{
+    fDatabase.WindowsClosed(kind);
 }
 
 void SafeBrowsingService::SetEnabled(bool enabled)

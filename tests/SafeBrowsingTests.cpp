@@ -136,29 +136,46 @@ int main()
         database.SetList(List::Phishing, HashList(ParseList(text)));
         database.SetList(List::Malware, HashList(ParseList("! URLhaus\n||mal.example/x/payload.exe^$all\n9.8.7.6\n")));
         Expect(database.Count(List::Phishing) == 3, "three phishing entries");
-        Expect(database.Check("https://phish.example/") == Threat::Phishing, "a listed host");
-        Expect(database.Check("https://www.PHISH.example:443/login?x=1#top") == Threat::Phishing, "a listed host's subdomain and page");
-        Expect(database.Check("https://shared.example/") == Threat::None, "the parent of a listed subdomain");
-        Expect(database.Check("https://sub.shared.example/a") == Threat::Phishing, "a listed subdomain");
-        Expect(database.Check("https://host.example/bad/page.html") == Threat::Phishing, "a page in a listed folder");
-        Expect(database.Check("https://host.example/good/") == Threat::None, "a page of the same host outside it");
-        Expect(database.Check("http://mal.example/x/payload.exe") == Threat::Malware, "a listed file");
-        Expect(database.Check("http://mal.example/x/PAYLOAD.EXE?dl=1") == Threat::Malware, "the file with a query, in capitals");
-        Expect(database.Check("http://mal.example/x/other.exe") == Threat::None, "another file there");
-        Expect(database.Check("http://9.8.7.6:8080/i.sh") == Threat::Malware, "a listed IP address");
-        Expect(database.Check("http://0x9.8.7.6/") == Threat::Malware, "a listed IP address spelt in hex");
-        Expect(database.Check("about:blank") == Threat::None, "about:blank");
-        Expect(database.Check("file:///boot/home/phish.example") == Threat::None, "a file");
-        database.AllowURL("https://www.phish.example/login#top");
-        Expect(database.Check("https://www.phish.example/login") == Threat::None, "an allowed address");
+        Expect(database.Check("https://phish.example/", summit::BrowsingKind::Ordinary) == Threat::Phishing, "a listed host");
+        Expect(database.Check("https://www.PHISH.example:443/login?x=1#top", summit::BrowsingKind::Ordinary) == Threat::Phishing, "a listed host's subdomain and page");
+        Expect(database.Check("https://shared.example/", summit::BrowsingKind::Ordinary) == Threat::None, "the parent of a listed subdomain");
+        Expect(database.Check("https://sub.shared.example/a", summit::BrowsingKind::Ordinary) == Threat::Phishing, "a listed subdomain");
+        Expect(database.Check("https://host.example/bad/page.html", summit::BrowsingKind::Ordinary) == Threat::Phishing, "a page in a listed folder");
+        Expect(database.Check("https://host.example/good/", summit::BrowsingKind::Ordinary) == Threat::None, "a page of the same host outside it");
+        Expect(database.Check("http://mal.example/x/payload.exe", summit::BrowsingKind::Ordinary) == Threat::Malware, "a listed file");
+        Expect(database.Check("http://mal.example/x/PAYLOAD.EXE?dl=1", summit::BrowsingKind::Ordinary) == Threat::Malware, "the file with a query, in capitals");
+        Expect(database.Check("http://mal.example/x/other.exe", summit::BrowsingKind::Ordinary) == Threat::None, "another file there");
+        Expect(database.Check("http://9.8.7.6:8080/i.sh", summit::BrowsingKind::Ordinary) == Threat::Malware, "a listed IP address");
+        Expect(database.Check("http://0x9.8.7.6/", summit::BrowsingKind::Ordinary) == Threat::Malware, "a listed IP address spelt in hex");
+        Expect(database.Check("about:blank", summit::BrowsingKind::Ordinary) == Threat::None, "about:blank");
+        Expect(database.Check("file:///boot/home/phish.example", summit::BrowsingKind::Ordinary) == Threat::None, "a file");
+        database.AllowURL("https://www.phish.example/login#top", summit::BrowsingKind::Ordinary);
+        Expect(database.Check("https://www.phish.example/login", summit::BrowsingKind::Ordinary) == Threat::None, "an allowed address");
+        // A choice counts in windows of its kind, and closing the last one ends it.
+        {
+            using enum summit::BrowsingKind;
+            const char* page = "https://www.phish.example/login";
+            Expect(database.Check(page, Private) == Threat::Phishing && database.Check(page, Tor) == Threat::Phishing, "allowed in ordinary windows only");
+            Expect(database.Listed(page) == Threat::Phishing, "still listed for a window that is not known");
+            const char* second = "https://www.phish.example/second";
+            database.AllowURL(second, Private);
+            database.AllowURL("https://www.phish.example/third", Tor);
+            Expect(database.Check(second, Private) == Threat::None && database.Check(second, Ordinary) == Threat::Phishing
+                && database.Check(second, Tor) == Threat::Phishing, "allowed in private windows only");
+            database.WindowsClosed(Tor);
+            Expect(database.Check("https://www.phish.example/third", Tor) == Threat::Phishing && database.Check(second, Private) == Threat::None, "the Tor windows closed");
+            database.WindowsClosed(Private);
+            database.WindowsClosed(Ordinary);
+            Expect(database.Check(second, Private) == Threat::Phishing && database.Check(page, Ordinary) == Threat::None, "the private windows closed");
+        }
         for (const char* other : { "https://www.phish.example/", "https://www.phish.example/Login",
                  "https://www.phish.example/login?x", "https://www.phish.example:8443/login", "http://www.phish.example/login" })
-            Expect(database.Check(other) == Threat::Phishing, "other addresses on the same host still warn");
+            Expect(database.Check(other, summit::BrowsingKind::Ordinary) == Threat::Phishing, "other addresses on the same host still warn");
         Expect(database.AddTestEntry(Threat::Malware, "http://192.168.1.200:8890/test/malware.html"), "a test entry");
-        Expect(database.Check("http://192.168.1.200:8890/test/malware.html") == Threat::Malware, "a test address");
-        Expect(database.Check("http://192.168.1.200:8890/test/other.html") == Threat::None, "beside a test address");
+        Expect(database.Check("http://192.168.1.200:8890/test/malware.html", summit::BrowsingKind::Ordinary) == Threat::Malware, "a test address");
+        Expect(database.Check("http://192.168.1.200:8890/test/other.html", summit::BrowsingKind::Ordinary) == Threat::None, "beside a test address");
         database.SetList(List::Malware, HashList());
-        Expect(database.Check("http://192.168.1.200:8890/test/malware.html") == Threat::Malware, "test entries outlive list updates");
+        Expect(database.Check("http://192.168.1.200:8890/test/malware.html", summit::BrowsingKind::Ordinary) == Threat::Malware, "test entries outlive list updates");
     }
 
     // A phishing URL on a shared service must not list the whole service.
@@ -173,15 +190,15 @@ int main()
         database.SetList(List::PhishingURLs, HashList(ParseList(text, List::PhishingURLs)));
         Expect(database.Count(List::PhishingURLs) == 4, "only usable phishing URLs");
         for (const char* path : { "/SignIn", "/SignIn?from=1", "/a/../%53ignIn#top", "/?doc=One", "/team/", "/Doc?view=Two" })
-            Expect(database.Check(std::string("https://SHARED.example:443") + path) == Threat::Phishing, path);
+            Expect(database.Check(std::string("https://SHARED.example:443") + path, summit::BrowsingKind::Ordinary) == Threat::Phishing, path);
         for (const char* path : { "/", "/signin", "/other", "/?doc=one", "/team/member", "/Doc", "/Doc?view=two", "/Doc%3Fview=Two" })
-            Expect(database.Check(std::string("https://shared.example") + path) == Threat::None, path);
-        Expect(database.Check("https://other.shared.example/SignIn") == Threat::None, "another host");
-        database.AllowURL("https://shared.example/SignIn");
-        Expect(database.Check("https://shared.example/SignIn") == Threat::None, "allow one precise page");
-        Expect(database.Check("https://shared.example/?doc=One") == Threat::Phishing, "second listed page still blocked");
+            Expect(database.Check(std::string("https://shared.example") + path, summit::BrowsingKind::Ordinary) == Threat::None, path);
+        Expect(database.Check("https://other.shared.example/SignIn", summit::BrowsingKind::Ordinary) == Threat::None, "another host");
+        database.AllowURL("https://shared.example/SignIn", summit::BrowsingKind::Ordinary);
+        Expect(database.Check("https://shared.example/SignIn", summit::BrowsingKind::Ordinary) == Threat::None, "allow one precise page");
+        Expect(database.Check("https://shared.example/?doc=One", summit::BrowsingKind::Ordinary) == Threat::Phishing, "second listed page still blocked");
         database.SetList(List::Malware, HashList(ParseList("shared.example")));
-        Expect(database.Check("https://shared.example/?doc=One") == Threat::Malware, "malware still takes precedence");
+        Expect(database.Check("https://shared.example/?doc=One", summit::BrowsingKind::Ordinary) == Threat::Malware, "malware still takes precedence");
         database.SetList(List::Phishing, HashList(ParseList("phish.example")));
         Expect(database.Count(List::PhishingURLs) == 4, "replacing domains preserves pages");
     }
@@ -223,7 +240,7 @@ int main()
         reply = { 200, "||shared.example^$all", "other", "other" };
         feed.urls.push_back("https://other.example/addresses");
         Expect(!update() && validators.back().empty(), "ignore a list without pages, no validators on alternate");
-        Expect(feed.etag == "tag" && database.Check("https://shared.example/SignIn") == Threat::Phishing, "keep last good rules");
+        Expect(feed.etag == "tag" && database.Check("https://shared.example/SignIn", summit::BrowsingKind::Ordinary) == Threat::Phishing, "keep last good rules");
         database.SetList(List::PhishingURLs, HashList());
         reply = { 304, "", "", "" };
         Expect(!update() && validators[validators.size() - 2].empty(), "no 304 when cache not loaded");

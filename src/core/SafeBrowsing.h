@@ -1,4 +1,5 @@
 #pragma once
+#include "BrowsingKind.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -91,15 +92,21 @@ public:
     // malicious site to see the warning. Kept apart from the lists, so a
     // list update leaves it.
     bool AddTestEntry(Threat, std::string_view urlOrHost);
-    // "Visit This Site Anyway" allows just that address until Summit quits.
-    void AllowURL(std::string_view url);
+    // "Visit This Site Anyway" allows just that address, in windows of the
+    // kind where it was chosen.
+    void AllowURL(std::string_view url, BrowsingKind);
+    // The last window of the kind closed: its choices go (ordinary windows'
+    // stay until Summit quits).
+    void WindowsClosed(BrowsingKind);
     // The list that has url (http or https), malware before phishing; None
     // for addresses on no list, allowed addresses, and other schemes.
-    Threat Check(std::string_view url) const;
+    Threat Check(std::string_view url, BrowsingKind) const;
+    // The same where the kind of the window is not known: nobody's choice counts.
+    Threat Listed(std::string_view url) const;
 private:
     mutable std::shared_mutex fMutex;
     std::array<HashList, static_cast<size_t>(List::Count)> fLists;
     std::vector<std::pair<uint64_t, Threat>> fTests;
-    std::set<uint64_t> fAllowed;
+    PerBrowsingKind<std::set<uint64_t>> fAllowed;
 };
 }

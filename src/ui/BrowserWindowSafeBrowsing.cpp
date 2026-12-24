@@ -196,11 +196,11 @@ ContactQuestion BrowserWindow::QuestionFor(const Tab& tab, const std::string& ur
 {
     ContactFacts facts;
     if (!Unrecorded(tab) && fWebApp.empty()) facts.asksForOffTheRecord = AsksForOffTheRecord;
-    facts.dangerous = [](const std::string& address) { return SafeBrowsingService::Shared().Check(address) != safebrowsing::Threat::None; };
+    facts.dangerous = [&](const std::string& address) { return SafeBrowsingService::Shared().Check(address, KindOf(tab)) != safebrowsing::Threat::None; };
     facts.blockedPage = [&](const std::string& address) {
         const auto choices = ShieldChoicesFor(CrossSiteCookieSite(address), Unrecorded(tab));
         return !choices.shields.off && !choices.blockerOff
-            && !ContentBlockerService::Shared().PageBlockedBy(address, Unrecorded(tab)).empty();
+            && !ContentBlockerService::Shared().PageBlockedBy(address, KindOf(tab)).empty();
     };
     return QuestionBeforeContact(url, facts);
 }
@@ -231,7 +231,7 @@ bool BrowserWindow::AskBeforeContact(Tab& tab, const std::string& url)
         return false;
 #endif
     case ContactQuestion::Dangerous:
-        stopped.AddString("reason", safebrowsing::ThreatName(SafeBrowsingService::Shared().Check(url)));
+        stopped.AddString("reason", safebrowsing::ThreatName(SafeBrowsingService::Shared().Check(url, KindOf(tab))));
         break;
     default:
         stopped.AddString("reason", "blocked-page");
@@ -267,7 +267,7 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             auto& blocker = ContentBlockerService::Shared();
             const auto choices = ShieldChoicesFor(CrossSiteCookieSite(url), Unrecorded(*tab));
             const auto block = choices.shields.off || choices.blockerOff ? ContentBlockerService::PageBlock()
-                : blocker.PageBlockedBy(url, Unrecorded(*tab));
+                : blocker.PageBlockedBy(url, KindOf(*tab));
             if (block.empty()) {
                 if (!frame) {
                     blocker.PassPageBriefly(url);
@@ -289,6 +289,13 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
             }
             if (!Unrecorded(*tab) && !tab->container && block.dangerous) PrivacyStatsService::Shared().RecordDangerousBlocked();
             ShowSafetyWarning(*tab, url, reason);
+            return true;
+        }
+        // The engine's check does not know the tab: the page may have been let
+        // through in windows of this kind.
+        if (!frame && SafeBrowsingService::Shared().Check(url, KindOf(*tab)) == safebrowsing::Threat::None) {
+            SafeBrowsingService::Shared().PassBriefly(url);
+            if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
             return true;
         }
         if (!Unrecorded(*tab) && !tab->container) PrivacyStatsService::Shared().RecordDangerousBlocked();
@@ -318,10 +325,12 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         if (tab->safetyReason.starts_with(kBlockedPage))
             // A page the filter lists block (#636): the site, kept with the
             // profile (a private window's until its session ends).
-            ContentBlockerService::Shared().SetPageAllowed(url, Unrecorded(*tab));
-        else
-            // Only this address is allowed until Summit quits.
-            SafeBrowsingService::Shared().AllowURL(url);
+            ContentBlockerService::Shared().SetPageAllowed(url, KindOf(*tab));
+        else {
+            // Only this address, in windows of this kind.
+            SafeBrowsingService::Shared().AllowURL(url, KindOf(*tab));
+            SafeBrowsingService::Shared().PassBriefly(url);
+        }
         RemoveSafetyWarning(*tab);
         if (PrepareTabNavigation(*tab)) LoadForPage(*tab, url);
         return true;
@@ -336,7 +345,7 @@ void BrowserWindow::UpdateSafetyWarning(Tab& tab)
     // Engines without the navigation check: a listed page is stopped as soon
     // as the tab says it loads it, before it can show anything.
     if (!SafeBrowsingService::EngineChecks() && tab.loading && tab.url != tab.safetyURL) {
-        const auto threat = SafeBrowsingService::Shared().Check(tab.url);
+        const auto threat = SafeBrowsingService::Shared().Check(tab.url, KindOf(tab));
         if (threat != safebrowsing::Threat::None) {
             tab.view->Stop();
             ShowSafetyWarning(tab, tab.url, safebrowsing::ThreatName(threat));

@@ -194,8 +194,8 @@ void ContentBlockerService::SetPrivateSessions(bool open)
 {
     if (!open) {
         // Visit anyway in a private window lasts as long as its session.
-        std::lock_guard pageLock(fPageMutex);
-        fPagesAllowedPrivate.clear();
+        WindowsClosed(BrowsingKind::Private);
+        WindowsClosed(BrowsingKind::Tor);
     }
     if (fPrivateSessions.exchange(open) == open || fLevel.load() != Level::Off) return;
     {
@@ -603,10 +603,10 @@ void ContentBlockerService::AnswerRegionalOffer(bool accept)
         for (const auto& list : offer) SetListEnabled(list.name, true);
 }
 
-ContentBlockerService::PageBlock ContentBlockerService::PageBlockedBy(const std::string& url, std::optional<bool> privateSession) const
+ContentBlockerService::PageBlock ContentBlockerService::PageBlockedBy(const std::string& url, std::optional<BrowsingKind> kind) const
 {
     // Private and Tor sessions block at Standard at least (#463).
-    if (fLevel.load() == Level::Off && !(privateSession ? *privateSession : fPrivateSessions.load())) return { };
+    if (fLevel.load() == Level::Off && !(kind ? *kind != BrowsingKind::Ordinary : fPrivateSessions.load())) return { };
     if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return { };
     std::shared_ptr<const contentblocker::DocumentBlocks> pages;
     {
@@ -622,8 +622,8 @@ ContentBlockerService::PageBlock ContentBlockerService::PageBlockedBy(const std:
         const std::string site = CrossSiteCookieSite(url);
         std::lock_guard pageLock(fPageMutex);
         const auto passed = fPagesPassed.find(site);
-        if ((passed != fPagesPassed.end() && passed->second > std::chrono::steady_clock::now()) || fPageSitesOff.count(site) || fPagesAllowed.count(site)
-            || (privateSession.value_or(true) && fPagesAllowedPrivate.count(site)))
+        if ((passed != fPagesPassed.end() && passed->second > std::chrono::steady_clock::now()) || fPageSitesOff.count(site)
+            || (kind.value_or(BrowsingKind::Ordinary) == BrowsingKind::Ordinary ? fPagesAllowed.count(site) : fPagesAllowedHere[*kind].count(site)))
             return { };
     }
     return PageBlockOf(list);
@@ -647,7 +647,13 @@ ContentBlockerService::PageBlock ContentBlockerService::PageBlockOf(const std::s
     return block;
 }
 
-void ContentBlockerService::SetPageAllowed(const std::string& url, bool privateSession, bool allowed)
+void ContentBlockerService::WindowsClosed(BrowsingKind kind)
+{
+    std::lock_guard pageLock(fPageMutex);
+    fPagesAllowedHere.WindowsClosed(kind);
+}
+
+void ContentBlockerService::SetPageAllowed(const std::string& url, BrowsingKind kind, bool allowed)
 {
     const std::string site = CrossSiteCookieSite(url);
     if (site.empty()) return;
@@ -656,10 +662,10 @@ void ContentBlockerService::SetPageAllowed(const std::string& url, bool privateS
     {
         std::lock_guard pageLock(fPageMutex);
         if (!allowed) {
-            fPagesAllowedPrivate.erase(site);
+            for (const auto one : kBrowsingKinds) fPagesAllowedHere[one].erase(site);
             changed = fPagesAllowed.erase(site) > 0;
-        } else if (privateSession)
-            fPagesAllowedPrivate.insert(site);
+        } else if (kind != BrowsingKind::Ordinary)
+            fPagesAllowedHere[kind].insert(site);
         else
             changed = fPagesAllowed.size() < 10000 && fPagesAllowed.insert(site).second;
     }
@@ -677,7 +683,7 @@ void ContentBlockerService::ForgetSite(const std::string& site)
         size_t pages = 0;
         {
             std::lock_guard pageLock(fPageMutex);
-            std::erase_if(fPagesAllowedPrivate, ofSite);
+            for (const auto one : kBrowsingKinds) std::erase_if(fPagesAllowedHere[one], ofSite);
             pages = std::erase_if(fPagesAllowed, ofSite);
         }
         if (pages && !fDirectory.empty()) SaveSettings();

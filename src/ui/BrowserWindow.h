@@ -1,5 +1,6 @@
 #pragma once
 #include "core/BuildTarget.h"
+#include "core/BrowsingKind.h"
 #include "core/BeforeContact.h"
 #include "core/AutoPictureInPicture.h"
 #include "core/DarkPages.h"
@@ -641,6 +642,8 @@ private:
     bool Unrecorded(const Tab&) const { return fPrivate; }
     bool Unrecorded(const Tab*) const { return fPrivate; }
 #endif
+    // Whose answers count for the tab (a warning passed over, for instance).
+    BrowsingKind KindOf(const Tab& tab) const { return BrowsingKindOf(Unrecorded(tab), fTor); }
 #if SUMMIT_MODERN_WEBKIT
     Tab* FindTab(const BMessenger& view);
     void WebKitStateChanged(const BMessage& message);
