@@ -59,13 +59,11 @@ jobs:
           echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' \
             | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends clang-21 lld-21 llvm-21 pkgconf zstd bubblewrap xdg-dbus-proxy \
-            libglib2.0-dev libsoup-3.0-dev glib-networking libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-            libgstreamer-plugins-bad1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
-            libharfbuzz-dev libfontconfig-dev libxslt1-dev libsqlite3-dev libwebp-dev libwoff-dev liblcms2-dev \
-            libepoxy-dev libgbm-dev libdrm-dev libegl-dev libgles-dev libgl1-mesa-dri libegl-mesa0 libwayland-dev \
-            libxkbcommon-dev libinput-dev libudev-dev libseccomp-dev libgcrypt20-dev libtasn1-6-dev libatspi2.0-dev \
-            libsystemd-dev libmanette-0.2-dev libhyphen-dev libenchant-2-dev > /dev/null
+          # What the engine links: the build container's list.
+          libs=$(sed -n '/^ARG LIBS="/,/"$/p' tools/linux/Dockerfile | sed 's/^ARG LIBS="//; s/[\\"]//g')
+          # shellcheck disable=SC2086
+          sudo apt-get install -y -q --no-install-recommends clang-21 lld-21 llvm-21 pkgconf zstd bubblewrap \
+            xdg-dbus-proxy gstreamer1.0-plugins-base gstreamer1.0-plugins-good libgl1-mesa-dri libegl-mesa0 $libs > /dev/null
           for tool in clang ld.lld llvm-profdata; do sudo ln -sf "/usr/bin/$tool-21" "/usr/local/bin/$tool"; done
       - name: Benchmarks
         run: |
