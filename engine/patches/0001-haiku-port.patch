@@ -164516,10 +164516,10 @@ index 7530328af8692091f4c1cc74ecf4c1207ea5702f..1ee9d1093fbe1a4ca55ac3ccca5949cd
      void destroyPrivateClickMeasurementStore(CompletionHandler<void()>&&);
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp b/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
-index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c20d530184794c052ee8c516481a02a937ff2803 100644
+index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb80f5901b6 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
-@@ -30,6 +30,11 @@
+@@ -30,8 +30,18 @@
  #include "NetworkConnectionToWebProcess.h"
  #include "NetworkProcess.h"
  #include "NetworkSession.h"
@@ -164530,11 +164530,66 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c20d530184794c052ee8c516481a02a9
 +#endif
  #include "WebSocketChannelMessages.h"
  #include "WebSocketTask.h"
++#if USE(SUMMIT)
++#include <WebCore/LocalNetworkAccess.h>
++#include <WebCore/ResourceError.h>
++#include <WebCore/SecurityOrigin.h>
++#endif
  #include <wtf/TZoneMallocInlines.h>
-@@ -110,10 +115,46 @@ void NetworkSocketChannel::close(int32_t code, const String& reason)
+ 
+ #if PLATFORM(COCOA)
+@@ -59,6 +69,10 @@ NetworkSocketChannel::NetworkSocketChannel(NetworkConnectionToWebProcess& connec
+     , m_session(session)
+     , m_errorTimer(*this, &NetworkSocketChannel::sendDelayedError)
+     , m_webPageProxyID(webPageProxyID)
++#if USE(SUMMIT)
++    , m_frameIDSummit(frameID)
++    , m_clientOriginSummit(clientOrigin)
++#endif
+ {
+     if (!session)
+         return;
+@@ -110,11 +124,84 @@ void NetworkSocketChannel::close(int32_t code, const String& reason)
      finishClosingIfPossible();
  }
  
++#if USE(SUMMIT)
++std::expected<std::optional<ClientOrigin>, ResourceError> NetworkSocketChannel::localNetworkAccessSummit(const ResourceRequest& request, IPAddressSpace space) const
++{
++    Ref connection = m_connectionToWebProcess.get();
++    if (!canDetermineConnectionAddressSpace() || !connection->localNetworkAccessEnabled())
++        return std::nullopt;
++    auto url = request.url();
++    url.setProtocol(url.protocolIs("wss"_s) ? "https"_s : "http"_s);
++    auto sourceOrigin = m_clientOriginSummit.clientOrigin;
++    auto topOrigin = m_clientOriginSummit.topOrigin;
++    auto record = m_frameIDSummit ? connection->localNetworkAccessFrameRecordSummit(*m_frameIDSummit, std::nullopt, sourceOrigin) : std::nullopt;
++    auto clientSpace = IPAddressSpace::Public;
++    if (record && record->origin == sourceOrigin) {
++        if (record->addressSpace != IPAddressSpace::Unknown)
++            clientSpace = record->addressSpace;
++    } else if (auto worker = connection->localNetworkAccessWorkerSummit(m_workerIdentifierSummit)) {
++        // A service worker or shared worker has no frame record (#551, #555).
++        sourceOrigin = worker->origin;
++        topOrigin = worker->topOrigin;
++        if (worker->addressSpace != IPAddressSpace::Unknown)
++            clientSpace = worker->addressSpace;
++    }
++    if (connection->extensionMayReachSummit(sourceOrigin, url))
++        return std::nullopt;
++    bool secureClient = !sourceOrigin.isOpaque() && shouldTreatAsPotentiallyTrustworthy(sourceOrigin.toURL());
++    ClientOrigin clientOrigin { topOrigin, sourceOrigin };
++    auto requirement = checkLocalNetworkAccess(request, url, space, clientSpace, secureClient, clientOrigin, true, true);
++    if (requirement && *requirement == LocalNetworkAccessRequirement::None)
++        return std::nullopt;
++    if (NetworkConnectionToWebProcess::isExtensionOriginSummit(sourceOrigin))
++        return makeUnexpected(ResourceError { "WebKitErrorDomain"_s, 0, request.url(), "the address is on the local network and the extension has no permission for this host (host_permissions in its manifest)"_s, ResourceError::Type::AccessControl });
++    if (!requirement)
++        return makeUnexpected(WTF::move(requirement.error()));
++    return clientOrigin;
++}
++#endif
++
 +#if USE(SOUP) && USE(SUMMIT)
 +void NetworkSocketChannel::proxyChangedSummit()
 +{
@@ -164560,8 +164615,8 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c20d530184794c052ee8c516481a02a9
 +void NetworkSocketChannel::setWebRequestLoadInfoHaiku(ResourceLoadInfo&& loadInfo)
 +{
 +    m_webRequestLoadInfoHaiku = std::make_unique<ResourceLoadInfo>(WTF::move(loadInfo));
-+}
-+
+ }
+ 
 +void NetworkSocketChannel::sendWebRequestCompletionHaiku(const ResourceError& error)
 +{
 +    // onCompleted once the connection is open, onErrorOccurred when the
@@ -164573,12 +164628,13 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c20d530184794c052ee8c516481a02a9
 +    loadInfo.eventTimestamp = WallTime::now();
 +    if (RefPtr parent = NetworkProcess::singleton().parentProcessConnection())
 +        parent->send(Messages::NetworkProcessProxy::ResourceLoadDidCompleteWithError(m_webPageProxyID, loadInfo, error.isNull() && m_webRequestResponseHaiku ? *m_webRequestResponseHaiku : ResourceResponse { }, error), 0);
- }
++}
 +#endif
- 
++
  void NetworkSocketChannel::didReceiveText(const String& text)
  {
-@@ -127,6 +168,14 @@ void NetworkSocketChannel::didReceiveBinaryData(std::span<const uint8_t> data)
+     send(Messages::WebSocketChannel::DidReceiveText { text });
+@@ -127,6 +214,14 @@ void NetworkSocketChannel::didReceiveBinaryData(std::span<const uint8_t> data)
  
  void NetworkSocketChannel::didClose(unsigned short code, const String& reason)
  {
@@ -164593,7 +164649,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c20d530184794c052ee8c516481a02a9
      if (m_errorTimer.isActive()) {
          m_closeInfo = std::make_pair(code, reason);
          return;
-@@ -152,11 +201,32 @@ void NetworkSocketChannel::sendDelayedError()
+@@ -152,11 +247,32 @@ void NetworkSocketChannel::sendDelayedError()
  
  void NetworkSocketChannel::didSendHandshakeRequest(ResourceRequest&& request)
  {
@@ -164627,18 +164683,25 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c20d530184794c052ee8c516481a02a9
      send(Messages::WebSocketChannel::DidReceiveHandshakeResponse { response });
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkSocketChannel.h b/Source/WebKit/NetworkProcess/NetworkSocketChannel.h
-index bc6bb2f7a7c41191103b875f0e53c4f06864347d..d8052a76a40c768e08e8db5aec0f19424e702230 100644
+index bc6bb2f7a7c41191103b875f0e53c4f06864347d..f595470cdf7ddc26161d1e005b27e3915f9cb3d5 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSocketChannel.h
 +++ b/Source/WebKit/NetworkProcess/NetworkSocketChannel.h
-@@ -29,6 +29,7 @@
+@@ -29,10 +29,14 @@
  #include "MessageSender.h"
  #include "SharedPreferencesForWebProcess.h"
  #include "WebPageProxyIdentifier.h"
++#include <WebCore/ClientOrigin.h>
 +#include <WebCore/FetchingWorkerIdentifier.h>
  #include <WebCore/FrameIdentifier.h>
++#include <WebCore/IPAddressSpace.h>
  #include <WebCore/PageIdentifier.h>
  #include <WebCore/Timer.h>
-@@ -42,6 +43,7 @@ namespace WebCore {
+ #include <WebCore/WebSocketIdentifier.h>
++#include <expected>
+ #include <pal/SessionID.h>
+ #include <wtf/CompletionHandler.h>
+ #include <wtf/TZoneMalloc.h>
+@@ -42,6 +46,7 @@ namespace WebCore {
  struct ClientOrigin;
  enum class AdvancedPrivacyProtections : uint16_t;
  enum class StoredCredentialsPolicy : uint8_t;
@@ -164646,7 +164709,7 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..d8052a76a40c768e08e8db5aec0f1942
  class ResourceRequest;
  class ResourceResponse;
  enum class IsInitiatedByWorker : bool;
-@@ -54,6 +56,8 @@ class Decoder;
+@@ -54,6 +59,8 @@ class Decoder;
  
  namespace WebKit {
  
@@ -164655,7 +164718,7 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..d8052a76a40c768e08e8db5aec0f1942
  class WebSocketTask;
  class NetworkConnectionToWebProcess;
  class NetworkProcess;
-@@ -74,6 +78,21 @@ public:
+@@ -74,6 +81,25 @@ public:
  
      friend class WebSocketTask;
  
@@ -164669,6 +164732,10 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..d8052a76a40c768e08e8db5aec0f1942
 +    // Network Access (#555): it has no frame record.
 +    void setWorkerIdentifierSummit(const WebCore::FetchingWorkerIdentifier& identifier) { m_workerIdentifierSummit = identifier; }
 +    const WebCore::FetchingWorkerIdentifier& workerIdentifierSummit() const LIFETIME_BOUND { return m_workerIdentifierSummit; }
++    // Local Network Access (#340), as NetworkResourceLoader::checkLocalNetworkAccess
++    // for a fetch: may the socket go on to an address of this space? Nothing: yes.
++    // An origin: when the person allows it to that one. Else the error.
++    std::expected<std::optional<WebCore::ClientOrigin>, WebCore::ResourceError> localNetworkAccessSummit(const WebCore::ResourceRequest&, WebCore::IPAddressSpace) const;
 +#endif
 +#if USE(SOUP) && USE(SUMMIT)
 +    void proxyChangedSummit();
@@ -164677,7 +164744,7 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..d8052a76a40c768e08e8db5aec0f1942
  private:
      NetworkSocketChannel(NetworkConnectionToWebProcess&, NetworkSession*, const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, const WebCore::ClientOrigin&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker);
  
-@@ -82,6 +101,9 @@ private:
+@@ -82,6 +108,9 @@ private:
      void didReceiveBinaryData(std::span<const uint8_t>);
      void didClose(unsigned short code, const String& reason);
      void didReceiveMessageError(String&&);
@@ -164687,12 +164754,14 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..d8052a76a40c768e08e8db5aec0f1942
      void didSendHandshakeRequest(WebCore::ResourceRequest&&);
      void didReceiveHandshakeResponse(WebCore::ResourceResponse&&);
  
-@@ -108,6 +130,16 @@ private:
+@@ -108,6 +137,18 @@ private:
      String m_errorMessage;
      std::optional<std::pair<unsigned short, String>> m_closeInfo;
      WebPageProxyIdentifier m_webPageProxyID;
 +#if USE(SUMMIT)
 +    WebCore::FetchingWorkerIdentifier m_workerIdentifierSummit;
++    std::optional<WebCore::FrameIdentifier> m_frameIDSummit;
++    WebCore::ClientOrigin m_clientOriginSummit;
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    void sendWebRequestCompletionHaiku(const WebCore::ResourceError&);
@@ -170186,7 +170255,7 @@ index 0000000000000000000000000000000000000000..6b5d02a6575f88c37652129def37e82d
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f81ee863f1 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..2aa088361d38e064e83c82fbb32aeea2b4430b6d 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -170711,24 +170780,27 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -466,11 +832,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
-     return std::nullopt;
+@@ -442,6 +808,7 @@ static ShouldStartHTTPRedirection shouldStartHTTPRedirection(const WebCore::Reso
+     return ShouldStartHTTPRedirection::Yes;
  }
  
++#if !USE(SUMMIT)
+ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+ {
+     auto* address = soup_message_get_remote_address(message);
+@@ -465,12 +832,24 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+     }
+     return std::nullopt;
+ }
++#endif
++
 +#if USE(SUMMIT)
 +static IPAddressSpace summitAddressSpace(NetworkSession& session, SoupMessage* message, const URL& url)
 +{
-+    // A local SOCKS or HTTP proxy is not the destination. Its resolver
-+    // sees the final address. Check literal IPs and localhost here.
-+    auto* address = soup_message_get_remote_address(message);
-+    if (G_IS_PROXY_ADDRESS(address) || static_cast<NetworkSessionSoup&>(session).isTorSummit()) {
-+        auto space = determineIPAddressSpace(url);
-+        return space == IPAddressSpace::Unknown ? IPAddressSpace::Public : space;
-+    }
-+    return session.classifyConnectionAddressSpace(remoteIPAddress(message), url);
++    return static_cast<NetworkSessionSoup&>(session).connectionAddressSpaceSummit(soup_message_get_remote_address(message), url);
 +}
 +#endif
-+
+ 
  void NetworkDataTaskSoup::didSendRequest(GRefPtr<GInputStream>&& inputStream)
  {
      m_response = ResourceResponse(m_soupMessage.get(), m_sniffedContentType);
@@ -170741,7 +170813,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +881,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +876,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -170789,7 +170861,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +935,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +930,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -170800,7 +170872,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +1064,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +1059,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -170817,7 +170889,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -646,6 +1085,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
+@@ -646,6 +1080,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
  
  void NetworkDataTaskSoup::completeAuthentication(const AuthenticationChallenge& challenge, const Credential& credential)
  {
@@ -170828,7 +170900,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      switch (challenge.protectionSpace().authenticationScheme()) {
      case ProtectionSpace::AuthenticationScheme::Default:
      case ProtectionSpace::AuthenticationScheme::HTTPBasic:
-@@ -698,6 +1141,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
+@@ -698,6 +1136,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
  void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  {
      ASSERT(m_soupMessage);
@@ -170839,7 +170911,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
          if (!m_initialCredential.isEmpty() || challenge.previousFailureCount()) {
              // The stored credential wasn't accepted, stop using it. There is a race condition
-@@ -744,6 +1191,14 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+@@ -744,6 +1186,14 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  
  void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
  {
@@ -170854,7 +170926,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
          if (m_state == State::Canceling || m_state == State::Completed) {
              cancelAuthentication(challenge);
-@@ -758,6 +1213,10 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+@@ -758,6 +1208,10 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
              return;
          }
  
@@ -170865,7 +170937,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
              if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
                  // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
-@@ -854,6 +1313,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -854,6 +1308,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      URL redirectedURL = URL(m_response.url(), m_response.httpHeaderField(HTTPHeaderName::Location).impl());
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
@@ -170875,7 +170947,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      request.setURL(WTF::move(redirectedURL));
  
      m_networkLoadMetrics.hasCrossOriginRedirect = m_networkLoadMetrics.hasCrossOriginRedirect || !SecurityOrigin::create(m_currentRequest.url())->canRequest(request.url(), WebCore::EmptyOriginAccessPatterns::singleton());
-@@ -914,11 +1376,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -914,11 +1371,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      clearRequest();
  
      auto response = ResourceResponse(m_response);
@@ -170897,7 +170969,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
          if (request.url().protocolIsInHTTPFamily()) {
              m_networkLoadMetrics.fetchStart = { };
              m_networkLoadMetrics.responseEnd = { };
-@@ -1093,6 +1564,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1559,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -170914,7 +170986,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1852,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1847,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -170935,7 +171007,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1877,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1872,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -170951,7 +171023,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +1971,32 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1966,32 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -170984,7 +171056,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      task->didStartRequest();
  }
  
-@@ -1495,6 +2020,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
+@@ -1495,6 +2015,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
  void NetworkDataTaskSoup::protocolUpgradedViaHSTS(SoupMessage* soupMessage)
  {
      m_response = ResourceResponse::syntheticRedirectResponse(m_currentRequest.url(), soupURIToURL(soup_message_get_uri(soupMessage)));
@@ -170995,7 +171067,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..ec6dc18346b72f59b6c08fa323ce92f8
      continueHTTPRedirection();
  }
  
-@@ -1543,6 +2072,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +2067,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -171248,10 +171320,10 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..74327540ee220804ca1cc97c025d98ba
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff137069ecb1 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f4dbccd93 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-@@ -26,17 +26,36 @@
+@@ -26,17 +26,38 @@
  #include "config.h"
  #include "NetworkSessionSoup.h"
  
@@ -171264,6 +171336,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
  #include "WebCookieManager.h"
  #include "WebSocketTaskSoup.h"
  #include <WebCore/DeprecatedGlobalSettings.h>
++#include <WebCore/DNS.h>
++#include <WebCore/IPAddressSpace.h>
 +#include <WebCore/ProtectionSpace.h>
  #include <WebCore/RegistrableDomain.h>
  #include <WebCore/ResourceRequest.h>
@@ -171288,7 +171362,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +84,26 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -65,6 +86,26 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -171315,7 +171389,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
  }
  
  NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -74,6 +113,20 @@ SoupSession* NetworkSessionSoup::soupSession() const
+@@ -74,6 +115,20 @@ SoupSession* NetworkSessionSoup::soupSession() const
      return m_networkSession->soupSession();
  }
  
@@ -171336,7 +171410,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
  void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, SoupCookiePersistentStorageType storageType)
  {
      CheckedPtr storageSession = networkStorageSession();
-@@ -86,6 +139,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -86,6 +141,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
          jar = adoptGRef(soup_cookie_jar_text_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      case SoupCookiePersistentStorageType::SQLite:
@@ -171347,7 +171421,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
          jar = adoptGRef(soup_cookie_jar_db_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      }
-@@ -96,7 +153,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -96,7 +155,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -171361,7 +171435,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
  }
  
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
-@@ -108,8 +171,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +173,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
@@ -171406,7 +171480,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +226,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +228,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -171424,7 +171498,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +251,370 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +253,384 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -171573,8 +171647,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
 +{
 +    static const bool partitions = g_strcmp0(g_getenv("SUMMIT_CONNECTION_PARTITION"), "0");
 +    return partitions;
- }
- 
++}
++
 +// SUMMIT_SITE_SESSIONS_LOG=1: the sites' SoupSessions as they are made and dropped.
 +static bool logsSiteSessionsSummit()
 +{
@@ -171683,8 +171757,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
 +    if (logsSiteSessionsSummit())
 +        fprintf(stderr, "Summit sites: session %" PRIu64 " dropped %s (no page at it)\n", m_sessionID.toUInt64(), makeUTF8CString(site).legacyCStringPointer());
 +    m_siteSessionsSummit.remove(found);
-+}
-+
+ }
+ 
 +static UTF8CString& userAcceptLanguagesSummit()
 +{
 +    static NeverDestroyed<UTF8CString> languages;
@@ -171758,6 +171832,20 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
 +        function(*entry.session);
 +}
 +
++IPAddressSpace NetworkSessionSoup::connectionAddressSpaceSummit(GSocketAddress* address, const URL& url) const
++{
++    if (G_IS_PROXY_ADDRESS(address) || isTorSummit()) {
++        auto space = determineIPAddressSpace(url);
++        return space == IPAddressSpace::Unknown ? IPAddressSpace::Public : space;
++    }
++    std::optional<IPAddress> connected;
++    if (G_IS_INET_SOCKET_ADDRESS(address)) {
++        GUniquePtr<char> text(g_inet_address_to_string(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(address))));
++        connected = IPAddress::fromString(String::fromUTF8(text.get()));
++    }
++    return classifyConnectionAddressSpace(connected, url);
++}
++
 +bool NetworkSessionSoup::isOnionHostSummit(StringView host)
 +{
 +    if (host.endsWith('.'))
@@ -171796,7 +171884,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..073581323fb8b840136698819ab6ff13
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-index a9d89e25d7196f428f5c7e46e1582644f922ad6d..b15c2e9db38eedbeb32a5b9997beebc805404ff6 100644
+index a9d89e25d7196f428f5c7e46e1582644f922ad6d..140f1bb29f8ba97d84e678f330a3d01f7fb85e13 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 @@ -26,14 +26,25 @@
@@ -171825,7 +171913,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..b15c2e9db38eedbeb32a5b9997beebc8
  class SoupNetworkSession;
  struct SoupNetworkProxySettings;
  }
-@@ -67,6 +78,79 @@ public:
+@@ -67,6 +78,83 @@ public:
      void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
      void setProxySettings(const WebCore::SoupNetworkProxySettings&);
  
@@ -171889,6 +171977,10 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..b15c2e9db38eedbeb32a5b9997beebc8
 +
 +    // A name under .onion (RFC 7686).
 +    static bool isOnionHostSummit(StringView host);
++    // Where a connection to the address leads, for Local Network Access. A
++    // proxy is not the destination, its resolver sees the final address: what
++    // the URL itself says counts there.
++    WebCore::IPAddressSpace connectionAddressSpaceSummit(GSocketAddress*, const URL&) const;
 +    // The site a request's circuit and SoupSession belong to: the
 +    // registrable domain (or host) of its top-level document, else of the
 +    // request itself; for a top-level document that is not on the web (an
@@ -171905,7 +171997,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..b15c2e9db38eedbeb32a5b9997beebc8
  private:
      RefPtr<WebSocketTask> createWebSocketTask(WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, NetworkSocketChannel&, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker) final;
      void clearCredentials(WallTime) final;
-@@ -74,6 +158,26 @@ private:
+@@ -74,6 +162,26 @@ private:
  
      const std::unique_ptr<WebCore::SoupNetworkSession> m_networkSession;
      bool m_persistentCredentialStorageEnabled { true };
@@ -174048,26 +174140,153 @@ index 0000000000000000000000000000000000000000..055998b2f88ab30742ff09d468cb3a6e
 +
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp
-index bfa64435c9e6eb5eb81979f595fbcbd2a1269459..8da72ed4fde1d99b971ebddeacd37e4a5e558765 100644
+index bfa64435c9e6eb5eb81979f595fbcbd2a1269459..967ba4b49b3c89620d536a7776c0fb341ee5d83c 100644
 --- a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.cpp
-@@ -108,6 +108,9 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, const WebCore::Resou
-         }, this);
- 
-     g_signal_connect(msg, "starting", G_CALLBACK(+[](SoupMessage* msg, WebSocketTask* task) {
+@@ -29,6 +29,14 @@
+ #include "NetworkProcess.h"
+ #include "NetworkSession.h"
+ #include "NetworkSocketChannel.h"
 +#if USE(SUMMIT)
++#include "NetworkSessionSoup.h"
++#include <WebCore/ClientOrigin.h>
++#include <WebCore/LocalNetworkAccess.h>
++#include <WebCore/PermissionState.h>
++#include <WebCore/ResourceError.h>
++#include <wtf/text/MakeString.h>
++#endif
+ #include <WebCore/AuthenticationChallenge.h>
+ #include <WebCore/HTTPParsers.h>
+ #include <WebCore/ResourceRequest.h>
+@@ -89,13 +97,49 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, const WebCore::Resou
+         return TRUE;
+     }), this);
+ 
+-    soup_session_websocket_connect_async(session, msg, nullptr, protocols.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
++#if USE(SUMMIT)
++    m_checkedRequestSummit = request;
++    // The address is known here, before the connection is made and before TLS.
++    g_signal_connect(msg, "network-event", G_CALLBACK(+[](SoupMessage*, GSocketClientEvent event, GIOStream* stream, WebSocketTask* task) {
++        if (event != G_SOCKET_CLIENT_CONNECTING || !G_IS_SOCKET_CONNECTION(stream))
++            return;
++        GRefPtr<GSocketAddress> address = adoptGRef(g_socket_connection_get_remote_address(G_SOCKET_CONNECTION(stream), nullptr));
++        // GLib starts to connect even when it was cancelled: not with a closed socket.
++        if (address && task->stopForLocalNetworkSummit(address.get()))
++            g_socket_close(g_socket_connection_get_socket(G_SOCKET_CONNECTION(stream)), nullptr);
++    }), this);
++#endif
++    g_signal_connect(msg, "starting", G_CALLBACK(+[](SoupMessage* msg, WebSocketTask* task) {
++#if USE(SUMMIT)
++        if (task->stopForLocalNetworkSummit(soup_message_get_remote_address(msg)))
++            return;
 +        task->m_connectLimitSummit.reset();
 +#endif
-         task->m_request.updateFromSoupMessageHeaders(soup_message_get_request_headers(msg));
-         protect(task->m_channel)->didSendHandshakeRequest(WTF::move(task->m_request));
-     }), this);
-@@ -262,8 +265,28 @@ void WebSocketTask::close(int32_t code, const String& reason)
++        task->m_request.updateFromSoupMessageHeaders(soup_message_get_request_headers(msg));
++        protect(task->m_channel)->didSendHandshakeRequest(WTF::move(task->m_request));
++    }), this);
++
++    m_session = session;
++    m_protocols = WTF::move(protocols);
++    connect();
++}
++
++void WebSocketTask::connect()
++{
++    soup_session_websocket_connect_async(m_session.get(), m_handshakeMessage.get(), nullptr, m_protocols.get(), RunLoopSourcePriority::AsyncIONetwork, m_cancellable.get(),
+         [] (GObject* session, GAsyncResult* result, gpointer userData) {
+             GUniqueOutPtr<GError> error;
+             GRefPtr<SoupWebsocketConnection> connection = adoptGRef(soup_session_websocket_connect_finish(SOUP_SESSION(session), result, &error.outPtr()));
++            std::unique_ptr<ThreadSafeWeakPtr<WebSocketTask>> weakTask(static_cast<ThreadSafeWeakPtr<WebSocketTask>*>(userData));
++            RefPtr task = weakTask->get();
++            if (!task)
++                return;
++#if USE(SUMMIT)
++            if (task->m_stoppedAtSummit)
++                return task->askForLocalNetworkSummit();
++#endif
+             if (g_error_matches(error.get(), G_IO_ERROR, G_IO_ERROR_CANCELLED))
+                 return;
+-            auto* task = static_cast<WebSocketTask*>(userData);
+             if (isConnectionError(error.get())) {
+                 task->m_delayErrorMessage = String::fromUTF8(error->message);
+                 task->m_delayFailTimer.startOneShot(NetworkProcess::randomClosedPortDelay());
+@@ -105,14 +149,63 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, const WebCore::Resou
+                 task->didConnect(WTF::move(connection));
+             else
+                 task->didFail(String::fromUTF8(error->message));
+-        }, this);
++        }, new ThreadSafeWeakPtr<WebSocketTask> { *this });
++}
+ 
+-    g_signal_connect(msg, "starting", G_CALLBACK(+[](SoupMessage* msg, WebSocketTask* task) {
+-        task->m_request.updateFromSoupMessageHeaders(soup_message_get_request_headers(msg));
+-        protect(task->m_channel)->didSendHandshakeRequest(WTF::move(task->m_request));
+-    }), this);
++#if USE(SUMMIT)
++bool WebSocketTask::stopForLocalNetworkSummit(GSocketAddress* address)
++{
++    if (m_stoppedAtSummit)
++        return true;
++    RefPtr channel = m_channel.get();
++    CheckedPtr session = channel ? channel->session() : nullptr;
++    if (!session) {
++        m_stoppedAtSummit = WebCore::IPAddressSpace::Unknown;
++        g_cancellable_cancel(m_cancellable.get());
++        return true;
++    }
++    auto space = static_cast<NetworkSessionSoup&>(*session).connectionAddressSpaceSummit(address, m_checkedRequestSummit.url());
++    if (space == m_allowedSpaceSummit)
++        return false;
++    auto access = channel->localNetworkAccessSummit(m_checkedRequestSummit, space);
++    if (access && !*access)
++        return false;
++    m_stoppedAtSummit = space;
++    m_connectLimitSummit.reset(); // The person may take time to answer.
++    g_cancellable_cancel(m_cancellable.get());
++    return true;
+ }
+ 
++void WebSocketTask::askForLocalNetworkSummit()
++{
++    auto space = *std::exchange(m_stoppedAtSummit, std::nullopt);
++    // Closed by the page, or the proxy changed, meanwhile.
++    RefPtr channel = m_channel.get();
++    CheckedPtr session = channel ? channel->session() : nullptr;
++    if (!session || m_receivedDidFail || m_receivedDidClose)
++        return;
++    auto finish = [weakThis = ThreadSafeWeakPtr { *this }, space](std::optional<WebCore::ResourceError>&& error) {
++        RefPtr protectedThis = weakThis.get();
++        if (!protectedThis || !protectedThis->m_channel || protectedThis->m_receivedDidFail || protectedThis->m_receivedDidClose)
++            return;
++        if (error)
++            return protectedThis->didFail(makeString("Blocked a local network connection: "_s, error->localizedDescription()));
++        protectedThis->m_allowedSpaceSummit = space;
++        protectedThis->m_cancellable = adoptGRef(g_cancellable_new());
++        protectedThis->connect();
++        protectedThis->startConnectLimitSummit(protectedThis->m_connectLimitForNextSummit);
++    };
++    auto access = channel->localNetworkAccessSummit(m_checkedRequestSummit, space);
++    if (!access)
++        return finish(WTF::move(access.error()));
++    if (!*access)
++        return finish(std::nullopt);
++    session->requestLocalNetworkAccessPermission(channel->m_webPageProxyID, **access, space, [finish = WTF::move(finish), url = m_checkedRequestSummit.url()](WebCore::PermissionState state) mutable {
++        finish(WebCore::localNetworkAccessPermissionError(url, state));
++    });
++}
++#endif
++
+ WebSocketTask::~WebSocketTask()
+ {
+     if (m_handshakeMessage)
+@@ -262,8 +355,29 @@ void WebSocketTask::close(int32_t code, const String& reason)
          soup_websocket_connection_close(m_connection.get(), code, makeUTF8CString(reason).legacyCStringPointer());
  }
  
 +#if USE(SUMMIT)
 +void WebSocketTask::startConnectLimitSummit(Seconds limit)
 +{
++    m_connectLimitForNextSummit = limit;
 +    if (m_handshakeMessage && !m_connection)
 +        m_connectLimitSummit.start(m_handshakeMessage.get(), limit);
 +}
@@ -174090,7 +174309,7 @@ index bfa64435c9e6eb5eb81979f595fbcbd2a1269459..8da72ed4fde1d99b971ebddeacd37e4a
      g_cancellable_cancel(m_cancellable.get());
  
      if (m_connection) {
-@@ -272,6 +295,23 @@ void WebSocketTask::cancel()
+@@ -272,6 +386,23 @@ void WebSocketTask::cancel()
      }
  }
  
@@ -174115,18 +174334,25 @@ index bfa64435c9e6eb5eb81979f595fbcbd2a1269459..8da72ed4fde1d99b971ebddeacd37e4a
  {
  }
 diff --git a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h
-index 954d62c55d8d9081431ec14beec851331c9ee22c..fdca9ea3e27a91ae89ff33d12ac083824381909a 100644
+index 954d62c55d8d9081431ec14beec851331c9ee22c..32509c2f29cce513c7cf0117a5588c94d2258d8e 100644
 --- a/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/WebSocketTaskSoup.h
-@@ -25,6 +25,7 @@
+@@ -25,11 +25,14 @@
  
  #pragma once
  
 +#include "ConnectLimitSummit.h"
++#include <WebCore/IPAddressSpace.h>
  #include <WebCore/ResourceRequest.h>
  #include <libsoup/soup.h>
  #include <wtf/RunLoop.h>
-@@ -47,6 +48,10 @@ public:
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/glib/GRefPtr.h>
++#include <wtf/glib/GUniquePtr.h>
+ 
+ namespace WebKit {
+ class NetworkSocketChannel;
+@@ -47,6 +50,10 @@ public:
  
      void cancel();
      void resume();
@@ -174137,13 +174363,38 @@ index 954d62c55d8d9081431ec14beec851331c9ee22c..fdca9ea3e27a91ae89ff33d12ac08382
  
      SessionSet* sessionSet() { return nullptr; }
  
-@@ -73,6 +78,10 @@ private:
+@@ -59,6 +66,13 @@ private:
+     void delayFailTimerFired();
+ 
+     String acceptedExtensions() const;
++    void connect();
++#if USE(SUMMIT)
++    // Local Network Access: the socket stops before it connects, and tries
++    // again when the site may go there.
++    bool stopForLocalNetworkSummit(GSocketAddress*);
++    void askForLocalNetworkSummit();
++#endif
+ 
+     static void didReceiveMessageCallback(WebSocketTask*, SoupWebsocketDataType, GBytes*);
+     static void didReceiveErrorCallback(WebSocketTask*, GError*);
+@@ -68,11 +82,21 @@ private:
+     WebCore::ResourceRequest m_request;
+     GRefPtr<SoupMessage> m_handshakeMessage;
+     GRefPtr<SoupWebsocketConnection> m_connection;
++    GRefPtr<SoupSession> m_session;
++    GUniquePtr<char*> m_protocols;
+     GRefPtr<GCancellable> m_cancellable;
+     bool m_receivedDidFail { false };
      bool m_receivedDidClose { false };
      String m_delayErrorMessage;
      RunLoop::Timer m_delayFailTimer;
 +#if USE(SUMMIT)
 +    void connectLimitReachedSummit();
 +    ConnectLimitSummit m_connectLimitSummit { [this] { connectLimitReachedSummit(); } };
++    Seconds m_connectLimitForNextSummit { ConnectLimitSummit::direct };
++    WebCore::ResourceRequest m_checkedRequestSummit;
++    std::optional<WebCore::IPAddressSpace> m_stoppedAtSummit;
++    std::optional<WebCore::IPAddressSpace> m_allowedSpaceSummit;
 +#endif
  };
  
