@@ -2727,7 +2727,7 @@ private:
                 summit::BrowserWindowOptions options;
                 OpenWindow(options);
             }
-        } else if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate) {
+        } else if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate && (saved.empty() || !restore)) {
             summit::BrowserWindowOptions options;
             options.urls = {startupURL};
             TakeLastPlace(options, saved);
@@ -2755,6 +2755,15 @@ private:
                 OpenWindow(options);
             }
             for (const auto& url : StartPages(saved)) OpenInNormalWindow(url);
+            // An extension's start page: beside the session, not in place of
+            // it (#978), and not again when a tab of it is on its site.
+            if (!startupURL.empty() && fURLs.empty() && !fRestoreAfterUpdate
+                && std::none_of(saved.begin(), saved.end(), [&](const auto& session) {
+                    return std::any_of(session.tabs.begin(), session.tabs.end(), [&](const auto& tab) {
+                        return tab.url == startupURL || summit::linkprivacy::SameSite(tab.url, startupURL);
+                    });
+                }))
+                OpenInNormalWindow(startupURL);
             // A link opened while Summit was not running (or asked for while
             // the old build quit) goes in a new tab of the window in front,
             // the last one restored; the session keeps its tabs.
