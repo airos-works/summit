@@ -129,7 +129,7 @@ void Browser::askOffTheRecord(Tab& tab, const std::string& url, const char* reas
         + Escape("Off the record is not invisible: your network, employer or internet provider can still see which sites you visit.")
         + "</p></main></body></html>";
     // Under about:blank, so that nothing records the site's address (#345).
-    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), "about:blank#off-the-record", nullptr);
+    loadSafetyPage(tab, html, "about:blank#off-the-record");
 }
 
 void Browser::startOffTheRecord(Tab& tab, const std::string& url)

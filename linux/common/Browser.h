@@ -364,6 +364,9 @@ private:
     // the HTTPS-Only page's Continue (the http address) and the certificate
     // warning's (the address, and the certificate shown with its host).
     std::string fSafetyURL, fSafetyToken;
+    bool fSafetyComes = false, fSafetyShown = false; // that page: loaded, and what the tab shows
+    std::string fSafetyText, fSafetyTextToken; // the page last loaded, without its token, and that
+    bool fHistoryLoad = false; // the last navigation went back or forward
     // The address of the page that waits for the desktop's proxy script.
     std::string fWaitsForScript, fScriptPage; // its text
     bool fScriptNoAnswer = false; // the page is for an error of the script in use
@@ -2266,6 +2269,9 @@ private:
     summit::ContactQuestion questionBeforeContact(const Tab&, const std::string& url) const;
     bool askBeforeContact(Tab&, const std::string& url);
     void safetyLink(Tab&, const std::string& link);
+    // Loads a page of Summit's own with such links (fSafetyToken), for url's
+    // address, unless the tab shows that very page.
+    void loadSafetyPage(Tab&, const std::string& html, const char* url);
     // A link page (the HTTPS-Only page, the certificate warning) whose links
     // carry a new token of the tab's.
     void showWarningPage(Tab&, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,

@@ -98,5 +98,8 @@ std::string SafetyWarningPage(summit::safebrowsing::Threat, const std::string& u
 std::string BlockedPageWarningPage(const summit::ContentBlockerService::PageBlock&, const std::string& url, const std::string& token,
     bool unrecorded);
 constexpr const char* kSafetyScheme = "summit-safety";
+// The document address of every page with such links, whatever address the tab
+// shows: these pages belong to no website.
+constexpr const char* kSafetyPage = "summit-safety:page";
 
 } // namespace summit::desktop

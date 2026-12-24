@@ -6715,7 +6715,7 @@ void Browser::showWarningPage(Tab& tab, const std::string& url, const std::strin
     tab.fWarningCertificate = nullptr;
     tab.fWarningHost.clear();
     std::string html = WarningPageHtml(title, paragraphs, url, tab.fSafetyToken, continueAction, continueLabel, firstAction, firstLabel);
-    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url.c_str(), nullptr);
+    loadSafetyPage(tab, html, url.c_str());
 }
 
 std::string Browser::webSite(const std::string& url)
@@ -6863,7 +6863,7 @@ bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
     tab.fSafetyToken = token;
     tab.fSafetyList = block.list;
     std::string html = BlockedPageWarningPage(block, address, tab.fSafetyToken, unrecorded);
-    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, nullptr);
+    loadSafetyPage(tab, html, url);
     return true;
 }
 
@@ -6914,15 +6914,32 @@ bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
     tab.fSafetyToken = token;
     tab.fSafetyList.clear();
     std::string html = SafetyWarningPage(threat, url, tab.fSafetyToken);
-    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, nullptr);
+    loadSafetyPage(tab, html, url);
     return true;
+}
+
+void Browser::loadSafetyPage(Tab& tab, const std::string& html, const char* url)
+{
+    std::string text = html;
+    for (size_t at; !tab.fSafetyToken.empty() && (at = text.find(tab.fSafetyToken)) != std::string::npos;)
+        text.erase(at, tab.fSafetyToken.size());
+    // Reload and Try Again end where they began: the same page again would
+    // only be one more step back. Back and Forward go to their own entry.
+    if (tab.fSafetyShown && !tab.fSafetyComes && !tab.fHistoryLoad && text == tab.fSafetyText) {
+        tab.fSafetyToken = tab.fSafetyTextToken;
+        return;
+    }
+    tab.fSafetyText = std::move(text);
+    tab.fSafetyTextToken = tab.fSafetyToken;
+    tab.fSafetyComes = true;
+    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url, kSafetyPage);
 }
 
 void Browser::safetyLink(Tab& tab, const std::string& link)
 {
     const std::string prefix = std::string(kSafetyScheme) + ":";
     const size_t query = link.find("?token=");
-    if (tab.fSafetyToken.empty() || query == std::string::npos || link.substr(query + 7) != tab.fSafetyToken || !tab.fView)
+    if (!tab.fSafetyShown || tab.fSafetyToken.empty() || query == std::string::npos || link.substr(query + 7) != tab.fSafetyToken || !tab.fView)
         return;
     const std::string action = link.substr(prefix.size(), query - prefix.size());
     const std::string url = tab.fSafetyURL;
@@ -7435,6 +7452,7 @@ void Browser::applyOverrideColors(WebKitWebView* view)
 void Browser::configurePage(Tab& tab)
 {
     auto* view = tab.fView;
+    tab.fSafetyComes = tab.fSafetyShown = false;
     // A muted tab that was unloaded is still muted.
     if (tab.fMuted)
         webkit_web_view_set_is_muted(view, TRUE);
@@ -7519,8 +7537,10 @@ void Browser::configurePage(Tab& tab)
             browser.fPageTools->pageCommitted(*tab);
             // Another page than Safe Browsing's warning (or the off-the-record
             // prompt, under about:blank#off-the-record): its links are dead.
-            if (!tab->fSafetyToken.empty() && tab->fSafetyURL != tab->fUrl
-                && !(!tab->fOtrPrompt.empty() && tab->fUrl == "about:blank#off-the-record")) {
+            // So are they when the address's real page came.
+            tab->fSafetyShown = std::exchange(tab->fSafetyComes, false)
+                && (tab->fSafetyURL == tab->fUrl || (!tab->fOtrPrompt.empty() && tab->fUrl == "about:blank#off-the-record"));
+            if (!tab->fSafetyToken.empty() && !tab->fSafetyShown) {
                 tab->fSafetyToken.clear();
                 tab->fSafetyURL.clear();
                 tab->fSafetyList.clear();
@@ -7712,6 +7732,7 @@ void Browser::configurePage(Tab& tab)
         g_warning("Summit: the web process of tab %" G_GUINT64_FORMAT " ended (%d)", tab->fId, reason);
         tab->fLoading = false;
         tab->fCrashed = true;
+        tab->fSafetyComes = tab->fSafetyShown = false;
         Browser::shared().fPageTools->pageGone(*tab);
         tab->window().showScrolledChrome();
         if (std::exchange(tab->fUnresponsive, false))
@@ -7989,6 +8010,8 @@ void Browser::configurePage(Tab& tab)
             const char* target = webkit_uri_request_get_uri(request);
             // Whether the page it commits is a form's answer (#626).
             if (auto* frame = webkit_navigation_action_get_target_frame_info(action); !frame || webkit_frame_info_is_main_frame(frame)) {
+                if (!webkit_navigation_action_is_redirect(action))
+                    tab->fHistoryLoad = webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD;
                 if (target)
                     tab->fAddress.Decided(target, webkit_navigation_action_is_redirect(action),
                         webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_BACK_FORWARD);
@@ -8019,9 +8042,14 @@ void Browser::configurePage(Tab& tab)
                 return TRUE;
             }
             // The links of Safe Browsing's warning (summit-safety:).
+            // Only a link of the page itself, chosen by the person: no
+            // script's navigation, and none that another page starts.
             if (target && g_str_has_prefix(target, kSafetyScheme) && target[strlen(kSafetyScheme)] == ':') {
                 webkit_policy_decision_ignore(decision);
-                Browser::shared().safetyLink(*tab, target);
+                auto* source = webkit_navigation_action_get_source_frame_info(action);
+                if (webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+                    && source && webkit_frame_info_is_main_frame(source) && (!linkFrame || webkit_frame_info_is_main_frame(linkFrame)))
+                    Browser::shared().safetyLink(*tab, target);
                 return TRUE;
             }
             // A web app's link to a page outside the app (#75), clicked: a
