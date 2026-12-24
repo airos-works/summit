@@ -5500,6 +5500,21 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
     if (message && (message->what == B_MOUSE_DOWN || message->what == B_KEY_DOWN) && dynamic_cast<BWebKitView*>(handler))
         if (auto* tab = ActiveTab(); tab && handler == tab->view) tab->downloadsSinceInput = 0;
     if (message && message->what == B_KEY_DOWN && RunExtensionShortcut(*message)) return;
+    // Command+1 to Command+9 where a digit needs Shift, as on a French keyboard:
+    // the key's place decides (#1012). The row's keys are 0x12 (1) to 0x1a (9).
+    if (message && message->what == B_KEY_DOWN
+        && (message->GetInt32("modifiers", 0) & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == B_COMMAND_KEY) {
+        const int32 place = message->GetInt32("key", 0) - 0x12;
+        const auto typed = static_cast<unsigned char>(message->GetString("bytes", "")[0]);
+        const auto command = summit::ExtensionShortcutKeys::Command;
+        if (const auto digit = place >= 0 && place < 9 ? summit::ShortcutKeyByPlace(place + 10, typed, command) : 0;
+            digit && CommandForKey(*message).empty()) {
+            BMessage select(kSelectTabNumber);
+            select.AddInt32("number", summit::TabOfShortcut({ digit, command }));
+            PostMessage(&select);
+            return;
+        }
+    }
     // The first key typed in full screen: the notice again, so that a page
     // asking for a password in full screen is seen to be the page (#439).
     if (message && message->what == B_KEY_DOWN && fFullScreenTab && !fFullScreenKeySeen) {
