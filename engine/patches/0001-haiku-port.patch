@@ -77134,10 +77134,10 @@ index 0000000000000000000000000000000000000000..7299f74138cb42689c96348e481419fe
 +#endif // USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER)
 diff --git a/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739a1122c39
+index 0000000000000000000000000000000000000000..0bd365ae7264b2c96b7d8643cb97c3820acc9d9a
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/DashManifestHaiku.cpp
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,514 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "DashManifestHaiku.h"
 +#include <libxml/parser.h>
@@ -77489,6 +77489,14 @@ index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739
 +    for (unsigned index = 0; index < size; ++index) value = value << 8 | bytes[index];
 +    return value;
 +}
++// Positions and times in an index are the file's own 64-bit numbers: false, and
++// VALUE as it was, when the sum has no room.
++bool advance(uint64_t& value, uint64_t by)
++{
++    if (by > UINT64_MAX - value) return false;
++    value += by;
++    return true;
++}
 +bool sidxSegments(Representation& rep, const uint8_t* data, size_t size, std::string& error)
 +{
 +    // ISO/IEC 14496-12 8.16.3. The index range starts with the sidx box.
@@ -77505,19 +77513,21 @@ index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739
 +    at += 2;
 +    unsigned count = unsigned(bigEndian(data + at, 2)); at += 2;
 +    if (at + size_t(count) * 12 > boxSize || !count) { error = "Invalid DASH sidx references"; return false; }
-+    uint64_t position = rep.index->range->first + boxSize + offset;
++    uint64_t position = rep.index->range->first;
++    if (!advance(position, boxSize) || !advance(position, offset)) { error = "Invalid DASH sidx box"; return false; }
 +    for (unsigned index = 0; index < count; ++index, at += 12) {
 +        uint32_t reference = uint32_t(bigEndian(data + at, 4)), duration = uint32_t(bigEndian(data + at + 4, 4));
 +        if (reference >> 31) { error = "Hierarchical DASH sidx indexes are not supported"; return false; }
 +        uint64_t bytes = reference & 0x7fffffff;
 +        if (!bytes || !duration) { error = "Invalid DASH sidx reference"; return false; }
++        const uint64_t first = position, begin = time;
++        if (!advance(position, bytes) || !advance(time, duration)) { error = "Invalid DASH sidx box"; return false; }
 +        Segment segment;
-+        segment.resource = {rep.index->url, ByteRange {position, position + bytes - 1}, {}};
-+        segment.start = rep.periodStart + double(time) / timescale - rep.presentationTimeOffset;
++        segment.resource = {rep.index->url, ByteRange {first, position - 1}, {}};
++        segment.start = rep.periodStart + double(begin) / timescale - rep.presentationTimeOffset;
 +        segment.duration = double(duration) / timescale;
-+        segment.number = index; segment.time = time;
++        segment.number = index; segment.time = begin;
 +        rep.segments.push_back(std::move(segment));
-+        position += bytes; time += duration;
 +    }
 +    return true;
 +}
@@ -77550,8 +77560,12 @@ index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739
 +    while (at < size) {
 +        if (!ebml(data, size, at, id, true) || !ebml(data, size, at, length, false)) break;
 +        if (id == 0x18538067) { // Segment
-+            inSegment = true; segmentData = rep.initialization.range->first + at;
-+            if (length != UINT64_MAX) segmentEnd = segmentData + length;
++            inSegment = true; segmentData = rep.initialization.range->first; segmentEnd = UINT64_MAX;
++            if (!advance(segmentData, at)) { error = "Invalid DASH WebM Segment"; return false; }
++            if (length != UINT64_MAX) {
++                segmentEnd = segmentData;
++                if (!advance(segmentEnd, length)) { error = "Invalid DASH WebM Segment"; return false; }
++            }
 +            continue;
 +        }
 +        if (length == UINT64_MAX || length > size - at) break;
@@ -77603,15 +77617,20 @@ index 0000000000000000000000000000000000000000..b2dc14fd7024b299bc318d73930be739
 +    }
 +    if (cues.empty()) { error = "DASH WebM index has no cue points"; return false; }
 +    const double seconds = double(scale) / 1e9;
++    // The file's own duration, a floating point number that may say infinity.
++    const double fileDuration = duration * seconds;
 +    const uint64_t cuesStart = rep.index->range->first;
 +    for (size_t entry = 0; entry < cues.size(); ++entry) {
-+        uint64_t first = segmentData + cues[entry].second;
++        uint64_t first = segmentData, next = segmentData;
++        if (!advance(first, cues[entry].second) || (entry + 1 < cues.size() && !advance(next, cues[entry + 1].second))) {
++            error = "Invalid DASH WebM cluster position"; return false;
++        }
 +        // The last cluster ends at the Cues when they follow the clusters,
 +        // otherwise at the end of the Segment.
-+        uint64_t end = entry + 1 < cues.size() ? segmentData + cues[entry + 1].second : cuesStart > first ? cuesStart : segmentEnd;
++        uint64_t end = entry + 1 < cues.size() ? next : cuesStart > first ? cuesStart : segmentEnd;
 +        if (end == UINT64_MAX || end <= first) { error = "DASH WebM cluster has no known end"; return false; }
 +        double start = double(cues[entry].first) * seconds;
-+        double stop = entry + 1 < cues.size() ? double(cues[entry + 1].first) * seconds : duration > 0 ? duration * seconds : periodDuration;
++        double stop = entry + 1 < cues.size() ? double(cues[entry + 1].first) * seconds : fileDuration > 0 && std::isfinite(fileDuration) ? fileDuration : periodDuration;
 +        if (!(stop > start)) { error = "DASH WebM cluster has no duration"; return false; }
 +        Segment segment;
 +        segment.resource = {rep.index->url, ByteRange {first, end - 1}, {}};
