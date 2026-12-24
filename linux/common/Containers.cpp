@@ -9,6 +9,7 @@
 #include "Browser.h"
 
 #include "core/ContainerRules.h"
+#include "core/LogText.h"
 
 #include <nlohmann/json.hpp>
 
@@ -118,7 +119,7 @@ bool Browser::updateContainer(uint32_t id, const std::string& name, const std::s
         request["icon"] = icon;
     const auto answer = fExtensions->hostRequest(request);
     if (!answer.contains("container")) {
-        g_warning("Summit: containers: could not change container %u: %s", id, answer.dump().c_str());
+        g_warning("Summit: containers: could not change container %u: %s", id, log::Private(answer.dump()));
         return false;
     }
     // A temporary container the user changed is kept, as air/OS's.
@@ -137,7 +138,7 @@ void Browser::removeContainer(uint32_t id)
         return;
     const auto answer = fExtensions->hostRequest({ { "op", "removeContainer" }, { "container", id } });
     if (!answer.contains("container")) {
-        g_warning("Summit: containers: could not remove container %u: %s", id, answer.dump().c_str());
+        g_warning("Summit: containers: could not remove container %u: %s", id, log::Private(answer.dump()));
         // One the engine no longer has: the browser forgets it too.
         if (!findContainer(id))
             forgetContainer(id);
@@ -182,7 +183,7 @@ uint32_t Browser::newTemporaryContainer()
     std::string error;
     const uint32_t id = createContainer(name, summit::TemporaryContainerColor(random()), summit::kTemporaryContainerIcon, &error);
     if (!id) {
-        g_warning("Summit: could not make a temporary container: %s", error.c_str());
+        g_warning("Summit: could not make a temporary container: %s", log::Private(error));
         return 0;
     }
     fTemporaryMade[id] = MonotonicSeconds();
@@ -556,7 +557,7 @@ void Browser::prepareTemporaryContainers()
                 fProfile.temporaryContainers.push_back(made);
                 fTemporaryMade[made] = MonotonicSeconds();
             } else
-                g_warning("Summit: could not make temporary container \"%s\" again: %s", copy.name.c_str(), error.c_str());
+                g_warning("Summit: could not make temporary container \"%s\" again: %s", log::Private(copy.name), log::Private(error));
         }
         g_message("Summit: removing last run's temporary container %u", id);
         removeContainer(id);
@@ -632,7 +633,7 @@ bool Browser::routeToContainer(Tab& tab, const std::string& url, bool redirect, 
     if (!userStarted && tab.fLastRoute && now - tab.fLastRoute < kRouteRetrySeconds)
         return true;
     tab.fLastRoute = now;
-    g_message("Summit: containers: %s opens in container %u", summit::ContainerRuleSite(url).c_str(), id);
+    g_message("Summit: containers: %s opens in container %u", log::Site(summit::ContainerRuleSite(url)), id);
     // The tab closes when it showed nothing yet (a new tab, a link from
     // another application).
     const bool blank = !tab.fCanGoBack && !tab.fCanGoForward

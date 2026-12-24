@@ -1,5 +1,6 @@
 // Summit for KDE: the OpenGL surface a page is shown with (PageCanvas.h).
 #include "PageCanvas.h"
+#include "core/LogText.h"
 
 #include <QEvent>
 #include <QOpenGLContext>
@@ -165,7 +166,7 @@ unsigned PageCanvas::textureFor(WPEBuffer* buffer)
         } else {
             static bool warned;
             if (!warned)
-                g_warning("Summit: Qt's EGL cannot import the engine's frames: %s", error ? error->message : "?");
+                g_warning("Summit: Qt's EGL cannot import the engine's frames: %s", error ? log::Plain(error->message) : "?");
             warned = true;
             g_clear_error(&error);
         }

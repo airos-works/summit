@@ -1,3 +1,4 @@
+#include "core/LogText.h"
 #include "core/SafeBrowsingUpdate.h"
 #include "core/OwnConnections.h"
 #include "SafeBrowsing.h"
@@ -98,7 +99,7 @@ void SafeBrowsing::start(const std::filesystem::path& directory)
                 }
             }
             if (fDatabase.AddTestEntry(threat, word))
-                g_message("Summit: safe browsing test entry (%s): %s", summit::safebrowsing::ThreatName(threat), word.c_str());
+                g_message("Summit: safe browsing test entry (%s): %s", log::Plain(summit::safebrowsing::ThreatName(threat)), log::Private(word));
         }
     }
     lock.unlock();
@@ -210,11 +211,11 @@ bool SafeBrowsing::updateFeed(Feed& feed, ListMirror& mirror, std::string& error
     auto source = safebrowsing::UpdateFeed(next, fDirectory, fDatabase, mirror, DownloadBlockList, fStopping, error);
     if (!source) return false;
     if (source->empty()) {
-        g_message("Summit: safe browsing %s list unchanged", feed.name);
+        g_message("Summit: safe browsing %s list unchanged", log::Plain(feed.name));
         return true;
     }
     g_message("Summit: safe browsing %s list updated from %s: %zu entries",
-        feed.name, source->c_str(), fDatabase.Count(feed.list));
+        log::Plain(feed.name), log::Plain(source->c_str()), fDatabase.Count(feed.list));
     std::lock_guard lock(fMutex);
     feed = std::move(next);
     return true;
@@ -262,7 +263,7 @@ void SafeBrowsing::run()
             std::string failure;
             certificates = safebrowsing::UpdateRevocations(fDirectory, mirror, DownloadBlockList, fStopping, failure);
             if (!failure.empty() && !fStopping)
-                g_message("Summit: certificate revocations: %s", failure.c_str());
+                g_message("Summit: certificate revocations: %s", log::Plain(failure));
         }
         if (!warnings || fStopping) {
             lock.lock();
@@ -294,7 +295,7 @@ void SafeBrowsing::run()
             fLastUpdate = Now();
         fLastError = error;
         if (!error.empty())
-            g_message("Summit: safe browsing: %s", error.c_str());
+            g_message("Summit: safe browsing: %s", log::Plain(error));
         next = Now() + (succeeded ? kUpdateInterval : kRetryInterval);
         saveSettings();
     }

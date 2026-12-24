@@ -1,4 +1,5 @@
 #include "ProfileWriter.h"
+#include "LogText.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -87,7 +88,7 @@ void ProfileWriter::Run()
             if (!gone && !snapshot->profile.Save(snapshot->path, error)) {
                 if (error.empty()) error = "unknown error";
                 snapshot->folder = folder();
-                if (!again) std::fprintf(stderr, "Summit: saving the profile: %s\n", error.c_str());
+                if (!again) std::fprintf(stderr, "Summit: saving the profile: %s\n", log::Private(error));
             } else
                 snapshot.reset();
         }

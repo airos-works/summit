@@ -14,6 +14,7 @@
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
+#include "core/LogText.h"
 #include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 
@@ -652,6 +653,7 @@ private:
 
 int main(int argc, char** argv)
 {
+    argv = summit::desktop::TakeCommandLine(argc, argv);
     // The process that looks for video decoders (VideoCodecs.h).
     if (argc > 1 && !strcmp(argv[1], "--video-codecs"))
         return summit::desktop::PrintVideoCodecs();
@@ -725,7 +727,7 @@ int main(int argc, char** argv)
     GError* error = nullptr;
     bool unique = g_application_register(application, nullptr, &error);
     if (!unique) {
-        g_warning("Summit: no D-Bus session (%s): each launch is its own browser", error ? error->message : "?");
+        g_warning("Summit: no D-Bus session (%s): each launch is its own browser", error ? summit::log::Plain(error->message) : "?");
         g_clear_error(&error);
     } else if (g_application_get_is_remote(application)) {
         int status = 0;

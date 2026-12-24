@@ -5,6 +5,7 @@
 #include "Browser.h"
 #include "Pages.h"
 #include "WorldScripts.h"
+#include "core/LogText.h"
 #include "core/OwnConnections.h"
 #include "core/ReadingList.h"
 #include "core/NetworkSettings.h"
@@ -303,8 +304,8 @@ void Feeds::fetched(const std::string& id, Response& response)
         }
         subscription.nextCheck = summit::NextFeedCheck(subscription, parsed, now);
     });
-    std::fprintf(stderr, "Summit feeds: %s: %s, %zu new\n", feed->url.c_str(),
-        parsed ? (response.status == 304 ? "not modified" : "fetched") : problem.c_str(), added.size());
+    std::fprintf(stderr, "Summit feeds: %s: %s, %zu new\n", log::Address(feed->url),
+        parsed ? (response.status == 304 ? "not modified" : "fetched") : log::Private(problem), added.size());
     if (!added.empty() && !firstFetch && feed->notify)
         if (auto current = fStore->Find(id))
             notify(*current, added);

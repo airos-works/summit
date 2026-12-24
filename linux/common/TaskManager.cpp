@@ -2,6 +2,7 @@
 #include "TaskManager.h"
 
 #include "Browser.h"
+#include "core/LogText.h"
 
 #include <glib.h>
 #include <nlohmann/json.hpp>
@@ -203,7 +204,7 @@ std::string Act(Browser& browser, const energy::TaskRow& row, const std::string&
         const auto now = Take(browser);
         if (std::none_of(now.processes.begin(), now.processes.end(), [&](const auto& process) { return process.pid == row.pid; }))
             return "The process has ended already.";
-        g_message("Summit: Task Manager ended process %d (%s)", row.pid, row.role.c_str());
+        g_message("Summit: Task Manager ended process %d (%s)", row.pid, log::Plain(row.role));
         return kill(row.pid, SIGKILL) ? "The process could not be ended." : "";
     }
     std::vector<uint64_t> unload;

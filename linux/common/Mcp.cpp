@@ -7,6 +7,7 @@
 #include "Protections.h"
 #include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
+#include "core/LogText.h"
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
 #include "core/McpAgent.h"
@@ -1081,11 +1082,11 @@ void McpService::apply()
         fHttp = std::make_unique<mcp::HttpServer>(fServer, options);
         fError = fHttp->Start();
         if (!fError.empty()) {
-            g_warning("Summit: the MCP server could not start: %s", fError.c_str());
+            g_warning("Summit: the MCP server could not start: %s", log::Plain(fError));
             fHttp.reset();
         } else {
             fListening = "http://" + std::string(localOnly() ? "127.0.0.1" : "0.0.0.0") + ":" + std::to_string(fHttp->BoundPort()) + "/mcp";
-            g_message("Summit: MCP server listening on %s (%zu tools)", fListening.c_str(), fServer->ToolCount());
+            g_message("Summit: MCP server listening on %s (%zu tools)", log::Plain(fListening), fServer->ToolCount());
         }
     }
     if (wasRunning != running())

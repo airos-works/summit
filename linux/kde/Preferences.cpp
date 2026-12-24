@@ -15,6 +15,7 @@
 
 #include "core/Address.h"
 #include "core/ContentBlockerService.h"
+#include "core/LogText.h"
 #include "core/NetworkSettings.h"
 #include "core/Profile.h"
 #include "core/SinceLastVisit.h"
@@ -1680,7 +1681,7 @@ void showClearDataDialog(QWidget* parent)
         int64_t since = seconds ? static_cast<int64_t>(time(nullptr)) - seconds : 0;
         Browser::shared().clearBrowsingData(since, choices, [](const std::string& error) {
             if (!error.empty())
-                g_warning("Summit: clearing website data: %s", error.c_str());
+                g_warning("Summit: clearing website data: %s", log::Plain(error));
         });
         dialog->accept();
     });

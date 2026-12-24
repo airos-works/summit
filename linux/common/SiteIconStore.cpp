@@ -1,4 +1,5 @@
 #include "SiteIconStore.h"
+#include "core/LogText.h"
 
 #include <dlfcn.h>
 #include <filesystem>
@@ -66,7 +67,7 @@ void Prepare(const std::filesystem::path& folder)
         return;
     std::filesystem::remove_all(folder, error);
     if (error) {
-        g_warning("Summit: the site icons could not be cleared: %s", error.message().c_str());
+        g_warning("Summit: the site icons could not be cleared: %s", log::Plain(error.message()));
         return;
     }
     std::filesystem::create_directories(folder, error);

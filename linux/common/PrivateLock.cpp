@@ -8,6 +8,7 @@
 #include "Browser.h"
 #include "Fingerprint.h"
 #include "WorldScripts.h"
+#include "core/LogText.h"
 
 #include <gio/gio.h>
 
@@ -46,7 +47,8 @@ void Browser::lockPrivateWindows()
     if (!any || fPrivateLocked)
         return;
     fPrivateLocked = true;
-    g_message("Summit: private windows locked");
+    if (log::Names())
+        g_message("Summit: private windows locked");
     if (privateLockShown)
         privateLockShown(true);
 }
@@ -63,7 +65,8 @@ void Browser::verifyPrivateUnlock(std::function<void(const std::string&)> status
             return;
         switch (event) {
         case Fingerprint::Event::Match:
-            g_message("Summit: private windows unlocked with a finger");
+            if (log::Names())
+                g_message("Summit: private windows unlocked with a finger");
             unlockPrivateWindows(false);
             return;
         case Fingerprint::Event::NoMatch:
@@ -148,7 +151,8 @@ void Browser::privateLockPulse()
     const int64_t idle = g_get_monotonic_time() - fLastInput;
     constexpr int64_t kMinute = 60 * G_USEC_PER_SEC;
     if (closeMinutes > 0 && idle >= closeMinutes * kMinute) {
-        g_message("Summit: closing private windows after %d minutes without input", closeMinutes);
+        if (log::Names())
+            g_message("Summit: closing private windows after %d minutes without input", closeMinutes);
         unlockPrivateWindows(true);
     } else if (lockMinutes > 0 && !fPrivateLocked && idle >= lockMinutes * kMinute)
         lockPrivateWindows();

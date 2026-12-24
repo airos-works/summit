@@ -3,6 +3,7 @@
 #include "Address.h"
 #include "BookmarkQueries.h"
 #include "ImportDatabase.h"
+#include "LogText.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
@@ -898,7 +899,7 @@ bool ReadImport(const std::filesystem::path& path, const BookmarkImportOptions& 
         if (options.history && std::filesystem::is_regular_file(historyFile, ignored)) {
             std::string historyError;
             if (!ReadChromeHistory(historyFile, options.sqliteLibrary, imported.history, historyError))
-                std::fprintf(stderr, "Summit: could not import Chrome history: %s\n", historyError.c_str());
+                std::fprintf(stderr, "Summit: could not import Chrome history: %s\n", log::Private(historyError));
         }
         // Falkon writes its bookmarks as Chrome does, with a database of its own.
         const auto browseData = path.parent_path() / "browsedata.db";
@@ -906,7 +907,7 @@ bool ReadImport(const std::filesystem::path& path, const BookmarkImportOptions& 
             imported.source = "Falkon";
             std::string historyError;
             if (!ReadFalkonHistory(browseData, options.sqliteLibrary, imported.history, historyError))
-                std::fprintf(stderr, "Summit: could not import Falkon history: %s\n", historyError.c_str());
+                std::fprintf(stderr, "Summit: could not import Falkon history: %s\n", log::Private(historyError));
         }
         return true;
     }

@@ -1,6 +1,7 @@
 #include "ShowInFolder.h"
 
 #include "OtherPrograms.h"
+#include "core/LogText.h"
 
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
@@ -58,7 +59,7 @@ void OpenFolder(const Shared& attempt)
         g_autoptr(GError) error = nullptr;
         const bool opened = g_app_info_launch_default_for_uri_finish(result, &error);
         if (!opened)
-            g_message("Summit: no program opens the folder: %s", error ? error->message : "");
+            g_message("Summit: no program opens the folder: %s", error ? log::Private(error->message) : "");
         attempt->done(opened);
     }, new Shared(attempt));
 }

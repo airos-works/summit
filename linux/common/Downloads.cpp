@@ -6,6 +6,7 @@
 #include "core/DownloadText.h"
 #include "core/LoadError.h"
 #include "core/Address.h"
+#include "core/LogText.h"
 
 #include <gio/gio.h>
 #include <sys/xattr.h>
@@ -209,7 +210,7 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         item->record.state = cancelled ? State::Cancelled : State::Failed;
         item->record.error = cancelled ? std::string() : std::string(error && error->message ? error->message : "The download failed");
         if (!cancelled) {
-            g_message("Summit: download %s failed: %s", item->record.url.c_str(), item->record.error.c_str());
+            g_message("Summit: download %s failed: %s", log::Address(item->record.url), log::Private(item->record.error));
             // Once some of it has arrived only the disk or the connection can
             // fail, and the network library's words for that are its own (#777).
             if (item->record.received && !g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_DESTINATION))

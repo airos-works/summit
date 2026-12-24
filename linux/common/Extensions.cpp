@@ -9,6 +9,7 @@
 #include "WorldScripts.h"
 #include "core/Address.h"
 #include "core/ExtensionBlocklist.h"
+#include "core/LogText.h"
 #include "core/OwnConnections.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionIdentity.h"
@@ -478,7 +479,7 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     // allowed in private windows; SUMMIT_TEST_SITE_ACCESS: its site access
     // then, "click", "all", a site, or setHostAccess JSON). For automated runs only.
     if (const char* package = g_getenv("SUMMIT_TEST_INSTALL"); package && *package) {
-        g_message("Summit: test install of %s", package);
+        g_message("Summit: test install of %s", log::Private(package));
         installWithoutReview(package, g_getenv("SUMMIT_TEST_INSTALL_PRIVATE"));
     }
 }
@@ -508,7 +509,7 @@ void Extensions::sink(const char* text, void*)
     try {
         sInstance->onEvent(event);
     } catch (const std::exception& exception) {
-        g_warning("Summit: extension event %.200s: %s", text, exception.what());
+        g_warning("Summit: extension event %.200s: %s", log::Private(text), log::Private(exception.what()));
     }
 }
 
@@ -525,7 +526,7 @@ json Extensions::call(json request, Reply reply)
     // SUMMIT_EXTENSIONS_DEBUG: the requests too, and what they answered.
     static const bool debug = g_getenv("SUMMIT_EXTENSIONS_DEBUG");
     if (debug)
-        g_message("Summit: request: %.400s -> %.200s", request.dump().c_str(), answer ? answer : "");
+        g_message("Summit: request: %.400s -> %.200s", log::Private(request.dump()), log::Private(answer));
     json result = json::parse(answer ? answer : "{}", nullptr, false);
     g_free(answer);
     return result.is_object() ? result : json::object();
@@ -569,7 +570,7 @@ void Extensions::setStatus(const std::string& status)
 {
     fStatus = status;
     if (!status.empty())
-        g_message("Summit: %s", status.c_str());
+        g_message("Summit: %s", log::Private(status));
     for (auto& window : fBrowser.windows()) {
         if (window->delegate())
             window->delegate()->extensionStatus(status);
@@ -881,7 +882,7 @@ void Extensions::approve(bool allow)
         entry.origins = pending.origins;
         std::string error;
         if (!fStaged || !fCatalog->Install(*fStaged, entry, error))
-            g_warning("Summit: recording %s: %s", pending.name.c_str(), error.c_str());
+            g_warning("Summit: recording %s: %s", log::Plain(pending.name), log::Plain(error));
         fStaged.reset();
         reloadCatalog();
         forgetSiteAccess(identifier);
@@ -1132,7 +1133,7 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
                     fBrowser.navigate(*tab, std::string(tab->url()));
                 extension->error = extension->loaded ? std::string() : "Could not be loaded: " + Describe(reply);
                 if (!extension->loaded)
-                    g_warning("Summit: extension %s: %s", extension->name.c_str(), extension->error.c_str());
+                    g_warning("Summit: extension %s: %s", log::Plain(extension->name), log::Private(extension->error));
             }
             notifyChanged();
             refreshActions();
@@ -1325,7 +1326,7 @@ void Extensions::readerAlways(Tab& tab)
         return;
     evaluateReader(tab, true, [](const std::string& error) {
         if (!error.empty())
-            g_message("Summit: Reader view for this site: %s", error.c_str());
+            g_message("Summit: Reader view for this site: %s", log::Private(error));
     });
 }
 
@@ -1438,7 +1439,7 @@ void Extensions::syncTabs(Window* first, Tab* moved)
                 auto reply = call({ { "op", "setTabDiscarded" }, { "page", std::to_string(id) }, { "discarded", !tab.view() },
                     { "url", tab.url() }, { "title", tab.title() } });
                 if (reply.contains("error"))
-                    g_warning("Summit: setTabDiscarded: %s", reply.dump().c_str());
+                    g_warning("Summit: setTabDiscarded: %s", log::Private(reply.dump()));
                 tab.fReportedDiscarded = discarded;
             }
             // BWebKitContext::SetBrowserTabPinned: a page made since (the
@@ -1481,7 +1482,7 @@ void Extensions::syncTabs(Window* first, Tab* moved)
         if (auto reported = groups.dump(); reported != window->fReportedGroups) {
             auto reply = call({ { "op", "setWindowTabGroups" }, { "window", std::to_string(window->id()) }, { "groups", groups } });
             if (reply.contains("error"))
-                g_warning("Summit: setWindowTabGroups: %s", reply.dump().c_str());
+                g_warning("Summit: setWindowTabGroups: %s", log::Private(reply.dump()));
             window->fReportedGroups = reported;
         }
         // BWebKitContext::SetBrowserWindowProperties: windows.Window type and state.
@@ -1774,7 +1775,7 @@ void Extensions::updateStoreOffer(Tab& tab)
                     if (alive.expired())
                         return;
                     if (resolved.contains("error"))
-                        g_warning("Summit: Firefox Add-ons item %s: %s", slug.c_str(), resolved.dump().c_str());
+                        g_warning("Summit: Firefox Add-ons item %s: %s", log::Plain(slug), log::Private(resolved.dump()));
                     fFirefoxItems[slug] = resolved;
                     for (auto& window : fBrowser.windows()) {
                         for (auto& tab : window->tabs()) {
@@ -1934,7 +1935,7 @@ void Extensions::activate(const Action& action, Window& window)
     call({ { "op", "activateAction" }, { "extension", action.extension }, { "window", std::to_string(window.id()) },
         { "load", std::to_string(action.loadIdentifier) }, { "page", std::to_string(page) } }, [](const json& reply) {
         if (Error(reply))
-            g_warning("Summit: action not activated: %s", Describe(reply).c_str());
+            g_warning("Summit: action not activated: %s", log::Private(Describe(reply)));
     });
 }
 
@@ -1962,7 +1963,7 @@ void Extensions::showPopup(const json& fields)
     WebKitWebView* view = fBrowser.makeView(privateSplit);
     auto attached = call({ { "op", "attachPopup" }, { "extension", extension }, { "context", context }, { "page", std::to_string(pageIdentifier(view)) } });
     if (attached.contains("error")) {
-        g_warning("Summit: popup of %s: %s", extension.c_str(), attached.dump().c_str());
+        g_warning("Summit: popup of %s: %s", log::Plain(extension), log::Private(attached.dump()));
         webkit_web_view_try_close(view);
         g_object_unref(view);
         return;
@@ -2178,7 +2179,7 @@ void Extensions::checkBlocklist()
                 return;
             sInstance->fBlocklistFetching = false;
             if (!error->empty()) {
-                g_message("Summit: list of malicious extensions not fetched: %s", error->c_str());
+                g_message("Summit: list of malicious extensions not fetched: %s", log::Plain(error->c_str()));
                 return;
             }
             sInstance->enforceBlocks();
@@ -2273,7 +2274,7 @@ void Extensions::updateRound(bool manual, const std::string& only)
                     notifyDesktop("Extension disabled by Mozilla", "Mozilla has disabled " + name + " on Firefox Add-ons. Remove it unless you are sure it is safe.");
                 if (!check.error.empty()) {
                     failed++;
-                    g_message("Summit extension %s: update check failed: %s", check.identifier.c_str(), check.error.c_str());
+                    g_message("Summit extension %s: update check failed: %s", log::Plain(check.identifier), log::Plain(check.error));
                 }
                 if (check.package)
                     fUpdateQueue.push_back({ check.identifier, name, check.newVersion, std::shared_ptr<summit::StagedExtensionPackage>(std::move(check.package)), { } });
@@ -2296,7 +2297,7 @@ void Extensions::installNextUpdate()
         if (!fUpdateQueue.empty())
             fUpdateQueue.erase(fUpdateQueue.begin());
         if (!failure.empty()) {
-            g_warning("Summit extension %s: update to %s not installed: %s", found.identifier.c_str(), found.version.c_str(), failure.c_str());
+            g_warning("Summit extension %s: update to %s not installed: %s", log::Plain(found.identifier), log::Plain(found.version), log::Plain(failure));
             setStatus(found.name + " " + found.version + " was not installed: " + failure);
             answerUpdate(found.identifier, "no_update");
         }
@@ -2438,7 +2439,7 @@ void Extensions::installNextUpdate()
                         fCatalog->RemovePackage(entry.package, ignored);
                     } else {
                         g_warning("Summit extension %s: %s runs until Summit quits, but the update could not be saved: %s",
-                            found.identifier.c_str(), version.c_str(), error.c_str());
+                            log::Plain(found.identifier), log::Plain(version), log::Plain(error));
                     }
                     reloadCatalog();
                     forgetSiteAccess(found.identifier);
@@ -2551,8 +2552,8 @@ void Extensions::changeSiteAccess(const std::string& identifier, const json& cha
                         state.granted.emplace_back(item.value("origin", std::string()), item.value("expires", 0.0));
                 }
             }
-            g_message("Summit: site access of %s: %s, granted %s, permissions %s", identifier.c_str(), state.mode().c_str(),
-                answer.value("granted", json::array()).dump().c_str(), answer.value("permissions", json::array()).dump().c_str());
+            g_message("Summit: site access of %s: %s, granted %s, permissions %s", log::Plain(identifier), log::Plain(state.mode()),
+                log::Private(answer.value("granted", json::array()).dump()), log::Plain(answer.value("permissions", json::array()).dump()));
         }
         notifyChanged();
         if (!fTestSiteAccess.first.empty() && fTestSiteAccess.first == identifier) {
@@ -2638,7 +2639,7 @@ void Extensions::enforceBlocks()
         std::string error;
         if (entry.blockReason.empty()) {
             const auto reason = summit::ExtensionBlocklistReason(listed->second);
-            g_message("Summit extension %s: on the list of malicious extensions", extension.identifier.c_str());
+            g_message("Summit extension %s: on the list of malicious extensions", log::Plain(extension.identifier));
             fCatalog->Modify(extension.identifier, [&](summit::InstalledExtension& record) { record.blockReason = reason; }, error);
             changed = true;
         }
@@ -2727,7 +2728,7 @@ void Extensions::showNotification(const json& fields)
             GError* error = nullptr;
             GVariant* reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, &error);
             if (!reply) {
-                g_warning("Summit: notification not shown: %s", error->message);
+                g_warning("Summit: notification not shown: %s", log::Plain(error->message));
                 g_error_free(error);
                 return;
             }
@@ -2776,7 +2777,7 @@ void Extensions::onEvent(const json& event)
 {
     static const bool debug = g_getenv("SUMMIT_EXTENSIONS_DEBUG");
     if (debug)
-        g_message("Summit: engine: %.600s", event.dump().c_str());
+        g_message("Summit: engine: %.600s", log::Private(event.dump()));
     json fields = event.value("fields", json::object());
     auto target = event.value("target", "");
     auto what = static_cast<uint32_t>(event.value("what", 0.0));
@@ -2806,7 +2807,7 @@ void Extensions::onEvent(const json& event)
         else if (what == kDownloadCancel)
             fBrowser.downloads().cancel(Unsigned(fields, "download"));
         else if (what == kDownloadFinished && Integer(fields, "result", -1) == kDownloadSucceeded)
-            g_message("Summit: an extension downloaded %s", Text(fields, "path").c_str());
+            g_message("Summit: an extension downloaded %s", log::Private(Text(fields, "path")));
     } else if (target == kBrowserTarget) {
         if (what == kBrowserCommand)
             browserCommand(fields);
@@ -3865,7 +3866,7 @@ void Extensions::applyProxy(const json& fields)
     fProxyPrivate = Text(fields, "private");
     fBrowser.refreshNetworkSettings();
     if (!fProxyRegular.empty())
-        g_message("Summit: the proxy is set by %s", Text(fields, "regular_extension").c_str());
+        g_message("Summit: the proxy is set by %s", log::Plain(Text(fields, "regular_extension")));
 }
 
 // ---------------------------------------------------------------- TABS

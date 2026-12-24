@@ -71,6 +71,9 @@ int main(int argc, char** argv)
         } else
             return kNotHandedOver;
     }
+    // Copied above; not needed any more (TakeCommandLine, common/Browser.h).
+    for (int i = 1; i < argc; ++i)
+        explicit_bzero(argv[i], strlen(argv[i]));
     if (!PlainProfileID(profile) || (window != nullptr) + !webApp.empty() + !addresses.empty() > 1)
         return kNotHandedOver;
     for (const auto& text : addresses)

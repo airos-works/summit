@@ -8,6 +8,7 @@
 #include "common/Browser.h"
 #include "common/CaretPlace.h"
 #include "common/FrameStats.h"
+#include "core/LogText.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -373,7 +374,7 @@ WPEDisplay* wpeDisplayQt()
         display = WPE_DISPLAY(g_object_new(SUMMIT_TYPE_WPE_DISPLAY_QT, nullptr));
         GError* error = nullptr;
         if (!wpe_display_connect(display, &error)) {
-            g_warning("Summit: cannot connect the engine to Qt: %s", error->message);
+            g_warning("Summit: cannot connect the engine to Qt: %s", log::Plain(error->message));
             g_error_free(error);
         }
         wpe_display_set_primary(display);

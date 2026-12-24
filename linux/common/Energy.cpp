@@ -7,6 +7,7 @@
 #include "Browser.h"
 #include "TaskManager.h"
 #include "WorldScripts.h"
+#include "core/LogText.h"
 
 #include <dlfcn.h>
 #include <gio/gio.h>
@@ -157,7 +158,7 @@ void Browser::startEnergyChecks()
                 GDBusProxy* proxy = g_dbus_proxy_new_for_bus_finish(result, &error);
                 if (!proxy) {
                     if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
-                        g_message("Summit: Energy Saver has no battery state (UPower: %s)", error->message);
+                        g_message("Summit: Energy Saver has no battery state (UPower: %s)", log::Plain(error->message));
                     g_error_free(error);
                     return;
                 }
@@ -229,7 +230,7 @@ void Browser::updateEnergySaver()
     auto lowPowerMode = LowPowerModeFunction();
     if (lowPowerMode)
         lowPowerMode(saving);
-    g_message("Summit: Energy Saver %s (%s%s%s)%s", saving ? "saves" : "does not save", energy::ModeName(mode),
+    g_message("Summit: Energy Saver %s (%s%s%s)%s", saving ? "saves" : "does not save", log::Plain(energy::ModeName(mode)),
         power.known ? (power.onBattery ? ", on battery" : ", on mains") : ", no battery",
         power.systemSaver ? ", system power saver" : "", lowPowerMode ? "" : "; the engine has no low power mode");
 }

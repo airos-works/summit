@@ -4,6 +4,7 @@
 #include "Browser.h"
 #include "Fingerprint.h"
 #include "Secrets.h"
+#include "core/LogText.h"
 #include "core/TestingSwitches.h"
 #include "core/OwnRequest.h"
 #include "core/WebAppIcon.h"
@@ -417,8 +418,8 @@ void Passkeys::requested(Tab& tab, GVariant* message)
     if (request.create && request.conditional) {
         const bool allowed = !unrecorded && !request.exists && !request.userName.empty()
             && takePasswordSignIn(request.site, request.origin, request.userName);
-        g_message("Summit: %s asks to add a passkey for %s without a prompt (request %llu): %s", logged(request.origin).c_str(),
-            logged(request.site).c_str(), static_cast<unsigned long long>(request.identifier),
+        g_message("Summit: %s asks to add a passkey for %s without a prompt (request %llu): %s", log::Site(logged(request.origin)),
+            log::Site(logged(request.site)), static_cast<unsigned long long>(request.identifier),
             allowed ? "made, after a password sign-in" : "declined, no recent password sign-in");
         webkit_summit_passkey_answer(request.identifier, allowed ? 0 : -1, FALSE);
         return;
@@ -426,14 +427,14 @@ void Passkeys::requested(Tab& tab, GVariant* message)
     // Offered in the sign-in field's AutoFill list, not a prompt; the page
     // waits until one is chosen there.
     if (request.conditional) {
-        g_message("Summit: %s offers %zu passkey%s for %s in its sign-in field (request %llu)", logged(request.origin).c_str(),
-            request.accounts.size(), request.accounts.size() == 1 ? "" : "s", logged(request.site).c_str(),
+        g_message("Summit: %s offers %zu passkey%s for %s in its sign-in field (request %llu)", log::Site(logged(request.origin)),
+            request.accounts.size(), request.accounts.size() == 1 ? "" : "s", log::Site(logged(request.site)),
             static_cast<unsigned long long>(request.identifier));
         fConditional.push_back({ request.identifier, request.tab, request.site, request.accounts });
         return;
     }
-    g_message("Summit: %s asks %s a passkey for %s (request %llu)", logged(request.origin).c_str(), request.create ? "to create" : "for",
-        logged(request.site).c_str(), static_cast<unsigned long long>(request.identifier));
+    g_message("Summit: %s asks %s a passkey for %s (request %llu)", log::Site(logged(request.origin)), request.create ? "to create" : "for",
+        log::Site(logged(request.site)), static_cast<unsigned long long>(request.identifier));
     if (request.platform && fingerprintConfirms() && !(request.create && request.exists) && (request.create || !request.accounts.empty()))
         request.fingerprint = "waiting";
     fRequests.push_back(std::move(request));
@@ -447,8 +448,8 @@ void Passkeys::securityKeyChanged(GVariant* message)
     if (!request)
         return;
     const std::string state = String(message, "security_key_state"), status = String(message, "status"), error = String(message, "error");
-    g_message("Summit: security key for passkey request %llu: %s%s%s%s%s", static_cast<unsigned long long>(identifier), state.c_str(),
-        status.empty() ? "" : ", ", status.c_str(), error.empty() ? "" : ": ", error.c_str());
+    g_message("Summit: security key for passkey request %llu: %s%s%s%s%s", static_cast<unsigned long long>(identifier), log::Plain(state),
+        status.empty() ? "" : ", ", log::Plain(status), error.empty() ? "" : ": ", log::Plain(error));
     const std::string shownState = request->keyState;
     std::string nextState = shownState;
     if (state == "pin" || state == "new_pin" || state == "account") {
@@ -493,7 +494,7 @@ void Passkeys::withdrawn(uint64_t identifier, GVariant* message)
     const bool byKey = Bool(message, "security_key");
     const std::string error = String(message, "error");
     g_message("Summit: passkey request %llu withdrawn%s%s%s", static_cast<unsigned long long>(identifier),
-        byKey ? ", answered by a security key" : "", error.empty() ? "" : ": ", error.c_str());
+        byKey ? ", answered by a security key" : "", error.empty() ? "" : ": ", log::Plain(error));
     uint64_t tabId = 0;
     if (Request* request = find(identifier)) {
         tabId = request->tab;
@@ -544,7 +545,7 @@ void Passkeys::changed(Tab& tab, GVariant* message)
         notice += (i ? ", " : " ") + parts[i];
     notice += " (Preferences › Privacy › Passwords).";
     if (!tab.unrecorded())
-        g_message("Summit: %s", notice.c_str());
+        g_message("Summit: %s", log::Private(notice));
     if (auto* delegate = tab.window().delegate(); delegate && tab.window().selected() == &tab)
         delegate->notice(notice);
 }

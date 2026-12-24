@@ -12,6 +12,7 @@
 #include "common/Browser.h"
 #include "core/EntryProblems.h"
 #include "core/ContainerRules.h"
+#include "core/LogText.h"
 #include "core/Profile.h"
 
 #include <algorithm>
@@ -199,7 +200,7 @@ void ShowNewContainer(GtkButton* button, gpointer)
         const guint icon = gtk_drop_down_get_selected(GTK_DROP_DOWN(g_object_get_data(G_OBJECT(dialog), "summit-icon")));
         std::string error;
         if (!browser.createContainer(name, kColors[std::min<guint>(color, std::size(kColors) - 1)], kIcons[std::min<guint>(icon, std::size(kIcons) - 1)], &error))
-            g_warning("Summit: containers: could not make \"%s\": %s", name.c_str(), error.c_str());
+            g_warning("Summit: containers: could not make \"%s\": %s", log::Private(name), log::Private(error));
         if (auto* page = PageOf(button))
             FillLater(page, true);
     }), button, G_CONNECT_DEFAULT);

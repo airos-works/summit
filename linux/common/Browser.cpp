@@ -20,6 +20,7 @@
 #include "core/BrowserImport.h"
 #include "core/BookmarkQueries.h"
 #include "core/CertificateRevocations.h"
+#include "core/LogText.h"
 #include "core/OwnConnections.h"
 #include "core/SiteDefaults.h"
 #include "core/Address.h"
@@ -1947,7 +1948,7 @@ void TakeProfileArgument(int& argc, char** argv)
         if (summit::BrowserProfiles::ValidID(id))
             sProfileID = id;
         else
-            fprintf(stderr, "Summit: \"%s\" is not a profile's identifier (lower-case letters and digits)\n", id.c_str());
+            fprintf(stderr, "Summit: \"%s\" is not a profile's identifier (lower-case letters and digits)\n", log::Private(id));
     }
     argv[kept] = nullptr;
     argc = kept;
@@ -1961,6 +1962,26 @@ const std::string& CurrentProfileID()
 std::string ApplicationID()
 {
     return ApplicationIDFor(sProfileID);
+}
+
+char** TakeCommandLine(int argc, char** argv)
+{
+    static std::vector<std::string> texts(argv, argv + argc);
+    static std::vector<char*> pointers;
+    for (auto& text : texts)
+        pointers.push_back(text.data());
+    pointers.push_back(nullptr);
+    for (int i = 1; i < argc; ++i) {
+        char* text = argv[i];
+        if (!strncmp(text, "--", 2)) {
+            text = strchr(text, '=');
+            if (!text)
+                continue;
+            ++text;
+        }
+        explicit_bzero(text, strlen(text));
+    }
+    return pointers.data();
 }
 
 void GateSandboxSwitches(int& argc, char** argv)
@@ -2001,7 +2022,7 @@ void GateSandboxSwitches(int& argc, char** argv)
             if (automationAddress.empty() || name != "WEBKIT_INSPECTOR_SERVER")
                 names += (names.empty() ? "" : ", ") + name;
         if (!names.empty())
-            fprintf(stderr, "Summit: ignoring %s (start with --testing to keep them)\n", names.c_str());
+            fprintf(stderr, "Summit: ignoring %s (start with --testing to keep them)\n", log::Plain(names));
     }
     if (testing || !release)
         return;
@@ -2015,7 +2036,7 @@ void GateSandboxSwitches(int& argc, char** argv)
         ignored += std::string(ignored.empty() ? "" : ", ") + "SUMMIT_NETWORK_SANDBOX";
     }
     if (!ignored.empty())
-        fprintf(stderr, "Summit: ignoring %s: the sandbox stays on (start with --testing to keep them)\n", ignored.c_str());
+        fprintf(stderr, "Summit: ignoring %s: the sandbox stays on (start with --testing to keep them)\n", log::Plain(ignored));
 }
 
 std::string PermissionLabel(const std::string& permission)
@@ -2078,7 +2099,7 @@ std::string Browser::open(WPEDisplay* display)
                 return !list.Find(sProfileID) && list.Add(sProfileID, list.UnusedColor()).id == sProfileID;
             }, error);
             if (!error.empty())
-                g_warning("Summit: making the profile \"%s\": %s", sProfileID.c_str(), error.c_str());
+                g_warning("Summit: making the profile \"%s\": %s", log::Private(sProfileID), log::Private(error));
         }
         if (!summit::BrowserProfiles::Load(fConfigDir).Find(sProfileID))
             return "There is no profile \"" + sProfileID + "\".";
@@ -2112,7 +2133,7 @@ std::string Browser::open(WPEDisplay* display)
         fFirstRunPending = fFirstRunSkip.empty();
         summit::HoldOwnConnections(fFirstRunPending);
         if (!fProfile.setupDone && !fFirstRunPending)
-            g_message("Summit: first-run setup skipped (%s)", fFirstRunSkip.c_str());
+            g_message("Summit: first-run setup skipped (%s)", log::Plain(fFirstRunSkip));
     }
     fFamiliarHosts = fProfile.FamiliarHosts();
     fProfileWritable = load.writable;
@@ -2158,7 +2179,7 @@ std::string Browser::open(WPEDisplay* display)
                 }
     }, this);
     if (!load.error.empty())
-        g_warning("Summit: profile: %s%s%s", load.error.c_str(), load.restoredFrom.empty() ? "" : "; restored ", load.restoredFrom.c_str());
+        g_warning("Summit: profile: %s%s%s", log::Private(load.error), load.restoredFrom.empty() ? "" : "; restored ", log::Private(load.restoredFrom));
     fMaxLivePages = LivePageBudget();
 
     // The Web Inspector's server (inspectorAddress()), only when asked for:
@@ -2475,7 +2496,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
         const char* source = request ? webkit_uri_request_get_uri(request) : nullptr;
         if (auto threat = source ? browser->fSafeBrowsing->check(source) : summit::safebrowsing::Threat::None;
             threat != summit::safebrowsing::Threat::None) {
-            g_message("Summit: safe browsing stopped a download from a %s address: %s", summit::safebrowsing::ThreatName(threat), source);
+            g_message("Summit: safe browsing stopped a download from a %s address: %s", log::Plain(summit::safebrowsing::ThreatName(threat)), log::Address(source));
             if (!webkit_network_session_is_ephemeral(session))
                 browser->fProtections->recordDangerousBlocked();
             webkit_download_cancel(download);
@@ -3158,7 +3179,7 @@ void EraseProfile(const std::filesystem::path& list, const std::string& id)
             if (!g_file_trash(file, nullptr, nullptr))
                 std::filesystem::remove_all(folder, failure);
             if (std::filesystem::exists(std::filesystem::symlink_status(folder, failure))) {
-                g_message("Summit: a deleted profile's folder is still there: %s", folder.c_str());
+                g_message("Summit: a deleted profile's folder is still there: %s", log::Private(folder));
                 gone = false;
             }
         }
@@ -3659,7 +3680,8 @@ void Browser::giveTorSettings()
 
 void Browser::torStateChanged(const TorState& state)
 {
-    g_message("Summit: Tor: %s %d%%%s", state.phase.c_str(), state.progress, state.error.empty() ? "" : (" (" + state.error + ")").c_str());
+    if (log::Names())
+        g_message("Summit: Tor: %s %d%%%s", log::Plain(state.phase), state.progress, state.error.empty() ? "" : log::Private(" (" + state.error + ")"));
     giveTorSettings();
     for (auto& window : fWindows) {
         if (!window->isTor())
@@ -3694,7 +3716,7 @@ void Browser::endTorBrowsing()
 {
     // The session goes with the last Tor window, taking its cookies,
     // storage, cache, certificate exceptions and circuits; tor stops.
-    if (fTorSession)
+    if (fTorSession && log::Names())
         g_message("Summit: the last Tor window closed: Tor session ended");
     g_clear_object(&fTorSession);
     if (fProtections)
@@ -3921,7 +3943,8 @@ void Browser::newTorConnection(Tab& tab)
         return;
     std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return std::tolower(c); });
     fTorGenerations[host] = ++fTorCircuitCounter;
-    g_message("Summit: Tor: new circuits for a site");
+    if (log::Names())
+        g_message("Summit: Tor: new circuits for a site");
     giveTorSettings();
     reload(tab);
 }
@@ -5253,7 +5276,7 @@ void Browser::updateFreezing()
                                 tab->fFreezer.Answered(frozen, blocker && *blocker, NowMs(), browser.fFreezeTimings);
                                 if (g_getenv("SUMMIT_FREEZE_TRACE"))
                                     g_message("Summit: tab %" G_GUINT64_FORMAT " %s%s%s", tab->fId, frozen ? "frozen" : "awake",
-                                        blocker ? ": " : "", blocker ? blocker : "");
+                                        blocker ? ": " : "", log::Plain(blocker));
                             }
                         }
                         browser.updateFreezing();
@@ -5566,7 +5589,7 @@ void Browser::openExternal(Tab& tab, const std::string& url, bool userGesture, b
             GError* error = nullptr;
             if (g_app_info_launch_default_for_uri_finish(result, &error))
                 return;
-            g_warning("Summit: opening a link in another application: %s", error ? error->message : "");
+            g_warning("Summit: opening a link in another application: %s", error ? log::Private(error->message) : "");
             for (auto& each : Browser::shared().windows()) {
                 if (each->id() == *window && each->delegate())
                     each->delegate()->notice("The application for this link did not start");
@@ -6801,7 +6824,7 @@ bool Browser::applySitePolicies(Tab& tab, WebKitPolicyDecision* decision, const 
             showWarningPage(tab, url, text.title, { text.explanation }, "http", "Continue to the http Page");
             return true;
         }
-        g_message("Summit: https-only: %s goes over https", summit::CrossSiteCookieSite(url).c_str());
+        g_message("Summit: https-only: %s goes over https", log::Site(summit::CrossSiteCookieSite(url)));
         tab.fHttpsOnlyURL = *secure;
         tab.fFilteredNavigation = *secure;
         tab.fFilteredUserStarted = false;
@@ -6847,7 +6870,7 @@ bool Browser::stopBlockedPage(Tab& tab, const char* url, bool mainFrame)
     if (!found)
         return false;
     const auto& block = *found;
-    g_message("Summit: content blocker stopped a %s (%s): %s", mainFrame ? "page" : "frame", block.list.c_str(), url);
+    g_message("Summit: content blocker stopped a %s (%s): %s", mainFrame ? "page" : "frame", log::Plain(block.list), log::Address(url));
     if (!tab.unrecorded() && block.dangerous)
         fProtections->recordDangerousBlocked();
     if (!mainFrame || !tab.fView) {
@@ -6900,7 +6923,7 @@ bool Browser::stopDangerousNavigation(Tab& tab, const char* url, bool mainFrame)
     const auto threat = fSafeBrowsing->check(url);
     if (threat == summit::safebrowsing::Threat::None)
         return stopBlockedPage(tab, url, mainFrame);
-    g_message("Summit: safe browsing stopped a %s (%s): %s", mainFrame ? "page" : "frame", summit::safebrowsing::ThreatName(threat), url);
+    g_message("Summit: safe browsing stopped a %s (%s): %s", mainFrame ? "page" : "frame", log::Plain(summit::safebrowsing::ThreatName(threat)), log::Address(url));
     if (!tab.unrecorded())
         fProtections->recordDangerousBlocked();
     // A frame is not loaded; the page stays.
@@ -6951,7 +6974,7 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
     if (action == "http") {
         // HTTPS-Only's Continue: the site's http pages until Summit quits.
         fHttpAllowedSites.insert(summit::CrossSiteCookieSite(url));
-        g_message("Summit: https-only: http allowed for %s until quit", summit::CrossSiteCookieSite(url).c_str());
+        g_message("Summit: https-only: http allowed for %s until quit", log::Site(summit::CrossSiteCookieSite(url)));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
     } else if (action == "certificate" && certificate && !host.empty()) {
@@ -6988,7 +7011,7 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
                 fAllowedContainerCertificates[id].insert(host + " " + sha256);
             }
         }
-        g_message("Summit: certificate accepted for %s", host.c_str());
+        g_message("Summit: certificate accepted for %s", log::Site(host));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
     } else if (action == "vpn-continue" && !fNetworkPaused.empty()) {
@@ -7029,13 +7052,13 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         // again, kept with the profile (a private window's until its
         // session ends), as on air/OS.
         summit::ContentBlockerService::Shared().SetPageAllowed(url, tab.unrecorded() || tab.isTor());
-        g_message("Summit: content blocker: visiting %s anyway", url.c_str());
+        g_message("Summit: content blocker: visiting %s anyway", log::Address(url));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
     } else if (action == "visit") {
         // Allowed until Summit quits, as on air/OS.
         fSafeBrowsing->allowURL(url);
-        g_message("Summit: safe browsing: visiting %s anyway", url.c_str());
+        g_message("Summit: safe browsing: visiting %s anyway", log::Address(url));
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
     } else if (webkit_web_view_can_go_back(tab.fView))
@@ -7977,7 +8000,8 @@ void Browser::configurePage(Tab& tab)
                 auto offer = page && header ? summit::tor::OnionLocationOffer(page, header) : std::nullopt;
                 auto& browser = Browser::shared();
                 if (offer && tab->isTor() && browser.fTorChoices.openOnionAutomatically) {
-                    g_message("Summit: Tor: the site's onion address (Onion-Location)");
+                    if (log::Names())
+                        g_message("Summit: Tor: the site's onion address (Onion-Location)");
                     tab->fOnionPage.clear();
                     tab->fOnionAddress.clear();
                     webkit_policy_decision_ignore(decision);
@@ -8643,7 +8667,7 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
         std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(data));
         GError* error = nullptr;
         if (!webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error) && error)
-            g_warning("Summit: clearing website data: %s", error->message);
+            g_warning("Summit: clearing website data: %s", log::Plain(error->message));
         g_clear_error(&error);
         if (*done)
             (*done)();
@@ -8686,7 +8710,7 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
                     std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(data));
                     GError* error = nullptr;
                     if (!webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error) && error)
-                        g_warning("Summit: removing website data: %s", error->message);
+                        g_warning("Summit: removing website data: %s", log::Plain(error->message));
                     g_clear_error(&error);
                     if (*done)
                         (*done)();
@@ -8897,7 +8921,7 @@ bool Browser::holdDownload(WebKitDownload* download)
         held.emplace_back(tab->fId, uri);
     if (held.size() > 1 || !tab->fWindow->delegate())
         return true;
-    g_message("Summit: %s wants to download multiple files: held", site.c_str());
+    g_message("Summit: %s wants to download multiple files: held", log::Site(site));
     tab->fWindow->delegate()->confirm(site + " wants to download multiple files",
         "The page started another download without you clicking or pressing a key. Allow this site to download multiple files "
         "until Summit quits?", "Allow", [this, site](bool allow) {
@@ -8991,7 +9015,7 @@ void Browser::checkForUpdates(bool now, Window* asker)
             }
         };
         if (!error.empty()) {
-            g_message("Summit: update check: %s", error.c_str());
+            g_message("Summit: update check: %s", log::Plain(error));
             tell("Could not check for updates: " + error);
             return;
         }
@@ -9001,7 +9025,7 @@ void Browser::checkForUpdates(bool now, Window* asker)
             tell("Summit " + installed + " is the latest version");
             return;
         }
-        g_message("Summit %s is out", version.c_str());
+        g_message("Summit %s is out", log::Plain(version));
         Window* window = browser.fFocused;
         if (!window && !browser.fWindows.empty())
             window = browser.fWindows.front().get();
@@ -9056,7 +9080,7 @@ void Browser::vpnChanged(bool exitChanged)
     if (!state.up() && exitChanged)
         g_message("Summit: the VPN went down");
     else if (exitChanged)
-        g_message("Summit: the VPN is up (%s)", state.name.c_str());
+        g_message("Summit: the VPN is up (%s)", log::Private(state.name));
     for (auto& window : fWindows) {
         auto* delegate = window->delegate();
         if (!delegate)

@@ -1,5 +1,6 @@
 // Summit for Linux: its own tor for Tor windows (TorService.h).
 #include "common/TorService.h"
+#include "core/LogText.h"
 
 #include "common/Protections.h" // BuiltInResource
 
@@ -252,7 +253,8 @@ void TorService::fail(int generation, TorState state, const std::string& error)
     state.phase = "failed";
     state.error = error;
     state.socksPort = 0;
-    g_warning("Summit: Tor: %s", error.c_str());
+    if (log::Names())
+        g_warning("Summit: Tor: %s", log::Plain(error));
     publish(generation, state);
 }
 
@@ -364,7 +366,8 @@ void TorService::run(const summit::tor::Settings& settings, int generation)
     if (spawned)
         return fail(generation, state, std::string("Summit could not start tor (") + strerror(spawned) + ").");
     fProcess = pid;
-    g_message("Summit: started tor (%d) for Tor windows: %s", pid, tor.c_str());
+    if (log::Names())
+        g_message("Summit: started tor (%d) for Tor windows: %s", pid, log::Plain(tor));
 
     // The control port, once tor has written where it is, and then the cookie
     // to use it with: tor makes a new one at every start.

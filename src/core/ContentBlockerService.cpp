@@ -1,4 +1,5 @@
 #include "EnergySaver.h"
+#include "LogText.h"
 #include "core/ContentBlockerService.h"
 #include "OwnConnections.h"
 #include "core/DamagedFile.h"
@@ -1076,7 +1077,7 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     filters = std::string();
     const double convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::fprintf(stderr, "Summit: content blocker (%s): %zu network rules, %zu hiding, %zu aggressive, %zu csp, %zu scriptlets, %zu left out, converted in %.2f s\n",
-        prefix.c_str(), converted.NetworkRules(), converted.hiding.rules, converted.aggressive.rules, converted.csp.rules,
+        log::Plain(prefix), converted.NetworkRules(), converted.hiding.rules, converted.aggressive.rules, converted.csp.rules,
         converted.stats.scriptlets, converted.stats.unsupported, convertSeconds);
     struct Part {
         std::string identifier;
@@ -1130,7 +1131,7 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
             error = "the engine could not compile " + part.identifier + ": " + failure;
             break;
         }
-        std::fprintf(stderr, "Summit: content blocker: %s compiled in %.2f s, %lld bytes\n", part.identifier.c_str(), seconds, (long long)size);
+        std::fprintf(stderr, "Summit: content blocker: %s compiled in %.2f s, %lld bytes\n", log::Plain(part.identifier), seconds, (long long)size);
         compiled.push_back(part.identifier);
         bytes += size;
         compileSeconds += seconds;
@@ -1139,7 +1140,7 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     if (!error.empty()) {
         // The lists compiled before stay in use.
         fError = error;
-        std::fprintf(stderr, "Summit: content blocker: %s\n", error.c_str());
+        std::fprintf(stderr, "Summit: content blocker: %s\n", log::Plain(error));
         SaveSettings();
         return false;
     }
@@ -1365,7 +1366,7 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
                     if (!failure.empty() || download.status != 200) break;
                     auto result = contentblocker::ApplyDiffPatch(text, download.body, name);
                     if (!result) {
-                        std::fprintf(stderr, "Summit: content blocker: %s: the patch %s did not apply\n", list.name.c_str(), patchURL.c_str());
+                        std::fprintf(stderr, "Summit: content blocker: %s: the patch %s did not apply\n", log::Plain(list.name), log::Address(patchURL));
                         break;
                     }
                     text = std::move(*result);
@@ -1373,7 +1374,7 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
                     patched = true;
                 }
                 if (patched && contentblocker::LooksLikeFilterList(text, !list.bundled) && WriteFile(path, text)) {
-                    std::fprintf(stderr, "Summit: content blocker: %s patched to %s\n", list.name.c_str(), next.version.c_str());
+                    std::fprintf(stderr, "Summit: content blocker: %s patched to %s\n", log::Plain(list.name), log::Plain(next.version));
                     source.updated = Now();
                     source.expires = next.expires;
                     source.error.clear();
@@ -1428,8 +1429,8 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
                 continue;
             }
             const auto fresh = contentblocker::ParseListInfo(download.body);
-            std::fprintf(stderr, "Summit: content blocker: %s updated from %s (%s)\n", list.name.c_str(),
-                verified ? "signed list" : url.c_str(), fresh.version.c_str());
+            std::fprintf(stderr, "Summit: content blocker: %s updated from %s (%s)\n", log::Plain(list.name),
+                verified ? "signed list" : log::Address(url), log::Plain(fresh.version));
             source.etag = first ? download.etag : "";
             source.lastModified = first ? download.lastModified : "";
             source.updated = Now();
@@ -1457,7 +1458,7 @@ bool ContentBlockerService::UpdateLists(bool all, const std::string& only)
     fLastCheck = Now();
     if (!errors.empty()) {
         fError = errors;
-        std::fprintf(stderr, "Summit: content blocker: %s\n", errors.c_str());
+        std::fprintf(stderr, "Summit: content blocker: %s\n", log::Plain(errors));
     } else if (fError.find("could not be downloaded") != std::string::npos
         || fError.find("Summit's own connections") != std::string::npos)
         fError.clear();
@@ -1478,7 +1479,7 @@ bool ContentBlockerService::UseCompiled(std::unique_lock<std::mutex>& lock)
             std::string error;
             if (!WaitForEngine(lock, request, error)) {
                 if (fStopping) return false;
-                std::fprintf(stderr, "Summit: content blocker: %s not found (%s)\n", identifier.c_str(), error.c_str());
+                std::fprintf(stderr, "Summit: content blocker: %s not found (%s)\n", log::Plain(identifier), log::Plain(error));
                 found = false;
                 break;
             }
@@ -1583,7 +1584,7 @@ bool ContentBlockerService::PreparedDamaged(std::unique_lock<std::mutex>& lock)
         lock.lock();
         if (fStopping) return false;
         if (good) continue;
-        std::fprintf(stderr, "Summit: content blocker: the prepared %s is damaged\n", list.identifier.c_str());
+        std::fprintf(stderr, "Summit: content blocker: the prepared %s is damaged\n", log::Plain(list.identifier));
         // Not what its inputs would give, so compiled; in use until then.
         if (const auto found = fCompiled.find(list.group); found != fCompiled.end()) found->second.key.clear();
         damaged = true;

@@ -1,6 +1,7 @@
 #include "common/Pages.h"
 
 #include "common/Browser.h"
+#include "core/LogText.h"
 #include "core/TestingSwitches.h"
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
@@ -236,7 +237,7 @@ std::string Pages::viewSource(Tab& tab)
         GError* error = nullptr;
         guchar* bytes = webkit_web_resource_get_data_finish(WEBKIT_WEB_RESOURCE(object), result, &length, &error);
         if (!bytes) {
-            g_warning("Summit: page source of %s: %s", asked->url.c_str(), error ? error->message : "no data");
+            g_warning("Summit: page source of %s: %s", log::Address(asked->url), error ? log::Private(error->message) : "no data");
             g_clear_error(&error);
             bytes = static_cast<guchar*>(g_malloc0(1));
             length = 0;

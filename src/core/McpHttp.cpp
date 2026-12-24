@@ -1,4 +1,5 @@
 #include "McpHttp.h"
+#include "LogText.h"
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -146,8 +147,8 @@ std::string Response(int status, const std::string& type, const std::string& bod
 // it: to the log, or nobody can tell why.
 void NoteDropped(const char* when, int error, int events, long long waited)
 {
-    std::fprintf(stderr, "Summit MCP: connection lost while %s: %s (events 0x%x, after %lld ms)\n", when,
-        error ? ErrorText(error).c_str() : "no data", unsigned(events), waited);
+    std::fprintf(stderr, "Summit MCP: connection lost while %s: %s (events 0x%x, after %lld ms)\n", log::Plain(when),
+        error ? log::Plain(ErrorText(error)) : "no data", unsigned(events), waited);
 }
 
 bool SendAll(Socket socket, const std::string& data)

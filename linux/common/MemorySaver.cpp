@@ -6,6 +6,7 @@
 #include "common/TaskManager.h"
 
 #include "core/EnergySaver.h"
+#include "core/LogText.h"
 #include "core/MemorySaver.h"
 
 #include <cstdlib>
@@ -112,8 +113,8 @@ void Browser::saveMemory(const std::map<int, int64_t>& bytes)
     const auto due = memory::TabsToUnload(tabs, now, used, budget, pressure, fProfile.keepAwakeSites);
     if (due.empty())
         return;
-    g_message("Summit: Memory Saver (%s): %s in %zu processes, unloading %zu tabs", memory::ModeName(mode),
-        summit::energy::MemoryText(int64_t(used)).c_str(), bytes.size(), due.size());
+    g_message("Summit: Memory Saver (%s): %s in %zu processes, unloading %zu tabs", log::Plain(memory::ModeName(mode)),
+        log::Plain(summit::energy::MemoryText(int64_t(used))), bytes.size(), due.size());
     if (due.size() == memory::kMaxAtOnce)
         fMemoryCheckAt = now + 10000;
     // What it takes for a tab to go still holds when its page has answered.

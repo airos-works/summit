@@ -6,6 +6,7 @@
 #include "Browser.h"
 
 #include "core/BrowserProfiles.h"
+#include "core/LogText.h"
 
 #include <cstring>
 
@@ -43,7 +44,7 @@ bool AutomationRequested()
         // SUMMIT_REMOTE_AUTOMATION=1 (a testing switch) allows another address.
         const char* remote = g_getenv("SUMMIT_REMOTE_AUTOMATION");
         if (!g_str_has_prefix(address, "127.") && !g_str_has_prefix(address, "localhost:") && !(remote && !strcmp(remote, "1"))) {
-            fprintf(stderr, "Summit: refused remote automation on %s: only 127.0.0.1 is allowed\n", address);
+            fprintf(stderr, "Summit: refused remote automation on %s: only 127.0.0.1 is allowed\n", log::Plain(address));
             return false;
         }
         return true;
@@ -74,7 +75,7 @@ void AutomationStarted(WebKitWebContext*, WebKitAutomationSession* session, gpoi
     }, nullptr);
     g_signal_connect(session, "create-web-view::window", G_CALLBACK(CreateAutomationView), GINT_TO_POINTER(0));
     g_signal_connect(session, "create-web-view::tab", G_CALLBACK(CreateAutomationView), GINT_TO_POINTER(1));
-    g_message("Summit: remote automation session %s", webkit_automation_session_get_id(session));
+    g_message("Summit: remote automation session %s", log::Plain(webkit_automation_session_get_id(session)));
 }
 
 } // namespace
@@ -127,7 +128,7 @@ void Browser::startAutomation()
     }
     webkit_web_context_set_automation_allowed(fContext, TRUE);
     g_signal_connect(fContext, "automation-started", G_CALLBACK(AutomationStarted), nullptr);
-    fprintf(stderr, "Summit: remote automation on %s\n", g_getenv("WEBKIT_INSPECTOR_SERVER"));
+    fprintf(stderr, "Summit: remote automation on %s\n", log::Plain(g_getenv("WEBKIT_INSPECTOR_SERVER")));
 }
 
 } // namespace summit::desktop

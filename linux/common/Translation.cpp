@@ -5,6 +5,7 @@
 #include "Browser.h"
 #include "Protections.h"
 #include "WorldScripts.h"
+#include "core/LogText.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
@@ -375,7 +376,7 @@ void Translation::script(Tab& tab, const char* action, const std::string& expres
                 text = string ? string : "";
             }
             if (error && g_getenv("SUMMIT_TRACE_TRANSLATION"))
-                g_printerr("Summit translation: %s failed: %s\n", action.c_str(), error->message);
+                g_printerr("Summit translation: %s failed: %s\n", log::Plain(action), log::Plain(error->message));
             self->scriptResult(*tab, state, action, text, !value || error);
         }, context);
 }
@@ -1117,7 +1118,7 @@ void Translation::serve(WebKitURISchemeRequest* request)
     }
     const auto path = url.substr(fOrigin.size());
     if (g_getenv("SUMMIT_TRACE_TRANSLATION"))
-        g_printerr("Summit translation resource: %s\n", path.c_str());
+        g_printerr("Summit translation resource: %s\n", log::Plain(path));
     static const std::map<std::string, std::pair<const char*, const char*>> resources {
         { "index.html", { "translation/index.html", "text/html; charset=utf-8" } },
         { "service.js", { "translation/service.js", "text/javascript" } },
@@ -1218,7 +1219,7 @@ void Translation::javascriptResult(uint64_t job, int kind, JSCValue* value, GErr
         return;
     if (error || !value || !jsc_value_is_string(value)) {
         if (g_getenv("SUMMIT_TRACE_TRANSLATION"))
-            g_printerr("Summit translation: translator failed: %s\n", error ? error->message : "no result");
+            g_printerr("Summit translation: translator failed: %s\n", error ? log::Private(error->message) : "no result");
         cancelTranslator();
         report("error", "The local translator could not process this page. Please try again.");
         return;

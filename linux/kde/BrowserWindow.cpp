@@ -4,6 +4,7 @@
 #include "ui/RemoteControlIcon.h"
 #include "NavigationIcon.h"
 #include "TileArea.h"
+#include "core/LogText.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
@@ -1718,7 +1719,8 @@ void BrowserWindow::roundTorSize()
         { available.width() - chromeWidth - 10, available.height() - chromeHeight - 40 });
     if (size.width == page->width() && size.height == page->height())
         return;
-    qInfo("Summit: Tor: window page %dx%d rounded to %dx%d", page->width(), page->height(), size.width, size.height);
+    if (log::Names())
+        qInfo("Summit: Tor: window page %dx%d rounded to %dx%d", page->width(), page->height(), size.width, size.height);
     resize(size.width + chromeWidth, size.height + chromeHeight);
 }
 

@@ -28,7 +28,7 @@ constexpr std::string_view kSwitches[] = {
     "SUMMIT_SCRIPTED_PROMPTS", "SUMMIT_INSPECTOR", "WEBKIT_INSPECTOR_SERVER", "WEBKIT_INSPECTOR_HTTP_SERVER",
     // Traces that write addresses out.
     "SUMMIT_NET_TRACE", "SUMMIT_NAV_TRACE", "SUMMIT_DRM_TRACE", "SUMMIT_PERMISSION_TRACE",
-    "SUMMIT_WEBREQUEST_TRACE", "SUMMIT_DEVTOOLS_TRACE", "SUMMIT_CT_TRACE",
+    "SUMMIT_WEBREQUEST_TRACE", "SUMMIT_DEVTOOLS_TRACE", "SUMMIT_CT_TRACE", "SUMMIT_LOG_NAMES",
 };
 // JSC_*: JavaScriptCore's options (the JIT among them) in every web process
 // (#456).

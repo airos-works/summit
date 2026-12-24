@@ -1,4 +1,5 @@
 #include "ListsManifest.h"
+#include "LogText.h"
 #include "ReleaseSignature.h"
 #include "TimeCompat.h"
 #include <nlohmann/json.hpp>
@@ -163,7 +164,7 @@ std::optional<std::string> ListMirror::Get(const std::string& name, const Fetch&
             }
         }
     }
-    std::fprintf(stderr, "Summit: mirror unavailable or stale for %s, trying publisher\n", name.c_str());
+    std::fprintf(stderr, "Summit: mirror unavailable or stale for %s, trying publisher\n", log::Plain(name));
     return {};
 }
 }

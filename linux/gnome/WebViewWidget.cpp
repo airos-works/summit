@@ -9,6 +9,7 @@
 #include "common/PageDrops.h"
 #include "common/PageMouse.h"
 #include "common/PageCommands.h"
+#include "core/LogText.h"
 
 #include <epoxy/egl.h>
 #include <gio/gio.h>
@@ -471,7 +472,7 @@ WPEDisplay* summit_wpe_display_gtk_get(void)
         display = WPE_DISPLAY(g_object_new(SUMMIT_TYPE_WPE_DISPLAY_GTK, nullptr));
         GError* error = nullptr;
         if (!wpe_display_connect(display, &error)) {
-            g_warning("Summit: cannot connect the engine to GTK: %s", error->message);
+            g_warning("Summit: cannot connect the engine to GTK: %s", summit::log::Plain(error->message));
             g_error_free(error);
         }
         wpe_display_set_primary(display);
@@ -1275,7 +1276,7 @@ static GdkTexture* textureForBuffer(SummitWebViewWidget* widget, WPEBuffer* buff
             return texture;
         static bool warned;
         if (!warned) {
-            g_warning("Summit: GTK cannot show the engine's DMA-BUF frames (%s); copying them", error ? error->message : "?");
+            g_warning("Summit: GTK cannot show the engine's DMA-BUF frames (%s); copying them", error ? summit::log::Plain(error->message) : "?");
             warned = true;
         }
         g_clear_error(&error);
@@ -2065,7 +2066,7 @@ static void summitWebViewWidgetSetPageAccessible(SummitWebViewWidget* widget, co
     GError* error = nullptr;
     widget->pageAccessible = gtk_at_spi_socket_new(busName.c_str(), path, &error);
     if (!widget->pageAccessible) {
-        g_warning("Summit: the page's accessibility tree cannot be embedded: %s", error ? error->message : "unknown error");
+        g_warning("Summit: the page's accessibility tree cannot be embedded: %s", error ? summit::log::Plain(error->message) : "unknown error");
         g_clear_error(&error);
         return;
     }

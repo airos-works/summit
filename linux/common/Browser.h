@@ -1294,6 +1294,10 @@ inline constexpr std::pair<const char*, const char*> kTabIconChoices[] = {
 // switch src/core/TestingSwitches.h names.
 void GateSandboxSwitches(int& argc, char** argv);
 
+// A copy of the arguments, for everything that main() does with them; of the
+// process's own only the options' names stay. Called first in main().
+char** TakeCommandLine(int argc, char** argv);
+
 // Browser profiles (#157), as air/OS's: each has its own settings, history,
 // bookmarks, extensions, cookies and website data, in folders of its own
 // (Profiles/<id> under Summit's config, data and cache folders; the

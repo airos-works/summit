@@ -13,6 +13,7 @@
 #include "WebViewWidget.h"
 
 #include "core/Address.h"
+#include "core/LogText.h"
 #include "core/TabOrganizer.h"
 #include "core/UserAgent.h"
 
@@ -139,7 +140,7 @@ void Startup(GApplication* application, gpointer)
     std::string error = Browser::start(summit_wpe_display_gtk_get());
     if (!error.empty()) {
         // As KDE's: nothing is open, so nothing after this can work.
-        g_printerr("Summit could not start: %s\n", error.c_str());
+        g_printerr("Summit could not start: %s\n", summit::log::Plain(error));
         exit(1);
     }
     // Pages follow the desktop's light or dark style, as the windows do.
@@ -889,6 +890,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
 
 int main(int argc, char** argv)
 {
+    argv = summit::desktop::TakeCommandLine(argc, argv);
     // The process that looks for video decoders (VideoCodecs.h).
     if (argc > 1 && !strcmp(argv[1], "--video-codecs"))
         return summit::desktop::PrintVideoCodecs();

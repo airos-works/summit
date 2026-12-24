@@ -426,6 +426,11 @@ fetched again weekly into `~/.local/share/summit/link-privacy`, the built-in
 copies until then), Global Privacy Control, hardened mode, HTTPS-Only,
 certificate exceptions and bounce tracking protection.
 
+- **Log messages** say what happened, not where: `[site]`, `[address]` and
+  `[not shown]` stand for names. `SUMMIT_LOG_NAMES=1` writes the names and a
+  few more messages; an installed Summit needs `--testing` with it. In the
+  code every text in a message is marked as a name or as plain words
+  (`core/LogText.h`); `tools/test_log_names.py` fails for one that is not.
 - **Off-the-record visits** (#345, as air/OS's; docs/off-the-record.md): a
   site that asks for it (Brave's list, `~/.config/summit/request-otr.json`, or
   `Request-OTR: 1` on https) shows *Visit Off the Record?* first; *Visit Off
@@ -1833,7 +1838,8 @@ rest:
   Summit's own requests' user agent, TLS 1.2+ and the system's CA bundle,
   8 MB at most. New posts of a feed with notifications on show as a desktop
   notification (`org.freedesktop.Notifications`) whose click opens the Feeds
-  page. `Summit feeds:` lines in the log say what each fetch found.
+  page. `Summit feeds:` lines in the log say what each fetch found (which feed:
+  only with `SUMMIT_LOG_NAMES=1`).
 - Kept in `~/.local/share/summit/Feeds/` (`feeds.json`, a `posts-ID.json` per
   feed), the same files as air/OS's.
 
@@ -2698,8 +2704,8 @@ desktop's notification service, and `chrome.idle` follows the desktop's screen
 lock; a notification the person dismisses fires `onClosed` with `byUser`.
 Private windows use a session of their own: the extensions switched to "Run in
 private windows" in the list see their tabs (as incognito) and may open private
-windows; the others do not. `SUMMIT_EXTENSIONS_DEBUG=1` logs the engine's
-messages.
+windows; the others do not. `SUMMIT_EXTENSIONS_DEBUG=1` with
+`SUMMIT_LOG_NAMES=1` logs the engine's messages.
 
 - Safety (#443, #447), as on air/OS: a package neither the Chrome Web Store
   (its publisher proof) nor Mozilla signed installs only with Preferences ›

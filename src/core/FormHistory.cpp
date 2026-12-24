@@ -1,4 +1,5 @@
 #include "FormHistory.h"
+#include "LogText.h"
 #include "Profile.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -361,7 +362,7 @@ void FormHistory::Save()
     try {
         WriteProfileFile(fPath, data);
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "Summit: could not save the form history: %s\n", e.what());
+        std::fprintf(stderr, "Summit: could not save the form history: %s\n", log::Private(e.what()));
         return;
     }
     std::lock_guard lock(fMutex);

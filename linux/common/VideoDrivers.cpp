@@ -1,5 +1,6 @@
 // Summit for Linux: video settings for the GPU the interface draws with (VideoDrivers.h).
 #include "VideoDrivers.h"
+#include "core/LogText.h"
 
 #include <dlfcn.h>
 #include <glib.h>
@@ -191,7 +192,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
         // WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU.
         if (!g_getenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING")) {
             g_setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", FALSE);
-            g_message("Summit: %s is driven by NVIDIA's driver: pages are painted on the CPU (WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU)", node);
+            g_message("Summit: %s is driven by NVIDIA's driver: pages are painted on the CPU (WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU)", log::Plain(node));
         }
         return;
     }
@@ -204,7 +205,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
 
     const char* decoders = g_getenv("SUMMIT_NOUVEAU_VIDEO");
     if (decoders && !strcmp(decoders, "1")) {
-        g_message("Summit: %s is driven by nouveau: its VA-API decoders are used (SUMMIT_NOUVEAU_VIDEO=1)", node);
+        g_message("Summit: %s is driven by nouveau: its VA-API decoders are used (SUMMIT_NOUVEAU_VIDEO=1)", log::Plain(node));
         return;
     }
 
@@ -226,7 +227,7 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
         }
     }
     SetRanks(std::move(ranks));
-    g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 uses its VA-API decoders, with fixed drivers)", node);
+    g_message("Summit: %s is driven by nouveau: video is decoded on the CPU (SUMMIT_NOUVEAU_VIDEO=1 uses its VA-API decoders, with fixed drivers)", log::Plain(node));
 }
 
 } // namespace summit::desktop

@@ -1,4 +1,5 @@
 #include "Protections.h"
+#include "core/LogText.h"
 #include "core/TestingSwitches.h"
 #include "core/ListsManifest.h"
 
@@ -350,10 +351,10 @@ void Protections::loadLinkRules()
                 continue;
             }
             if (!text.empty())
-                g_warning("Summit: updated link privacy list %s is not usable (%s); using the built-in one", name, error.c_str());
+                g_warning("Summit: updated link privacy list %s is not usable (%s); using the built-in one", log::Plain(name), log::Plain(error));
         }
         if (!AddLinkList(*rules, name, std::string(BuiltInResource(std::string("link-privacy/") + name)), &error))
-            g_warning("Summit: built-in link privacy list %s: %s", name, error.c_str());
+            g_warning("Summit: built-in link privacy list %s: %s", log::Plain(name), log::Plain(error));
     }
     rules->AddQueryFilter(BuiltInResource("link-privacy/summit-query-filter.json"));
     fRules = std::move(rules);
@@ -435,7 +436,7 @@ void Protections::updateLinkLists()
                 gProtections->loadLinkRules();
                 gProtections->scheduleLinkListUpdate(24 * 3600);
             } else {
-                g_message("Summit: link privacy lists not updated: %s", error->c_str());
+                g_message("Summit: link privacy lists not updated: %s", log::Plain(error->c_str()));
                 gProtections->scheduleLinkListUpdate(6 * 3600);
             }
         }, message);
@@ -559,7 +560,7 @@ void Protections::embedsMessage(WebKitUserContentManager* manager, JSCValue* val
         // "Always" in a private window loads this page's embeds only.
         if (type == "always" && !tab->unrecorded()) {
             blocker.SetEmbedsAllowed(site, true);
-            g_message("Summit: embeds always load on %s", site.c_str());
+            g_message("Summit: embeds always load on %s", log::Site(site));
             changed = true;
         }
         if (auto frames = body.find("frames"); frames != body.end() && frames->is_array()) {
@@ -620,7 +621,7 @@ void Protections::protectionEvent(guint64 page, const char* kind, const char* ur
                     window->delegate()->tabChanged(*tab, ProtectionsChanged);
                 return;
             }
-            g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, kind, url ? url : "", list ? list : "", tab->fId);
+            g_debug("Summit: %s %s (%s) on tab %" G_GUINT64_FORMAT, log::Plain(kind), log::Address(url), log::Plain(list), tab->fId);
             // The Privacy Report counts normal windows' pages only, as
             // air/OS's RecordForStatistics (ProtectionEvents.cpp).
             if (!tab->unrecorded()) {
@@ -662,7 +663,7 @@ void Protections::start(const std::filesystem::path& directory)
     // The privacy statistics (#342): a damaged file is not worth keeping.
     fStatsPath = directory.parent_path() / "privacy-stats.json";
     if (std::string error; !fStats.Load(fStatsPath, error))
-        g_message("Summit: privacy statistics not read (%s): starting afresh", error.c_str());
+        g_message("Summit: privacy statistics not read (%s): starting afresh", log::Plain(error));
     if (fStats.Prune(Now()))
         statisticsChanged();
 
@@ -808,7 +809,7 @@ void Protections::sweepBounces()
                 continue;
             }
             fBounces.Forgotten(site);
-            g_message("Summit: forgetting %s (a site only bounced through)", site.c_str());
+            g_message("Summit: forgetting %s (a site only bounced through)", log::Site(site));
             fBrowser.forgetSiteData(site);
         }
     }
@@ -949,7 +950,7 @@ void Protections::saveStatistics()
     if (fStats.Save(fStatsPath, error))
         fStatsDirty = false;
     else
-        g_warning("Summit: could not save the privacy statistics: %s", error.c_str());
+        g_warning("Summit: could not save the privacy statistics: %s", log::Plain(error));
 }
 
 void Protections::recordParametersStripped()

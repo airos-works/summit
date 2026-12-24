@@ -1,4 +1,5 @@
 #include "Secrets.h"
+#include "core/LogText.h"
 #include "core/SyncKeyring.h"
 #include "core/SyncVault.h"
 
@@ -178,7 +179,7 @@ void SaveSignIn(const HttpSignIn& signIn, const std::string& user, const std::st
             library().store(&kSchema, attributes, nullptr, label.c_str(), secret.c_str(), nullptr, &error);
         }
         if (error)
-            g_message("Summit: the keyring: %s", error->message);
+            g_message("Summit: the keyring: %s", log::Plain(error->message));
         g_clear_error(&error);
         g_hash_table_unref(attributes);
     }).detach();
@@ -242,7 +243,7 @@ bool WriteFormLogins(const std::string& origin, const std::vector<FormLogin>& lo
     }
     const bool written = changed && !error;
     if (error)
-        g_message("Summit: the keyring: %s", error->message);
+        g_message("Summit: the keyring: %s", log::Plain(error->message));
     g_clear_error(&error);
     g_hash_table_unref(attributes);
     return written;
@@ -330,7 +331,7 @@ static std::pair<std::vector<SavedFormLogin>, bool> AllFormLogins()
     GList* items = library().search(&kFormSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
     g_hash_table_unref(none);
     if (error) {
-        g_message("Summit: the keyring: %s", error->message);
+        g_message("Summit: the keyring: %s", log::Plain(error->message));
         g_clear_error(&error);
         result.second = false;
     }
@@ -434,7 +435,7 @@ bool ForgetSyncKey(const std::string& profile)
     const bool gone = !error && !left;
     g_list_free_full(left, g_object_unref);
     if (!gone)
-        g_message("Summit: the sync key of a deleted profile is still in the keyring: %s", error ? error->message : "it is locked");
+        g_message("Summit: the sync key of a deleted profile is still in the keyring: %s", error ? log::Plain(error->message) : "it is locked");
     return gone;
 }
 
@@ -631,7 +632,7 @@ bool ListPasskeyRecords(const std::string& keyring, std::vector<PasskeyRecord>& 
     GList* items = library().search(&kPasskeySchema, attributes, (1 << 1) | (1 << 2), nullptr, &error);
     g_hash_table_unref(attributes);
     if (error) {
-        g_message("Summit: the keyring (passkeys): %s", error->message);
+        g_message("Summit: the keyring (passkeys): %s", log::Plain(error->message));
         g_clear_error(&error);
         g_list_free_full(items, g_object_unref);
         return false;
@@ -687,7 +688,7 @@ bool AddPasskeyRecord(const std::string& keyring, const PasskeyRecord& record)
     g_free(secret);
     g_hash_table_unref(attributes);
     if (error)
-        g_message("Summit: the keyring (passkeys): %s", error->message);
+        g_message("Summit: the keyring (passkeys): %s", log::Plain(error->message));
     const bool stored = saved && !error;
     g_clear_error(&error);
     return stored;
@@ -703,7 +704,7 @@ bool RemovePasskeyRecord(const std::string& keyring, const std::string& site, co
     const bool removed = library().clear(&kPasskeySchema, attributes, nullptr, &error);
     g_hash_table_unref(attributes);
     if (error)
-        g_message("Summit: the keyring (passkeys): %s", error->message);
+        g_message("Summit: the keyring (passkeys): %s", log::Plain(error->message));
     g_clear_error(&error);
     return removed;
 }
@@ -732,7 +733,7 @@ bool ListCards(std::vector<summit::AutoFillCard>& cards)
     GList* items = library().search(&kCardSchema, none, (1 << 1) | (1 << 2), nullptr, &error);
     g_hash_table_unref(none);
     if (error) {
-        g_message("Summit: the keyring (cards): %s", error->message);
+        g_message("Summit: the keyring (cards): %s", log::Plain(error->message));
         g_clear_error(&error);
         g_list_free_full(items, g_object_unref);
         return false;
@@ -799,7 +800,7 @@ bool SaveCard(summit::AutoFillCard& card)
     OPENSSL_cleanse(secret.data(), secret.size());
     g_hash_table_unref(attributes);
     if (error) {
-        g_message("Summit: the keyring (cards): %s", error->message);
+        g_message("Summit: the keyring (cards): %s", log::Plain(error->message));
         g_clear_error(&error);
     }
     return stored;

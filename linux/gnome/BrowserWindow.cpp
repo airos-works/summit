@@ -6,6 +6,7 @@
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
 #include "core/BookmarkQueries.h"
+#include "core/LogText.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
 
@@ -3486,7 +3487,8 @@ void BrowserWindow::roundTorSize()
         { screenWidth - chromeWidth - 10, screenHeight - chromeHeight - 40 });
     if (size.width == pageWidth && size.height == pageHeight)
         return;
-    g_message("Summit: Tor: window page %dx%d rounded to %dx%d", pageWidth, pageHeight, size.width, size.height);
+    if (log::Names())
+        g_message("Summit: Tor: window page %dx%d rounded to %dx%d", pageWidth, pageHeight, size.width, size.height);
     gtk_window_set_default_size(GTK_WINDOW(fWindow), size.width + chromeWidth, size.height + chromeHeight);
 }
 
@@ -6624,7 +6626,7 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
                     g_unlink(static_cast<char*>(path));
                     g_free(path);
                     if (error)
-                        g_warning("Summit: printing failed: %s", error->message);
+                        g_warning("Summit: printing failed: %s", log::Private(error->message));
                 }, g_strdup(path), nullptr);
                 g_object_unref(job);
                 release();
