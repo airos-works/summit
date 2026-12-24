@@ -3675,7 +3675,7 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
                 addItem(qt(found.title), qt(summit::ShortAddress(found.url)), qt(found.url), "document-new", at++);
             } else {
                 const auto* command = summit::commands::Find(found.command);
-                const bool settings = command && summit::commands::IsSettings(*command);
+                const bool settings = command && summit::commands::OpensPreferences(*command);
                 auto* item = addItem(qt(found.title), settings ? QStringLiteral("Preferences") : qt(found.label), trimmed,
                     settings ? "configure" : "system-run", found.preferred ? calculated : at);
                 ++at;

@@ -4105,8 +4105,8 @@ std::string BrowserWindow::updateSuggestions(bool complete)
                 addRow(found.title, summit::ShortAddress(found.url), found.url, "document-new-symbolic", at++);
             } else {
                 const auto* command = summit::commands::Find(found.command);
-                auto* row = addRow(found.title, command && summit::commands::IsSettings(*command) ? "Preferences" : found.label, trimmed,
-                    command && summit::commands::IsSettings(*command) ? "preferences-system-symbolic" : "system-run-symbolic",
+                auto* row = addRow(found.title, command && summit::commands::OpensPreferences(*command) ? "Preferences" : found.label, trimmed,
+                    command && summit::commands::OpensPreferences(*command) ? "preferences-system-symbolic" : "system-run-symbolic",
                     found.preferred ? calculated : at);
                 ++at;
                 g_object_set_data_full(G_OBJECT(row), "summit-command", g_strdup(found.command.c_str()), g_free);
