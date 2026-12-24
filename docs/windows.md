@@ -371,6 +371,9 @@ nothing is read before you press **Import**. What was there stays as it is.
   Summit cannot read those and says what it left out. Export the passwords there as a CSV file and choose it with **Import from a file…**; delete
   the file afterwards, because anyone can read it.
 * A running Chrome or Edge keeps its cookies to itself. Close it first.
+* Where the other browser searches with something else, the last page says so and offers it, as **Use Kagi** for example.
+  Only that button changes Summit's search engine, and private windows keep theirs (#827).
+* Arc's favorites, pinned tabs and folders come with the bookmarks, the tabs below them with **Open tabs** (#827).
 * **Import from a file…** also takes an exported bookmarks page, a `Bookmarks` file or a `places.sqlite`.
 
 What is read and what is left out is in [bookmarks.md](bookmarks.md#passwords-cookies-and-open-tabs-from-another-browser-726).

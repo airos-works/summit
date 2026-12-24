@@ -1,4 +1,5 @@
 #include "Import.h"
+#include "Menu.h"
 #include "PanelDialog.h"
 #include "Sync.h"
 #include "core/BookmarkIO.h"
@@ -52,6 +53,8 @@ struct Job {
     ImportedBookmarks bookmarks;
     bool readBookmarks = false, passwordFile = false;
     std::string bookmarksError, passwordsError, cookiesError;
+    std::vector<std::string> bookmarkNotes;
+    EngineAnswer engine; // what that browser searches with (#827)
     CookieCount cookies;
 
     void cancel()
@@ -65,8 +68,7 @@ struct Job {
     {
         if (!file.empty() && lstrcmpiW(file.extension().c_str(), L".csv") == 0) readPasswordFile();
         else if (!file.empty() || (kinds & BookmarksAndHistory)) {
-            readBookmarks = ReadImport(file.empty() ? source.bookmarks : file, {}, bookmarks, bookmarksError);
-            if (file.empty()) bookmarks.source = source.browser;
+            readBookmarks = file.empty() ? ReadBookmarks(source, {}, bookmarks, bookmarksError, bookmarkNotes) : ReadImport(file, {}, bookmarks, bookmarksError);
         }
         if (const auto rest = kinds & (Passwords | Cookies | OpenTabs); rest && !cancelled) {
             Helpers helpers;
@@ -80,6 +82,7 @@ struct Job {
             imported.notes.swap(got.notes);
             if (!imported.cookies.empty() && !cancelled) storeCookies();
         }
+        if (file.empty() && !cancelled) engine = ReadSearchEngine(source);
         read = true;
     }
 
@@ -175,7 +178,7 @@ public:
 private:
     // Start is not IDOK: Return in the list or on a check box must not read
     // anything. It presses the button only when that has the focus.
-    enum { Browser = 10, Note, Start, File, Progress, Report, Box = 20, Detail = 30 };
+    enum { Browser = 10, Note, Start, File, Progress, Report, EngineText, UseEngine, Box = 20, Detail = 30 };
     enum class Page { Choose, Working, Done };
 
     HWND create() override
@@ -198,6 +201,8 @@ private:
         // Never shown: the name of the report for a screen reader.
         ShowWindow(add(L"STATIC", L"What was imported", 0, -1), SW_HIDE);
         add(L"EDIT", L"", WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY, Report, WS_EX_CLIENTEDGE);
+        add(L"STATIC", L"", SS_NOPREFIX, EngineText);
+        add(L"BUTTON", L"", WS_TABSTOP, UseEngine);
         add(L"BUTTON", L"Import from a &file…", WS_TABSTOP, File);
         add(L"BUTTON", L"&Import", WS_TABSTOP, Start);
         add(L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL);
@@ -221,6 +226,8 @@ private:
         }
         visible(item(Progress), page == Page::Working);
         visible(item(Report), page == Page::Done);
+        visible(item(EngineText), page == Page::Done && GetWindowTextLengthW(item(EngineText)));
+        visible(item(UseEngine), page == Page::Done && engine);
         visible(item(File), choose);
         visible(item(Start), any);
         EnableWindow(item(Start), wanted() != 0);
@@ -234,7 +241,17 @@ private:
         place(IDCANCEL, width - margin - cancel, bottom, cancel, px(30));
         place(Start, width - margin - cancel - px(8) - start, bottom, start, px(30));
         place(File, margin, bottom, buttonWidth(File), px(30));
-        place(Report, margin, margin, inside, bottom - px(12) - margin);
+        int under = bottom - px(12);
+        if (const auto said = windowText(item(EngineText)); !said.empty()) {
+            // Another search engine than Summit's, below the report.
+            const int use = engine ? std::min(buttonWidth(UseEngine), inside / 2) : 0;
+            const int lines = textHeight(font, said, inside - (use ? use + px(12) : 0)), high = std::max(lines, use ? px(30) : 0);
+            under -= high;
+            place(EngineText, margin, under + (high - lines) / 2, inside - (use ? use + px(12) : 0), lines);
+            place(UseEngine, width - margin - use, under + (high - px(30)) / 2, use, px(30));
+            under -= px(12);
+        }
+        place(Report, margin, margin, inside, under - margin);
         int y = margin;
         const int note = textHeight(font, windowText(item(Note)), inside);
         if (page == Page::Working) {
@@ -278,6 +295,7 @@ private:
     {
         if (id == Browser && code == CBN_SELCHANGE) show(Page::Choose);
         else if (id >= Box && id < Box + int(std::size(kinds))) EnableWindow(item(Start), wanted() != 0);
+        else if (id == UseEngine && engine) useEngine();
         else if (id == Start && page == Page::Choose && wanted()) begin(*chosen(), wanted(), {});
         else if (id == File && page == Page::Choose) {
             std::wstring path(32768, L'\0');
@@ -360,6 +378,13 @@ private:
         list(nullptr, lines);
         list(L"Left out:", notes);
         SetWindowTextW(item(Report), text.c_str());
+        if (engine) {
+            const auto name = wide(DisplayText(engine->name, 60));
+            SetWindowTextW(item(EngineText), (wide(done->source.browser) + L" searches with " + name + L", Summit with " + wide(CurrentSearchEngine().name) + L".").c_str());
+            auto label = name;
+            for (size_t at = 0; (at = label.find(L'&', at)) != label.npos; at += 2) label.insert(at, 1, L'&');
+            SetWindowTextW(item(UseEngine), (L"&Use " + label).c_str());
+        }
         SetWindowTextW(item(IDCANCEL), L"Close");
         show(Page::Done);
         SendMessageW(hwnd, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(item(IDCANCEL)), TRUE);
@@ -368,9 +393,28 @@ private:
         SetForegroundWindow(hwnd);
     }
 
+    // Only now, and only the ordinary windows' engine (#827).
+    void useEngine()
+    {
+        const auto wrong = UseSearchEngine(app.profile, *engine);
+        const auto said = wrong.empty() ? L"Summit searches with " + wide(DisplayText(engine->name, 60)) + L" now. Private windows keep their search engine." : wide(wrong);
+        engine.reset();
+        SetWindowTextW(item(EngineText), said.c_str());
+        SendMessageW(hwnd, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(item(IDCANCEL)), TRUE);
+        show(Page::Done);
+        InvalidateRect(item(EngineText), nullptr, TRUE); // wider now
+        sayProblem(item(EngineText), said);
+        if (!wrong.empty()) return;
+        app.schedule();
+        for (auto& window : app.windows) if (!window->closing) window->invalidate();
+    }
+
     void store(Job& got, std::vector<std::string>& lines, std::vector<std::string>& notes)
     {
         auto& profile = app.profile;
+        if (!got.engine.note.empty()) notes.push_back(got.engine.note);
+        if (got.engine.engine && !UsesSearchEngine(profile, *got.engine.engine)) engine = got.engine.engine;
+        for (auto& note : got.bookmarkNotes) notes.push_back(std::move(note));
         if (got.readBookmarks) {
             const bool bookmarks = CountBookmarks(got.bookmarks.bookmarks) > 0, history = !got.bookmarks.history.empty();
             bool changed = false;
@@ -436,6 +480,7 @@ private:
     Application& app;
     const std::vector<Source> sources;
     std::shared_ptr<Job> job;
+    std::optional<FoundEngine> engine; // offered until it is used
     Page page = Page::Choose;
     bool asking = false;
 };
