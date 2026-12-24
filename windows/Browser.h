@@ -852,6 +852,7 @@ struct Application {
     void setSyncTimer(UINT interval);
     void save();
     void check();
+    void updateScheduledConnections();
     void startBlocker();
     void startBlockerService();
     void setBlocker();

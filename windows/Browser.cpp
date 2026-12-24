@@ -13,6 +13,7 @@
 #include "Mcp.h"
 #include "SinceLastVisit.h"
 #include "core/ContentBlockerService.h"
+#include "core/OwnConnections.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/TabOrganizer.h"
 #include "core/UpdateCheck.h"
@@ -468,9 +469,11 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
     auto window = std::make_unique<Window>(*this, privateMode, torMode, compact);
     auto* result = window.get();
     windows.push_back(std::move(window));
+    updateScheduledConnections();
     if (result->privateMode) ContentBlockerService::Shared().SetPrivateSessions(true);
     if (!result->create(session)) {
         std::erase_if(windows, [result](auto& item) { return item.get() == result; });
+        updateScheduledConnections();
         if (torMode && tor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) tor->stop();
         return nullptr;
     }
@@ -482,6 +485,7 @@ void Application::closed(Window* window)
 {
     bool wasPrivate = window->privateMode, wasTor = window->tor;
     std::erase_if(windows, [window](auto& item) { return item.get() == window; });
+    updateScheduledConnections();
     // The last Tor window ends the Tor session: its data, its network
     // process and tor (#609).
     if (wasTor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) {
@@ -498,6 +502,15 @@ void Application::closed(Window* window)
 }
 
 // ---- Tor windows (#609) ----
+
+// The filter lists wait while only Tor windows are open (#831). The update
+// check needs an ordinary window anyway, and live folders belong to one.
+void Application::updateScheduledConnections()
+{
+    // Without a window it stays as it was: the last one may have been Tor's.
+    if (!windows.empty())
+        SetOnlyTorWindows(std::ranges::all_of(windows, [](auto& window) { return window->tor; }));
+}
 
 void Application::startTor()
 {
