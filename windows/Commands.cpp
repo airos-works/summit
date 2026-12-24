@@ -112,7 +112,10 @@ std::string pressedKeys(const MSG& msg)
     if (!ctrl) return {};
     const auto key = unsigned(msg.wParam);
     std::string name;
-    if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) name = char(key);
+    // Ctrl+- makes the page smaller also where the key is a digit's (the 6 on
+    // a French keyboard); every other digit key is its digit, with Shift or without.
+    if (key >= '0' && key <= '9' && !shift && (MapVirtualKeyW(key, MAPVK_VK_TO_CHAR) & 0x7fffffff) == '-') name = "-";
+    else if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) name = char(key);
     else if (key >= VK_F1 && key <= VK_F12) name = "F" + std::to_string(key - VK_F1 + 1);
     else if (key >= VK_NUMPAD0 && key <= VK_NUMPAD9) name = char('0' + key - VK_NUMPAD0);
     else switch (key) {
