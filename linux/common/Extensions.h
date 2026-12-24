@@ -265,6 +265,9 @@ public:
     // Whether this engine can keep other keys for a command: one from before
     // setCommandShortcut only lists them.
     bool canSetCommandKeys();
+    // What went wrong, from the engine's answer; "" for nothing. Its fields
+    // are lists of values, not the values.
+    static std::string replyProblem(const nlohmann::json& reply);
     // New keys for a command ("" for none, nullopt for the extension's own).
     // done once commands() has them, or with what went wrong.
     void setCommandKeys(const std::string& extension, const std::string& command, const std::optional<std::string>& shortcut,

@@ -111,11 +111,8 @@ void Extensions::setCommandKeys(const std::string& extension, const std::string&
     call(std::move(request), [this, alive, done = std::move(done)](const nlohmann::json& reply) {
         if (auto held = alive.lock(); !held || !*held)
             return;
-        const int failed = reply.value("error", 0);
-        auto why = reply.value("description", std::string());
-        if (failed && why.empty())
-            why = "error " + std::to_string(failed);
-        refreshCommands([done, error = failed ? "The keys could not be changed: " + why : std::string()] { done(error); });
+        const auto why = replyProblem(reply);
+        refreshCommands([done, error = why.empty() ? why : "The keys could not be changed: " + why] { done(error); });
     });
 }
 

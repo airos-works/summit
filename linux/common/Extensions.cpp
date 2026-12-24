@@ -595,6 +595,8 @@ void Extensions::notifyChanged()
     }
 }
 
+std::string Extensions::replyProblem(const json& reply) { return Error(reply) ? Describe(reply) : std::string(); }
+
 void Extensions::refreshCommands(std::function<void()> done)
 {
     if (!fReady)
