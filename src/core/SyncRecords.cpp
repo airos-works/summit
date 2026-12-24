@@ -689,6 +689,63 @@ Json Archive::Encode() const
     return {{"version", 1}, {"seen", seen}, {"rows", std::move(entries)}};
 }
 
+void StartAgain(Checkpoint& state, const Archive& archive, const Snapshot& input, uint32_t categories)
+{
+    std::erase_if(state.baseline, [&](const auto& row) { return (Group(row.first) & categories) != 0; });
+    // A sign-in saved since then stays, also if it was deleted elsewhere once.
+    state.initialized &= ~(categories & kProfileData);
+    if (!(categories & Bookmarks)) return;
+    // The numbers of the bookmarks may stand for others now. One keeps its
+    // identifier only if the vault has the same bookmark under it; else it
+    // gets that of the same one in the same folder, or a new one.
+    const auto before = std::exchange(state.bookmarkIDs, {});
+    const auto identity = [](const Json& item, bool folder) {
+        return folder ? "folder:" + item.at("title").get<std::string>()
+            : item.contains("url") ? "url:" + item.at("url").get<std::string>() : std::string("separator");
+    };
+    std::map<std::pair<std::string, std::string>, std::vector<std::pair<uint32_t, std::string>>> places;
+    for (const auto& [id, row] : archive.rows)
+        if (id[0] == 'b' && !row.value.is_null())
+            places[{row.value.at("parent").get<std::string>(), identity(row.value, row.value.value("folder", false))}]
+                .emplace_back(row.value.at("position").get<uint32_t>(), id.substr(2));
+    for (auto& [place, found] : places) std::sort(found.rbegin(), found.rend());
+    std::set<std::string> taken;
+    const auto data = ProfileData(input.profile, Bookmarks);
+    const auto walk = [&](auto&& self, const Json& list, const auto& each) -> void {
+        for (const auto& item : list) {
+            each(item);
+            if (item.contains("children")) self(self, item.at("children"), each);
+        }
+    };
+    for (const auto* root : {"bar", "other"})
+        walk(walk, data.at("bookmarkTree").at(root), [&](const Json& item) {
+            const auto local = item.at("id").get<int64_t>();
+            const auto old = before.find(local);
+            if (old == before.end()) return;
+            const auto row = archive.rows.find("b/" + old->second);
+            if (row == archive.rows.end() || row->second.value.is_null()) return;
+            const bool folder = item.contains("children");
+            if (folder != row->second.value.value("folder", false) || identity(item, folder) != identity(row->second.value, folder)) return;
+            if (taken.insert(old->second).second) state.bookmarkIDs[local] = old->second;
+        });
+    const auto match = [&](auto&& self, const Json& list, const std::string& parent) -> void {
+        for (const auto& item : list) {
+            const bool folder = item.contains("children");
+            auto& id = state.bookmarkIDs[item.at("id").get<int64_t>()];
+            if (id.empty()) {
+                auto& found = places[{parent, identity(item, folder)}];
+                while (!found.empty() && id.empty()) {
+                    if (taken.insert(found.back().second).second) id = found.back().second;
+                    found.pop_back();
+                }
+                if (id.empty()) id = Hex(RandomBytes(16));
+            }
+            if (folder) self(self, item.at("children"), id);
+        }
+    };
+    for (const auto* root : {"bar", "other"}) match(match, data.at("bookmarkTree").at(root), root);
+}
+
 MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot& input, uint32_t categories,
     const std::string& device, const PasswordChoices& choices)
 {
@@ -790,7 +847,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
             if (value.at("key") != cloud.at("key") || value.at("prf") != cloud.at("prf") || value.at("handle") != cloud.at("handle"))
                 throw Error("Conflicting passkeys have the same identifier. No changes were applied.");
             if (!first) publish(id, value);
-        } else if (!first && !(both && cloud.is_null() && before != checkpoint.baseline.end())) {
+        } else if ((!first || (group & (Logins | Passkeys))) && !(both && cloud.is_null() && before != checkpoint.baseline.end())) {
             if (both) ++result.conflicts;
             publish(id, value);
         }

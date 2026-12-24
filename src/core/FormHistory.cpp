@@ -103,21 +103,24 @@ std::string FormHistory::KeptValue(const std::string& value)
     return kept;
 }
 
-std::string FormHistory::Encode(const std::vector<FormHistoryEntry>& entries)
+std::string FormHistory::Encode(const std::vector<FormHistoryEntry>& entries, bool fresh)
 {
     json items = json::array();
     for (const auto& entry : entries)
         items.push_back({{"field", entry.field}, {"value", entry.value}, {"host", entry.host},
             {"first", entry.first}, {"last", entry.last}, {"uses", entry.uses}});
-    return json({{"version", 1}, {"entries", std::move(items)}}).dump();
+    json document {{"version", 1}, {"entries", std::move(items)}};
+    if (fresh) document["fresh"] = true;
+    return document.dump();
 }
 
-std::vector<FormHistoryEntry> FormHistory::Decode(const std::string& text, bool* complete)
+std::vector<FormHistoryEntry> FormHistory::Decode(const std::string& text, bool* complete, bool* fresh)
 {
     if (complete) *complete = false;
     std::vector<FormHistoryEntry> entries;
     const json document = json::parse(text, nullptr, false);
     if (!document.is_object()) return entries;
+    if (const auto found = document.find("fresh"); fresh && found != document.end()) *fresh = found->is_boolean() && found->get<bool>();
     const auto items = document.find("entries");
     if (items == document.end() || !items->is_array()) return entries;
     auto string = [](const json& item, const char* key) {
@@ -157,12 +160,13 @@ void FormHistory::Load() const
     if (!file) {
         std::error_code error;
         fReadError = std::filesystem::exists(fPath, error) || error;
+        fFresh = !fReadError;
         return;
     }
     std::stringstream text;
     text << file.rdbuf();
     bool complete = false;
-    fEntries = Decode(text.str(), &complete);
+    fEntries = Decode(text.str(), &complete, &fFresh);
     fReadError = file.bad() || !complete;
 }
 
@@ -236,6 +240,7 @@ size_t FormHistory::Clear(int64_t since)
         fEntries.erase(std::remove_if(fEntries.begin(), fEntries.end(),
             [&](const FormHistoryEntry& entry) { return since <= 0 || entry.last >= since; }), fEntries.end());
         removed = before - fEntries.size();
+        if (since <= 0) fFresh = false;
         // Written even when nothing was in memory: a file that could not be
         // read is replaced by an empty one.
         ++fRevision;
@@ -295,6 +300,25 @@ bool FormHistory::Replace(const std::vector<FormHistoryEntry>& expected, const s
     return fSavedRevision == fRevision;
 }
 
+bool FormHistory::StartedAgain() const
+{
+    std::lock_guard lock(fMutex);
+    Load();
+    return fFresh;
+}
+
+void FormHistory::Merged()
+{
+    {
+        std::lock_guard lock(fMutex);
+        Load();
+        if (!fFresh) return;
+        fFresh = false;
+        ++fRevision;
+    }
+    Save();
+}
+
 void FormHistory::SaveSoon()
 {
     {
@@ -331,7 +355,7 @@ void FormHistory::Save()
     {
         std::lock_guard lock(fMutex);
         if (!fWritable || !fLoaded || fRevision == fSavedRevision) return;
-        data = Encode(fEntries);
+        data = Encode(fEntries, fFresh);
         revision = fRevision;
     }
     try {

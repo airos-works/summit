@@ -2028,7 +2028,10 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
     }
     const bool unreadable = result.error == kUnreadable;
     if (present && result.error.empty()) {
-        if (result.profile.leftOut) KeepAsItIs(path, now);
+        if (result.profile.leftOut) {
+            KeepAsItIs(path, now);
+            result.profile.syncReceipt.clear();
+        }
         return result;
     }
     if (result.error == kUnknownVersion) {
@@ -2045,6 +2048,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
         auto restored = Load(backup, failure);
         if (!failure.empty()) continue;
         result.profile = std::move(restored);
+        result.profile.syncReceipt.clear();
         result.restoredFrom = backup;
         if (auto time = ModificationTime(backup)) result.restoredTime = *time;
         break;

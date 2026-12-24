@@ -67,15 +67,19 @@ public:
     // Applying a merge fails if a newer local edit arrived in the meantime.
     bool Snapshot(std::vector<FormHistoryEntry>&) const;
     bool Replace(const std::vector<FormHistoryEntry>& expected, const std::vector<FormHistoryEntry>& entries);
+    // There was no file when this history began, nobody cleared it since, and
+    // Sync has not merged it yet: what it lacks was not deleted by anybody.
+    bool StartedAgain() const;
+    void Merged();
 
     // The key a field's name is kept under: trimmed, lower case; empty when
     // there is none or it is too long.
     static std::string FieldKey(const std::string& name);
     // The value as kept (trimmed), or empty when it is not to be kept.
     static std::string KeptValue(const std::string& value);
-    static std::string Encode(const std::vector<FormHistoryEntry>& entries);
+    static std::string Encode(const std::vector<FormHistoryEntry>& entries, bool fresh = false);
     // Unusable entries are left out; an unreadable text gives none.
-    static std::vector<FormHistoryEntry> Decode(const std::string& text, bool* complete = nullptr);
+    static std::vector<FormHistoryEntry> Decode(const std::string& text, bool* complete = nullptr, bool* fresh = nullptr);
 
 private:
     void Load() const;
@@ -86,7 +90,7 @@ private:
     const bool fWritable;
     mutable std::mutex fMutex;
     std::mutex fWriteMutex;
-    mutable bool fLoaded = false, fReadError = false;
+    mutable bool fLoaded = false, fReadError = false, fFresh = false;
     mutable std::vector<FormHistoryEntry> fEntries;
     uint64_t fRevision = 0, fSavedRevision = 0;
     std::thread fSaver;

@@ -207,6 +207,13 @@ categories in the local account for the same reason. The rules are in
   password or, when there is one alternative, keep the other password.
   For several alternatives, open Sync on the device with the desired
   password. You can turn off password sync to continue with other data.
+- A file that was lost, damaged or put back from an older copy never counts
+  as a deletion (#961). The profile carries the receipt of the last sync, and
+  a profile without it, or with another one, is joined again: this device
+  takes what the vault has, adds its own, and deletes nothing there. Form
+  history and the sign-in store of Windows remember themselves that they
+  began without a file. Another store of sign-ins tells Sync with
+  `Stores::startedAgain`.
 - Deleting a synced item propagates its deletion. Turning off a category
   leaves existing data on the drive. Keep independent backups. If the
   vault goes missing or appears older than this device remembers, restore
