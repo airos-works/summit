@@ -257436,10 +257436,10 @@ index bdc5ff8f68bbcfe7a5715c20ba23b28bd6602ec7..c2cb80df0632c2a09cd2b42de2e8da0d
  };
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h b/Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8e3594f13706deab22502e0d02692457760d1dbd
+index 0000000000000000000000000000000000000000..bb0afae84f73ddb004c9beabdf0704e83140778f
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,103 @@
 +/*
 + * Copyright (c) 2026 KunanyiOS contributors
 + * SPDX-License-Identifier: MIT
@@ -257495,9 +257495,17 @@ index 0000000000000000000000000000000000000000..8e3594f13706deab22502e0d02692457
 +    // libraries are loaded, a third of a second for a web process), so a
 +    // child may inherit another's endpoint too: each closes all it inherited
 +    // but its own first thing (AuxiliaryProcessMainCommon::parseCommandLine).
++    // Haiku R1/beta6 can leave the duplicate the close-on-exec mark of a
++    // descriptor that had this number before this program was started: the
++    // child would then start without its connection (Summit #881).
 +    int duplicate = fcntl(connection, F_DUPFD, 4);
 +    if (duplicate < 0)
 +        return { 0, errno };
++    if (fcntl(duplicate, F_SETFD, 0) < 0) {
++        int error = errno;
++        close(duplicate);
++        return { 0, error };
++    }
 +
 +    std::vector<std::string> arguments { executable, std::to_string(processIdentifier), std::to_string(duplicate) };
 +    arguments.insert(arguments.end(), extraArguments.begin(), extraArguments.end());
