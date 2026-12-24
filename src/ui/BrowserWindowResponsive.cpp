@@ -106,8 +106,10 @@ void BrowserWindow::ApplyResponsiveDesign(Tab& tab)
         // As Safari does: the page loads again as the device's browser would
         // be sent it (navigator.userAgent, and the server's own choice).
         if (tab.deferredURL.empty() && !tab.url.empty() && !tab.url.starts_with("summit:")
-            && !tab.crashView && !tab.errorView && !tab.safetyView)
+            && !tab.crashView && !tab.errorView && !tab.safetyView) {
+            LoadStarts(tab, LoadStart::Summit);
             tab.view->Reload();
+        }
     }
     if (&tab == ActiveTab()) ShowResponsiveDesign();
 }

@@ -1416,6 +1416,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 tab->desktopSite = !tab->desktopSite;
 #if SUMMIT_MODERN_WEBKIT
                 if (!ResponsiveUserAgent(tab->responsive)) tab->view->SetCustomUserAgent(NormalUserAgent(*tab));
+                LoadStarts(*tab, LoadStart::Summit);
 #endif
                 tab->view->Reload();
             }

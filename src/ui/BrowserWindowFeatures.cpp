@@ -792,7 +792,7 @@ void BrowserWindow::RemoveCrashView(Tab& tab)
     delete std::exchange(tab.crashView, nullptr);
 }
 
-void BrowserWindow::ReloadCrashedTab(Tab& tab)
+void BrowserWindow::ReloadCrashedTab(Tab& tab, LoadStart start)
 {
     RemoveCrashView(tab);
     // Reloading passes over the report's question (the report stays saved).
@@ -801,12 +801,14 @@ void BrowserWindow::ReloadCrashedTab(Tab& tab)
     tab.exitedInBackground = false;
     tab.unresponsive = tab.waitedForPage = false;
     if (!PrepareTabNavigation(tab)) return;
-    ReloadPage(tab);
+    ReloadPage(tab, start);
     RefreshNoticeBar();
 }
 
-void BrowserWindow::ReloadPage(Tab& tab, bool fromOrigin)
+void BrowserWindow::ReloadPage(Tab& tab, LoadStart start, bool fromOrigin)
 {
+    if (start == LoadStart::Person && SendUnsentForm(tab)) return;
+    LoadStarts(tab, start);
     // A tab without a page has nothing the engine could reload, and while an
     // address the user entered is under way they mean that one (#812, #821).
     if (const auto address = AddressToLoad(tab.askedURL, !tab.hasPage, tab.url); !address.empty()) LoadIn(tab, address);

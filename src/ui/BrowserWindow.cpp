@@ -3077,6 +3077,9 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
 #endif
     // Sites that ask for a name and password get a sign-in sheet (#87).
     if (!extensionPage) webView->SetAuthenticationRequests(true);
+#ifdef B_WEBKIT_HAS_FORM_RESEND
+    webView->SetFormResendRequests(true);
+#endif
     // Summit's own passkeys (#111): a page's WebAuthn request that no
     // extension takes asks the user (PasskeyPrompt). They are user-verifying
     // only where a finger confirms them (#422).
@@ -3130,6 +3133,7 @@ void BrowserWindow::LoadDeferredTab(Tab& tab)
 #ifdef B_WEBKIT_HAS_SESSION_STATE
     // Back and Forward work as before, and the page returns to where it was.
     SafeBrowsingService::Shared().WaitForLists(std::chrono::milliseconds(500));
+    LoadStarts(tab, LoadStart::Summit);
     if (!tab.sessionState.empty() && tab.view->RestoreSessionState(tab.sessionState.data(), tab.sessionState.size()) == B_OK)
         return;
     LoadIn(tab, url);
@@ -3609,6 +3613,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             fHoveredLink.clear();
             // Where the user left the page it hides (#627).
             if (auto* previous = FindTabByID(fSelected); previous && !forClose) UpdateSessionState(*previous);
+            DropFormQuestion(fSelected);
             // Left now: its last use (#633).
             if (auto* previous = FindTabByID(fSelected); previous && !fRestoringSession) previous->lastUsed = TabUseNow();
             CloseTabCard();
@@ -3641,7 +3646,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         if (fTabs[i].processExited && fTabs[i].exitedInBackground && !fTabs[i].crashReport.path.empty()) {
             fTabs[i].exitedInBackground = false;
             ShowCrashView(fTabs[i]);
-        } else if (fTabs[i].processExited && fTabs[i].exitedInBackground && !fRestoringSession) ReloadCrashedTab(fTabs[i]);
+        } else if (fTabs[i].processExited && fTabs[i].exitedInBackground && !fRestoringSession) ReloadCrashedTab(fTabs[i], LoadStart::Summit);
         else if (fTabs[i].crashView) ShowCard(fTabs[i].crashView);
 #endif
 #if !SUMMIT_MODERN_WEBKIT
@@ -3783,6 +3788,7 @@ void BrowserWindow::StartCloseRequest(Tab& tab)
     // Its back/forward list for Reopen Closed Tab (#627), while the page is
     // still there to ask.
     UpdateSessionState(tab);
+    DropFormQuestion(tab.id);
     tab.view->RequestClose();
 }
 
@@ -5235,7 +5241,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
         }
         case B_WEBKIT_BROWSER_RELOAD_TAB:
             if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
-            ReloadPage(*tab, message.GetBool("bypass_cache", false));
+            ReloadPage(*tab, LoadStart::Page, message.GetBool("bypass_cache", false));
             RespondToCommand(identifier, B_OK);
             return;
         case B_WEBKIT_BROWSER_GO_BACK: case B_WEBKIT_BROWSER_GO_FORWARD: {
@@ -5245,6 +5251,7 @@ void BrowserWindow::BrowserCommand(const BMessage& message)
                 return;
             }
             if (!PrepareTabNavigation(*tab)) { RespondToCommand(identifier, B_BUSY, { }, "The tab is closing."); return; }
+            LoadStarts(*tab, LoadStart::Page);
             if (back) tab->view->GoBack(); else tab->view->GoForward();
             RespondToCommand(identifier, B_OK);
             return;
@@ -8736,6 +8743,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             auto* target = FindTabByID(message->GetInt64("tab", 0));
             if (!target || !PrepareTabNavigation(*target)) break;
             LeaveLoadErrorView(*target);
+            LoadStarts(*target, LoadStart::Person);
             target->view->GoToBackForwardItem(message->GetUInt64("item", 0));
             break;
         }
@@ -8773,7 +8781,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!target) break;
             if (message->what == kReloadTab) {
 #if SUMMIT_MODERN_WEBKIT
-                if (target->processExited || target->crashView) { ReloadCrashedTab(*target); break; }
+                if (target->processExited || target->crashView) {
+                    ReloadCrashedTab(*target, message->GetBool("automatic", false) ? LoadStart::Summit : LoadStart::Person);
+                    break;
+                }
                 if (target->errorView) { RetryFailedLoad(*target); break; }
                 if (!PrepareTabNavigation(*target)) break;
                 if (!target->deferredURL.empty()) {
@@ -8784,7 +8795,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
                 PrepareGeneratedPageReload(*target);
 #if SUMMIT_MODERN_WEBKIT
-                ReloadPage(*target);
+                ReloadPage(*target, message->GetBool("automatic", false) ? LoadStart::Summit : LoadStart::Person);
 #else
                 target->view->Reload();
 #endif
@@ -8841,12 +8852,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (tab && tab->errorView && LeaveLoadErrorView(*tab)) break;
             if (tab && tab->safetyView) { LeaveSafetyWarning(*tab); break; }
             if (!tab || !tab->back || !PrepareNavigation()) break;
+            LoadStarts(*tab, LoadStart::Person);
 #endif
             if (tab) tab->view->GoBack();
             break;
         case kForward:
 #if SUMMIT_MODERN_WEBKIT
             if (!tab || !tab->forward || !PrepareNavigation()) break;
+            LoadStarts(*tab, LoadStart::Person);
 #endif
             if (tab) tab->view->GoForward();
             break;
@@ -8860,7 +8873,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             tab->nextTransition = 9;
             PrepareGeneratedPageReload(*tab);
 #if SUMMIT_MODERN_WEBKIT
-            ReloadPage(*tab);
+            ReloadPage(*tab, LoadStart::Person);
 #else
             tab->view->Reload();
 #endif
@@ -9140,7 +9153,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 if (const auto error = DiscardTab(id); !error.empty()) fStatus->SetText(("Task Manager: " + error).c_str());
             } else if (action == "reload") {
                 if (!target->deferredURL.empty()) SelectTab(id);
-                else if (target->view && PrepareTabNavigation(*target)) ReloadPage(*target);
+                else if (target->view && PrepareTabNavigation(*target)) ReloadPage(*target, LoadStart::Person);
             } else if (action == "show") {
                 SelectTab(id);
                 Activate();
@@ -9500,7 +9513,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kOpenInBrowser:
             if (tab) {
                 RequestNewWindow({ tab->url }, fPrivate, fTor);
-                if (!fWebApp.empty() && tab->back) tab->view->GoBack();
+                if (!fWebApp.empty() && tab->back) {
+                    LoadStarts(*tab, LoadStart::Summit);
+                    tab->view->GoBack();
+                }
             }
             break;
         case kPasswordChecked: {
@@ -9527,6 +9543,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case B_WEBKIT_AUTHENTICATION_REQUESTED: AuthenticationRequested(*message); break;
+#ifdef B_WEBKIT_HAS_FORM_RESEND
+        case B_WEBKIT_FORM_RESEND_REQUESTED: FormResendRequested(*message); break;
+        case kFormResendAnswer: AnswerFormQuestion(message->GetUInt64("identifier", 0), message->GetInt32("which", 0) == 1); break;
+#endif
         case kAuthenticationAccounts: AuthenticationAccounts(*message); break;
         case kAuthenticationLate: AuthenticationLate(*message); break;
         case kAuthenticationWaits: ProxyAuthentication(message->GetUInt64("identifier", 0)); break;
@@ -11746,6 +11766,13 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     if (const bool shown = tab->loading ? tab->progress > 0.11f : tab->loadOutcome == "succeeded" || tab->loadOutcome == "idle";
         shown && *message.GetString("url", "")) tab->hasPage = true;
     if (tab->loadGeneration > tab->askedGeneration && (!tab->loading || tab->progress > 0.11f)) tab->askedURL.clear();
+    if (tab->loadGeneration > tab->loadStartGeneration && (!tab->loading || tab->progress > 0.11f)) {
+        tab->loadStart = LoadStart::Page;
+        if (tab->hasPage && tab->loadOutcome != "failed" && tab->loadOutcome != "cancelled") {
+            tab->formRefused = false;
+            if (!tab->safetyView) tab->unsentForm.clear();
+        }
+    }
 #endif
     // pageZoom is the window's own: it sets every change, and the engine's
     // report can predate the latest one.

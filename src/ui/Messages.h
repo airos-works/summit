@@ -478,4 +478,6 @@ constexpr uint32 kSyncTabsCommand = 'sytb';
 constexpr uint32 kNewLiveFolder = 'nlvf';
 // File › Import from Another Browser… (#726, BrowserImportWindow.h).
 constexpr uint32 kImportFromBrowser = 'imfb';
+// The answer to "Send the form again?" (#912).
+constexpr uint32 kFormResendAnswer = 'frsa';
 }

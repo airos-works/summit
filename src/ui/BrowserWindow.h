@@ -22,6 +22,7 @@
 #include "core/TabSelection.h"
 #include "core/LinkPreview.h"
 #include "core/TabGroups.h"
+#include "core/FormResend.h"
 #include "core/TabHygiene.h"
 #include "core/ChangeStack.h"
 #include "core/TabOrganizer.h"
@@ -355,6 +356,14 @@ private:
         bool hasPage = false;
         std::string askedURL { };
         uint64 askedGeneration = 0;
+        // Sending a form again (#912, BrowserWindowFormResend.cpp): who wanted
+        // the load under way (until loads later than loadStartGeneration show
+        // a page), whether the person said no, and the list of a tab that
+        // returned without its page, for "Send the Form Again…".
+        LoadStart loadStart = LoadStart::Page;
+        uint64 loadStartGeneration = 0;
+        bool formRefused = false;
+        std::string unsentForm { };
         bool closeQueued = false;
         bool closeRequested = false;
         bool closeApproved = false;
@@ -1975,9 +1984,17 @@ private:
     // The page area shows the crash view of a tab whose process ended.
     void ShowCrashView(Tab& tab);
     void RemoveCrashView(Tab& tab);
-    void ReloadCrashedTab(Tab& tab);
+    void ReloadCrashedTab(Tab& tab, LoadStart start = LoadStart::Person);
     // The page the tab shows, or the address it waits for (core/PageAddress.h).
-    void ReloadPage(Tab& tab, bool fromOrigin = false);
+    void ReloadPage(Tab& tab, LoadStart start, bool fromOrigin = false);
+    // Sending a form again (#912, BrowserWindowFormResend.cpp). Call before
+    // Back, Forward, Reload or a returning tab's load.
+    void LoadStarts(Tab& tab, LoadStart start);
+    void FormResendRequested(const BMessage& message);
+    void AnswerFormQuestion(uint64 identifier, bool send);
+    void DropFormQuestion(int64 tab);
+    // "Send the Form Again…", or Reload, in a tab that returned without its page.
+    bool SendUnsentForm(Tab& tab);
     // A crashed process's report (kCrashReportReady) for the tabs it showed,
     // and the user's answer to sending one (kCrashReportAnswer), then every
     // window's (kCrashReportAnswered).
@@ -2242,6 +2259,12 @@ private:
     void DropTabAuthentications(int64 tab);
     std::vector<AuthenticationRequest> fAuthentications;
     BMessenger fAuthenticationPrompt;
+    // The open question whether a form is sent again (#912); 0: none.
+    struct FormQuestion {
+        uint64 identifier = 0;
+        int64 tab = 0;
+        BMessenger alert;
+    } fFormQuestion;
     uint64 fAuthenticationShown = 0;
     // The name last signed in with, by protection space (AuthenticationSpace).
     std::map<std::string, std::string> fAuthenticationUsers;

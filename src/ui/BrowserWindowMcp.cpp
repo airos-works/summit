@@ -328,15 +328,18 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     // As the toolbar's buttons do on an error page (#89): Reload tries the
     // address again, Back shows the page before it.
     if (action == "reload") {
-        if (tab->errorView && !tab->loading) RetryFailedLoad(*tab); else ReloadPage(*tab);
+        if (tab->errorView && !tab->loading) RetryFailedLoad(*tab); else ReloadPage(*tab, LoadStart::Page);
         return json{{"reloading", tabName(*tab)}}.dump();
     }
     if (action == "stop") { tab->view->Stop(); return json{{"stopped", tabName(*tab)}}.dump(); }
     if (action == "back") {
-        if (!LeaveLoadErrorView(*tab)) tab->view->GoBack();
+        if (!LeaveLoadErrorView(*tab)) {
+            LoadStarts(*tab, LoadStart::Page);
+            tab->view->GoBack();
+        }
         return json{{"back", tabName(*tab)}}.dump();
     }
-    if (action == "forward") { tab->view->GoForward(); return json{{"forward", tabName(*tab)}}.dump(); }
+    if (action == "forward") { LoadStarts(*tab, LoadStart::Page); tab->view->GoForward(); return json{{"forward", tabName(*tab)}}.dump(); }
     if (action == "zoom") {
         const double factor = request.value("factor", 1.0);
         if (!(factor >= 0.25 && factor <= 5)) return fail("zoom factor must be between 0.25 and 5");

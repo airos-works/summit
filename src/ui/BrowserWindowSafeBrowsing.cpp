@@ -24,7 +24,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kSafetyGoBack = 'sbgb', kSafetyVisit = 'sbvs';
+constexpr uint32 kSafetyGoBack = 'sbgb', kSafetyVisit = 'sbvs', kSafetySendForm = 'sbsf';
 // The off-the-record prompt's buttons (#345, BrowserWindowOffTheRecord.cpp).
 constexpr uint32 kOtrVisit = kOffTheRecordVisit, kOtrNormally = kOffTheRecordNormally;
 // A warning red, with white text, whatever the system's colours: it must
@@ -103,6 +103,18 @@ WarningText Describe(const std::string& reason, const std::string& url, bool unr
         text.backWhat = kOtrNormally;
         text.note = "Off the record is not invisible: your network, employer or internet provider can still see "
             "which sites you visit.";
+        text.background = ui_color(B_PANEL_BACKGROUND_COLOR);
+        text.text = ui_color(B_PANEL_TEXT_COLOR);
+        return text;
+    }
+    if (reason == "form-not-sent") {
+        // A tab that returned without its page (#912): nothing dangerous.
+        const auto page = FormNotSent(url);
+        WarningText text { page.title, page.text };
+        text.advice.clear();
+        text.note.clear();
+        text.visitLabel = page.confirm;
+        text.visitWhat = kSafetySendForm;
         text.background = ui_color(B_PANEL_BACKGROUND_COLOR);
         text.text = ui_color(B_PANEL_TEXT_COLOR);
         return text;
@@ -311,6 +323,9 @@ bool BrowserWindow::SafeBrowsingMessage(BMessage& message)
         return true;
     }
 #endif
+    case kSafetySendForm:
+        if (auto* tab = FindTabByID(message.GetInt64("tab", 0)); tab && tab->safetyView && PrepareTabNavigation(*tab)) SendUnsentForm(*tab);
+        return true;
     case kSafetyGoBack:
     case kSafetyVisit: {
         auto* tab = FindTabByID(message.GetInt64("tab", 0));

@@ -185,6 +185,7 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         for (const auto& tab : fTabs)
             if (ShieldSite(tab) == site) {
                 BMessage reload(kReloadTab);
+                reload.AddBool("automatic", true);
                 reload.AddInt64("id", tab.id);
                 PostMessage(&reload);
             }
@@ -192,6 +193,7 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
     }
     case kShieldsApplied: {
         BMessage reload(kReloadTab);
+        reload.AddBool("automatic", true);
         reload.AddInt64("id", message.GetInt64("tab", 0));
         PostMessage(&reload);
         return true;

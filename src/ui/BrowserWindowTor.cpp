@@ -120,7 +120,9 @@ void BrowserWindow::NewTorCircuit(const BMessage& message)
         auto* tab = FindTabByID(reload);
         if (!tab || !tab->view) return;
         fStatus->SetText("New Tor circuits for this site");
-        if (PrepareTabNavigation(*tab)) tab->view->Reload();
+        if (!PrepareTabNavigation(*tab)) return;
+        LoadStarts(*tab, LoadStart::Summit);
+        tab->view->Reload();
         return;
     }
     // From the tab menu: its tab ("id"); from the File menu: the active one.
