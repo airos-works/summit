@@ -4259,10 +4259,27 @@ index 843c2121b6b65bf0532573ff7b1ad54cb799ccd6..5228e4cedc6635ebf78462e5c8a48443
  
  void UDPPort::SendStunBindingRequests() {
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc
-index ff388584a0e6560b9e50fa8b7a81c61d7e601899..7cdc2028a4c057b63325b0d4c63d44a7ec892c8a 100644
+index ff388584a0e6560b9e50fa8b7a81c61d7e601899..b1aec3418dc9dc4bfadfb2e8936551be29ce4cd8 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc
-@@ -928,8 +928,11 @@ void TurnPort::ResolveTurnAddress(const SocketAddress& address) {
+@@ -495,6 +495,16 @@ bool TurnPort::CreateTurnClientSocket() {
+     error_ = SOCKET_ERROR;
+     return false;
+   }
++#if WEBRTC_WEBKIT_BUILD
++  // A shared socket may have been closed long before, as with a proxy. The port
++  // would not hear of it, and wait 40 seconds for an answer to what it cannot
++  // send (summit#1052).
++  if (SharedSocket() &&
++      socket_->GetState() == AsyncPacketSocket::STATE_CLOSED) {
++    error_ = SOCKET_ERROR;
++    return false;
++  }
++#endif
+ 
+   // Apply options if any.
+   for (SocketOptionsMap::iterator iter = socket_options_.begin();
+@@ -928,8 +938,11 @@ void TurnPort::ResolveTurnAddress(const SocketAddress& address) {
      // assuming socket layer will resolve the hostname through a HTTP proxy (if
      // any).
      auto& result = resolver_->result();
