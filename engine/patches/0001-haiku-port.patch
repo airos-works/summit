@@ -5456,11 +5456,55 @@ index 0b6cedcbb84040a0fbaed60cdbed18860ef7db2f..af3a9baf37967e69b7756195a4fbf3c4
      statistics.committedVMBytes = 0;
      area_info info;
      while (get_next_area_info(B_CURRENT_TEAM, &cookie, &info) == B_OK)
+diff --git a/Source/WTF/wtf/FileHandle.cpp b/Source/WTF/wtf/FileHandle.cpp
+index f029a2b79657be4c7292cd458cf79db90a51b25b..3f3fead01465d9b81a47c3888d9e74efd5e23c31 100644
+--- a/Source/WTF/wtf/FileHandle.cpp
++++ b/Source/WTF/wtf/FileHandle.cpp
+@@ -28,6 +28,9 @@
+ 
+ #include <wtf/FileSystem.h>
+ #include <wtf/MappedFileData.h>
++#if OS(HAIKU)
++#include <wtf/haiku/HandedOverFileHaiku.h>
++#endif
+ 
+ namespace WTF::FileSystemImpl {
+ 
+@@ -89,6 +92,19 @@ std::optional<Vector<uint8_t>> FileHandle::readAll()
+ 
+ bool FileHandle::appendFileContents(StringImpl* path)
+ {
++#if OS(HAIKU)
++    if (RefPtr handedOver = HandedOverFileHaiku::find(path)) {
++        Vector<uint8_t> buffer(1 << 19);
++        for (uint64_t position = 0;;) {
++            auto readBytes = handedOver->read(buffer.mutableSpan(), position);
++            if (!readBytes || write(buffer.span().first(*readBytes)) != readBytes)
++                return false;
++            if (!*readBytes)
++                return true;
++            position += *readBytes;
++        }
++    }
++#endif
+     auto source = openFile(path, FileOpenMode::Read);
+     if (!source)
+         return false;
 diff --git a/Source/WTF/wtf/FileSystem.cpp b/Source/WTF/wtf/FileSystem.cpp
-index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..7cbd6f4abc04d5ee00c4aba3cc8759223b874ec3 100644
+index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..37ddcb7e349658d0ffea8aa1581c9212b9f006f0 100644
 --- a/Source/WTF/wtf/FileSystem.cpp
 +++ b/Source/WTF/wtf/FileSystem.cpp
-@@ -48,6 +48,10 @@
+@@ -39,6 +39,9 @@
+ #include <wtf/text/MakeString.h>
+ #include <wtf/text/ParsingUtilities.h>
+ #include <wtf/text/StringBuilder.h>
++#if OS(HAIKU)
++#include <wtf/haiku/HandedOverFileHaiku.h>
++#endif
+ 
+ #if !OS(WINDOWS)
+ #include <fcntl.h>
+@@ -48,6 +51,10 @@
  #include <unistd.h>
  #endif
  
@@ -5471,7 +5515,33 @@ index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..7cbd6f4abc04d5ee00c4aba3cc875922
  #if HAVE(STD_FILESYSTEM) || HAVE(STD_EXPERIMENTAL_FILESYSTEM)
  #include <wtf/StdFilesystem.h>
  #endif
-@@ -853,17 +857,15 @@ RefPtr<StringImpl> pathByAppendingComponents(StringView path, std::span<const St
+@@ -540,6 +547,12 @@ int statFile(std::span<const char> pathIncludingNullTerminator, struct stat& res
+ 
+ std::optional<uint64_t> fileSize(StringImpl* path)
+ {
++#if OS(HAIKU)
++    if (RefPtr handedOver = HandedOverFileHaiku::find(path)) {
++        auto status = handedOver->status();
++        return status ? std::optional<uint64_t> { status->st_size } : std::nullopt;
++    }
++#endif
+     std::error_code ec;
+     auto size = std::filesystem::file_size(toStdFileSystemPath(path), ec);
+     if (ec)
+@@ -648,6 +661,12 @@ bool deleteNonEmptyDirectory(StringImpl* path)
+ 
+ std::optional<WallTime> fileModificationTime(StringImpl* path)
+ {
++#if OS(HAIKU)
++    if (RefPtr handedOver = HandedOverFileHaiku::find(path)) {
++        auto status = handedOver->status();
++        return status ? std::optional { WallTime::fromRawSeconds(status->st_mtim.tv_sec + status->st_mtim.tv_nsec / 1e9) } : std::nullopt;
++    }
++#endif
+     std::error_code ec;
+     auto modificationTime = std::filesystem::last_write_time(toStdFileSystemPath(path), ec);
+     if (ec)
+@@ -853,17 +872,15 @@ RefPtr<StringImpl> pathByAppendingComponents(StringView path, std::span<const St
  RefPtr<StringImpl> createTemporaryDirectory()
  {
      std::error_code ec;
@@ -5608,7 +5678,7 @@ index 069544cd242b48b78aad68561d4ba56b40942dac..f9d8c44a6ca204eba651c3c4ab5ed228
  #define ENABLE_WEBPROCESS_CACHE 0
  #endif
 diff --git a/Source/WTF/wtf/PlatformHaiku.cmake b/Source/WTF/wtf/PlatformHaiku.cmake
-index c466c25cf60489517be9b9bcffe952ae0622261e..7272fa366d9997f36e768021bb073dbc57949f5e 100644
+index c466c25cf60489517be9b9bcffe952ae0622261e..15e181915dc79732e96b25ba8e7f814f68575b5f 100644
 --- a/Source/WTF/wtf/PlatformHaiku.cmake
 +++ b/Source/WTF/wtf/PlatformHaiku.cmake
 @@ -6,6 +6,8 @@ list(APPEND WTF_SOURCES
@@ -5620,18 +5690,19 @@ index c466c25cf60489517be9b9bcffe952ae0622261e..7272fa366d9997f36e768021bb073dbc
  
      posix/CPUTimePOSIX.cpp
      posix/FileHandlePOSIX.cpp
-@@ -24,6 +26,10 @@ list(APPEND WTF_SOURCES
+@@ -24,6 +26,11 @@ list(APPEND WTF_SOURCES
  )
  
  list(APPEND WTF_PUBLIC_HEADERS
 +    haiku/CurrentProcessMemoryStatus.h
++    haiku/HandedOverFileHaiku.h
 +    haiku/ProcessPriorityHaiku.h
 +    haiku/RunLoopHaiku.h
 +
      unix/UnixFileDescriptor.h
  )
  
-@@ -38,4 +44,3 @@ list(APPEND WTF_INCLUDE_DIRECTORIES
+@@ -38,4 +45,3 @@ list(APPEND WTF_INCLUDE_DIRECTORIES
  )
  
  add_definitions(-D_DEFAULT_SOURCE)
@@ -6527,6 +6598,145 @@ index ffb790bad80bb6c7966318666978122a7c5b90b0..2eae4d59640d110896538dc0fa809c19
  
  } // namespace WTF
  
+diff --git a/Source/WTF/wtf/haiku/FileSystemHaiku.cpp b/Source/WTF/wtf/haiku/FileSystemHaiku.cpp
+index 3a87deeb59f48a7d49ee418fe561651f9ecd7ade..5f1fe4f3f4f3d58cb3dea6305c7e6c4d7f5a1bab 100644
+--- a/Source/WTF/wtf/haiku/FileSystemHaiku.cpp
++++ b/Source/WTF/wtf/haiku/FileSystemHaiku.cpp
+@@ -32,6 +32,81 @@
+ #include <FindDirectory.h>
+ #include <Path.h>
+ 
++#if OS(HAIKU)
++#include <errno.h>
++#include <unistd.h>
++#include <wtf/HashMap.h>
++#include <wtf/Lock.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/UUID.h>
++#include <wtf/haiku/HandedOverFileHaiku.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/StringHash.h>
++
++namespace WTF {
++
++static constexpr auto handedOverPrefix = "/summit-handed-over/"_s;
++
++static Lock handedOverLock;
++
++static HashMap<String, Ref<HandedOverFileHaiku>>& handedOverFiles() WTF_REQUIRES_LOCK(handedOverLock)
++{
++    static NeverDestroyed<HashMap<String, Ref<HandedOverFileHaiku>>> files;
++    return files.get();
++}
++
++HandedOverFileHaiku::HandedOverFileHaiku(UnixFileDescriptor&& file, String&& path)
++    : m_file(WTF::move(file))
++    , m_path(WTF::move(path))
++{
++}
++
++Ref<HandedOverFileHaiku> HandedOverFileHaiku::create(UnixFileDescriptor&& file)
++{
++    Ref handedOver = adoptRef(*new HandedOverFileHaiku(WTF::move(file), makeString(handedOverPrefix, createVersion4UUIDString())));
++    Locker locker { handedOverLock };
++    handedOverFiles().add(handedOver->path(), handedOver.copyRef());
++    return handedOver;
++}
++
++RefPtr<HandedOverFileHaiku> HandedOverFileHaiku::find(StringImpl* path)
++{
++    if (!path || !StringView(*path).startsWith(handedOverPrefix))
++        return nullptr;
++    Locker locker { handedOverLock };
++    auto entry = handedOverFiles().find(String { path });
++    if (entry == handedOverFiles().end())
++        return nullptr;
++    return entry->value.ptr();
++}
++
++void HandedOverFileHaiku::unregister()
++{
++    Locker locker { handedOverLock };
++    handedOverFiles().remove(m_path);
++}
++
++std::optional<struct stat> HandedOverFileHaiku::status() const
++{
++    struct stat status;
++    if (fstat(m_file.value(), &status))
++        return std::nullopt;
++    return status;
++}
++
++std::optional<uint64_t> HandedOverFileHaiku::read(std::span<uint8_t> data, uint64_t position) const
++{
++    do {
++        auto bytesRead = pread(m_file.value(), data.data(), data.size(), position);
++        if (bytesRead >= 0)
++            return bytesRead;
++    } while (errno == EINTR);
++    return std::nullopt;
++}
++
++} // namespace WTF
++#endif // OS(HAIKU)
++
+ namespace WTF::FileSystemImpl {
+ 
+ 
+diff --git a/Source/WTF/wtf/haiku/HandedOverFileHaiku.h b/Source/WTF/wtf/haiku/HandedOverFileHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..abd101694452993e121a508dd436ffcd232bacfb
+--- /dev/null
++++ b/Source/WTF/wtf/haiku/HandedOverFileHaiku.h
+@@ -0,0 +1,47 @@
++/*
++ * Copyright 2026 air/OS works.
++ * All rights reserved. Distributed under the terms of the MIT License.
++ */
++
++#pragma once
++
++#if OS(HAIKU)
++
++#include <span>
++#include <sys/stat.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/text/WTFString.h>
++#include <wtf/unix/UnixFileDescriptor.h>
++
++namespace WTF {
++
++// A file that another process opened for this one, which cannot open it itself.
++// There is no /proc/self/fd here, and a descriptor that was passed on or
++// duplicated shares its position with the others: so it is read at given
++// positions only. While it is registered, path() stands for it: a name that
++// nobody else can guess. The size and the modification time of that path are
++// the file's (FileSystem.cpp); to read it, take it with find().
++class HandedOverFileHaiku : public ThreadSafeRefCounted<HandedOverFileHaiku> {
++public:
++    WTF_EXPORT_PRIVATE static Ref<HandedOverFileHaiku> create(UnixFileDescriptor&&);
++    // From any thread. Null for every other path.
++    WTF_EXPORT_PRIVATE static RefPtr<HandedOverFileHaiku> find(StringImpl* path);
++    WTF_EXPORT_PRIVATE void unregister();
++
++    String path() const { return m_path.isolatedCopy(); }
++    WTF_EXPORT_PRIVATE std::optional<struct stat> status() const;
++    // What there is at that position, 0 at the end, nothing after an error.
++    WTF_EXPORT_PRIVATE std::optional<uint64_t> read(std::span<uint8_t>, uint64_t position) const;
++
++private:
++    HandedOverFileHaiku(UnixFileDescriptor&&, String&& path);
++
++    const UnixFileDescriptor m_file;
++    const String m_path;
++};
++
++} // namespace WTF
++
++using WTF::HandedOverFileHaiku;
++
++#endif // OS(HAIKU)
 diff --git a/Source/WTF/wtf/haiku/LanguageHaiku.cpp b/Source/WTF/wtf/haiku/LanguageHaiku.cpp
 index e2191971336e522689b49b82f94d19ef94d168ae..eba0b0d0848a7f8c26ba4e85837cbb1c6571dbe5 100644
 --- a/Source/WTF/wtf/haiku/LanguageHaiku.cpp
@@ -54106,6 +54316,83 @@ index 23ff6624e90cdeb63395a8b4c8ea14082244f680..b5e2804a537ee13fff9efb2dd6857d92
  #else
  using PlatformDragImage = void*;
  #endif
+diff --git a/Source/WebCore/platform/FileStream.cpp b/Source/WebCore/platform/FileStream.cpp
+index c6a41f59921b20b6f590a8ffc78f1d1a9b41c0f8..b26352f57a4052d833d11b607aa6ddbfacf4d8af 100644
+--- a/Source/WebCore/platform/FileStream.cpp
++++ b/Source/WebCore/platform/FileStream.cpp
+@@ -66,6 +66,17 @@ bool FileStream::openForRead(const String& path, long long offset, long long len
+ {
+     if (m_handle)
+         return true;
++#if OS(HAIKU)
++    if (m_handedOver)
++        return true;
++    m_handedOver = HandedOverFileHaiku::find(path.impl());
++    if (m_handedOver) {
++        m_start = std::max(offset, 0LL);
++        m_totalBytesToRead = length;
++        m_bytesProcessed = 0;
++        return true;
++    }
++#endif
+ 
+     // Open the file.
+     m_handle = FileSystem::openFile(path.impl(), FileSystem::FileOpenMode::Read);
+@@ -86,17 +97,29 @@ bool FileStream::openForRead(const String& path, long long offset, long long len
+ 
+ void FileStream::close()
+ {
++#if OS(HAIKU)
++    m_handedOver = nullptr;
++#endif
+     m_handle = { };
+ }
+ 
+ int FileStream::read(std::span<uint8_t> buffer)
+ {
++#if OS(HAIKU)
++    if (!m_handle && !m_handedOver)
++#else
+     if (!m_handle)
++#endif
+         return -1;
+ 
+     long long remaining = m_totalBytesToRead - m_bytesProcessed;
+     int bytesToRead = remaining < static_cast<int>(buffer.size()) ? static_cast<int>(remaining) : static_cast<int>(buffer.size());
+     std::optional<uint64_t> bytesRead = 0;
++#if OS(HAIKU)
++    if (bytesToRead > 0 && m_handedOver)
++        bytesRead = m_handedOver->read(buffer.first(bytesToRead), m_start + m_bytesProcessed);
++    else
++#endif
+     if (bytesToRead > 0)
+         bytesRead = m_handle.read(buffer.first(bytesToRead));
+     if (!bytesRead)
+diff --git a/Source/WebCore/platform/FileStream.h b/Source/WebCore/platform/FileStream.h
+index 1905825b5e39b669e4d6bfbad3a4baff47e20e9c..7c33db2cfecb78801c8bd163a48441500f1ae85a 100644
+--- a/Source/WebCore/platform/FileStream.h
++++ b/Source/WebCore/platform/FileStream.h
+@@ -33,6 +33,9 @@
+ #include <wtf/FileHandle.h>
+ #include <wtf/FileSystem.h>
+ #include <wtf/TZoneMalloc.h>
++#if OS(HAIKU)
++#include <wtf/haiku/HandedOverFileHaiku.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -61,6 +64,10 @@ public:
+ 
+ private:
+     FileSystem::FileHandle m_handle;
++#if OS(HAIKU)
++    RefPtr<HandedOverFileHaiku> m_handedOver; // In place of m_handle, read from m_start on.
++    uint64_t m_start { 0 };
++#endif
+     long long m_bytesProcessed { 0 };
+     long long m_totalBytesToRead { 0 };
+ };
 diff --git a/Source/WebCore/platform/GStreamer.cmake b/Source/WebCore/platform/GStreamer.cmake
 index c0fa58899c2b29802d95a0c870c9a2c86f827681..988d0c8d7a95cb7a3e87cab5318519ea973f27a6 100644
 --- a/Source/WebCore/platform/GStreamer.cmake
@@ -133044,7 +133331,7 @@ index 0000000000000000000000000000000000000000..da71c185bfa5f93bf68ba7a513f48393
 +
 +#endif
 diff --git a/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp b/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp
-index bac92a680415d034e8c8866f9fc5835efc5f9571..93e10aa730bac8f38f55392830af711a7c901445 100644
+index bac92a680415d034e8c8866f9fc5835efc5f9571..43e3b8cdc5e5c93e4d8b19664aea87e2cc6f7244 100644
 --- a/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlFormDataStream.cpp
 @@ -36,8 +36,10 @@
@@ -133058,26 +133345,44 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..93e10aa730bac8f38f55392830af711a
  #include <wtf/MainThread.h>
  
  namespace WebCore {
-@@ -63,6 +65,18 @@ void CurlFormDataStream::clean()
-     m_fileHandle = { };
- }
+@@ -60,7 +62,36 @@ void CurlFormDataStream::clean()
+     if (m_postData)
+         m_postData = nullptr;
  
++    closeFile();
++}
++
++void CurlFormDataStream::closeFile()
++{
+     m_fileHandle = { };
++#if OS(HAIKU)
++    m_handedOverFile = nullptr;
++#endif
++}
++
++bool CurlFormDataStream::isFileOpen() const
++{
++#if OS(HAIKU)
++    if (m_handedOverFile)
++        return true;
++#endif
++    return !!m_fileHandle;
++}
++
 +bool CurlFormDataStream::rewind()
 +{
 +    if (isPendingStream())
 +        return false;
-+    m_fileHandle = { };
++    closeFile();
 +    m_elementPosition = 0;
 +    m_dataOffset = 0;
 +    m_totalReadSize = 0;
 +    m_wouldBlock = false;
 +    return true;
-+}
-+
+ }
+ 
  const Vector<uint8_t>* CurlFormDataStream::getPostData()
- {
-     if (!m_formData)
-@@ -90,8 +104,14 @@ unsigned long long CurlFormDataStream::totalSize()
+@@ -90,8 +121,14 @@ unsigned long long CurlFormDataStream::totalSize()
      return m_totalSize;
  }
  
@@ -133092,7 +133397,7 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..93e10aa730bac8f38f55392830af711a
      if (!m_formData)
          return std::nullopt;
  
-@@ -115,9 +135,21 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
+@@ -115,9 +152,21 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
              }, [] (const FormDataElement::EncodedBlobData&) -> std::optional<size_t> {
                  ASSERT_NOT_REACHED();
                  return std::nullopt;
@@ -133117,7 +133422,7 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..93e10aa730bac8f38f55392830af711a
              }
          );
  
-@@ -125,6 +157,9 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
+@@ -125,6 +174,9 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
              return std::nullopt;
  
          totalReadBytes += *readBytes;
@@ -133127,28 +133432,33 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..93e10aa730bac8f38f55392830af711a
      }
  
      m_totalReadSize += totalReadBytes;
-@@ -134,23 +169,47 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
+@@ -134,23 +186,56 @@ std::optional<size_t> CurlFormDataStream::read(char* buffer, size_t size)
  
  std::optional<size_t> CurlFormDataStream::readFromFile(const FormDataElement::EncodedFileData& fileData, char* buffer, size_t size)
  {
 -    if (!m_fileHandle)
 +    // Of a part of a file (Blob.slice(), as uploads in pieces send it) only
 +    // that part. m_dataOffset counts what was read of it.
-+    if (!m_fileHandle) {
++    if (!isFileOpen()) {
 +        // Changed after the page got it: the page's File is no longer this one.
 +        if (!fileData.fileModificationTimeMatchesExpectation()) {
 +            LOG_WITH_STREAM(Network, stream << "Curl - "_s << fileData.filename << " changed before the upload"_s);
 +            return std::nullopt;
 +        }
++#if OS(HAIKU)
++        m_handedOverFile = HandedOverFileHaiku::find(fileData.filename.impl());
++        if (!m_handedOverFile)
++#endif
          m_fileHandle = FileSystem::openFile(fileData.filename.impl(), FileSystem::FileOpenMode::Read);
 +        m_dataOffset = 0;
 +        if (m_fileHandle && fileData.fileStart > 0 && !m_fileHandle.seek(fileData.fileStart, FileSystem::FileSeekOrigin::Beginning)) {
-+            m_fileHandle = { };
++            closeFile();
 +            return std::nullopt;
 +        }
 +    }
  
-     if (!m_fileHandle) {
+-    if (!m_fileHandle) {
++    if (!isFileOpen()) {
          LOG_WITH_STREAM(Network, stream << "Curl - Failed while trying to open "_s << fileData.filename << " for upload"_s);
          return std::nullopt;
      }
@@ -133162,27 +133472,44 @@ index bac92a680415d034e8c8866f9fc5835efc5f9571..93e10aa730bac8f38f55392830af711a
 +    }
 +
 +    std::optional<uint64_t> readBytes = 0;
++#if OS(HAIKU)
++    if (size && m_handedOverFile)
++        readBytes = m_handedOverFile->read({ byteCast<uint8_t>(buffer), size }, std::max<int64_t>(fileData.fileStart, 0) + m_dataOffset);
++    else
++#endif
 +    if (size)
 +        readBytes = m_fileHandle.read({ byteCast<uint8_t>(buffer), size });
 +    // A file that is shorter by now: the server was promised more.
 +    if (!readBytes || (size && !*readBytes && hasLength)) {
          LOG_WITH_STREAM(Network, stream << "Curl - Failed while trying to read "_s << fileData.filename << " for upload"_s);
-         m_fileHandle = { };
+-        m_fileHandle = { };
++        closeFile();
          return std::nullopt;
      }
  
 +    m_dataOffset += *readBytes;
      if (!*readBytes) {
-         m_fileHandle = { };
+-        m_fileHandle = { };
++        closeFile();
 +        m_dataOffset = 0;
          ++m_elementPosition;
      }
  
 diff --git a/Source/WebCore/platform/network/curl/CurlFormDataStream.h b/Source/WebCore/platform/network/curl/CurlFormDataStream.h
-index 2290fd7b85a5bdb4e711c36dc8a61d5f55073f75..25dc3eab1d1e74ef42a7b35bdfb8b27d1bdc4cd7 100644
+index 2290fd7b85a5bdb4e711c36dc8a61d5f55073f75..82b5c9bae06e8ea86766d85b1eee1aebd7730629 100644
 --- a/Source/WebCore/platform/network/curl/CurlFormDataStream.h
 +++ b/Source/WebCore/platform/network/curl/CurlFormDataStream.h
-@@ -43,8 +43,18 @@ public:
+@@ -29,6 +29,9 @@
+ #include "FormData.h"
+ #include <wtf/FileHandle.h>
+ #include <wtf/Vector.h>
++#if OS(HAIKU)
++#include <wtf/haiku/HandedOverFileHaiku.h>
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -43,9 +46,21 @@ public:
      unsigned long long totalSize();
  
      std::optional<size_t> read(char*, size_t);
@@ -133199,11 +133526,18 @@ index 2290fd7b85a5bdb4e711c36dc8a61d5f55073f75..25dc3eab1d1e74ef42a7b35bdfb8b27d
 +    bool wouldBlock() const { return m_wouldBlock; }
 +
  private:
++    void closeFile();
++    bool isFileOpen() const;
      std::optional<size_t> readFromFile(const FormDataElement::EncodedFileData&, char*, size_t);
      std::optional<size_t> readFromData(const Vector<uint8_t>&, char*, size_t);
-@@ -60,6 +70,7 @@ private:
+ 
+@@ -59,7 +74,11 @@ private:
+     size_t m_elementPosition { 0 };
  
      FileSystem::FileHandle m_fileHandle;
++#if OS(HAIKU)
++    RefPtr<HandedOverFileHaiku> m_handedOverFile; // In place of m_fileHandle, kept until the next element.
++#endif
      size_t m_dataOffset { 0 };
 +    bool m_wouldBlock { false };
  };
@@ -158319,10 +158653,10 @@ index 6982fc84c89236c4649db98e8f8cb29c932aa6c0..fe35327fd98278df2b97c5d3eed48c11
      case WebCore::CaptureDevice::DeviceType::Unknown:
 diff --git a/Source/WebKit/NetworkProcess/ChosenFileSummit.h b/Source/WebKit/NetworkProcess/ChosenFileSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5584c888d8d7f99d94c2e3cdf07aca27fafe6948
+index 0000000000000000000000000000000000000000..3b3d68faeeddad609e401fa8ff75c61ec2508ec8
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/ChosenFileSummit.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,110 @@
 +/*
 + * Copyright (C) 2026 air/OS works.
 + *
@@ -158350,23 +158684,43 @@ index 0000000000000000000000000000000000000000..5584c888d8d7f99d94c2e3cdf07aca27
 +
 +#pragma once
 +
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +
 +#include <WebCore/BlobDataFileReference.h>
 +#include <sys/stat.h>
 +#include <wtf/ThreadSafeRefCounted.h>
 +#include <wtf/text/MakeString.h>
 +#include <wtf/unix/UnixFileDescriptor.h>
++#if OS(HAIKU)
++#include <wtf/haiku/HandedOverFileHaiku.h>
++#endif
 +
 +namespace WebKit {
 +
 +// A file the person chose for a page (an upload, a drop) that is outside what
 +// the sandboxed network process sees, such as one in /tmp: the UI process
-+// hands it over opened for reading (summit#803).
++// hands it over opened for reading (summit#803, #997).
 +class ChosenFileSummit : public ThreadSafeRefCounted<ChosenFileSummit> {
 +public:
 +    static Ref<ChosenFileSummit> create(UnixFileDescriptor&& file) { return adoptRef(*new ChosenFileSummit(WTF::move(file))); }
 +
++#if OS(HAIKU)
++    ~ChosenFileSummit() { m_file->unregister(); }
++
++    // Stands for the file in this process, for those who read or measure it.
++    String path() const { return m_file->path(); }
++
++    // BFS does not say whether a file has a name still.
++    bool isUnlinked() const { return false; }
++
++    // One on a stick or a disk image keeps that from being unmounted.
++    bool isOnOtherVolume() const
++    {
++        struct stat boot;
++        auto status = m_file->status();
++        return status && !stat("/boot", &boot) && status->st_dev != boot.st_dev;
++    }
++#else
 +    // Opening this path gives the same file with a position of its own.
 +    String path() const { return makeString("/proc/self/fd/"_s, m_file.value()); }
 +
@@ -158376,14 +158730,23 @@ index 0000000000000000000000000000000000000000..5584c888d8d7f99d94c2e3cdf07aca27
 +        struct stat status;
 +        return !fstat(m_file.value(), &status) && !status.st_nlink;
 +    }
++#endif
 +
 +private:
 +    explicit ChosenFileSummit(UnixFileDescriptor&& file)
++#if OS(HAIKU)
++        : m_file(HandedOverFileHaiku::create(WTF::move(file)))
++#else
 +        : m_file(WTF::move(file))
++#endif
 +    {
 +    }
 +
++#if OS(HAIKU)
++    const Ref<HandedOverFileHaiku> m_file;
++#else
 +    const UnixFileDescriptor m_file;
++#endif
 +};
 +
 +// Keeps the descriptor open as long as a blob names it.
@@ -158403,7 +158766,7 @@ index 0000000000000000000000000000000000000000..5584c888d8d7f99d94c2e3cdf07aca27
 +
 +} // namespace WebKit
 +
-+#endif // USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#endif // USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..58e5f139812594efdd3672295c60ff85ee98d90e 100644
 --- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
@@ -158669,7 +159032,7 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1ee1d9bb6 100644
+index 5991e1079177cde6c2a15e9a770e9c155a976d7b..40dcedada793baa380b5f80dac618a89387c59f3 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 @@ -26,9 +26,21 @@
@@ -158749,7 +159112,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
      , m_sharedPreferencesForWebProcess(parameters.sharedPreferencesForWebProcess)
      , m_hostedDomains(WTF::move(parameters.hostedDomains))
      , m_crossOriginIsolation(parameters.crossOriginIsolation)
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    , m_deletedChosenFilesTimerSummit(RunLoop::mainSingleton(), "NetworkConnectionToWebProcess::DeletedChosenFiles"_s, this, &NetworkConnectionToWebProcess::forgetDeletedChosenFilesSummit)
 +#endif
  #if PLATFORM(COCOA)
@@ -158867,8 +159230,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
 +    RefPtr buffer = data.unsafeBuffer();
 +    if (loader && buffer)
 +        loader->streamFiltersHaiku()->write(m_webProcessIdentifier, filterIdentifier, buffer.releaseNonNull());
- }
- 
++}
++
 +void NetworkConnectionToWebProcess::streamFilterCommandHaiku(uint64_t filterIdentifier, uint8_t command)
 +{
 +    MESSAGE_CHECK(command <= static_cast<uint8_t>(StreamFilterCommandHaiku::Resume));
@@ -158909,8 +159272,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
 +        return;
 +    }
 +    completion(SummitBytecodeCache::open(m_sessionID, site, name));
-+}
-+
+ }
+ 
 +void NetworkConnectionToWebProcess::writeBytecodeCacheSummit(IPC::Untrusted<RegistrableDomain>&& untrustedSite, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&& data)
 +{
 +    // Checked right below against the sites this web process has loaded.
@@ -159062,10 +159425,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
 +    prefetchDNSForHeldRequestSummit(url, firstPartyForCookies);
 +}
 +
- void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
- {
--    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
--        WebCore::prefetchDNS(hostname);
++void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
++{
 +    prefetchDNSSummit(hostname, { });
 +}
 +
@@ -159180,9 +159541,11 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
 +
 +bool NetworkConnectionToWebProcess::mayPrefetchDNSSummit(const String& hostname)
 +#else
-+void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
+ void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
 +#endif
-+{
+ {
+-    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
+-        WebCore::prefetchDNS(hostname);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // Prefetching looks names up as the profile's session does: only its
 +    // pages prefetch. A Tor session's names go only to tor (#330); a private
@@ -159260,7 +159623,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
  #endif
  
      m_blobURLs.add({ url, std::nullopt });
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    if (auto file = replacementPath.isEmpty() ? chosenFileReferenceSummit(path) : nullptr) {
 +        session->blobRegistry().registerInternalFileBlobURL(url, file.releaseNonNull(), contentType);
 +        return;
@@ -159273,7 +159636,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
  
      RefPtr<BlobDataFileReference> file;
      if (!blobFileAccessEnforcementEnabled() || !shouldCheckBlobFileAccess() || isFilePathAllowed(fileBackedPath))
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    {
 +        file = chosenFileReferenceSummit(fileBackedPath);
 +        if (!file)
@@ -159285,11 +159648,11 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
      else if (!session->blobRegistry().blobDataFromURL(srcURL)) {
          CONNECTION_RELEASE_LOG_ERROR(Loading, "registerInternalBlobURLOptionallyFileBacked: refusing to back a blob with a file path this process is not allowed, and srcURL is not registered");
          return;
-@@ -1781,6 +2250,36 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
+@@ -1781,6 +2250,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
      m_allowedFilePaths.add(FileSystem::lexicallyNormal(path.impl()));
  }
  
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +void NetworkConnectionToWebProcess::keepChosenFileSummit(const String& path, UnixFileDescriptor&& file)
 +{
 +    // Choosing the path again replaces the file for new blobs; those there are keep theirs.
@@ -159302,6 +159665,10 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
 +void NetworkConnectionToWebProcess::forgetDeletedChosenFilesSummit()
 +{
 +    m_chosenFilesSummit.removeIf([](auto& entry) {
++#if OS(HAIKU)
++        if (entry.value->hasOneRef() && entry.value->isOnOtherVolume())
++            return true;
++#endif
 +        return entry.value->hasOneRef() && entry.value->isUnlinked();
 +    });
 +    if (!m_chosenFilesSummit.isEmpty())
@@ -159322,7 +159689,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
  void NetworkConnectionToWebProcess::setCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  {
      m_captureExtraNetworkLoadMetricsEnabled = enabled;
-@@ -2530,6 +3029,21 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
+@@ -2530,6 +3033,21 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
      m_networkTransportSessions.set(identifier, session.releaseNonNull());
  }
  
@@ -159345,7 +159712,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..60a7b30ca8a3fd08f73e8ad3d8ed7bd1
  {
      m_networkTransportSessions.remove(identifier);
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 86dfeddd555338b7979b9b22096a8d4f836f598a..583018bb9fe74ce84f3ed70edc8208326d46592c 100644
+index 86dfeddd555338b7979b9b22096a8d4f836f598a..fe76ac9ed375530795f99cea86450b1b184c6910 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -25,6 +25,7 @@
@@ -159440,7 +159807,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..583018bb9fe74ce84f3ed70edc820832
      WebSWServerToContextConnection* swContextConnection() LIFETIME_BOUND { return m_swContextConnection.get(); }
      void clearFrameLoadRecordsForStorageAccess(WebCore::FrameIdentifier);
      void allowAccessToFile(const String& path);
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    void keepChosenFileSummit(const String& path, UnixFileDescriptor&&);
 +#endif
      void loadCancelledDownloadRedirectRequestInFrame(const WebCore::ResourceRequest&, const WebCore::FrameIdentifier&, const WebCore::PageIdentifier&);
@@ -159509,7 +159876,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..583018bb9fe74ce84f3ed70edc820832
      const std::optional<audit_token_t> m_webProcessAuditToken;
  #endif
      HashSet<String> m_allowedFilePaths;
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    RefPtr<WebCore::BlobDataFileReference> chosenFileReferenceSummit(const String& path);
 +    void forgetDeletedChosenFilesSummit();
 +    // As long as the web process runs, like its right to read the path: a form that comes back with Back names it again.
@@ -159996,7 +160363,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..589e016d19781e20a27957a8f6cb9167
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8a4eadd71 100644
+index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..28b877d39bb05b18b38ba3d490ae81f1a0bf818f 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -160027,11 +160394,12 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #include "ArgumentCoders.h"
  #include "Attachment.h"
  #include "AuthenticationManager.h"
-@@ -99,7 +120,11 @@
+@@ -99,7 +120,12 @@
  #include <WebCore/StorageAccessQuirks.h>
  #include <WebCore/UserContentURLPattern.h>
  #include <algorithm>
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++#include <fcntl.h>
 +#include <sys/resource.h>
 +#endif
  #include <wtf/Borrow.h>
@@ -160039,7 +160407,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CryptographicallyRandomNumber.h>
  #include <wtf/NeverDestroyed.h>
-@@ -136,12 +161,23 @@
+@@ -136,12 +162,23 @@
  #if USE(SOUP)
  #include "NetworkSessionSoup.h"
  #include <WebCore/SoupNetworkSession.h>
@@ -160063,7 +160431,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #if HAVE(WEBCONTENTRESTRICTIONS)
  #include <WebCore/MockParentalControlsURLFilter.h>
  #include <WebCore/ParentalControlsURLFilter.h>
-@@ -535,6 +571,42 @@ void NetworkProcess::initializeNetworkProcess(NetworkProcessCreationParameters&&
+@@ -535,6 +572,42 @@ void NetworkProcess::initializeNetworkProcess(NetworkProcessCreationParameters&&
      RELEASE_LOG(Process, "%p - NetworkProcess::initializeNetworkProcess: Presenting processPID=%d", this, legacyPresentingApplicationPID());
  }
  
@@ -160106,7 +160474,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  const IPC::MessageTable& NetworkProcess::messageTable() const
  {
      return IPC::networkProcessMessageTable();
-@@ -548,6 +620,14 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
+@@ -548,6 +621,14 @@ void NetworkProcess::initializeConnection(IPC::Connection* connection)
      // in case the main thread is unresponsive or didClose() takes too long.
      connection->setDidCloseOnConnectionWorkQueueCallback(callExitSoon);
  
@@ -160121,18 +160489,18 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      for (auto& supplement : borrow(m_supplements).values())
          supplement->initializeConnection(connection);
  
-@@ -583,6 +663,10 @@ void NetworkProcess::createNetworkConnectionToWebProcess(ProcessIdentifier ident
+@@ -583,6 +664,10 @@ void NetworkProcess::createNetworkConnectionToWebProcess(ProcessIdentifier ident
  
      for (auto& path : m_pendingAllowedFilePathsByProcess.take(identifier))
          connection->allowAccessToFile(path);
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    for (auto& [path, file] : m_pendingChosenFilesSummit.take(identifier))
 +        connection->keepChosenFileSummit(path, WTF::move(file));
 +#endif
  
      CheckedPtr storage = storageSession(sessionID);
  
-@@ -955,6 +1039,48 @@ void NetworkProcess::cookieAcceptPolicyChanged(HTTPCookieAcceptPolicy newPolicy)
+@@ -955,6 +1040,48 @@ void NetworkProcess::cookieAcceptPolicyChanged(HTTPCookieAcceptPolicy newPolicy)
          connection->cookieAcceptPolicyChanged(newPolicy);
  }
  
@@ -160181,7 +160549,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  NetworkStorageSession* NetworkProcess::storageSession(PAL::SessionID sessionID) const
  {
      return m_networkStorageSessions.get(sessionID);
-@@ -981,6 +1107,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -981,6 +1108,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -160192,7 +160560,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1047,6 +1177,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1047,6 +1178,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -160204,7 +160572,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #endif
      completionHandler({ });
  }
-@@ -2032,7 +2167,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -2032,7 +2168,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -160213,7 +160581,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2144,7 +2279,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2144,7 +2280,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -160222,7 +160590,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2212,6 +2347,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2212,6 +2348,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -160233,7 +160601,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2266,7 +2405,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2266,7 +2406,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -160242,7 +160610,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2274,6 +2413,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2274,6 +2414,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
@@ -160256,7 +160624,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      }
  
      if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
-@@ -2289,6 +2435,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2289,6 +2436,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -160266,7 +160634,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #endif
      }
  
-@@ -2378,6 +2527,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2378,6 +2528,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -160277,7 +160645,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2410,6 +2563,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2410,6 +2564,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -160288,7 +160656,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2422,9 +2579,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2422,9 +2580,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
@@ -160305,7 +160673,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2452,6 +2615,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2452,6 +2616,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -160315,7 +160683,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #endif
          }
      }
-@@ -2526,6 +2692,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2526,6 +2693,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -160326,7 +160694,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2635,6 +2805,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2635,6 +2806,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -160336,7 +160704,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #endif
                  }
              }
-@@ -3082,6 +3255,11 @@ void NetworkProcess::systemDidWake()
+@@ -3082,6 +3256,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -160348,7 +160716,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3162,6 +3340,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3162,6 +3341,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -160417,7 +160785,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3390,6 +3630,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3390,6 +3631,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -160433,7 +160801,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #endif
      callback();
  }
-@@ -3401,6 +3650,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3401,6 +3651,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -160445,7 +160813,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  #endif
      callback(0);
  }
-@@ -3841,6 +4095,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+@@ -3841,6 +4096,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
  
  void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
  {
@@ -160455,11 +160823,11 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
      if (CheckedPtr storageSession = this->storageSession(sessionID))
          storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
  
-@@ -3887,6 +4144,51 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
+@@ -3887,6 +4145,57 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
      completionHandler();
  }
  
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +// How many more descriptors this process can take. A message whose descriptors do not fit ends the connection to the
 +// browser, and with it this process: the browser asks before it sends any. A desktop session's soft limit is 1024.
 +static uint32_t roomForChosenFilesSummit(uint32_t filesToCome)
@@ -160471,7 +160839,13 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
 +    struct rlimit limit;
 +    if (getrlimit(RLIMIT_NOFILE, &limit))
 +        return 0;
++#if OS(HAIKU)
++    uint64_t needed = reserve;
++    for (rlim_t file = 0; file < limit.rlim_cur; ++file)
++        needed += fcntl(file, F_GETFD) != -1;
++#else
 +    uint64_t needed = FileSystem::listDirectory(String { "/proc/self/fd"_s }.impl()).size() + reserve;
++#endif
 +    if (limit.rlim_cur < needed + filesToCome) {
 +        auto raised = limit;
 +        raised.rlim_cur = std::min<rlim_t>(limit.rlim_max, std::min<uint64_t>(needed + filesToCome, most));
@@ -160507,7 +160881,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier processID, const String& path, std::optional<WebKit::SandboxExtensionHandle> handle, CompletionHandler<void()>&& completionHandler)
  {
      if (RefPtr connection = webProcessConnection(processID)) {
-@@ -3894,6 +4196,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3894,6 +4203,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -160521,7 +160895,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index 686504d0c6c8eddd994e3f582d0415b0c3deff10..da9dcafa2a9df0b3e643c01617cfe1a4c0ff0dc7 100644
+index 686504d0c6c8eddd994e3f582d0415b0c3deff10..20bb6aae29393ffc78c838d39cc17d49b3c84eca 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -43,6 +43,9 @@
@@ -160582,7 +160956,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..da9dcafa2a9df0b3e643c01617cfe1a4
      void getAppBadgeForTesting(PAL::SessionID, CompletionHandler<void(std::optional<uint64_t>)>&&);
  
      void allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier, const Vector<String>&, CompletionHandler<void()>&&);
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    void keepChosenFilesSummit(WebCore::ProcessIdentifier, Vector<String>&& paths, Vector<UnixFileDescriptor>&&, uint32_t filesToCome, CompletionHandler<void(uint32_t)>&&);
 +    void forgetChosenFilesSummit(WebCore::ProcessIdentifier);
 +#endif
@@ -160662,7 +161036,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..da9dcafa2a9df0b3e643c01617cfe1a4
      HashMap<WebPageProxyIdentifier, DeferredFetchPageQuota> m_deferredFetchQuotas;
      HashMap<WebCore::DeferredFetchIdentifier, DeferredFetchQuotaReservation> m_deferredFetchQuotaReservations;
      HashMap<WebCore::ProcessIdentifier, HashSet<String>> m_pendingAllowedFilePathsByProcess;
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    // For web processes that have not connected yet; the browser says when one is gone.
 +    HashMap<WebCore::ProcessIdentifier, HashMap<String, UnixFileDescriptor>> m_pendingChosenFilesSummit;
 +#endif
@@ -160693,7 +161067,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..da9dcafa2a9df0b3e643c01617cfe1a4
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 3e127ceccb274b58a1cbea771d4877337aae8ce2..d7fa401167d8f4385cf651567b9b9450d1267c53 100644
+index 3e127ceccb274b58a1cbea771d4877337aae8ce2..9aa9446b0c59d25537810889595373bfc0bbc125 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 @@ -48,6 +48,25 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
@@ -160737,7 +161111,7 @@ index 3e127ceccb274b58a1cbea771d4877337aae8ce2..d7fa401167d8f4385cf651567b9b9450
  
      AllowFileAccessFromWebProcess(WebCore::ProcessIdentifier processIdentifier, String url, std::optional<WebKit::SandboxExtensionHandle> sandboxExtensionHandle) -> ()
      AllowFilesAccessFromWebProcess(WebCore::ProcessIdentifier processIdentifier, Vector<String> urls) -> () ReplyCanDispatchOutOfOrder
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    KeepChosenFilesSummit(WebCore::ProcessIdentifier processIdentifier, Vector<String> paths, Vector<UnixFileDescriptor> files, uint32_t filesToCome) -> (uint32_t room)
 +    ForgetChosenFilesSummit(WebCore::ProcessIdentifier processIdentifier)
 +#endif
@@ -193227,10 +193601,10 @@ index 0000000000000000000000000000000000000000..e5b76e31655a3a7a3f07c4ba7cd992ad
 +#endif // PLATFORM(HAIKU)
 diff --git a/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b3901031f06555f77d2d2ffcd26172922b3e32b0
+index 0000000000000000000000000000000000000000..4ed96f4dfd55241c3d7b1bd0fef60151855afe21
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,723 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -193253,12 +193627,15 @@ index 0000000000000000000000000000000000000000..b3901031f06555f77d2d2ffcd2617292
 +#include <fontconfig/fontconfig.h>
 +#include <fs_info.h>
 +#include <image.h>
++#include <memory>
 +#include <string>
 +#include <sys/socket.h>
 +#include <sys/stat.h>
 +#include <unistd.h>
 +#include <vector>
 +#include <wtf/NeverDestroyed.h>
++#include <wtf/RunLoop.h>
++#include <wtf/text/CString.h>
 +#include <wtf/text/StringView.h>
 +
 +#if __has_include(<team_restrictions.h>)
@@ -193559,6 +193936,51 @@ index 0000000000000000000000000000000000000000..b3901031f06555f77d2d2ffcd2617292
 +    return folders;
 +}
 +
++// Where a network process that starts now may write: website data, caches,
++// containers and the downloads folder (noted), then for downloads and file
++// uploads the folders of the home folder, except config (settings, launch
++// scripts, keys) and hidden ones, and the other writable volumes.
++std::vector<std::string> networkProcessWritableFolders(std::vector<std::string>&& noted)
++{
++    auto folders = WTF::move(noted);
++    std::string home = directoryPath(B_USER_DIRECTORY);
++    if (DIR* directory = opendir(home.c_str())) {
++        while (auto* entry = readdir(directory)) {
++            if (entry->d_name[0] == '.' || !std::strcmp(entry->d_name, "config"))
++                continue;
++            std::string path = home + '/' + entry->d_name;
++            struct stat info;
++            if (!lstat(path.c_str(), &info) && S_ISDIR(info.st_mode))
++                folders.push_back(path);
++        }
++        closedir(directory);
++    }
++    struct stat boot;
++    if (DIR* root = opendir("/"); root && !stat("/boot", &boot)) {
++        while (auto* entry = readdir(root)) {
++            if (entry->d_name[0] == '.' || !std::strcmp(entry->d_name, "dev"))
++                continue;
++            std::string path = std::string("/") + entry->d_name;
++            struct stat info;
++            fs_info volume;
++            if (lstat(path.c_str(), &info) || !S_ISDIR(info.st_mode) || info.st_dev == boot.st_dev
++                || fs_stat_dev(info.st_dev, &volume) || !(volume.flags & B_FS_IS_PERSISTENT) || (volume.flags & B_FS_IS_READONLY))
++                continue;
++            folders.push_back(path);
++        }
++        closedir(root);
++    } else if (root)
++        closedir(root);
++    return folders;
++}
++
++// The browser's own copy, from when it started its network process.
++std::vector<std::string>& reachAtStart()
++{
++    static NeverDestroyed<std::vector<std::string>> folders;
++    return folders.get();
++}
++
 +team_id serverTeam(const char* signature)
 +{
 +    BMessenger server(signature);
@@ -193829,40 +194251,8 @@ index 0000000000000000000000000000000000000000..b3901031f06555f77d2d2ffcd2617292
 +    // The system's documentation (the user guide and welcome pages open in
 +    // the browser as file: pages, which this process reads).
 +    policy.addFoundPaths(B_FIND_PATH_DOCUMENTATION_DIRECTORY, pathRead);
-+    // Website data, caches, containers and the downloads folder.
-+    for (auto& folder : networkProcessFolders())
++    for (auto& folder : networkProcessWritableFolders(networkProcessFolders()))
 +        policy.addPath(folder, pathRead | pathWrite);
-+    // Downloads and file uploads: the folders of the home folder, except
-+    // config (settings, launch scripts, keys) and hidden ones, and the
-+    // other writable volumes.
-+    std::string home = directoryPath(B_USER_DIRECTORY);
-+    if (DIR* directory = opendir(home.c_str())) {
-+        while (auto* entry = readdir(directory)) {
-+            if (entry->d_name[0] == '.' || !std::strcmp(entry->d_name, "config"))
-+                continue;
-+            std::string path = home + '/' + entry->d_name;
-+            struct stat info;
-+            if (!lstat(path.c_str(), &info) && S_ISDIR(info.st_mode))
-+                policy.addPath(path, pathRead | pathWrite);
-+        }
-+        closedir(directory);
-+    }
-+    struct stat boot;
-+    if (DIR* root = opendir("/"); root && !stat("/boot", &boot)) {
-+        while (auto* entry = readdir(root)) {
-+            if (entry->d_name[0] == '.' || !std::strcmp(entry->d_name, "dev"))
-+                continue;
-+            std::string path = std::string("/") + entry->d_name;
-+            struct stat info;
-+            fs_info volume;
-+            if (lstat(path.c_str(), &info) || !S_ISDIR(info.st_mode) || info.st_dev == boot.st_dev
-+                || fs_stat_dev(info.st_dev, &volume) || !(volume.flags & B_FS_IS_PERSISTENT) || (volume.flags & B_FS_IS_READONLY))
-+                continue;
-+            policy.addPath(path, pathRead | pathWrite);
-+        }
-+        closedir(root);
-+    } else if (root)
-+        closedir(root);
 +
 +    // WebRTC's .local names: mdns_server, which the launch daemon starts
 +    // when it is first asked for. The registrar and the launch daemon are
@@ -193897,6 +194287,36 @@ index 0000000000000000000000000000000000000000..b3901031f06555f77d2d2ffcd2617292
 +    setenv(foldersVariable, value.c_str(), 1);
 +}
 +
++void noteNetworkProcessStartHaiku()
++{
++    ASSERT(RunLoop::isMain());
++    std::vector<std::string> noted;
++    if (const char* value = std::getenv(foldersVariable)) {
++        std::string list = value;
++        for (size_t start = list.find('\n'); start != std::string::npos && start + 1 < list.size();) {
++            size_t end = list.find('\n', ++start);
++            noted.push_back(list.substr(start, end == std::string::npos ? end : end - start));
++            start = end;
++        }
++    }
++    reachAtStart() = restrictionMode() == Mode::Off ? std::vector<std::string> { "/" } : networkProcessWritableFolders(WTF::move(noted));
++}
++
++bool networkProcessReachesHaiku(const String& folder)
++{
++    ASSERT(RunLoop::isMain());
++    std::unique_ptr<char, decltype(&std::free)> canonical(realpath(makeUTF8CString(folder).legacyCStringPointer(), nullptr), &std::free);
++    if (!canonical || reachAtStart().empty())
++        return true;
++    std::string path = std::string(canonical.get()) + '/';
++    for (auto& start : reachAtStart()) {
++        std::unique_ptr<char, decltype(&std::free)> known(realpath(start.c_str(), nullptr), &std::free);
++        if (known && (!std::strcmp(known.get(), "/") || !path.compare(0, std::strlen(known.get()) + 1, std::string(known.get()) + '/')))
++            return true;
++    }
++    return false;
++}
++
 +BMessenger mdnsServerMessengerHaiku()
 +{
 +    BMessenger& kept = mdnsServerMessenger();
@@ -193910,10 +194330,10 @@ index 0000000000000000000000000000000000000000..b3901031f06555f77d2d2ffcd2617292
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.h b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0878f9eb5b4da53f98b446e6e8afbacfb8fced09
+index 0000000000000000000000000000000000000000..94ed3118f0530dbef1b8e7f8ce9784e3e3c2a383
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,40 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -193941,6 +194361,11 @@ index 0000000000000000000000000000000000000000..0878f9eb5b4da53f98b446e6e8afbacf
 +// caches, containers) or the downloads folder. Called in the UI process
 +// before the network process starts.
 +void noteNetworkProcessFolderHaiku(const String&);
++// In the browser, main thread: call as it starts its network process; whether
++// that one can write in folder. A folder made or a volume mounted later is out
++// of its reach until it is started again.
++void noteNetworkProcessStartHaiku();
++bool networkProcessReachesHaiku(const String& folder);
 +
 +// mdns_server as the network process found it before restricting itself:
 +// it can no longer ask the registrar or the launch daemon.
@@ -259416,10 +259841,10 @@ index 0000000000000000000000000000000000000000..bb0afae84f73ddb004c9beabdf0704e8
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f095d850fe
+index 0000000000000000000000000000000000000000..54dbd186070e8a17ac99a0490a3401a293935e08
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Launcher/haiku/ProcessLauncherHaiku.cpp
-@@ -0,0 +1,313 @@
+@@ -0,0 +1,317 @@
 +/*
 + *  Copyright (C) 2019 Haiku, Inc.
 + *
@@ -259452,6 +259877,7 @@ index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f0
 +#include "HaikuProcess.h"
 +#include "IPCUtilities.h"
 +#include "ProcessExecutablePath.h"
++#include "TeamRestrictionsHaiku.h"
 +#include <OS.h>
 +#include <algorithm>
 +#include <cstdio>
@@ -259664,6 +260090,9 @@ index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f0
 +        break;
 +    case ProcessType::Network:
 +        executable = executablePathOfNetworkProcess();
++#if USE(SUMMIT)
++        noteNetworkProcessStartHaiku();
++#endif
 +        break;
 +#if ENABLE(GPU_PROCESS)
 +    case ProcessType::GPU:
@@ -259734,7 +260163,7 @@ index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f0
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a896fe9875 100644
+index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99f1583cda 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -259763,12 +260192,20 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  #include "APINavigation.h"
  #include "APIPageConfiguration.h"
  #include "APIURLRequest.h"
-@@ -78,6 +91,21 @@
+@@ -78,6 +91,29 @@
  #include "WebProcessMessages.h"
  #include "WebProcessPool.h"
  #include "WebProcessProxy.h"
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include <WebCore/CurlNetworkSettingsHaiku.h>
++#endif
++#if OS(HAIKU) && USE(SUMMIT)
++#include "TeamRestrictionsHaiku.h"
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <wtf/FileSystem.h>
++#include <wtf/unix/UnixFileDescriptor.h>
 +#endif
 +#if USE(SOUP) && USE(SUMMIT) && PLATFORM(WPE) && ENABLE(CONTENT_EXTENSIONS)
 +#include "SummitContentBlockerWPE.h"
@@ -259785,7 +260222,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  #include "WebProcessProxyMessages.h"
  #include "WebPushMessage.h"
  #include "WebResourceLoadStatisticsStore.h"
-@@ -95,6 +123,7 @@
+@@ -95,6 +131,7 @@
  #include <wtf/Borrow.h>
  #include <wtf/CallbackAggregator.h>
  #include <wtf/CompletionHandler.h>
@@ -259793,7 +260230,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  #include <wtf/MainThread.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -147,6 +176,222 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+@@ -147,6 +184,222 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
@@ -260016,7 +260453,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -220,7 +465,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -220,7 +473,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -260025,7 +260462,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -304,6 +549,32 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -304,6 +557,32 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -260058,7 +260495,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -331,10 +602,57 @@ NetworkProcessProxy::~NetworkProcessProxy()
+@@ -331,10 +610,57 @@ NetworkProcessProxy::~NetworkProcessProxy()
  #endif
  }
  
@@ -260116,7 +260553,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -572,6 +890,10 @@ void NetworkProcessProxy::didClose(IPC::Connection& connection)
+@@ -572,6 +898,10 @@ void NetworkProcessProxy::didClose(IPC::Connection& connection)
      RELEASE_LOG_ERROR(Process, "%p - NetworkProcessProxy::didClose (Network Process crash)", this);
  #endif
  
@@ -260127,7 +260564,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
      // This will cause us to be deleted.
      networkProcessDidTerminate(ProcessTerminationReason::Crash);
  }
-@@ -645,6 +967,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
+@@ -645,6 +975,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
      });
  }
  
@@ -260169,7 +260606,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  void NetworkProcessProxy::requestLocalNetworkAccessPermission(PAL::SessionID sessionID, WebPageProxyIdentifier pageID, WebCore::ClientOrigin&& origin, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(WebCore::PermissionState)>&& completionHandler)
  {
      RefPtr store = websiteDataStoreFromSessionID(sessionID);
-@@ -703,6 +1060,36 @@ void NetworkProcessProxy::considerProcessSwapForNavigationResponse(WebPageProxyI
+@@ -703,6 +1068,36 @@ void NetworkProcessProxy::considerProcessSwapForNavigationResponse(WebPageProxyI
      }
  }
  
@@ -260206,7 +260643,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connection::Identifier&& connectionIdentifier)
  {
      RELEASE_LOG(Process, "%p - NetworkProcessProxy::didFinishLaunching", this);
-@@ -711,6 +1098,23 @@ void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Con
+@@ -711,6 +1106,23 @@ void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Con
  
      AuxiliaryProcessProxy::didFinishLaunching(launcher, WTF::move(connectionIdentifier));
  
@@ -260230,7 +260667,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
      if (didTerminate)
          networkProcessDidTerminate(ProcessTerminationReason::Crash);
  }
-@@ -725,8 +1129,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -725,8 +1137,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -260247,7 +260684,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -808,6 +1219,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+@@ -808,6 +1227,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
      page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
  }
  
@@ -260264,7 +260701,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
  {
      if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
-@@ -1589,6 +2010,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1589,6 +2018,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -260277,7 +260714,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -1605,7 +2032,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+@@ -1605,7 +2040,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
      if (completionHandler)
          completionHandler({ });
  
@@ -260291,7 +260728,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
          defaultNetworkProcess() = nullptr;
  }
  
-@@ -2153,6 +2586,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2153,6 +2594,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -260380,17 +260817,24 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  void NetworkProcessProxy::notifyMediaStreamingActivity(bool activity)
  {
      if (!canSendMessage())
-@@ -2272,6 +2787,87 @@ void NetworkProcessProxy::authorizeDownloadForWebProcess(WebProcessProxy& webPro
+@@ -2272,6 +2795,95 @@ void NetworkProcessProxy::authorizeDownloadForWebProcess(WebProcessProxy& webPro
      sendWithAsyncReply(Messages::NetworkProcess::AuthorizeDownloadForWebProcess(webProcessProxy.coreProcessIdentifier(), downloadID), WTF::move(completionHandler));
  }
  
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +// The person chose these files for a page. The sandboxed network process, which
 +// reads them, sees the home folder and removable drives, but not /tmp and
 +// other places (BubblewrapLauncher.cpp): it gets each such file opened, as it is now, and
 +// nothing else from there (summit#803).
 +void NetworkProcessProxy::handOverChosenFilesSummit(WebCore::ProcessIdentifier processID, const Vector<String>& paths, const HashMap<String, UTF8CString>& names, CompletionHandler<void()>&& completionHandler)
 +{
++#if OS(HAIKU)
++    // It sees the folders that were there when it started, so not a newer one,
++    // a volume mounted since, or a file in the home folder itself (summit#997).
++    auto isVisible = [](const String& path) {
++        return !path.isEmpty() && networkProcessReachesHaiku(FileSystem::parentPath(path.impl()));
++    };
++#else
 +    const char* writablePaths = getenv("SUMMIT_NETWORK_PROCESS_PATHS");
 +    if (!writablePaths || !*writablePaths)
 +        return completionHandler();
@@ -260403,6 +260847,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
 +            return !folder.isEmpty() && path.startsWith(makeString(folder, '/'));
 +        });
 +    };
++#endif
 +    ChosenFilesSummit files;
 +    for (auto& path : borrow(paths)) {
 +        if (auto name = names.find(path); name != names.end()) {
@@ -260469,7 +260914,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..5e459c3203f8b4344ff07a7abca6f1a8
  {
      auto& pathSet = m_allowedFilePathsByProcess.ensure(webProcessProxy, [] {
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..3a49d5eebdea4e75827dc5217960173efd2471e5 100644
+index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d161d9f30b 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -260521,7 +260966,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..3a49d5eebdea4e75827dc5217960173e
      void addAllowedFirstPartyForCookies(WebProcessProxy&, const WebCore::Site& firstPartyForCookies, LoadedWebArchive, CompletionHandler<void()>&&);
      void addAllowedWebPageProxyIdentifier(WebProcessProxy&, WebPageProxyIdentifier, CompletionHandler<void()>&&);
      void authorizeDownloadForWebProcess(WebProcessProxy&, DownloadID, CompletionHandler<void()>&&);
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    // names: the names on disk of the paths that stand for a file whose own name is not UTF-8.
 +    void handOverChosenFilesSummit(WebCore::ProcessIdentifier, const Vector<String>& paths, const HashMap<String, UTF8CString>& names, CompletionHandler<void()>&&);
 +    void forgetChosenFilesSummit(WebCore::ProcessIdentifier);
@@ -260632,7 +261077,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..3a49d5eebdea4e75827dc5217960173e
      WeakHashMap<WebProcessProxy, HashSet<WebPageProxyIdentifier>> m_allowedWebPageProxyIdentifiers;
      unsigned m_pendingAddAllowedWebPageProxyIdentifierReplies { 0 };
      WeakHashMap<WebProcessProxy, HashSet<String>> m_allowedFilePathsByProcess;
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    using ChosenFilesSummit = Vector<std::pair<String, UTF8CString>>;
 +    void handOverNextChosenFilesSummit(WebCore::ProcessIdentifier, ChosenFilesSummit&&, size_t next, uint32_t room, CompletionHandler<void()>&&);
 +    HashSet<WebCore::ProcessIdentifier> m_processesWithChosenFilesSummit;
@@ -268133,7 +268578,7 @@ index f44c759288a69f8e265c7debe1c4f2bee4fb0cd6..b347626558fa08ea2f21ed5a5f1fb161
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
-index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..2cc1ef100a9bab009fc2d0bbb504199099771424 100644
+index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..c14e4dfb345a6073e8db870ffe03faf37321affd 100644
 --- a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
 @@ -28,8 +28,10 @@
@@ -268151,7 +268596,7 @@ index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..2cc1ef100a9bab009fc2d0bbb5041990
  
  void WebOpenPanelResultListenerProxy::chooseFiles(const Vector<String>& filenames, const Vector<String>& allowedMIMETypes)
  {
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    // Only here: these are what the person chose or dropped, never names from a page's process.
 +    if (RefPtr page = m_page; page && m_process) {
 +        protect(protect(page->websiteDataStore())->networkProcess())->handOverChosenFilesSummit(m_process->coreProcessIdentifier(), filenames, m_namesOnDiskSummit, [protectedThis = Ref { *this }, filenames, allowedMIMETypes] {
@@ -268166,7 +268611,7 @@ index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..2cc1ef100a9bab009fc2d0bbb5041990
          page->didChooseFilesForOpenPanel(filenames, allowedMIMETypes);
  }
 diff --git a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
-index dd07c602672a525dd49b891791c3d61d21ff11b8..1056afcbb958b27f9ccc5836e304e9a68d0bad77 100644
+index dd07c602672a525dd49b891791c3d61d21ff11b8..2be5e068500eab7c01f7bb72798df54930e5fcb0 100644
 --- a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
 +++ b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
 @@ -28,9 +28,12 @@
@@ -268186,7 +268631,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..1056afcbb958b27f9ccc5836e304e9a6
  #endif
      void chooseFiles(const Vector<String>& filenames, const Vector<String>& allowedMIMETypes = { });
      void cancel();
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    // Before chooseFiles(): the names on disk of paths that stand for a file whose name is not UTF-8.
 +    void setNamesOnDiskSummit(HashMap<String, UTF8CString>&& names) { m_namesOnDiskSummit = WTF::move(names); }
 +#endif
@@ -268197,7 +268642,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..1056afcbb958b27f9ccc5836e304e9a6
      RefPtr<WebPageProxy> m_page;
      WeakPtr<WebProcessProxy> m_process;
      const WebCore::FrameIdentifier m_frameID;
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    HashMap<String, UTF8CString> m_namesOnDiskSummit;
 +#endif
  };
@@ -271206,7 +271651,7 @@ index 16dea50af344758cc3831e2df403e7a01414685d..883e10c8ad3d058adcf27cc741975c4e
  #endif
      void textCheckerStateChanged();
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index bb69a050b35b61a8f1feadb8b37d7d120441a894..c58ef54bb710e98ef94b7792733fbc221910ab68 100644
+index bb69a050b35b61a8f1feadb8b37d7d120441a894..7c8767c0eb6295854cc4bd758915ed706b29f844 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -271337,7 +271782,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..c58ef54bb710e98ef94b7792733fbc22
  
      m_userInitiatedActionMap.clear();
  
-+#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 +    for (Ref networkProcess : NetworkProcessProxy::allNetworkProcesses())
 +        networkProcess->forgetChosenFilesSummit(coreProcessIdentifier());
 +#endif
@@ -285779,10 +286224,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..144a88ccc56394f04eab1a72497ee654fc9ab160
+index 0000000000000000000000000000000000000000..6a3ecd9d63542024b395fbe66790067d8f45f485
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4670 @@
+@@ -0,0 +1,4681 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -289720,7 +290165,18 @@ index 0000000000000000000000000000000000000000..144a88ccc56394f04eab1a72497ee654
 +            message.FindMessenger("source", &m_dropSource);
 +            m_dropSession = message.GetUInt64("session", 0);
 +            m_dropScreenPoint = screen;
++#if USE(SUMMIT) && OS(HAIKU)
++            // The page can read a file that the network process does not see (summit#997).
++            // These come from the drag of another program, never from the page.
++            Ref networkProcess = protect(m_page->websiteDataStore())->networkProcess();
++            networkProcess->handOverChosenFilesSummit(protect(m_page->legacyMainFrameProcess())->coreProcessIdentifier(), m_dragFiles, { },
++                [page = WeakPtr { *m_page }, process = protect(m_page->legacyMainFrameProcess())->coreProcessIdentifier(), dragData = WTF::move(dragData)]() mutable {
++                    if (RefPtr protectedPage = page.get(); protectedPage && protect(protectedPage->legacyMainFrameProcess())->coreProcessIdentifier() == process)
++                        protectedPage->performDragOperation(dragData, { }, { }, { });
++                });
++#else
 +            m_page->performDragOperation(dragData, { }, { }, { });
++#endif
 +        }
 +        break;
 +    }
