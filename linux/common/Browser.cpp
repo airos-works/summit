@@ -8658,8 +8658,11 @@ void Browser::configurePage(Tab& tab)
         // Asked again: the proxy did not take the last answer.
         if (webkit_authentication_request_is_for_proxy(request))
             tab->fProxyAnswer.reset();
-        // Another site's picture or frame: the server's own answer shows.
-        if (const char* page = webkit_web_view_get_uri(tab->view()); !summit::httpsignin::Asks(Browser::signInRequest(request), page ? page : "")) {
+        // Another site's picture or frame: the server's own answer shows. The
+        // first page of a Tor tab has no address in the engine yet, and the
+        // tab may have lost its own with that (notify::uri).
+        const char* page = webkit_web_view_get_uri(tab->view());
+        if (!summit::httpsignin::Asks(Browser::signInRequest(request), page && *page ? std::string(page) : !tab->fUrl.empty() ? tab->fUrl : tab->fUrlBefore)) {
             webkit_authentication_request_authenticate(request, nullptr);
             return TRUE;
         }
