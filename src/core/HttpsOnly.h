@@ -75,7 +75,7 @@ public:
     bool Strict() const { return fStrict; }
     // The address to ask for now.
     std::string Start(const HttpsOnly&);
-    // Whether that was https in place of http.
+    // Whether that was https in place of http, and has not been answered yet.
     bool Upgraded() const { return fUpgraded; }
     // It ended without a file. answered: the server had answered it.
     Next Failed(bool answered);

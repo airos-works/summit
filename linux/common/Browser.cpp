@@ -6498,8 +6498,12 @@ void Browser::guardFile(WebKitDownload* download, WebKitNetworkSession* session,
     webkit_summit_download_set_redirect_handler(download, [](const char* url, gpointer data) -> char* {
         auto* download = WEBKIT_DOWNLOAD(data);
         auto* file = Browser::fileOf(download);
-        if (file->file.Redirect(sShared->fHttpsOnly, url))
+        if (file->file.Redirect(sShared->fHttpsOnly, url)) {
+            // Answered: the next host has the time that any host has.
+            if (file->timer)
+                g_source_remove(std::exchange(file->timer, 0));
             return nullptr;
+        }
         file->stopped = true;
         webkit_download_cancel(download);
         return g_strdup("");

@@ -115,9 +115,14 @@ SecureFile::Next SecureFile::Failed(bool answered)
 
 bool SecureFile::Redirect(const HttpsOnly& rule, const std::string& url)
 {
-    if (!fStrict || fHttpHosts.contains(Host(url)) || !rule.AddressInstead(url, fWindow, true)) return true;
-    fAsked = Host(url);
-    return false;
+    if (fStrict && !fHttpHosts.contains(Host(url)) && rule.AddressInstead(url, fWindow, true)) {
+        fAsked = Host(url);
+        return false;
+    }
+    // The first host has answered over https: what comes now is no reason to
+    // ask it over http.
+    fUpgraded = false;
+    return true;
 }
 
 std::string SecureFile::Title() const

@@ -118,6 +118,13 @@ int main()
         Expect(plain.Start(rule) == "https://example.com/f" && plain.Failed(false) == Next::LoadHttp, "otherwise http without a question");
         Expect(plain.Start(rule) == "http://example.com/f" && plain.Failed(false) == Next::Nothing, "once");
         Expect(plain.Redirect(rule, "http://b.example/"), "and redirects as they are");
+        SecureFile moved("http://example.com/f", Window::Ordinary, false);
+        Expect(moved.Start(rule) == "https://example.com/f" && moved.Redirect(rule, "https://b.example/f") && !moved.Upgraded(), "sent on: its https has answered");
+        Expect(moved.Failed(false) == Next::Nothing, "the next host failed: the first is not asked over http");
+        Expect(moved.Start(rule) == "https://example.com/f" && moved.Failed(false) == Next::LoadHttp, "Try Again begins anew");
+        SecureFile asked("http://example.com/f", Window::Tor, false);
+        asked.Start(rule);
+        Expect(asked.Redirect(rule, "https://b.example/f") && asked.Failed(false) == Next::Nothing, "nor is there a question about it");
         Expect(SecureFile("http://example.com:8080/f", Window::Ordinary, false).Start(rule) == "http://example.com:8080/f", "a port of its own");
         Expect(SecureFile("http://example.com/f:1", Window::Ordinary, false).Start(rule) == "https://example.com/f:1", "a colon in the path is no port");
         Expect(SecureFile("http://example.com:8080/f", Window::Ordinary, true).Start(rule) == "https://example.com:8080/f", "HTTPS-Only: with a port too");
