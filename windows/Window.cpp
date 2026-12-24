@@ -22,7 +22,7 @@
 #include <utility>
 #include "core/Zoom.h"
 #include <commctrl.h>
-#include <commdlg.h>
+#include "FileDialogs.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <windowsx.h>
@@ -628,7 +628,7 @@ void Window::command(unsigned id)
         panel.lpstrFile = path;
         panel.nMaxFile = std::size(path);
         panel.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST;
-        if (GetOpenFileNameW(&panel)) navigate(fileURL(path));
+        if (const auto files = chooseFiles(panel, false, privateMode); !files.empty()) navigate(fileURL(files.front()));
         break;
     }
     case ZoomReset:

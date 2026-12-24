@@ -1,5 +1,5 @@
 #include "Browser.h"
-#include <commdlg.h>
+#include "FileDialogs.h"
 #include <WebKit/WKArray.h>
 #include <WebKit/WKOpenPanelParametersRef.h>
 #include <WebKit/WKOpenPanelResultListener.h>
@@ -41,7 +41,7 @@ std::wstring title(WKSecurityOriginRef origin)
     return L"Summit  •  " + string(adopt(WKSecurityOriginCopyToString(origin)).get());
 }
 
-void openPanel(HWND parent, WKOpenPanelParametersRef parameters, WKOpenPanelResultListenerRef listener)
+void openPanel(HWND parent, bool ownLists, WKOpenPanelParametersRef parameters, WKOpenPanelResultListenerRef listener)
 {
     std::vector<wchar_t> paths(65536);
     OPENFILENAMEW panel { sizeof(panel) };
@@ -52,22 +52,15 @@ void openPanel(HWND parent, WKOpenPanelParametersRef parameters, WKOpenPanelResu
     panel.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
     auto multi = WKOpenPanelParametersGetAllowsMultipleFiles(parameters);
     if (multi) panel.Flags |= OFN_ALLOWMULTISELECT;
-    if (!parent || !GetOpenFileNameW(&panel)) {
+    const auto files = parent ? chooseFiles(panel, false, ownLists) : std::vector<fs::path>();
+    if (files.empty()) {
         WKOpenPanelResultListenerCancel(listener);
         return;
     }
     std::vector<WKTypeRef> urls;
-    auto add = [&](const fs::path& file) {
+    for (auto& file : files)
         if (auto url = fileURL(file); !url.empty())
             urls.push_back(WKURLCreateWithUTF8CString(url.c_str()));
-    };
-    auto* next = paths.data() + wcslen(paths.data()) + 1;
-    if (multi && next < paths.data() + paths.size() && *next) {
-        while (*next) {
-            add(fs::path(paths.data()) / next);
-            next += wcslen(next) + 1;
-        }
-    } else add(paths.data());
     auto array = adopt(WKArrayCreateAdoptingValues(urls.data(), urls.size()));
     // The engine reads the list of allowed types without a check for null.
     const auto types = adopt(WKArrayCreate(nullptr, 0));
@@ -105,7 +98,7 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
     };
     ui.runOpenPanel = [](WKPageRef, WKFrameRef, WKOpenPanelParametersRef parameters,
         WKOpenPanelResultListenerRef listener, const void* info) {
-        openPanel(owner(info), parameters, listener);
+        openPanel(owner(info), static_cast<const Tab*>(info)->window.privateMode, parameters, listener);
     };
 }
 }

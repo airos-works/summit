@@ -2,7 +2,7 @@
 #include "DownloadPanel.h"
 #include "Menu.h"
 #include "core/LoadError.h"
-#include <commdlg.h>
+#include "FileDialogs.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <atomic>
@@ -260,10 +260,11 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         // Other downloads go on, and the last window can close, behind it.
         WKRetain(key);
         const auto held = adopt(key);
-        const bool chosen = GetSaveFileNameW(&panel);
+        const bool ownLists = item ? item->isPrivate || item->isTor : asked.mapped().first || asked.mapped().second;
+        const auto chosen = chooseFiles(panel, true, ownLists);
         if (!shared || fQuitting) return nullptr;
         item = id ? find(id) : nullptr;
-        if (!chosen || (id && !item)) {
+        if (chosen.empty() || (id && !item)) {
             if (item) {
                 item->handle.reset();
                 item->record.state = State::Cancelled;
@@ -271,7 +272,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
             }
             return nullptr;
         }
-        target = name.c_str();
+        target = chosen.front();
         if (!item) {
             auto made = std::make_unique<Item>();
             made->id = fNext++;
@@ -365,7 +366,8 @@ void DownloadList::check()
     if (!fCheckTimer) fCheckTimer = SetTimer(nullptr, 0, 200, [](HWND, UINT, UINT_PTR, DWORD) { if (shared) shared->check(); });
     fCheck = std::make_unique<Check>();
     fCheck->id = (*next)->id;
-    auto run = [check = fCheck.get(), partial = (*next)->partial, target = (*next)->target(), source = wide((*next)->record.url)](std::stop_token stop) {
+    // The file keeps the address it came from, but not one of a private window.
+    auto run = [check = fCheck.get(), partial = (*next)->partial, target = (*next)->target(), source = (*next)->isPrivate || (*next)->isTor ? std::wstring(L"about:internet") : wide((*next)->record.url)](std::stop_token stop) {
         bool ok = false;
         if (SUCCEEDED(OleInitialize(nullptr))) {
             ok = saveFile(partial, target, source, stop);

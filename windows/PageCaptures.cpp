@@ -2,7 +2,7 @@
 #include "MainThread.h"
 #include "Script.h"
 #include <WebKit/WKPage.h>
-#include <commdlg.h>
+#include "FileDialogs.h"
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincodec.h>
@@ -391,11 +391,11 @@ void PageCaptures::save(const JobPointer& job)
     panel.lpstrFilter = L"PNG picture\0*.png\0";
     panel.lpstrDefExt = L"png";
     panel.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
-    const bool chosen = GetSaveFileNameW(&panel);
+    const auto chosen = chooseFiles(panel, true, tab->window.privateMode);
     CoTaskMemFree(folder);
     tab = tabOf(job); // the dialog ran the message loop
-    if (!chosen || !tab) return;
-    const std::wstring path(name.c_str());
+    if (chosen.empty() || !tab) return;
+    const auto path = chosen.front().wstring();
     FILE* file = _wfopen(path.c_str(), L"wb");
     bool written = file && std::fwrite(job->png.data(), 1, job->png.size(), file) == job->png.size();
     if (file && std::fclose(file)) written = false;
