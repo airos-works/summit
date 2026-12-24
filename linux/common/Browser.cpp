@@ -4358,6 +4358,7 @@ void Browser::refreshNetworkSettings()
 // The session whose page a sign-in dialog is for.
 static constexpr const char* kAskingSession = "summit-session";
 static constexpr const char* kAskingTab = "summit-tab";
+static constexpr const char* kWithdrawn = "summit-withdrawn";
 
 // Summit's own requests go the way of the profile's pages.
 void Browser::giveOwnRequestWay()
@@ -4450,6 +4451,10 @@ void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& us
 
 void Browser::cancelSignIn(WebKitAuthenticationRequest* request)
 {
+    // The page that asked is gone (another address, or http after https did
+    // not answer): nobody said no.
+    if (g_object_get_data(G_OBJECT(request), kWithdrawn))
+        return;
     webkit_authentication_request_cancel(request);
     const auto* id = static_cast<const uint64_t*>(g_object_get_data(G_OBJECT(request), kAskingTab));
     auto* tab = id ? findTab(*id) : nullptr;
@@ -7799,6 +7804,10 @@ void Browser::configurePage(Tab& tab)
         auto* delegate = tab->window().delegate();
         g_object_set_data_full(G_OBJECT(request), kAskingSession, g_object_ref(Browser::shared().session(*tab)), g_object_unref);
         g_object_set_data_full(G_OBJECT(request), kAskingTab, new uint64_t(tab->id()), [](gpointer data) { delete static_cast<uint64_t*>(data); });
+        // Before the dialog's own handler, which closes it as Cancel does.
+        g_signal_connect(request, "cancelled", G_CALLBACK(+[](WebKitAuthenticationRequest* request, gpointer) {
+            g_object_set_data(G_OBJECT(request), kWithdrawn, GINT_TO_POINTER(1));
+        }), nullptr);
         return delegate && delegate->authenticate(*tab, request);
     }));
     connect("context-menu", G_CALLBACK(+[](WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hit, Tab* tab) -> gboolean {
