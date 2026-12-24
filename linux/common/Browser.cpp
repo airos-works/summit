@@ -8280,19 +8280,26 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
                     g_clear_error(&error);
                 }, new Filter { pending, since * G_TIME_SPAN_SECOND, kept });
         }
-        ++pending->count;
         auto* manager = webkit_network_session_get_website_data_manager(each);
+        auto cleared = [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<std::shared_ptr<Pending>> pending(static_cast<std::shared_ptr<Pending>*>(data));
+            GError* error = nullptr;
+            webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+            std::string message = error && error->message ? error->message : "";
+            g_clear_error(&error);
+            (*pending)->finished(message);
+        };
+        // The cache goes whole also for a time range: the engine cannot tell
+        // the age of every file in it, and keeps those.
+        const unsigned whole = since > 0 ? types & DataTypes(false, true) : types;
         // Only zero means all time. Do not round a short span down to it.
-        GTimeSpan span = since > 0 ? std::max<gint64>(1, g_get_real_time() - since * G_TIME_SPAN_SECOND) : 0;
-        webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), span, nullptr,
-            [](GObject* object, GAsyncResult* result, gpointer data) {
-                std::unique_ptr<std::shared_ptr<Pending>> pending(static_cast<std::shared_ptr<Pending>*>(data));
-                GError* error = nullptr;
-                webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
-                std::string message = error && error->message ? error->message : "";
-                g_clear_error(&error);
-                (*pending)->finished(message);
-            }, new std::shared_ptr<Pending>(pending));
+        const GTimeSpan span = std::max<gint64>(1, g_get_real_time() - since * G_TIME_SPAN_SECOND);
+        for (const auto& [part, age] : { std::pair<unsigned, GTimeSpan>(whole, 0), std::pair<unsigned, GTimeSpan>(types & ~whole, span) }) {
+            if (!part)
+                continue;
+            ++pending->count;
+            webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(part), age, nullptr, cleared, new std::shared_ptr<Pending>(pending));
+        }
     }
     pending->finished();
 }
@@ -8576,6 +8583,13 @@ void Browser::changeShield(Tab& tab, const std::string& permission, int32_t stat
 
 void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
 {
+    // Shields name hosts ("mail.example.com"), the engine's data is by site.
+    std::set<std::string> keptSites;
+    for (const auto& host : kept)
+        keptSites.insert(summit::RegistrableDomain(host));
+    kept = std::move(keptSites);
+    for (auto& host : sites)
+        host = summit::RegistrableDomain(host);
     // Since Last Visit's pages go with the sites' cookies.
     if ((types & WEBKIT_WEBSITE_DATA_COOKIES) && fSinceLastVisit)
         fSinceLastVisit->forgetSiteData(sites, 0, { kept.begin(), kept.end() });
@@ -8652,6 +8666,11 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
         }, request);
 }
 
+std::string Browser::siteToForget(const Tab& tab)
+{
+    return summit::RegistrableDomain(shieldSite(tab));
+}
+
 std::string Browser::forgetSiteText(const std::string& site) const
 {
     const auto& folders = fProfile.liveFolders;
@@ -8673,15 +8692,27 @@ void Browser::forgetSite(const std::string& site)
     clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, [this, site] {
         for (auto& window : fWindows) {
             for (auto& tab : window->tabs()) {
-                if (!tab->fPrivate && shieldSite(*tab) == site && tab->fView)
+                if (!tab->fPrivate && siteToForget(*tab) == site && tab->fView)
                     reload(*tab);
             }
         }
     });
     // Its history and everything the profile keeps about it, also in the
     // profile's backup copies; certificate exceptions too.
-    auto forget = [site](summit::Profile& profile) {
+    // Shields and the like are kept by host: those of all its hosts go.
+    const auto ofSite = [site](const std::string& host) { return summit::RegistrableDomain(host) == site; };
+    std::set<std::string> hosts { site };
+    for (const auto& [host, shields] : fProfile.siteShields)
+        if (ofSite(host))
+            hosts.insert(host);
+    for (const auto* list : { &fProfile.crossSiteCookieSites, &fProfile.contentBlockingOff, &fProfile.fingerprintingOff })
+        std::copy_if(list->begin(), list->end(), std::inserter(hosts, hosts.end()), ofSite);
+    auto forget = [site, ofSite](summit::Profile& profile) {
         profile.ForgetSiteHistory(site);
+        std::erase_if(profile.siteShields, [&](const auto& entry) { return ofSite(entry.first); });
+        std::erase_if(profile.crossSiteCookieSites, ofSite);
+        std::erase_if(profile.contentBlockingOff, ofSite);
+        std::erase_if(profile.fingerprintingOff, ofSite);
         profile.ForgetSite(site);
         std::erase_if(profile.trustedCertificates, [&](const auto& certificate) { return summit::RegistrableDomain(certificate.host) == site; });
     };
@@ -8691,7 +8722,7 @@ void Browser::forgetSite(const std::string& site)
     fSinceLastVisit->forgetSite(site);
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
     summit::ContentBlockerService::Shared().ForgetSite(site);
-    fHttpAllowedSites.erase(site);
+    std::erase_if(fHttpAllowedSites, ofSite);
     fProtections->forgetBouncesSite(site);
     fProtections->forgetStatisticsSite(site);
     std::vector<uint64_t> downloads;
@@ -8702,8 +8733,9 @@ void Browser::forgetSite(const std::string& site)
     }
     for (uint64_t id : downloads)
         fDownloads->remove(id);
-    fDownloadSites.erase(site);
-    fProtections->siteChanged(site);
+    std::erase_if(fDownloadSites, [&](const auto& entry) { return ofSite(entry.first); });
+    for (const auto& host : hosts)
+        fProtections->siteChanged(host);
     applyHardened();
     applyCrossSiteCookies();
     fLiveFolders->changed();

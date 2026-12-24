@@ -7,6 +7,7 @@
 // Forget This Site.
 #include "BrowserWindow.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/PrivacyStats.h"
 
 #include <algorithm>
 #include <string>
@@ -462,7 +463,7 @@ GtkWidget* BrowserWindow::buildShieldPanel()
     g_object_set_data_full(G_OBJECT(forget), "summit-site", g_strdup(site.c_str()), g_free);
     g_object_set_data(G_OBJECT(forget), "summit-popover", popover);
     g_signal_connect(forget, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
-        std::string site = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site"));
+        const std::string site = summit::RegistrableDomain(static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-site")));
         gtk_popover_popdown(GTK_POPOVER(g_object_get_data(G_OBJECT(button), "summit-popover")));
         self->confirm("Forget " + site + "?",
             browser().forgetSiteText(site), "Forget", [site](bool forget) {

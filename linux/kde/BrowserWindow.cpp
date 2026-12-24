@@ -4458,7 +4458,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
         });
     // Forget This Site… for the tab's site (#328).
     if (!m_model->isPrivate()) {
-        const std::string site = Browser::shieldSite(*tab);
+        const std::string site = Browser::siteToForget(*tab);
         auto* forget = more->addAction(QStringLiteral("Forget This Site…"), this, [this, site] {
             confirm("Forget " + site + "?",
                 browser().forgetSiteText(site), "Forget", [site](bool forget) {

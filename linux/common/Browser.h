@@ -1653,6 +1653,9 @@ public:
     // Forget This Site (#328): its cookies, storage and cache, its history,
     // downloads list entries and every choice the profile keeps for it
     // (saved passwords stay); its open pages load again.
+    // The whole site with every host under it ("example.com" for
+    // mail.example.com), as its data and history are kept; "" for none.
+    static std::string siteToForget(const Tab&);
     void forgetSite(const std::string& site);
     // What the question before it says is removed.
     std::string forgetSiteText(const std::string& site) const;

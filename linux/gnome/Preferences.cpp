@@ -1877,7 +1877,7 @@ void ShowClearDataDialog(GtkWidget* parent)
 {
     // What a ranged cookie clear means (Browser::clearBrowsingData, #530).
     auto* dialog = adw_alert_dialog_new("Clear History and Website Data",
-        "For a time range, Summit removes cookies set or updated during that time, except on sites you keep signed in.");
+        "For a time range, Summit removes cookies set or updated during that time, except on sites you keep signed in. Cached pages and images are always removed entirely.");
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "clear", "Clear", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "clear", ADW_RESPONSE_DESTRUCTIVE);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");

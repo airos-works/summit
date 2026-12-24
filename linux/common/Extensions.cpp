@@ -3576,6 +3576,13 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         auto* manager = webkit_network_session_get_website_data_manager(session);
         auto* removal = new Removal { answer, static_cast<WebKitWebsiteDataTypes>(types), hosts, excluded };
         if (!filtered) {
+            // The cache goes whole, as in Browser::clearBrowsingData.
+            constexpr unsigned kCache = WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE;
+            if (since > 0 && (removal->types & kCache)) {
+                ++answer->remaining;
+                webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(removal->types & kCache), 0, nullptr, finished,
+                    new Removal { answer, removal->types, { }, { } });
+            }
             // Since a time: WebKit removes what changed in that span.
             GTimeSpan span = since > 0 ? std::max<GTimeSpan>(1, static_cast<GTimeSpan>((now - since) * 1000)) : 0;
             webkit_website_data_manager_clear(manager, removal->types, span, nullptr, finished, removal);

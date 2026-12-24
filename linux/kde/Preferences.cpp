@@ -1651,7 +1651,7 @@ void showClearDataDialog(QWidget* parent)
     form->addRow(QStringLiteral("Clear:"), range);
     layout->addLayout(form);
     // What a ranged cookie clear means (Browser::clearBrowsingData, #530).
-    auto* note = new QLabel(QStringLiteral("For a time range, Summit removes cookies set or updated during that time, except on sites you keep signed in."), dialog);
+    auto* note = new QLabel(QStringLiteral("For a time range, Summit removes cookies set or updated during that time, except on sites you keep signed in. Cached pages and images are always removed entirely."), dialog);
     note->setWordWrap(true);
     layout->addWidget(note);
     auto check = [&](const char* label, bool on) {

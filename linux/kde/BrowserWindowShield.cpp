@@ -7,6 +7,7 @@
 // Forget This Site.
 #include "BrowserWindow.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/PrivacyStats.h"
 #include "NavigationIcon.h"
 
 #include <QPlainTextEdit>
@@ -409,7 +410,7 @@ void BrowserWindow::showShieldPanel()
 
     auto* forget = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-clear-history")), QStringLiteral("Forget This Site…"), panel);
     layout->addWidget(forget, 0, Qt::AlignLeft);
-    connect(forget, &QPushButton::clicked, this, [this, panel, site] {
+    connect(forget, &QPushButton::clicked, this, [this, panel, site = summit::RegistrableDomain(site)] {
         panel->close();
         confirm("Forget " + site + "?",
             browser().forgetSiteText(site), "Forget", [site](bool forget) {

@@ -1709,7 +1709,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             [tab, before = true](auto* other) mutable { return (before = before && other != tab) && !other->pinned(); }));
         enable("tab-copy-address", !tab->url().empty());
         enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
-        enable("tab-forget-site", !Browser::shieldSite(*tab).empty());
+        enable("tab-forget-site", !Browser::siteToForget(*tab).empty());
     }), this);
     g_signal_connect(fTabView, "page-attached", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
         if (!self->fSyncingStrip)
@@ -2620,7 +2620,7 @@ void BrowserWindow::installActions()
         } },
         { "tab-forget-site", [](BrowserWindow* self, GVariant*) {
             auto* tab = self->menuTab();
-            const std::string site = tab ? Browser::shieldSite(*tab) : std::string();
+            const std::string site = tab ? Browser::siteToForget(*tab) : std::string();
             if (site.empty() || self->fModel->isPrivate())
                 return;
             self->confirm("Forget " + site + "?",

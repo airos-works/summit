@@ -433,7 +433,9 @@ certificate exceptions and bounce tracking protection.
   mode, "Stay signed in" (the site keeps its
   cookies when Summit clears data as it quits) and **Forget This Site**
   (its cookies, storage and cache, history, downloads list entries and every
-  choice the profile keeps for it; saved passwords stay). **Compatibility
+  choice the profile keeps for it; saved passwords stay). That is the whole site
+  with every host under it, as its data is kept: from mail.example.com the
+  question names example.com. **Compatibility
   mode for this site** (#628, at the top) turns the site's protections and
   extensions off at once (extensions through the engine's
   `setExtensionsOffForSite`: no content scripts, webRequest or rules there),
@@ -542,7 +544,8 @@ certificate exceptions and bounce tracking protection.
   cookies set or replaced during that period, including third-party cookies,
   except on sites kept signed in (#530, #541). Undated cookies from older
   versions survive a range clear. Clearing all time removes those too and
-  signs out even sites kept signed in. What is cleared from the
+  signs out even sites kept signed in. The cache is always cleared whole:
+  the engine cannot tell the age of all its files and would keep those. What is cleared from the
   history, Forget This Site and a removed certificate exception also leave
   the profile's backup copies (`profile.json.1` and the daily
   `profile-backup-*.json` ones), and its damaged copies are deleted: the
