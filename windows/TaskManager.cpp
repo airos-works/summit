@@ -226,6 +226,7 @@ private:
             }
         } else if (id == IDOK && !tabs.empty()) {
             auto& window = tabs.front()->window;
+            if (window.privateMode && app.unlockFirst()) return;
             window.selectTab(tabs.front()->id);
             if (IsIconic(window.hwnd)) ShowWindow(window.hwnd, SW_RESTORE);
             SetForegroundWindow(window.hwnd);

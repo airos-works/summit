@@ -234,7 +234,7 @@ int main(int argc, char** argv)
         const std::set<std::string> parts{"check-now", "mcp-status", "proxy-script", "proxy-server", "sync-settings", "translation-never", "translation-never-sites"};
         const auto rowsSource = Sources(root / "windows", {"PreferencePages"});
         std::set<std::string> made;
-        const std::regex row(R"re(\b(?:toggle|choice|text|action|list|names|rules|quits|option)\((?:app, )?"([a-z0-9-]+)", L"([^"]+)")re");
+        const std::regex row(R"re(\b(?:toggle|choice|text|action|list|names|rules|quits|minutes|option)\((?:app, )?"([a-z0-9-]+)", L"([^"]+)")re");
         for (std::sregex_iterator it(rowsSource.begin(), rowsSource.end(), row), end; it != end; ++it) {
             const std::string id = (*it)[1];
             made.insert(id);

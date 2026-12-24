@@ -467,6 +467,8 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
 Window* Application::open(bool privateMode, const WindowSession* session, bool torMode, bool compact)
 {
     if (sessionWaits && !privateMode && !torMode && !compact) return openLastSession(session);
+    // It would show what the hidden ones share.
+    if (privateMode && unlockFirst()) return nullptr;
     // tor connects while the window opens.
     if (torMode) startTor();
     // Start the selected page's processes while Win32 creates the first
@@ -500,6 +502,7 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
         if (torMode && tor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) tor->stop();
         return nullptr;
     }
+    if (result->privateMode) watchPrivateWindows();
     if (!result->privateMode && !compact) openSentTabs(*this, result);
     if (!restoring) offerCrashReport(*result);
     return result;
@@ -525,6 +528,7 @@ void Application::closed(Window* window)
     if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
         ContentBlockerService::Shared().SetPrivateSessions(false);
     if (wasPrivate) downloads->windowClosed();
+    if (wasPrivate) watchPrivateWindows();
     if (windows.empty()) closeTaskManager();
     if (windows.empty()) clearAtQuit([this] { downloads->quit(); });
     else schedule();

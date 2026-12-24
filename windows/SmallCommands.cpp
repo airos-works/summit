@@ -112,6 +112,11 @@ void read(Tab& tab, unsigned visit, const std::optional<std::string>& answer)
 
 bool readsAloud() { return speaking(); }
 
+void stopReadingPrivate()
+{
+    if (const auto* tab = reading.voice ? tabWithID(reading.tab) : nullptr; tab && tab->window.privateMode) stopReading();
+}
+
 void Window::copyHighlightLink()
 {
     auto* current = tab();

@@ -961,6 +961,24 @@ PreferencePage data(Application& app)
     rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Signs you out of every site and deletes what sites keep here, offline pages too.", { { L"Clear…", [&app](int) {
         if (askQuestion(owner(), L"Clear cookies and site data", L"This signs you out of every site and deletes what sites keep on this computer. It cannot be undone.", L"Clear")) app.clearSiteData(true);
     } } }));
+    rows.push_back(heading(L"Private and Tor windows"));
+    const auto minutes = [&](const char* id, const wchar_t* title, std::initializer_list<int> choices, int Profile::* value, const wchar_t* detail) {
+        std::vector<int> times(choices);
+        if (std::ranges::find(times, app.profile.*value) == times.end()) times.push_back(app.profile.*value);
+        std::vector<std::wstring> names;
+        for (int time : times)
+            names.push_back(!time ? L"Never" : time < 60 ? L"After " + std::to_wstring(time) + (time == 1 ? L" minute" : L" minutes")
+                : L"After " + std::to_wstring(time / 60) + (time == 60 ? L" hour" : L" hours"));
+        rows.push_back(choice(id, title, names, int(std::ranges::find(times, app.profile.*value) - times.begin()), [&app, times, value](int index) {
+            app.profile.*value = times[index];
+            app.schedule();
+        }, detail));
+    };
+    minutes("lock-private", L"Lock private and Tor windows", { 0, 1, 5, 15, 30, 60 }, &Profile::lockPrivateWindowsMinutes,
+        L"Without input for this long, they are hidden until Windows Hello or your Windows password shows them again.");
+    rows.push_back(toggle(app, "lock-private-saver", L"Also lock them with the screen", app.profile.lockPrivateWindowsOnScreenSaver, L"When Windows is locked or the screen saver starts."));
+    minutes("close-private", L"Close private and Tor windows", { 0, 60, 120, 240, 480, 1440 }, &Profile::closePrivateWindowsMinutes,
+        L"Without input for this long. Their pages, cookies and site data end with them.");
     rows.push_back(heading(L"When Summit quits, clear"));
     // After a crash or a kill at the next start (Clearing.cpp).
     const auto quits = [&](const char* id, const wchar_t* title, const char* what, const wchar_t* detail) {

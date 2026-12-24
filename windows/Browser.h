@@ -115,6 +115,7 @@ enum Command : unsigned {
     CopyHighlightLink = 328, ReadAloud = 329, // SmallCommands.cpp
     ShowTasks = 330, // TaskManager.cpp
     CompactModeOn = 331, FocusModeOn = 332, // FocusMode.cpp
+    LockPrivate = 333, // PrivateLock.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -782,6 +783,7 @@ struct Window {
     TileRect tileArea() const;
     RECT frameOf(const Tab&) const;
     void showPages(); // the pages on screen, at their places
+    void hideForLock(bool); // PrivateLock.cpp
     void tilingsChanged();
     bool dropTile(int64_t);
     void tile(Tab&, Tab& anchor, TileSide);
@@ -956,6 +958,13 @@ struct Application {
     void unloadUnusedTabs();
     void unloadUnlessEdited(Tab&, int64_t idle);
     energy::Tab energyTab(const Tab&) const;
+    // PrivateLock.cpp (#948)
+    UINT_PTR privateTimer = 0;
+    void lockPrivateWindows();
+    void unlockPrivateWindows(bool close);
+    bool unlockFirst() const; // true, and the lock is in front, while they are locked
+    void watchPrivateWindows();
+    void checkPrivateWindows();
     // MoveTabs.cpp
     Tab* transfer(Tab&, Window& to, size_t index, bool merging = false);
     void moveToWindow(Tab&, Window&);
@@ -1096,6 +1105,7 @@ void copyText(HWND owner, const std::wstring&);
 // Data.rc: a file built into Summit.exe.
 std::string builtIn(const wchar_t* name);
 bool readsAloud(); // SmallCommands.cpp
+void stopReadingPrivate();
 void showTaskManager(Application&); // TaskManager.cpp
 void closeTaskManager();
 // The built-in lists for links with tracking and redirectors (Commands.cpp).

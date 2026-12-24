@@ -42,6 +42,9 @@ Added 28 September 2026, on top of [browser-ui.md](browser-ui.md) and
   primary password (#420, checked against the vault's Argon2id key) where one
   is set; with neither, Unlock needs nothing: the lock then hides the pages
   from a glance, it is not access control (air/OS has no login password).
+  On Windows (#948, `windows/PrivateLock.cpp`) the command is in the ⋯ menu
+  while a private window is open, they lock with the screen as well, and
+  Unlock asks for Windows Hello or the Windows password.
 - Log lines (stderr, and the MCP server's `logs`) name no address of a private
   or Tor page ("(private)", #429), and a crashed private or Tor tab's "Send
   Report" form leaves the site out.

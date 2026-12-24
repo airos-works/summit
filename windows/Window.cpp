@@ -1005,6 +1005,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_WTSSESSION_CHANGE:
         if (w == WTS_SESSION_LOCK || w == WTS_SESSION_UNLOCK) {
             app.sessionLocked = w == WTS_SESSION_LOCK;
+            if (app.sessionLocked && app.profile.lockPrivateWindowsOnScreenSaver) app.lockPrivateWindows();
             app.checkCoverage();
         }
         return 0;

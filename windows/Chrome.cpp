@@ -789,6 +789,7 @@ void Window::menu(unsigned kind)
         add(root, NewWindow, L"New &window\tCtrl+N");
         add(root, PrivateWindow, L"New &private window\tCtrl+Shift+N");
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");
+        if (std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; })) add(root, LockPrivate, L"&Lock private windows");
         add(root, NewSmallWindow, (L"New s&mall window\t" + shortcutFor("new-small-window")).c_str());
         add(root, OpenFile, L"&Open file…\tCtrl+O");
         add(root, SavePage, (L"Save pa&ge as…\t" + shortcutFor("save-page")).c_str(), tab() && tab()->page && !tab()->failed);
