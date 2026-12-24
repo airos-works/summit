@@ -316,7 +316,7 @@ void TorService::run(const summit::tor::Settings& settings, int generation)
     std::filesystem::remove(controlPortFile, ignored);
     std::filesystem::remove(logFile, ignored);
     { std::ofstream(logFile, std::ios::trunc); }
-    { std::ofstream(cookieFile, std::ios::app); }
+    { std::ofstream(cookieFile, std::ios::trunc); }
     summit::tor::Paths paths;
     paths.tor = plainPath(tor);
     // tor takes the plugin's path unquoted: forward slashes, which Windows
@@ -393,7 +393,12 @@ void TorService::run(const summit::tor::Settings& settings, int generation)
     }
     if (stopped(generation)) return;
     Control control(socket);
-    const std::string cookie = readFile(cookieFile);
+    // tor writes its cookie after the port's file.
+    std::string cookie = readFile(cookieFile);
+    while (cookie.size() != 32 && Clock::now() < until && !stopped(generation)) {
+        Sleep(20);
+        cookie = readFile(cookieFile);
+    }
     auto authenticated = cookie.size() == 32 ? control.command("AUTHENTICATE " + summit::tor::HexEncode(cookie)) : std::nullopt;
     if (!authenticated || !authenticated->ok())
         return fail(generation, state, "tor did not accept Summit's control port cookie.");

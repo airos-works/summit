@@ -156,6 +156,10 @@ GtkWidget* Button(TaskManager* manager, const char* label, const char* action)
 void ShowTaskManager(GtkWindow* parent)
 {
     if (sOpen) {
+        // Over the window it is asked for in now: that one may stay above
+        // others (#841).
+        if (parent)
+            gtk_window_set_transient_for(GTK_WINDOW(sOpen->window), parent);
         gtk_window_present(GTK_WINDOW(sOpen->window));
         return;
     }

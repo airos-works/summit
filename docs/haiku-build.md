@@ -22,7 +22,7 @@ them.
 |---|---|---|
 | Page rendering | GL compositing on the GPU (NVIDIA through NVK and Zink, Panfrost on the ROCK 5, V3D on the Raspberry Pi 4) | in software on the CPU. Stock Haiku has no 3D drivers, and the engine declines GL compositing on a software renderer (llvmpipe) |
 | WebGL | on the GPU | on llvmpipe (the CPU): works, but slowly |
-| Presenting frames | straight into the screen (`B_DIRECT_DEVICE_PIXELS`, air/OS app_server) | through app_server |
+| Presenting frames | through window damage on a composited desktop, otherwise directly into the screen where supported | through app_server |
 | High-density screens | desktop and pages at the monitor's density, such as 200% ([hidpi.md](hidpi.md)) | 100%, with Haiku's font scaling |
 | Video decoding | hardware decoders where the machine has them: NVDEC (NVIDIA), UVD (AMD Radeon Pro WX 5100), Rockchip MPP (ROCK 5), MMAL (Raspberry Pi 4) | software decoding through the Media Kit's FFmpeg add-on |
 | Web Bluetooth | the air/OS Bluetooth LE stack ([bluetooth-transport.md](bluetooth-transport.md)) | not available: Haiku's Bluetooth stack has no LE connections |

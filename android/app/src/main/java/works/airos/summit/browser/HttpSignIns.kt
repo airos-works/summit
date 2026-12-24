@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
 import org.wpewebkit.wpeview.WebPageClient
+import works.airos.summit.core.SummitCore
 
 /** The shared rules and words (SignInQuestionJni.cpp, core/HttpSignIn.h). */
 internal object HttpSignInNative {
@@ -72,6 +73,8 @@ class HttpSignIns(private val browser: Browser) {
     if (question !in waiting) return
     val same = waiting.filter { it.space == question.space && (it.tab === question.tab || it.space.proxy && sameSession(it.tab, question.tab)) }
     waiting.removeAll(same)
+    if (signIn && question.space.proxy && !question.tab.tor) SummitCore.proxySignedIn(question.tab.private || question.tab.visit != null,
+      question.space.host, question.space.port, question.user.encodeToByteArray(), question.password.encodeToByteArray())
     if (signIn) tried[question.tab] = question.space to question.user
     else refused += Refused(question.tab, question.space, SystemClock.uptimeMillis())
     same.forEach { if (signIn) it.handler.proceed(question.user, question.password) else it.handler.cancel() }

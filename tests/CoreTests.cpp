@@ -970,6 +970,54 @@ int main()
     std::string error;
     CHECK(Profile::Load(path, error).windows.empty() && error.empty());
     CHECK(Profile::Load(path, error).interfaceStyle == "haiku");
+    {
+        // What was saved can be read, also at and above every limit.
+        Profile many;
+        WindowSession full;
+        for (int i = 0; i < 1300; ++i) full.tabs.push_back({"https://example.com/" + std::to_string(i), std::to_string(i)});
+        full.tabs[700] = {"data:image/png;base64," + std::string(100000, 'A'), "Picture"};
+        full.tabs[701].title = std::string(70000, 't');
+        full.tabs[702].title = "cut in a letter \xE6\xB5";
+        full.selected = 1299;
+        full.pinned = 1;
+        full.groups = {{"Late", "blue", false}};
+        full.tabGroups.assign(1300, 0);
+        full.tabGroups[1200] = 1;
+        many.windows.assign(80, WindowSession {{{"https://one.example/", "One"}}, 0});
+        many.windows.push_back(full);
+        many.RecordClosedSession(full.tabs, true, 0);
+        CHECK(!many.closedSessions.empty());
+        uint64_t batch = 0;
+        for (int i = 0; i < 1300; ++i) many.RecordClosedSession({full.tabs[i]}, false, i, &batch);
+        many.homeURL = "https://home.example/" + std::string(70000, 'h');
+        for (int i = 0; i < 12000; ++i) {
+            const auto host = "h" + std::to_string(i) + ".example";
+            many.siteZoom[host] = 1.5;
+            many.unpinnedExtensions.insert(host);
+            many.SetSitePermission("camera", "https://" + host, true);
+            if (i < 1200) many.TrustCertificate({host, std::string(64, 'a'), "", 1});
+            many.history.push_back({"https://" + host + "/", i == 5 ? std::string(70000, 't') : host, 1});
+            many.AddBookmark({"https://" + host + "/", i == 5 ? std::string(70000, 't') : host}, false);
+        }
+        many.AddBookmark({"javascript:" + std::string(60000, 'j'), "Long"}, false);
+        many.AddBookmark({"javascript:" + std::string(70000, 'j'), "Longer"}, false);
+        CHECK(many.Save(path, error));
+        const auto read = Profile::Load(path, error);
+        CHECK(error.empty() && read.windows.size() == 81);
+        const auto& window = read.windows.back();
+        CHECK(window.tabs.size() == 1300 && window.selected == 1299 && window.tabs[1299].title == "1299" && window.tabGroups[1200] == 1);
+        CHECK(window.tabs[700].url == "summit:home" && window.tabs[701].url == "summit:home" && window.tabs[703].title == "703"
+            && window.tabs[702].title.rfind("cut in a letter ", 0) == 0);
+        CHECK(read.closedSessions.size() == many.closedSessions.size() && !read.closedSessions.empty());
+        CHECK(read.siteZoom.size() == 5000 && read.unpinnedExtensions.size() == 1000 && read.trustedCertificates.size() == 1000
+            && read.sitePermissions.at("camera").size() == 10000);
+        CHECK(read.history.size() == 2000 && read.history[5].title == "h6.example" && read.bookmarks.Count() > 9900 && read.homeURL != many.homeURL);
+        // More than a file may have: the oldest visits go, the rest is saved.
+        for (auto& page : many.history) page.url += std::string(9000, 'u');
+        CHECK(many.Save(path, error) && std::filesystem::file_size(path) <= 64 * 1024 * 1024);
+        CHECK(Profile::Load(path, error).windows.size() == 81 && error.empty());
+        std::filesystem::remove(path);
+    }
     Profile profile;
     profile.windows = {{{{"https://example.com/", "Example"}, {"summit:home", "Start Page"}}, 1, {10, 20, 810, 620}},
         {{{"https://second.example/", "Second"}}, 0}};
@@ -1105,6 +1153,44 @@ int main()
     profile.minimumFontSize = 14;
     profile.unloadWhenMemoryIsLow = false;
     CHECK(profile.Save(path, error) && error.empty());
+    {
+        // Whatever one value of the file is, the rest is read.
+        auto full = profile;
+        full.RecordClosedSession({{"https://closed.example/", "Closed"}}, false, 1);
+        full.RecordClosedSession({{"https://a.example/", "A"}, {"https://b.example/", "B"}}, true, 0);
+        full.webApps.push_back({"app1", "App", "https://app.example/", "https://app.example/", "app.desktop"});
+        full.commandPicks["ne"]["new-tab"] = {2.0, 100};
+        full.siteShields["shield.example"] = {};
+        full.siteShields["shield.example"].scriptsOff = true;
+        full.externalApplications["mailto"].insert("https://mail.example");
+        full.homeURL = "https://home.example/";
+        const auto whole = nlohmann::json::parse(full.Serialize());
+        const std::vector<nlohmann::json> odd = {nullptr, true, -1, 1e300, UINT64_MAX, "", std::string(70000, 'x'), "\xE6", nlohmann::json::array(),
+            nlohmann::json::array({1, "a", nullptr, nlohmann::json::object()}), nlohmann::json::object(), {{"a", 1}, {"b", nullptr}, {"c", {{"d", "e"}}}}};
+        std::vector<nlohmann::json::json_pointer> places;
+        std::function<void(const nlohmann::json&, const nlohmann::json::json_pointer&)> walk = [&](const auto& value, const auto& at) {
+            if (!at.empty()) places.push_back(at);
+            if (value.is_object()) for (const auto& [key, item] : value.items()) walk(item, at / key);
+            if (value.is_array()) for (size_t i = 0; i < std::min<size_t>(value.size(), 3); ++i) walk(value[i], at / i);
+        };
+        walk(whole, nlohmann::json::json_pointer());
+        CHECK(places.size() > 300);
+        for (const auto& place : places) {
+            const auto name = place.to_string();
+            if (name == "/version" || name == "/bookmarks" || name == "/history") continue; // without these it is no profile
+            for (const auto& value : odd) {
+                auto changed = whole;
+                changed[place] = value;
+                std::string wrong;
+                const auto read = Profile::FromJSON(changed, wrong);
+                if (!wrong.empty()) std::cerr << name << ": " << wrong << "\n";
+                CHECK(wrong.empty());
+                if (name.rfind("/history", 0) != 0) CHECK(read.history.size() == full.history.size());
+                if (name.rfind("/windows", 0) != 0) CHECK(read.windows.size() == full.windows.size());
+                CHECK(!read.Serialize().empty());
+            }
+        }
+    }
     auto loaded = Profile::Load(path, error);
     CHECK(error.empty() && loaded.windows.size() == 2 && loaded.windows[0].tabs.size() == 2 && loaded.windows[0].selected == 1);
     CHECK(loaded.windows[0].HasFrame() && loaded.windows[0].frame[2] == 810 && !loaded.windows[1].HasFrame());

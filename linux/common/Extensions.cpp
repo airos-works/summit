@@ -2918,7 +2918,9 @@ void Extensions::browserCommand(const json& fields)
     case command::OpenWindow: {
         // A private window for an extension allowed in private browsing (the
         // engine refuses the others).
-        Window* window = fBrowser.windowFactory ? fBrowser.windowFactory(Bool(fields, "private")) : nullptr;
+        const auto type = Text(fields, "type");
+        const bool popup = type == "popup" || type == "panel";
+        Window* window = fBrowser.openWindowOver(popup ? fBrowser.focusedWindow() : nullptr, Bool(fields, "private"));
         if (!window) {
             respond("B_ERROR", { }, "The window could not be opened.");
             return;
@@ -2938,7 +2940,7 @@ void Extensions::browserCommand(const json& fields)
             select = false;
         }
         // windows.create({type: "popup"}): no tab strip; titlePreface.
-        if (auto type = Text(fields, "type"); type == "popup" || type == "panel")
+        if (popup)
             window->setType("popup");
         if (auto preface = Text(fields, "title_preface"); !preface.empty())
             window->setTitlePreface(preface);

@@ -21,6 +21,9 @@ constexpr uint32 kAuthenticationAccounts = 'auac';
 // The key store has not answered for a while: "identifier". The sheet is
 // shown without it; accounts that come later go to the open sheet.
 constexpr uint32 kAuthenticationLate = 'aula';
+// A proxy's request that waits while another tries the saved account:
+// "identifier", to look again.
+constexpr uint32 kAuthenticationWaits = 'auwa';
 
 // A site's own text (a realm, an account name) as a prompt may show it: no
 // control or direction characters, cut at limit bytes with an ellipsis.

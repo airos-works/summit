@@ -338,6 +338,9 @@ void showPreferences(QWidget* parent, const std::string& page)
             [](bool on) { Browser::shared().profile().tabPreferences.returnToOpener = on; });
         toggle(QStringLiteral("Open pop-up windows as tabs"), Browser::shared().profile().PopUpsAsTabs(true),
             [](bool on) { Browser::shared().profile().popUps = on ? "tabs" : "windows"; });
+        if (Browser::shared().canKeepAbove)
+            toggle(QStringLiteral("Keep small windows above other windows"), Browser::shared().profile().smallWindowsAbove,
+                [](bool on) { Browser::shared().profile().smallWindowsAbove = on; });
         int hours = 0;
         for (size_t i = 0; i < std::size(summit::kCloseUnusedChoices); ++i)
             if (summit::kCloseUnusedChoices[i] == summit::CloseUnusedHours(preferences.closeUnusedHours))
@@ -782,8 +785,11 @@ int main(int argc, char** argv)
     Browser::shared().sessionWindowsOpener = [](const std::vector<summit::WindowSession>& session) { openSessionWindows(session); };
     Browser::shared().inspectorWindow = InspectorWindow::event;
     // Extensions' windows.create.
+    Browser::shared().canKeepAbove = QGuiApplication::platformName() == QLatin1String("xcb");
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);
+        if (auto* over = Browser::shared().openingOver())
+            BrowserWindow::stayOver(window, static_cast<BrowserWindow*>(over->delegate()));
         window->show();
         return &window->window();
     };

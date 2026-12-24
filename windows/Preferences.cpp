@@ -47,7 +47,10 @@ private:
     static LRESULT CALLBACK sideProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     void go(std::string_view page, std::string_view row);
     void command(HWND control, int code);
-    void commit(const Control&);
+    // `again`: also what is known to be wrong, so that the reason is said again.
+    void commit(const Control&, bool again = false);
+    void markWrong();
+    void sayWrong();
     void paint(HDC);
     LRESULT custom(NMCUSTOMDRAW*);
     void drawItem(const DRAWITEMSTRUCT&);
@@ -59,7 +62,7 @@ private:
     Application& app;
     UINT dpi = 96;
     bool dark = false, filling = false, searching = false, building = false;
-    HFONT font = nullptr, bold = nullptr, little = nullptr, title = nullptr, icons = nullptr;
+    HFONT font = nullptr, bold = nullptr, little = nullptr, strong = nullptr, title = nullptr, icons = nullptr;
     HBRUSH backBrush = nullptr, cardBrush = nullptr, fieldBrush = nullptr;
     struct { COLORREF back, side, card, field, line, ink, soft, accent, over; } color {};
     HWND cameFrom = nullptr; // the window in front when it was opened
@@ -73,6 +76,9 @@ private:
     std::vector<RECT> cards, rowRects;
     int offset = 0, height = 0;
     std::string marked;
+    // An entry that was not taken (#839): it stays, with the reason under its
+    // name, until it is right or another page is shown.
+    struct { std::string row; std::wstring typed, reason; bool say = false; ULONGLONG left = 0; } wrong;
     HWND hovered = nullptr;
 };
 PreferencesWindow* window;
@@ -133,7 +139,7 @@ void PreferencesWindow::theme()
                  : decltype(color) { RGB(243, 246, 247), RGB(231, 237, 240), RGB(255, 255, 255), RGB(255, 255, 255), RGB(221, 229, 232), RGB(25, 40, 44), RGB(84, 101, 108), RGB(26, 111, 107), RGB(216, 226, 230) };
     BOOL value = dark;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value));
-    for (HGDIOBJ old : { HGDIOBJ(font), HGDIOBJ(bold), HGDIOBJ(little), HGDIOBJ(title), HGDIOBJ(icons), HGDIOBJ(backBrush), HGDIOBJ(cardBrush), HGDIOBJ(fieldBrush) })
+    for (HGDIOBJ old : { HGDIOBJ(font), HGDIOBJ(bold), HGDIOBJ(little), HGDIOBJ(strong), HGDIOBJ(title), HGDIOBJ(icons), HGDIOBJ(backBrush), HGDIOBJ(cardBrush), HGDIOBJ(fieldBrush) })
         if (old) DeleteObject(old);
     auto face = [&](int size, int weight, const wchar_t* name = L"Segoe UI") {
         return CreateFontW(-px(size), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, name);
@@ -141,6 +147,7 @@ void PreferencesWindow::theme()
     font = face(14, FW_NORMAL);
     bold = face(14, FW_SEMIBOLD);
     little = face(12, FW_NORMAL);
+    strong = face(12, FW_SEMIBOLD);
     title = face(24, FW_SEMIBOLD);
     icons = face(16, FW_NORMAL, L"Segoe MDL2 Assets");
     backBrush = CreateSolidBrush(color.back);
@@ -245,7 +252,10 @@ void PreferencesWindow::fill()
         const auto& row = list[one.row];
         const auto control = one.window;
         if (one.part != Label && one.part != Detail) EnableWindow(control, row.enabled);
-        if (one.part == Detail) say(control, row.detail);
+        if (one.part == Detail) {
+            say(control, row.detail);
+            if (row.kind == Kind::Text) SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(row.wrong ? strong : little), FALSE);
+        }
         else if (one.part == Label) say(control, row.title);
         else if (one.part == Field && row.kind == Kind::Toggle) {
             if ((SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED) != row.on) SendMessageW(control, BM_SETCHECK, row.on ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -365,7 +375,7 @@ void PreferencesWindow::place()
         }
         case Kind::Choice: case Kind::Text: {
             const int text = beside ? full - side - px(18) : full;
-            const int h = textHeight(font, row.title, text), d = detail ? textHeight(little, row.detail, text) + px(3) : 0;
+            const int h = textHeight(font, row.title, text), d = detail ? textHeight(row.wrong ? strong : little, row.detail, text) + px(3) : 0;
             const int tall = row.kind == Kind::Choice ? px(28) : px(28);
             const int block = beside ? std::max(h + d, tall) : h + d;
             const int from = y + (beside && h + d < tall ? (tall - h - d) / 2 : 0);
@@ -600,6 +610,7 @@ void PreferencesWindow::refresh()
     };
     if (!pages.empty()) shape(pages[current].rows, before);
     pages = std::move(next);
+    markWrong();
     for (size_t i = 0; i < pages.size(); ++i) if (pages[i].id == page) current = i;
     current = std::min(current, pages.size() - 1);
     if (SendMessageW(list, LB_GETCOUNT, 0, 0) != LRESULT(pages.size())) {
@@ -636,18 +647,39 @@ void PreferencesWindow::refresh()
     SetFocus(list);
 }
 
-void PreferencesWindow::commit(const Control& one)
+void PreferencesWindow::commit(const Control& one, bool again)
 {
     const auto row = rows()[one.row];
     const auto text = windowText(one.window);
-    if (text == row.text || !row.commit) return;
-    if (auto wrong = row.commit(text); !wrong.empty()) {
-        filling = true;
-        SetWindowTextW(one.window, row.text.c_str());
-        filling = false;
-        MessageBoxW(hwnd, wrong.c_str(), L"Preferences", MB_ICONWARNING);
-    }
+    if ((text == row.text && !(row.wrong && again)) || !row.commit) return;
+    if (auto reason = row.commit(text); !reason.empty()) wrong = { row.id, text, std::move(reason), true, again ? 0 : GetTickCount64() };
+    else if (wrong.row == row.id) wrong = {};
     PostMessageW(hwnd, kRefresh, 0, 0);
+}
+
+void PreferencesWindow::markWrong()
+{
+    for (auto& page : pages)
+        for (auto& row : page.rows)
+            if (row.kind == Kind::Text && row.id == wrong.row && row.enabled) {
+                row.text = wrong.typed;
+                row.detail = wrong.reason;
+                row.wrong = true;
+            }
+}
+
+// After refresh(), which has put the sentence beside the field.
+void PreferencesWindow::sayWrong()
+{
+    if (!wrong.say) return;
+    wrong.say = false;
+    for (size_t i = 0; i < rows().size(); ++i) {
+        if (!rows()[i].wrong) continue;
+        const auto field = find(i, Field);
+        if (GetFocus() == field) reveal(field);
+        MessageBeep(MB_ICONWARNING);
+        sayProblem(find(i, Detail), wrong.reason);
+    }
 }
 
 void PreferencesWindow::command(HWND control, int code)
@@ -879,7 +911,7 @@ bool PreferencesWindow::key(MSG& msg)
                     go(target.page, target.row);
                 }
             } else for (const auto& one : std::vector(controls))
-                if (one.window == focus && one.part == Field && rows()[one.row].kind == Kind::Text) commit(one);
+                if (one.window == focus && one.part == Field && rows()[one.row].kind == Kind::Text) commit(one, true);
             return true;
         }
         if (msg.wParam == VK_DOWN && focus == searchField && searching) {
@@ -996,7 +1028,7 @@ LRESULT PreferencesWindow::panelMessage(UINT msg, WPARAM w, LPARAM l)
         for (const auto& one : controls)
             if (one.window == control && one.row < rows().size()) {
                 heading = rows()[one.row].kind == Kind::Heading;
-                detail = one.part == Detail;
+                detail = one.part == Detail && !rows()[one.row].wrong;
                 off = !rows()[one.row].enabled;
             }
         SetTextColor(dc, off ? mix(color.card, color.soft, 55) : detail ? color.soft : color.ink);
@@ -1029,7 +1061,10 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
         refresh();
         if (controls.empty()) build();
         return 0;
-    case kRefresh: refresh(); return 0;
+    case kRefresh:
+        refresh();
+        sayWrong();
+        return 0;
     case WM_GETMINMAXINFO:
         reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = { px(520), px(360) };
         return 0;
@@ -1088,10 +1123,17 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
         if (reinterpret_cast<HWND>(l) == searchField && HIWORD(w) == EN_CHANGE && !filling) search();
         else if (reinterpret_cast<HWND>(l) == list && HIWORD(w) == LBN_SELCHANGE) {
             const auto chosen = SendMessageW(list, LB_GETCURSEL, 0, 0);
-            if (chosen >= 0 && size_t(chosen) < pages.size()) go(pages[chosen].id, {});
+            // The click also ended an entry that is wrong: back to it, once.
+            const auto left = std::exchange(wrong.left, 0);
+            if (left && GetTickCount64() - left < 1000) go({}, wrong.row);
+            else if (chosen >= 0 && size_t(chosen) < pages.size()) go(pages[chosen].id, {});
         } else if (reinterpret_cast<HWND>(l) == list) InvalidateRect(list, nullptr, FALSE);
         return 0;
     case WM_CLOSE: {
+        // Text being typed counts; what is wrong with it is shown once.
+        for (const auto& one : std::vector(controls))
+            if (one.window == GetFocus() && one.part == Field && rows()[one.row].kind == Kind::Text) commit(one);
+        if (wrong.say) return 0;
         // Windows leaves no window active when a screen reader used one of the
         // controls, which is then in front itself.
         const bool active = GetAncestor(GetForegroundWindow(), GA_ROOT) == hwnd;

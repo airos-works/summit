@@ -76,6 +76,10 @@ private:
     std::filesystem::path fDirectory;
     summit::safebrowsing::Database fDatabase;
     std::atomic<bool> fEnabled { true }, fStopping { false }, fUpdating { false };
+    // The lists on disk are in memory.
+    std::atomic<bool> fRead { false };
+    mutable std::mutex fReadMutex;
+    mutable std::condition_variable fReadDone;
     mutable std::mutex fMutex;
     std::condition_variable fWake;
     bool fUpdateRequested = false, fStarted = false;

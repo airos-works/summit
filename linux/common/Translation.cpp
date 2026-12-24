@@ -6,6 +6,7 @@
 #include "Protections.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/PageLanguage.h"
 #include "core/Profile.h"
 #include "core/ExtensionPrivacy.h"
@@ -183,46 +184,25 @@ void FetchModel(const summit::TranslationModelFile& model, const std::filesystem
     // Summit's own connections (#625): said where the download was asked for.
     if (!summit::OwnConnectionAllowed("translation-models"))
         throw std::runtime_error(summit::OwnConnectionOffText("translation-models"));
-    static std::once_flag initialized;
-    std::call_once(initialized, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl)
+    summit::network::OwnRequest request(model.url);
+    auto* handle = request.Handle();
+    if (!handle)
         throw std::runtime_error("Could not start the language download.");
-    auto* handle = curl.get();
-    curl_easy_setopt(handle, CURLOPT_URL, model.url.c_str());
-    summit::network::ApplyToCurl(handle, model.url);
-    curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-    curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-    curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(handle, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(handle, CURLOPT_MAXREDIRS, 4L);
+    request.Protocols("https", "https", 4);
+    request.Body(WriteModel, &transfer);
+    request.TimeLimit(std::chrono::seconds(180));
     curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(handle, CURLOPT_TIMEOUT, 180L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1024L);
     curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 30L);
-    curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(handle, CURLOPT_FAILONERROR, 1L);
-    // Summit's libcurl has no bundle path: the distribution's roots.
-    for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
-             "/etc/ssl/cert.pem" }) {
-        if (access(bundle, R_OK) == 0) {
-            curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-            break;
-        }
-    }
-    curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, WriteModel);
-    curl_easy_setopt(handle, CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, TransferProgress);
     curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &transfer);
     curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
-    const auto result = curl_easy_perform(handle);
-    long status = 0;
-    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+    const auto result = request.Perform();
     if (transfer.cancelled)
         throw std::runtime_error("Translation cancelled.");
-    if (result != CURLE_OK || status != 200)
+    if (result != CURLE_OK || request.Status() != 200)
         throw std::runtime_error("Could not download language files. Check your connection and try again.");
     if (transfer.count != model.size || std::fflush(transfer.file) || !VerifiedFile(path, model, transfer.cancelled))
         throw std::runtime_error("The downloaded language file failed verification. Please try again.");

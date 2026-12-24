@@ -70308,10 +70308,10 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618aa8ed081 100644
+index 65c52787ad7b81e89a2c898127fa8407d529fa06..72955d8d7445c2c076467142ec74d3dd400e5066 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-@@ -33,6 +33,9 @@
+@@ -33,7 +33,13 @@
  #include <wtf/glib/RunLoopSourcePriority.h>
  
  #if USE(GSTREAMER_GL)
@@ -70319,9 +70319,13 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
 +#include <epoxy/gl.h>
 +#endif
  #include <gst/gl/gl.h>
++#if USE(SUMMIT) && OS(ANDROID)
++#include <gst/video/gstvideoaffinetransformationmeta.h>
++#endif
  #endif
  
-@@ -46,12 +49,93 @@ GST_DEBUG_CATEGORY_STATIC(webkit_gst_video_frame_converter_debug);
+ namespace WebCore {
+@@ -46,12 +52,156 @@ GST_DEBUG_CATEGORY_STATIC(webkit_gst_video_frame_converter_debug);
  
  static const Seconds s_releaseUnusedPipelinesTimerInterval = 30_s;
  
@@ -70381,6 +70385,71 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
 +{
 +}
 +
++static GRefPtr<GstBufferPool> createClearedPool(GstGLContext* context)
++{
++    GRefPtr pool = adoptGRef(GST_BUFFER_POOL_CAST(g_object_ref_sink(g_object_new(summit_cleared_gl_buffer_pool_get_type(), nullptr))));
++    // The pool gives it back when it goes, as after gst_gl_buffer_pool_new().
++    GST_GL_BUFFER_POOL_CAST(pool.get())->context = GST_GL_CONTEXT(gst_object_ref(context));
++    return pool;
++}
++
++// Whether there was an error since the last call.
++static bool takeGLErrorOfContext(GstGLContext* context)
++{
++    bool hasError = false;
++    gst_gl_context_thread_add(context, +[](GstGLContext*, gpointer data) {
++        // A lost context can give errors without end.
++        for (unsigned i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i)
++            *static_cast<bool*>(data) = true;
++    }, &hasError);
++    return hasError;
++}
++
++GRefPtr<GstSample> GStreamerVideoFrameConverter::copyOfExternalTexture(const GRefPtr<GstSample>& sample)
++{
++    auto* buffer = sample ? gst_sample_get_buffer(sample.get()) : nullptr;
++    auto* memory = buffer && gst_buffer_n_memory(buffer) ? gst_buffer_peek_memory(buffer, 0) : nullptr;
++    if (!memory || !gst_is_gl_memory(memory) || gst_gl_memory_get_texture_target(GST_GL_MEMORY_CAST(memory)) != GST_GL_TEXTURE_TARGET_EXTERNAL_OES)
++        return nullptr;
++
++    GRefPtr<GstGLContext> context = GST_GL_BASE_MEMORY_CAST(memory)->context;
++    GRefPtr caps = adoptGRef(gst_caps_copy(gst_sample_get_caps(sample.get())));
++    gst_caps_set_simple(caps.get(), "format", G_TYPE_STRING, "RGBA", "texture-target", G_TYPE_STRING, GST_GL_TEXTURE_TARGET_2D_STR, nullptr);
++
++    GRefPtr converter = adoptGRef(GST_OBJECT_CAST(gst_gl_color_convert_new(context.get())));
++    auto* colorConvert = GST_GL_COLOR_CONVERT(converter.get());
++    if (!gst_gl_color_convert_set_caps(colorConvert, gst_sample_get_caps(sample.get()), caps.get()))
++        return nullptr;
++    GRefPtr query = adoptGRef(gst_query_new_allocation(caps.get(), TRUE));
++    GstVideoInfo info;
++    if (!gst_video_info_from_caps(&info, caps.get()))
++        return nullptr;
++    gst_query_add_allocation_pool(query.get(), createClearedPool(context.get()).get(), info.size, 1, 1);
++    if (!gst_gl_color_convert_decide_allocation(colorConvert, query.get()))
++        return nullptr;
++
++    takeGLErrorOfContext(context.get());
++    GRefPtr copy = adoptGRef(gst_gl_color_convert_perform(colorConvert, buffer));
++    if (!copy || copy.get() == buffer || takeGLErrorOfContext(context.get())) {
++        GST_ERROR("Unable to copy the last video frame");
++        return nullptr;
++    }
++    // The compositor and the page read it in other contexts, and this happens once for each video.
++    gst_gl_context_thread_add(context.get(), +[](GstGLContext*, gpointer) {
++        glFinish();
++    }, nullptr);
++
++    gst_buffer_copy_into(copy.get(), buffer, GST_BUFFER_COPY_TIMESTAMPS, 0, -1);
++    if (auto* transformation = gst_buffer_get_video_affine_transformation_meta(buffer)) {
++        auto* copied = gst_buffer_get_video_affine_transformation_meta(copy.get());
++        if (!copied)
++            copied = gst_buffer_add_video_affine_transformation_meta(copy.get());
++        memcpy(copied->matrix, transformation->matrix, sizeof(copied->matrix));
++    }
++    auto* sampleInfo = gst_sample_get_info(sample.get());
++    return adoptGRef(gst_sample_new(copy.get(), caps.get(), gst_sample_get_segment(sample.get()), sampleInfo ? gst_structure_copy(sampleInfo) : nullptr));
++}
++
 +// gldownload proposes a pool to the element that draws. This puts one of ours in its place.
 +static GstPadProbeReturn useClearedPool(GstPad*, GstPadProbeInfo* info, gpointer)
 +{
@@ -70393,9 +70462,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
 +        gst_query_parse_nth_allocation_pool(query, i, &proposed.outPtr(), &size, &minimum, &maximum);
 +        if (!proposed || !GST_IS_GL_BUFFER_POOL(proposed.get()))
 +            continue;
-+        GRefPtr pool = adoptGRef(GST_BUFFER_POOL_CAST(g_object_ref_sink(g_object_new(summit_cleared_gl_buffer_pool_get_type(), nullptr))));
-+        // The pool gives it back when it goes, as after gst_gl_buffer_pool_new().
-+        GST_GL_BUFFER_POOL_CAST(pool.get())->context = GST_GL_CONTEXT(gst_object_ref(GST_GL_BUFFER_POOL_CAST(proposed.get())->context));
++        GRefPtr pool = createClearedPool(GST_GL_BUFFER_POOL_CAST(proposed.get())->context);
 +        if (gst_buffer_pool_set_config(pool.get(), gst_buffer_pool_get_config(proposed.get())))
 +            gst_query_set_nth_allocation_pool(query, i, pool.get(), size, minimum, maximum);
 +    }
@@ -70415,7 +70482,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
      switch (m_type) {
      case Type::SystemMemory: {
          auto videoConvert = createVideoConvertScaleElement();
-@@ -67,6 +151,11 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
+@@ -67,6 +217,11 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
          auto gldownload = makeGStreamerElement("gldownload"_s);
          auto videoconvert = makeGStreamerElement("videoconvert"_s);
          m_pipeline = gst_element_factory_make("pipeline", "video-frame-converter-gl");
@@ -70427,7 +70494,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
          m_capsfilter = gst_element_factory_make("capsfilter", nullptr);
          gst_bin_add_many(GST_BIN_CAST(m_pipeline.get()), m_src.get(), glcolorconvert, m_capsfilter.get(), gldownload, videoconvert, m_sink.get(), nullptr);
          gst_element_link_many(m_src.get(), glcolorconvert, m_capsfilter.get(), gldownload, videoconvert, m_sink.get(), nullptr);
-@@ -92,10 +181,23 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
+@@ -92,10 +247,23 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
      }
  }
  
@@ -70452,7 +70519,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
  #if USE(GSTREAMER_GL)
      if (m_type == Type::GLMemory || m_type == Type::DMABufMemory) {
          if (!setGstElementGLContext(m_pipeline.get(), GST_GL_DISPLAY_CONTEXT_TYPE))
-@@ -106,6 +208,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -106,6 +274,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
          GRefPtr<GstCaps> outputCaps = adoptGRef(gst_caps_copy(destinationCaps));
          gst_caps_set_features(outputCaps.get(), 0, gst_caps_features_new(GST_CAPS_FEATURE_MEMORY_GL_MEMORY, nullptr));
          gst_caps_set_simple(outputCaps.get(), "format", G_TYPE_STRING, "RGBA", nullptr);
@@ -70469,7 +70536,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
          g_object_set(m_capsfilter.get(), "caps", outputCaps.get(), nullptr);
      }
  #endif
-@@ -125,6 +237,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -125,6 +303,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      GST_TRACE_OBJECT(m_pipeline.get(), "Converting sample with caps %" GST_PTR_FORMAT " to %" GST_PTR_FORMAT, gst_sample_get_caps(sample.get()), newCaps.get());
      g_object_set(m_sink.get(), "caps", newCaps.get(), nullptr);
  
@@ -70486,7 +70553,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
      auto scopeExit = WTF::makeScopeExit([&] {
          gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
      });
-@@ -133,20 +255,105 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -133,20 +321,97 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get());
  
      GRefPtr bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
@@ -70511,8 +70578,8 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
  
      return adoptGRef(gst_app_sink_pull_preroll(GST_APP_SINK_CAST(m_sink.get())));
 +#endif
-+}
-+
+ }
+ 
 +#if USE(SUMMIT) && OS(ANDROID)
 +void GStreamerVideoFrameConverter::Pipeline::stop()
 +{
@@ -70521,8 +70588,8 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
 +    gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
 +    m_inputCaps = nullptr;
 +    m_destinationCaps = nullptr;
- }
- 
++}
++
 +// Whether there was a GL error since the last call. The pipeline draws and reads in its own context.
 +bool GStreamerVideoFrameConverter::Pipeline::takeGLError()
 +{
@@ -70530,15 +70597,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
 +        return false;
 +    GRefPtr<GstGLContext> context;
 +    g_object_get(m_download.get(), "context", &context.outPtr(), nullptr);
-+    if (!context)
-+        return true;
-+    bool hasError = false;
-+    gst_gl_context_thread_add(context.get(), +[](GstGLContext*, gpointer data) {
-+        // A lost context can give errors without end.
-+        for (unsigned i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i)
-+            *static_cast<bool*>(data) = true;
-+    }, &hasError);
-+    return hasError;
++    return !context || takeGLErrorOfContext(context.get());
 +}
 +
 +GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::convertInRunningPipeline(const GRefPtr<GstSample>& sample, Seconds timeout)
@@ -70594,7 +70653,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
  GStreamerVideoFrameConverter& GStreamerVideoFrameConverter::singleton()
  {
      static NeverDestroyed<GStreamerVideoFrameConverter> sharedInstance;
-@@ -175,8 +382,13 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
+@@ -175,8 +440,13 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
      if (features && gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_DMABUF))
          return ensure(m_dmabufMemoryPipeline, Pipeline::Type::DMABufMemory);
  
@@ -70609,7 +70668,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
  #else
      UNUSED_PARAM(caps);
  #endif
-@@ -184,6 +396,27 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
+@@ -184,6 +454,27 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
      return ensure(m_systemMemoryPipeline, Pipeline::Type::SystemMemory);
  }
  
@@ -70637,7 +70696,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
  void GStreamerVideoFrameConverter::scheduleReleaseUnusedPipelinesTimer()
  {
      if (m_isReleaseUnusedPipelinesTimerScheduled)
-@@ -216,7 +449,13 @@ void GStreamerVideoFrameConverter::releaseUnusedPipelinesTimerFired()
+@@ -216,7 +507,13 @@ void GStreamerVideoFrameConverter::releaseUnusedPipelinesTimerFired()
  
      releaseIfUnused(m_systemMemoryPipeline);
  #if USE(GSTREAMER_GL)
@@ -70651,7 +70710,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
      releaseIfUnused(m_dmabufMemoryPipeline);
  #endif
  
-@@ -234,7 +473,12 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
+@@ -234,7 +531,12 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
          return GRefPtr(sample);
  
      Locker locker { m_lock };
@@ -70666,10 +70725,22 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..f993724fbfa24651f40f55389bb2c618
          return nullptr;
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
-index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..fdad9b3b0ad7f716f5a6edaa4014680b7da9dc87 100644
+index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..1500e76110fd27fa877a4729efa061dd353590c7 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.h
-@@ -65,6 +65,16 @@ private:
+@@ -44,6 +44,11 @@ public:
+ 
+     [[nodiscard]] GRefPtr<GstSample> convert(const GRefPtr<GstSample>&, const GRefPtr<GstCaps>&);
+ 
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER_GL)
++    // A copy that stays when the decoder closes, whose external texture goes with it. Null for a sample that needs none.
++    [[nodiscard]] static GRefPtr<GstSample> copyOfExternalTexture(const GRefPtr<GstSample>&);
++#endif
++
+ private:
+     GStreamerVideoFrameConverter();
+ 
+@@ -65,6 +70,16 @@ private:
          MonotonicTime lastUseTime() const { return m_lastUseTime; }
          void setLastUseTime(MonotonicTime time) { m_lastUseTime = time; }
  
@@ -70686,7 +70757,7 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..fdad9b3b0ad7f716f5a6edaa4014680b
      private:
          Type m_type { Type::SystemMemory };
          GRefPtr<GstElement> m_pipeline;
-@@ -72,6 +82,21 @@ private:
+@@ -72,6 +87,21 @@ private:
          GRefPtr<GstElement> m_sink;
          GRefPtr<GstElement> m_capsfilter;
          MonotonicTime m_lastUseTime;
@@ -70708,7 +70779,7 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..fdad9b3b0ad7f716f5a6edaa4014680b
      };
  
      Pipeline& ensurePipeline(GstCaps*) WTF_REQUIRES_LOCK(m_lock);
-@@ -83,7 +108,13 @@ private:
+@@ -83,7 +113,13 @@ private:
      Lock m_lock;
      std::unique_ptr<Pipeline> m_systemMemoryPipeline WTF_GUARDED_BY_LOCK(m_lock);
  #if USE(GSTREAMER_GL)
@@ -70723,7 +70794,7 @@ index ac12acb7c880110cfd8a69d675a4e9a2d61f0491..fdad9b3b0ad7f716f5a6edaa4014680b
  #endif
      bool m_isReleaseUnusedPipelinesTimerScheduled WTF_GUARDED_BY_LOCK(m_lock) { false };
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c2250edfc3ae 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..064dd573d21bae91bcefc82b30d14866175bcbe7 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -70736,7 +70807,17 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  #include "TrackPrivateBaseGStreamer.h"
  #include <optional>
  
-@@ -89,10 +92,16 @@
+@@ -58,6 +61,9 @@
+ #include "VideoTrackPrivateGStreamer.h"
+ #include "WebKitAudioSinkGStreamer.h"
+ #include "WebKitWebSourceGStreamer.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "GStreamerVideoFrameConverter.h"
++#endif
+ 
+ #if ENABLE(MEDIA_STREAM)
+ #include "GStreamerMediaStreamSource.h"
+@@ -89,10 +95,16 @@
  #include <gst/gst.h>
  #include <gst/pbutils/missing-plugins.h>
  #include <gst/pbutils/pbutils.h>
@@ -70753,7 +70834,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/MathExtras.h>
  #include <wtf/MediaTime.h>
-@@ -178,6 +187,9 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
+@@ -178,6 +190,9 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
      , m_maxTimeLoadedAtLastDidLoadingProgress(MediaTime::zeroTime())
      , m_drawTimer(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::DrawTimer"_s, this, &MediaPlayerPrivateGStreamer::repaint)
      , m_eosTimerHandler(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::EOSTimer"_s, this, &MediaPlayerPrivateGStreamer::eosTimerFired)
@@ -70763,7 +70844,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  #if !RELEASE_LOG_DISABLED
      , m_logger(player.mediaPlayerLogger())
      , m_logIdentifier(player.mediaPlayerLogIdentifier())
-@@ -241,6 +253,10 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
+@@ -241,6 +256,10 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
      if (m_eosTimerHandler.isActive())
          m_eosTimerHandler.stop();
  
@@ -70774,7 +70855,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      if (m_videoSink) {
          GRefPtr<GstPad> videoSinkPad = adoptGRef(gst_element_get_static_pad(m_videoSink.get(), "sink"));
          g_signal_handlers_disconnect_matched(videoSinkPad.get(), G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
-@@ -336,6 +352,11 @@ private:
+@@ -336,6 +355,11 @@ private:
  
  void MediaPlayerPrivateGStreamer::registerMediaEngine(MediaEngineRegistrar registrar)
  {
@@ -70786,7 +70867,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      static std::once_flag onceFlag;
      std::call_once(onceFlag, [] {
          GST_DEBUG_CATEGORY_INIT(webkit_media_player_debug, "webkitmediaplayer", 0, "WebKit media player");
-@@ -354,8 +375,67 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
+@@ -354,8 +378,67 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
  #endif
  }
  
@@ -70854,7 +70935,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      URL url { urlString.impl() };
      if (url.protocolIsAbout()) {
          loadingFailed(MediaPlayer::NetworkState::FormatError, MediaPlayer::ReadyState::HaveNothing, true);
-@@ -454,6 +534,12 @@ void MediaPlayerPrivateGStreamer::load(MediaStreamPrivate& stream)
+@@ -454,6 +537,12 @@ void MediaPlayerPrivateGStreamer::load(MediaStreamPrivate& stream)
  
  void MediaPlayerPrivateGStreamer::cancelLoad()
  {
@@ -70867,7 +70948,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      GST_DEBUG_OBJECT(pipeline(), "cancelLoad() requested");
      if (m_networkState < MediaPlayer::NetworkState::Loading || m_networkState == MediaPlayer::NetworkState::Loaded)
          return;
-@@ -493,6 +579,14 @@ void MediaPlayerPrivateGStreamer::play()
+@@ -493,6 +582,14 @@ void MediaPlayerPrivateGStreamer::play()
      m_isPausedByClient = false;
      if (isMediaStreamPlayer()) {
          m_pausedTime.reset();
@@ -70882,7 +70963,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
          if (m_startTime.isInvalid())
              m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
      }
-@@ -699,6 +793,35 @@ bool MediaPlayerPrivateGStreamer::doSeek(const SeekTarget& target, float rate, b
+@@ -699,6 +796,35 @@ bool MediaPlayerPrivateGStreamer::doSeek(const SeekTarget& target, float rate, b
  
      GST_DEBUG_OBJECT(pipeline(), "[Seek] Performing actual seek to %" GST_TIMEP_FORMAT " (endTime: %" GST_TIMEP_FORMAT ") at rate %f", &seekStart, &seekStop, rate);
  
@@ -70918,7 +70999,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      auto result = gst_element_send_event(m_pipeline.get(), event.leakRef());
      if (isSegment || !isSeamlessSeekingEnabled() || !result)
          return result;
-@@ -1024,6 +1147,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
+@@ -1024,6 +1150,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
      if (isMediaStreamPlayer()) {
          if (m_pausedTime)
              return *m_pausedTime;
@@ -70929,7 +71010,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  
          return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
      }
-@@ -1849,6 +1976,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
+@@ -1849,6 +1979,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
  #if ENABLE(WEB_AUDIO)
      GstElement* audioSinkBin = gst_bin_new("audio-sink");
      ensureAudioSourceProvider();
@@ -70939,7 +71020,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      m_audioSourceProvider->configureAudioBin(audioSinkBin, audioSink);
      return audioSinkBin;
  #else
-@@ -2577,6 +2707,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2577,6 +2710,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          if (!messageSourceIsPlaybin || m_isDelayingLoad)
              break;
  
@@ -70952,7 +71033,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
          GST_DEBUG_OBJECT(pipeline(), "Changed state from %s to %s", gst_state_get_name(currentState), gst_state_get_name(newState));
  
          if (!m_isLegacyPlaybin && currentState == GST_STATE_PAUSED && newState == GST_STATE_PLAYING)
-@@ -2682,6 +2818,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2682,6 +2821,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          } else if (gst_structure_has_name(structure, "GstCacheDownloadComplete")) {
              GST_INFO_OBJECT(pipeline(), "Stream is fully downloaded, stopping monitoring downloading progress.");
              m_fillTimer.stop();
@@ -70962,7 +71043,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
              m_bufferingPercentage = 100;
              updateStates();
          } else if (gst_structure_has_name(structure, "webkit-web-src-has-eos")) {
-@@ -2780,6 +2919,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
+@@ -2780,6 +2922,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
      m_wasBuffering = m_isBuffering;
      m_previousBufferingPercentage = m_bufferingPercentage;
  
@@ -70981,7 +71062,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  #ifndef GST_DISABLE_GST_DEBUG
      auto modeString = GMallocString::unsafeAdoptFromUTF8(g_enum_to_string(GST_TYPE_BUFFERING_MODE, mode));
      GST_DEBUG_OBJECT(pipeline(), "[Buffering] mode: %s, status: %f%%", modeString.utf8(), percentage);
-@@ -3009,6 +3160,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
+@@ -3009,6 +3163,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
          return TRUE;
      }), this);
  
@@ -71008,7 +71089,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
      if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
          return;
-@@ -3054,7 +3225,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+@@ -3054,7 +3228,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
      // mode. Some demuxers (matroskademux) don't work as well in push mode.
      if (startsWith(name.span(), "urisourcebin"_s) && !m_isLegacyPlaybin && m_preload == MediaPlayer::Preload::Auto) {
          m_urisourceBin = element;
@@ -71024,7 +71105,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
              g_object_set(element, "ring-buffer-max-size", static_cast<guint64>(2 * MB), nullptr);
          else if (!isMediaSource() && !isMediaStreamPlayer())
              g_object_set(element, "download", TRUE, nullptr);
-@@ -3307,6 +3485,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3307,6 +3488,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -71042,7 +71123,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
              } else if (!isMediaStreamPlayer() && !m_isLegacyPlaybin && m_readyState < MediaPlayer::ReadyState::HaveFutureData) {
                  // playbin3 download buffering support is not as flexible as in playbin2, so we
                  // need to manually dispatch ready/network state changes sequentially here.
-@@ -3336,8 +3525,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3336,8 +3528,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -71061,7 +71142,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3628,6 +3826,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
+@@ -3628,6 +3829,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
  
  void MediaPlayerPrivateGStreamer::didEnd()
  {
@@ -71074,7 +71155,18 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      RefPtr player = m_player.get();
      if (!player) [[unlikely]]
          return;
-@@ -3780,7 +3984,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3667,6 +3874,10 @@ void MediaPlayerPrivateGStreamer::didEnd()
+         auto& quirksManager = GStreamerQuirksManager::singleton();
+         auto eosState = quirksManager.eosMediaPlayerState();
+         GST_DEBUG_OBJECT(pipeline(), "Setting EOS state to %s", gst_state_get_name(eosState));
++#if USE(SUMMIT) && OS(ANDROID) && USE(GSTREAMER_GL)
++        if (eosState <= GST_STATE_READY)
++            keepLastPicture();
++#endif
+         changePipelineState(eosState);
+ 
+         m_didDownloadFinish = false;
+@@ -3780,7 +3991,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -71099,7 +71191,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -3846,8 +4067,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+@@ -3846,8 +4074,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
      hasNativeAudio &= additionalFlags;
  
      if (!m_isUsingFallbackVideoSink) {
@@ -71117,7 +71209,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4048,6 +4278,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
+@@ -4048,6 +4285,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
  void MediaPlayerPrivateGStreamer::configureVideoDecoder(GstElement* decoder)
  {
      auto name = GMallocString::unsafeAdoptFromUTF8(gst_element_get_name(decoder));
@@ -71139,7 +71231,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      if (startsWith(name.span(), "v4l2"_s))
          m_videoDecoderPlatform = GstVideoDecoderPlatform::Video4Linux;
      else if (startsWith(name.span(), "imxvpudec"_s))
-@@ -4160,6 +4405,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
+@@ -4160,6 +4412,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
  void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&& proxy)
  {
      m_contentsBufferProxy = WTF::move(proxy);
@@ -71155,7 +71247,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      // Push any pending frame if needed.
      if (isHolePunchRenderingEnabled())
          pushNextHolePunchBuffer(IsInitialBuffer::Yes);
-@@ -4167,6 +4421,23 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
+@@ -4167,6 +4428,23 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
          pushTextureToCompositor(IsDuplicateSample::Yes, IsInitialBuffer::Yes);
  }
  
@@ -71179,7 +71271,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayerPrivateGStreamer::platformLayerBufferProxy() const
  {
      return m_contentsBufferProxy;
-@@ -4424,7 +4695,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+@@ -4424,7 +4702,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
          auto* caps = gst_sample_get_caps(sample.get());
          if (caps && (!m_videoInfo || !m_sample || caps != gst_sample_get_caps(m_sample.get())))
              m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(caps));
@@ -71200,7 +71292,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      }
  
      if (shouldTriggerResize) {
-@@ -4505,6 +4789,9 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
+@@ -4505,6 +4796,9 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
  void MediaPlayerPrivateGStreamer::flushCurrentBuffer()
  {
      Locker sampleLocker { m_sampleMutex };
@@ -71210,7 +71302,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  
      if (m_sample && gst_sample_get_buffer(m_sample.get())) {
          // Allocate a new copy of the sample which has to be released. The copy is necessary so that
-@@ -4555,6 +4842,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4555,6 +4849,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -71239,7 +71331,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4572,6 +4881,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4572,6 +4888,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -71249,7 +71341,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4580,6 +4892,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4580,6 +4899,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -71273,7 +71365,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4597,6 +4926,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4597,6 +4933,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -71283,7 +71375,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4610,6 +4942,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4610,6 +4949,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
@@ -71311,7 +71403,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  void MediaPlayerPrivateGStreamer::setPresentationSize(const IntSize& size)
  {
      m_size = size;
-@@ -4628,6 +4981,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4628,6 +4988,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
      // state change.
      GRefPtr<GstSample> sample;
      std::optional<VideoFrameGStreamer::Info> videoInfo;
@@ -71322,7 +71414,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      {
          Locker sampleLocker { m_sampleMutex };
          if (!GST_IS_SAMPLE(m_sample.get()))
-@@ -4635,6 +4992,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4635,6 +4999,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
  
          sample = m_sample;
          videoInfo = m_videoInfo;
@@ -71333,7 +71425,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      }
  
      if (!GST_IS_BUFFER(gst_sample_get_buffer(sample.get()))) {
-@@ -4648,9 +5009,58 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4648,9 +5016,87 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
          return;
  
      Ref frame = VideoFrameGStreamer::create(WTF::move(sample), { IntSize(*presentationSize), WTF::move(videoInfo) });
@@ -71354,6 +71446,35 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  }
  
 +#if USE(SUMMIT) && OS(ANDROID)
++#if USE(GSTREAMER_GL)
++// In READY MediaCodec's decoder closes, and phones have few of them. The texture of the last picture goes with it, but
++// the page goes on showing that picture and may draw it.
++void MediaPlayerPrivateGStreamer::keepLastPicture()
++{
++    GRefPtr<GstSample> sample;
++    {
++        Locker sampleLocker { m_sampleMutex };
++        sample = m_sample;
++    }
++    auto copy = GStreamerVideoFrameConverter::copyOfExternalTexture(sample);
++    if (!copy)
++        return;
++    {
++        Locker sampleLocker { m_sampleMutex };
++        if (m_sample != sample)
++            return;
++        m_sample = WTF::move(copy);
++        m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(gst_sample_get_caps(m_sample.get())));
++        ++m_sampleNumber;
++        forgetPaintedImage();
++    }
++#if USE(COORDINATED_GRAPHICS)
++    if (m_canRenderingBeAccelerated)
++        pushTextureToCompositor(IsDuplicateSample::Yes);
++#endif
++}
++#endif
++
 +void MediaPlayerPrivateGStreamer::forgetPaintedImage()
 +{
 +    m_paintedImage = { };
@@ -71392,7 +71513,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
  ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
  {
      return ColorSpace::SRGB();
-@@ -4687,6 +5097,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
+@@ -4687,6 +5133,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
      if (m_videoSourceOrientation == orientation)
          return false;
  
@@ -71406,7 +71527,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..7377fcd898b1d1fce86cbd0be458c225
      return true;
  }
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index 9d820fdaf039b6e22b77e687f38b30c9205defaa..06af0014a6476dda10b46fc38a36f2a3b8f628e5 100644
+index 9d820fdaf039b6e22b77e687f38b30c9205defaa..d9954719fdf1eb3bd36d171f1cf2fecf2489adb2 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 @@ -162,6 +162,10 @@ public:
@@ -71442,13 +71563,14 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..06af0014a6476dda10b46fc38a36f2a3
      bool m_didErrorOccur { false };
      mutable bool m_isEndReached { false };
      mutable std::optional<bool> m_isLiveStream;
-@@ -486,6 +498,20 @@ protected:
+@@ -486,6 +498,21 @@ protected:
  
      mutable Lock m_sampleMutex;
      GRefPtr<GstSample> m_sample WTF_GUARDED_BY_LOCK(m_sampleMutex);
 +#if USE(SUMMIT) && OS(ANDROID)
 +    RefPtr<NativeImage> imageForPainting(const VideoFrame&, uint64_t sampleNumber, uint64_t flushNumber);
 +    void forgetPaintedImage() WTF_REQUIRES_LOCK(m_sampleMutex);
++    void keepLastPicture();
 +
 +    // The picture that was read from the GPU last, for a page that draws the video into a canvas again and again.
 +    struct PaintedImage {
@@ -71463,7 +71585,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..06af0014a6476dda10b46fc38a36f2a3
  
      mutable IntSize m_videoSizeFromCaps;
      mutable FloatSize m_videoSize;
-@@ -608,7 +634,13 @@ private:
+@@ -608,7 +635,13 @@ private:
      void processTableOfContents(GstMessage*);
      void processTableOfContentsEntry(GstTocEntry*);
  
@@ -71477,7 +71599,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..06af0014a6476dda10b46fc38a36f2a3
      bool didPassCORSAccessCheck() const override;
      bool canSaveMediaData() const override;
  
-@@ -670,6 +702,13 @@ private:
+@@ -670,6 +703,13 @@ private:
      Lock m_drawLock;
      RunLoop::Timer m_drawTimer WTF_GUARDED_BY_LOCK(m_drawLock);
      RunLoop::Timer m_eosTimerHandler;
@@ -71491,7 +71613,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..06af0014a6476dda10b46fc38a36f2a3
  #if USE(COORDINATED_GRAPHICS)
      RefPtr<CoordinatedPlatformLayerBufferProxy> m_contentsBufferProxy;
  #endif
-@@ -695,6 +734,9 @@ private:
+@@ -695,6 +735,9 @@ private:
      bool m_isMuted { false };
  
      bool m_isVisibleInViewport { true };
@@ -71501,7 +71623,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..06af0014a6476dda10b46fc38a36f2a3
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
-@@ -753,6 +795,11 @@ private:
+@@ -753,6 +796,11 @@ private:
      // Specific to MediaStream playback.
      MediaTime m_startTime;
      std::optional<MediaTime> m_pausedTime;
@@ -184834,6 +184956,41 @@ index 0000000000000000000000000000000000000000..ee93bdaf3f08d885309473d7532b715e
 +}
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/Shared/haiku/CompositedDesktopHaiku.h b/Source/WebKit/Shared/haiku/CompositedDesktopHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a55374d5299e5bd9328e362b14099d0e2631d67
+--- /dev/null
++++ b/Source/WebKit/Shared/haiku/CompositedDesktopHaiku.h
+@@ -0,0 +1,29 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if PLATFORM(HAIKU)
++
++#include <Application.h>
++#include <dlfcn.h>
++
++namespace WebKit {
++
++// Whether app_server composites the desktop (air/OS, Appearance > Compositor):
++// every window then draws into a buffer of its own, and app_server puts the
++// changed parts on the screen at the display's next blank. Fixed until
++// app_server restarts. False on systems without the call: stock Haiku and
++// older air/OS releases. The first call asks app_server.
++inline bool isCompositedDesktopHaiku()
++{
++    static const bool composited = [] {
++        auto query = reinterpret_cast<bool (*)()>(dlsym(RTLD_DEFAULT, "is_composited_desktop"));
++        // A process without a BApplication has no link to app_server.
++        return query && be_app && query();
++    }();
++    return composited;
++}
++
++} // namespace WebKit
++
++#endif // PLATFORM(HAIKU)
 diff --git a/Source/WebKit/Shared/haiku/DirectPresentHaiku.h b/Source/WebKit/Shared/haiku/DirectPresentHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..96261cc79d36b535be8ee27a57abd7b08cfc004f
@@ -184927,6 +185084,41 @@ index 0000000000000000000000000000000000000000..96261cc79d36b535be8ee27a57abd7b0
 +void setDirectScanTimingHaiku(DirectPresenterHaiku&, const DirectScanTimingHaiku&);
 +
 +} // namespace WebKit
+diff --git a/Source/WebKit/Shared/haiku/DisplayScanHaiku.h b/Source/WebKit/Shared/haiku/DisplayScanHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..08b583c7cf066dc4417e40c89ba705f5f98a0a54
+--- /dev/null
++++ b/Source/WebKit/Shared/haiku/DisplayScanHaiku.h
+@@ -0,0 +1,29 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if PLATFORM(HAIKU)
++
++#include <cmath>
++
++namespace WebKit {
++
++// A display's refresh: when a scan of it started, and how long one takes, in
++// seconds on MonotonicTime's clock. Frames of a composited desktop reach the
++// screen at its blanks, so they are made in step with them: a frame begins as
++// a scan does and has the whole refresh to get to app_server before the next
++// blank. On a clock of their own (exactly 60 a second, on a display of 59.94)
++// they drifted across the blank, where one was repeated or skipped.
++struct DisplayScanHaiku {
++    double start { 0 };
++    double period { 0 };
++
++    // The whole number of refreshes nearest to the wanted time between frames.
++    double frameInterval(double wanted) const { return std::fmax(1, std::round(wanted / period)) * period; }
++    // The start of the scan nearest to a time.
++    double nearestStart(double time) const { return start + std::round((time - start) / period) * period; }
++};
++
++} // namespace WebKit
++
++#endif // PLATFORM(HAIKU)
 diff --git a/Source/WebKit/Shared/haiku/DownloadFilenameHaiku.h b/Source/WebKit/Shared/haiku/DownloadFilenameHaiku.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..628e6d9bb8ebf72abd4281d664423631d76b5ff8
@@ -185506,10 +185698,10 @@ index 0000000000000000000000000000000000000000..91eee9c9b6b28cbf66bf0ee5e0a61717
 +} // namespace WebKit
 diff --git a/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c41d6c5bd4
+index 0000000000000000000000000000000000000000..625568ecff79e3d55114e164067e04ee11d7e34f
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.cpp
-@@ -0,0 +1,500 @@
+@@ -0,0 +1,531 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -185518,6 +185710,7 @@ index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c4
 +#include <algorithm>
 +#include <atomic>
 +#include <chrono>
++#include <cmath>
 +#include <cstring>
 +#include <memory>
 +#include <mutex>
@@ -185832,6 +186025,7 @@ index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c4
 +};
 +std::mutex compositorLock;
 +std::string glRenderer, glVendor, glVersion;
++double scanStart = 0, scanPeriod = 0;
 +std::atomic<int> compositors { 0 };
 +std::atomic<uint64_t> framesTotal { 0 };
 +std::atomic<uint64_t> framesScrolling { 0 };
@@ -185956,12 +186150,22 @@ index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c4
 +    recentFrames[index % std::size(recentFrames)] = { started, duration, scrolling };
 +}
 +
++void displayScanFollowed(double start, double periodMicros)
++{
++    std::lock_guard guard(compositorLock);
++    scanStart = start;
++    scanPeriod = periodMicros;
++}
++
 +Ref<JSON::Object> compositorReport()
 +{
 +    auto report = JSON::Object::create();
 +    std::vector<FrameRecord> frames;
++    double followedStart, followedPeriod;
 +    {
 +        std::lock_guard guard(compositorLock);
++        followedStart = scanStart;
++        followedPeriod = scanPeriod;
 +        report->setString("glRenderer"_s, String::fromUTF8(glRenderer.c_str()).releaseImpl());
 +        report->setString("glVendor"_s, String::fromUTF8(glVendor.c_str()).releaseImpl());
 +        report->setString("glVersion"_s, String::fromUTF8(glVersion.c_str()).releaseImpl());
@@ -185971,6 +186175,8 @@ index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c4
 +        }
 +    }
 +    report->setInteger("compositors"_s, compositors.load());
++    if (followedPeriod > 0)
++        report->setDouble("displayRefreshMs"_s, followedPeriod / 1000);
 +    report->setDouble("framesRendered"_s, static_cast<double>(framesTotal.load()));
 +    report->setDouble("framesForScrolling"_s, static_cast<double>(framesScrolling.load()));
 +    report->setDouble("renderSecondsTotal"_s, renderMicrosTotal.load() / 1e6);
@@ -185997,6 +186203,23 @@ index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c4
 +    recent->setDouble("p95Ms"_s, durations[std::min(durations.size() - 1, durations.size() * 95 / 100)] / 1000.0);
 +    recent->setDouble("longestMs"_s, durations.back() / 1000.0);
 +    report->setObject("recentRenderTimes"_s, WTF::move(recent));
++    if (followedPeriod > 0) {
++        // How long after a scan of the display began the last second's frames
++        // did: near zero for all while they keep to it.
++        std::vector<double> phases;
++        for (auto& frame : frames) {
++            if (now - frame.started <= 1000000)
++                phases.push_back(std::remainder(frame.started - followedStart, followedPeriod) / 1000);
++        }
++        if (!phases.empty()) {
++            std::sort(phases.begin(), phases.end());
++            auto afterScan = JSON::Object::create();
++            afterScan->setDouble("leastMs"_s, phases.front());
++            afterScan->setDouble("medianMs"_s, phases[phases.size() / 2]);
++            afterScan->setDouble("mostMs"_s, phases.back());
++            report->setObject("frameStartsAfterScan"_s, WTF::move(afterScan));
++        }
++    }
 +    return report;
 +}
 +
@@ -186012,10 +186235,10 @@ index 0000000000000000000000000000000000000000..b748b4b22e7ae3b466ca66f59e6da1c4
 +#endif
 diff --git a/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0e7ac194e5eb59df51cb06fd02535a68195957f8
+index 0000000000000000000000000000000000000000..4aac0c761e19a211ef887c4eec1cab7014d4b8dc
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/ProcessDiagnosticsHaiku.h
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,64 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -186073,6 +186296,8 @@ index 0000000000000000000000000000000000000000..0e7ac194e5eb59df51cb06fd02535a68
 +void compositorCreated();
 +void compositorDestroyed();
 +void frameRendered(bigtime_t started, bigtime_t duration, bool scrolling);
++// The display refresh the frames keep to on a composited desktop (system_time()).
++void displayScanFollowed(double start, double periodMicros);
 +Ref<JSON::Object> compositorReport();
 +
 +} // namespace ProcessDiagnosticsHaiku
@@ -194444,16 +194669,17 @@ index 0000000000000000000000000000000000000000..61a7a26cd66cc64202f0b869c0668a23
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..46eb0f05d2027b5e5bd45d8a0df94c7ad6b7ede5
+index 0000000000000000000000000000000000000000..0c46d80d765cb6799bbd1cd7c9e8f3e54578fdb6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitDiagnostics.cpp
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,283 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
 +#include "WebKitDiagnostics.h"
 +
 +#include "APIPageConfiguration.h"
++#include "CompositedDesktopHaiku.h"
 +#include "WebUserContentControllerProxy.h"
 +
 +#include "DirectPresentTargetHaiku.h"
@@ -194667,6 +194893,7 @@ index 0000000000000000000000000000000000000000..46eb0f05d2027b5e5bd45d8a0df94c7a
 +        local->setBoolean("active"_s, geometry.active);
 +        local->setBoolean("directTarget"_s, state->directTarget && state->directTarget->enabled());
 +    }
++    local->setBoolean("compositedDesktop"_s, isCompositedDesktopHaiku());
 +    local->setBoolean("presentedDirectly"_s, state->presentedDirectly.load());
 +    local->setDouble("directFrames"_s, state->directFrames.load());
 +    local->setInteger("blockedRequests"_s, state->blockedRequests.load());
@@ -322892,7 +323119,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..444846c7b2a422f25e485f97728b79dc
      if (frame.editor().insertText(platformEvent.text(), &event))
          event.setDefaultHandled();
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
-index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada74bcdb3ea 100644
+index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..296a0aa86bd5d6e02044ff87b23befc6a315685f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.cpp
 @@ -26,6 +26,37 @@
@@ -322973,7 +323200,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  Ref<AcceleratedSurface> AcceleratedSurface::create(WebPage& webPage, Function<void()>&& frameCompleteHandler, RenderingPurpose renderingPurpose)
  {
      return adoptRef(*new AcceleratedSurface(webPage, WTF::move(frameCompleteHandler), renderingPurpose));
-@@ -112,20 +162,1195 @@ static bool useExplicitSync()
+@@ -112,20 +162,1213 @@ static bool useExplicitSync()
      return extensions.ANDROID_native_fence_sync && (display.eglCheckVersion(1, 5) || extensions.KHR_fence_sync);
  }
  
@@ -323420,6 +323647,24 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
 +    unsigned m_errors { 0 };
 +    bool m_failed { false };
 +};
++
++std::optional<DisplayScanHaiku> AcceleratedSurface::displayScanHaiku()
++{
++    const double clockOffset = MonotonicTime::now().secondsSinceEpoch().seconds() - system_time() / 1e6;
++    // SUMMIT_TEST_SCAN_PERIOD_US: as in supplyRemoteScanTimingHaiku().
++    static const int testPeriod = [] {
++        const char* value = getenv("SUMMIT_TEST_SCAN_PERIOD_US");
++        return value ? std::clamp(atoi(value), 0, 100000) : 0;
++    }();
++    if (testPeriod)
++        return DisplayScanHaiku { clockOffset + system_time() / testPeriod * testPeriod / 1e6, testPeriod / 1e6 };
++    auto* scanTiming = ScanTimingHaiku::singleton();
++    auto timing = scanTiming ? scanTiming->timingToSupply(0, 0, 0, 0) : std::nullopt;
++    // Between 24 and 500 Hz; anything else is no display's refresh.
++    if (!timing || timing->period < 2000 || timing->period > 42000)
++        return std::nullopt;
++    return DisplayScanHaiku { clockOffset + timing->scanStart / 1e6, timing->period / 1e6 };
++}
 +
 +// Copies composited frames straight into the screen where the UI process
 +// says the page is (DirectPresentHaiku.h), through Summit's private Mesa
@@ -324170,7 +324415,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  }
  
  AcceleratedSurface::~AcceleratedSurface() = default;
-@@ -137,6 +1362,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
+@@ -137,6 +1380,10 @@ AcceleratedSurface::RenderTarget::RenderTarget(AcceleratedSurface& surface, cons
      , m_surface(surface)
      , m_size(size)
  {
@@ -324181,7 +324426,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  }
  
  AcceleratedSurface::RenderTarget::~RenderTarget() = default;
-@@ -167,7 +1396,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
+@@ -167,7 +1414,7 @@ void AcceleratedSurface::RenderTarget::createSkiaSurfaceForFramebuffer(unsigned
      m_skiaSurface = SkSurfaces::WrapBackendRenderTarget(display.skiaGrContext(), backendRenderTarget, origin, kRGBA_8888_SkColorType, SkColorSpace::MakeSRGB(), &properties);
  }
  
@@ -324190,7 +324435,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  WTF_MAKE_TZONE_ALLOCATED_IMPL(AcceleratedSurface::RenderTargetShareableBuffer);
  
  AcceleratedSurface::RenderTargetShareableBuffer::RenderTargetShareableBuffer(AcceleratedSurface& surface, const IntSize& size)
-@@ -191,14 +1420,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
+@@ -191,14 +1438,23 @@ AcceleratedSurface::RenderTargetShareableBuffer::~RenderTargetShareableBuffer()
  {
      m_skiaSurface = nullptr;
  
@@ -324222,7 +324467,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidDestroyBuffer(m_id), m_surface->surfaceID());
  }
-@@ -209,15 +1447,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
+@@ -209,15 +1465,59 @@ void AcceleratedSurface::RenderTargetShareableBuffer::initializeColorBuffer(EGLI
      glBindRenderbuffer(GL_RENDERBUFFER, m_colorBuffer);
      if (image)
          glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, image);
@@ -324283,7 +324528,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::Frame(m_id, WTF::move(damageRects), WTF::move(m_renderingFenceFD)), m_surface->surfaceID());
  }
  
-@@ -227,6 +1509,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
+@@ -227,6 +1527,15 @@ void AcceleratedSurface::RenderTargetShareableBuffer::willRenderFrame()
          if (auto fence = GLFence::importFD(PlatformDisplay::sharedDisplay().glDisplay(), WTF::move(m_releaseFenceFD)))
              fence->serverWait();
      }
@@ -324299,7 +324544,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  }
  
  std::unique_ptr<GLFence> AcceleratedSurface::RenderTargetShareableBuffer::createRenderingFence(bool useExplicitSync) const
-@@ -246,6 +1537,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
+@@ -246,6 +1555,10 @@ void AcceleratedSurface::RenderTargetShareableBuffer::sync(bool useExplicitSync)
          if (!m_renderingFenceFD)
              fence->clientWait();
      }
@@ -324310,7 +324555,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  }
  
  void AcceleratedSurface::RenderTargetShareableBuffer::setReleaseFenceFD(UnixFileDescriptor&& releaseFence)
-@@ -321,7 +1616,16 @@ static uint64_t usageToAHardwareBufferUsage(RendererBufferFormat::Usage usage)
+@@ -321,7 +1634,16 @@ static uint64_t usageToAHardwareBufferUsage(RendererBufferFormat::Usage usage)
  {
      switch (usage) {
      case RendererBufferFormat::Usage::Rendering:
@@ -324327,7 +324572,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      case RendererBufferFormat::Usage::Mapping:
          return AHARDWAREBUFFER_USAGE_GPU_FRAMEBUFFER | AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_CPU_READ_RARELY;
      case RendererBufferFormat::Usage::Scanout:
-@@ -348,6 +1652,13 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
+@@ -348,6 +1670,13 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
  
      AHardwareBuffer* hardwareBufferPtr { nullptr };
      int result = AHardwareBuffer_allocate(&description, &hardwareBufferPtr);
@@ -324341,7 +324586,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      if (result) {
          LOG_ERROR("Failed to create AHardwareBuffer of size %dx%d, format %s, error code: %d",
              size.width(), size.height(), FourCC(bufferFormat.fourcc).string().data(), result);
-@@ -364,71 +1675,689 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
+@@ -364,71 +1693,689 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTarg
              size.width(), size.height(), FourCC(bufferFormat.fourcc).string().data(), eglGetError());
          return nullptr;
      }
@@ -325075,7 +325320,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      SkImageInfo info = SkImageInfo::Make(m_bitmap->size().width(), m_bitmap->size().height(), SkColorType::kBGRA_8888_SkColorType, SkAlphaType::kPremul_SkAlphaType);
  
      if (m_surface->usesGL()) {
-@@ -438,6 +2367,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
+@@ -438,6 +2385,7 @@ void AcceleratedSurface::RenderTargetSHMImage::didRenderFrame()
          m_skiaSurface->readPixels(info, m_bitmap->mutableSpan().data(), m_bitmap->bytesPerRow(), 0, 0);
  }
  
@@ -325083,7 +325328,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetTexture::create(AcceleratedSurface& surface, const IntSize& size)
  {
      auto texture = BitmapTexture::create(size);
-@@ -492,8 +2422,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
+@@ -492,8 +2440,9 @@ AcceleratedSurface::RenderTargetTexture::RenderTargetTexture(AcceleratedSurface&
  }
  
  AcceleratedSurface::RenderTargetTexture::~RenderTargetTexture() = default;
@@ -325094,7 +325339,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  
  #if USE(WPE_RENDERER)
  std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::RenderTargetWPEBackend::create(AcceleratedSurface& surface, const IntSize& initialSize, UnixFileDescriptor&& hostFD)
-@@ -571,7 +2502,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
+@@ -571,7 +2520,7 @@ void AcceleratedSurface::RenderTargetWPEBackend::didRenderFrame()
  AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      : m_surface(surface)
  {
@@ -325103,7 +325348,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      if (!m_surface->hardwareAccelerationEnabled()) {
          m_type = Type::SharedMemory;
          return;
-@@ -609,7 +2540,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -609,7 +2558,7 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::GBM:
  #endif
          break;
@@ -325112,7 +325357,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  #if USE(WPE_RENDERER)
      case PlatformDisplay::Type::WPE:
          m_type = Type::WPEBackend;
-@@ -623,11 +2554,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
+@@ -623,11 +2572,19 @@ AcceleratedSurface::SwapChain::SwapChain(AcceleratedSurface& surface)
      case PlatformDisplay::Type::Default:
          break;
  #endif // PLATFORM(GTK)
@@ -325133,7 +325378,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  void AcceleratedSurface::SwapChain::setupBufferFormat()
  {
      if (m_type != Type::EGLImage)
-@@ -726,7 +2665,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
+@@ -726,7 +2683,7 @@ bool AcceleratedSurface::SwapChain::resize(const IntSize& size)
  
  bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
  {
@@ -325142,7 +325387,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      if (m_type == Type::EGLImage) {
          Locker locker { m_bufferFormatLock };
          if (m_bufferFormatChanged) {
-@@ -739,10 +2678,180 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
+@@ -739,10 +2696,180 @@ bool AcceleratedSurface::SwapChain::handleBufferFormatChangeIfNeeded()
      return false;
  }
  
@@ -325324,7 +325569,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  #if USE(GBM) || OS(ANDROID)
      case Type::EGLImage: {
          Locker locker { m_bufferFormatLock };
-@@ -750,7 +2859,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
+@@ -750,7 +2877,11 @@ std::unique_ptr<AcceleratedSurface::RenderTarget> AcceleratedSurface::SwapChain:
      }
  #endif
      case Type::Texture:
@@ -325336,7 +325581,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      case Type::SharedMemory:
          return RenderTargetSHMImage::create(m_surface.get(), m_size);
  #endif
-@@ -789,6 +2902,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
+@@ -789,6 +2920,11 @@ AcceleratedSurface::RenderTarget* AcceleratedSurface::SwapChain::nextTarget()
              if (auto target = createTarget())
                  m_freeTargets.append(WTF::move(target));
          }
@@ -325348,7 +325593,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  
  #if ENABLE(WPE_PLATFORM)
          if (m_freeTargets.size() != targetsToCreate)
-@@ -818,7 +2936,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
+@@ -818,7 +2954,27 @@ void AcceleratedSurface::SwapChain::releaseTarget(RendererBufferIdentifier targe
          m_freeTargets.insert(0, WTF::move(m_lockedTargets[index]));
          m_lockedTargets.removeAt(index);
      }
@@ -325376,7 +325621,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  
  void AcceleratedSurface::SwapChain::reset()
  {
-@@ -836,6 +2974,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
+@@ -836,6 +2992,11 @@ void AcceleratedSurface::SwapChain::releaseUnusedBuffers()
  #if USE(WPE_RENDERER)
      ASSERT(m_type != Type::WPEBackend);
  #endif
@@ -325388,7 +325633,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  
  #if ENABLE(WPE_PLATFORM)
      WebProcess::singleton().parentProcessConnection()->send(Messages::AcceleratedBackingStore::DidChangeBufferConfiguration(m_lockedTargets.size()), m_surface->surfaceID());
-@@ -877,6 +3020,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
+@@ -877,6 +3038,17 @@ Vector<IntRect, 1> AcceleratedSurface::SwapChainDamageTracker::takeFrameDamageRe
      if (frameDamage.mode() != Damage::Mode::Rectangles || m_swapChain.size().isEmpty())
          return frameDamage.rects();
  
@@ -325406,7 +325651,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      // The frame damage is fine-grained, because the compositing restriction needs it that way, but the
      // platform only wants a bounded number of rects. Merge it down to the threshold here, which is the
      // only thing the threshold bounds.
-@@ -904,7 +3058,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
+@@ -904,7 +3076,7 @@ bool AcceleratedSurface::shouldPaintMirrored() const
      switch (m_swapChain.type()) {
      case SwapChain::Type::Invalid:
          return false;
@@ -325415,7 +325660,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      case SwapChain::Type::Texture:
  #if USE(GBM) || OS(ANDROID)
      case SwapChain::Type::EGLImage:
-@@ -935,6 +3089,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
+@@ -935,6 +3107,10 @@ void AcceleratedSurface::preferredBufferFormatsDidChange()
  
  void AcceleratedSurface::visibilityDidChange(bool isVisible)
  {
@@ -325426,7 +325671,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      if (m_isVisible == isVisible)
          return;
  
-@@ -985,7 +3143,7 @@ void AcceleratedSurface::backgroundColorDidChange()
+@@ -985,7 +3161,7 @@ void AcceleratedSurface::backgroundColorDidChange()
      if (isOpaque == wasOpaque)
          return;
  
@@ -325435,7 +325680,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      m_swapChain.setupBufferFormat();
  #endif
  }
-@@ -1003,7 +3161,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1003,7 +3179,7 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  #endif
  
      m_compositingRunLoop = &runLoop;
@@ -325444,7 +325689,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      WebProcess::singleton().parentProcessConnection()->addMessageReceiver(runLoop, *this, Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1011,6 +3169,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
+@@ -1011,6 +3187,10 @@ void AcceleratedSurface::didCreateCompositingRunLoop(RunLoop& runLoop)
  void AcceleratedSurface::willDestroyCompositingRunLoop()
  {
      m_frameCompleteHandler = nullptr;
@@ -325455,7 +325700,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  
  #if USE(WPE_RENDERER)
      if (m_swapChain.type() == SwapChain::Type::WPEBackend)
-@@ -1018,7 +3180,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
+@@ -1018,7 +3198,7 @@ void AcceleratedSurface::willDestroyCompositingRunLoop()
  #endif
  
      m_compositingRunLoop = nullptr;
@@ -325464,7 +325709,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      WebProcess::singleton().parentProcessConnection()->removeMessageReceiver(Messages::AcceleratedSurface::messageReceiverName(), m_id);
  #endif
  }
-@@ -1029,6 +3191,14 @@ void AcceleratedSurface::willDestroyGLContext()
+@@ -1029,6 +3209,14 @@ void AcceleratedSurface::willDestroyGLContext()
      m_pendingFrameNotifyTargets.clear();
      m_target = nullptr;
      m_swapChain.reset();
@@ -325479,7 +325724,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  }
  
  uint64_t AcceleratedSurface::window()
-@@ -1049,6 +3219,11 @@ bool AcceleratedSurface::isOpaque() const
+@@ -1049,6 +3237,11 @@ bool AcceleratedSurface::isOpaque() const
  
  SkCanvas* AcceleratedSurface::canvas()
  {
@@ -325491,7 +325736,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
      if (auto* surface = m_target ? m_target->skiaSurface() : nullptr)
          return surface->getCanvas();
  
-@@ -1067,6 +3242,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
+@@ -1067,6 +3260,11 @@ void AcceleratedSurface::willRenderFrame(const IntSize& size)
      m_target = m_swapChain.nextTarget();
      if (m_target)
          m_target->willRenderFrame();
@@ -325503,7 +325748,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  }
  
  std::optional<Color> AcceleratedSurface::backgroundColor()
-@@ -1084,9 +3264,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
+@@ -1084,9 +3282,45 @@ std::optional<SkColor> AcceleratedSurface::skiaClearColor(const OptionSet<WebCor
      if (reasons.contains(CompositionReason::AsyncScrolling))
          return backgroundColor ? SkColor(*backgroundColor) : SK_ColorWHITE;
  
@@ -325549,7 +325794,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
  {
  #if PLATFORM(GTK) || PLATFORM(WPE)
-@@ -1096,18 +3312,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
+@@ -1096,18 +3330,177 @@ void AcceleratedSurface::didRenderFrame(TargetContents targetContents)
      if (!m_target)
          return;
  
@@ -325727,7 +325972,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  void AcceleratedSurface::sendFrame()
  {
      if (m_pendingFrameNotifyTargets.isEmpty())
-@@ -1117,19 +3492,87 @@ void AcceleratedSurface::sendFrame()
+@@ -1117,19 +3510,87 @@ void AcceleratedSurface::sendFrame()
      target->sendFrame(WTF::move(damageRects));
  }
  
@@ -325817,7 +326062,7 @@ index 27e6a23b496de4bf0c87b0f49921a7d1e3e4bbde..7aff1607159e5762509ce0bf23b8ada7
  
  void AcceleratedSurface::discardBuffer(RendererBufferIdentifier targetID)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
-index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec3a23da7a 100644
+index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..6428431fa699a9960f529bf666f501596f3b57a4 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/AcceleratedSurface.h
 @@ -27,11 +27,16 @@
@@ -325837,7 +326082,18 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  #include <WebCore/Damage.h>
  #include <WebCore/IntSize.h>
  #include <atomic>
-@@ -75,15 +80,24 @@ class RunLoop;
+@@ -50,6 +55,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #include "RendererBufferFormat.h"
+ #endif
+ 
++#if PLATFORM(HAIKU)
++#include "DisplayScanHaiku.h"
++#endif
++
+ #if USE(GBM)
+ #include <WebCore/DRMDevice.h>
+ #include <WebCore/GBMDevice.h>
+@@ -75,15 +84,24 @@ class RunLoop;
  namespace WebCore {
  class BitmapTexture;
  class GLFence;
@@ -325862,7 +326118,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  class WebPage;
  
  // Whether the target holds the frame it was meant to hold once rendering ends. A frame that painted
-@@ -95,7 +109,7 @@ enum class TargetContents : bool {
+@@ -95,7 +113,7 @@ enum class TargetContents : bool {
  };
  
  class AcceleratedSurface final : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<AcceleratedSurface, WTF::DestructionThread::MainRunLoop>, public CanMakeThreadSafeCheckedPtr<AcceleratedSurface>
@@ -325871,7 +326127,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
      , public IPC::MessageReceiver
  #endif
  {
-@@ -110,7 +124,7 @@ public:
+@@ -110,7 +128,7 @@ public:
      static Ref<AcceleratedSurface> create(WebPage&, Function<void()>&& frameCompleteHandler, RenderingPurpose);
      ~AcceleratedSurface();
  
@@ -325880,7 +326136,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
      void ref() const final { ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr::ref(); }
      void deref() const final { ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr::deref(); }
  #endif
-@@ -119,7 +133,7 @@ public:
+@@ -119,7 +137,7 @@ public:
      uint64_t surfaceID() const { return m_id; }
      bool shouldPaintMirrored() const;
  
@@ -325889,7 +326145,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
      bool usesGL() const { return m_renderingPurpose == RenderingPurpose::Composited || m_hardwareAccelerationEnabled; }
  #elif PLATFORM(WPE)
      constexpr bool usesGL() const { return true; }
-@@ -132,6 +146,16 @@ public:
+@@ -132,6 +150,16 @@ public:
  
      void didRenderFrame(TargetContents = TargetContents::Valid);
      void sendFrame();
@@ -325906,7 +326162,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  
      std::optional<SkColor> skiaClearColor(const OptionSet<WebCore::CompositionReason>&);
  
-@@ -142,6 +166,22 @@ public:
+@@ -142,6 +170,22 @@ public:
      void setFrameDamageRectangleThreshold(unsigned threshold) { m_damageTracker.setRectangleThreshold(threshold); }
      const std::optional<WebCore::Damage>& frameDamage() const LIFETIME_BOUND { return m_damageTracker.frameDamage(); }
      const std::optional<WebCore::Damage>& renderTargetDamage();
@@ -325929,7 +326185,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  
      void didCreateCompositingRunLoop(WTF::RunLoop&);
      void willDestroyCompositingRunLoop();
-@@ -153,22 +193,74 @@ public:
+@@ -153,22 +197,77 @@ public:
      void visibilityDidChange(bool);
      void backgroundColorDidChange();
  
@@ -325942,6 +326198,9 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
 +    // Runs on the compositing thread when the UI process wants the page on
 +    // the screen again in full (DirectPresentHaiku.h): asks for a frame.
 +    void setRedisplayHandlerHaiku(Function<void()>&& handler) { m_redisplayHandlerHaiku = WTF::move(handler); }
++    // The main screen's refresh, as app_server tells it; none where it cannot.
++    // Can wait for a blank.
++    static std::optional<DisplayScanHaiku> displayScanHaiku();
 +#endif
 +#if ENABLE(GPU_PROCESS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 +    // Compositing thread: the swap chain's targets are drawn by the GPU
@@ -326006,7 +326265,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  #endif
      void frameDone();
      void releaseUnusedBuffersTimerFired();
-@@ -192,6 +284,23 @@ private:
+@@ -192,6 +291,23 @@ private:
  
          virtual void sync(bool) { }
          virtual void setReleaseFenceFD(UnixFileDescriptor&&) { }
@@ -326030,7 +326289,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  
          SkSurface* skiaSurface() const { return m_skiaSurface.get(); }
  
-@@ -219,9 +328,21 @@ private:
+@@ -219,9 +335,21 @@ private:
          const CheckedRef<AcceleratedSurface> m_surface;
          WebCore::IntSize m_size;
          sk_sp<SkSurface> m_skiaSurface;
@@ -326053,7 +326312,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
      class RenderTargetShareableBuffer : public RenderTarget {
          WTF_MAKE_TZONE_ALLOCATED(RenderTargetShareableBuffer);
      public:
-@@ -312,15 +433,52 @@ private:
+@@ -312,15 +440,52 @@ private:
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
          RenderTargetSHMImage(AcceleratedSurface&, const WebCore::IntSize&, Ref<WebCore::ShareableBitmap>&&, WebCore::ShareableBitmapHandle&&);
@@ -326107,7 +326366,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
      class RenderTargetTexture final : public RenderTargetShareableBuffer {
      public:
          static std::unique_ptr<RenderTarget> create(AcceleratedSurface&, const WebCore::IntSize&);
-@@ -332,7 +490,8 @@ private:
+@@ -332,7 +497,8 @@ private:
  
          const Ref<WebCore::BitmapTexture> m_texture;
      };
@@ -326117,7 +326376,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  
  #if USE(WPE_RENDERER)
      class RenderTargetWPEBackend final : public RenderTarget {
-@@ -352,6 +511,28 @@ private:
+@@ -352,6 +518,28 @@ private:
      };
  #endif
  
@@ -326146,7 +326405,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
      class SwapChain {
          WTF_MAKE_NONCOPYABLE(SwapChain);
      public:
-@@ -359,7 +540,7 @@ private:
+@@ -359,7 +547,7 @@ private:
  
          enum class Type {
              Invalid,
@@ -326155,7 +326414,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  #if USE(GBM) || OS(ANDROID)
              EGLImage,
  #endif
-@@ -378,6 +559,14 @@ private:
+@@ -378,6 +566,14 @@ private:
          bool isEmpty() const { return m_freeTargets.isEmpty() && m_lockedTargets.isEmpty(); }
          RenderTarget* nextTarget();
          void releaseTarget(RendererBufferIdentifier, UnixFileDescriptor&& releaseFence);
@@ -326170,7 +326429,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
          void reset();
          void releaseUnusedBuffers();
  
-@@ -389,7 +578,7 @@ private:
+@@ -389,7 +585,7 @@ private:
                  functor(*target);
          }
  
@@ -326179,7 +326438,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
          void setupBufferFormat();
  #endif
  
-@@ -410,7 +599,7 @@ private:
+@@ -410,7 +606,7 @@ private:
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_freeTargets;
          Vector<std::unique_ptr<RenderTarget>, s_maximumBuffers> m_lockedTargets;
          bool m_initialTargetsCreated { false };
@@ -326188,7 +326447,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
          mutable Lock m_bufferFormatLock;
          BufferFormat m_bufferFormat WTF_GUARDED_BY_LOCK(m_bufferFormatLock);
          bool m_bufferFormatChanged WTF_GUARDED_BY_LOCK(m_bufferFormatLock) { false };
-@@ -443,6 +632,10 @@ private:
+@@ -443,6 +639,10 @@ private:
  
          void didPresent(RenderTarget&, TargetContents);
          const std::optional<WebCore::Damage>& damageSinceTargetWasLastCurrent(RenderTarget& target LIFETIME_BOUND) { return target.damage(); }
@@ -326199,7 +326458,7 @@ index 6ba572ec632bf3d18660cbbbb81d9d2ca88cffa1..e6480a4efe8e5b522c907a7660f2b5ec
  
          // Discards the pending frame damage and every target's record, e.g. when the swap chain is
          // resized, which leaves the targets holding contents no record can describe.
-@@ -470,21 +663,64 @@ private:
+@@ -470,21 +670,64 @@ private:
  
      const WeakRef<WebPage> m_webPage;
      Function<void()> m_frameCompleteHandler;
@@ -330420,7 +330679,7 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d079a1fdd8f 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..5a994d6b45163a9caa0b5fd62cb30179abf595c6 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -330465,7 +330724,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  #include <WebCore/SkiaCompositingLayer.h>
  #include <WebCore/SkiaDamageRegion.h>
  #include <WebCore/TransformationMatrix.h>
-@@ -51,12 +73,34 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -51,12 +73,35 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <wtf/SetForScope.h>
  #include <wtf/SystemTracing.h>
  #include <wtf/TZoneMallocInlines.h>
@@ -330473,6 +330732,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  #include <wtf/text/StringToIntegerConversion.h>
  
 +#if PLATFORM(HAIKU)
++#include "CompositedDesktopHaiku.h"
 +#include <wtf/haiku/RunLoopHaiku.h>
 +#include <OS.h>
 +#include <cstdio>
@@ -330500,7 +330760,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  #if USE(LIBEPOXY)
  #include <epoxy/egl.h>
  #include <epoxy/gl.h>
-@@ -64,43 +108,180 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -64,43 +109,180 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #include <GLES2/gl2.h>
  #endif
  
@@ -330682,7 +330942,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +291,576 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +292,576 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -331034,7 +331294,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +            m_releasedWhileHiddenHaiku = false;
 +        }
 +        ready = true;
-+    });
+     });
 +    if (ready)
 +        WTFLogAlways("Summit compositor: replacement ready at=%.6f", MonotonicTime::now().secondsSinceEpoch().seconds());
 +    return ready;
@@ -331074,8 +331334,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +    glBindBuffer(GL_ARRAY_BUFFER, 0);
 +    glDeleteBuffers(count, buffers);
 +    glFinish();
-+}
-+
+ }
+ 
 +void ThreadedCompositor::trimDriverCachesHaiku()
 +{
 +    ASSERT(m_workQueue->runLoop().isCurrent());
@@ -331211,10 +331471,10 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +        restored = true;
 +        if (traceHiddenGraphicsInCompositorHaiku())
 +            std::fprintf(stderr, "Summit hidden graphics: pid=%d compositor ready in %.1f ms\n", static_cast<int>(getpid()), (MonotonicTime::now() - started).milliseconds());
-     });
++    });
 +    return restored;
- }
- 
++}
++
 +void ThreadedCompositor::warmShaderProgramsHaiku(unsigned remaining, bool waitsForQuiet)
 +{
 +    ASSERT(m_workQueue->runLoop().isCurrent());
@@ -331260,7 +331520,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -142,13 +880,39 @@ void ThreadedCompositor::invalidate()
+@@ -142,13 +881,39 @@ void ThreadedCompositor::invalidate()
  
      m_didCompositeRunLoopObserver->invalidate();
      m_workQueue->dispatchSync([this] {
@@ -331300,7 +331560,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      });
      m_sceneState = nullptr;
      m_layerTreeHost = nullptr;
-@@ -156,6 +920,68 @@ void ThreadedCompositor::invalidate()
+@@ -156,6 +921,103 @@ void ThreadedCompositor::invalidate()
      m_surface = nullptr;
  }
  
@@ -331356,6 +331616,41 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +    return std::make_pair(MonotonicTime::fromRawSeconds(flushedDue), interval);
 +}
 +
++Seconds ThreadedCompositor::frameIntervalHaiku() const
++{
++    return m_displayScanHaiku ? Seconds { m_displayScanHaiku->frameInterval(m_minimumFrameInterval.seconds()) } : m_minimumFrameInterval;
++}
++
++// The answer comes from a thread of its own: app_server can wait for a blank
++// to give it. An old one drifts away, the period being in whole microseconds.
++// SUMMIT_FRAME_SCAN=0 leaves the frames on their own clock.
++void ThreadedCompositor::followDisplayScanHaiku()
++{
++    static const bool enabled = [] {
++        const char* value = getenv("SUMMIT_FRAME_SCAN");
++        return !(value && !strcmp(value, "0")) && isCompositedDesktopHaiku();
++    }();
++    if (!enabled || !m_minimumFrameInterval || !framesKeepToGridHaiku())
++        return;
++    auto now = MonotonicTime::now();
++    if (m_displayScanAskedAtHaiku && now - m_displayScanAskedAtHaiku < (m_displayScanHaiku ? 1_s : 10_s))
++        return;
++    m_displayScanAskedAtHaiku = now;
++    static NeverDestroyed<Ref<WorkQueue>> queue = WorkQueue::create("Summit display scan"_s);
++    queue.get()->dispatch([weakThis = ThreadSafeWeakPtr { *this }, workQueue = m_workQueue] {
++        auto scan = AcceleratedSurface::displayScanHaiku();
++        workQueue->dispatch([weakThis, scan] {
++            if (RefPtr protectedThis = weakThis.get()) {
++                if (traceCompositorTiming() && scan)
++                    std::fprintf(stderr, "Summit display scan: start=%.0f period=%.1f us\n", scan->start * 1e6, scan->period * 1e6);
++                protectedThis->m_displayScanHaiku = scan;
++                const double clockOffset = MonotonicTime::now().secondsSinceEpoch().seconds() * 1e6 - system_time();
++                ProcessDiagnosticsHaiku::displayScanFollowed(scan ? scan->start * 1e6 - clockOffset : 0, scan ? scan->period * 1e6 : 0);
++            }
++        });
++    });
++}
++
 +void ThreadedCompositor::setLowPowerModeHaiku(bool enabled)
 +{
 +    ASSERT(RunLoop::isMain());
@@ -331369,7 +331664,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  void ThreadedCompositor::startRenderTimer()
  {
      assertIsHeld(m_state.lock);
-@@ -188,8 +1014,37 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +1050,39 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -331393,9 +331688,11 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +            // SUMMIT_FRAME_GRID=0 counts from when the last frame started.
 +            if (m_minimumFrameInterval && framesKeepToGridHaiku()) {
 +                auto now = MonotonicTime::now();
-+                auto due = m_frameDueHaiku + m_minimumFrameInterval;
-+                if (!m_frameDueHaiku || due < now - m_minimumFrameInterval)
++                auto due = m_frameDueHaiku + frameIntervalHaiku();
++                if (!m_frameDueHaiku || due < now - frameIntervalHaiku())
 +                    due = now;
++                else if (m_displayScanHaiku)
++                    due = MonotonicTime::fromRawSeconds(m_displayScanHaiku->nearestStart(due.secondsSinceEpoch().seconds()));
 +                delay = std::max(0_s, due - now);
 +                m_nextFrameDueHaiku = due;
 +            } else if (m_minimumFrameInterval && m_lastRenderTimestamp) {
@@ -331409,7 +331706,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1111,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1149,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -331429,7 +331726,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -283,6 +1146,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1184,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -331437,7 +331734,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1162,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1200,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -331451,7 +331748,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1177,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1215,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -331459,7 +331756,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1197,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1235,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -331483,7 +331780,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1226,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1264,274 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -331758,7 +332055,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1523,35 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1561,35 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -331794,7 +332091,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1577,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1615,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -331814,7 +332111,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1615,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1653,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -331872,7 +332169,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -458,6 +1689,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1727,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -331885,7 +332182,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -470,7 +1707,44 @@ void ThreadedCompositor::renderLayerTree()
+@@ -470,7 +1745,47 @@ void ThreadedCompositor::renderLayerTree()
  
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
@@ -331895,7 +332192,10 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +        m_frameDueHaiku = m_nextFrameDueHaiku ? m_nextFrameDueHaiku : m_lastRenderTimestamp;
 +        ++m_renderCountHaiku;
 +#endif
-     }
++    }
++#if PLATFORM(HAIKU)
++    followDisplayScanHaiku();
++#endif
 +    bool shouldNotifiyDidComposite = !!renderingUpdateID;
 +#if PLATFORM(HAIKU)
 +    const bool traceUpdateWait = shouldNotifiyDidComposite && traceUpdateWaitHaiku();
@@ -331919,7 +332219,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +        contextLostHaiku();
 +#endif
 +        return;
-+    }
+     }
 +#endif
 +#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
 +    if (checkContextLossSkia()) {
@@ -331930,7 +332230,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1786,254 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1827,254 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -331973,7 +332273,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +            // The scene is taken: the grid the page's next update keeps to
 +            // (stored again below) is this frame's.
 +            if (framesKeepToGridHaiku() && m_minimumFrameInterval && m_frameDueHaiku) {
-+                m_frameIntervalHaiku.store(m_minimumFrameInterval.seconds());
++                m_frameIntervalHaiku.store(frameIntervalHaiku().seconds());
 +                m_flushedFrameDueHaiku.store(m_frameDueHaiku.secondsSinceEpoch().seconds());
 +            }
 +            if (traceUpdateWait) {
@@ -332000,7 +332300,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
 +    // the time that one is due. The page's rendering updates start just
 +    // after the frames' due times (RenderingUpdateScheduler).
 +    if (framesKeepToGridHaiku() && m_minimumFrameInterval && m_frameDueHaiku) {
-+        m_frameIntervalHaiku.store(m_minimumFrameInterval.seconds());
++        m_frameIntervalHaiku.store(frameIntervalHaiku().seconds());
 +        m_flushedFrameDueHaiku.store(m_frameDueHaiku.secondsSinceEpoch().seconds());
 +#if ENABLE(ASYNC_SCROLLING) && ENABLE(SCROLLING_THREAD)
 +        // SUMMIT_SCROLL_FRAME_SAMPLE=0 leaves it to the refresh timer
@@ -332187,7 +332487,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +2049,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2090,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -332220,7 +332520,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2098,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2139,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -332235,7 +332535,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2130,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2171,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -332253,7 +332553,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2163,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2204,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -332367,10 +332667,17 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..3b951a2338b0d2cdfd3baa7d1f5c9d07
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b68080210e048 100644
+index b7218fd1ffc66381d51828396d73b58eacdb6233..dbe8c3512cc5034720bfc4d7e2c5c5c269f9722f 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-@@ -52,6 +52,10 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+@@ -48,10 +48,17 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ #include <wtf/ThreadSafeRefCounted.h>
+ #include <wtf/WorkQueue.h>
+ #include <wtf/text/CString.h>
++#if PLATFORM(HAIKU)
++#include "DisplayScanHaiku.h"
++#endif
+ 
  class SkCanvas;
  
  namespace WebCore {
@@ -332381,7 +332688,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
  class TransformationMatrix;
  }
  
-@@ -67,6 +71,10 @@ class LayerTreeHost;
+@@ -67,6 +74,10 @@ class LayerTreeHost;
  class WebPage;
  struct RenderProcessInfo;
  
@@ -332392,7 +332699,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
  class ThreadedCompositor : public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<ThreadedCompositor> {
      WTF_MAKE_TZONE_ALLOCATED(ThreadedCompositor);
      WTF_MAKE_NONCOPYABLE(ThreadedCompositor);
-@@ -76,6 +84,12 @@ public:
+@@ -76,6 +87,12 @@ public:
  
      uint64_t surfaceID() const;
      int maxTextureSize() const { return m_maxTextureSize; }
@@ -332405,7 +332712,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
  
      void backgroundColorDidChange();
  #if PLATFORM(WPE) && ENABLE(WPE_PLATFORM) && (USE(GBM) || OS(ANDROID))
-@@ -91,6 +105,50 @@ public:
+@@ -91,6 +108,50 @@ public:
      void invalidate();
      void suspend();
      void resume();
@@ -332456,7 +332763,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
  
      bool isActive() const;
  
-@@ -109,7 +167,15 @@ public:
+@@ -109,7 +170,15 @@ public:
  
      void releaseMemory(WTF::Critical);
  
@@ -332472,7 +332779,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
  
  private:
      ThreadedCompositor(WebPage&, LayerTreeHost&, CoordinatedSceneState&);
-@@ -122,7 +188,19 @@ private:
+@@ -122,7 +191,19 @@ private:
      void scheduleUpdateLocked();
      void renderLayerTree();
      TargetContents paintToCurrentGLContext(const OptionSet<WebCore::CompositionReason>&);
@@ -332492,7 +332799,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
  
      void didCompositeRunLoopObserverFired();
  
-@@ -140,9 +218,16 @@ private:
+@@ -140,9 +221,16 @@ private:
      CheckedPtr<LayerTreeHost> m_layerTreeHost;
      RefPtr<AcceleratedSurface> m_surface;
      RefPtr<CoordinatedSceneState> m_sceneState;
@@ -332509,7 +332816,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
      std::atomic<unsigned> m_suspendedCount { 0 };
      std::atomic<uint64_t> m_lastCompositedRenderingUpdateID { 0 };
      WebCore::IntSize m_viewportSize;
-@@ -167,6 +252,71 @@ private:
+@@ -167,6 +255,78 @@ private:
      } m_state;
  
      RunLoop::Timer m_renderTimer;
@@ -332529,6 +332836,13 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..b62fb0b7d4e8b7b47c1d3b301c2b6808
 +    // the next one is: frames keep to that grid, so the timer's wake-up delay
 +    // does not lengthen the period.
 +    MonotonicTime m_frameDueHaiku;
++    // Composited desktops: the refresh the grid follows, asked of app_server
++    // every second while frames are made (CompositedDesktopHaiku.h), and the
++    // time between frames on it. Compositing thread only.
++    void followDisplayScanHaiku();
++    Seconds frameIntervalHaiku() const;
++    std::optional<DisplayScanHaiku> m_displayScanHaiku;
++    MonotonicTime m_displayScanAskedAtHaiku;
 +    MonotonicTime m_nextFrameDueHaiku;
 +    // The due time of the last frame whose scene was taken, and the period,
 +    // in seconds, for nextFrameTimeHaiku() and frameGridHaiku().

@@ -60,6 +60,49 @@ int main()
         const auto before = none;
         CHECK(!TakeFromAddress(none) && none == before);
     }
+    // A proxy's saved account (#882).
+    using Step = ProxySignIns::Step;
+    {
+        ProxySignIns signIns;
+        // One tries it, the others wait; when it is refused all ask, and it is not used again.
+        CHECK(signIns.Next("p", "1", 0, true, 1000) == Step::Try);
+        CHECK(signIns.Next("p", "1", 0, true, 1001) == Step::Wait);
+        CHECK(signIns.Next("p", "2", 0, true, 1300) == Step::Wait);
+        CHECK(signIns.Next("other", "1", 0, true, 1300) == Step::Try);
+        CHECK(!signIns.Refused("p"));
+        CHECK(signIns.Next("p", "1", 1, true, 1400) == Step::Ask);
+        CHECK(signIns.Refused("p") && !signIns.Refused("other"));
+        CHECK(signIns.Next("p", "1", 0, true, 1500) == Step::Ask);
+        CHECK(signIns.Next("p", "2", 0, true, 90000) == Step::Ask);
+        // Cancel: for this page and this proxy, until the tab loads anew.
+        signIns.Cancel("p", "1");
+        CHECK(signIns.Next("p", "1", 0, true, 1600) == Step::Leave && signIns.Cancelled("p", "1"));
+        CHECK(signIns.Next("p", "1", 1, true, 1600) == Step::Leave);
+        CHECK(signIns.Next("p", "2", 0, true, 1600) == Step::Ask);
+        CHECK(signIns.Next("p", "11", 0, true, 1600) == Step::Ask);
+        signIns.Cancel("p", "11");
+        signIns.PageGone("1");
+        CHECK(signIns.Next("p", "1", 0, true, 1700) == Step::Ask);
+        CHECK(signIns.Cancelled("p", "11"));
+        // Typed: the account saved then is tried by one request again.
+        CHECK(!signIns.TypedAccount("p"));
+        signIns.Typed("p", "11", ProxySignIns::Account { "ann", "one" });
+        CHECK((signIns.TypedAccount("p") == ProxySignIns::Account { "ann", "one" }) && !signIns.TypedAccount("q"));
+        CHECK(!signIns.Refused("p") && !signIns.Cancelled("p", "11"));
+        CHECK(signIns.Next("p", "1", 0, true, 2000) == Step::Try);
+        CHECK(signIns.Next("p", "1", 0, true, 2100) == Step::Wait);
+        // No refusal for a while: nobody waits any longer, until the next one.
+        CHECK(signIns.Next("p", "1", 0, true, 2000 + ProxySignIns::kTry) == Step::Try);
+        CHECK(signIns.Next("p", "2", 0, true, 4001) == Step::Try);
+        CHECK(signIns.Next("p", "2", 1, true, 4002) == Step::Ask);
+        CHECK(!signIns.TypedAccount("p"));
+        // Typed in a private window: not kept.
+        signIns.Typed("private p", "3", std::nullopt);
+        CHECK(!signIns.TypedAccount("private p"));
+        // Nothing saved: always the question.
+        ProxySignIns none;
+        CHECK(none.Next("p", "1", 0, false, 0) == Step::Ask && none.Next("p", "1", 1, false, 1) == Step::Ask);
+    }
     if (!failures) std::puts("HTTP sign-in: all passed");
     return failures ? 1 : 0;
 }

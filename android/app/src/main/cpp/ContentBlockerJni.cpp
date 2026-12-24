@@ -312,6 +312,8 @@ public:
         std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(list, curl_slist_free_all);
         if (list)
             curl_easy_setopt(handle, CURLOPT_HTTPHEADER, list);
+        // Last: it may narrow what a redirect can lead to.
+        summit::network::ApplyToCurl(handle, url);
         const CURLcode result = curl_easy_perform(handle);
         curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &transfer.download.status);
         if (stopping.load())

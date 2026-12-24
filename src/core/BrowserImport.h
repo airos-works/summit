@@ -122,6 +122,28 @@ struct Imported {
 };
 Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers);
 
+// The search engine a browser searches with (#827): ReadSearchEngine() once
+// Import was pressed (it reads two small files and may run on any thread).
+// Show what it found by name, with a button to use it in Summit: nothing is
+// changed without that, and nothing is shown when UsesSearchEngine() says that
+// Summit has it already. `note` is a line for the notes: why an engine cannot
+// be taken over.
+struct FoundEngine {
+    std::string id;      // one of Summit's own ("google"), or empty
+    std::string name;    // "Kagi", for a sentence or a button
+    std::string address; // https, with %s; empty with an id
+};
+struct EngineAnswer {
+    std::optional<FoundEngine> engine;
+    std::string note;
+};
+EngineAnswer ReadSearchEngine(const Source& source);
+bool UsesSearchEngine(const Profile& profile, const FoundEngine& engine);
+// Makes it Summit's: the engine of the user's own with this address, or a new
+// one. Private windows keep the engine they had, also when that was "the same
+// as in normal windows". Returns what went wrong, or "" (save the profile).
+std::string UseSearchEngine(Profile& profile, const FoundEngine& engine);
+
 // A password export (CSV) of a browser or a password manager: columns named
 // url, username and password. False when no account is in it.
 bool ReadPasswordsCSV(std::string_view text, Imported& imported, std::string& error);

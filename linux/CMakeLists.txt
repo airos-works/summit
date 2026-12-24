@@ -61,7 +61,7 @@ add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp
     common/AutoFill.cpp common/Feeds.cpp common/Keymap.cpp common/Mcp.cpp common/McpBrowserTools.cpp common/McpPageTools.cpp common/Pages.cpp common/Passkeys.cpp common/Fingerprint.cpp common/Passwords.cpp common/PictureInPicture.cpp common/Protections.cpp common/SafeBrowsing.cpp common/SinceLastVisit.cpp common/Secrets.cpp common/SyncStores.cpp common/DefaultBrowser.cpp common/OffTheRecord.cpp common/PrivateLock.cpp common/Automation.cpp common/Share.cpp common/Responsive.cpp common/TorService.cpp common/Translation.cpp common/UpdateCheck.cpp common/VideoCodecs.cpp common/VideoDrivers.cpp common/Vpn.cpp
     common/FrameFence.cpp common/FrameStats.cpp common/Profiler.cpp common/Setup.cpp common/WebApps.cpp common/WindowChrome.cpp common/Energy.cpp common/TaskManager.cpp common/Look.cpp
     common/TabChanges.cpp common/Spaces.cpp common/TabCards.cpp common/MoveTabs.cpp common/Drops.cpp common/Startup.cpp common/StartGuard.cpp common/SessionEnd.cpp common/ShowInFolder.cpp common/FileWork.cpp common/Closing.cpp common/SiteSound.cpp common/MemorySaver.cpp
-    common/AddressField.cpp common/AppNetwork.cpp common/SiteRequest.cpp
+    common/AddressField.cpp common/AppNetwork.cpp common/DesktopProxy.cpp common/SiteRequest.cpp
     common/DeviceTabs.cpp
     common/ImportJob.cpp
     common/LinkRouting.cpp common/PageMouse.cpp
@@ -107,11 +107,12 @@ install(TARGETS gstsummitaudio LIBRARY DESTINATION libexec/wpe-webkit-2.0/audio)
 if (SUMMIT_GNOME)
     # gtk4-unix-print: GtkPrintUnixDialog and GtkPrintJob (printing the PDF the engine makes).
     pkg_check_modules(SUMMIT_ADWAITA REQUIRED IMPORTED_TARGET gtk4>=4.14 gtk4-unix-print libadwaita-1>=1.5)
-    # The Picture in Picture window stays above others in an X11 session.
+    # The Picture in Picture window, and small windows that shall, stay above
+    # others in an X11 session.
     pkg_check_modules(SUMMIT_X11 IMPORTED_TARGET x11)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
     gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp
-    gnome/PictureInPictureWindow.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
+    gnome/PictureInPictureWindow.cpp gnome/KeepAbove.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
     gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
     gnome/PreferencesSearch.cpp
     gnome/SearchEngines.cpp

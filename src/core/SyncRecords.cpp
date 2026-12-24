@@ -62,6 +62,7 @@ void VisitPreferences(A& from, B& to, Visitor visit)
     FIELD(selectionSearchButton);
     FIELD(hideToolbarWhileScrolling);
     FIELD(popUps);
+    FIELD(smallWindowsAbove);
     FIELD(autoPictureInPicture);
     FIELD(darkPages);
     FIELD(spellingLanguage);

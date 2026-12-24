@@ -1261,6 +1261,11 @@ private:
     bigtime_t fCoveredSince = 0;
     bigtime_t fLastMcpRequest = 0;
     std::unique_ptr<BMessageRunner> fCoverageRunner;
+    // The same on a composited desktop (BrowserWindowCoverage.cpp), where
+    // nothing tells the window.
+    void LookForCover();
+    std::unique_ptr<BMessageRunner> fLookRunner;
+    uint64_t fFramesAtLook = 0;
 #endif
     void Navigate(const std::string& text, bool resolved = false);
     std::vector<OpenTab> SuggestibleTabs();
@@ -2138,6 +2143,8 @@ private:
         std::string origin, host, realm, scheme, user;
         int32 port = 0, failures = 0;
         bool secure = false, proxy = false, lookingUp = false, keyStoreRaised = false;
+        // Another request tries the proxy's saved account.
+        bool waiting = false;
         std::vector<std::pair<std::string, std::string>> accounts;
     };
     void AuthenticationRequested(const BMessage& message);
@@ -2145,6 +2152,9 @@ private:
     // The key store took too long: asks without its accounts.
     void AuthenticationLate(const BMessage& message);
     void AuthenticationAnswered(const BMessage& message);
+    void ProxyAuthentication(uint64 identifier);
+    void ForgetProxyCancel(int64 tab);
+    std::string SignInPage(int64 tab) const;
     void ShowAuthenticationPrompt();
     // A tab closes or moves to another window: its requests go on without
     // a name and password, and its passkey requests are declined.

@@ -1,14 +1,18 @@
 #pragma once
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
+#include "core/SyncTransport.h"
 
 #include <wpe/webkit.h>
 
+#include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
-
-struct curl_slist;
 
 namespace summit::desktop {
 
@@ -22,6 +26,9 @@ struct ProxyChoice {
     std::vector<std::pair<std::string, std::string>> schemes; // "https", its proxy's address
 
     static ProxyChoice Of(const summit::network::ProxySettings&);
+    // The desktop's setting: GLib asks for it (System), but KDE's servers are
+    // read here.
+    static ProxyChoice Desktop();
     // The network lock's pause (#419): a proxy that nobody listens on.
     static ProxyChoice Paused();
     bool operator==(const ProxyChoice&) const = default;
@@ -30,26 +37,58 @@ struct ProxyChoice {
 // the session's running requests.
 void GiveProxy(WebKitNetworkSession*, const ProxyChoice&);
 
+// The names and passwords for proxies, by "host:port".
+struct ProxySignIn {
+    std::string user, password;
+};
+using ProxySignIns = std::map<std::string, ProxySignIn>;
+std::string ProxySignInKey(const std::string& host, unsigned port);
+// The host and port of a proxy's address. False for none.
+bool ProxyPlace(const std::string& proxy, std::string& host, unsigned& port);
+// Which proxies the keyring was asked for already. Any thread.
+class AskedProxies {
+public:
+    bool first(const std::string& key)
+    {
+        std::lock_guard lock(fLock);
+        return fAsked.insert(key).second;
+    }
+
+private:
+    std::mutex fLock;
+    std::set<std::string> fAsked;
+};
+// Those typed in the sign-in dialogs of a session's pages, for as long as the
+// session is there: its other requests go through the same proxy.
+void KeepProxySignIn(WebKitNetworkSession*, const std::string& host, unsigned port, ProxySignIn);
+const ProxySignIns& ProxySignInsOf(WebKitNetworkSession*);
+void ForgetProxySignIns(WebKitNetworkSession*);
+
 // How one of Summit's own requests leaves: the proxy and the secure DNS of
 // the pages of a session. Made on the main thread, used on any.
 class RequestRoute {
 public:
     RequestRoute() = default;
-    RequestRoute(const ProxyChoice&, summit::network::ResolvedDNS);
+    RequestRoute(const ProxyChoice&, summit::network::ResolvedDNS, ProxySignIns = { });
 
-    // Gives the proxy and the name lookup for url to a libcurl handle, which
-    // must not follow redirects by itself: each address has its own proxy.
-    // False when there is no way to send it; the request must not be made
-    // then. Keep the route until the request is done.
-    bool apply(void* curl, const std::string& url);
-    // Whether the last apply() chose a proxy (which looks the name up).
-    bool throughProxy() const { return fThroughProxy; }
+    // The proxy for the address as libcurl takes it, "" for none; nothing
+    // when there is no way to send it.
+    std::optional<std::string> proxy(const std::string& url) const;
+    void keep(const std::string& proxy, ProxySignIn signIn) { fSignIns[proxy] = std::move(signIn); }
+    // Its name and password, if there are any.
+    const ProxySignIn* signIn(const std::string& proxy) const;
+    // For an OwnRequest: gives it the proxy and the name lookup.
+    summit::network::RequestWay way() const;
+    // For the sync helper and a storage's hosts, which are all https.
+    summit::sync::HelperNetwork helperNetwork(const std::vector<std::string>& hosts) const;
 
 private:
+    bool apply(CURL*, const std::string& url, bool& proxied, std::shared_ptr<curl_slist>& addresses) const;
+
     std::shared_ptr<GProxyResolver> fResolver;
     summit::network::ResolvedDNS fDNS;
-    std::shared_ptr<curl_slist> fAddresses;
-    bool fThroughProxy = false;
+    ProxySignIns fSignIns;
+    std::vector<std::string> fIgnore; // the choice's own exceptions
 };
 
 } // namespace summit::desktop

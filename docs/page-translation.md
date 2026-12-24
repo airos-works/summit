@@ -61,8 +61,8 @@ On Android the page menu has **Translate Page…**, **Show Original** and
 the site rule. Review shows the size before downloading from Mozilla.
 Files in app-private storage are shared with private tabs and persist
 until app data is cleared. Remove exclusions in Settings › Fingerprinting.
-Tor tabs skip translation. With a custom proxy, Android can use installed
-language files but does not download them. Switching tabs, leaving the app
+Tor tabs skip translation. The download uses the tab's network settings.
+Switching tabs, leaving the app
 or memory pressure stops ongoing work. A completed translation releases
 its idle worker after about 15 seconds and can restart it for new text.
 

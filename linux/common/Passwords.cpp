@@ -9,6 +9,7 @@
 #include "ui/PageScripts.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 #include "core/PasswordHealth.h"
 
 #include <curl/curl.h>
@@ -621,42 +622,26 @@ void CheckPasswords(bool breaches, std::function<void(std::string)> done)
                 }
                 const std::string url = "https://api.pwnedpasswords.com/range/" + sha1.substr(0, 5);
                 std::string body;
-                std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-                if (!curl) {
+                summit::network::OwnRequest request(url);
+                CURL* handle = request.Handle();
+                if (!handle) {
                     error = "libcurl did not start";
                     continue;
                 }
-                CURL* handle = curl.get();
+                request.TimeLimit(std::chrono::seconds(30));
                 curl_slist* headers = curl_slist_append(nullptr, "Add-Padding: true");
-                curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
-                summit::network::ApplyToCurl(handle, url);
-                curl_easy_setopt(handle, CURLOPT_USERAGENT, summit::network::kBackgroundUserAgent);
-                curl_easy_setopt(handle, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_2));
-                // Summit's libcurl has no bundle path: the distribution's roots.
-                for (const char* bundle : { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
-                         "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem" }) {
-                    if (access(bundle, R_OK) == 0) {
-                        curl_easy_setopt(handle, CURLOPT_CAINFO, bundle);
-                        break;
-                    }
-                }
                 curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers);
-                curl_easy_setopt(handle, CURLOPT_PROTOCOLS_STR, "https");
-                curl_easy_setopt(handle, CURLOPT_TIMEOUT, 30L);
-                curl_easy_setopt(handle, CURLOPT_NOSIGNAL, 1L);
-                curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, +[](char* data, size_t size, size_t count, void* out) {
+                request.Body(+[](char* data, size_t size, size_t count, void* out) {
                     auto* text = static_cast<std::string*>(out);
                     if (text->size() < 4 * 1024 * 1024)
                         text->append(data, size * count);
                     return size * count;
-                });
-                curl_easy_setopt(handle, CURLOPT_WRITEDATA, &body);
-                const CURLcode result = curl_easy_perform(handle);
-                long status = 0;
-                curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &status);
+                }, &body);
+                const CURLcode result = request.Perform();
+                const long status = request.Status();
                 curl_slist_free_all(headers);
                 if (result != CURLE_OK || status != 200) {
-                    error = result != CURLE_OK ? curl_easy_strerror(result) : "the server answered " + std::to_string(status);
+                    error = result != CURLE_OK ? request.Error() : "the server answered " + std::to_string(status);
                     continue;
                 }
                 if (const unsigned long count = summit::BreachCount(body, sha1)) {

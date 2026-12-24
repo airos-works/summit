@@ -1524,11 +1524,11 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
         "QToolBar#navigation::separator { width: 1px; background: palette(mid); margin: 7px 5px; }"
         "QToolBar#navigation > QToolButton { border: none; padding: 7px; border-radius: 7px; }"
         "QToolBar#navigation > QToolButton:hover, QToolBar#navigation > QToolButton:focus { background: palette(midlight); }"
-        "QToolBar#navigation > QToolButton:pressed { background: palette(mid); }"
+        "QToolBar#navigation > QToolButton:pressed, QToolBar#navigation > QToolButton#keepAbove:checked { background: palette(mid); }"
         "QToolBar#navigation > QToolButton::menu-indicator { image: none; }")
         + rule("QToolBar", "toolbar", "toolbar_text") + rule("QToolBar QToolButton", nullptr, "toolbar_text")
         + states("QToolBar#navigation > QToolButton:hover, QToolBar#navigation > QToolButton:focus", 0x1f)
-        + states("QToolBar#navigation > QToolButton:pressed", 0x33));
+        + states("QToolBar#navigation > QToolButton:pressed, QToolBar#navigation > QToolButton#keepAbove:checked", 0x33));
     m_address->setStyleSheet(QStringLiteral(
         "QLineEdit { background: rgba(99, 130, 150, 23); border: 2px solid transparent; padding: 5px 11px; border-radius: 15px; }"
         "QLineEdit:focus { background: palette(base); border-color: palette(highlight); }")
@@ -5817,10 +5817,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
                 summit::desktop::SaveSignIn(signIn, user->text().toStdString(), password->text().toStdString());
             else if (remember && *saved)
                 summit::desktop::SaveSignIn(signIn, { }, { });
-            auto* credential = webkit_credential_new(user->text().toUtf8().constData(), password->text().toUtf8().constData(),
-                WEBKIT_CREDENTIAL_PERSISTENCE_FOR_SESSION);
-            webkit_authentication_request_authenticate(request, credential);
-            webkit_credential_free(credential);
+            Browser::shared().signIn(request, user->text().toStdString(), password->text().toStdString());
         } else
             webkit_authentication_request_cancel(request);
         g_object_unref(request);

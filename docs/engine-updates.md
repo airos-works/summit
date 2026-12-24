@@ -134,6 +134,27 @@ moved (#776). `--webkit DIR` uses a WebKit clone you have, without writing to it
 It says nothing about whether the result compiles, and does not cover the patches
 in `engine/arm64/patches` and `engine/image-codec-patches`.
 
+## Does a landing take back earlier work?
+
+Every landing writes the port's patch anew, as one file. On 24 December one was
+written from an engine tree that lacked the two landings before it: their changes
+to 19 files were gone, git had reported no conflict, and the patch still applied.
+`tools/check-engine-landing.py` shows this. Run it before every push that changes
+`engine/patches` or `engine/windows`:
+
+    git fetch
+    tools/check-engine-landing.py --ref HEAD
+    tools/check-engine-landing.py --ref HEAD --base origin/engine-next
+
+It lists the engine files that differ from the base branch, and warns when a file
+goes back to an earlier state or when all that a landing did in a file is gone,
+with the landings concerned. It then exits with 1. A landing that is undone on
+purpose is named with `--undoes COMMIT`, and in the commit message. Lines of
+earlier landings that are gone in part are only notes, since code is changed
+again all the time. It needs no WebKit clone and takes up to 15 seconds. Of the 103
+landings from 20 to 24 December it warns about seven: the one above, its repair, and
+five that replaced earlier code on purpose.
+
 ## Who does what
 
 - **Owner**: decides when a move starts and approves landing it; decides

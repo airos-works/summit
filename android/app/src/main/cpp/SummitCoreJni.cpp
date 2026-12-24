@@ -4,6 +4,7 @@
 // resolution, search engines, type-ahead and user agents. Kotlin calls the
 // static natives of works.airos.summit.core.SummitCore; structured results are
 // JSON strings.
+#include "AppNetwork.h"
 #include "SinceLastVisitJni.h"
 #include "SyncJni.h"
 #include "core/OwnConnections.h"
@@ -163,6 +164,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
     gWritable = load.writable;
+    summit::android::OpenAppNetwork();
     summit::android::OpenSync(env, gProfilePath, ToString(env, helper), gWritable && load.error.empty());
     gOpen = true;
     gProfile.ApplySearchSettings();
@@ -949,6 +951,23 @@ SUMMIT_JNI(jboolean, downloadAndroidUpdate)(JNIEnv* env, jclass, jstring name, j
         384 * 1024 * 1024, ToString(env, sha256), cancelAndroidDownload);
 }
 
+namespace {
+std::atomic<bool> cancelTranslationDownload { false };
+}
+
+SUMMIT_JNI(void, cancelTranslationDownload)(JNIEnv*, jclass, jboolean cancel)
+{
+    cancelTranslationDownload = cancel;
+}
+
+// One file of the registry that is compiled in, for a page of that kind of tab. Blocks for the network.
+SUMMIT_JNI(jboolean, downloadTranslationFile)(JNIEnv* env, jclass, jstring url, jlong size, jstring sha256, jstring path, jboolean isPrivate)
+{
+    summit::android::PrivateRequests requests(isPrivate);
+    return size > 0 && summit::FetchVerifiedPackage(ToString(env, url), ToString(env, path), static_cast<size_t>(size),
+        ToString(env, sha256), cancelTranslationDownload);
+}
+
 SUMMIT_JNI(jstring, mobileUserAgent)(JNIEnv* env, jclass)
 {
     return ToJava(env, summit::MobileUserAgent());
@@ -1094,7 +1113,7 @@ SUMMIT_JNI(jstring, setSecureDnsSettings)(JNIEnv* env, jclass, jstring settingsJ
 // is the profile's own ("processDefault"), whose choice the network process
 // follows. nameServersJson: the network's name servers (Automatic mode).
 // ctLogList: Certificate Transparency's log list file (#408), or "".
-SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jstring nameServersJson,
+SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, jboolean isPrivate, jboolean forProcess, jstring nameServersJson,
     jstring ctLogList, jstring roots, jstring vpnZone)
 {
     using SetNetworkSettings = void (*)(void*, const char*);
@@ -1118,11 +1137,12 @@ SUMMIT_JNI(jboolean, applyNetworkSettings)(JNIEnv* env, jclass, jlong session, j
     bool blendIn;
     {
         std::lock_guard lock(gLock);
-        settings = summit::network::EngineSettingsJSON(gProfile.network, servers, isPrivate, !isPrivate);
+        settings = summit::network::EngineSettingsJSON(gProfile.network, servers, isPrivate, false);
         revocations = (gProfilePath.parent_path() / "SafeBrowsing" / summit::revocations::kFile).string();
         blendIn = gProfile.fingerprintingBlendIn && summit::FingerprintingProtectionInForce(gProfile, isPrivate);
     }
     if (auto value = json::parse(settings, nullptr, false); value.is_object()) {
+        if (forProcess) value["processDefault"] = true;
         if (blendIn) {
             value["blendIn"] = true;
             if (auto zone = ToString(env, vpnZone); !zone.empty())

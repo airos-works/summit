@@ -26,6 +26,14 @@ inline bool Refused(std::string_view scheme)
         || scheme.starts_with("ie.");
 }
 
+// Of a button or link on Summit's own pages and cards (summit-otr:,
+// summit-extension:, ...): the application's to act on, before it asks whether
+// the address is another program's.
+inline bool Own(std::string_view url)
+{
+    return URLScheme(url).starts_with("summit-");
+}
+
 // Whether the address is another program's at all: then no page loads for it.
 inline bool Is(std::string_view url)
 {

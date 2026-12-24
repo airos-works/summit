@@ -81,6 +81,7 @@ public:
     }
     void setWindowState(const std::string&) override;
     void setWindowSize(double width, double height) override;
+    void setKeepAbove(bool) override;
     void bookmarksChanged() override { updateToolbar(); updateBookmarksBar(); }
     void closedTabsKept() override
     {
@@ -319,6 +320,7 @@ private:
     void selectionSearch(const summit::selectionsearch::Selection*) override;
     void updateSmallWindow();
     GtkWidget* fMainWindowButton = nullptr;
+    GtkWidget* fKeepAboveButton = nullptr; // X11 only (#841)
     bool hasCommand(std::string_view id) const;
     std::string commandShortcut(std::string_view id) const;
     void runCommand(const std::string& id, const std::string& typed);

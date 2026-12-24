@@ -129,6 +129,8 @@ int main()
         Expect(FromJSON(ToJSON(tlsChoices)).proxy.tls, "TLS proxy round trip");
     }
     Expect(ProxyFromExtension(nlohmann::json::parse(R"({"mode":"direct"})"))->mode == "none", "Chrome direct");
+    Expect(!ProxyFromExtension(nlohmann::json::parse(R"({"mode":"system"})")) && !ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"system"})"))
+        && !ProxyFromExtension(nlohmann::json::parse(R"({"mode":"system","proxyType":"system"})")), "an extension's \"system\" leaves Preferences' proxy in force");
     chrome = ProxyFromExtension(nlohmann::json::parse(R"({"mode":"pac_script","pacScript":{"url":"http://x/p.pac"}})"));
     Expect(chrome && chrome->mode == "pac" && chrome->pacURL == "http://x/p.pac", "Chrome PAC URL");
     auto firefox = ProxyFromExtension(nlohmann::json::parse(R"({"proxyType":"manual","http":"http://proxy.example:3128","httpProxyAll":true,"passthrough":"localhost, .lan"})"));

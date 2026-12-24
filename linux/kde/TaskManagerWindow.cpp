@@ -16,6 +16,7 @@
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <string>
 #include <string_view>
@@ -170,6 +171,14 @@ void showTaskManager(QWidget* parent)
         // A window of its own (not the browser window's child: it outlives it).
         sOpen = new TaskManagerDialog(nullptr);
         sOpen->setWindowFlag(Qt::Window);
+    }
+    // Not behind a small window that stays above others (#841).
+    auto* front = qobject_cast<BrowserWindow*>(parent);
+    if (front && !front->window().keepsAbove())
+        front = nullptr;
+    if (auto* handle = sOpen->windowHandle(); front || (handle && handle->transientParent())) {
+        sOpen->hide();
+        BrowserWindow::stayOver(sOpen, front);
     }
     sOpen->show();
     sOpen->raise();

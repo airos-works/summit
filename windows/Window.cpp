@@ -730,7 +730,8 @@ void Window::command(unsigned id)
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
-            if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
+            if (!tor && app.scriptNotice()) app.scriptCommand(*this, chosen);
+            else if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);
             else if (chosen == "restart") {
                 app.startAgain = true;

@@ -118,9 +118,25 @@ object SummitCore {
   @JvmStatic external fun secureDnsSettings(nameServersJson: String): String
   /** "" or why the settings were refused. */
   @JvmStatic external fun setSecureDnsSettings(settings: String): String
-  /** Gives a network session (WebContext's handle) the profile's network settings (secure DNS). */
-  @JvmStatic external fun applyNetworkSettings(session: Long, isPrivate: Boolean, nameServersJson: String, ctLogList: String,
-                                              roots: String, vpnZone: String): Boolean
+  /**
+   * Gives a network session (WebContext's handle) the profile's network settings. forProcess: also as those of the
+   * network process, whose secure DNS is one for all sessions.
+   */
+  @JvmStatic external fun applyNetworkSettings(session: Long, isPrivate: Boolean, forProcess: Boolean, nameServersJson: String,
+                                              ctLogList: String, roots: String, vpnZone: String): Boolean
+  /**
+   * What the ordinary and the private tabs' sessions have now, for Summit's own requests: the proxies as
+   * ExtensionsNative.applyProxy takes them (null: not known yet, requests wait), the one without an extension, and the
+   * network's name servers.
+   */
+  @JvmStatic external fun setRequestNetwork(ordinary: String?, privateTabs: String?, withoutExtension: String,
+                                             nameServersJson: String)
+  /** The person's answer to a proxy that asks for a name and password: kept in memory for Summit's own requests. */
+  @JvmStatic external fun proxySignedIn(private: Boolean, host: String, port: Int, user: ByteArray, password: ByteArray)
+  @JvmStatic external fun forgetPrivateProxySignIns()
+  /** A language file (TranslationFiles), checked; blocks for the network. */
+  @JvmStatic external fun downloadTranslationFile(url: String, size: Long, sha256: String, path: String, private: Boolean): Boolean
+  @JvmStatic external fun cancelTranslationDownload(cancel: Boolean)
   @JvmStatic external fun exitTimeZone(country: String, latitude: Double, longitude: Double): String
   /** "allow", "deny" or "" for a permission (notifications, geolocation, camera, microphone, ...) and an origin. */
   @JvmStatic external fun sitePermission(permission: String, origin: String): String

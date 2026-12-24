@@ -91,3 +91,19 @@ index 6029d2c780..72123b5503 100644
 +#endif
  
      bool m_blockingCookies { false };
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
+index 62f7545..1b2f324 100644
+--- a/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
+@@ -45,6 +45,11 @@ NetworkSessionCurl::NetworkSessionCurl(const NetworkSessionCreationParameters& p
+     if (auto* storageSession = networkStorageSession()) {
+         if (!parameters.cookiePersistentStorageFile.isEmpty())
+             storageSession->setCookieDatabase(makeUniqueRef<CookieJarDB>(parameters.cookiePersistentStorageFile));
++#if PLATFORM(WIN) && USE(SUMMIT)
++        // The proxy is the whole process's. A session made without one (a
++        // web archive's) keeps what the others were given.
++        if (parameters.proxySettings.mode() != CurlProxySettings::Mode::Default)
++#endif
+         storageSession->setProxySettings(parameters.proxySettings);
+     }
+ 

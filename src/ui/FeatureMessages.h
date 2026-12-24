@@ -40,6 +40,8 @@ constexpr uint32 kCheckFreezing = 'tfrz';
 // one-shot recheck.
 constexpr uint32 kCheckCoverage = 'tcov';
 constexpr uint32 kCoverageSettled = 'tcvs';
+// Composited desktops: look which windows cover this one (one-shot).
+constexpr uint32 kLookForCover = 'tcvl';
 // The page's context menu went ("serial" names it).
 constexpr uint32 kPageMenuClosed = 'pgmc';
 constexpr uint32 kPageMenuOpened = 'pgmo';

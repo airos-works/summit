@@ -38,7 +38,7 @@ add_library(summit_core src/core/SavedDetails.cpp src/core/LocalSignIns.cpp src/
     src/core/ExtensionShortcut.cpp src/core/ExtensionUpdate.cpp src/core/ExtensionUpdateCheck.cpp src/core/ExtensionManagement.cpp src/core/UserAgent.cpp
     src/core/ExtensionPackage.cpp src/core/StoreOffer.cpp src/core/DownloadText.cpp src/core/DownloadHistory.cpp src/core/FormHistory.cpp src/core/Favicon.cpp src/core/InternalPages.cpp src/core/Zoom.cpp src/core/Suggest.cpp src/core/DevTools.cpp src/core/DevToolsFormat.cpp src/core/DevToolsElements.cpp src/core/PageSource.cpp
     src/core/Mcp.cpp src/core/McpHttp.cpp src/core/McpClients.cpp src/core/McpAgent.cpp src/core/McpInspector.cpp src/core/WebAppManifest.cpp src/core/WebAppIcon.cpp src/core/Feeds.cpp src/core/FeedPages.cpp src/core/TabTiling.cpp src/core/TabHygiene.cpp src/core/TabOrganizer.cpp src/core/TabStrip.cpp src/core/LinkRouting.cpp src/core/MouseGestures.cpp src/core/MemorySaver.cpp src/core/CloseQuestions.cpp src/core/SiteDefaults.cpp src/core/TabGroups.cpp src/core/LiveFolders.cpp src/core/Spaces.cpp src/core/UpdateCheck.cpp src/core/ReleaseSignature.cpp src/core/ListsManifest.cpp src/core/Spelling.cpp src/core/PageLanguage.cpp src/core/TranslationModels.cpp src/core/LoadError.cpp src/core/TestingSwitches.cpp src/core/ProfileLock.cpp src/core/BrowserProfiles.cpp
-    src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/RequestRoute.cpp src/core/SiteForgetting.cpp
+    src/core/SafeBrowsing.cpp src/core/PasswordHealth.cpp src/core/ReadingList.cpp src/core/ContentBlocker.cpp src/core/ContentBlockerService.cpp src/core/Fingerprinting.cpp src/core/PrivacyStats.cpp src/core/LinkPrivacy.cpp src/core/NetworkSettings.cpp src/core/BeforeContact.cpp src/core/ProxyScript.cpp src/core/RequestRoute.cpp src/core/SiteForgetting.cpp
     src/core/PageProtections.cpp src/core/Tor.cpp src/core/PrivacyTest.cpp src/core/RequestOtr.cpp src/core/SinceLastVisit.cpp src/core/SinceLastVisitScript.cpp src/core/PageTweaks.cpp
     src/core/FindReplace.cpp
     src/core/AutoPictureInPicture.cpp src/core/DarkPages.cpp src/core/PageCapture.cpp src/core/PageSelection.cpp src/core/ScrollChrome.cpp src/core/SelectionSearch.cpp src/core/VideoCodecHelp.cpp
@@ -68,10 +68,17 @@ enable_testing()
 add_executable(summit_software_frame_damage_tests tests/SoftwareFrameDamageTests.cpp)
 target_include_directories(summit_software_frame_damage_tests PRIVATE android/wpeview/src/main/cpp/Platform)
 add_test(NAME summit_software_frame_damage COMMAND summit_software_frame_damage_tests)
+add_executable(summit_window_coverage_tests tests/WindowCoverageTests.cpp)
+target_include_directories(summit_window_coverage_tests PRIVATE src)
+add_test(NAME summit_window_coverage COMMAND summit_window_coverage_tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(summit_private_download_tests tests/PrivateDownloadTests.cpp linux/common/PrivateDownload.cpp)
     target_include_directories(summit_private_download_tests PRIVATE linux)
     add_test(NAME summit_private_download COMMAND summit_private_download_tests)
+    add_executable(summit_desktop_proxy_tests tests/DesktopProxyTests.cpp linux/common/DesktopProxy.cpp)
+    target_include_directories(summit_desktop_proxy_tests PRIVATE linux)
+    target_compile_features(summit_desktop_proxy_tests PRIVATE cxx_std_20)
+    add_test(NAME summit_desktop_proxy COMMAND summit_desktop_proxy_tests)
 endif()
 # Not with SUMMIT_SANITIZE: LeakSanitizer cannot run inside the seccomp filter.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$" AND NOT SUMMIT_SANITIZE)
@@ -92,7 +99,8 @@ add_test(NAME summit_sync_records COMMAND summit_sync_record_tests)
 add_executable(summit_sync_panel_tests tests/SyncPanelTests.cpp)
 target_link_libraries(summit_sync_panel_tests PRIVATE summit_core)
 add_test(NAME summit_sync_panel COMMAND summit_sync_panel_tests)
-if(NOT WIN32)
+# It starts a program in place of the helper, which an app on iOS cannot do.
+if(NOT WIN32 AND NOT IOS)
     add_executable(summit_sync_network_tests tests/SyncNetworkTests.cpp)
     target_link_libraries(summit_sync_network_tests PRIVATE summit_core)
     add_test(NAME summit_sync_network COMMAND summit_sync_network_tests)
@@ -126,6 +134,9 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     add_test(NAME summit_own_connections COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_connections.py)
     add_test(NAME summit_linux_sessions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_linux_sessions.py)
+    add_test(NAME summit_windows_sessions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_windows_sessions.py)
+    add_test(NAME summit_android_network COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_android_network.py)
+    add_test(NAME summit_own_requests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_requests.py)
 endif()
 add_test(NAME summit_core COMMAND summit_tests)
 add_executable(summit_session_state_tests tests/SessionStateTests.cpp)
@@ -263,6 +274,12 @@ add_test(NAME summit_network_settings COMMAND summit_network_settings_tests)
 add_executable(summit_request_route_tests tests/RequestRouteTests.cpp)
 target_link_libraries(summit_request_route_tests PRIVATE summit_core)
 add_test(NAME summit_request_route COMMAND summit_request_route_tests)
+add_executable(summit_proxy_script_tests tests/ProxyScriptTests.cpp)
+target_link_libraries(summit_proxy_script_tests PRIVATE summit_core)
+add_test(NAME summit_proxy_script COMMAND summit_proxy_script_tests)
+add_executable(summit_before_contact_tests tests/BeforeContactTests.cpp)
+target_link_libraries(summit_before_contact_tests PRIVATE summit_core)
+add_test(NAME summit_before_contact COMMAND summit_before_contact_tests)
 add_executable(summit_site_forgetting_tests tests/SiteForgettingTests.cpp)
 target_link_libraries(summit_site_forgetting_tests PRIVATE summit_core)
 add_test(NAME summit_site_forgetting COMMAND summit_site_forgetting_tests)
@@ -297,6 +314,7 @@ add_executable(summit_http_sign_in_tests tests/HttpSignInTests.cpp)
 target_link_libraries(summit_http_sign_in_tests PRIVATE summit_core)
 add_test(NAME summit_http_sign_in COMMAND summit_http_sign_in_tests)
 add_executable(summit_external_links_tests tests/ExternalLinksTests.cpp)
+target_compile_definitions(summit_external_links_tests PRIVATE SUMMIT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(summit_external_links_tests PRIVATE summit_core)
 add_test(NAME summit_external_links COMMAND summit_external_links_tests)
 add_executable(summit_quit_clearing_tests tests/QuitClearingTests.cpp)
@@ -467,7 +485,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND NOT SUMMIT_TESTS_ONLY)
     find_program(HAIKU_RC rc REQUIRED)
     find_program(HAIKU_XRES xres REQUIRED)
     add_executable(Summit src/main.cpp src/ui/BrowserWindow.cpp src/ui/BookmarkEditor.cpp src/ui/BookmarkImport.cpp src/ui/Chrome.cpp src/ui/ExtensionPermissionPrompt.cpp src/ui/ExtensionController.cpp src/ui/ExtensionInstaller.cpp src/ui/ExtensionManager.cpp
-        src/core/ExtensionStoreDownload.cpp src/core/ProxyTimeZone.cpp src/ui/CertificateInfoWindow.cpp src/ui/ReaderMode.cpp src/ui/PageTranslation.cpp src/ui/BrowserWindowTranslation.cpp
+        src/core/ExtensionStoreDownload.cpp src/core/OwnRequest.cpp src/core/ProxyTimeZone.cpp src/ui/CertificateInfoWindow.cpp src/ui/ReaderMode.cpp src/ui/PageTranslation.cpp src/ui/BrowserWindowTranslation.cpp
         src/ui/ProtocolHandlers.cpp src/ui/FaviconCache.cpp src/ui/PreferencesWindow.cpp src/ui/DefaultBrowser.cpp src/ui/SharedProfile.cpp src/ui/Containers.cpp src/ui/DirectWindowRescue.cpp
         src/ui/AddressSuggestions.cpp src/ui/SitePermissions.cpp src/ui/Location.cpp
         src/ui/SourceView.cpp src/ui/DevToolsWindow.cpp src/ui/DevToolsNetwork.cpp src/ui/DevToolsConsole.cpp src/ui/DevToolsStorage.cpp src/ui/DevToolsElements.cpp src/ui/DevToolsSources.cpp src/ui/DevToolsPerformance.cpp src/ui/PageSourceWindow.cpp
@@ -482,7 +500,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND NOT SUMMIT_TESTS_ONLY)
         src/ui/ForgettingPreferences.cpp src/ui/PrivateWindowLock.cpp src/ui/SecretVault.cpp
         src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp
-        src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
+        src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowCoverage.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
         src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp
         src/ui/BrowserWindowWebsiteColors.cpp src/ui/BrowserWindowPageTweaks.cpp src/ui/PageTweaksPanel.cpp
         src/ui/BrowserWindowMediaCards.cpp src/ui/MediaPanel.cpp

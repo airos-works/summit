@@ -433,6 +433,9 @@ struct Profile {
     // (#740): windows on air/OS, tabs on Linux. Synced.
     std::string popUps = "default";
     bool PopUpsAsTabs(bool usual) const { return popUps == "default" ? usual : popUps == "tabs"; }
+    // New small windows (#716) stay above other programs' windows (#841),
+    // where a program can ask for that. Synced.
+    bool smallWindowsAbove = false;
     // Automatic Picture in Picture (#719, AutoPictureInPicture.h) and the
     // sites it is off for.
     autopip::Settings autoPictureInPicture;
