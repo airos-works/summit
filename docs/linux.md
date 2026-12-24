@@ -813,6 +813,16 @@ certificate exceptions and bounce tracking protection.
   replaces a cancelled sign-in of the proxy, as libsoup itself does for those
   of websites
   (`tools/android/cerbero-recipes/libsoup/0009-proxy-asks-again.patch`).
+- **A proxy that cannot be reached** (#923): GIO reports it with the same
+  errors as a site that does not answer, and also when a working SOCKS proxy
+  could not reach the site. So when a page fails for want of a connection,
+  Summit tries to connect to all of the page's own proxies at once
+  (`RequestRoute::askProxy()`: 2 seconds in all, nothing is sent, and it
+  stops when the tab goes somewhere else). If none answers, the page says
+  "Can't connect to the proxy" and leads to Preferences › Network. If one does,
+  the page says that the proxy opened no connection to the site. Not in Tor
+  windows, whose proxy is Tor's. An HTTP proxy's own refusal of an https site
+  comes as an answer without headers (`Browser::refusedByProxy()`).
 - **Secure DNS** (#484, Preferences › Network beside the proxy): Off,
   Automatic (when the system's name server is a provider Summit knows;
   systemd-resolved's upstream servers count, not its 127.0.0.53 stub), a

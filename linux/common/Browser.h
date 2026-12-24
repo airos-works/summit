@@ -403,6 +403,8 @@ private:
     // The https address HTTPS-Only sent the page to in place of an http one:
     // when it fails, the HTTPS-Only page offers the http one.
     std::string fHttpsOnlyURL;
+    // The question whether the failed page's proxy can be reached (#923).
+    std::shared_ptr<void> fProxyAttempt;
     // A Tor tab's address that waits for tor to connect (the Tor page shows).
     std::string fTorPending;
     // An onion address this (non-Tor) tab refused: "Open in a Tor Window".
@@ -2287,7 +2289,10 @@ private:
     void enforceBudget();
     bool freezeExempt(const Tab&) const;
     void updateCoverage(Window&);
-    void showLoadError(Tab&, const char* uri, GError*, bool scriptAsked = false);
+    void showLoadError(Tab&, const char* uri, GError*, bool scriptAsked = false, std::optional<RequestRoute::ProxyReach> = std::nullopt);
+    // The proxy of the page cannot be reached (#923).
+    void showProxyPage(Tab&, const std::string& url);
+    bool refusedByProxy(Tab&, WebKitPolicyDecision*);
     // Safe Browsing (#483): whether a navigation of the tab's page (its main
     // frame or a frame) to url is stopped as dangerous; a page's shows the
     // warning. A link of the warning (summit-safety:).

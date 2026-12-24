@@ -6743,7 +6743,60 @@ std::string Browser::dropOnBookmarksBar(int64_t id, const std::string& url, cons
     return {};
 }
 
-void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scriptAsked)
+// A proxy that opens no connection to an https site says so with an error of
+// its own (502, 403), which libsoup gives as the site's answer, without
+// headers or text. A site can answer like that too, so the decision waits for
+// whether the page goes through a proxy at all.
+bool Browser::refusedByProxy(Tab& tab, WebKitPolicyDecision* decision)
+{
+    auto* response = webkit_response_policy_decision_get_response(WEBKIT_RESPONSE_POLICY_DECISION(decision));
+    const char* uri = response ? webkit_uri_response_get_uri(response) : nullptr;
+    auto* of = session(tab);
+    if (!uri || !of || tab.isTor() || of == fTorSession || webkit_uri_response_get_status_code(response) < 400 || g_ascii_strncasecmp(uri, "https://", 8))
+        return false;
+    if (auto* headers = webkit_uri_response_get_http_headers(response)) {
+        SoupMessageHeadersIter each;
+        const char *name, *value;
+        soup_message_headers_iter_init(&each, headers);
+        if (soup_message_headers_iter_next(&each, &name, &value))
+            return false;
+    }
+    // Ignored when the tab goes somewhere else first.
+    struct Waiting {
+        WebKitPolicyDecision* decision;
+        ~Waiting()
+        {
+            if (decision)
+                webkit_policy_decision_ignore(decision);
+            g_clear_object(&decision);
+        }
+    };
+    auto waiting = std::make_shared<Waiting>(WEBKIT_POLICY_DECISION(g_object_ref(decision)));
+    tab.fProxyAttempt = RequestRoute(proxyChoice(of), { }).askProxy(uri,
+        [id = tab.id(), url = std::string(uri), waiting](RequestRoute::ProxyReach reach) {
+            if (reach == RequestRoute::ProxyReach::None) {
+                webkit_policy_decision_use(waiting->decision);
+                g_clear_object(&waiting->decision);
+                return;
+            }
+            auto& browser = shared();
+            auto* tab = browser.fQuitting ? nullptr : browser.findTab(id);
+            if (!tab || !tab->fView)
+                return;
+            // It did answer, whatever it does now.
+            g_autoptr(GError) error = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_PROXY_FAILED, "");
+            browser.showLoadError(*tab, url.c_str(), error, true, RequestRoute::ProxyReach::Answers);
+        });
+    return true;
+}
+
+void Browser::showProxyPage(Tab& tab, const std::string& url)
+{
+    const auto text = summit::DescribeLoadFailure(summit::LoadFailure::Proxy, url, "");
+    showWarningPage(tab, url, text.title, { text.explanation }, "network-settings", "Network Settings", "load-again", "Try Again");
+}
+
+void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scriptAsked, std::optional<RequestRoute::ProxyReach> proxy)
 {
     std::string domain = g_quark_to_string(error->domain);
     if (summit::IsMediaTakeover(domain, error->code))
@@ -6771,6 +6824,12 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         case G_IO_ERROR_HOST_UNREACHABLE:
         case G_IO_ERROR_NETWORK_UNREACHABLE:
             failure = summit::LoadFailure::Offline;
+            break;
+        case G_IO_ERROR_PROXY_FAILED:
+        case G_IO_ERROR_PROXY_AUTH_FAILED:
+        case G_IO_ERROR_PROXY_NEED_AUTH:
+        case G_IO_ERROR_PROXY_NOT_ALLOWED:
+            failure = summit::LoadFailure::ByProxy;
             break;
         case G_IO_ERROR_CANCELLED:
             return;
@@ -6818,6 +6877,30 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
         }, new Asked { tab.id(), uri, g_error_copy(error) });
         return;
     }
+    // No connection: to the site, or to the proxy already (#923)? Asked before
+    // the HTTPS-Only page, whose http address would go the same way.
+    if (auto* of = session(tab); uri && !proxy && Online() && !tab.isTor() && of != fTorSession
+        && (error->domain == G_RESOLVER_ERROR || error->domain == G_IO_ERROR) && failure != summit::LoadFailure::Reset) {
+        // Tab::fProxyAttempt: stopped when the tab goes somewhere else.
+        tab.fProxyAttempt = RequestRoute(proxyChoice(of), { }).askProxy(uri,
+            [id = tab.id(), url = std::string(uri), error = std::shared_ptr<GError>(g_error_copy(error), g_error_free)](RequestRoute::ProxyReach reach) {
+                auto& browser = shared();
+                auto* tab = browser.fQuitting ? nullptr : browser.findTab(id);
+                if (!tab || !tab->fView)
+                    return;
+                browser.showLoadError(*tab, url.c_str(), error.get(), true, reach);
+            });
+        return;
+    }
+    if (proxy == RequestRoute::ProxyReach::Down) {
+        showProxyPage(tab, uri);
+        return;
+    }
+    if (proxy == RequestRoute::ProxyReach::Answers && (failure == summit::LoadFailure::Refused || failure == summit::LoadFailure::Offline))
+        failure = summit::LoadFailure::ByProxy;
+    // Its proxy is Tor's, not one the person set.
+    if (failure == summit::LoadFailure::ByProxy && tab.isTor())
+        failure = summit::LoadFailure::Refused;
     auto text = summit::DescribeLoadFailure(failure, uri, error->message);
     // An onion site outside Tor windows (refused before any name lookup):
     // "Open in a Tor Window".
@@ -7153,6 +7236,12 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
     } else if (action == "load-again") {
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
+    } else if (action == "network-settings") {
+        // The page and its buttons stay.
+        tab.fSafetyURL = url;
+        tab.fSafetyToken = link.substr(query + 7);
+        if (preferencesOpener)
+            preferencesOpener("network");
     } else if (action == "script-again" || action == "script-without") {
         // The tab loads when the script has answered (proxyScriptAnswered).
         // Until then the page and its buttons stay.
@@ -7750,6 +7839,7 @@ void Browser::configurePage(Tab& tab)
             // CNAME uncloaking's hosts are looked for once a load started (#484).
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
+            tab->fProxyAttempt = nullptr;
             tab->fCommitted = false;
             tab->fStoppedUnshown = false;
             if (const bool entered = tab->entering(); tab->fAddress.Started(), entered != tab->entering())
@@ -8226,6 +8316,9 @@ void Browser::configurePage(Tab& tab)
         }
         if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
             auto* response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+            if (webkit_response_policy_decision_is_main_frame_main_resource(response)
+                && Browser::shared().refusedByProxy(*tab, decision))
+                return TRUE;
             if (!webkit_response_policy_decision_is_mime_type_supported(response)
                 && webkit_response_policy_decision_is_main_frame_main_resource(response)) {
                 webkit_policy_decision_download(decision);

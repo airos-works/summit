@@ -158,6 +158,86 @@ std::optional<std::string> RequestRoute::proxy(const std::string& url) const
     return summit::network::CurlProxy(proxies && proxies[0] ? proxies[0] : "");
 }
 
+namespace {
+struct ProxyAttempt {
+    std::function<void(RequestRoute::ProxyReach)> done;
+    std::shared_ptr<GCancellable> stop { g_cancellable_new(), g_object_unref };
+    unsigned open = 0;
+    guint timer = 0;
+
+    ~ProxyAttempt() { end(); }
+    void end()
+    {
+        if (timer)
+            g_source_remove(std::exchange(timer, 0));
+        g_cancellable_cancel(stop.get());
+    }
+    void tell(RequestRoute::ProxyReach reach)
+    {
+        end();
+        if (auto tell = std::exchange(done, nullptr))
+            tell(reach);
+    }
+    void connect(char** proxies, const std::shared_ptr<ProxyAttempt>& self);
+};
+
+void ProxyAttempt::connect(char** proxies, const std::shared_ptr<ProxyAttempt>& self)
+{
+    std::set<std::pair<std::string, unsigned>> places;
+    for (char** proxy = proxies; proxy && *proxy; ++proxy) {
+        const std::string address = *proxy;
+        std::string host;
+        unsigned port = 0;
+        // "direct://" in the list: the site itself was tried too.
+        if (address.starts_with("direct:") || !ProxyPlace(address, host, port))
+            return tell(RequestRoute::ProxyReach::None);
+        if (!port)
+            port = address.starts_with("https:") ? 443 : address.starts_with("http:") ? 80 : 1080;
+        places.emplace(host, port);
+    }
+    if (places.empty())
+        return tell(RequestRoute::ProxyReach::None);
+    open = places.size();
+    g_autoptr(GSocketClient) client = g_socket_client_new();
+    g_socket_client_set_enable_proxy(client, FALSE);
+    for (const auto& [host, port] : places) {
+        g_autoptr(GSocketConnectable) place = g_network_address_new(host.c_str(), port);
+        g_socket_client_connect_async(client, place, stop.get(), [](GObject* client, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<std::weak_ptr<ProxyAttempt>> weak(static_cast<std::weak_ptr<ProxyAttempt>*>(data));
+            g_autoptr(GSocketConnection) connection = g_socket_client_connect_finish(G_SOCKET_CLIENT(client), result, nullptr);
+            auto attempt = weak->lock();
+            if (!attempt || !attempt->done)
+                return;
+            if (connection)
+                attempt->tell(RequestRoute::ProxyReach::Answers);
+            else if (!--attempt->open)
+                attempt->tell(RequestRoute::ProxyReach::Down);
+        }, new std::weak_ptr<ProxyAttempt>(self));
+    }
+}
+}
+
+std::shared_ptr<void> RequestRoute::askProxy(const std::string& url, std::function<void(ProxyReach)> done) const
+{
+    auto attempt = std::make_shared<ProxyAttempt>();
+    attempt->done = std::move(done);
+    // Not known which proxy it is by then: nothing to say against it.
+    attempt->timer = g_timeout_add(2000, [](gpointer data) -> gboolean {
+        auto* attempt = static_cast<ProxyAttempt*>(data);
+        attempt->timer = 0;
+        attempt->tell(attempt->open ? ProxyReach::Down : ProxyReach::None);
+        return G_SOURCE_REMOVE;
+    }, attempt.get());
+    auto* resolver = fResolver ? fResolver.get() : g_proxy_resolver_get_default();
+    g_proxy_resolver_lookup_async(resolver, url.c_str(), attempt->stop.get(), [](GObject* resolver, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<std::weak_ptr<ProxyAttempt>> weak(static_cast<std::weak_ptr<ProxyAttempt>*>(data));
+        g_auto(GStrv) proxies = g_proxy_resolver_lookup_finish(G_PROXY_RESOLVER(resolver), result, nullptr);
+        if (auto attempt = weak->lock(); attempt && attempt->done)
+            attempt->connect(proxies, attempt);
+    }, new std::weak_ptr<ProxyAttempt>(attempt));
+    return attempt;
+}
+
 const ProxySignIn* RequestRoute::signIn(const std::string& proxy) const
 {
     if (fSignIns.empty() || proxy.empty())

@@ -5,6 +5,7 @@
 
 #include <wpe/webkit.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -81,6 +82,14 @@ public:
     const ProxySignIn* signIn(const std::string& proxy) const;
     // For an OwnRequest: gives it the proxy and the name lookup.
     summit::network::RequestWay way() const;
+    // Whether the address's proxies can be reached: None when it (also) goes
+    // without one, or that is not known. Connects to all of them at once,
+    // sends nothing, and answers after 2 seconds at the latest. GIO cannot
+    // say it: it reports a proxy that is down and a site that a working SOCKS
+    // proxy could not reach with the same errors. Main thread; letting go of
+    // the result stops it.
+    enum class ProxyReach { None, Down, Answers };
+    std::shared_ptr<void> askProxy(const std::string& url, std::function<void(ProxyReach)> done) const;
     // For the sync helper and a storage's hosts, which are all https.
     summit::sync::HelperNetwork helperNetwork(const std::vector<std::string>& hosts) const;
 
