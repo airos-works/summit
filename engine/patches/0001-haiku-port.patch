@@ -192956,6 +192956,83 @@ index cfd60b91989f00d7f8d306a58465b4711e286efd..13f3d2496b797c98e038f665f7d36008
 +    session->priv->summitSwitchData = userData;
 +}
 +#endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitDownload.cpp b/Source/WebKit/UIProcess/API/glib/WebKitDownload.cpp
+index 775f6836c3efcbb7dead925b490dc319023ae8c5..76f383e298160b7fb56002e622b721f4c227d26a 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitDownload.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitDownload.cpp
+@@ -100,6 +100,10 @@ struct _WebKitDownloadPrivate {
+     gdouble lastProgress;
+     gdouble lastElapsed;
+     bool allowOverwrite;
++#if USE(SUMMIT)
++    char* (*redirectHandler)(const char*, gpointer) { nullptr };
++    gpointer redirectHandlerData { nullptr };
++#endif
+ };
+ 
+ static std::array<unsigned, LAST_SIGNAL> signals;
+@@ -726,3 +730,29 @@ void webkit_download_set_allow_overwrite(WebKitDownload* download, gboolean allo
+     download->priv->allowOverwrite = allowed;
+     g_object_notify_by_pspec(G_OBJECT(download), sObjProperties[PROP_ALLOW_OVERWRITE]);
+ }
++
++#if USE(SUMMIT)
++// Asked for each address the download is redirected to: the address to load
++// instead, which is freed with g_free(), null for that one, or an empty one to
++// send no request: the caller ends the download then (HTTPS-Only).
++extern "C" WEBKIT_API void webkit_summit_download_set_redirect_handler(WebKitDownload*, char* (*)(const char* uri, gpointer), gpointer userData);
++
++void webkit_summit_download_set_redirect_handler(WebKitDownload* download, char* (*handler)(const char*, gpointer), gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_DOWNLOAD(download));
++    download->priv->redirectHandler = handler;
++    download->priv->redirectHandlerData = userData;
++}
++
++bool webkitDownloadWillRedirectSummit(WebKitDownload* download, ResourceRequest& request)
++{
++    if (!download->priv->redirectHandler)
++        return true;
++    GUniquePtr<char> address(download->priv->redirectHandler(makeUTF8CString(request.url().string()).legacyCStringPointer(), download->priv->redirectHandlerData));
++    if (address && !*address)
++        return false;
++    if (address)
++        request.setURL(URL({ }, String::fromUTF8(address.get()).impl()));
++    return true;
++}
++#endif
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp
+index aeea28955fb669cdf89d7d121a91cbd628d8a949..68cebe8f0ad646f0e05a6d8453305c291427b9d1 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp
+@@ -43,6 +43,12 @@ private:
+     void willSendRequest(DownloadProxy& downloadProxy, ResourceRequest&& request, const ResourceResponse&, CompletionHandler<void(ResourceRequest&&)>&& completionHandler) override
+     {
+         ASSERT(m_download);
++#if USE(SUMMIT)
++        if (!webkitDownloadWillRedirectSummit(m_download.get(), request)) {
++            completionHandler({ });
++            return;
++        }
++#endif
+         if (!request.hasHTTPHeaderField(HTTPHeaderName::UserAgent)) {
+             auto* webView = webkit_download_get_web_view(m_download.get());
+             request.setHTTPUserAgent(webView ? webkitWebViewGetPage(webView).userAgentForURL(request.url()) : WebPageProxy::standardUserAgent());
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitDownloadPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitDownloadPrivate.h
+index 532620cf18e3c9df549d19ad76c6d7d69ebaced1..39f282aa1c7e0d6eb8cac3f64dd929519d77a791 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitDownloadPrivate.h
++++ b/Source/WebKit/UIProcess/API/glib/WebKitDownloadPrivate.h
+@@ -29,6 +29,10 @@
+ 
+ GRefPtr<WebKitDownload> webkitDownloadCreate(WebKit::DownloadProxy&, WebKitWebView* = nullptr);
+ void webkitDownloadStarted(WebKitDownload*);
++#if USE(SUMMIT)
++// Whether the request may be sent.
++bool webkitDownloadWillRedirectSummit(WebKitDownload*, WebCore::ResourceRequest&);
++#endif
+ bool webkitDownloadIsCancelled(WebKitDownload*);
+ void webkitDownloadSetResponse(WebKitDownload*, WebKitURIResponse*);
+ void webkitDownloadNotifyProgress(WebKitDownload*, guint64 bytesReceived);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
 index 7d509824dcf55e53b9aa07761d3891940876e190..6ae5df4e2e627d7a5735af6f0db0aaf11543b0c0 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp

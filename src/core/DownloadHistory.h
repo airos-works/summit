@@ -27,6 +27,8 @@ struct DownloadRecord {
     bool partial = false;
     // Summit stopped while it downloaded, without pausing it (a crash).
     bool interrupted = false;
+    // Asked for with HTTPS-Only on: trying again keeps to it (SecureFile).
+    bool httpsOnly = false;
     // When it started and ended, in seconds since the epoch.
     int64_t started = 0, finished = 0;
     // Whether resuming continues from where it stopped (otherwise it starts

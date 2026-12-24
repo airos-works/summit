@@ -360,6 +360,7 @@ int main()
         DownloadRecord failed = done;
         failed.state = DownloadStatus::State::Failed;
         failed.error = "Transferred a partial file";
+        failed.httpsOnly = true;
         const auto records = DecodeDownloads(EncodeDownloads({paused, active, done, failed}));
         CHECK(records.size() == 4);
         if (records.size() == 4) {
@@ -372,7 +373,8 @@ int main()
                 && records[1].requestURL == records[1].url);
             CHECK(records[2].state == DownloadStatus::State::Succeeded && !records[2].partial && records[2].finished == 1700000100
                 && records[2].expected == -1 && !records[2].CanResume());
-            CHECK(records[3].state == DownloadStatus::State::Failed && records[3].error == "Transferred a partial file");
+            CHECK(records[3].state == DownloadStatus::State::Failed && records[3].error == "Transferred a partial file" && records[3].httpsOnly
+                && !records[2].httpsOnly);
         }
         DownloadRecord unresumable = paused;
         unresumable.acceptsRanges = false;

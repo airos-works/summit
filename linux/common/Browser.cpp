@@ -83,6 +83,9 @@ extern "C" void webkit_summit_web_view_print_to_pdf(WebKitWebView*, guint64 fram
 extern "C" void webkit_summit_set_print_handler(void (*handler)(WebKitWebView*, guint64 frame, gpointer), gpointer userData);
 // Tor windows (#556): the session's every request through tor's SOCKS port
 // (core tor::EngineSettingsJSON), and its fingerprinting protection.
+// The address to load for one the download is redirected to: null for that one,
+// empty for none (the caller ends it then).
+extern "C" void webkit_summit_download_set_redirect_handler(WebKitDownload*, char* (*)(const char* uri, gpointer), gpointer userData);
 extern "C" void webkit_summit_network_session_set_tor(WebKitNetworkSession*, const char* settingsJSON);
 // A network process of the session's own (#515): the Tor session's.
 extern "C" gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession*);
@@ -159,6 +162,7 @@ std::string SafeFileName(const std::string& suggested)
 // On a WebKitDownload: a part of a page, and that its place was asked for.
 constexpr const char* kPagePart = "summit-page-part";
 constexpr const char* kAskedWhere = "summit-asked-where";
+constexpr const char* kFile = "summit-file"; // Browser::FileDownload
 
 // A file that is part of a page (a data: or blob: address) has no name of its
 // own: one from its type, "image.png".
@@ -2565,9 +2569,19 @@ Browser::~Browser()
 void Browser::watchSessionDownloads(WebKitNetworkSession* session)
 {
     g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
-        if (browser->holdDownload(download)) {
+        if (auto* file = Browser::fileOf(download); !(file && file->again) && browser->holdDownload(download)) {
             webkit_download_cancel(download);
             return;
+        }
+        // One the page began: what it is sent on to follows the rule too.
+        if (!Browser::fileOf(download)) {
+            auto* view = webkit_download_get_web_view(download);
+            auto* request = webkit_download_get_request(download);
+            const char* address = request ? webkit_uri_request_get_uri(request) : nullptr;
+            for (auto& window : browser->fWindows)
+                for (auto& tab : window->tabs())
+                    if (view && address && tab->view() == view)
+                        browser->guardFile(download, browser->fileIn(*tab, address));
         }
         // Safe Browsing (#435, #483): nothing from a listed address.
         auto* request = webkit_download_get_request(download);
@@ -2595,12 +2609,9 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             std::filesystem::create_directories(dir, ignored);
             // Save … As (saveLinkAs): where the user chose, overwriting
             // what the save dialog asked about.
-            auto* request = webkit_download_get_request(download);
-            const char* address = request ? webkit_uri_request_get_uri(request) : nullptr;
-            if (auto chosen = address ? browser->fSaveAsTargets.find(address) : browser->fSaveAsTargets.end(); chosen != browser->fSaveAsTargets.end()) {
+            if (auto* file = Browser::fileOf(download); file && !file->saveAs.empty()) {
                 webkit_download_set_allow_overwrite(download, TRUE);
-                webkit_download_set_destination(download, browser->fDownloads->destination(download, chosen->second, true).c_str());
-                browser->fSaveAsTargets.erase(chosen);
+                webkit_download_set_destination(download, browser->fDownloads->destination(download, file->saveAs, true).c_str());
                 return TRUE;
             }
             std::string name = SafeFileName(suggested ? suggested : "");
@@ -2620,6 +2631,9 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             webkit_download_set_destination(download, browser->fDownloads->destination(download, target, false).c_str());
             return TRUE;
         })), browser);
+        // Http after https: the row it has goes on.
+        if (browser->fDownloads->tracks(download))
+            return;
         if (!ask) {
             browser->fDownloads->track(download, webkit_network_session_is_ephemeral(session), session == browser->fTorSession);
             return;
@@ -6198,7 +6212,134 @@ void Browser::downloadAddress(Tab& tab, const std::string& url, bool ask)
     if (PartOfPage(url))
         fPagePartDownloads[url] = ask;
     noteUserGesture();
-    g_autoptr(WebKitDownload) download = webkit_web_view_download_uri(tab.view(), url.c_str());
+    startFile(fileIn(tab, url));
+}
+
+Browser::FileDownload* Browser::fileOf(WebKitDownload* download)
+{
+    return static_cast<FileDownload*>(g_object_get_data(G_OBJECT(download), kFile));
+}
+
+std::unique_ptr<Browser::FileDownload> Browser::FileDownload::following() const
+{
+    auto next = std::make_unique<FileDownload>();
+    next->file = file;
+    next->saveAs = saveAs;
+    next->tab = tab;
+    next->isPrivate = isPrivate;
+    next->again = true;
+    return next;
+}
+
+std::unique_ptr<Browser::FileDownload> Browser::fileIn(const Tab& tab, const std::string& url) const
+{
+    auto wanted = std::make_unique<FileDownload>();
+    wanted->file = summit::SecureFile(url, httpsWindow(tab), siteHttpsOnly(url));
+    wanted->tab = tab.id();
+    wanted->isPrivate = tab.isPrivate();
+    return wanted;
+}
+
+WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
+{
+    const std::string address = wanted->file.Start(fHttpsOnly);
+    const bool tor = wanted->file.From() == summit::HttpsOnly::Window::Tor;
+    WebKitWebView* view = nullptr;
+    for (auto& window : fWindows)
+        if (Tab* tab = window->find(wanted->tab); tab && tab->isTor() == tor)
+            view = tab->view();
+    // A Tor window's goes through tor only, while Tor windows are open.
+    WebKitNetworkSession* files = tor ? fTorSession : session(wanted->isPrivate);
+    if (!view && !files)
+        return nullptr;
+    g_autoptr(WebKitDownload) download = view ? webkit_web_view_download_uri(view, address.c_str()) : webkit_network_session_download_uri(files, address.c_str());
+    if (wanted->file.Upgraded()) {
+        // No answer over https: as long as the engine's HTTPS-First waits for
+        // a page; longer before a question (tor may be slow).
+        auto* waiting = wanted.get();
+        waiting->timer = g_timeout_add(wanted->file.Strict() ? 120000 : 3000, [](gpointer data) -> gboolean {
+            auto* download = WEBKIT_DOWNLOAD(data);
+            auto* file = Browser::fileOf(download);
+            file->timer = 0;
+            if (!webkit_download_get_response(download)) {
+                file->late = true;
+                webkit_download_cancel(download);
+            }
+            return G_SOURCE_REMOVE;
+        }, download);
+    }
+    guardFile(download, std::move(wanted));
+    // The engine keeps it while it runs.
+    return download;
+}
+
+void Browser::guardFile(WebKitDownload* download, std::unique_ptr<FileDownload> wanted)
+{
+    g_object_set_data_full(G_OBJECT(download), kFile, wanted.release(), [](gpointer data) { delete static_cast<FileDownload*>(data); });
+    webkit_summit_download_set_redirect_handler(download, [](const char* url, gpointer data) -> char* {
+        auto* download = WEBKIT_DOWNLOAD(data);
+        auto* file = Browser::fileOf(download);
+        if (file->file.Redirect(sShared->fHttpsOnly, url))
+            return nullptr;
+        file->stopped = true;
+        webkit_download_cancel(download);
+        return g_strdup("");
+    }, download);
+    // Before the list's own (Downloads::watch).
+    g_signal_connect(download, "failed", G_CALLBACK((+[](WebKitDownload* download, GError* error, Browser* browser) {
+        browser->fileFailed(download, *Browser::fileOf(download), g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER));
+    })), this);
+}
+
+void Browser::fileFailed(WebKitDownload* download, FileDownload& file, bool byPerson)
+{
+    using Next = summit::SecureFile::Next;
+    if (file.timer)
+        g_source_remove(std::exchange(file.timer, 0));
+    if (byPerson && !file.late && !file.stopped)
+        return;
+    const Next next = file.stopped ? Next::Ask : file.file.Failed(webkit_download_get_response(download));
+    if (next == Next::LoadHttp) {
+        if (auto* fresh = startFile(file.following()))
+            fDownloads->replace(download, fresh);
+        return;
+    }
+    if (next != Next::Ask)
+        return;
+    const uint64_t item = fDownloads->stopped(download, "No secure connection to " + file.file.AskedHost());
+    // Not inside the engine's signal: a question may run its own loop.
+    auto* ask = new std::function<void()>([this, item, again = std::shared_ptr<FileDownload>(file.following())] { askAboutFile(item, again); });
+    g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+        (*static_cast<std::function<void()>*>(data))();
+        return G_SOURCE_REMOVE;
+    }, ask, [](gpointer data) { delete static_cast<std::function<void()>*>(data); });
+}
+
+// In its window, or another of the same kind. Without one it stays in the list
+// as failed; Try Again asks again.
+void Browser::askAboutFile(uint64_t item, std::shared_ptr<FileDownload> file)
+{
+    const bool tor = file->file.From() == summit::HttpsOnly::Window::Tor;
+    Window* asker = nullptr;
+    for (auto& window : fWindows) {
+        if (window->isTor() != tor || !window->delegate())
+            continue;
+        if (window->find(file->tab)) {
+            asker = window.get();
+            break;
+        }
+        if (!asker || window.get() == focusedWindow())
+            asker = window.get();
+    }
+    if (!asker)
+        return;
+    asker->delegate()->confirm(file->file.Title(), file->file.Text(), "Download", [this, item, file](bool yes) {
+        if (!yes)
+            return;
+        file->file.Allow();
+        if (startFile(file->following()))
+            fDownloads->remove(item);
+    });
 }
 
 void Browser::saveLinkAs(Tab& tab, const std::string& url)
@@ -6231,8 +6372,10 @@ void Browser::saveLinkAs(Tab& tab, const std::string& url)
             return;
         for (auto& window : windows())
             if (Tab* tab = window->find(tabId); tab && tab->view()) {
-                fSaveAsTargets[url] = path;
-                downloadAddress(*tab, url);
+                auto wanted = fileIn(*tab, url);
+                wanted->saveAs = path;
+                noteUserGesture();
+                startFile(std::move(wanted));
                 return;
             }
     });
@@ -6520,7 +6663,7 @@ void Browser::savePageIn(Window& window)
     const std::string type = mime ? mime : "";
     if (type != "text/html" && type != "application/xhtml+xml") {
         noteUserGesture();
-        webkit_web_view_download_uri(tab->fView, tab->fUrl.c_str());
+        startFile(fileIn(*tab, tab->fUrl));
         return;
     }
     const uint64_t windowID = window.id(), tabID = tab->id();
@@ -9369,7 +9512,7 @@ bool Browser::holdDownload(WebKitDownload* download)
     const char* uri = request ? webkit_uri_request_get_uri(request) : nullptr;
     auto& held = fHeldDownloads[site];
     if (uri && held.size() < 20)
-        held.emplace_back(tab->fId, uri);
+        held.push_back(fileIn(*tab, uri));
     if (held.size() > 1 || !tab->fWindow->delegate())
         return true;
     g_message("Summit: %s wants to download multiple files: held", log::Site(site));
@@ -9381,12 +9524,8 @@ bool Browser::holdDownload(WebKitDownload* download)
             fHeldDownloads.erase(site);
             if (!allow)
                 return;
-            for (const auto& [id, url] : held) {
-                for (auto& window : fWindows) {
-                    if (Tab* tab = window->find(id); tab && tab->fView)
-                        webkit_web_view_download_uri(tab->fView, url.c_str());
-                }
-            }
+            for (const auto& file : held)
+                startFile(file->following());
         });
     return true;
 }

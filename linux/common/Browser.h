@@ -2025,6 +2025,29 @@ public:
     // Download Image and Download Linked File: to the downloads folder, or
     // where the person says.
     void downloadAddress(Tab&, const std::string& url, bool ask = false);
+    // A file to download by the rule of the window it was asked for in
+    // (core/HttpsOnly.h, SecureFile), and where it is to be saved if the
+    // person chose that.
+    struct FileDownload {
+        summit::SecureFile file;
+        std::string saveAs;
+        uint64_t tab = 0;
+        bool isPrivate = false;
+        // It follows from one the person or the page began: not another one.
+        bool again = false;
+        // Ended by Summit: no answer in time, or on the way to http.
+        bool late = false, stopped = false;
+        guint timer = 0;
+        FileDownload() = default;
+        FileDownload(const FileDownload&) = delete;
+        ~FileDownload() { if (timer) g_source_remove(timer); }
+        // The same file, to be asked for once more.
+        std::unique_ptr<FileDownload> following() const;
+    };
+    static FileDownload* fileOf(WebKitDownload*);
+    // In the tab, or once that has gone in its session. Null when that has too.
+    WebKitDownload* startFile(std::unique_ptr<FileDownload>);
+    std::unique_ptr<FileDownload> fileIn(const Tab&, const std::string& url) const;
     // Open Link in New Private Window (as air/OS's).
     Window* openInPrivateWindow(const std::string& url);
     Window* openInPrivateWindow(const std::vector<std::string>& urls); // one window, the first in front
@@ -2381,9 +2404,6 @@ private:
     void askOffTheRecord(Tab&, const std::string& url, const char* reason);
     void startOffTheRecord(Tab&, const std::string& url);
     void moveTabToVisit(Tab&, std::shared_ptr<OffTheRecordVisit>, const std::string& url);
-    // Save As destinations (saveLinkAs) by address, taken by the download's
-    // decide-destination.
-    std::map<std::string, std::string> fSaveAsTargets;
     // Parts of a page (data: and blob:) about to be downloaded; true: ask where.
     std::map<std::string, bool> fPagePartDownloads;
     void askWhereToSave(WebKitDownload*, const std::filesystem::path& suggested);
@@ -2547,7 +2567,10 @@ private:
     uint64_t fGestures = 1;
     std::map<std::string, bool> fDownloadSites; // site: allowed
     std::map<uint64_t, uint64_t> fLastDownloadGesture; // tab id: fGestures then
-    std::map<std::string, std::vector<std::pair<uint64_t, std::string>>> fHeldDownloads; // site: tab id, address
+    std::map<std::string, std::vector<std::shared_ptr<FileDownload>>> fHeldDownloads; // by site
+    void guardFile(WebKitDownload*, std::unique_ptr<FileDownload>);
+    void fileFailed(WebKitDownload*, FileDownload&, bool byPerson);
+    void askAboutFile(uint64_t item, std::shared_ptr<FileDownload>);
 
     static Browser* sShared;
     summit::Profile fProfile;

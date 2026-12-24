@@ -33,6 +33,8 @@ public:
         int64_t sampleTime = 0;
         uint64_t sampleBytes = 0;
         bool cancelled = false;
+        // Why Summit ended it (stopped).
+        std::string stopped;
         // When extensions last heard of its progress (ms).
         int64_t reported = 0;
         // The page it was downloaded from (normal windows; #436).
@@ -50,6 +52,11 @@ public:
     void load(const std::filesystem::path& file);
     // A download the engine started (in a private window's session or not).
     void track(WebKitDownload*, bool isPrivate, bool isTor = false);
+    bool tracks(WebKitDownload* download) { return itemFor(download); }
+    // Its row goes on with another download of the same file.
+    void replace(WebKitDownload*, WebKitDownload* next);
+    // Summit ends it, and says why in its row; 0 when it has none.
+    uint64_t stopped(WebKitDownload*, const std::string& why);
 
     // The file the engine writes for a download that goes to TARGET.
     std::string destination(WebKitDownload*, const std::filesystem::path& target, bool overwrite);
@@ -78,6 +85,7 @@ private:
     Item* findItem(uint64_t id);
     Item* itemFor(WebKitDownload*);
     void finish(Item&);
+    void watch(WebKitDownload*);
     // Tells extensions (chrome.downloads) of a normal window's download.
     void report(Item&, const char* event);
     void changedSoon();

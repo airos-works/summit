@@ -744,6 +744,9 @@ supported (the network process there has no PAC evaluator).
   are exempt. The shield panel says whether the page came over HTTPS and
   offers **Only HTTPS** for the site; turning it back on ends an earlier
   Continue choice.
+  On Linux downloads follow both rules (`SecureFile`, `src/core/HttpsOnly.h`):
+  https first, then http without a question, or with HTTPS-Only a question
+  for that one file.
 - **HSTS** (#407): Chromium's preload list ships as a resource, and
   `Strict-Transport-Security` is honoured over trusted https from the
   top-level site only. Stores are per session (the profile and containers

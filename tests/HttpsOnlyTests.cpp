@@ -81,5 +81,46 @@ int main()
     Expect(loads == 20, "an address that changes each time");
 
     if (!failures) std::cout << "https only: all passed\n";
+    // Files.
+    using summit::SecureFile;
+    using Next = SecureFile::Next;
+    {
+        HttpsOnly rule;
+        SecureFile tor("http://example.com/f.zip", Window::Tor, false);
+        Expect(tor.Start(rule) == "https://example.com/f.zip" && tor.Upgraded(), "a file in a Tor window: https first");
+        Expect(tor.Failed(true) == Next::Nothing, "a file the server refused is not asked for over http");
+        Expect(tor.Failed(false) == Next::Ask && tor.AskedHost() == "example.com", "no https: a question");
+        Expect(tor.Start(rule) == "https://example.com/f.zip", "and https again without an answer to it");
+        tor.Failed(false);
+        tor.Allow();
+        Expect(tor.Start(rule) == "http://example.com/f.zip" && !tor.Upgraded(), "http after a yes");
+        Expect(tor.Failed(false) == Next::Nothing, "and then it has failed");
+        Expect(tor.Redirect(rule, "http://example.com/g.zip"), "the host that was allowed");
+        Expect(!tor.Redirect(rule, "http://files.example.net/g.zip") && tor.AskedHost() == "files.example.net", "another host is asked about");
+        Expect(rule.AddressInstead("http://example.com/", Window::Tor, false).has_value(), "a yes is for the file, not for the site's pages");
+
+        SecureFile sent("https://example.com/get", Window::Tor, false);
+        Expect(sent.Start(rule) == "https://example.com/get" && !sent.Upgraded(), "https as it is");
+        Expect(sent.Redirect(rule, "https://b.example/") && !sent.Redirect(rule, "http://b.example/"), "sent on to http: a question");
+        sent.Allow();
+        Expect(sent.Start(rule) == "https://example.com/get" && sent.Redirect(rule, "http://b.example/"), "a yes lets it go there");
+        Expect(sent.Failed(false) == Next::Nothing, "an https address that fails is not tried over http");
+        SecureFile onion("http://abc.onion/f", Window::Tor, false);
+        Expect(onion.Start(rule) == "http://abc.onion/f" && onion.Redirect(rule, "http://def.onion/"), "onion sites");
+
+        SecureFile only("http://example.com/f", Window::Ordinary, true);
+        Expect(only.Start(rule) == "https://example.com/f" && only.Failed(false) == Next::Ask, "HTTPS-Only asks too");
+        SecureFile plain("http://example.com/f", Window::Ordinary, false);
+        Expect(plain.Start(rule) == "https://example.com/f" && plain.Failed(false) == Next::LoadHttp, "otherwise http without a question");
+        Expect(plain.Start(rule) == "http://example.com/f" && plain.Failed(false) == Next::Nothing, "once");
+        Expect(plain.Redirect(rule, "http://b.example/"), "and redirects as they are");
+        Expect(SecureFile("http://example.com:8080/f", Window::Ordinary, false).Start(rule) == "http://example.com:8080/f", "a port of its own");
+        Expect(SecureFile("http://example.com/f:1", Window::Ordinary, false).Start(rule) == "https://example.com/f:1", "a colon in the path is no port");
+        Expect(SecureFile("http://example.com:8080/f", Window::Ordinary, true).Start(rule) == "https://example.com:8080/f", "HTTPS-Only: with a port too");
+        Expect(SecureFile("http://192.168.1.1/f", Window::Ordinary, true).Start(rule) == "http://192.168.1.1/f", "the local network");
+        rule.Allow("http://example.com/", Window::Tor);
+        Expect(SecureFile("http://example.com/f", Window::Tor, false).Start(rule) == "http://example.com/f", "a site with a Continue, as its pages");
+    }
+
     return failures ? 1 : 0;
 }

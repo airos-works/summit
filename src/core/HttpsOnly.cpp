@@ -87,4 +87,52 @@ void HttpsOnlyRounds::Reset()
     fLoads.clear();
     fLast.clear();
 }
+
+std::string SecureFile::Start(const HttpsOnly& rule)
+{
+    fUpgraded = false;
+    fAsked.clear();
+    if (fHttpHosts.contains(Host(fURL))) return fURL;
+    const auto secure = rule.AddressInstead(fURL, fWindow, true);
+    if (!secure) return fURL;
+    // A port of its own speaks http there, most likely (HTTPS-Only asks).
+    if (!fStrict) {
+        const size_t end = secure->find('/', 8), at = secure->substr(0, end).rfind('@');
+        if (secure->substr(0, end).find(':', at == std::string::npos ? 8 : at) != std::string::npos) return fURL;
+    }
+    fUpgraded = true;
+    return *secure;
+}
+
+SecureFile::Next SecureFile::Failed(bool answered)
+{
+    if (!fUpgraded || answered) return Next::Nothing;
+    fAsked = Host(fURL);
+    if (fStrict) return Next::Ask;
+    Allow();
+    return Next::LoadHttp;
+}
+
+bool SecureFile::Redirect(const HttpsOnly& rule, const std::string& url)
+{
+    if (!fStrict || fHttpHosts.contains(Host(url)) || !rule.AddressInstead(url, fWindow, true)) return true;
+    fAsked = Host(url);
+    return false;
+}
+
+std::string SecureFile::Title() const
+{
+    return "Download from " + fAsked + " without a secure connection?";
+}
+
+std::string SecureFile::Text() const
+{
+    return "The file would come from " + fAsked + " over http, which is not a secure connection. Others on the way can read it and "
+        "change it.";
+}
+
+void SecureFile::Allow()
+{
+    if (!fAsked.empty()) fHttpHosts.insert(fAsked);
+}
 }

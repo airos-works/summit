@@ -156,6 +156,11 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         const char* uri = webkit_uri_request_get_uri(request);
         item->record.url = item->record.requestURL = uri ? uri : "";
     }
+    // The address asked for, which trying again starts from.
+    if (auto* file = Browser::fileOf(download); file && !file->file.URL().empty()) {
+        item->record.requestURL = file->file.URL();
+        item->record.httpsOnly = file->file.Strict();
+    }
     if (auto* view = webkit_download_get_web_view(download); view && !isPrivate) {
         for (auto& window : Browser::shared().windows())
             for (auto& tab : window->tabs())
@@ -165,6 +170,22 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
     item->record.started = Now();
     item->sampleTime = NowMs();
 
+    watch(download);
+
+    report(*item, "started");
+    fItems.insert(fItems.begin(), std::move(item));
+    while (fItems.size() > kKept && fItems.back()->record.state != State::Active)
+        fItems.pop_back();
+    save();
+    notify();
+    // The window in use shows its list, unless an extension took over
+    // showing downloads (downloads.setUiOptions).
+    if (auto* window = fBrowser.focusedWindow(); window && window->delegate() && !fBrowser.extensions().downloadUIHidden())
+        window->delegate()->downloadStarted();
+}
+
+void Downloads::watch(WebKitDownload* download)
+{
     g_signal_connect(download, "created-destination", G_CALLBACK(+[](WebKitDownload* download, const char* destination, Downloads* self) {
         if (auto* item = self->itemFor(download)) {
             // WPE 2.0 gives a path (older APIs gave a file: URI).
@@ -206,7 +227,7 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         auto* item = self->itemFor(download);
         if (!item)
             return;
-        bool cancelled = item->cancelled || g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER);
+        bool cancelled = item->stopped.empty() && (item->cancelled || g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER));
         item->record.state = cancelled ? State::Cancelled : State::Failed;
         item->record.error = cancelled ? std::string() : std::string(error && error->message ? error->message : "The download failed");
         if (!cancelled) {
@@ -215,6 +236,8 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
             // fail, and the network library's words for that are its own (#777).
             if (item->record.received && !g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_DESTINATION))
                 item->record.error = "Connection lost";
+            if (!item->stopped.empty())
+                item->record.error = item->stopped;
         }
         // The partial file is no use without a way to continue it.
         if (item->held)
@@ -228,17 +251,27 @@ void Downloads::track(WebKitDownload* download, bool isPrivate, bool isTor)
         if (auto* item = self->itemFor(download))
             self->finish(*item);
     }), this);
+}
 
-    report(*item, "started");
-    fItems.insert(fItems.begin(), std::move(item));
-    while (fItems.size() > kKept && fItems.back()->record.state != State::Active)
-        fItems.pop_back();
-    save();
-    notify();
-    // The window in use shows its list, unless an extension took over
-    // showing downloads (downloads.setUiOptions).
-    if (auto* window = fBrowser.focusedWindow(); window && window->delegate() && !fBrowser.extensions().downloadUIHidden())
-        window->delegate()->downloadStarted();
+void Downloads::replace(WebKitDownload* download, WebKitDownload* next)
+{
+    auto* item = itemFor(download);
+    if (!item)
+        return;
+    g_signal_handlers_disconnect_by_data(download, this);
+    g_object_unref(download);
+    item->download = WEBKIT_DOWNLOAD(g_object_ref(next));
+    item->sampleTime = NowMs();
+    watch(next);
+}
+
+uint64_t Downloads::stopped(WebKitDownload* download, const std::string& why)
+{
+    auto* item = itemFor(download);
+    if (!item)
+        return 0;
+    item->stopped = why;
+    return item->id;
 }
 
 std::string Downloads::destination(WebKitDownload* download, const std::filesystem::path& target, bool overwrite)
@@ -350,9 +383,13 @@ void Downloads::retry(uint64_t id)
     WebKitNetworkSession* session = isTor ? fBrowser.fTorSession : fBrowser.session(isPrivate);
     if (!session)
         return;
+    auto wanted = std::make_unique<Browser::FileDownload>();
+    wanted->file = summit::SecureFile(url, isTor ? summit::HttpsOnly::Window::Tor : summit::HttpsOnly::Window::Ordinary,
+        item->record.httpsOnly || fBrowser.siteHttpsOnly(url));
+    wanted->isPrivate = isPrivate;
     // The download made again takes its place at the top of the list.
     remove(id);
-    webkit_network_session_download_uri(session, url.c_str());
+    fBrowser.startFile(std::move(wanted));
 }
 
 void Downloads::open(uint64_t id)

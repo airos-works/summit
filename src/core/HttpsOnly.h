@@ -55,6 +55,45 @@ private:
     std::string fLast;
 };
 
+// One file to download, by the same rule as pages: over https first. When that
+// fails, or an https address leads to an http one, a Tor window and HTTPS-Only
+// ask (strict); otherwise the http address is loaded without a word, as
+// HTTPS-First does. It keeps the rule of the window it was asked for in, also
+// when it is held, or tried again after that window has closed.
+class SecureFile {
+public:
+    using Window = HttpsOnly::Window;
+    enum class Next { Nothing, LoadHttp, Ask };
+
+    SecureFile() = default;
+    SecureFile(const std::string& url, Window window, bool chosen)
+        : fURL(url), fWindow(window), fStrict(window == Window::Tor || chosen) { }
+
+    const std::string& URL() const { return fURL; }
+    Window From() const { return fWindow; }
+    bool Strict() const { return fStrict; }
+    // The address to ask for now.
+    std::string Start(const HttpsOnly&);
+    // Whether that was https in place of http.
+    bool Upgraded() const { return fUpgraded; }
+    // It ended without a file. answered: the server had answered it.
+    Next Failed(bool answered);
+    // It is sent on to url: whether it may go there. false: end it, and ask.
+    bool Redirect(const HttpsOnly&, const std::string& url);
+    // The question, and the person's yes: this file may come over http from
+    // the host asked about. Start again then.
+    std::string AskedHost() const { return fAsked; }
+    std::string Title() const;
+    std::string Text() const;
+    void Allow();
+
+private:
+    std::string fURL, fAsked;
+    std::set<std::string> fHttpHosts;
+    Window fWindow = Window::Ordinary;
+    bool fStrict = false, fUpgraded = false;
+};
+
 // Hosts that have no certificate a browser trusts, and are left alone in
 // ordinary windows: this computer, the local network (single-label names,
 // .local and the other home suffixes, addresses) and onion sites. In a Tor
