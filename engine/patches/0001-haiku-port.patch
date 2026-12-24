@@ -40404,6 +40404,28 @@ index 45f3e2ed2240c4bfed2b46a7869050fd32b5d715..384d6305f37c62f7b6cecc16a2871218
      if (insertionType.treeScopeChanged && isInShadowTree()) {
          if (RefPtr shadowRoot = containingShadowRoot())
              shadowRoot->addSlotElementByName(attributeWithoutSynchronization(nameAttr), *this);
+diff --git a/Source/WebCore/html/HTMLTitleElement.cpp b/Source/WebCore/html/HTMLTitleElement.cpp
+index 57d757115adc6c9122da90a0df6450b8d73b2cbe..07db30bab31b44dbb07ee600bc158e62c0a1646d 100644
+--- a/Source/WebCore/html/HTMLTitleElement.cpp
++++ b/Source/WebCore/html/HTMLTitleElement.cpp
+@@ -101,9 +101,17 @@ StringWithDirection HTMLTitleElement::computedTextWithDirection()
+     ASSERT(isConnected());
+     if (!firstChild())
+         return { };
++#if USE(SUMMIT)
++    // The title is read while the page's head is parsed. Its computed style made
++    // the engine build the rules of every style sheet there was so far, thrown
++    // away when the next one arrived (89 ms on a phone for a page on GitHub).
++    // The dir attributes say the same, except for a CSS direction on <title>.
++    auto direction = effectiveTextDirection();
++#else
+     auto direction = TextDirection::LTR;
+     if (CheckedPtr computedStyle = this->computedStyle())
+         direction = computedStyle->writingMode().computedTextDirection();
++#endif
+     return { text(), direction };
+ }
+ 
 diff --git a/Source/WebCore/html/HTMLVideoElement.cpp b/Source/WebCore/html/HTMLVideoElement.cpp
 index 5523ad633c7627dd79e7b8ae059a393ae4adeb71..3fad0570cb4241b028314687436cb13395694035 100644
 --- a/Source/WebCore/html/HTMLVideoElement.cpp
@@ -50160,7 +50182,7 @@ index e334bd2ff7f0b9a74906f9caf23de63279d4c7b6..65950582bd2e3b0fc3a79b226720559c
      }
  
 diff --git a/Source/WebCore/page/Page.cpp b/Source/WebCore/page/Page.cpp
-index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f396b5575 100644
+index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..953b1df196861ca6a8d89f355b8f670a9a3276fc 100644
 --- a/Source/WebCore/page/Page.cpp
 +++ b/Source/WebCore/page/Page.cpp
 @@ -93,6 +93,10 @@
@@ -50199,7 +50221,26 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  #include <wtf/text/MakeString.h>
  #include <wtf/text/StringHash.h>
  #include <wtf/text/TextStream.h>
-@@ -2627,6 +2635,97 @@ void Page::enumerateLocalFrameGeometry(NOESCAPE const Function<void(LocalFrame&,
+@@ -1893,8 +1901,17 @@ void Page::setPageScaleFactor(float scale, const IntPoint& origin, bool inStable
+             if (!delegatesScaling()) {
+                 view->setNeedsLayoutAfterViewConfigurationChange();
+ 
+-                if (RefPtr doc = rootFrame->document())
++                if (RefPtr doc = rootFrame->document()) {
++#if USE(SUMMIT)
++                    // The viewport tag sets the scale while the page's head is parsed.
++                    // Without a body there is nothing to show yet, and the first
++                    // rendering resolves all style anyway: only note that it must.
++                    if (!doc->bodyOrFrameset())
++                        doc->scheduleFullStyleRebuild();
++                    else
++#endif
+                     doc->resolveStyle(Document::ResolveStyleType::Rebuild);
++                }
+ 
+                 // Transform change on RenderView doesn't trigger repaint on non-composited contents.
+                 view->invalidateRect(IntRect(LayoutRect::infiniteRect()));
+@@ -2627,6 +2644,97 @@ void Page::enumerateLocalFrameGeometry(NOESCAPE const Function<void(LocalFrame&,
      });
  }
  
@@ -50297,7 +50338,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  // https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering
  void Page::updateRendering()
  {
-@@ -2645,6 +2744,9 @@ void Page::updateRendering()
+@@ -2645,6 +2753,9 @@ void Page::updateRendering()
          return;
      }
  
@@ -50307,7 +50348,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
      m_lastRenderingUpdateTimestamp = MonotonicTime::now();
      m_renderingUpdateIsScheduled = false;
  
-@@ -2653,6 +2755,7 @@ void Page::updateRendering()
+@@ -2653,6 +2764,7 @@ void Page::updateRendering()
          tracePoint(RenderingUpdateStart);
  
      layoutIfNeeded();
@@ -50315,7 +50356,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  
      auto runProcessingStep = [&](RenderingUpdateStep step, NOESCAPE const Function<void(Document&)>& perDocumentFunction) {
          m_renderingUpdateRemainingSteps.last().remove(step);
-@@ -2663,6 +2766,7 @@ void Page::updateRendering()
+@@ -2663,6 +2775,7 @@ void Page::updateRendering()
          if (RefPtr frame = document.frame())
              frame->loader().restoreScrollPositionAndViewStateNowIfNeeded();
      });
@@ -50323,7 +50364,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  
  #if ENABLE(ASYNC_SCROLLING)
      if (RefPtr scrollingCoordinator = this->scrollingCoordinator())
-@@ -2675,37 +2779,55 @@ void Page::updateRendering()
+@@ -2675,37 +2788,55 @@ void Page::updateRendering()
          protect(document.window())->freezeNowTimestamp();
          initialDocuments.append(document);
      });
@@ -50379,7 +50420,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  
  #if ENABLE(FULLSCREEN_API)
      runProcessingStep(RenderingUpdateStep::Fullscreen, [] (Document& document) {
-@@ -2714,35 +2836,42 @@ void Page::updateRendering()
+@@ -2714,35 +2845,42 @@ void Page::updateRendering()
  #else
      m_renderingUpdateRemainingSteps.last().remove(RenderingUpdateStep::Fullscreen);
  #endif
@@ -50424,7 +50465,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  
      runProcessingStep(RenderingUpdateStep::FocusFixup, [&] (Document& document) {
          if (RefPtr focusedElement = document.focusedElement()) {
-@@ -2752,32 +2881,39 @@ void Page::updateRendering()
+@@ -2752,32 +2890,39 @@ void Page::updateRendering()
              }
          }
      });
@@ -50464,7 +50505,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  
      for (auto& document : initialDocuments) {
          if (document && document->window())
-@@ -2791,14 +2927,22 @@ void Page::updateRendering()
+@@ -2791,14 +2936,22 @@ void Page::updateRendering()
  
      if (m_isTrackingRenderingUpdates)
          ++m_renderingUpdateCount;
@@ -50487,7 +50528,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  void Page::isolatedUpdateRendering()
  {
      LOG(EventLoop, "Page %p isolatedUpdateRendering()", this);
-@@ -2950,9 +3094,32 @@ void Page::finalizeRenderingUpdate(OptionSet<FinalizeRenderingUpdateFlags> flags
+@@ -2950,9 +3103,32 @@ void Page::finalizeRenderingUpdate(OptionSet<FinalizeRenderingUpdateFlags> flags
      renderingUpdateCompleted();
  }
  
@@ -50520,7 +50561,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  
      ASSERT(rootFrame.isRootFrame());
      ASSERT_WITH_MESSAGE(rootFrame.isMainFrame() || !rootFrame.document() || rootFrame.document()->backForwardCacheState() == Document::NotInBackForwardCache, "A cached local root must not stay in Page::rootFrames()");
-@@ -3993,8 +4160,42 @@ void Page::setIsVisible(bool isVisible)
+@@ -3993,8 +4169,42 @@ void Page::setIsVisible(bool isVisible)
      setActivityState(state);
  }
  
@@ -50563,7 +50604,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
      // FIXME: The visibility state should be stored on the top-level document.
      // https://bugs.webkit.org/show_bug.cgi?id=116769
  
-@@ -5350,7 +5551,11 @@ void Page::configureLoggingChannel(const String& channelName, WTFLogChannelState
+@@ -5350,7 +5560,11 @@ void Page::configureLoggingChannel(const String& channelName, WTFLogChannelState
  
  #if USE(LIBWEBRTC)
          RefPtr localMainFrame = dynamicDowncast<LocalFrame>(m_mainFrame.get());
@@ -50576,7 +50617,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
              webRTCProvider().setLoggingLevel(LogWebRTC.level);
  #endif
      }
-@@ -5427,6 +5632,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
+@@ -5427,6 +5641,20 @@ OptionSet<FilterRenderingMode> Page::preferredFilterRenderingModes(const Graphic
          modes.add(FilterRenderingMode::Accelerated);
  #endif
  
@@ -50597,7 +50638,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
      UNUSED_PARAM(context);
      UNUSED_PARAM(isRenderingSVGFilter);
  
-@@ -6395,8 +6614,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
+@@ -6395,8 +6623,15 @@ bool Page::requiresScriptTrackingPrivacyProtections(const URL& scriptURL) const
          if (document->quirks().needsConsistentQueryParameterFilteringQuirkForScript(scriptURL))
              return true;
      }
@@ -50613,7 +50654,7 @@ index 5cf294c5d5d3bb19c2ecc681f2055b7e3e738d89..f2cfbc94d816a920b6c4543957ac880f
  
      return chrome().client().requiresScriptTrackingPrivacyProtections(scriptURL, protect(mainFrameOrigin()));
  }
-@@ -6426,6 +6652,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
+@@ -6426,6 +6661,12 @@ void Page::applyWindowFeatures(const WindowFeatures& features)
  
      // FIXME: We should reconcile the initialization of viewport arguments between iOS and non-IOS.
  #if !PLATFORM(IOS_FAMILY)
@@ -53281,13 +53322,46 @@ index d42424676eec9e2348e87eb0f5e98e26f8dbafbc..2fc0b17fb640ddab6ae008fd84489b6f
      void scrollingTreeNodeScrollUpdated(ScrollingTreeScrollingNode&, ScrollUpdateType);
  
 diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
-index 2ed7d36c89629fb7899ad4b6bcdf348b628f4b50..d5b421b0ceded4451136c81e5f5d02226467ff74 100644
+index 2ed7d36c89629fb7899ad4b6bcdf348b628f4b50..9739a0cd8c04ed4be049b7346a71c1a844a91298 100644
 --- a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
 +++ b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.cpp
-@@ -183,6 +183,12 @@ void ThreadedScrollingTreeScrollingNodeDelegate::willStartAnimatedScroll()
+@@ -176,13 +176,45 @@ float ThreadedScrollingTreeScrollingNodeDelegate::pageScaleFactor() const
+     return 1;
+ }
+ 
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++void ThreadedScrollingTreeScrollingNodeDelegate::handleTouchScrollEventSummit(const PlatformWheelEvent& wheelEvent, NOESCAPE const Function<void()>& handleEvent)
++{
++    // Each movement of the finger runs a short animation of its own, and the
++    // glide is one more. Only the first start and the last end are reported.
++    // Before, the page got a scrollend event for nearly every movement.
++    {
++        SetForScope isInTouchScrollEvent(m_isInTouchScrollEvent, true);
++        updateUserScrollInProgressForEvent(wheelEvent);
++        handleEvent();
++    }
++
++    if (m_touchScrollStarted && !m_scrollController.isUserScrollInProgress() && !m_scrollController.isAnimatingScrollSummit())
++        didStopAnimatedScroll();
++}
++#endif
++
+ void ThreadedScrollingTreeScrollingNodeDelegate::willStartAnimatedScroll()
+ {
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++    if (std::exchange(m_touchScrollStarted, m_isInTouchScrollEvent) && m_isInTouchScrollEvent)
++        return;
++#endif
+     scrollingNode()->willStartAnimatedScroll();
+ }
  
  void ThreadedScrollingTreeScrollingNodeDelegate::didStopAnimatedScroll()
  {
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++    if (m_touchScrollStarted && (m_isInTouchScrollEvent || m_scrollController.isUserScrollInProgress()))
++        return;
++    m_touchScrollStarted = false;
++#endif
 +#if USE(SUMMIT)
 +    // The gesture's last event left the scroll snap in progress, as its glide
 +    // was running. Nothing ended that: a snapping page that was scrolled with
@@ -53297,7 +53371,7 @@ index 2ed7d36c89629fb7899ad4b6bcdf348b628f4b50..d5b421b0ceded4451136c81e5f5d0222
      scrollingNode()->didStopAnimatedScroll();
  }
  
-@@ -245,6 +251,12 @@ void ThreadedScrollingTreeScrollingNodeDelegate::removeWheelEventTestCompletionD
+@@ -245,6 +277,12 @@ void ThreadedScrollingTreeScrollingNodeDelegate::removeWheelEventTestCompletionD
  
  FloatPoint ThreadedScrollingTreeScrollingNodeDelegate::adjustedScrollPosition(const FloatPoint& position) const
  {
@@ -53310,6 +53384,26 @@ index 2ed7d36c89629fb7899ad4b6bcdf348b628f4b50..d5b421b0ceded4451136c81e5f5d0222
      return { roundf(position.x()), roundf(position.y()) };
  }
  
+diff --git a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.h b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.h
+index 74dd139e6e3f32ee13e1d6d116aad21e816014e6..0f5c0a9f990648eb1f1e929075dcb8c14d1b89e8 100644
+--- a/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.h
++++ b/Source/WebCore/page/scrolling/ThreadedScrollingTreeScrollingNodeDelegate.h
+@@ -99,6 +99,15 @@ protected:
+     void handleKeyboardScrollRequest(const RequestedKeyboardScrollData&) override;
+ 
+     ScrollingEffectsController m_scrollController;
++
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++    // Summit (#861): a finger scroll is one scroll for the page, from its first
++    // movement to the end of its glide.
++    void handleTouchScrollEventSummit(const PlatformWheelEvent&, NOESCAPE const Function<void()>&);
++
++    bool m_touchScrollStarted { false };
++    bool m_isInTouchScrollEvent { false };
++#endif
+ };
+ 
+ } // namespace WebCore
 diff --git a/Source/WebCore/page/scrolling/coordinated/ScrollerCoordinated.cpp b/Source/WebCore/page/scrolling/coordinated/ScrollerCoordinated.cpp
 index 164d435227d9d304aa18e909f94fac9c0c4bf3ca..97d87e91121d7b1e55f637956fed061acffc50a9 100644
 --- a/Source/WebCore/page/scrolling/coordinated/ScrollerCoordinated.cpp
@@ -53651,6 +53745,27 @@ index 96357fc07b5a521d3d8446a5c787dd2ed976f0f0..a7984d882aee268c6d49816ecdec153b
  
      delegate().updateVisibleLengths();
  }
+diff --git a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeScrollingNodeDelegateCoordinated.cpp b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeScrollingNodeDelegateCoordinated.cpp
+index 76fdb0c24bffa7f0ad53161f50457d1df6fdbd87..de62f75bf6ad2fb452ce128f26d924c31b08bb54 100644
+--- a/Source/WebCore/page/scrolling/coordinated/ScrollingTreeScrollingNodeDelegateCoordinated.cpp
++++ b/Source/WebCore/page/scrolling/coordinated/ScrollingTreeScrollingNodeDelegateCoordinated.cpp
+@@ -65,6 +65,16 @@ bool ScrollingTreeScrollingNodeDelegateCoordinated::handleWheelEvent(const Platf
+ {
+     auto deferrer = ScrollingTreeWheelEventTestMonitorCompletionDeferrer { *scrollingTree(), scrollingNode()->scrollingNodeID(), WheelEventTestMonitor::DeferReason::HandlingWheelEvent };
+ 
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++    if (wheelEvent.hasPreciseScrollingDeltas()) {
++        bool handled = false;
++        handleTouchScrollEventSummit(wheelEvent, [&] {
++            handled = m_scrollController.handleWheelEvent(wheelEvent);
++        });
++        return handled;
++    }
++#endif
++
+     updateUserScrollInProgressForEvent(wheelEvent);
+ 
+     return m_scrollController.handleWheelEvent(wheelEvent);
 diff --git a/Source/WebCore/platform/AudioDecoder.cpp b/Source/WebCore/platform/AudioDecoder.cpp
 index a853fc0af04964b41d462d630f918b8b5ea74e66..09873a3f55fc54d9ac48d8622c69c10a46f627bf 100644
 --- a/Source/WebCore/platform/AudioDecoder.cpp
@@ -55197,7 +55312,7 @@ index a160424a2cbed2d1562892b8500407c8f2d342e1..4d8c15c1c51fa90a6c143eacebc77883
  WTF_MAKE_TZONE_ALLOCATED_IMPL(ScrollbarsController);
  
 diff --git a/Source/WebCore/platform/ScrollingEffectsController.cpp b/Source/WebCore/platform/ScrollingEffectsController.cpp
-index d6898fb676cd602efa50472dbf3d8ef202d43109..d59fcefb3e8eb5b56eeb6a798c06653ba7990c13 100644
+index d6898fb676cd602efa50472dbf3d8ef202d43109..14e27bae13657aac7c0aca340163b1e247185b5e 100644
 --- a/Source/WebCore/platform/ScrollingEffectsController.cpp
 +++ b/Source/WebCore/platform/ScrollingEffectsController.cpp
 @@ -405,10 +405,15 @@ void ScrollingEffectsController::adjustDeltaForSnappingIfNeeded(float& deltaX, f
@@ -55219,7 +55334,22 @@ index d6898fb676cd602efa50472dbf3d8ef202d43109..d59fcefb3e8eb5b56eeb6a798c06653b
  
          deltaX = (offsetX - originalOffset.x()) * scale;
          deltaY = (offsetY - originalOffset.y()) * scale;
-@@ -478,6 +483,23 @@ bool ScrollingEffectsController::handleWheelEvent(const PlatformWheelEvent& whee
+@@ -419,8 +424,13 @@ void ScrollingEffectsController::updateGestureInProgressState(const PlatformWhee
+ {
+ #if ENABLE(KINETIC_SCROLLING)
+     // A touch that may begin a scroll isn't one yet, and nothing ends it if it turns out to be a tap.
+-    if (wheelEvent.phase() == PlatformWheelEventPhase::MayBegin)
++    if (wheelEvent.phase() == PlatformWheelEventPhase::MayBegin) {
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++        // Summit (#861): the scroll before it is over, also one whose end never came as the system took the touch.
++        m_inScrollGesture = false;
++#endif
+         return;
++    }
+ 
+     m_inScrollGesture = wheelEvent.hasPreciseScrollingDeltas() && !wheelEvent.isEndOfNonMomentumScroll() && !wheelEvent.isTransitioningToMomentumScroll();
+ #else
+@@ -478,6 +488,23 @@ bool ScrollingEffectsController::handleWheelEvent(const PlatformWheelEvent& whee
          return false;
  
  #if ENABLE(SMOOTH_SCROLLING)
@@ -55243,6 +55373,47 @@ index d6898fb676cd602efa50472dbf3d8ef202d43109..d59fcefb3e8eb5b56eeb6a798c06653b
      if (m_client.scrollAnimationEnabled() && !m_inScrollGesture) {
          if (!retargetAnimatedScrollBy({ deltaX, deltaY }))
              startAnimatedScrollToDestination(scrollOffset, scrollOffset + FloatSize { deltaX, deltaY });
+@@ -509,6 +536,14 @@ bool ScrollingEffectsController::isUserScrollInProgress() const
+     return m_inScrollGesture;
+ }
+ 
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++bool ScrollingEffectsController::isAnimatingScrollSummit() const
++{
++    CheckedPtr animation = m_currentAnimation.get();
++    return animation && animation->isActive();
++}
++#endif
++
+ bool ScrollingEffectsController::isScrollSnapInProgress() const
+ {
+     if (!usesScrollSnap())
+diff --git a/Source/WebCore/platform/ScrollingEffectsController.h b/Source/WebCore/platform/ScrollingEffectsController.h
+index 060c39a0fa45261b010ca5cef195cac632d3452d..9dddf54eb71c78d1ff00937bcaefa43c83888d16 100644
+--- a/Source/WebCore/platform/ScrollingEffectsController.h
++++ b/Source/WebCore/platform/ScrollingEffectsController.h
+@@ -42,6 +42,11 @@
+ #include <wtf/RunLoop.h>
+ #include <wtf/TZoneMalloc.h>
+ 
++// Summit (#861): a scroll by finger is one scroll for the page, with one scrollend event. Needs an end event for every gesture.
++#if !defined(ENABLE_SUMMIT_ONE_SCROLL_PER_TOUCH) && USE(SUMMIT) && OS(ANDROID)
++#define ENABLE_SUMMIT_ONE_SCROLL_PER_TOUCH 1
++#endif
++
+ namespace WebCore {
+ 
+ class KeyboardScrollingAnimator;
+@@ -197,6 +202,9 @@ public:
+ 
+     bool isScrollSnapInProgress() const;
+     NODELETE bool isUserScrollInProgress() const;
++#if ENABLE(SUMMIT_ONE_SCROLL_PER_TOUCH)
++    bool isAnimatingScrollSummit() const;
++#endif
+ 
+ #if PLATFORM(MAC)
+     // Stops a running spring animation, or ignores the rest of a momentum scroll while one runs. Called before the wheel event
 diff --git a/Source/WebCore/platform/SharedBuffer.cpp b/Source/WebCore/platform/SharedBuffer.cpp
 index a9479a86907c59643e221dd52e1f6450c49bf1a5..6513f9656cac96743b3cfd59ce13bd23bd1af083 100644
 --- a/Source/WebCore/platform/SharedBuffer.cpp
@@ -72295,10 +72466,10 @@ index 6e63e89c1f1061f1817ac6ae2c353ff95b06e187..e662e57487e9592ac1e1c00429f9214a
      else
          types = GStreamerRegistryScanner().mimeTypeSet(GStreamerRegistryScanner::Configuration::Decoding);
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f6bff214c 100644
+index 65c52787ad7b81e89a2c898127fa8407d529fa06..c222090125a922089c62f904aafec7d3b2b260e4 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerVideoFrameConverter.cpp
-@@ -33,7 +33,13 @@
+@@ -33,7 +33,14 @@
  #include <wtf/glib/RunLoopSourcePriority.h>
  
  #if USE(GSTREAMER_GL)
@@ -72307,12 +72478,13 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
 +#endif
  #include <gst/gl/gl.h>
 +#if USE(SUMMIT) && OS(ANDROID)
++#include <gst/gl/gstglfuncs.h>
 +#include <gst/video/gstvideoaffinetransformationmeta.h>
 +#endif
  #endif
  
  namespace WebCore {
-@@ -46,12 +52,158 @@ GST_DEBUG_CATEGORY_STATIC(webkit_gst_video_frame_converter_debug);
+@@ -46,12 +53,164 @@ GST_DEBUG_CATEGORY_STATIC(webkit_gst_video_frame_converter_debug);
  
  static const Seconds s_releaseUnusedPipelinesTimerInterval = 30_s;
  
@@ -72376,6 +72548,12 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
 +
 +static GRefPtr<GstBufferPool> createClearedPool(GstGLContext* context)
 +{
++    // GStreamer measures each upload with a timer query, for its debug log only. Mali's driver fails them, and the
++    // GL error looked like a failed drawing here: a canvas got no picture of a video. Without glGenQueries it makes none.
++    gst_gl_context_thread_add(context, +[](GstGLContext* context, gpointer) {
++        context->gl_vtable->GenQueries = nullptr;
++    }, nullptr);
++
 +    GRefPtr pool = adoptGRef(GST_BUFFER_POOL_CAST(g_object_ref_sink(g_object_new(summit_cleared_gl_buffer_pool_get_type(), nullptr))));
 +    // The pool gives it back when it goes, as after gst_gl_buffer_pool_new().
 +    GST_GL_BUFFER_POOL_CAST(pool.get())->context = GST_GL_CONTEXT(gst_object_ref(context));
@@ -72471,7 +72649,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
      switch (m_type) {
      case Type::SystemMemory: {
          auto videoConvert = createVideoConvertScaleElement();
-@@ -67,6 +219,11 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
+@@ -67,6 +226,11 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
          auto gldownload = makeGStreamerElement("gldownload"_s);
          auto videoconvert = makeGStreamerElement("videoconvert"_s);
          m_pipeline = gst_element_factory_make("pipeline", "video-frame-converter-gl");
@@ -72483,7 +72661,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
          m_capsfilter = gst_element_factory_make("capsfilter", nullptr);
          gst_bin_add_many(GST_BIN_CAST(m_pipeline.get()), m_src.get(), glcolorconvert, m_capsfilter.get(), gldownload, videoconvert, m_sink.get(), nullptr);
          gst_element_link_many(m_src.get(), glcolorconvert, m_capsfilter.get(), gldownload, videoconvert, m_sink.get(), nullptr);
-@@ -92,10 +249,23 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
+@@ -92,10 +256,23 @@ GStreamerVideoFrameConverter::Pipeline::Pipeline(Type type)
      }
  }
  
@@ -72508,7 +72686,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
  #if USE(GSTREAMER_GL)
      if (m_type == Type::GLMemory || m_type == Type::DMABufMemory) {
          if (!setGstElementGLContext(m_pipeline.get(), GST_GL_DISPLAY_CONTEXT_TYPE))
-@@ -106,6 +276,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -106,6 +283,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
          GRefPtr<GstCaps> outputCaps = adoptGRef(gst_caps_copy(destinationCaps));
          gst_caps_set_features(outputCaps.get(), 0, gst_caps_features_new(GST_CAPS_FEATURE_MEMORY_GL_MEMORY, nullptr));
          gst_caps_set_simple(outputCaps.get(), "format", G_TYPE_STRING, "RGBA", nullptr);
@@ -72525,7 +72703,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
          g_object_set(m_capsfilter.get(), "caps", outputCaps.get(), nullptr);
      }
  #endif
-@@ -125,6 +305,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -125,6 +312,16 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      GST_TRACE_OBJECT(m_pipeline.get(), "Converting sample with caps %" GST_PTR_FORMAT " to %" GST_PTR_FORMAT, gst_sample_get_caps(sample.get()), newCaps.get());
      g_object_set(m_sink.get(), "caps", newCaps.get(), nullptr);
  
@@ -72542,7 +72720,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
      auto scopeExit = WTF::makeScopeExit([&] {
          gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
      });
-@@ -133,19 +323,101 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
+@@ -133,19 +330,101 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::Pipeline::run(const GRefPtr<Gst
      gst_app_src_push_sample(GST_APP_SRC_CAST(m_src.get()), sample.get());
  
      GRefPtr bus = adoptGRef(gst_element_get_bus(m_pipeline.get()));
@@ -72647,7 +72825,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
  
  GStreamerVideoFrameConverter& GStreamerVideoFrameConverter::singleton()
  {
-@@ -175,8 +447,13 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
+@@ -175,8 +454,13 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
      if (features && gst_caps_features_contains(features, GST_CAPS_FEATURE_MEMORY_DMABUF))
          return ensure(m_dmabufMemoryPipeline, Pipeline::Type::DMABufMemory);
  
@@ -72662,7 +72840,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
  #else
      UNUSED_PARAM(caps);
  #endif
-@@ -184,6 +461,27 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
+@@ -184,6 +468,27 @@ GStreamerVideoFrameConverter::Pipeline& GStreamerVideoFrameConverter::ensurePipe
      return ensure(m_systemMemoryPipeline, Pipeline::Type::SystemMemory);
  }
  
@@ -72690,7 +72868,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
  void GStreamerVideoFrameConverter::scheduleReleaseUnusedPipelinesTimer()
  {
      if (m_isReleaseUnusedPipelinesTimerScheduled)
-@@ -216,7 +514,13 @@ void GStreamerVideoFrameConverter::releaseUnusedPipelinesTimerFired()
+@@ -216,7 +521,13 @@ void GStreamerVideoFrameConverter::releaseUnusedPipelinesTimerFired()
  
      releaseIfUnused(m_systemMemoryPipeline);
  #if USE(GSTREAMER_GL)
@@ -72704,7 +72882,7 @@ index 65c52787ad7b81e89a2c898127fa8407d529fa06..11b704bb6e5e5ff93826552db592956f
      releaseIfUnused(m_dmabufMemoryPipeline);
  #endif
  
-@@ -234,7 +538,12 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
+@@ -234,7 +545,12 @@ GRefPtr<GstSample> GStreamerVideoFrameConverter::convert(const GRefPtr<GstSample
          return GRefPtr(sample);
  
      Locker locker { m_lock };
@@ -208121,7 +208299,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95
  
  } // namespace WKWPE
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
-index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..4d36fcc5310c3629305fe66531ce983fea326025 100644
+index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..317f6446702e799401fc97eae08247603c1f618c 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 @@ -33,6 +33,9 @@
@@ -208144,7 +208322,36 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..4d36fcc5310c3629305fe66531ce983f
  #if ENABLE(TOUCH_EVENTS)
          m_touchEvents.set(wpe_event_touch_get_sequence_id(event), event);
          page().handleTouchEvent(nullptr, NativeWebTouchEvent::create(event, touchPointsForEvent(event)));
-@@ -513,15 +519,25 @@ void ViewPlatform::cancelGesture()
+@@ -505,27 +511,65 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+ 
+ void ViewPlatform::cancelGesture()
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    bool wasPanning = m_touchPanInProgress;
++#endif
+     m_touchPanInProgress = false;
+     if (auto* gestureController = wpe_view_get_gesture_controller(m_wpeView.get()))
+         wpe_gesture_controller_cancel(gestureController);
++#if USE(SUMMIT) && OS(ANDROID)
++    if (wasPanning)
++        endInterruptedTouchPan();
++#endif
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++// Summit (#861): when the system takes the touch (its own gestures) or the page
++// cancels a move, no touch up ends the pan. The page then never got a scrollend
++// event, and the scroll counted as in progress until the next touch. End it like
++// a finger that rested before it was lifted, which starts no glide.
++void ViewPlatform::endInterruptedTouchPan()
++{
++    static constexpr uint32_t restingTime = 100;
++    GRefPtr<WPEEvent> simulatedScrollEvent = adoptGRef(wpe_event_scroll_new(
++        m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, m_lastTouchPan.time + restingTime, static_cast<WPEModifiers>(0), 0, 0, TRUE, FALSE, m_lastTouchPan.x, m_lastTouchPan.y));
++    page().handleNativeWheelEvent(WebKit::NativeWebWheelEvent::create(simulatedScrollEvent.get(), WebWheelEvent::Phase::Ended));
++}
++#endif
++
  void ViewPlatform::handleGesture(WPEEvent* event)
  {
      auto* gestureController = wpe_view_get_gesture_controller(m_wpeView.get());
@@ -208171,7 +208378,18 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..4d36fcc5310c3629305fe66531ce983f
  
      // The gesture controller keeps reporting a drag after its touch sequence ends, until a new sequence
      // starts, so track the pan here. A touch down of another finger is not accepted and keeps the pan.
-@@ -588,6 +604,10 @@ void ViewPlatform::handleGesture(WPEEvent* event)
++#if USE(SUMMIT) && OS(ANDROID)
++    bool wasPanning = m_touchPanInProgress;
++#endif
+     m_touchPanInProgress = gesture == WPE_GESTURE_DRAG && wpe_event_get_event_type(event) != WPE_EVENT_TOUCH_UP;
++#if USE(SUMMIT) && OS(ANDROID)
++    if (wasPanning && gesture != WPE_GESTURE_DRAG)
++        endInterruptedTouchPan();
++#endif
+ 
+     bool longPressFired = m_longPressFired;
+     switch (wpe_event_get_event_type(event)) {
+@@ -588,10 +632,17 @@ void ViewPlatform::handleGesture(WPEEvent* event)
                  return;
  #endif
  
@@ -208182,6 +208400,32 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..4d36fcc5310c3629305fe66531ce983f
              GRefPtr<WPEEvent> simulatedScrollEvent = adoptGRef(wpe_event_scroll_new(
                  m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, wpe_event_get_time(event), static_cast<WPEModifiers>(0), dx, dy, TRUE, FALSE, x, y
              ));
+             page().handleNativeWheelEvent(WebKit::NativeWebWheelEvent::create(simulatedScrollEvent.get(), phase));
++#if USE(SUMMIT) && OS(ANDROID)
++            m_lastTouchPan = { wpe_event_get_time(event), x, y };
++#endif
+         }
+         break;
+     }
+diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
+index 582d44db201a40ea5d116260e8e09b0bf3bd690e..dd021a6bf5fb7f49c166142861bee2fe00a63c57 100644
+--- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
++++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
+@@ -131,6 +131,14 @@ private:
+     double m_longPressY { 0 };
+ #endif // ENABLE(CONTEXT_MENUS)
+     bool m_touchPanInProgress { false };
++#if USE(SUMMIT) && OS(ANDROID)
++    void endInterruptedTouchPan();
++    struct {
++        uint32_t time { 0 };
++        double x { 0 };
++        double y { 0 };
++    } m_lastTouchPan;
++#endif
+ };
+ 
+ } // namespace WKWPE
 diff --git a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp b/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
 index 72c275159eac4b8a2e5827b4b8f8199bd9db7e6f..05a57bdb9d01dd30fb1d6b6d52abba878a566c25 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WebKitWebViewWPE.cpp
@@ -343661,7 +343905,7 @@ index b7411c6e56ce7f9eddc0fc4fdd7b22d4729a38c1..305dd0ef4ce337311208fb23fb812c06
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9a1d94238 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e2493d204 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -343930,9 +344174,9 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  
 +#if OS(ANDROID) && USE(SUMMIT)
 +    // A phone turned or a foldable opened: the page's layout width and scale
-+    // follow its viewport tag again (viewportPropertiesDidChange).
++    // follow its viewport tag again. The keyboard changes the size too.
 +    if (m_useFixedLayout) {
-+        viewportPropertiesDidChange(m_page->viewportArguments());
++        fitPageToViewSummit(m_page->viewportArguments(), KeepReadersZoom::Yes);
 +        if (RefPtr frame = localMainFrame())
 +            restoreResizeAnchorHaiku(*frame, resizeAnchor);
 +    }
@@ -344013,23 +344257,64 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  #if ENABLE(META_VIEWPORT)
      if (minimumUnobscuredSize.isEmpty())
          minimumUnobscuredSize = m_viewportConfiguration.viewLayoutSize();
-@@ -3738,7 +3926,15 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
-         int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
-         ViewportAttributes attr = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
-         setFixedLayoutSize(roundedIntSize(attr.layoutSize));
+@@ -3727,6 +3915,8 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+ #if PLATFORM(IOS_FAMILY)
+     if (m_viewportConfiguration.setViewportArguments(viewportArguments))
+         viewportConfigurationChanged();
++#elif OS(ANDROID) && USE(SUMMIT)
++    fitPageToViewSummit(viewportArguments, KeepReadersZoom::No);
+ #elif PLATFORM(GTK) || PLATFORM(WPE)
+     // Adjust view dimensions when using fixed layout.
+     RefPtr localMainFrame = this->localMainFrame();
+@@ -3745,13 +3935,68 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+ #endif
+ }
+ 
 +#if OS(ANDROID) && USE(SUMMIT)
-+        updateSizeForCSSSmallViewportUnits();
-+        // With the page's scale, as pinch zoom, rather than the view's, which
-+        // would lower devicePixelRatio (and with it the images srcset picks
-+        // and canvases' resolution), as Chrome and Safari do not.
-+        scalePage(deviceWidth / attr.layoutSize.width(), IntPoint());
-+#else
-         scaleView(deviceWidth / attr.layoutSize.width());
++void WebPage::fitPageToViewSummit(const ViewportArguments& viewportArguments, KeepReadersZoom keepReadersZoom)
++{
++    // Adjust view dimensions when using fixed layout.
++    RefPtr localMainFrame = this->localMainFrame();
++    RefPtr view = localMainFrame ? localMainFrame->view() : nullptr;
++    if (!view || !view->useFixedLayout() || m_viewSize.isEmpty())
++        return;
++
++    Settings& settings = m_page->settings();
++    int deviceWidth = (settings.deviceWidth() > 0) ? settings.deviceWidth() : m_viewSize.width();
++    int deviceHeight = (settings.deviceHeight() > 0) ? settings.deviceHeight() : m_viewSize.height();
++    int minimumLayoutFallbackWidth = std::max<int>(settings.layoutFallbackWidth(), m_viewSize.width());
++    ViewportAttributes attributes = computeViewportAttributes(viewportArguments, minimumLayoutFallbackWidth, deviceWidth, deviceHeight, 1, m_viewSize);
++
++    double oldScale = pageScaleFactor();
++    IntPoint oldPosition = view->scrollPosition();
++    double oldFitScale = std::exchange(m_fitScaleSummit, deviceWidth / attributes.layoutSize.width());
++    double oldFirstScale = std::exchange(m_firstScaleSummit, m_fitScaleSummit);
++    // A page can ask to open closer than that (summit#990).
++    if (viewportArguments.zoom != ViewportArguments::ValueAuto)
++        m_firstScaleSummit = std::max<double>(m_fitScaleSummit, attributes.initialScale);
++
++    setFixedLayoutSize(roundedIntSize(attributes.layoutSize));
++    updateSizeForCSSSmallViewportUnits();
++
++    // With the page's scale, as pinch zoom, rather than the view's, which
++    // would lower devicePixelRatio (and with it the images srcset picks
++    // and canvases' resolution), as Chrome and Safari do not.
++    if (keepReadersZoom == KeepReadersZoom::No || !oldFitScale) {
++        scalePage(m_firstScaleSummit, IntPoint());
++        return;
++    }
++
++    // Another size of the view: a page that the reader zoomed stays zoomed, by as
++    // much against the view's width as before, and stays where it is (summit#989).
++    double scale = m_firstScaleSummit;
++    if (std::abs(oldScale - oldFirstScale) > 0.01 * oldFirstScale)
++        scale = std::max(m_fitScaleSummit, m_fitScaleSummit * oldScale / oldFitScale);
++    oldPosition.scale(scale / oldScale);
++    scalePage(scale, oldPosition);
++}
 +#endif
-     }
- #else
-     UNUSED_PARAM(viewportArguments);
-@@ -3749,9 +3945,20 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
++
+ #if !PLATFORM(IOS_FAMILY)
  
  FloatSize WebPage::screenSizeForFingerprintingProtections(const LocalFrame& frame, FloatSize defaultSize) const
  {
@@ -344050,7 +344335,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4265,9 +4472,23 @@ void WebPage::pageDidScroll()
+@@ -4265,9 +4510,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -344074,7 +344359,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  }
  
  void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
-@@ -4335,6 +4556,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4335,6 +4594,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -344093,7 +344378,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4622,11 +4855,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
+@@ -4622,11 +4893,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
  #endif
  }
  
@@ -344107,7 +344392,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  }
  
  void WebPage::setLastKnownMousePosition(WebCore::FrameIdentifier frameID, const DoublePoint& eventPoint, const DoublePoint& globalPoint, std::optional<WebCore::LastKnownMousePositionSource>&& source)
-@@ -4767,6 +5000,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
+@@ -4767,6 +5038,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
      return { result, handling };
  }
  
@@ -344126,7 +344411,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  #if PLATFORM(IOS_FAMILY)
  void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<WebWheelEvent>&& wheelEventRef, CompletionHandler<void(bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
  {
-@@ -4787,6 +5032,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4787,6 +5070,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRefMoveIn, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -344169,7 +344454,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
      const Ref keyboardEvent = WTF::move(keyboardEventRefMoveIn);
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5004,14 +5285,44 @@ void WebPage::touchEvent(Ref<WebTouchEvent>&& touchEventRef, CompletionHandler<v
+@@ -5004,14 +5323,44 @@ void WebPage::touchEvent(Ref<WebTouchEvent>&& touchEventRef, CompletionHandler<v
  #endif
  
  #if ENABLE(COORDINATED_TOUCH_EVENTS)
@@ -344219,7 +344504,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  #endif
  
  void WebPage::cancelPointer(WebCore::PointerID pointerId, const WebCore::IntPoint& documentPoint)
-@@ -5148,6 +5459,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5148,6 +5497,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -344229,7 +344514,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5353,6 +5667,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
+@@ -5353,6 +5705,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
  
      ASSERT_WITH_MESSAGE(m_page, "setActivityState called on %" PRIu64 " but WebCore page was null", identifier().toUInt64());
      if (RefPtr page = m_page) {
@@ -344241,7 +344526,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
          SetForScope currentlyChangingActivityState { m_lastActivityStateChanges, changed };
          page->setActivityState(activityState);
      }
-@@ -5465,7 +5784,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5465,7 +5822,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -344259,7 +344544,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5478,6 +5807,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
+@@ -5478,6 +5845,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
      protect(corePage())->resumeActiveDOMObjectsAndAnimations();
  }
  
@@ -344281,7 +344566,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  void WebPage::suspend(CompletionHandler<void(bool)>&& completionHandler)
  {
      RefPtr page = m_page;
-@@ -5575,6 +5919,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
+@@ -5575,6 +5957,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
          completionHandler(makeUnexpected(ExceptionDetails { "Unable to execute JavaScript: Target frame could not be found in the page"_s, 0, 0, ExceptionDetails::Type::InvalidTargetFrame }));
          return;
      }
@@ -344293,7 +344578,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  
      RefPtr world = m_userContentController->worldForIdentifier(worldIdentifier);
      if (!world) {
-@@ -5886,6 +6235,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5886,6 +6273,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -344311,7 +344596,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5893,7 +6253,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5893,7 +6291,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalUseUIProcessForBackForwardItemLoading)
          settings.setUseUIProcessForBackForwardItemLoading(true);
  
@@ -344322,7 +344607,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5922,7 +6284,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5922,7 +6322,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -344331,7 +344616,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6160,15 +6522,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6160,15 +6560,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -344361,7 +344646,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  }
  
  bool WebPage::shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const
-@@ -6530,14 +6902,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
+@@ -6530,14 +6940,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
  #if ENABLE(DRAG_SUPPORT)
  
  #if PLATFORM(GTK) || PLATFORM(WPE)
@@ -344381,7 +344666,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  
      DragData dragData(&selectionData, clientPosition, globalPosition, draggingSourceOperationMask, flags, anyDragDestinationAction(), m_identifier);
      switch (action) {
-@@ -6554,7 +6928,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
+@@ -6554,7 +6966,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
  
      case DragControllerAction::PerformDragOperation: {
@@ -344392,7 +344677,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
      }
      }
-@@ -7116,6 +7492,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -7116,6 +7530,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -344433,7 +344718,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -7910,8 +8320,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+@@ -7910,8 +8358,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
  {
  #if ENABLE(GPU_PROCESS)
      // Painting remote frames supported only for snapshot purposes.
@@ -344447,7 +344732,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
      // A frame can be painted more than once, as one straddling a page break is when printing. Each
      // placeholder draws the frame where it was painted, under the clip it was painted with, so the
      // frame records once, covering every part that was painted, at the largest scale it was painted at.
-@@ -8458,6 +8872,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -8458,6 +8910,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -344461,7 +344746,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9481,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9519,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -344474,7 +344759,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9504,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9542,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -344488,7 +344773,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9574,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9612,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -344504,7 +344789,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9851,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9889,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -344513,7 +344798,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10121,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10159,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -344532,7 +344817,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..907879f0e9f2cb94c5266333f06f37a9
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac4f7297a6 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e510c7b78 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -344669,7 +344954,18 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1560,7 +1664,7 @@ public:
+@@ -1200,6 +1304,10 @@ public:
+ 
+     void disabledAdaptationsDidChange(const OptionSet<WebCore::DisabledAdaptations>&);
+     void viewportPropertiesDidChange(const WebCore::ViewportArguments&);
++#if OS(ANDROID) && USE(SUMMIT)
++    enum class KeepReadersZoom : bool { No, Yes };
++    void fitPageToViewSummit(const WebCore::ViewportArguments&, KeepReadersZoom);
++#endif
+     void executeEditCommandWithCallback(const String&, const String& argument, CompletionHandler<void()>&&);
+     void selectAll();
+ 
+@@ -1560,7 +1668,7 @@ public:
      void restoreSelectionInFocusedEditableElement();
  
  #if ENABLE(DRAG_SUPPORT) && (PLATFORM(GTK) || PLATFORM(WPE))
@@ -344678,7 +344974,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
  #endif
  
  #if ENABLE(DRAG_SUPPORT) && !PLATFORM(GTK) && !PLATFORM(WPE)
-@@ -1751,7 +1855,18 @@ public:
+@@ -1751,7 +1859,18 @@ public:
  #if ENABLE(IOS_TOUCH_EVENTS)
      std::expected<bool, WebCore::RemoteFrameGeometryTransformer> dispatchTouchEvent(WebCore::FrameIdentifier, const WebTouchEvent&);
  #elif ENABLE(COORDINATED_TOUCH_EVENTS)
@@ -344698,7 +344994,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
  #endif
  
      bool shouldUseCustomContentProviderForResponse(const WebCore::ResourceResponse&);
-@@ -1931,7 +2046,7 @@ public:
+@@ -1931,7 +2050,7 @@ public:
  #endif
  
      void themeColorChanged() { m_pendingThemeColorChange = true; }
@@ -344707,7 +345003,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2014,7 +2129,7 @@ public:
+@@ -2014,7 +2133,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -344716,7 +345012,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2595,7 +2710,7 @@ private:
+@@ -2595,7 +2714,7 @@ private:
  
      void setLastKnownMousePosition(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&, std::optional<WebCore::LastKnownMousePositionSource>&& = std::nullopt);
      void mousePointerDidDisappear();
@@ -344725,7 +345021,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
      void dispatchFakeMouseMoveEventInFrame(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&);
  
      RefPtr<WebCore::SecurityOrigin> potentialTapSecurityOrigin(const WebCore::LocalFrame&) const;
-@@ -2683,6 +2798,13 @@ private:
+@@ -2683,6 +2802,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -344739,7 +345035,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2806,6 +2928,15 @@ private:
+@@ -2806,6 +2932,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -344755,7 +345051,18 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3188,6 +3319,10 @@ private:
+@@ -3119,6 +3254,10 @@ private:
+     WTF::Function<void()> m_selectionChangedHandler;
+ 
+     bool m_useFixedLayout { false };
++#if OS(ANDROID) && USE(SUMMIT)
++    double m_fitScaleSummit { 0 }; // The scale at which the page's layout width fills the view.
++    double m_firstScaleSummit { 0 }; // The scale the page got last from its viewport tag.
++#endif
+     bool m_isInRedo { false };
+     bool m_isClosed { false };
+     bool m_tabToLinks { false };
+@@ -3188,6 +3327,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -344766,7 +345073,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..2c83e63c361584fdd8949577e9b678ac
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3399,31 @@ private:
+@@ -3264,8 +3407,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
