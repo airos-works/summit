@@ -12,6 +12,7 @@ and its SHA-256). A missing key gives CI an unprofiled build.
 | `x86_64` | GCC | air/OS on the X399 | GTX 1070, NVK |
 | `arm64` | GCC | air/OS on the ROCK 5 ITX | Mali-G610, Panfrost |
 | `linux-x86_64` | Clang | the Linux build container on the build server, headless | llvmpipe |
+| `windows-x86_64` | clang-cl | Windows 11 in a virtual machine | WARP |
 | Android arm64 | Clang (NDK) | a phone ([android.md](android.md)) | its GPU |
 
 The two Haiku x86_64 builds have different SDKs, libraries and graphics
@@ -262,4 +263,33 @@ for `OUT/serve/NAME.done`, then stop the app, collect and clear `files/pgo`
 ([android.md](android.md#profile-guided-optimization-arm64)), merge the
 segment's `.profraw` files into `NAME.profdata` with the NDK's `llvm-profdata`
 and go on with the next segment. Then `merge.py clang` and
-`check-capture.py clang` as above. Windows (#611) serves the same segments.
+`check-capture.py clang` as above.
+
+### Windows (clang-cl, #611)
+
+CI's cross-build fetches the `windows-x86_64` profile as Linux's does and
+prints its check in the build log. Build an instrumented engine
+(`SUMMIT_WINDOWS_PGO=generate tools/windows/build-engine.sh`, with a
+`SUMMIT_WINDOWS_ROOT` of its own), stage it with a normal `Summit.exe`, copy
+it to a Windows test account and train from the build server:
+
+```sh
+tools/windows/pgo-guest.py OUT --ssh 'ssh -p PORT -i KEY USER@127.0.0.1' \
+    --exe 'C:\path\Summit.exe' --checkouts .cache
+```
+
+It runs each segment in a fresh browser on the account's desktop, collects
+the counters (`wtf/win/SummitPGOWriter.h` writes them every 10 seconds),
+checks each capture with the names clang-cl gives functions
+(`check-capture.py --names msvc`) and merges them to `OUT/summit.profdata`.
+There is no wheel or key input. Local functions are named by their source
+path, as on Linux, so give the profile CI's paths (the resolved ones, as
+in the build's `compile_commands.json`) before publishing it:
+
+```sh
+LLVM_PROFDATA=llvm-profdata-20 tools/pgo/remap-profdata.sh OUT/summit.profdata windows-x86_64.profdata \
+    "$ROOT/webkit=$CI_ROOT/webkit" "$ROOT/engine=$CI_ROOT/engine" "$ROOT/port=$CI_ROOT/port"
+```
+
+A profile for a native build (`native-build.ps1`, `pgo-train.ps1`) has that
+machine's paths and compiler version; it does not fit the cross-build.

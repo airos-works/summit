@@ -6,6 +6,24 @@ set -euo pipefail
 # AND Ninja would do absolutely nothing. Never run CMake or a real build
 # using this shortcut, even when the dry run shows only one generator.
 if [[ $# == 0 ]]; then set -- WebKit WebProcess NetworkProcess GPUProcess; fi
+# Profile-guided and link-time optimization (#611, docs/pgo.md):
+# SUMMIT_WINDOWS_PGO is empty, `generate` for an engine that records a profile,
+# or the .profdata to optimize with. SUMMIT_WINDOWS_LTO=thin links with ThinLTO,
+# with at most 8 code generation threads: each holds a slice of WebKit2.dll.
+pgo=${SUMMIT_WINDOWS_PGO:-} lto=${SUMMIT_WINDOWS_LTO:-} profile_runtime=
+case $pgo in
+'') ;;
+generate)
+    # Ubuntu's Clang has only the Linux runtimes; bootstrap.sh keeps the
+    # Windows release it takes the builtins library from.
+    profile_runtime=$win/clang_rt.profile-x86_64.lib
+    if [[ ! -s $profile_runtime ]]; then
+        tar -xJf "$win/llvm.tar.xz" -C "$win" --strip-components=6 \
+            clang+llvm-20.1.0-x86_64-pc-windows-msvc/lib/clang/20/lib/windows/clang_rt.profile-x86_64.lib
+    fi ;;
+*)
+    pgo=$(realpath -e "$pgo") ;;
+esac
 stamp="$root/windows-engine.inputs"
 inputs=$(
     cd "$repo"
@@ -16,6 +34,8 @@ inputs=$(
             tools/windows/{sdk*.json,sdk-cache.py,toolchain.cmake,engine-options.cmake} tools/windows/ports/*/*
         clang-cl-20 --version
         cmake --version
+        echo "lto=$lto pgo=$pgo"
+        if [[ -f $pgo ]]; then sha256sum <"$pgo"; fi
     } | sha256sum | cut -d' ' -f1
 )
 if [[ -f "$stamp" && $(cat "$stamp") == "$inputs" && -f "$out/build.ninja" ]] \
@@ -38,6 +58,8 @@ cmake -G Ninja -S "$src" -B "$out" -C "$repo/tools/windows/engine-options.cmake"
     -DVCPKG_TARGET_TRIPLET="$triplet" -DVCPKG_INSTALLED_DIR="$root/deps" \
     -DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_APPLOCAL_DEPS=OFF \
     -DSUMMIT_WINDOWS_PORT="$root/port" -DSUMMIT_DEPS="$deps" -DSUMMIT_ZIP_ROOT="$root/zip/prefix" -DSUMMIT_MEDIA_ROOT="$root/media/prefix" \
+    -DSUMMIT_WINDOWS_PGO="$pgo" -DSUMMIT_WINDOWS_PROFILE_RUNTIME="$profile_runtime" \
+    -DLTO_MODE="$lto" -DSUMMIT_LTO_JOBS="$((jobs < 8 ? jobs : 8))" \
     -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
 # A feature macro can change without affecting the preprocessed PCH stub.
 # Ninja passes /showIncludes, so use the included files to validate hits and

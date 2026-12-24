@@ -344,7 +344,7 @@ new file mode 100644
 index 0000000000..70c1053217
 --- /dev/null
 +++ b/Source/WTF/wtf/win/SummitPGOWriter.h
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,84 @@
 +/*
 + * Copyright (C) 2026 Summit contributors
 + *
@@ -402,15 +402,17 @@ index 0000000000..70c1053217
 +    }
 +    CreateDirectoryA(directory, nullptr);
 +    char path[MAX_PATH + 64];
-+    char writing[MAX_PATH + 80];
++    char writing[MAX_PATH + 96];
 +    snprintf(path, sizeof(path), "%s\\%lu-%s.profraw", directory, GetCurrentProcessId(), static_cast<const char*>(moduleName));
-+    snprintf(writing, sizeof(writing), "%s.writing", path);
-+    for (;;) {
++    // A new name each time: a helper process started during a write inherits
++    // the open file, which can then be neither moved nor deleted while the
++    // helper lives. The browser process wrote to one file for ever (#611).
++    for (unsigned number = 1;; ++number) {
 +        Sleep(10000);
-+        DeleteFileA(writing);
++        snprintf(writing, sizeof(writing), "%s.writing-%u", path, number);
 +        __llvm_profile_set_filename(writing);
-+        if (!__llvm_profile_write_file())
-+            MoveFileExA(writing, path, MOVEFILE_REPLACE_EXISTING);
++        if (__llvm_profile_write_file() || !MoveFileExA(writing, path, MOVEFILE_REPLACE_EXISTING))
++            DeleteFileA(writing);
 +    }
 +}
 +
@@ -3517,7 +3519,7 @@ index 87c02caf12..0529a9dada 100644
 +
  set(USE_ANGLE_EGL ON)
  
-@@ -136,4 +139,52 @@ SET_AND_EXPOSE_TO_BUILD(HAVE_GL_FENCE ON)
+@@ -136,4 +139,61 @@ SET_AND_EXPOSE_TO_BUILD(HAVE_GL_FENCE ON)
  SET_AND_EXPOSE_TO_BUILD(ENABLE_DEVELOPER_MODE ${DEVELOPER_MODE})
  
 +# Profile-guided optimization with Clang, as Summit for Android has it
@@ -3530,13 +3532,22 @@ index 87c02caf12..0529a9dada 100644
 +if (SUMMIT_WINDOWS_PGO STREQUAL "generate")
 +    # Indirect-call targets are profiled (hot virtual calls become checked
 +    # direct calls); memcpy/memset sizes are not (see OptionsWPE.cmake).
-+    add_compile_options(-fprofile-generate "SHELL:-mllvm -pgo-instr-memop=false")
++    # C and C++ only: compile options reach the resource compiler too.
++    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-generate;SHELL:-mllvm -pgo-instr-memop=false>")
 +    add_compile_definitions(SUMMIT_PGO_GENERATE)
 +    # lld-link is called directly, so name Clang's profile runtime, which
 +    # lives beside its builtins library.
 +    execute_process(COMMAND ${CMAKE_CXX_COMPILER} /clang:-print-libgcc-file-name /clang:--rtlib=compiler-rt
 +        OUTPUT_VARIABLE _summit_builtins OUTPUT_STRIP_TRAILING_WHITESPACE)
 +    string(REPLACE "clang_rt.builtins" "clang_rt.profile" _summit_profile_runtime "${_summit_builtins}")
++    # A Linux host's Clang has no Windows runtimes: tools/windows/build-engine.sh
++    # names the one of LLVM's Windows release.
++    set(SUMMIT_WINDOWS_PROFILE_RUNTIME "" CACHE FILEPATH "clang_rt.profile-x86_64.lib (empty: beside the compiler)")
++    if (SUMMIT_WINDOWS_PROFILE_RUNTIME)
++        set(_summit_profile_runtime "${SUMMIT_WINDOWS_PROFILE_RUNTIME}")
++        # Its objects ask for the runtime by the name a Linux Clang gives it.
++        add_link_options(/nodefaultlib:clang_rt.profile.lib)
++    endif ()
 +    if (NOT EXISTS "${_summit_profile_runtime}")
 +        message(FATAL_ERROR "Clang's profile runtime is missing: ${_summit_profile_runtime}")
 +    endif ()
@@ -3545,7 +3556,7 @@ index 87c02caf12..0529a9dada 100644
 +    if (NOT EXISTS "${SUMMIT_WINDOWS_PGO}")
 +        message(FATAL_ERROR "SUMMIT_WINDOWS_PGO: no such profile: ${SUMMIT_WINDOWS_PGO}")
 +    endif ()
-+    add_compile_options(-fprofile-use=${SUMMIT_WINDOWS_PGO} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
++    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-use=${SUMMIT_WINDOWS_PGO};-Wno-profile-instr-unprofiled;-Wno-profile-instr-out-of-date;-Wno-backend-plugin>")
 +endif ()
 +# ThinLTO (LTO_MODE=thin, WebKitCompilerFlags.cmake): lld-link's code
 +# generation threads each hold a slice of WebKit2.dll in memory, so cap them

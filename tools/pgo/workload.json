@@ -26,18 +26,18 @@
     "pageload": {"start": "/pages/index.html?measure=1", "runs": 10, "timeout": 900}
   },
   "checks": {
-    "about": "Functions that must have counts, by the process that runs them: in every segment's capture (every) or in the merged profile. clang: a regular expression on the profile's (mangled) names; gcc: an engine source file whose object must have counts.",
-    "web: HTML parser": {"clang": "^_ZN7WebCore(13HTMLTokenizer|18HTMLDocumentParser|15HTMLTreeBuilder)", "gcc": "Source/WebCore/html/parser/HTMLTokenizer.cpp", "every": true},
-    "web: JavaScript parser": {"clang": "^_ZN3JSC6ParserI", "gcc": "Source/JavaScriptCore/parser/Parser.cpp", "every": true},
-    "web: style": {"clang": "^_ZN7WebCore5Style12TreeResolver", "gcc": "Source/WebCore/style/StyleTreeResolver.cpp", "every": true},
-    "web: layout": {"clang": "^_ZN7WebCore(15RenderBlockFlow|6Layout|27LocalFrameViewLayoutContext)", "gcc": "Source/WebCore/rendering/RenderBlockFlow.cpp", "every": true},
-    "web: baseline JIT": {"clang": "^_ZN3JSC3JIT", "gcc": "Source/JavaScriptCore/jit/JIT.cpp", "every": true},
-    "web: DFG": {"clang": "^_ZN3JSC3DFG14ByteCodeParser", "gcc": "Source/JavaScriptCore/dfg/DFGByteCodeParser.cpp", "every": false},
-    "web: FTL and B3": {"clang": "^_ZN3JSC(3FTL|2B3)", "gcc": "Source/JavaScriptCore/b3/B3Generate.cpp", "every": false},
-    "web: WebAssembly": {"clang": "^_ZN3JSC4Wasm", "gcc": "Source/JavaScriptCore/wasm/WasmBBQJIT.cpp", "every": false},
-    "web: canvas": {"clang": "^_ZN7WebCore28CanvasRenderingContext2DBase", "gcc": "Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp", "every": false},
-    "web: WebPage": {"clang": "^_ZN6WebKit7WebPage", "gcc": "Source/WebKit/WebProcess/WebPage/WebPage.cpp", "every": true},
-    "network: resource loads": {"clang": "^_ZN6WebKit(21NetworkResourceLoader|29NetworkConnectionToWebProcess)", "gcc": "Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp", "every": true},
-    "ui: WebPageProxy": {"clang": "^_ZN6WebKit12WebPageProxy", "gcc": "Source/WebKit/UIProcess/WebPageProxy.cpp", "every": true}
+    "about": "Functions that must have counts, by the process that runs them: in every segment's capture (every) or in the merged profile. clang: a regular expression on the profile's (mangled) names, msvc: the same for clang-cl's (MSVC) names; gcc: an engine source file whose object must have counts.",
+    "web: HTML parser": {"clang": "^_ZN7WebCore(13HTMLTokenizer|18HTMLDocumentParser|15HTMLTreeBuilder)", "msvc": "@(HTMLTokenizer|HTMLDocumentParser|HTMLTreeBuilder)@WebCore@@", "gcc": "Source/WebCore/html/parser/HTMLTokenizer.cpp", "every": true},
+    "web: JavaScript parser": {"clang": "^_ZN3JSC6ParserI", "msvc": "\\?\\$Parser@V\\?\\$Lexer@", "gcc": "Source/JavaScriptCore/parser/Parser.cpp", "every": true},
+    "web: style": {"clang": "^_ZN7WebCore5Style12TreeResolver", "msvc": "@TreeResolver@Style@WebCore@@", "gcc": "Source/WebCore/style/StyleTreeResolver.cpp", "every": true},
+    "web: layout": {"clang": "^_ZN7WebCore(15RenderBlockFlow|6Layout|27LocalFrameViewLayoutContext)", "msvc": "@(RenderBlockFlow|Layout|LocalFrameViewLayoutContext)@WebCore@@", "gcc": "Source/WebCore/rendering/RenderBlockFlow.cpp", "every": true},
+    "web: baseline JIT": {"clang": "^_ZN3JSC3JIT", "msvc": "@JIT@JSC@@", "gcc": "Source/JavaScriptCore/jit/JIT.cpp", "every": true},
+    "web: DFG": {"clang": "^_ZN3JSC3DFG14ByteCodeParser", "msvc": "@ByteCodeParser@DFG@JSC@@", "gcc": "Source/JavaScriptCore/dfg/DFGByteCodeParser.cpp", "every": false},
+    "web: FTL and B3": {"clang": "^_ZN3JSC(3FTL|2B3)", "msvc": "@(FTL|B3)@JSC@@", "gcc": "Source/JavaScriptCore/b3/B3Generate.cpp", "every": false},
+    "web: WebAssembly": {"clang": "^_ZN3JSC4Wasm", "msvc": "@Wasm@JSC@@", "gcc": "Source/JavaScriptCore/wasm/WasmBBQJIT.cpp", "every": false},
+    "web: canvas": {"clang": "^_ZN7WebCore28CanvasRenderingContext2DBase", "msvc": "@CanvasRenderingContext2DBase@WebCore@@", "gcc": "Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp", "every": false},
+    "web: WebPage": {"clang": "^_ZN6WebKit7WebPage", "msvc": "@WebPage@WebKit@@", "gcc": "Source/WebKit/WebProcess/WebPage/WebPage.cpp", "every": true},
+    "network: resource loads": {"clang": "^_ZN6WebKit(21NetworkResourceLoader|29NetworkConnectionToWebProcess)", "msvc": "@(NetworkResourceLoader|NetworkConnectionToWebProcess)@WebKit@@", "gcc": "Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp", "every": true},
+    "ui: WebPageProxy": {"clang": "^_ZN6WebKit12WebPageProxy", "msvc": "@WebPageProxy@WebKit@@", "gcc": "Source/WebKit/UIProcess/WebPageProxy.cpp", "every": true}
   }
 }

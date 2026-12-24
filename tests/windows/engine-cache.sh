@@ -79,4 +79,16 @@ build
 echo '# New engine option' >>tools/windows/engine-options.cmake
 build
 [[ $(xargs <steps) == 'configure compile configure compile configure configure configure configure configure' ]]
+# Link-time optimization and the profile's contents are inputs too (#611).
+: >steps
+export SUMMIT_WINDOWS_LTO=thin SUMMIT_WINDOWS_PGO="$work/test.profdata"
+echo one >test.profdata
+build
+echo two >test.profdata
+build
+flock "$SUMMIT_BUILD_LOCK" timeout 10s tools/windows/build-engine.sh >log
+grep -q 'Reusing the completed build' log
+[[ $(xargs <steps) == 'configure configure' ]]
+rm test.profdata
+if tools/windows/build-engine.sh >log 2>&1; then echo 'Accepted a missing profile.' >&2; exit 1; fi
 echo 'Windows engine cache and lock tests passed.'
