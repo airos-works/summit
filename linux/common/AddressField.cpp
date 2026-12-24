@@ -3,6 +3,7 @@
 // engine (#721, core/SiteSearch.h). Shared by GNOME and KDE.
 #include "common/Browser.h"
 #include "common/SiteRequest.h"
+#include "WorldScripts.h"
 
 #include "core/AddressField.h"
 #include "core/SiteSearch.h"
@@ -125,7 +126,7 @@ void Browser::findSearchEngines(Tab& tab, std::function<void(std::vector<summit:
         std::string page;
         std::function<void(std::vector<summit::OpenSearchLink>)> done;
     };
-    webkit_web_view_evaluate_javascript(tab.fView, summit::kOpenSearchLinksScript, -1, "summit-search", nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.fView, summit::kOpenSearchLinksScript, -1, HeldWorld("summit-search"), nullptr, nullptr,
         [](GObject* view, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Question> question(static_cast<Question*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(view), result, nullptr);

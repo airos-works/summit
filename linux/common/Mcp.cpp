@@ -5,6 +5,7 @@
 #include "FrameStats.h"
 #include "McpTools.h"
 #include "Protections.h"
+#include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
@@ -625,21 +626,10 @@ void RunScript(Tab& tab, const std::string& body, const std::string& world, std:
         std::function<void(Json)> reply;
         std::function<void(std::string)> fail;
     };
-    // A named world lives only while something holds it (the engine keeps
-    // named worlds in a weak map): without a holder every call got a new
-    // one, and snapshot's refs (#648) were gone by the next call. A user
-    // script of that world, empty, keeps it for the views of the manager.
-    if (world == "isolated")
-        if (auto* manager = webkit_web_view_get_user_content_manager(tab.view());
-            manager && !g_object_get_data(G_OBJECT(manager), "summit-mcp-world")) {
-            g_object_set_data(G_OBJECT(manager), "summit-mcp-world", GINT_TO_POINTER(1));
-            auto* holder = webkit_user_script_new_for_world("void 0;", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-                WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, "summit-mcp", nullptr, nullptr);
-            webkit_user_content_manager_add_script(manager, holder);
-            webkit_user_script_unref(holder);
-        }
+    // Snapshot's refs (#648) stay in the world for the next call.
+    const char* name = world == "isolated" ? "summit-mcp" : nullptr;
     webkit_web_view_call_async_javascript_function(tab.view(), body.c_str(), body.size(), nullptr,
-        world == "isolated" ? "summit-mcp" : nullptr, nullptr, nullptr,
+        HeldWorld(name), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;

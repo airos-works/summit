@@ -4,6 +4,7 @@
 
 #include "Browser.h"
 #include "Pages.h"
+#include "WorldScripts.h"
 #include "core/OwnConnections.h"
 #include "core/ReadingList.h"
 #include "core/NetworkSettings.h"
@@ -536,7 +537,7 @@ void Feeds::tabLoaded(Tab& tab)
         std::string url;
     };
     auto* context = new Context { this, fAlive, tab.window().id(), tab.id(), url };
-    webkit_web_view_evaluate_javascript(tab.view(), kProbeScript, -1, "summit-feeds", nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), kProbeScript, -1, HeldWorld("summit-feeds"), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);

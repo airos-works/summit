@@ -4,6 +4,7 @@
 
 #include "Browser.h"
 #include "Protections.h"
+#include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
 
 #include <nlohmann/json.hpp>
@@ -117,7 +118,7 @@ void ElementPicker::script(Tab& tab, const char* action, const std::string& sour
         std::function<void(const std::string&, bool)> done;
     };
     auto* context = new Context { fAlive, this, fSession, action, std::move(done) };
-    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), kWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), HeldWorld(kWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
@@ -283,7 +284,7 @@ void ElementPicker::stop(bool finishInPage, const std::string& keep)
         if (!keep.empty())
             source += " summitPicker.preview(" + json(keep).dump() + ");";
         source += " }";
-        webkit_web_view_evaluate_javascript(tab->view(), source.c_str(), source.size(), kWorld, nullptr, nullptr, nullptr, nullptr);
+        webkit_web_view_evaluate_javascript(tab->view(), source.c_str(), source.size(), HeldWorld(kWorld), nullptr, nullptr, nullptr, nullptr);
     }
     const uint64_t session = fSession;
     const bool asked = fAsked;

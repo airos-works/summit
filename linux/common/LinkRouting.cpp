@@ -2,6 +2,7 @@
 // GNOME and KDE. docs/linux.md.
 #include "Browser.h"
 #include "Protections.h"
+#include "WorldScripts.h"
 
 #include "core/Address.h"
 #include "core/BrowserProfiles.h"
@@ -297,7 +298,7 @@ void Browser::scrollToEnd(Tab& tab, bool bottom)
     if (tab.view())
         webkit_web_view_evaluate_javascript(tab.view(), bottom ? "scrollTo(scrollX, (document.scrollingElement || document.documentElement).scrollHeight)"
                                                                : "scrollTo(scrollX, 0)",
-            -1, "summit-scroll", nullptr, nullptr, nullptr, nullptr);
+            -1, HeldWorld("summit-scroll"), nullptr, nullptr, nullptr, nullptr);
 }
 
 } // namespace summit::desktop

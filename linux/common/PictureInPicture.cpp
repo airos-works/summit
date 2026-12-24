@@ -5,6 +5,7 @@
 #include "core/TestingSwitches.h"
 
 #include "common/Browser.h"
+#include "WorldScripts.h"
 #include "ui/PageScripts.h"
 
 #include <nlohmann/json.hpp>
@@ -156,7 +157,7 @@ void PictureInPicture::startLargest(Tab& tab)
     if (!tab.view())
         return;
     const uint64_t id = tab.id();
-    webkit_web_view_evaluate_javascript(tab.view(), summit::kLargestVideoScript, -1, kWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), summit::kLargestVideoScript, -1, HeldWorld(kWorld), nullptr, nullptr,
         +[](GObject* object, GAsyncResult* result, gpointer data) {
             auto id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);

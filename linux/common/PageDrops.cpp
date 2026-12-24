@@ -1,4 +1,5 @@
 #include "PageDrops.h"
+#include "WorldScripts.h"
 
 #include "core/Address.h"
 #include "core/TestingSwitches.h"
@@ -334,7 +335,7 @@ void Call(WebKitWebView* view, const char* kind, const std::string& token, doubl
     g_variant_builder_add(&builder, "{sv}", "text", text(offer.text));
     g_variant_builder_add(&builder, "{sv}", "html", text(offer.html));
     webkit_web_view_call_async_javascript_function(view, "return await summitDrop({ kind, token, x, y, files, uris, text, html });", -1,
-        g_variant_builder_end(&builder), kWorld, nullptr, nullptr, +[](GObject* object, GAsyncResult* result, gpointer data) {
+        g_variant_builder_end(&builder), HeldWorld(kWorld), nullptr, nullptr, +[](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<std::function<void(bool)>> done(static_cast<std::function<void(bool)>*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
             if (*done)

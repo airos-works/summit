@@ -6,6 +6,7 @@
 // engine's web processes and the tabs' notices.
 #include "Browser.h"
 #include "TaskManager.h"
+#include "WorldScripts.h"
 
 #include <dlfcn.h>
 #include <gio/gio.h>
@@ -413,7 +414,7 @@ void Browser::unloadUnlessEdited(Tab& tab, int64_t idle, UnloadReason reason)
 {
     // In a world of its own: the page's scripts don't see the question.
     auto* query = new FormQuery { tab.id(), WEBKIT_WEB_VIEW(g_object_ref(tab.view())), idle, reason };
-    webkit_web_view_evaluate_javascript(tab.view(), energy::kEditedFormScript, -1, "summit-energy-saver", nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), energy::kEditedFormScript, -1, HeldWorld("summit-energy-saver"), nullptr, nullptr,
         +[](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<FormQuery> query(static_cast<FormQuery*>(data));
             GError* error = nullptr;

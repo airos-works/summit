@@ -7,6 +7,7 @@
 // without one Unlock shows them again (Linux has no primary password).
 #include "Browser.h"
 #include "Fingerprint.h"
+#include "WorldScripts.h"
 
 #include <gio/gio.h>
 
@@ -38,7 +39,7 @@ void Browser::lockPrivateWindows()
         // Nothing plays on while nobody can see the window.
         for (auto& tab : window->tabs())
             if (tab->view())
-                webkit_web_view_evaluate_javascript(tab->view(), kPauseMedia, -1, "summit-lock", nullptr, nullptr, nullptr, nullptr);
+                webkit_web_view_evaluate_javascript(tab->view(), kPauseMedia, -1, HeldWorld("summit-lock"), nullptr, nullptr, nullptr, nullptr);
         if (auto* delegate = window->delegate())
             delegate->setLocked(true);
     }

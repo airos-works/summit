@@ -13,6 +13,7 @@
 #include "SyncStores.h"
 #include "TabCards.h"
 #include "VideoDrivers.h"
+#include "WorldScripts.h"
 
 #include "core/BookmarkIO.h"
 #include "core/BrowserImport.h"
@@ -2962,7 +2963,7 @@ void SeekMessage(WebKitUserContentManager* manager, JSCValue* value, Browser* br
         delegate->actionNotice(kSeekNotice, { { "Reload at This Position", [id = tab->id()] {
             auto* current = Browser::shared().findTab(id);
             if (current && current->view() && current->window().selected() == current)
-                webkit_web_view_evaluate_javascript(current->view(), "window.summitRetrySeek?.()", -1, kSeekWorld, nullptr, nullptr, nullptr, nullptr);
+                webkit_web_view_evaluate_javascript(current->view(), "window.summitRetrySeek?.()", -1, HeldWorld(kSeekWorld), nullptr, nullptr, nullptr, nullptr);
         } } });
     }
 }
@@ -5984,7 +5985,7 @@ void Browser::copyLinkWithHighlight(Tab& tab, std::function<void(const std::stri
         std::function<void(const std::string&, const std::string&)> done;
     };
     auto* context = new Context { this, tab.id(), url, std::move(done) };
-    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), "summit-text-fragment", nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), HeldWorld("summit-text-fragment"), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
@@ -6051,7 +6052,7 @@ void Browser::speak(Tab& tab, bool start)
     })())JS";
     static constexpr const char* kStop = "window.speechSynthesis && window.speechSynthesis.cancel(), 'stopped'";
     const char* source = start ? kStart : kStop;
-    webkit_web_view_evaluate_javascript(tab.view(), source, -1, "summit-speech", nullptr, nullptr, nullptr, nullptr);
+    webkit_web_view_evaluate_javascript(tab.view(), source, -1, HeldWorld("summit-speech"), nullptr, nullptr, nullptr, nullptr);
 }
 
 std::string Browser::bookmarkLink(const std::string& url, const std::string& title)
@@ -6270,7 +6271,7 @@ void Browser::savePageIn(Window& window)
             auto* saving = new Saving { this, windowID, path };
             if (endsWith(".txt")) {
                 // The text, as air/OS's Text format: what the page shows.
-                webkit_web_view_evaluate_javascript(tab->fView, "document.body ? document.body.innerText : ''", -1, "summit-text", nullptr, nullptr,
+                webkit_web_view_evaluate_javascript(tab->fView, "document.body ? document.body.innerText : ''", -1, HeldWorld("summit-text"), nullptr, nullptr,
                     +[](GObject* object, GAsyncResult* result, gpointer data) {
                         std::unique_ptr<Saving> saving(static_cast<Saving*>(data));
                         JSCValue* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);

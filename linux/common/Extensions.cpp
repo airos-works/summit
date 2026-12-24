@@ -6,6 +6,7 @@
 #include "OtherPrograms.h"
 
 #include "common/Browser.h"
+#include "WorldScripts.h"
 #include "core/Address.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/OwnConnections.h"
@@ -1337,7 +1338,7 @@ void Extensions::evaluateReader(Tab& tab, bool extract, std::function<void(const
     const auto& script = extract ? extraction : probe;
     if (extract)
         fBrowser.translation().beforeReader(tab);
-    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), "summit-reader", nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld("summit-reader"), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Request> request(static_cast<Request*>(data));
             auto* view = WEBKIT_WEB_VIEW(object);
@@ -1740,7 +1741,7 @@ void Extensions::updateStoreOffer(Tab& tab)
     if (!tab.fSafetyToken.empty() && tab.fSafetyURL == tab.url())
         return;
     auto evaluate = [&](const std::string& script) {
-        webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), "summit-store-offer", nullptr, nullptr, nullptr, nullptr);
+        webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld("summit-store-offer"), nullptr, nullptr, nullptr, nullptr);
     };
     auto item = summit::ParseExtensionStoreURL(tab.url());
     if (!item || tab.fStoreOfferDismissed == tab.url()) {

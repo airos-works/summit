@@ -4,6 +4,7 @@
 
 #include "Browser.h"
 #include "Protections.h"
+#include "WorldScripts.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
@@ -349,7 +350,7 @@ void Translation::script(Tab& tab, const char* action, const std::string& expres
         uint64_t tab, generation, request;
     };
     auto* context = new Context { fAlive, this, tab.id(), state.generation, state.request };
-    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), kWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), HeldWorld(kWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
@@ -625,7 +626,7 @@ void Translation::cancel(Tab& tab, bool invalidated)
     }
     if (!invalidated && !pending.empty() && tab.view()) {
         const auto source = "globalThis.__summitTranslation?.fail(" + std::to_string(state.epoch) + "," + pending.dump() + ")";
-        webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), kWorld, nullptr, nullptr, nullptr, nullptr);
+        webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), HeldWorld(kWorld), nullptr, nullptr, nullptr, nullptr);
     }
     state.pendingIDs.clear();
     state.aheadGroups.clear();

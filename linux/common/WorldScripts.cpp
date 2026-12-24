@@ -1,20 +1,23 @@
 #include "WorldScripts.h"
 
+#include <map>
 #include <memory>
 
 namespace summit::desktop {
 
+const char* HeldWorld(const char* world)
+{
+    // A user script no page gets refers to its world.
+    static std::map<std::string, WebKitUserScript*> held;
+    if (world && !held.contains(world))
+        held[world] = webkit_user_script_new_for_world("", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+            world, nullptr, nullptr);
+    return world;
+}
+
 void EvaluateText(WebKitWebView* view, const std::string& expression, const char* world, std::function<void(std::optional<std::string>)> done)
 {
-    // An empty script keeps the world, and what a script left in it.
-    if (auto* manager = webkit_web_view_get_user_content_manager(view); manager && !g_object_get_data(G_OBJECT(manager), world)) {
-        g_object_set_data(G_OBJECT(manager), world, GINT_TO_POINTER(1));
-        auto* empty = webkit_user_script_new_for_world("", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
-            world, nullptr, nullptr);
-        webkit_user_content_manager_add_script(manager, empty);
-        webkit_user_script_unref(empty);
-    }
-    webkit_web_view_evaluate_javascript(view, expression.c_str(), gssize(expression.size()), world, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(view, expression.c_str(), gssize(expression.size()), HeldWorld(world), nullptr, nullptr,
         +[](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<std::function<void(std::optional<std::string>)>> done(static_cast<std::function<void(std::optional<std::string>)>*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -55,7 +58,7 @@ void SetWorldScript(WebKitWebView* view, const WorldScript& entry, bool on)
         g_signal_handler_disconnect(manager, installed->signal);
         g_object_set_data(G_OBJECT(manager), key.c_str(), nullptr);
         if (entry.stop)
-            webkit_web_view_evaluate_javascript(view, entry.stop, -1, entry.world, nullptr, nullptr, nullptr, nullptr);
+            webkit_web_view_evaluate_javascript(view, entry.stop, -1, HeldWorld(entry.world), nullptr, nullptr, nullptr, nullptr);
         return;
     }
     if (!webkit_user_content_manager_register_script_message_handler(manager, entry.handler, entry.world))
@@ -77,7 +80,7 @@ void SetWorldScript(WebKitWebView* view, const WorldScript& entry, bool on)
         delete installed;
     });
     if (const char* uri = webkit_web_view_get_uri(view); uri && *uri)
-        webkit_web_view_evaluate_javascript(view, entry.script, -1, entry.world, nullptr, nullptr, nullptr, nullptr);
+        webkit_web_view_evaluate_javascript(view, entry.script, -1, HeldWorld(entry.world), nullptr, nullptr, nullptr, nullptr);
 }
 
 } // namespace summit::desktop

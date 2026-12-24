@@ -2,6 +2,7 @@
 #include "WebApps.h"
 
 #include "Browser.h"
+#include "WorldScripts.h"
 #include "core/Favicon.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
@@ -144,7 +145,7 @@ void WebApps::install(Tab& tab)
         uint64_t windowId;
     };
     auto* context = new Context { this, fAlive, tab.window().id() };
-    webkit_web_view_call_async_javascript_function(tab.view(), kPageScript, -1, nullptr, "summit-web-app", nullptr, nullptr,
+    webkit_web_view_call_async_javascript_function(tab.view(), kPageScript, -1, nullptr, HeldWorld("summit-web-app"), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;

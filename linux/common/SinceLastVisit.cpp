@@ -2,6 +2,7 @@
 #include "SinceLastVisit.h"
 
 #include "Browser.h"
+#include "WorldScripts.h"
 #include "core/Profile.h"
 #include "core/Protocol.h"
 #include "core/TestingSwitches.h"
@@ -235,7 +236,7 @@ void SinceLastVisit::track(Tab& tab)
     };
     auto* context = new Context { this, fAlive, window, tab.url(), tab.unrecorded(),
         sincelastvisit::ContainerPartition(tab.container()) };
-    webkit_web_view_evaluate_javascript(tab.view(), sincelastvisit::TrackScript(), -1, kWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), sincelastvisit::TrackScript(), -1, HeldWorld(kWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;

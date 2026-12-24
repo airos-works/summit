@@ -3,6 +3,7 @@
 #include "common/Look.h"
 
 #include "common/Browser.h"
+#include "WorldScripts.h"
 #include "core/ContentBlockerService.h"
 
 #include <nlohmann/json.hpp>
@@ -134,19 +135,10 @@ void Release(Content& content)
 Look::Look(Browser& browser)
     : fBrowser(browser)
 {
-    // A world named only in webkit_web_view_evaluate_javascript() is gone
-    // again once that call is done, with everything its scripts left on
-    // window (the card's artwork, read a poll after its image loads). An
-    // unused user script for each world keeps both worlds alive.
-    for (const char* world : { kLookWorld, kTweaksWorld })
-        fWorlds.push_back(webkit_user_script_new_for_world("", WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END, world, nullptr, nullptr));
 }
 
 Look::~Look()
 {
-    for (auto* world : fWorlds)
-        webkit_user_script_unref(world);
     *fAlive = false;
     for (auto& [id, window] : fWindows) {
         if (window.wait)
@@ -215,7 +207,7 @@ void Look::readBackground(Tab& tab)
         uint64_t tab;
         std::string url;
     };
-    webkit_web_view_evaluate_javascript(tab.view(), kBackgroundScript, -1, kLookWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), kBackgroundScript, -1, HeldWorld(kLookWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -432,7 +424,7 @@ bool Look::changeTweak(Tab& tab, const std::function<void(summit::PageTweak&)>& 
                 if (!other->view() || other->unrecorded() || other->crashed() || summit::PageTweakHost(other->url()) != host)
                     continue;
                 if (!own.empty())
-                    webkit_web_view_evaluate_javascript(other->view(), own.c_str(), own.size(), kTweaksWorld, nullptr, nullptr, nullptr, nullptr);
+                    webkit_web_view_evaluate_javascript(other->view(), own.c_str(), own.size(), HeldWorld(kTweaksWorld), nullptr, nullptr, nullptr, nullptr);
                 if (!page.empty())
                     webkit_web_view_evaluate_javascript(other->view(), page.c_str(), page.size(), nullptr, nullptr, nullptr, nullptr, nullptr);
             }
@@ -455,7 +447,7 @@ void Look::toggleEditText(Tab& tab)
         uint64_t tab;
         std::string url;
     };
-    webkit_web_view_evaluate_javascript(tab.view(), summit::kPageTweakEditTextScript, -1, kTweaksWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), summit::kPageTweakEditTextScript, -1, HeldWorld(kTweaksWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -520,7 +512,7 @@ void Look::countHiddenElements(Tab& tab)
         std::string url;
     };
     const std::string script = summit::HiddenElementCountScript(selectors);
-    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), kTweaksWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld(kTweaksWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -722,7 +714,7 @@ void Look::poll(uint64_t id)
         std::shared_ptr<bool> alive;
         uint64_t tab;
     };
-    webkit_web_view_evaluate_javascript(tab->view(), kMediaCardScript, -1, kLookWorld, nullptr, nullptr,
+    webkit_web_view_evaluate_javascript(tab->view(), kMediaCardScript, -1, HeldWorld(kLookWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, nullptr);
@@ -788,7 +780,7 @@ void Look::mediaCommand(Tab& tab, const std::string& command)
         windowState.card = 0;
     } else if ((command == "toggle" || command == "previous" || command == "next") && tab.view()) {
         const std::string script = MediaActionScript(command == "previous" ? "previoustrack" : command == "next" ? "nexttrack" : "toggle");
-        webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), kLookWorld, nullptr, nullptr, nullptr, nullptr);
+        webkit_web_view_evaluate_javascript(tab.view(), script.c_str(), script.size(), HeldWorld(kLookWorld), nullptr, nullptr, nullptr, nullptr);
         if (command == "toggle")
             state(tab).paused = !state(tab).paused;
         // What the page did, a moment later.
