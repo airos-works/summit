@@ -195,7 +195,8 @@ static std::string SessionState(const json& tab)
     return state && state->size() <= summit::kMaxTabSessionState ? std::move(*state) : std::string();
 }
 
-// Closed tabs: [{"url", "title", "name", "icon", "state": the back/forward list as base64 (#627)}].
+// Closed tabs: [{"url", "title", "name", "icon", "state": the back/forward list as base64 (#627), and the place it had
+// (#818): "pinned" with "pinTarget", "group": {"title", "color"}, "container"}].
 static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
 {
     std::vector<summit::PageRecord> pages;
@@ -211,6 +212,13 @@ static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
         page.tabName = summit::CleanTabName(tab.value("name", ""));
         page.tabIcon = summit::CleanTabIcon(tab.value("icon", ""));
         page.sessionState = SessionState(tab);
+        summit::ClosedPlace place;
+        place.pinned = tab.value("pinned", false);
+        place.pinTarget = tab.value("pinTarget", "");
+        if (const auto group = tab.find("group"); group != tab.end() && group->is_object())
+            place.groups.push_back({ group->value("title", ""), group->value("color", "") });
+        place.container = tab.value("container", 0u);
+        page.closedPlace = std::make_shared<const summit::ClosedPlace>(std::move(place));
         pages.push_back(std::move(page));
     }
     return pages;
@@ -230,13 +238,32 @@ SUMMIT_JNI(void, recordClosedWindow)(JNIEnv* env, jclass, jstring tabs)
     gProfile.RecordClosedSession(ClosedTabs(ToString(env, tabs)), true, 0);
 }
 
+// For extensions, which do not see the tabs of containers.
 SUMMIT_JNI(jstring, recentlyClosed)(JNIEnv* env, jclass, jint limit)
 {
     std::lock_guard lock(gLock);
     json result = json::array();
     const auto count = static_cast<size_t>(std::clamp(limit, 0, 25));
+    const auto contained = [](const summit::PageRecord& tab) { return tab.closedPlace && tab.closedPlace->container; };
     for (auto it = gProfile.closedSessions.rbegin(); it != gProfile.closedSessions.rend() && result.size() < count; ++it)
-        result.push_back(summit::ClosedSessionJSON(*it));
+        if (std::none_of(it->tabs.begin(), it->tabs.end(), contained))
+            result.push_back(summit::ClosedSessionJSON(*it));
+    return ToJava(env, result.dump());
+}
+
+// Recently Closed (#818), the latest first: [{"id", "time", "tabs": [{"id", "url", "title", "name", "container"}]}]. The
+// id of a tab brings back only that one.
+SUMMIT_JNI(jstring, closedSessions)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    json result = json::array();
+    for (auto it = gProfile.closedSessions.rbegin(); it != gProfile.closedSessions.rend(); ++it) {
+        json tabs = json::array();
+        for (const auto& tab : it->tabs)
+            tabs.push_back({{"id", std::to_string(it->window ? tab.closedWindowTabID : it->id)}, {"url", tab.url}, {"title", tab.title},
+                {"name", tab.tabName}, {"container", tab.closedPlace ? tab.closedPlace->container : 0}});
+        result.push_back({{"id", std::to_string(it->id)}, {"time", it->time}, {"tabs", std::move(tabs)}});
+    }
     return ToJava(env, result.dump());
 }
 
@@ -248,10 +275,20 @@ SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
     if (!session)
         return ToJava(env, "");
     auto result = summit::ClosedSessionJSON(*session);
-    // Each tab's own name and icon (#712), beside what extensions may see.
+    // Each tab's own name and icon (#712) and the place it had (#818), beside what extensions may see.
     auto& names = result["names"] = json::array();
-    for (const auto& tab : session->tabs)
-        names.push_back({{"name", tab.tabName}, {"icon", tab.tabIcon}});
+    for (const auto& tab : session->tabs) {
+        auto& item = names.emplace_back(json {{"name", tab.tabName}, {"icon", tab.tabIcon}});
+        if (!tab.closedPlace)
+            continue;
+        const auto& place = *tab.closedPlace;
+        item["pinned"] = place.pinned;
+        item["pinTarget"] = place.pinTarget;
+        item["container"] = place.container;
+        // A desktop's groups can be within each other; here a tab is in its own.
+        if (!place.groups.empty())
+            item["group"] = {{"title", place.groups.back().title}, {"color", place.groups.back().color}};
+    }
     for (size_t i = 0; i < session->tabs.size(); ++i)
         if (const auto& state = session->tabs[i].sessionState; !state.empty())
             (session->window ? result["window"]["tabs"][i] : result["tab"])["state"] = summit::Base64(state);

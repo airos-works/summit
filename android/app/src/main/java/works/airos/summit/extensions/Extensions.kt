@@ -1732,7 +1732,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
     if (method != "restore" && method != "forget") return respond("B_NOT_SUPPORTED", emptyList(), "sessions.$method is not supported.", "")
     val wanted = arguments.optString("sessionId")
-    val stored = SummitCore.takeClosedSession(wanted)
+    // Only what getRecentlyClosed names: not the tabs of containers (#818).
+    val seen = JSONArray(SummitCore.recentlyClosed(25))
+    val ids = (0 until seen.length()).flatMap { i ->
+      val window = seen.getJSONObject(i).optJSONObject("window") ?: return@flatMap listOf(seen.getJSONObject(i).getJSONObject("tab").optString("sessionId"))
+      val tabs = window.getJSONArray("tabs")
+      listOf(window.optString("sessionId")) + (0 until tabs.length()).map { tabs.getJSONObject(it).optString("sessionId") }
+    }
+    val stored = (if (wanted.isEmpty()) ids.firstOrNull() else wanted.takeIf { it in ids })?.let { SummitCore.takeClosedSession(it) }.orEmpty()
     // The "Tab closed" bar would reopen other tabs than the ones it named.
     browser.forgetClosedTabs()
     if (stored.isEmpty()) return respond("B_BAD_VALUE", emptyList(),
@@ -1747,7 +1754,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     fun open(entry: JSONObject, select: Boolean) = browser.openTab(entry.getString("url"), select, state = Tab.stateOf(entry.remove("state")))
     val opened = if (tabs == null) listOf(open(taken.getJSONObject("tab"), true))
       else List(tabs.length()) { i -> open(tabs.getJSONObject(i), i == 0) }
-    opened.forEachIndexed { i, tab -> tab.takeLabel(names?.optJSONObject(i)) }
+    opened.forEachIndexed { i, tab ->
+      tab.takeLabel(names?.optJSONObject(i))
+      browser.takePlace(tab, names?.optJSONObject(i))
+    }
+    browser.groups.arrange()
     syncTabs()
     taken.put("lastModified", System.currentTimeMillis() / 1000)
     respond("B_OK", opened.map(::pageIdOf), "", taken.toString())

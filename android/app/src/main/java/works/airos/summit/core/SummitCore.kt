@@ -34,6 +34,7 @@ object SummitCore {
   @JvmStatic external fun recordClosedWindow(tabs: String)
   @JvmStatic external fun recentlyClosed(limit: Int): String
   /** The session as chrome.sessions has it, and "names" for each of its tabs ({"name", "icon"}), not for extensions. */
+  @JvmStatic external fun closedSessions(): String
   @JvmStatic external fun takeClosedSession(id: String): String
   @JvmStatic external fun updateTabHighlight(members: LongArray, active: Long, target: Long, highlight: Boolean,
     activateHighlight: Boolean, keepLast: Boolean): LongArray

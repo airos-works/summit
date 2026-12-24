@@ -91,6 +91,9 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
           )
         }
       }
+      if (section == 2 && !searching) item(key = "closed") {
+        SettingsLink("Recently closed", "Tabs to open again") { browser.showClosedTabs?.invoke() }
+      }
       if (section == 2 && !searching && archived > 0) item(key = "archived") {
         SettingsLink("Archived tabs", if (archived == 1) "1 tab closed because it was not used" else "$archived tabs closed because they were not used") {
           browser.showArchivedTabs?.invoke()

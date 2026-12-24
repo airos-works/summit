@@ -24,6 +24,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   // Tabs in a separate store must never be reported as the extension's
   // default cookie store, including when they have been discarded.
   val isolated get() = tor || visit != null || container != null
+  /** Kept with the closed tabs: nothing of private and Tor tabs or of a visit off the record is. */
+  val recorded get() = !private && !tor && visit == null
   /** HTTPS can still ask for an off-the-record visit until the response commits. */
   var awaitingResponse = false
   /** The previous page is still safe to restore if Android stops us during that load. */
@@ -181,7 +183,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   /** As kept with closed tabs. */
   internal fun closedRecord() = org.json.JSONObject().put("url", url).put("title", title).put("name", name).put("icon", emblem)
-    .put("state", textOf(state))
+    .put("state", textOf(state)).put("pinned", pinned).put("pinTarget", pinTarget).put("container", container?.id ?: 0)
+    .put("group", group?.let { org.json.JSONObject().put("title", it.title).put("color", it.color) })
 
   /** The name and icon a session or a closed tab kept. */
   internal fun takeLabel(saved: org.json.JSONObject?) {

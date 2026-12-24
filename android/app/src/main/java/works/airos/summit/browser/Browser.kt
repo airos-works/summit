@@ -148,6 +148,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Shows their list (BrowserScreen). */
   internal var showArchivedTabs: (() -> Unit)? = null
   internal var showDeviceTabs: (() -> Unit)? = null
+  internal var showClosedTabs: (() -> Unit)? = null
   /** Tab groups (#741) and Tidy Tabs (#723). */
   val groups = TabGroups(this)
   /** Which list the tab switcher shows. */
@@ -871,8 +872,7 @@ class Browser private constructor(private val appContext: Context) {
   /**
    * Tabs the person just closed, offered back (the "Tab closed" bar's Undo): the last session the profile recorded
    * as recently closed (chrome.sessions: a tab, or a window for tabs closed together), how many tabs it holds, which
-   * of them was shown, and the tab opened in place of the last one. Private, container and Tor tabs are never
-   * recorded, so they never come back in the default store.
+   * of them was shown, and the tab opened in place of the last one. Private and Tor tabs are never recorded.
    */
   private class ClosedTabs(val count: Int, val shown: Int, val replacement: Tab?, val groups: List<TabGroup?>)
 
@@ -912,21 +912,33 @@ class Browser private constructor(private val appContext: Context) {
   /** The Undo of the "Tab closed" bar: the tabs closed, back in their places, and the one shown shown again. */
   private fun undoCloseTabs(closed: ClosedTabs) {
     forgetClosedTabs()
-    val opened = reopenClosed(select = false)
+    val opened = mutableListOf<Tab>()
+    // More tabs than one entry holds are several (#818).
+    while (opened.size < closed.count) opened += reopenClosed(select = false)?.ifEmpty { null } ?: break
     if (closed.groups.any { it != null }) {
-      opened?.forEachIndexed { i, tab -> closed.groups.getOrNull(i)?.let { tab.group = it } }
+      opened.forEachIndexed { i, tab -> closed.groups.getOrNull(i)?.let { tab.group = it } }
       groups.arrange()
     }
-    opened?.getOrNull(closed.shown)?.let { select(it) }
+    opened.getOrNull(closed.shown)?.let { select(it) }
     // The empty tab put in place of the last one closed goes, as nothing was done in it.
     closed.replacement?.takeIf { it in tabs && it !== selected && !it.private && (it.url.isEmpty() || it.url == "about:blank") }
       ?.let { closeTabs(listOf(it)) }
   }
 
-  /** The last closed session's tabs, reopened (the first selected when select is true); null when there is none. */
-  private fun reopenClosed(select: Boolean): List<Tab>? {
-    val stored = SummitCore.takeClosedSession("").ifEmpty { return null }
-    SummitCore.save()
+  /** An entry of Recently Closed, or one tab of it, by its id; the first tab is shown. */
+  fun reopenClosed(id: String): Boolean {
+    forgetClosedTabs()
+    return !reopenClosed(select = true, id).isNullOrEmpty()
+  }
+
+  /** The tabs of a closed session (the last one without an id), reopened, the first selected when select is true; null for none. */
+  private fun reopenClosed(select: Boolean, id: String = ""): List<Tab>? {
+    val stored = SummitCore.takeClosedSession(id).ifEmpty { return null }
+    // The entry is gone: it is saved together with the tabs that were in it, or they are lost if Summit ends now.
+    return openClosed(select, stored).also { saveSession() }
+  }
+
+  private fun openClosed(select: Boolean, stored: String): List<Tab>? {
     extensions.closedSessionsChanged()
     val session = runCatching { JSONObject(stored) }.getOrNull() ?: return null
     val names = session.optJSONArray("names")
@@ -934,26 +946,53 @@ class Browser private constructor(private val appContext: Context) {
     // every page at once.
     fun open(entry: JSONObject, show: Boolean, index: Int = 0): Tab? {
       val url = entry.optString("url").ifEmpty { return null }
-      return newTab(url, select = show, state = Tab.stateOf(entry.opt("state"))).also {
+      val kept = names?.optJSONObject(index)
+      val containerId = kept?.optInt("container") ?: 0
+      val container = Container.find(containerId)
+      // Never with the profile's cookies instead of an unknown store's.
+      if (containerId != 0 && container == null) return null
+      return newTab(url, select = show, container = container, state = Tab.stateOf(entry.opt("state"))).also {
         it.lastCommittedUrl = url
         if (it.title.isEmpty()) it.title = entry.optString("title")
-        it.takeLabel(names?.optJSONObject(index))
+        it.takeLabel(kept)
       }
     }
     val window = session.optJSONObject("window")?.optJSONArray("tabs")
     if (window != null) {
       // Tabs closed together come back after the others, in their order.
-      val opened = (0 until window.length()).mapNotNull { open(window.getJSONObject(it), false, it) }
+      val opened = (0 until window.length()).mapNotNull { i ->
+        open(window.getJSONObject(i), false, i)?.also { takePlace(it, names?.optJSONObject(i)) }
+      }
+      groups.arrange()
       if (select) opened.firstOrNull()?.let { select(it) }
       return opened
     }
     val entry = session.optJSONObject("tab") ?: return null
     val tab = open(entry, select) ?: return null
-    // The recorded index counts the tabs a closed tab is recorded among: neither private nor isolated ones.
+    // The recorded index counts the tabs a closed tab is recorded among.
     var seen = 0
-    val place = tabs.indexOfFirst { it !== tab && !it.private && !it.isolated && seen++ == entry.optInt("index") }
+    val place = tabs.indexOfFirst { it !== tab && it.recorded && seen++ == entry.optInt("index") }
+    takePlace(tab, names?.optJSONObject(0))
+    val group = tab.group
     moveTab(tab, if (place < 0) -1 else place)
+    // Its place can be beside its group now, or the group elsewhere.
+    tab.group = group
+    groups.arrange()
     return listOf(tab)
+  }
+
+  /** The pin or the group that a closed tab had (#818); a group with the same name and color that is open is the same. */
+  internal fun takePlace(tab: Tab, kept: JSONObject?) {
+    if (kept == null) return
+    if (kept.optBoolean("pinned")) {
+      setPinned(tab, true)
+      kept.optString("pinTarget").ifEmpty { null }?.let { tab.pinTarget = it }
+      return
+    }
+    val group = kept.optJSONObject("group") ?: return
+    val title = group.optString("title")
+    val color = group.optString("color")
+    tab.group = groups.all(tab.private).firstOrNull { it.title == title && it.color == color } ?: groups.make(title, color)
   }
 
   fun closeTabs(requested: List<Tab>, clearHighlightsOnActiveClose: Boolean = false, undoable: Boolean = false,
@@ -970,8 +1009,8 @@ class Browser private constructor(private val appContext: Context) {
       val index = tabs.indexOf(tab)
       if (index < 0) continue
       if (!tab.private) {
-        if (!tab.isolated && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab)) {
-          recorded += tab to tabs.subList(0, index).count { !it.private && !it.isolated }
+        if (tab.recorded && !tab.awaitingResponse && !offTheRecord.asking(tab) && extensions.reopenable(tab)) {
+          recorded += tab to tabs.subList(0, index).count { it.recorded }
           // Its page goes next: Undo and Reopen bring its back/forward list back (#627).
           tab.state = tab.sessionState()
         }

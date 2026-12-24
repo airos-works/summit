@@ -439,6 +439,11 @@ profile format matches the compiler's.
   The rules are the shared ones ([tabs and links](tabs-and-links.md)).
   Typing the name in the address field finds the tab. Undo and Ctrl+Shift+T
   bring the name back; private tabs' names are never saved.
+- **Recently closed** (#818), at the top of History and in the tab list's menu:
+  the last 25 closes, with their pin, group and container. Tabs closed in one
+  go are one entry, which comes back whole or one tab at a time. A group with
+  the same name and color that is open takes its tab back. Private and Tor
+  tabs are never in it, and extensions do not see the tabs of containers there.
 - **Archived tabs** (#741). *Archive tabs not used for* in Settings › Tabs
   and appearance (off, 12 hours to 30 days) closes tabs by the shared rules
   ([tab discarding](tab-discarding.md)); pinned, playing and private tabs and

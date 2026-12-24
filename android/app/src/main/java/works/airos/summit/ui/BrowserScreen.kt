@@ -113,7 +113,7 @@ import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
-private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions, SignIns, Archived, Devices }
+private enum class Panel { Page, Tabs, Library, Downloads, Settings, Extensions, SignIns, Archived, Devices, Closed }
 
 /**
  * Summit's window. Phones get the address field at the top and the toolbar
@@ -164,9 +164,15 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       if (panel == Panel.Library) librarySection = 2
       panel = Panel.Devices
     }
+    browser.showClosedTabs = {
+      archivedFrom = panel
+      if (panel == Panel.Library) librarySection = 2
+      panel = Panel.Closed
+    }
     onDispose {
       browser.showArchivedTabs = null
       browser.showDeviceTabs = null
+      browser.showClosedTabs = null
     }
   }
   val shareContext = LocalContext.current
@@ -327,6 +333,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             }, onDone = { panel = Panel.Page })
             Panel.Downloads -> DownloadsScreen(browser, tab?.private == true) { panel = Panel.Page }
             Panel.Archived -> ArchivedTabsScreen(browser, onOpen = { panel = Panel.Page }) { panel = archivedFrom }
+            Panel.Closed -> ClosedTabsScreen(browser, onOpen = { panel = Panel.Page }) { panel = archivedFrom }
             Panel.Devices -> DeviceTabsScreen(browser, onSync = { settings(SettingsPage.Sync) },
               onOpen = { panel = Panel.Page }) { panel = archivedFrom }
             Panel.SignIns -> SavedSignInsScreen(browser) { panel = Panel.Page }

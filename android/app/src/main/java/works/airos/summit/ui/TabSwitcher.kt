@@ -221,6 +221,10 @@ private fun SwitcherMenu(browser: Browser, private: Boolean) {
         menu = false
         browser.groups.tidy(private)
       })
+      if (!private) DropdownMenuItem(text = { Text("Recently closed") }, onClick = {
+        menu = false
+        browser.showClosedTabs?.invoke()
+      })
       if (!private) DropdownMenuItem(text = { Text("Archived tabs") }, onClick = {
         menu = false
         browser.showArchivedTabs?.invoke()
