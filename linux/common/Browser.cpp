@@ -8208,8 +8208,12 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     // One page a tab: the navigation this one replaces is over.
     dropHeld(tab.fId);
     fHeld.push_back({ tab.fId, view, WEBKIT_POLICY_DECISION(g_object_ref(decision)), decide });
-    if (!fListsWaitSince)
+    if (!fListsWaitSince) {
         fListsWaitSince = NowMs();
+        // The tracker hosts are looked for from now on too, and what waits for
+        // them waits no longer than from now on (#865).
+        summit::ContentBlockerService::Shared().PageLoadStarted();
+    }
     if (!fHeldTimer) {
         fHeldTimer = g_timeout_add(5, [](gpointer) -> gboolean {
             auto& browser = Browser::shared();

@@ -1301,6 +1301,8 @@ void ContentBlockerService::PageLoadStarted()
     // working and looks at the flag before it waits again, or (rarely) it is
     // about to wait and misses this, and looks 10 s later.
     if (!fPageLoadStarted.exchange(true)) {
+        // Hosts sent before this end the wait at once.
+        if (fPlatform && ListsWanted() && fPlatform->UncloaksTrackers() && fPlatform->TrackerHostsAfterFirstLoad()) fPlatform->TrackerHostsFollow();
         std::unique_lock lock(fMutex, std::try_to_lock);
         fWake.notify_all();
     }

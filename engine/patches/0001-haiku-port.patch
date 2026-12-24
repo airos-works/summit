@@ -156102,7 +156102,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..216cad7c70c4b42d11738aff24eca630
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
-index 686504d0c6c8eddd994e3f582d0415b0c3deff10..20a13576f1845bc5672e2ad9b2edeecaa1006ae4 100644
+index 686504d0c6c8eddd994e3f582d0415b0c3deff10..8d81569ccf570e96d192cf39d83ce58ea202bb84 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
 @@ -43,6 +43,9 @@
@@ -156145,7 +156145,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..20a13576f1845bc5672e2ad9b2edeeca
      void renameOriginInWebsiteData(PAL::SessionID, WebCore::SecurityOriginData&&, WebCore::SecurityOriginData&&, OptionSet<WebsiteDataType>, CompletionHandler<void()>&&);
      void websiteDataOriginDirectoryForTesting(PAL::SessionID, WebCore::ClientOrigin&&, OptionSet<WebsiteDataType>, CompletionHandler<void(const String&)>&&);
  
-@@ -554,6 +564,67 @@ public:
+@@ -554,6 +564,68 @@ public:
      void setScriptSourceProfilingAlwaysProfileForTesting(bool, CompletionHandler<void(bool)>&&);
  #endif
  #endif
@@ -156200,6 +156200,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..20a13576f1845bc5672e2ad9b2edeeca
 +    // CNAME uncloaking (#484): the tracker hosts, and whether a page's
 +    // requests are checked (its blocker is on).
 +    void setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes);
++    void cloakedTrackerHostsFollowSoup(Seconds longestWait);
 +    void openContentRuleListSummit(String&& path, CompletionHandler<void(UnixFileDescriptor&&)>&&);
 +    void setCloakedTrackerCheckSoup(WebPageProxyIdentifier page, bool checks)
 +    {
@@ -156213,7 +156214,7 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..20a13576f1845bc5672e2ad9b2edeeca
  
  private:
      NetworkProcess();
-@@ -804,6 +875,22 @@ private:
+@@ -804,6 +876,22 @@ private:
  #if HAVE(SECURITY_OVERRIDES)
      std::unique_ptr<SecurityOverridesObserver> m_securityOverridesObserver;
  #endif
@@ -156237,10 +156238,10 @@ index 686504d0c6c8eddd994e3f582d0415b0c3deff10..20a13576f1845bc5672e2ad9b2edeeca
      struct DeleteWebsiteDataTask {
          std::optional<PAL::SessionID> sessionID;
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-index 3e127ceccb274b58a1cbea771d4877337aae8ce2..76ad940a76238441501bc9373421935deb6f1a8e 100644
+index 3e127ceccb274b58a1cbea771d4877337aae8ce2..fe18071ba170e0933aeb53c577e25719d7830e44 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.messages.in
-@@ -48,6 +48,19 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -48,6 +48,21 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      PrefetchDNS(String hostname)
      SetPersistentCredentialStorageEnabled(PAL::SessionID sessionID, bool enabled)
  #endif
@@ -156253,6 +156254,8 @@ index 3e127ceccb274b58a1cbea771d4877337aae8ce2..76ad940a76238441501bc9373421935d
 +    // CNAME uncloaking (#484, SummitSecureDNSSoup): the tracker hosts, and
 +    // the pages whose blocker is off.
 +    SetCloakedTrackerHostsSoup(Vector<uint64_t> sortedHostHashes)
++    // They come soon: the first page's requests to other hosts wait for them.
++    CloakedTrackerHostsFollowSoup(Seconds longestWait)
 +    SetCloakedTrackerCheckSoup(WebKit::WebPageProxyIdentifier pageIdentifier, bool checks)
 +    // A compiled content rule list, opened through this process's read-only mount of its folder.
 +    OpenContentRuleListSummit(String path) -> (UnixFileDescriptor file)
@@ -156260,7 +156263,7 @@ index 3e127ceccb274b58a1cbea771d4877337aae8ce2..76ad940a76238441501bc9373421935d
  
  #if USE(CURL)
      SetNetworkProxySettings(PAL::SessionID sessionID, WebCore::CurlProxySettings settings)
-@@ -62,6 +75,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -62,6 +77,10 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      FetchWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, OptionSet<WebKit::WebsiteDataFetchOption> fetchOptions) -> (struct WebKit::WebsiteData websiteData)
      DeleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, WallTime modifiedSince, HashSet<WebCore::ProcessIdentifier> activeWebProcesses) -> ()
      DeleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebKit::WebsiteDataType> websiteDataTypes, Vector<WebCore::SecurityOriginData> origins, Vector<String> cookieHostNames, Vector<String> HSTSCacheHostNames, Vector<WebCore::RegistrableDomain> registrableDomains) -> ()
@@ -156271,7 +156274,7 @@ index 3e127ceccb274b58a1cbea771d4877337aae8ce2..76ad940a76238441501bc9373421935d
      RenameOriginInWebsiteData(PAL::SessionID sessionID, WebCore::SecurityOriginData oldOrigin, WebCore::SecurityOriginData newOrigin, OptionSet<WebKit::WebsiteDataType> websiteDataTypes) -> ()
      WebsiteDataOriginDirectoryForTesting(PAL::SessionID sessionID, struct WebCore::ClientOrigin origin, OptionSet<WebKit::WebsiteDataType> websiteDataType) -> (String directory)
      LastPageLoadNetworkActivityCompletionCodeForTesting(PAL::SessionID sessionID, WebCore::PageIdentifier pageID) -> (enum:uint8_t std::optional<WebKit::NetworkActivityTracker::CompletionCode> completionCode)
-@@ -336,4 +353,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
+@@ -336,4 +355,23 @@ messages -> NetworkProcess : AuxiliaryProcess WantsAsyncDispatchMessage {
      SetScriptSourceProfilingAlwaysProfileForTesting(bool alwaysProfile) -> (bool wantsScripts)
  #endif
  #endif
@@ -163796,7 +163799,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8fe196334 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6d5d1ad4afeeafa31880841068368a5346324e44 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -163993,7 +163996,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +414,37 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +414,40 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -164013,6 +164016,9 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
 +                    return !SummitSecureDNS::cloakedTrackerFor(session, host).isNull();
 +                };
 +            }
++            auto send = [this, protectedThis = WTF::move(protectedThis), blockResolvedHost, heldMessage = m_soupMessage]() mutable {
++            if (!m_soupMessage || m_soupMessage != heldMessage)
++                return;
 +            SoupNetworkSession::sendWhenCertificateCheckedSummit(soupSession(), m_soupMessage.get(), blockResolvedHost, [this, protectedThis = WTF::move(protectedThis), message = m_soupMessage]() mutable {
 +                // Cleared (or another request) meanwhile. A request cancelled
 +                // meanwhile is still sent, at once ended by its cancellable,
@@ -164033,17 +164039,24 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +452,9 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +455,16 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
 +#if USE(SUMMIT)
 +            });
++            };
++            // Hosts other than the page's own wait for the tracker hosts, when
++            // those are still on their way (#865).
++            if (m_checksCloakSummit && SummitSecureDNS::waitsForCloakedTrackerHosts() && m_currentRequest.url().host() != m_currentRequest.firstPartyForCookies().host())
++                SummitSecureDNS::whenCloakedTrackerHostsAreKnown(WTF::move(send));
++            else
++                send();
 +#endif
          }
          return;
      }
-@@ -312,9 +462,15 @@ void NetworkDataTaskSoup::resume()
+@@ -312,9 +472,15 @@ void NetworkDataTaskSoup::resume()
      if (m_file && !m_cancellable) {
          m_networkLoadMetrics.fetchStart = MonotonicTime::now();
          m_cancellable = adoptGRef(g_cancellable_new());
@@ -164059,7 +164072,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
      }
  
      if (m_pendingResult) {
-@@ -324,7 +480,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +490,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -164068,7 +164081,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -336,6 +492,42 @@ void NetworkDataTaskSoup::resume()
+@@ -336,6 +502,42 @@ void NetworkDataTaskSoup::resume()
      }
  }
  
@@ -164111,7 +164124,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
  void NetworkDataTaskSoup::cancel()
  {
      if (m_state == State::Canceling || m_state == State::Completed)
-@@ -416,12 +608,85 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +618,85 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -164197,7 +164210,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -466,11 +731,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -466,11 +741,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      return std::nullopt;
  }
  
@@ -164227,7 +164240,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +780,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +790,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -164275,7 +164288,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +834,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +844,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -164286,7 +164299,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +963,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +973,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -164303,7 +164316,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1093,6 +1431,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1441,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -164314,7 +164327,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1713,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1723,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -164335,7 +164348,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1738,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1748,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -164351,7 +164364,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +1832,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1842,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -164377,7 +164390,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..fa66b89202914dc4c79d5663946a94d8
      task->didStartRequest();
  }
  
-@@ -1543,6 +1922,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1932,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -164455,7 +164468,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..01f5aef8e1a7fc681d0afe15fffb0a38
      GRefPtr<SoupMultipartInputStream> m_multipartInputStream;
      GRefPtr<GCancellable> m_cancellable;
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
-index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..e4d4bcbc879b0d08bdaeba0b6729ca76317c44eb 100644
+index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..74327540ee220804ca1cc97c025d98bab2dfcc41 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkProcessSoup.cpp
 @@ -34,16 +34,28 @@
@@ -164525,7 +164538,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..e4d4bcbc879b0d08bdaeba0b6729ca76
      g_resolver_set_default(cachedResolver.get());
  
      if (!parameters.localhostAliasesForTesting.isEmpty()) {
-@@ -188,6 +223,71 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
+@@ -188,6 +223,76 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, SoupNetwo
          static_cast<NetworkSessionSoup&>(*session).setProxySettings(settings);
  }
  
@@ -164582,6 +164595,11 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..e4d4bcbc879b0d08bdaeba0b6729ca76
 +void NetworkProcess::setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes)
 +{
 +    SummitSecureDNS::setCloakedTrackerHosts(WTF::move(sortedHostHashes));
++}
++
++void NetworkProcess::cloakedTrackerHostsFollowSoup(Seconds longestWait)
++{
++    SummitSecureDNS::cloakedTrackerHostsFollow(longestWait);
 +}
 +
 +void NetworkProcess::openContentRuleListSummit(String&& path, CompletionHandler<void(UnixFileDescriptor&&)>&& completionHandler)
@@ -165358,10 +165376,10 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
      completionHandler();
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf8960d3bb
+index 0000000000000000000000000000000000000000..3a2dcbfb8a6ec47d4d1538e46593897a5fa29ab3
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
-@@ -0,0 +1,1370 @@
+@@ -0,0 +1,1409 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -166307,24 +166325,11 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +    G_OBJECT_CLASS(summit_secure_dns_resolver_parent_class)->finalize(object);
 +}
 +
-+static void returnSystemLookup(GObject* source, GAsyncResult* result, gpointer data)
++// The system's resolver answers task, with the canonical name kept (#341).
++// Also before the tracker hosts are there: libsoup keeps the address of a name
++// and does not ask again, so its alias would stay unknown (#865).
++static void lookUpWithSystem(GTask* task, const char* hostname, GResolverNameLookupFlags flags)
 +{
-+    GRefPtr<GTask> task = adoptGRef(G_TASK(data));
-+    GUniqueOutPtr<GError> error;
-+    if (auto* list = g_resolver_lookup_by_name_with_flags_finish(G_RESOLVER(source), result, &error.outPtr()))
-+        g_task_return_pointer(task.get(), list, reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
-+    else
-+        g_task_return_error(task.get(), error.release());
-+}
-+
-+// The system's resolver answers task: GIO's, or with uncloaking on the same
-+// lookup that keeps the canonical name (#341).
-+static void lookUpWithSystem(GTask* task, GResolver* system, const char* hostname, GResolverNameLookupFlags flags)
-+{
-+    if (!uncloakingEnabled()) {
-+        g_resolver_lookup_by_name_with_flags_async(system, hostname, flags, g_task_get_cancellable(task), returnSystemLookup, g_object_ref(task));
-+        return;
-+    }
 +    g_task_set_task_data(task, new SystemLookup { UTF8CString::unsafeFromUTF8(hostname), flags }, [](gpointer data) {
 +        delete static_cast<SystemLookup*>(data);
 +    });
@@ -166332,21 +166337,19 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +    g_thread_pool_push(systemLookupPool(), g_object_ref(task), nullptr);
 +}
 +
-+static GList* lookUpWithSystemSync(GResolver* system, const char* hostname, GResolverNameLookupFlags flags, GCancellable* cancellable, GError** error)
++static GList* lookUpWithSystemSync(const char* hostname, GResolverNameLookupFlags flags, GCancellable* cancellable, GError** error)
 +{
-+    if (!uncloakingEnabled())
-+        return g_resolver_lookup_by_name_with_flags(system, hostname, flags, cancellable, error);
 +    return systemLookupWithCanonicalName(partitionForLookup(cancellable), hostname, flags, error);
 +}
 +
-+static void returnAnswer(GTask* task, GResolver* system, GResolverNameLookupFlags flags, const Lookup& lookup, const Answer& answer)
++static void returnAnswer(GTask* task, GResolverNameLookupFlags flags, const Lookup& lookup, const Answer& answer)
 +{
 +    if (answer.status == Answer::Status::Found) {
 +        g_task_return_pointer(task, toList(answer.addresses), reinterpret_cast<GDestroyNotify>(g_resolver_free_addresses));
 +        return;
 +    }
 +    if (fallsBack(lookup, answer)) {
-+        lookUpWithSystem(task, system, lookup.hostname.legacyCStringPointer(), flags);
++        lookUpWithSystem(task, lookup.hostname.legacyCStringPointer(), flags);
 +        return;
 +    }
 +    g_task_return_error(task, errorFor(lookup, answer));
@@ -166355,13 +166358,12 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +static void lookupByNameWithFlagsAsync(GResolver* resolver, const char* hostname, GResolverNameLookupFlags flags, GCancellable* cancellable, GAsyncReadyCallback callback, gpointer userData)
 +{
 +    GRefPtr<GTask> task = adoptGRef(g_task_new(resolver, cancellable, callback, userData));
-+    GResolver* system = systemResolver(resolver);
 +    Lookup lookup;
 +    lookup.partition = partitionForLookup(cancellable);
 +    Vector<GRefPtr<GInetAddress>> bootstrap;
 +    switch (route(hostname, flags, lookup, bootstrap)) {
 +    case Route::System:
-+        lookUpWithSystem(task.get(), system, hostname, flags);
++        lookUpWithSystem(task.get(), hostname, flags);
 +        return;
 +    case Route::Bootstrap:
 +        if (bootstrap.isEmpty())
@@ -166373,12 +166375,12 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +        break;
 +    }
 +    if (auto answer = cachedLookup(lookup)) {
-+        returnAnswer(task.get(), system, flags, lookup, *answer);
++        returnAnswer(task.get(), flags, lookup, *answer);
 +        return;
 +    }
 +    auto copy = lookup;
-+    resolve(WTF::move(lookup), [task = WTF::move(task), system = GRefPtr<GResolver>(system), flags, lookup = WTF::move(copy)](const Answer& answer) {
-+        returnAnswer(task.get(), system.get(), flags, lookup, answer);
++    resolve(WTF::move(lookup), [task = WTF::move(task), flags, lookup = WTF::move(copy)](const Answer& answer) {
++        returnAnswer(task.get(), flags, lookup, answer);
 +    });
 +}
 +
@@ -166390,13 +166392,12 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +
 +static GList* lookupByNameWithFlags(GResolver* resolver, const char* hostname, GResolverNameLookupFlags flags, GCancellable* cancellable, GError** error)
 +{
-+    GResolver* system = systemResolver(resolver);
 +    Lookup lookup;
 +    lookup.partition = partitionForLookup(cancellable);
 +    Vector<GRefPtr<GInetAddress>> bootstrap;
 +    switch (route(hostname, flags, lookup, bootstrap)) {
 +    case Route::System:
-+        return lookUpWithSystemSync(system, hostname, flags, cancellable, error);
++        return lookUpWithSystemSync(hostname, flags, cancellable, error);
 +    case Route::Bootstrap:
 +        if (bootstrap.isEmpty()) {
 +            g_set_error(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND, "No address of this family for “%s”", hostname);
@@ -166419,7 +166420,7 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +    if (answer->status == Answer::Status::Found)
 +        return toList(answer->addresses);
 +    if (fallsBack(lookup, *answer))
-+        return lookUpWithSystemSync(system, hostname, flags, cancellable, error);
++        return lookUpWithSystemSync(hostname, flags, cancellable, error);
 +    g_propagate_error(error, errorFor(lookup, *answer));
 +    return nullptr;
 +}
@@ -166625,7 +166626,57 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +    return names;
 +}
 +
-+void setCloakedTrackerHosts(Vector<uint64_t>&& sortedHashes)
++// Main thread: requests that wait for the tracker hosts.
++struct HeldRequests {
++    bool hostsFollow { false };
++    Vector<Function<void()>> requests;
++};
++
++static HeldRequests& heldRequests()
++{
++    static NeverDestroyed<HeldRequests> held;
++    return held;
++}
++
++static void releaseHeldRequests()
++{
++    ASSERT(RunLoop::isMain());
++    auto& held = heldRequests();
++    held.hostsFollow = false;
++    for (auto& request : std::exchange(held.requests, { }))
++        request();
++}
++
++void cloakedTrackerHostsFollow(Seconds longestWait)
++{
++    ASSERT(RunLoop::isMain());
++    if (uncloakingEnabled() || heldRequests().hostsFollow)
++        return;
++    heldRequests().hostsFollow = true;
++    RunLoop::mainSingleton().dispatchAfter(longestWait, [] {
++        if (!heldRequests().hostsFollow)
++            return;
++        RELEASE_LOG(Network, "Summit: CNAME uncloaking: the tracker hosts are late, %zu requests go on", heldRequests().requests.size());
++        releaseHeldRequests();
++    });
++}
++
++bool waitsForCloakedTrackerHosts()
++{
++    return heldRequests().hostsFollow;
++}
++
++void whenCloakedTrackerHostsAreKnown(Function<void()>&& request)
++{
++    ASSERT(RunLoop::isMain());
++    if (!waitsForCloakedTrackerHosts()) {
++        request();
++        return;
++    }
++    heldRequests().requests.append(WTF::move(request));
++}
++
++static void keepCloakedTrackerHosts(Vector<uint64_t>&& sortedHashes)
 +{
 +    auto& u = uncloaking();
 +    Locker locker { u.lock };
@@ -166636,6 +166687,12 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +    u.trackers.shrinkToFit();
 +    u.enabled = !u.trackers.isEmpty();
 +    RELEASE_LOG(Network, "Summit: CNAME uncloaking %" PUBLIC_LOG_STRING " (%zu tracker hosts)", u.enabled ? "on" : "off", u.trackers.size());
++}
++
++void setCloakedTrackerHosts(Vector<uint64_t>&& sortedHashes)
++{
++    keepCloakedTrackerHosts(WTF::move(sortedHashes));
++    releaseHeldRequests();
 +}
 +
 +bool uncloakingEnabled()
@@ -166734,10 +166791,10 @@ index 0000000000000000000000000000000000000000..e1c0e56d6309355c53a62bb3dcf54daf
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..9c6a8a0f33d7ac95953f5247d3eda529c97fd845
+index 0000000000000000000000000000000000000000..99cdd0653aa7b5efac017ecc4d5c25b88b83cd3f
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,121 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -166814,9 +166871,9 @@ index 0000000000000000000000000000000000000000..9c6a8a0f33d7ac95953f5247d3eda529
 +// CNAME uncloaking (#341 on the libsoup ports, #484), as air/OS's
 +// CurlCloakedTrackersHaiku. Some trackers hide behind a name of the site
 +// ("metrics.shop.example" is an alias of "shop.tracker.example"): lists that
-+// block the tracker's host miss them. Once the application gave the tracker
-+// hosts (the hosts of the blocker's ||host^ rules), the resolver keeps each
-+// name's aliases: the provider's CNAME chain with secure DNS, else the
++// block the tracker's host miss them. The application gives the tracker hosts
++// (the hosts of the blocker's ||host^ rules). The resolver keeps each name's
++// aliases, also before it has the hosts (#865): the provider's CNAME chain with secure DNS, else the
 +// canonical name the system's resolver gives with the addresses (getaddrinfo
 +// with AI_CANONNAME in place of GIO's own lookup: the same question, no
 +// other), for ten minutes. A request whose host is an alias of a tracker
@@ -166831,6 +166888,12 @@ index 0000000000000000000000000000000000000000..9c6a8a0f33d7ac95953f5247d3eda529
 +// each (Android's memory).
 +void setCloakedTrackerHosts(Vector<uint64_t>&& sortedHashes);
 +bool uncloakingEnabled();
++// The application looks for the hosts once its first page wants to load
++// (#865): that page's requests to other hosts than its own wait for them, this
++// long at most. Main thread.
++void cloakedTrackerHostsFollow(Seconds longestWait);
++bool waitsForCloakedTrackerHosts();
++void whenCloakedTrackerHostsAreKnown(Function<void()>&&);
 +
 +// FNV-1a over the name's lowercase code units (host names are ASCII).
 +inline uint64_t cloakedTrackerHostHash(StringView host)
@@ -174778,10 +174841,10 @@ index 0000000000000000000000000000000000000000..b7e61c20f49444f022e88f07ca5e0382
 +} // namespace WebKit
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..db86a88d637f36477ccbfe4a415013f1b41d99f0
+index 0000000000000000000000000000000000000000..af27e98d0c00ab05e8e25b81397337a3db5fcb71
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,554 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -175200,6 +175263,9 @@ index 0000000000000000000000000000000000000000..db86a88d637f36477ccbfe4a415013f1
 +// CNAME uncloaking (#484): the hosts of the blocker's tracker rules (count
 +// names; none turns it off).
 +SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
++// They come within moments: requests of the first page to other hosts than its
++// own wait for them, until 2 s after this at most (#865).
++SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void);
 +}
 +
 +static void onMainThreadWPE(Function<void()>&& operation)
@@ -175275,6 +175341,13 @@ index 0000000000000000000000000000000000000000..db86a88d637f36477ccbfe4a415013f1
 +    hashes.shrinkToFit();
 +    onMainThreadWPE([hashes = WTF::move(hashes)]() mutable {
 +        SummitContentBlockerWPE::singleton().setCloakedTrackerHosts(WTF::move(hashes));
++    });
++}
++
++void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void)
++{
++    onMainThreadWPE([] {
++        WebKit::NetworkProcessProxy::cloakedTrackerHostsFollowSoup();
 +    });
 +}
 +
@@ -252165,7 +252238,7 @@ index 0000000000000000000000000000000000000000..f86705df809dfecee57ec59b18ecc5f0
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c54735959c1a 100644
+index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..7259acfe43928da64a2442a3698fcd7f8c7e75cd 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -252224,7 +252297,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  #include <wtf/MainThread.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -147,6 +176,203 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+@@ -147,6 +176,222 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
@@ -252318,11 +252391,30 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
 +    return pages;
 +}
 +
++// Until when requests wait for the hosts, in network processes that start
++// meanwhile too (#865).
++static MonotonicTime& cloakedTrackerHostsDeadlineSoup()
++{
++    static MonotonicTime deadline;
++    return deadline;
++}
++
 +void NetworkProcessProxy::setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes)
 +{
 +    cloakedTrackerHostsSoup() = WTF::move(sortedHostHashes);
++    cloakedTrackerHostsDeadlineSoup() = { };
 +    for (Ref networkProcess : allNetworkProcesses())
 +        networkProcess->send(Messages::NetworkProcess::SetCloakedTrackerHostsSoup(cloakedTrackerHostsSoup()), 0);
++}
++
++void NetworkProcessProxy::cloakedTrackerHostsFollowSoup()
++{
++    static constexpr Seconds longestWait = 2_s;
++    if (!cloakedTrackerHostsSoup().isEmpty())
++        return;
++    cloakedTrackerHostsDeadlineSoup() = MonotonicTime::now() + longestWait;
++    for (Ref networkProcess : allNetworkProcesses())
++        networkProcess->send(Messages::NetworkProcess::CloakedTrackerHostsFollowSoup(longestWait), 0);
 +}
 +
 +void NetworkProcessProxy::setCloakedTrackerCheckSoup(WebPageProxyIdentifier page, bool checks)
@@ -252428,7 +252520,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -220,7 +446,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -220,7 +465,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -252437,7 +252529,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -304,6 +530,30 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -304,6 +549,32 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -252462,13 +252554,15 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
 +        send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
 +    if (!cloakedTrackerHostsSoup().isEmpty())
 +        send(Messages::NetworkProcess::SetCloakedTrackerHostsSoup(cloakedTrackerHostsSoup()), 0);
++    if (auto wait = cloakedTrackerHostsDeadlineSoup() - MonotonicTime::now(); wait > 0_s)
++        send(Messages::NetworkProcess::CloakedTrackerHostsFollowSoup(wait), 0);
 +    for (auto page : cloakCheckOffPagesSoup())
 +        send(Messages::NetworkProcess::SetCloakedTrackerCheckSoup(page, false), 0);
 +#endif
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -335,6 +585,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
+@@ -335,6 +606,16 @@ void NetworkProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launc
  {
      launchOptions.processType = ProcessLauncher::ProcessType::Network;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -252485,7 +252579,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -645,6 +905,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
+@@ -645,6 +926,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
      });
  }
  
@@ -252527,7 +252621,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  void NetworkProcessProxy::requestLocalNetworkAccessPermission(PAL::SessionID sessionID, WebPageProxyIdentifier pageID, WebCore::ClientOrigin&& origin, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(WebCore::PermissionState)>&& completionHandler)
  {
      RefPtr store = websiteDataStoreFromSessionID(sessionID);
-@@ -725,8 +1020,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -725,8 +1041,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -252544,7 +252638,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -808,6 +1110,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+@@ -808,6 +1131,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
      page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
  }
  
@@ -252561,7 +252655,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
  {
      if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
-@@ -1589,6 +1901,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1589,6 +1922,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -252574,7 +252668,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -1605,7 +1923,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+@@ -1605,7 +1944,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
      if (completionHandler)
          completionHandler({ });
  
@@ -252588,7 +252682,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
          defaultNetworkProcess() = nullptr;
  }
  
-@@ -2153,6 +2477,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2153,6 +2498,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -252678,7 +252772,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..e43f01249bad03e79eba2a16f2e3c547
  {
      if (!canSendMessage())
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..0fc2dd92c3308892a3ca788ba14ca1a246debd51 100644
+index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..f357c57fac9676ee192cc49a799360649da1081e 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -252732,7 +252826,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..0fc2dd92c3308892a3ca788ba14ca1a2
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -391,6 +413,42 @@ public:
+@@ -391,6 +413,43 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -252765,6 +252859,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..0fc2dd92c3308892a3ca788ba14ca1a2
 +    // and whether a page's requests are checked (its blocker is on); kept
 +    // for network processes launched later.
 +    static void setCloakedTrackerHostsSoup(Vector<uint64_t>&& sortedHostHashes);
++    static void cloakedTrackerHostsFollowSoup();
 +    static void setCloakedTrackerCheckSoup(WebPageProxyIdentifier, bool checks);
 +    void openTemporaryFileSummit(WebPageProxyIdentifier, std::optional<WebCore::NavigationIdentifier>, String&& path, CompletionHandler<void(UnixFileDescriptor&&)>&&);
 +    void protectionEventSoup(WebPageProxyIdentifier, String&& kind, URL&&, String&& canonicalName, String&& type);
@@ -252775,7 +252870,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..0fc2dd92c3308892a3ca788ba14ca1a2
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -442,6 +500,9 @@ private:
+@@ -442,6 +501,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);

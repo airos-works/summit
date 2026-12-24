@@ -2499,7 +2499,7 @@ index 84917bbfc4..7e18c4a8eb 100644
      // Compiled scripts kept between visits (SummitBytecodeCache.cpp, summit#461).
      OpenBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name) -> (UnixFileDescriptor file) Synchronous
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-index db86a88d63..1709f2efa7 100644
+index af27e98d0c..06b8358595 100644
 --- a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 @@ -4,5 +4,5 @@
@@ -2559,28 +2559,31 @@ index db86a88d63..1709f2efa7 100644
 +#endif
  extern "C" {
  SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_compile(const char* storePath, const char* identifier, const char* sourcePath, guint64 request,
-@@ -416,5 +436,7 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKi
+@@ -416,8 +436,10 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKi
  // CNAME uncloaking (#484): the hosts of the blocker's tracker rules (count
  // names; none turns it off).
 +#if USE(SOUP)
  SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count);
+ // They come within moments: requests of the first page to other hosts than its
+ // own wait for them, until 2 s after this at most (#865).
+ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void);
 +#endif
  }
  
-@@ -478,4 +500,5 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
+@@ -481,4 +503,5 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
  }
  
 +#if USE(SOUP)
  void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count)
  {
-@@ -495,4 +518,6 @@ void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const*
+@@ -505,4 +528,6 @@ void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void)
  }
  
 +#endif
 +
  void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value)
  {
-@@ -542,3 +567,3 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
+@@ -552,3 +577,3 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
  }
  
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
