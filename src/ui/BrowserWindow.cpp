@@ -2178,8 +2178,10 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ShowRemoteControl();
     // Opened while a client is using Summit: the indicator lapses here too.
     PostMessage(kAgentTabsChanged);
+#if SUMMIT_AIROS
     // A window opened behind others is never deactivated.
     PostMessage(kLookForCover);
+#endif
 #endif
     if (fPrivate) {
         BLayoutBuilder::Group<>(fToolbar).Add(new PrivateBadge(fTor));
@@ -5643,7 +5645,10 @@ void BrowserWindow::ScheduleSessionSave(uint32 what)
 {
     if (fSaveTimer || what == kSaveSession || what == B_MOUSE_MOVED || what == B_PULSE
 #if SUMMIT_MODERN_WEBKIT
-        || what == kCheckMemory || what == kCheckFreezing || what == B_WEBKIT_FREEZE_CHANGED || what == kCheckCoverage || what == kLookForCover || what == kCoverageSettled || fClosingWindow
+        || what == kCheckMemory || what == kCheckFreezing || what == B_WEBKIT_FREEZE_CHANGED || what == kCheckCoverage || what == kCoverageSettled || fClosingWindow
+#if SUMMIT_AIROS
+        || what == kLookForCover
+#endif
 #endif
         )
         return;
@@ -5945,7 +5950,9 @@ void BrowserWindow::WindowActivated(bool active)
         HideSearchButton();
     }
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
+#if SUMMIT_AIROS
     LookForCover();
+#endif
 #endif
     SyncBrowserWindow();
     if (!active) HideSuggestions();
@@ -9020,7 +9027,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fCoveredSince = system_time();
             UpdateCoverage();
             break;
+#if SUMMIT_AIROS
         case kLookForCover: LookForCover(); break;
+#endif
         case kCoverageSettled:
             fCoverageRunner.reset();
             UpdateCoverage();

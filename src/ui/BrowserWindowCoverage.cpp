@@ -7,7 +7,7 @@
 // they do not or it is the active one (a window that does not take the focus
 // can cover that too), and twice a second while it is covered.
 #include "BrowserWindow.h"
-#if SUMMIT_MODERN_WEBKIT
+#if SUMMIT_MODERN_WEBKIT && SUMMIT_AIROS
 #include "CompositedDesktop.h"
 #include "FeatureMessages.h"
 #include "FrameHistory.h"
@@ -24,7 +24,6 @@
 #include <vector>
 
 namespace summit {
-#if SUMMIT_AIROS
 namespace {
 constexpr bigtime_t kLookInterval = 1000000, kLookIntervalQuiet = 4000000, kLookIntervalCovered = 500000;
 // B_TRANSPARENT_WINDOW: what lies below shows through it.
@@ -60,11 +59,9 @@ bool CoveredByOtherWindows(int32 clientToken, BRect frame, BRect screenFrame)
     return false;
 }
 }
-#endif
 
 void BrowserWindow::LookForCover()
 {
-#if SUMMIT_AIROS
     if (!CompositedDesktop()) return;
     fLookRunner.reset();
     uint64_t frames = 0;
@@ -81,7 +78,6 @@ void BrowserWindow::LookForCover()
     }
     BMessage look(kLookForCover);
     fLookRunner = std::make_unique<BMessageRunner>(BMessenger(this), &look, next, 1);
-#endif
 }
 }
 #endif
