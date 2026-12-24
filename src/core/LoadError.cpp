@@ -10,7 +10,7 @@ enum Curl {
     Send = 55, Receive = 56, SSLCertificateProblem = 58, SSLCipher = 59, PeerVerification = 60,
     UseSSL = 64, SSLEngineInit = 66, SSLCACertificate = 77, SSLShutdown = 80, SSLCRL = 82,
     SSLIssuer = 83, SSLPinnedKey = 90, SSLCertificateStatus = 91, HTTP2Stream = 92,
-    SSLClientCertificate = 98, ECHRequired = 101,
+    ProxyHandshake = 97, SSLClientCertificate = 98, ECHRequired = 101,
 };
 }
 
@@ -20,6 +20,7 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
         switch (code) {
         case ResolveHost: return LoadFailure::HostNotFound;
         case ResolveProxy: return LoadFailure::Proxy;
+        case ProxyHandshake: return LoadFailure::ByProxy;
         case Connect: return LoadFailure::Refused;
         case GotNothing: case Send: case Receive: case HTTP2: case HTTP2Stream: case PartialFile: case WeirdReply:
             return LoadFailure::Reset;
@@ -46,6 +47,14 @@ LoadFailure ClassifyLoadFailure(const std::string& domain, int code)
     // An extension's view asked to show a page that is not the extension's.
     if (domain == "WebExtensionNavigationError") return LoadFailure::None;
     return LoadFailure::Other;
+}
+
+LoadFailure LoadFailureThrough(const std::string& proxy, LoadFailure failure)
+{
+    if (proxy.empty()) return failure;
+    if (failure == LoadFailure::Refused || (failure == LoadFailure::HostNotFound && !proxy.starts_with("socks5://")))
+        return LoadFailure::Proxy;
+    return failure;
 }
 
 bool IsMediaTakeover(const std::string& domain, int code)
@@ -92,6 +101,9 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
     case LoadFailure::Proxy:
         return {"Can't connect to the proxy", "Summit couldn't reach the proxy that is set for " + host + ", so nothing was "
             "sent. The proxy may be down, or its address may be wrong: see Preferences › Network."};
+    case LoadFailure::ByProxy:
+        return {"Can't connect to " + host, "The proxy opened no connection to " + host + ". The site may be down, or the "
+            "proxy may not allow it or want a name and password."};
     case LoadFailure::Secure:
         return {"Secure connection failed", "Summit couldn't set up a secure connection to " + host + ". The "
             "site's security settings may be out of date or wrong, or something on the network may be "

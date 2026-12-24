@@ -40,6 +40,8 @@ struct WindowSession {
     // Window frame in screen coordinates (left, top, right, bottom); all zero
     // when the window was never placed.
     float frame[4] = {0, 0, 0, 0};
+    // The window was maximized; frame is its normal size then (#916).
+    bool maximized = false;
     // The first `pinned` tabs are pinned (small, icon-only tabs).
     size_t pinned = 0;
     // Original address of each pin, independent of subsequent navigations.

@@ -1019,7 +1019,7 @@ int main()
         std::filesystem::remove(path);
     }
     Profile profile;
-    profile.windows = {{{{"https://example.com/", "Example"}, {"summit:home", "Start Page"}}, 1, {10, 20, 810, 620}},
+    profile.windows = {{{{"https://example.com/", "Example"}, {"summit:home", "Start Page"}}, 1, {10, 20, 810, 620}, true},
         {{{"https://second.example/", "Second"}}, 0}};
     CHECK(!profile.recentTabOrder);
     profile.recentTabOrder = true;
@@ -1194,6 +1194,7 @@ int main()
     auto loaded = Profile::Load(path, error);
     CHECK(error.empty() && loaded.windows.size() == 2 && loaded.windows[0].tabs.size() == 2 && loaded.windows[0].selected == 1);
     CHECK(loaded.windows[0].HasFrame() && loaded.windows[0].frame[2] == 810 && !loaded.windows[1].HasFrame());
+    CHECK(loaded.windows[0].maximized && !loaded.windows[1].maximized);
     CHECK(loaded.windows[1].tabs.at(0).url == "https://second.example/" && loaded.interfaceStyle == "safari");
     CHECK(loaded.windows[0].groups.size() == 1 && loaded.windows[0].groups[0].title == "Reading" && loaded.windows[0].groups[0].color == "green"
         && loaded.windows[0].groups[0].collapsed && loaded.windows[0].tabGroups == std::vector<uint32_t>({0, 1}));
@@ -1786,6 +1787,15 @@ int main()
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 6) == LoadFailure::HostNotFound);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 5) == LoadFailure::Proxy);
     CHECK(DescribeLoadFailure(LoadFailure::Proxy, "https://www.example.com/a", "").title == "Can't connect to the proxy");
+    CHECK(ClassifyLoadFailure("CurlErrorDomain", 97) == LoadFailure::ByProxy);
+    CHECK(DescribeLoadFailure(LoadFailure::ByProxy, "https://www.example.com/a", "").title == "Can't connect to www.example.com");
+    // #923: through a proxy, what refused or was not found is the proxy.
+    CHECK(LoadFailureThrough("", LoadFailure::Refused) == LoadFailure::Refused);
+    CHECK(LoadFailureThrough("http://p:1", LoadFailure::Refused) == LoadFailure::Proxy);
+    CHECK(LoadFailureThrough("socks5://p:1", LoadFailure::Refused) == LoadFailure::Proxy);
+    CHECK(LoadFailureThrough("socks5h://p:1", LoadFailure::HostNotFound) == LoadFailure::Proxy);
+    CHECK(LoadFailureThrough("socks5://p:1", LoadFailure::HostNotFound) == LoadFailure::HostNotFound);
+    CHECK(LoadFailureThrough("http://p:1", LoadFailure::Reset) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 7) == LoadFailure::Refused);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 56) == LoadFailure::Reset);
     CHECK(ClassifyLoadFailure("CurlErrorDomain", 28) == LoadFailure::TimedOut);

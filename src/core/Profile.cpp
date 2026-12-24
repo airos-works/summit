@@ -734,6 +734,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                         for (size_t i = 0; i < 4; ++i) read[i] = (*frame)[i].get<float>();
                         std::copy(read, read + 4, window.frame);
                     }
+                    if (auto maximized = item.find("maximized"); maximized != item.end() && maximized->is_boolean()) window.maximized = maximized->get<bool>();
                 });
                 if (!window.tabs.empty()) profile.windows.push_back(std::move(window));
             }
@@ -2116,6 +2117,7 @@ std::string Profile::Serialize() const
                 item["tabValues"] = window.tabValues;
             if (!window.windowValues.empty()) item["windowValues"] = window.windowValues;
             if (window.HasFrame()) item["frame"] = {window.frame[0], window.frame[1], window.frame[2], window.frame[3]};
+            if (window.maximized) item["maximized"] = true;
             sessions.push_back(std::move(item));
         }
         json closed = json::array();
