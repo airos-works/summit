@@ -359,6 +359,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               fullscreen = fullscreen,
               fullHeightPage = browser.obscuredBottomSupported,
               onCover = { browser.setToolbarCover(it) },
+              onSmallViewport = browser::setSmallViewport,
               onPageTouchable = { height, revealHeight ->
                 browser.pageTouchableHeight = height
                 browser.toolbarRevealHeight = revealHeight
@@ -555,6 +556,7 @@ private fun SlidingBars(
   fullscreen: Boolean = false,
   fullHeightPage: Boolean,
   onCover: (Int) -> Unit,
+  onSmallViewport: (Int, Int) -> Unit,
   onPageTouchable: (Int, Int) -> Unit,
   top: @Composable () -> Unit,
   bottom: @Composable () -> Unit,
@@ -583,6 +585,7 @@ private fun SlidingBars(
       ?.measure(constraints.copy(minWidth = 0, minHeight = sideHeight, maxHeight = sideHeight))
     val sideWidth = side?.width ?: 0
     val pageWidth = width - sideWidth
+    if (!fullscreen) onSmallViewport(pageWidth, (height - topHeight - bottomHeight).coerceAtLeast(0))
     val pagePlaceables = pages.map {
       it.measure(constraints.copy(minWidth = pageWidth, maxWidth = pageWidth, minHeight = pageHeight, maxHeight = pageHeight))
     }

@@ -350,6 +350,12 @@ public final class WebKitWebView {
         return mNativePtr != 0 && nativeSetObscuredBottom(mNativePtr, bottom);
     }
 
+    // The size of the uncovered part of the view while the toolbars are shown, in logical pixels.
+    public void setSmallViewport(float width, float height) {
+        if (mNativePtr != 0)
+            nativeSetSmallViewport(mNativePtr, width, height);
+    }
+
     @Keep
     private void onPageScroll(int x, int y) {
         ScrollListener currentListener = scrollListener;
@@ -1111,6 +1117,7 @@ public final class WebKitWebView {
     private native boolean nativeRequestAccessibilityTree(long nativePtr, boolean enabled);
     private native boolean nativeSetScrollHandler(long nativePtr, boolean enabled);
     private native boolean nativeSetObscuredBottom(long nativePtr, float bottom);
+    private native void nativeSetSmallViewport(long nativePtr, float width, float height);
     private native void nativeAccessibilityAction(long nativePtr, long node, int action);
     private native void nativeSetBackgroundColor(long nativePtr, float red, float green, float blue, float alpha);
     private native void nativeCaptureSnapshot(long nativePtr, int region, int maxWidth, int maxHeight,

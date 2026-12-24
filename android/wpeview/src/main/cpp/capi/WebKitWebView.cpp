@@ -100,6 +100,8 @@ extern "C" __attribute__((weak)) void webkit_summit_web_view_set_scroll_handler(
 // How much of the view's bottom the browser's toolbars cover, in logical pixels (the view keeps its full height while
 // they slide). Weak, as above.
 extern "C" __attribute__((weak)) void webkit_summit_web_view_set_obscured_bottom(WebKitWebView*, double);
+// The size of the uncovered part while the toolbars are shown (CSS svh), in logical pixels. Weak, as above.
+extern "C" __attribute__((weak)) void webkit_summit_web_view_set_small_viewport(WebKitWebView*, double, double);
 // The selected match of the last found-text (Summit's engine; -1 if not known).
 // Summit's Picture in Picture: the video with the token plays in the app's own window, frame by frame.
 typedef void (*WebKitSummitPictureInPictureFunc)(WebKitWebView*, int width, int height, const guint8* pixels,
@@ -475,6 +477,7 @@ public:
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeRequestAccessibilityTree", nativeRequestAccessibilityTree),
             JNI::NativeMethod<jboolean(jlong, jboolean)>("nativeSetScrollHandler", nativeSetScrollHandler),
             JNI::NativeMethod<jboolean(jlong, jfloat)>("nativeSetObscuredBottom", nativeSetObscuredBottom),
+            JNI::NativeMethod<void(jlong, jfloat, jfloat)>("nativeSetSmallViewport", nativeSetSmallViewport),
             JNI::NativeMethod<void(jlong, jint)>("nativeSetGlobalPrivacyControl", nativeSetGlobalPrivacyControl),
             JNI::NativeMethod<void(jlong, jstring)>("nativeSetNavigationUserAgent", nativeSetNavigationUserAgent),
             JNI::NativeMethod<void(jlong, jlong, jint)>("nativeAccessibilityAction", nativeAccessibilityAction),
@@ -657,6 +660,7 @@ private:
     static void nativeAccessibilityAction(JNIEnv*, jobject, jlong nativePtr, jlong node, jint action);
     static jboolean nativeSetScrollHandler(JNIEnv*, jobject, jlong nativePtr, jboolean enabled);
     static jboolean nativeSetObscuredBottom(JNIEnv*, jobject, jlong nativePtr, jfloat bottom);
+    static void nativeSetSmallViewport(JNIEnv*, jobject, jlong nativePtr, jfloat width, jfloat height);
     static void nativeSetGlobalPrivacyControl(JNIEnv*, jobject, jlong nativePtr, jint policy);
     static void nativeSetNavigationUserAgent(JNIEnv*, jobject, jlong nativePtr, jstring agent);
     static void onPageScroll(int x, int y, gpointer userData);
@@ -2465,6 +2469,13 @@ jboolean JNIWebKitWebViewCache::nativeSetObscuredBottom(JNIEnv*, jobject, jlong 
         return JNI_FALSE;
     webkit_summit_web_view_set_obscured_bottom(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, bottom);
     return JNI_TRUE;
+}
+
+void JNIWebKitWebViewCache::nativeSetSmallViewport(JNIEnv*, jobject, jlong nativePtr, jfloat width, jfloat height)
+{
+    if (webkit_summit_web_view_set_small_viewport)
+        webkit_summit_web_view_set_small_viewport(
+            JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, width, height);
 }
 
 void JNIWebKitWebViewCache::onPageScroll(int x, int y, gpointer userData)

@@ -717,6 +717,19 @@ class Browser private constructor(private val appContext: Context) {
   var obscuredBottomSupported by mutableStateOf(false)
     private set
   private var coverPx = 0
+  private var smallViewport = android.util.Size(0, 0)
+
+  /** The part of the page's view that the toolbars leave free when they are shown, in physical pixels. */
+  fun setSmallViewport(width: Int, height: Int) {
+    if (smallViewport.width == width && smallViewport.height == height) return
+    smallViewport = android.util.Size(width, height)
+    handler.post { visibleTab?.page?.let { giveSmallViewport(it) } }
+  }
+
+  private fun giveSmallViewport(page: WebPage) {
+    val scale = view?.scale ?: appContext.resources.displayMetrics.density
+    page.setSmallViewport(smallViewport.width / scale, smallViewport.height / scale)
+  }
 
   /** Physical pixels the toolbars cover at the bottom of the page's view when they are still. */
   fun setToolbarCover(px: Int, now: Boolean = false) {
@@ -735,6 +748,7 @@ class Browser private constructor(private val appContext: Context) {
     // At the bottom of a page the layout moves the scroll position by the change: not the person's scrolling.
     if (page === selected?.page) scrollSettledAt = maxOf(scrollSettledAt, SystemClock.uptimeMillis() + COVER_SETTLE_MS)
     obscuredBottomSupported = page.setObscuredBottom(coverPx / scale)
+    giveSmallViewport(page)
     if (textSelection?.tab?.page === page) textSelectionMoved()
   }
 

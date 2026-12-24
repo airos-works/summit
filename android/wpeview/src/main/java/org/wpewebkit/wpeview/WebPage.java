@@ -433,6 +433,15 @@ public final class WebPage {
         return !destroyed && webKitWebView.setObscuredBottom(bottom);
     }
 
+    /**
+     * The size of the uncovered part of the view while the browser's toolbars are shown, also when they are hidden now,
+     * in logical pixels: the size that the CSS units svh and svw stand for. Give it again when the view's size changes.
+     */
+    public void setSmallViewport(float width, float height) {
+        if (!destroyed)
+            webKitWebView.setSmallViewport(width, height);
+    }
+
     // The proxies are borrowed from the WebKitWebView. They do nothing once the page is destroyed.
     @NonNull
     WPEView getWPEView() {
