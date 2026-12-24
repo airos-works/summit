@@ -104,6 +104,8 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(hint("shortcuts-hint", "Pages get Command keys first, as in other browsers. For each command, choose whether"))
             .Add(hint("shortcuts-hint2", "Summit keeps its keys, or the page has them and pressing them again within 3 seconds runs Summit's."))
+            .Add(hint("shortcuts-address", ("In the address field, " + ExtensionShortcuts::CommandKeyName() + "+Enter opens in a new tab, and "
+                + ExtensionShortcuts::ControlKeyName() + "+Enter puts www. and .com around a word.").c_str()))
             .Add(fSearch)
             .Add(fList)
             .AddGroup(B_HORIZONTAL, 8).Add(fRecord).Add(fClear).Add(fReset).AddGlue().Add(fResetAll).End()

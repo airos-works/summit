@@ -2782,6 +2782,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     };
     // A tab an off-the-record visit's page opened joins the visit (#345).
     const auto visit = std::exchange(fNewTabVisit, nullptr);
+    const bool waits = std::exchange(fNewTabWaits, false);
     // A restored or reopened tab's back/forward list (#627).
     const std::string restoredState = std::exchange(fRestoringState, {});
     if (fClosingWindow) { fail("The window is closing."); return; }
@@ -2958,7 +2959,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     if (select || fSelected == 0) SelectTab(fTabs.back().id);
 #endif
 #if SUMMIT_MODERN_WEBKIT
-    if (!newPage && !deferred) {
+    if (!newPage && !deferred && !waits) {
         auto* tab = FindTabByID(createdID);
         if (tab && !tab->sessionState.empty()) {
             tab->deferredURL = LoadableURL(address.url);
@@ -4176,6 +4177,27 @@ void BrowserWindow::RunBookmarklet(const std::string& url)
     fStatus->SetText("Bookmarklets require Summit's modern engine.");
 #endif
 }
+#if SUMMIT_MODERN_WEBKIT
+// A new tab beside this one for what was entered in the address field, in the
+// same container. Not for what opens no page.
+void BrowserWindow::MakeTabForEntry(const std::string& text)
+{
+    const auto* tab = ActiveTab();
+    if (!tab || !fWebApp.empty() || fSmall || fMobile || IsClosing()) return;
+    const auto address = ResolveAddress(text, BookmarkKeywordOwns());
+    if (!address.error.empty() || IsBookmarkletURL(address.url) || IsBookmarkQueryURL(address.url)
+        || IsExternalScheme(URLScheme(address.url))) return;
+    LeaveSiteSearch();
+    // The tab keeps its own address in the field.
+    fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
+    int32 index = 0;
+    for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == tab->id) index = int32(i) + 1;
+    fNewTabVisit = tab->offTheRecord;
+    fNewTabWaits = true;
+    CreateTab("about:blank", true, nullptr, index, 0, 0, 0, tab->container);
+}
+#endif
+
 void BrowserWindow::Navigate(const std::string& text, bool resolved)
 {
     const auto keyword = resolved ? std::optional<BookmarkNavigation>() : fShared->Read([&](const Profile& profile) { return profile.bookmarks.ResolveKeyword(text); });
@@ -4425,6 +4447,9 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
     const auto url = fTor ? std::string() : SearchOnce(row.engineID, row.fill, Unrecorded(ActiveTab()));
     HideSuggestions();
     if (!url.empty()) {
+#if SUMMIT_MODERN_WEBKIT
+        if (std::exchange(fEntryInNewTab, false)) MakeTabForEntry(url);
+#endif
         Navigate(url, true);
         if (auto* tab = ActiveTab()) tab->view->MakeFocus();
     } else fStatus->SetText("Search engine no longer available");
@@ -8315,7 +8340,22 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kNavigate: {
             const char* url = nullptr;
             const bool typed = message->FindString("url", &url) != B_OK;
-            if (typed && fSuggestions->IsShowing()) {
+#if SUMMIT_MODERN_WEBKIT
+            // Command+Enter opens it in a new tab, Control+Enter puts www. and
+            // .com around a word (#824); an extension's keyword has the keys.
+            const auto keys = typed && fOmniboxExtension.empty() ? static_cast<uint32>(message->GetInt32("modifiers", 0)) : 0;
+            const auto entered = [&] {
+                if (!typed || !(keys & B_CONTROL_KEY) || fSiteSearch.Active()
+                    || (fSuggestions->IsShowing() && fSuggestions->Selected() >= 0)) return std::string();
+                // Not what was filled in after the typed letters.
+                const std::string text = fAddress->Text();
+                return WordAddress(!fAutofill.Empty() && text == fAutofill.text ? fAddressTyped : text);
+            }();
+            fEntryInNewTab = keys & B_COMMAND_KEY;
+#else
+            const std::string entered;
+#endif
+            if (typed && entered.empty() && fSuggestions->IsShowing()) {
                 const auto index = fSuggestions->Selected();
                 if (index >= 0 && fSuggestions->Rows()[index].fill == fAddress->Text() && ChooseAddressAction(index)) break;
                 // The first row is what Enter does: the calculator's result,
@@ -8326,14 +8366,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     && ChooseAddressAction(0))
                     break;
             }
-            std::string target = typed ? AddressTarget() : std::string(url);
+            std::string target = !entered.empty() ? entered : typed ? AddressTarget() : std::string(url);
 #if SUMMIT_MODERN_WEBKIT
             // A site is searched (#721), unless one of its pages is chosen.
             const bool siteSearch = typed && fSiteSearch.Active();
             if (siteSearch && target == fAddress->Text()) target = fSiteSearch.URL(target);
             // An address typed or completed, not a row of the list (#722).
             const int32 chosenRow = typed && fSuggestions->IsShowing() ? fSuggestions->Selected() : -1;
-            fNavigatingTyped = typed && !siteSearch
+            fNavigatingTyped = typed && !siteSearch && entered.empty()
                 && (chosenRow < 0 || fSuggestions->Rows()[chosenRow].kind == SuggestionRow::Kind::Visit);
 #endif
             NavigationTrace("window handles the address: %s", target.c_str());
@@ -8342,6 +8382,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (typed && EnterOmnibox(-1, static_cast<uint32>(message->GetInt32("modifiers", 0)))) break;
 #endif
             HideSuggestions();
+#if SUMMIT_MODERN_WEBKIT
+            if (std::exchange(fEntryInNewTab, false)) MakeTabForEntry(target);
+#endif
             if (auto* active = ActiveTab()) active->nextTransition = 2;
 #if SUMMIT_MODERN_WEBKIT
             Navigate(target, siteSearch);
@@ -8450,6 +8493,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const int32 index = message->GetInt32("index", -1);
             if (index < 0 || size_t(index) >= fSuggestions->Rows().size()) break;
             const auto& row = fSuggestions->Rows()[index];
+#if SUMMIT_MODERN_WEBKIT
+            // A Command-click opens it in a new tab, as Command+Enter does.
+            fEntryInNewTab = fOmniboxExtension.empty() && (modifiers() & B_COMMAND_KEY);
+#endif
             if (row.tabID != message->GetInt64("tabID", 0) || row.engineID != message->GetString("engineID", "")
                 || row.command != message->GetString("command", "")
                 || row.fill != message->GetString("fill", "") || ChooseAddressAction(index)) break;
@@ -8464,6 +8511,9 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const bool siteSearch = false;
 #endif
             HideSuggestions();
+#if SUMMIT_MODERN_WEBKIT
+            if (std::exchange(fEntryInNewTab, false)) MakeTabForEntry(target);
+#endif
             if (auto* active = ActiveTab()) active->nextTransition = 2;
             Navigate(target, siteSearch);
 #if SUMMIT_MODERN_WEBKIT

@@ -619,6 +619,9 @@ private:
 #if SUMMIT_MODERN_WEBKIT
     // The visit the next CreateTab's tab joins (#345), taken by it.
     std::shared_ptr<OffTheRecordVisit> fNewTabVisit;
+    // The next new tab loads nothing: its page follows at once, and a blank
+    // one before it would be a step back.
+    bool fNewTabWaits = false;
 #endif
     // Whether nothing of a tab's pages may be kept or told to extensions:
     // a private window's tab, or an off-the-record visit (#345). Recorders
@@ -1792,6 +1795,9 @@ private:
     // A name for a new group of these tabs.
     std::string SuggestedGroupName(const std::vector<int64>& tabs) const;
     // The tab CreateTab just made takes the name and icon it had.
+    // Command+Enter in the address field (#824).
+    void MakeTabForEntry(const std::string& text);
+    bool fEntryInNewTab = false;
     void NameCreatedTab(int64 nextIDBefore, const PageRecord& page);
     // Reopen Closed Tab (#818, BrowserWindowNesting.cpp): what a tab is in,
     // and back into it, for the tab made since then.

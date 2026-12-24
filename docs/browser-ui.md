@@ -90,15 +90,16 @@ working like Firefox's address bar:
   the ends returns to what you typed), Enter or a click opens the row, Escape
   closes the list and a second Escape puts the page's address back. The list
   closes when the field loses the focus, the window moves or is deactivated.
-- **Ctrl+Enter and Alt+Enter** (#824; so far on GNOME and KDE, Alt+Enter also on
-  Windows). Ctrl+Enter opens `www.word.com` for one word (`WordAddress` in
+- **Ctrl+Enter and Alt+Enter** (#824; so far on GNOME, KDE and air/OS, Alt+Enter
+  also on Windows; on air/OS they are the Control and the Command key, which a
+  keymap can swap, and a click on a row with the Command key opens a new tab too). Ctrl+Enter opens `www.word.com` for one word (`WordAddress` in
   `src/core/Address.h`; without letters that were filled in). Text with a dot, a
   space, a scheme or a port, and a row chosen in the list, open as with Enter.
   Alt+Enter opens what was typed or chosen in a new tab beside this one, in the
   same container and the same kind of window; a row that switches to an open tab,
   runs a command or copies a result does the same as with Enter. Both together
   work too. The keys are in GNOME's Keyboard Shortcuts window and in KDE's
-  Preferences › Shortcuts.
+  and air/OS's Preferences › Shortcuts.
 - **Ranking.** Sites and pages are weighted by how often they were visited
   (history now counts visits, `visits` in `profile.json`) and how recently:
   ×100 within 4 days, ×70 within 2 weeks, ×50 within a month, ×30 within three
