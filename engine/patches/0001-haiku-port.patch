@@ -171320,7 +171320,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..74327540ee220804ca1cc97c025d98ba
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f4dbccd93 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..327019d0a0cce3835593b3c510cdcaca21e8b7b9 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,17 +26,38 @@
@@ -171421,7 +171421,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
          jar = adoptGRef(soup_cookie_jar_db_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      }
-@@ -96,7 +155,13 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -96,9 +155,40 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -171429,20 +171429,47 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
 +    forEachSoupNetworkSessionSummit([](auto& session) {
 +        soup_auth_manager_clear_cached_credentials(SOUP_AUTH_MANAGER(soup_session_get_feature(session.soupSession(), SOUP_TYPE_AUTH_MANAGER)));
 +    });
++    m_proxyCredentialsSummit.clear();
 +#else
      soup_auth_manager_clear_cached_credentials(SOUP_AUTH_MANAGER(soup_session_get_feature(soupSession(), SOUP_TYPE_AUTH_MANAGER)));
 +#endif
  }
  
++#if USE(SUMMIT)
++// Summit's libsoup (0011-forget-the-sign-ins-of-some-hosts.patch).
++extern "C" void soup_auth_manager_clear_credentials_for_hosts(SoupAuthManager*, gboolean (*matches)(const char* host, gpointer), gpointer);
++
++// By site: a site forgotten at one host is forgotten at its others.
++void NetworkSessionSoup::removeCredentialsForOrigins(const Vector<SecurityOriginData>& origins)
++{
++    HashSet<RegistrableDomain> domains;
++    for (auto& origin : origins)
++        domains.add(RegistrableDomain::uncheckedCreateFromHost(origin.host()));
++    if (CheckedPtr storage = networkStorageSession()) {
++        for (auto& origin : storage->credentialStorage().originsWithCredentials()) {
++            if (domains.contains(RegistrableDomain::uncheckedCreateFromHost(origin.host())))
++                storage->credentialStorage().removeCredentialsWithOrigin(origin);
++        }
++    }
++    forEachSoupNetworkSessionSummit([&domains](auto& session) {
++        soup_auth_manager_clear_credentials_for_hosts(SOUP_AUTH_MANAGER(soup_session_get_feature(session.soupSession(), SOUP_TYPE_AUTH_MANAGER)), [](const char* host, gpointer data) -> gboolean {
++            return static_cast<HashSet<RegistrableDomain>*>(data)->contains(RegistrableDomain::uncheckedCreateFromHost(String::fromUTF8(host)));
++        }, &domains);
++    });
++}
++#endif
++
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
-@@ -108,8 +173,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+ {
+ #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
+@@ -108,8 +198,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
 -RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& request, const String& protocol, const ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
 +#if USE(SUMMIT)
 +Seconds NetworkSessionSoup::connectLimitSummit(const URL& url) const
- {
++{
 +    // Tor builds a circuit first. A SOCKS proxy on this computer is most likely Tor's.
 +    if (isTorSummit() || isOnionHostSummit(url.host()))
 +        return ConnectLimitSummit::throughTor;
@@ -171464,7 +171491,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
 +#endif
 +
 +RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& originalRequest, const String& protocol, const ClientOrigin& clientOrigin, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
-+{
+ {
 +#if USE(SUMMIT)
 +    // Onion names only through tor (#357); no Referer from an onion page to
 +    // another host.
@@ -171480,7 +171507,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +228,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +253,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -171498,7 +171525,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +253,384 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +278,384 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -171757,8 +171784,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
 +    if (logsSiteSessionsSummit())
 +        fprintf(stderr, "Summit sites: session %" PRIu64 " dropped %s (no page at it)\n", m_sessionID.toUInt64(), makeUTF8CString(site).legacyCStringPointer());
 +    m_siteSessionsSummit.remove(found);
- }
- 
++}
++
 +static UTF8CString& userAcceptLanguagesSummit()
 +{
 +    static NeverDestroyed<UTF8CString> languages;
@@ -171768,8 +171795,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
 +void NetworkSessionSoup::setUserAcceptLanguagesSummit(const UTF8CString& languages)
 +{
 +    userAcceptLanguagesSummit() = languages;
-+}
-+
+ }
+ 
 +UTF8CString NetworkSessionSoup::acceptLanguagesSummit() const
 +{
 +    if (isTorSummit())
@@ -171884,7 +171911,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..f21e683e8e517130290f77348550c97f
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-index a9d89e25d7196f428f5c7e46e1582644f922ad6d..140f1bb29f8ba97d84e678f330a3d01f7fb85e13 100644
+index a9d89e25d7196f428f5c7e46e1582644f922ad6d..81005169afa805d24d28ca29af03278f2fe7ba9a 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 @@ -26,14 +26,25 @@
@@ -171913,7 +171940,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..140f1bb29f8ba97d84e678f330a3d01f
  class SoupNetworkSession;
  struct SoupNetworkProxySettings;
  }
-@@ -67,6 +78,83 @@ public:
+@@ -67,13 +78,113 @@ public:
      void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
      void setProxySettings(const WebCore::SoupNetworkProxySettings&);
  
@@ -171997,7 +172024,10 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..140f1bb29f8ba97d84e678f330a3d01f
  private:
      RefPtr<WebSocketTask> createWebSocketTask(WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, NetworkSocketChannel&, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker) final;
      void clearCredentials(WallTime) final;
-@@ -74,6 +162,26 @@ private:
++#if USE(SUMMIT)
++    void removeCredentialsForOrigins(const Vector<WebCore::SecurityOriginData>&) final;
++#endif
+     bool hasCompressionDictionarySupport() const final;
  
      const std::unique_ptr<WebCore::SoupNetworkSession> m_networkSession;
      bool m_persistentCredentialStorageEnabled { true };
@@ -198877,7 +198907,7 @@ index ff634c58c8df43437fb1f675a55fc9d4bcdbe29d..9728f24805e4cbfa040811e70dfbd5d1
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..847668306f90592936c65e8b8499eacdc7b6e72e 100644
+index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acbd1f0187a 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -198888,12 +198918,13 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..847668306f90592936c65e8b8499eacd
  #include "WebKitCookieManagerPrivate.h"
  #include "WebKitDownloadPrivate.h"
  #include "WebKitInitialize.h"
-@@ -33,14 +34,19 @@
+@@ -33,14 +34,20 @@
  #include "WebKitMemoryPressureSettingsPrivate.h"
  #include "WebKitNetworkProxySettingsPrivate.h"
  #include "WebKitPrivate.h"
 +#include "WebKitWebViewPrivate.h"
  #include "WebKitWebsiteDataManagerPrivate.h"
++#include "WebsiteDataRecord.h"
 +#include "WebsiteDataStoreClient.h"
  #include "WebProcessPool.h"
  #include <glib/gi18n-lib.h>
@@ -198908,7 +198939,7 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..847668306f90592936c65e8b8499eacd
  
  using namespace WebKit;
  
-@@ -668,4 +674,125 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+@@ -668,4 +675,140 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
      return download.leakRef();
  }
  
@@ -198991,6 +199022,21 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..847668306f90592936c65e8b8499eacd
 +    }
 +    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
 +    websiteDataStore->setPersistedSiteURLs(WTF::move(urls));
++}
++
++// Forgets the names and passwords given to the sign-in questions of a site's
++// hosts in this session. They are no website data that
++// webkit_website_data_manager_fetch() lists.
++extern "C" WEBKIT_API void webkit_summit_network_session_forget_site_sign_ins(WebKitNetworkSession*, const char* site);
++
++void webkit_summit_network_session_forget_site_sign_ins(WebKitNetworkSession* session, const char* site)
++{
++    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
++    g_return_if_fail(site && *site);
++    WebsiteDataRecord record;
++    record.add(WebsiteDataType::Credentials, WebCore::SecurityOriginData { "https"_s, String::fromUTF8(site), std::nullopt });
++    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
++    websiteDataStore->removeData(WebsiteDataType::Credentials, { record }, [] { });
 +}
 +
 +#if PLATFORM(WPE)
@@ -200564,7 +200610,7 @@ index ede8dae4772dcf7cb8ede1494293c85aa99e9507..092ee3ab8273185e6c4ecc8ecfc06813
      for (const auto& child : frameState.children) {
          GVariantBuilder frameStateBuilder;
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
-index 596e24408fe93415226ebd0512b26fa6143b5034..cf4b53112a0547de73290d306092c321a60ef25d 100644
+index 596e24408fe93415226ebd0512b26fa6143b5034..a7bfb630e4b49e6c13ef084c0bafe43ca27187f0 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
 @@ -531,6 +531,21 @@ static void webkit_website_data_manager_class_init(WebKitWebsiteDataManagerClass
@@ -200602,6 +200648,23 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..cf4b53112a0547de73290d306092c321
  #if !ENABLE(2022_GLIB_API)
          priv->websiteDataStore->setIgnoreTLSErrors(priv->tlsErrorsPolicy == WEBKIT_TLS_ERRORS_POLICY_IGNORE);
  #endif
+@@ -1336,7 +1356,15 @@ void webkit_website_data_manager_clear(WebKitWebsiteDataManager* manager, WebKit
+ 
+     WallTime timePoint = timeSpan ? WallTime::now() - Seconds::fromMicroseconds(timeSpan) : WallTime::fromRawSeconds(0);
+     GRefPtr<GTask> task = adoptGRef(g_task_new(manager, cancellable, callback, userData));
+-    manager->priv->websiteDataStore->removeData(toWebsiteDataTypes(types), timePoint, [task = WTF::move(task)] {
++    auto dataTypes = toWebsiteDataTypes(types);
++#if USE(SUMMIT)
++    // The names and passwords given to websites and proxies go with the
++    // cookies, as on air/OS. A browser that keeps some sites' cookies clears
++    // the salts without the cookies.
++    if (types & (WEBKIT_WEBSITE_DATA_COOKIES | WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT))
++        dataTypes.add(WebsiteDataType::Credentials);
++#endif
++    manager->priv->websiteDataStore->removeData(dataTypes, timePoint, [task = WTF::move(task)] {
+         g_task_return_boolean(task.get(), TRUE);
+     });
+ }
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManagerPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManagerPrivate.h
 index 7795a76b0dc105b26542100a5dd09aa2a3626504..f583e529084233cfd143da2f640522c0c6b1bd2b 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManagerPrivate.h
