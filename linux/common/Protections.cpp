@@ -22,6 +22,7 @@
 
 #include <curl/curl.h>
 #include <glib.h>
+#include <malloc.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -142,6 +143,7 @@ public:
     {
         webkit_summit_content_blocker_look_up(store.c_str(), identifier.c_str(), request, Ready, nullptr);
     }
+    void ReturnFreeMemory() override { malloc_trim(0); }
     void Remove(const std::string& store, const std::string& identifier) override
     {
         webkit_summit_content_blocker_remove(store.c_str(), identifier.c_str());

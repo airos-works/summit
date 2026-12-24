@@ -216,8 +216,13 @@ struct Converted {
 
 // Converts the filter lists (their text, in order) for options.level;
 // nothing for Off. trusted: whether each list may use the scriptlets
-// uBlock Origin keeps for trusted lists (empty: none may).
-Converted Convert(const std::vector<std::string_view>& lists, const Options&, const std::vector<bool>& trusted = { });
+// uBlock Origin keeps for trusted lists (empty: none may). written: called
+// with each list as soon as it is complete ("network-1", "network-2"...,
+// "hiding", "aggressive", "csp"; not for one without rules), so that the caller
+// can write its text to a file and free it before the next is made: all of
+// them together are 340 MB with every list in use (#979).
+using ListWritten = std::function<void(const std::string& name, RuleList&)>;
+Converted Convert(const std::vector<std::string_view>& lists, const Options&, const std::vector<bool>& trusted = { }, const ListWritten& written = { });
 // A list's page-wide exceptions ("@@" rules with $document, $elemhide,
 // $generichide or $genericblock, also $badfilter ones), one per line. In
 // uBlock Origin and Brave every list's apply to every other list (they are

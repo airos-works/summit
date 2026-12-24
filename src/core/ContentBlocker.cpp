@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace summit::contentblocker {
 namespace {
@@ -767,10 +769,51 @@ std::optional<std::pair<std::string, std::string>> PlainStyle(std::string_view s
     return std::make_pair(std::string(plain), std::string(declarations));
 }
 
+// The rules of one kind, as JSON: all of a filter list's, 800 000 with every
+// list in use, one after the other in large blocks, as a string of its own for
+// each takes nearly twice as much memory (#979).
+class RuleTexts {
+public:
+    void push_back(std::string_view rule)
+    {
+        if (fBlocks.empty() || fBlocks.back().size - fBlocks.back().used < rule.size()) {
+            // Most kinds have a few rules.
+            const size_t next = fBlocks.empty() ? 4096 : std::min(fBlocks.back().size * 2, kLargestBlock);
+            fBlocks.push_back({ std::make_unique_for_overwrite<char[]>(std::max(next, rule.size())), std::max(next, rule.size()), 0, 0 });
+        }
+        Block& block = fBlocks.back();
+        char* text = block.text.get() + block.used;
+        std::copy(rule.begin(), rule.end(), text);
+        block.used += rule.size();
+        block.end = fRules.size() + 1;
+        fRules.emplace_back(text, rule.size());
+    }
+    bool empty() const { return fRules.empty(); }
+    size_t size() const { return fRules.size(); }
+    std::string_view operator[](size_t rule) const { return fRules[rule]; }
+    // The rules before this one have been written out, and go.
+    void Release(size_t before)
+    {
+        while (!fBlocks.empty() && fBlocks.front().end <= before)
+            fBlocks.pop_front();
+    }
+
+private:
+    static constexpr size_t kLargestBlock = 1 << 20;
+    struct Block {
+        std::unique_ptr<char[]> text;
+        size_t size, used;
+        size_t end; // the number of the rule after its last
+    };
+    std::deque<Block> fBlocks;
+    std::vector<std::string_view> fRules;
+};
+
 class Converter {
 public:
-    explicit Converter(const Options& options)
+    explicit Converter(const Options& options, const ListWritten& written = { })
         : fOptions(options)
+        , fWritten(written)
     {
     }
     void CollectBadfilters(std::string_view text);
@@ -807,7 +850,7 @@ private:
     std::string Trigger(const NetworkRule&, bool route = false) const;
     static std::string BadfilterKey(std::string_view line);
     // The rules a list of injections becomes, exceptions applied.
-    void Emit(std::vector<Injection>&, std::vector<std::string>& specific, std::vector<std::string>& generic, std::vector<uint64_t>& routed);
+    void Emit(std::vector<Injection>&, RuleTexts& specific, RuleTexts& generic, std::vector<uint64_t>& routed);
     // The URL filter of a site's documents. With the host table, "summit-h:"
     // and the site's hash ("example.*" for an entity; Trigger), which the
     // engine runs a document through when its host or a parent domain is
@@ -822,6 +865,7 @@ private:
     std::string Library(const std::string& genericMap) const;
 
     Options fOptions;
+    ListWritten fWritten;
     bool fTrusted = false;
     bool fEmbedsList = false;
     std::unordered_set<std::string> fBadfilters;
@@ -845,11 +889,11 @@ private:
     // that $genericblock exceptions can come between them; likewise
     // $generichide exceptions between generic and site-specific hiding.
     struct Blocks {
-        std::vector<std::string> generic, site, important, redirects;
+        RuleTexts generic, site, important, redirects;
     } fBlocks;
-    std::vector<std::string> fExceptions, fPageExceptions, fNoRedirects;
-    std::vector<std::string> fGenericBlockPageExceptions, fGenericHidePageExceptions, fHidePageExceptions;
-    std::vector<std::string> fCsp, fCspExceptions;
+    RuleTexts fExceptions, fPageExceptions, fNoRedirects;
+    RuleTexts fGenericBlockPageExceptions, fGenericHidePageExceptions, fHidePageExceptions;
+    RuleTexts fCsp, fCspExceptions;
     // Options::hostTable: the hashes of plain host blocks, for any request
     // and for third-party ones.
     std::vector<uint64_t> fTableAny, fTable3p;
@@ -1762,7 +1806,7 @@ void Converter::AddCosmetic(std::string_view line, size_t at, const CosmeticKind
         ++fStats.unsupportedKinds["domain-exclusion"];
 }
 
-void Converter::Emit(std::vector<Injection>& injections, std::vector<std::string>& specific, std::vector<std::string>& generic,
+void Converter::Emit(std::vector<Injection>& injections, RuleTexts& specific, RuleTexts& generic,
     std::vector<uint64_t>& routed)
 {
     for (auto& injection : injections) {
@@ -1932,6 +1976,13 @@ std::string_view LeadingToken(std::string_view selector)
 Converted Converter::Finish(bool keepAlone)
 {
     Converted result;
+    // Each list goes to the caller as soon as it is written, and what it was
+    // made of goes too: the rules and the lists' texts are hundreds of
+    // megabytes each with many lists (#979).
+    auto written = [this](const std::string& suffix, RuleList& list) {
+        if (fWritten && list.rules)
+            fWritten(suffix, list);
+    };
     // Element hiding. Generic rules on every site come first: WebKit
     // compiles those that apply on every site into one style sheet shared
     // by every page. Then those with sites, then the page exceptions, which
@@ -1944,7 +1995,7 @@ Converted Converter::Finish(bool keepAlone)
     // generic.js); at Aggressive, whoever's content it is (the engine's
     // SummitDocumentRequests::add). Without Options::aggressiveByLookup the
     // aggressive list hides them by rule instead.
-    std::vector<std::string> universal, genericExcept, specific, keyedUniversal, keyedExcept;
+    RuleTexts universal, genericExcept, specific, keyedUniversal, keyedExcept;
     // The sites of the hiding list's rules through its host table (SiteFilter).
     std::vector<uint64_t> routedSites;
     // Rules for sites with ".*"; past half the room the sites themselves are
@@ -1954,7 +2005,9 @@ Converted Converter::Finish(bool keepAlone)
     std::string keyed;
     size_t keyedCount = 0;
     for (const auto& selector : fSelectors) {
-        const HidingRule& rule = fHiding[selector];
+        // It goes with its turn.
+        const auto node = fHiding.extract(selector);
+        const HidingRule& rule = node.mapped();
         std::set<std::string> unhidden;
         if (auto found = fUnhide.find(selector); found != fUnhide.end()) {
             if (found->second.count(""))
@@ -2063,29 +2116,32 @@ Converted Converter::Finish(bool keepAlone)
         specific.push_back(trigger + "}" + action);
         ++fStats.hiding;
     }
-    std::vector<std::string> injections, genericInjections;
+    std::exchange(fSelectors, std::vector<std::string>());
+    std::exchange(fHiding, decltype(fHiding)());
+    RuleTexts injections, genericInjections;
     Emit(fInjections, injections, genericInjections, routedSites);
-    std::vector<std::string> library;
+    std::exchange(fSeen, decltype(fSeen)());
+    RuleTexts library;
     if (std::string rule = Library(keyed); !rule.empty())
         library.push_back(std::move(rule));
     // Where the lookup runs: every document but those of $generichide and
     // other page exceptions, which cancel this rule. Standard's (first-
     // party rule) at Standard only; that of a list whose point is generic
     // hiding at every level ("summit:generic-always").
-    std::vector<std::string> generic;
+    RuleTexts generic;
     if (!keyed.empty())
         generic.push_back(std::string("{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"document\"]},\"action\":{\"type\":\"notify\",\"notification\":\"")
             + (fOptions.genericHiding ? "summit:generic-always" : "summit:generic") + "\"}}");
 
     // A run of rules of one kind: rules[begin, end).
     struct Run {
-        const std::vector<std::string>* rules;
+        const RuleTexts* rules;
         size_t begin = 0, end = std::string::npos;
     };
     auto assemble = [this](RuleList& list, std::initializer_list<Run> runs) {
         size_t size = 2, total = 0, everywhere = 0, drop = 0, dropEverywhere = 0;
-        const auto isEverywhere = [](const std::string& rule) { return StartsWith(rule, "{\"trigger\":{\"url-filter\":\".*\""); };
-        const auto hides = [](const std::string& rule) { return rule.find("\"type\":\"css-display-none\"") != std::string::npos; };
+        const auto isEverywhere = [](std::string_view rule) { return StartsWith(rule, "{\"trigger\":{\"url-filter\":\".*\""); };
+        const auto hides = [](std::string_view rule) { return rule.find("\"type\":\"css-display-none\"") != std::string_view::npos; };
         for (const auto& run : runs) {
             for (size_t i = run.begin; i < std::min(run.end, run.rules->size()); ++i) {
                 ++total;
@@ -2145,7 +2201,7 @@ Converted Converter::Finish(bool keepAlone)
     // address with routed rules, as "~t:", the word's hash, ':' and the
     // address. Later parts have the routed hosts and words alone: every
     // part has the exceptions.
-    std::vector<std::string> table, laterTable;
+    RuleTexts table, laterTable;
     size_t tableHosts = 0;
     auto hexList = [](std::vector<uint64_t>& hashes) {
         std::sort(hashes.begin(), hashes.end());
@@ -2188,6 +2244,8 @@ Converted Converter::Finish(bool keepAlone)
                 { &fBlocks.site, first > genericCount ? first - genericCount : 0, last > genericCount ? last - genericCount : 0 },
                 { &fBlocks.redirects, 0, final ? std::string::npos : 0 }, { &fNoRedirects, 0, final ? std::string::npos : 0 }, { &fExceptions },
                 { &fBlocks.important, 0, final ? std::string::npos : 0 }, { &fPageExceptions } });
+            fBlocks.generic.Release(std::min(last, genericCount));
+            written("network-" + std::to_string(part + 1), list);
             result.network.push_back(std::move(list));
         }
     }
@@ -2195,13 +2253,14 @@ Converted Converter::Finish(bool keepAlone)
     const bool anyHiding = !fHidePageExceptions.empty() || !fGenericHidePageExceptions.empty();
     if (fOptions.genericHiding) {
         // Lists whose point is generic hiding: all of it, by rule alone.
-        injections.insert(injections.end(), genericInjections.begin(), genericInjections.end());
-        genericInjections.clear();
+        for (size_t i = 0; i < genericInjections.size(); ++i)
+            injections.push_back(genericInjections[i]);
+        genericInjections = RuleTexts();
     }
     // The routed sites (SiteFilter), as the table of a later
     // network part ("summit:hosts:||" and the hashes), after the library,
     // which is the first rule.
-    std::vector<std::string> hidingTable;
+    RuleTexts hidingTable;
     if (!routedSites.empty())
         hidingTable.push_back("{\"trigger\":{\"url-filter\":\"^summit-hosts:table$\"},\"action\":{\"type\":\"notify\",\"notification\":\"summit:hosts:||"
             + hexList(routedSites) + "\"}}");
@@ -2209,17 +2268,21 @@ Converted Converter::Finish(bool keepAlone)
         || (keepAlone && anyHiding)) {
         assemble(result.hiding, { { &library }, { &hidingTable }, { &generic }, { &universal }, { &genericExcept }, { &fGenericHidePageExceptions }, { &specific },
             { &injections }, { &fHidePageExceptions } });
+        written("hiding", result.hiding);
     }
     if (!keyedUniversal.empty() || !keyedExcept.empty() || !genericInjections.empty()) {
         // Generic procedural filters use the library too.
-        std::vector<std::string> genericLibrary;
+        RuleTexts genericLibrary;
         if (std::string rule = genericInjections.empty() ? std::string() : Library({ }); !rule.empty())
             genericLibrary.push_back(std::move(rule));
         assemble(result.aggressive, { { &genericLibrary }, { &keyedUniversal }, { &keyedExcept }, { &genericInjections },
             { &fGenericHidePageExceptions }, { &fHidePageExceptions } });
+        written("aggressive", result.aggressive);
     }
-    if (!fCsp.empty() || (keepAlone && !fCspExceptions.empty()))
+    if (!fCsp.empty() || (keepAlone && !fCspExceptions.empty())) {
         assemble(result.csp, { { &fCsp }, { &fCspExceptions }, { &fPageExceptions } });
+        written("csp", result.csp);
+    }
     fStats.genericKeyed = keyedCount;
     result.stats = fStats;
     return result;
@@ -3134,11 +3197,11 @@ Options OptionsForLevel(Level level)
     return options;
 }
 
-Converted Convert(const std::vector<std::string_view>& lists, const Options& options, const std::vector<bool>& trusted)
+Converted Convert(const std::vector<std::string_view>& lists, const Options& options, const std::vector<bool>& trusted, const ListWritten& written)
 {
     if (options.level == Level::Off)
         return { };
-    Converter converter(options);
+    Converter converter(options, written);
     for (auto text : lists)
         converter.CollectBadfilters(text);
     for (size_t i = 0; i < lists.size(); ++i)

@@ -9,6 +9,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <utility>
 
 using namespace summit::contentblocker;
 using nlohmann::json;
@@ -468,6 +469,19 @@ int main(int argc, char** argv)
             for (const auto& rule : part) blocks += rule["action"]["type"] == "block";
         }
         Expect(blocks == 11 && parts.NetworkRules() == 11 + 3, "every block once: " + std::to_string(blocks));
+        // Handed out as each is written, the lists are the same (#979).
+        many += "##.promo\nexample.com##.ad\n||framed.example^$csp=script-src 'self'\n";
+        const Converted whole = Convert({ many }, small);
+        std::vector<std::pair<std::string, std::string>> written, expected;
+        const Converted freed = Convert({ many }, small, { }, [&](const std::string& name, RuleList& list) {
+            written.emplace_back(name, std::exchange(list.json, std::string()));
+        });
+        for (size_t i = 0; i < whole.network.size(); ++i)
+            expected.emplace_back("network-" + std::to_string(i + 1), whole.network[i].json);
+        for (const auto& [name, list] : { std::pair { "hiding", &whole.hiding }, std::pair { "aggressive", &whole.aggressive }, std::pair { "csp", &whole.csp } })
+            if (list->rules) expected.emplace_back(name, list->json);
+        Expect(expected.size() >= 5 && written == expected, "the lists handed out one by one: " + std::to_string(written.size()));
+        Expect(freed.NetworkRules() == whole.NetworkRules() && freed.hiding.rules == whole.hiding.rules && freed.network.at(0).json.empty(), "their counts stay");
         // Cosmetic lines FindCosmetic refuses (uBlock's "example.com>>") are no network rules.
         {
             const Converted cosmetic = Convert({ "voe.sx>>,~cloudflare.com##+js(nowoif)\nnekopoi.*>>##.ad\n||ads.example^\n" }, WithHostTable(Aggressive()));

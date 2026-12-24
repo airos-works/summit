@@ -71,6 +71,10 @@ public:
     // disk: link the files instead of copying them (Windows, #797: 44 MB held
     // up a new profile's first page). Where that fails they are copied.
     virtual bool LinkPrepared() const { return false; }
+    // The lists were converted or indexed, which takes hundreds of megabytes
+    // with every list on, and that is free again: gives it back to the system
+    // where the C library keeps it (#979). The service's thread.
+    virtual void ReturnFreeMemory() { }
     // Removes what an earlier compile cut short left outside the store (the
     // service's thread, once, some time after the start).
     virtual void RemoveLeftovers() { }

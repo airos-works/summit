@@ -63,6 +63,9 @@ constexpr GroupSpec kGroups[] = {
 
 int64_t Now() { return int64_t(std::time(nullptr)); }
 
+// Assigning an empty string keeps the memory with the GNU C++ library.
+void Free(std::string& text) { std::string().swap(text); }
+
 bool ReadFile(const std::filesystem::path& path, std::string& text)
 {
     std::ifstream in(path, std::ios::binary);
@@ -1077,33 +1080,27 @@ bool ContentBlockerService::RebuildGroup(std::unique_lock<std::mutex>& lock, con
     fActivity = "Converting the lists…";
     lock.unlock();
     const auto start = std::chrono::steady_clock::now();
-    contentblocker::Converted converted = contentblocker::Convert(views, options, trusted);
+    struct Part {
+        std::string identifier;
+        std::filesystem::path path;
+    };
+    std::vector<Part> parts;
+    std::string error;
+    const contentblocker::Converted converted = contentblocker::Convert(views, options, trusted, [&](const std::string& name, contentblocker::RuleList& list) {
+        const std::string identifier = prefix + '-' + name;
+        parts.push_back({ identifier, fDirectory / (identifier + ".json") });
+        if (!WriteFile(parts.back().path, list.json)) error = "could not write " + parts.back().path.string();
+        Free(list.json);
+    });
     views.clear();
     local.clear();
-    filters = std::string();
+    Free(filters);
     const double convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::fprintf(stderr, "Summit: content blocker (%s): %zu network rules, %zu hiding, %zu aggressive, %zu csp, %zu scriptlets, %zu left out, converted in %.2f s\n",
         log::Plain(prefix), converted.NetworkRules(), converted.hiding.rules, converted.aggressive.rules, converted.csp.rules,
         converted.stats.scriptlets, converted.stats.unsupported, convertSeconds);
-    struct Part {
-        std::string identifier;
-        contentblocker::RuleList* list;
-        std::filesystem::path path;
-    };
-    std::vector<Part> parts;
-    for (size_t i = 0; i < converted.network.size(); ++i) {
-        const std::string name = prefix + "-network-" + std::to_string(i + 1);
-        if (converted.network[i].rules) parts.push_back({ name, &converted.network[i], fDirectory / (name + ".json") });
-    }
-    for (auto [suffix, list] : { std::pair { "-hiding", &converted.hiding }, std::pair { "-aggressive", &converted.aggressive },
-             std::pair { "-csp", &converted.csp } }) {
-        if (list->rules) parts.push_back({ prefix + suffix, list, fDirectory / (prefix + suffix + ".json") });
-    }
-    std::string error = parts.empty() ? "the lists have no rules" : "";
-    for (auto& part : parts) {
-        if (!WriteFile(part.path, part.list->json)) error = "could not write " + part.path.string();
-        part.list->json = std::string();
-    }
+    if (parts.empty()) error = "the lists have no rules";
+    fPlatform->ReturnFreeMemory();
     lock.lock();
     if (fListsChanged || fStopping) {
         for (const auto& part : parts) {
@@ -1250,6 +1247,9 @@ bool ContentBlockerService::Rebuild(std::unique_lock<std::mutex>& lock, ListText
     }
     SaveSettings();
     IndexLists(lock, enabled, nullptr, cold && !fTrackerHostsPending);
+    lock.unlock();
+    fPlatform->ReturnFreeMemory();
+    lock.lock();
     return succeeded;
 }
 
