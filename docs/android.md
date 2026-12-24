@@ -1812,7 +1812,7 @@ Done:
       `VideoEncoderGStreamer.cpp` finds each one's timestamp again by a
       time of its own. Key frames come when they are asked for and else
       once an hour at most. Tried with the software encoders on the
-      emulator; hardware encoders are not tested yet.
+      emulator, and with a phone's hardware encoders for H.264 and HEVC.
       WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
       0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
       HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).
