@@ -897,6 +897,8 @@ std::vector<summit::OwnConnection> OwnConnections(bool updates)
         // Not on Android: Google Play updates its builds, the system finds sign-in pages, and there are no
         // feeds or breach check.
         if ((id == "updates" && !updates) || id == "captive-portal" || id == "feeds" || id == "password-check") continue;
+        // Not yet (#825).
+        if (id == "search-suggestions") continue;
         if (id == "updates") {
             connection.destination = "github.com: the signed list of the latest release. A build is downloaded only when you choose Update";
             connection.when = "2 to 60 minutes after starting if due, then once a day while Summit is open";

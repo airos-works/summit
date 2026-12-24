@@ -251,6 +251,7 @@ public:
     void confirmWithOption(const std::string& title, const std::string& message, const std::string& accept, const std::string& option,
         std::function<void(bool, bool)> answer) override;
     void notice(const std::string&) override;
+    void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
     void offerUndoClose(const std::string&) override;
     void showLinkPreview(summit::desktop::Tab&) override;
@@ -460,6 +461,7 @@ private:
     std::string updateSuggestions(const QString& text, bool complete);
     void acceptSuggestion();
     void hideSuggestions();
+    void placeSuggestions();
     // Live folders in the vertical tabs (#737, LiveFolders.cpp).
     QWidget* buildLiveFolders(QWidget* parent);
     void editLiveFolder(const std::string& id); // empty: a new one

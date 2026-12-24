@@ -537,6 +537,10 @@ struct Profile {
     // Return goes to a tab that has the typed address open instead of loading
     // it again (#722, AddressField.h). Synced.
     bool openTabFirst = false;
+    // Suggestions from the search engine in the address field (#825,
+    // SearchSuggest.h): what is typed goes to it. Not synced: each device is
+    // asked by itself.
+    bool searchSuggestions = false;
     // Where typed addresses led (#722, AddressField.h), newest first. Part of
     // the history: forgotten with it, never synced, not in private windows.
     std::vector<TypedRedirect> typedRedirects;

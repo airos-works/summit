@@ -3,6 +3,7 @@
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
 
+#include <algorithm>
 #include <curl/curl.h>
 #include <libsoup/soup.h>
 #include <unistd.h>
@@ -60,6 +61,9 @@ SiteAnswer Get(const Request& request)
     if (get.Perform() != CURLE_OK)
         return {};
     answer.status = static_cast<int>(get.Status());
+    curl_off_t retry = 0;
+    if (curl_easy_getinfo(handle, CURLINFO_RETRY_AFTER, &retry) == CURLE_OK)
+        answer.retryAfter = static_cast<long>(std::clamp<curl_off_t>(retry, 0, 24 * 3600));
     return answer;
 }
 

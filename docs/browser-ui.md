@@ -126,6 +126,23 @@ working like Firefox's address bar:
   rows arrive late.
 - `src/core/AddressField.{h,cpp}` has these four, with
   `tests/AddressFieldTests.cpp`; its header says how a front end uses them.
+- **Suggestions from the search engine (#825; GNOME and KDE so far).** Off
+  until the person turns it on (Preferences › General, *Show suggestions from
+  the search engine*), as what is typed then goes to the chosen engine; the
+  line under the switch names it. Never in private or Tor windows or in a tab
+  off the record, and not synced. `src/core/SearchSuggest.{h,cpp}` decides:
+  nothing is sent for addresses and what may become one, paths, names of the
+  home network that were visited, bangs and keywords, or what looks like a
+  password, a key or a long number. This is a guess: a password that is plain
+  words, or the first letters of any, cannot be told from a search. It asks 200 ms after the last key and at
+  most twice a second, gives an older request up, and after a refusal (429)
+  or repeated errors waits, longer each time, up to half an hour. The request
+  is https only, without cookies, by Summit's network settings, and the
+  answer has a size limit. At most four rows, marked with the engine's name,
+  come after the person's own; what Return does never changes. Answers are
+  kept in memory for ten minutes and forgotten with the history. One's own
+  engine takes part with its address for suggestions
+  (`tests/SearchSuggestTests.cpp`).
 - The logic is in `src/core/Suggest.{h,cpp}` (host-tested in
   `tests/CoreTests.cpp`); the list is `src/ui/AddressSuggestions.{h,cpp}`, a
   borderless window floating over the browser window that never takes the
@@ -386,8 +403,7 @@ above, settings search, quick create and learning.
   keyword is the same word keeps it, and `!w` is still a bang.
 - **Engines of your own** have a name, an address with `%s` where the text
   goes, an optional keyword (`w red oak` in the address field) and an
-  optional address for suggestions (kept; Summit does not ask an engine for
-  suggestions). One can be the usual engine or private
+  optional address for suggestions (see *Suggestions from the search engine*). One can be the usual engine or private
   windows' engine. They are in `profile.json` as `customEngines` and sync
   with Preferences; older versions of Summit leave them alone. An address
   is http or https, has one `%s`, not in the site's name, and no user name.

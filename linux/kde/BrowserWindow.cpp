@@ -3580,6 +3580,7 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
     const auto query = trimmed.toStdString();
     const bool keyword = !site && profile.bookmarks.ResolveKeyword(query).has_value();
     auto matches = m_model->addressMatches(query, complete && trimmed == text);
+    m_model->askSearchSuggestions(query, matches);
     // A !bang (#624): where it goes, first; and bangs being typed.
     if (const auto resolved = keyword || site ? summit::Address{} : m_model->resolve(query); !resolved.bang.empty())
         addItem(qt(resolved.bang), qt(resolved.search ? "Search " + provider.name + " · " + resolved.terms
@@ -3609,6 +3610,10 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
                 preferred = 1;
             }
             item->setData(Qt::UserRole + 1, QVariant::fromValue<qulonglong>(page.tabID));
+            continue;
+        }
+        if (page.kind == summit::Suggestion::Kind::Search) {
+            addItem(qt(page.title), qt(page.label), qt(page.url), "edit-find");
             continue;
         }
         addItem(qt(page.title.empty() ? summit::ShortAddress(page.url) : page.title), qt(summit::ShortAddress(page.url)), qt(page.url),
@@ -3650,16 +3655,34 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
         }
     }
     m_suggestions->setCurrentRow(-1);
-    int rowHeight = m_suggestions->sizeHintForRow(0) > 0 ? m_suggestions->sizeHintForRow(0) : 24;
-    QPoint origin = m_address->mapToGlobal(QPoint(0, m_address->height()));
-    m_suggestions->setGeometry(origin.x(), origin.y(), m_address->width(), rowHeight * m_suggestions->count() + 4);
+    placeSuggestions();
     if (!m_suggestions->isVisible())
         m_suggestions->show();
     return std::move(matches.fill.text);
 }
 
+void BrowserWindow::searchSuggestionsArrived(const std::vector<summit::Suggestion>& rows)
+{
+    if (!m_suggestions->isVisible())
+        return;
+    for (const auto& row : rows) {
+        auto* item = new QListWidgetItem(QIcon::fromTheme(QStringLiteral("edit-find")), qt(row.title + "  —  " + row.label), m_suggestions);
+        item->setData(Qt::UserRole, qt(row.url));
+    }
+    placeSuggestions();
+}
+
+void BrowserWindow::placeSuggestions()
+{
+    int rowHeight = m_suggestions->sizeHintForRow(0) > 0 ? m_suggestions->sizeHintForRow(0) : 24;
+    QPoint origin = m_address->mapToGlobal(QPoint(0, m_address->height()));
+    m_suggestions->setGeometry(origin.x(), origin.y(), m_address->width(), rowHeight * m_suggestions->count() + 4);
+}
+
 void BrowserWindow::hideSuggestions()
 {
+    if (m_model)
+        m_model->stopSearchSuggestions();
     if (m_suggestions->isVisible())
         m_suggestions->hide();
 }

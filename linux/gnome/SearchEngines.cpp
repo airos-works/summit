@@ -7,6 +7,7 @@
 #include "Preferences.h"
 
 #include "core/Address.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
 #include <algorithm>
@@ -119,6 +120,7 @@ void ShowEngineDialog(GtkWidget* parent, const summit::CustomEngine& engine, std
 // Preferences' two engine menus and the list of own engines, one filled from
 // what the others change. Lives with the list's group.
 struct EngineRows {
+    AdwSwitchRow* suggest = nullptr; // names the engine
     AdwComboRow *search = nullptr, *privateSearch = nullptr;
     AdwPreferencesGroup* group = nullptr;
     std::vector<GtkWidget*> rows;
@@ -174,6 +176,13 @@ struct EngineRows {
             rows.push_back(row);
         }
         filling = false;
+        nameEngine();
+    }
+
+    void nameEngine()
+    {
+        if (suggest)
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(suggest), summit::SearchSuggestionsNote(summit::CurrentSearchEngine()).c_str());
     }
 
     void addRow(const summit::CustomEngine& engine)
@@ -256,6 +265,7 @@ GtkWidget* AddSearchEngineRows(AdwPreferencesGroup* browsing)
             return;
         browser().profile().ChooseSearchEngine(self->ids[selected]);
         browser().saveSoon();
+        self->nameEngine();
     }));
     // #624: private windows' own engine.
     state->privateSearch = combo("Search engine in private windows", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, GtkWidget* group) {
@@ -278,6 +288,17 @@ GtkWidget* AddSearchEngineRows(AdwPreferencesGroup* browsing)
         browser().saveSoon();
     }), nullptr);
     adw_preferences_group_add(browsing, open);
+    // #825: off unless the person turns it on, as what is typed goes to the engine.
+    auto* suggest = adw_switch_row_new();
+    state->suggest = ADW_SWITCH_ROW(suggest);
+    adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(suggest), FALSE);
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(suggest), "Show suggestions from the search engine");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(suggest), browser().profile().searchSuggestions);
+    g_signal_connect(suggest, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        browser().profile().searchSuggestions = adw_switch_row_get_active(row);
+        browser().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(browsing, suggest);
 
     adw_preferences_group_set_title(state->group, "Your Search Engines");
     adw_preferences_group_set_description(state->group, "Type a site's address or an engine's keyword in the address field and press Tab to search only there.");

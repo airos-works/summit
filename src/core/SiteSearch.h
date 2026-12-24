@@ -53,8 +53,8 @@ struct CustomEngine {
     // https or http address with one %s where the text goes.
     std::string address;
     // Optional: the address, with %s, that answers with suggestions as
-    // OpenSearch's application/x-suggestions+json. Kept and synced; Summit
-    // asks no engine for suggestions yet, so do not promise them in the UI.
+    // OpenSearch's application/x-suggestions+json; https only (SearchSuggest.h).
+    // Kept and synced.
     std::string suggestions;
     bool operator==(const CustomEngine&) const = default;
 };

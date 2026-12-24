@@ -6,6 +6,7 @@
 #include "Announce.h"
 
 #include "core/Address.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
 #include <algorithm>
@@ -115,6 +116,22 @@ QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing)
         browser().saveSoon();
     });
     browsing->addRow(QString(), open);
+    // #825: off unless the person turns it on, as what is typed goes to the engine.
+    auto* suggest = new QCheckBox(QStringLiteral("Show suggestions from the search engine"), dialog);
+    suggest->setChecked(browser().profile().searchSuggestions);
+    QObject::connect(suggest, &QCheckBox::toggled, dialog, [](bool on) {
+        browser().profile().searchSuggestions = on;
+        browser().saveSoon();
+    });
+    browsing->addRow(QString(), suggest);
+    auto* suggestNote = new QLabel(dialog);
+    suggestNote->setWordWrap(true);
+    browsing->addRow(QString(), suggestNote);
+    auto nameEngine = [suggest, suggestNote] {
+        const auto note = qt(summit::SearchSuggestionsNote(summit::CurrentSearchEngine()));
+        suggestNote->setText(note);
+        suggest->setAccessibleDescription(note);
+    };
 
     auto* group = new QGroupBox(QStringLiteral("Your search engines"), dialog);
     auto* layout = new QVBoxLayout(group);
@@ -139,7 +156,7 @@ QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing)
     row->addStretch();
     layout->addLayout(row);
 
-    auto fill = [search, privateSearch, list, edit, remove] {
+    auto fill = [search, privateSearch, list, edit, remove, nameEngine] {
         const auto& profile = browser().profile();
         const QSignalBlocker quiet(search), quietPrivate(privateSearch);
         search->clear();
@@ -160,13 +177,15 @@ QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing)
         privateSearch->setCurrentIndex(std::max(0, privateSearch->findData(qt(profile.privateSearchEngine))));
         for (auto* button : { edit, remove })
             button->setEnabled(false);
+        nameEngine();
     };
     fill();
-    QObject::connect(search, &QComboBox::currentIndexChanged, dialog, [search](int index) {
+    QObject::connect(search, &QComboBox::currentIndexChanged, dialog, [search, nameEngine](int index) {
         if (index < 0)
             return;
         browser().profile().ChooseSearchEngine(search->itemData(index).toString().toStdString());
         browser().saveSoon();
+        nameEngine();
     });
     QObject::connect(privateSearch, &QComboBox::currentIndexChanged, dialog, [privateSearch](int index) {
         if (index < 0)

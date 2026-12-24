@@ -18,6 +18,7 @@
 #include "core/TabFreezing.h"
 #include "core/CloudSync.h"
 #include "core/AddressField.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 #include "core/Suggest.h"
 #include "core/Address.h"
@@ -598,6 +599,8 @@ public:
     // A newer Summit is out (#481): offer its release page (page), where the
     // packages are.
     virtual void updateAvailable(const std::string& version, const std::string& page) { }
+    // Rows for the end of the address field's list, for the text it is for.
+    virtual void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) { }
     // A short message for the person (a toast, a line over the page).
     virtual void notice(const std::string&) { }
     // A message with buttons (Safe Mode's, a form a website rule did not
@@ -776,6 +779,13 @@ public:
     // The address field's pages, tabs and sites for typed text (#722), or
     // while one site is searched that site's pages (AddressField.cpp).
     summit::AddressMatches addressMatches(const std::string& typed, bool complete) const;
+    // What the search engine suggests for it (#825, core/SearchSuggest.h):
+    // adds what is known to the matches and asks for the rest, which comes
+    // with WindowDelegate::searchSuggestionsArrived(). Nothing unless it is
+    // turned on, and never in private and Tor windows. The other ends it:
+    // the list closed.
+    void askSearchSuggestions(const std::string& typed, summit::AddressMatches&);
+    void stopSearchSuggestions();
     // go() for what was typed itself, not chosen from the list: where the
     // address leads is remembered.
     void goTyped(const std::string& text);
@@ -1199,6 +1209,9 @@ private:
     friend class StripChange;
     summit::ChangeStack<StripState> fChanges;
     summit::SiteSearchMode fSiteSearch;
+    summit::SearchSuggestions fSearchSuggestions;
+    std::vector<summit::Suggestion> fOwnMatches; // the rows of the text they are asked for
+    guint fSuggestSource = 0;
     bool fGoInNewTab = false;
     // Tabs closed in the window, by strip key, and their order (the oldest go).
     std::map<uint64_t, ClosedPlace> fGone;

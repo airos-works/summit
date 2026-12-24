@@ -72,9 +72,12 @@ std::string EscapeHTML(std::string_view text)
 
 namespace {
 const std::vector<SearchEngine> builtinEngines {
-    {"duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q={searchTerms}", {}},
-    {"google", "Google", "https://www.google.com/search?q={searchTerms}", {}},
-    {"bing", "Bing", "https://www.bing.com/search?q={searchTerms}", {}},
+    {"duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q={searchTerms}", {}, false,
+        "https://duckduckgo.com/ac/?q={searchTerms}&type=list"},
+    {"google", "Google", "https://www.google.com/search?q={searchTerms}", {}, false,
+        "https://www.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q={searchTerms}"},
+    {"bing", "Bing", "https://www.bing.com/search?q={searchTerms}", {}, false,
+        "https://www.bing.com/osjson.aspx?query={searchTerms}&form=OSDJAS"},
 };
 std::mutex engineLock;
 std::vector<SearchEngine> customEngines, extensionEngines;

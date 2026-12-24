@@ -3995,6 +3995,31 @@ void BrowserWindow::activateAddress()
     focusPage();
 }
 
+static GtkWidget* AddSuggestionRow(GtkListBox* list, const std::string& title, const std::string& detail, const std::string& url, const char* icon,
+    int position)
+{
+    auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name(icon));
+    auto* label = gtk_label_new(title.c_str());
+    gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_xalign(GTK_LABEL(label), 0);
+    gtk_widget_set_hexpand(label, TRUE);
+    gtk_box_append(GTK_BOX(box), label);
+    if (!detail.empty()) {
+        auto* address = gtk_label_new(detail.c_str());
+        gtk_label_set_ellipsize(GTK_LABEL(address), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_max_width_chars(GTK_LABEL(address), 50);
+        gtk_widget_add_css_class(address, "dim-label");
+        gtk_box_append(GTK_BOX(box), address);
+    }
+    auto* row = gtk_list_box_row_new();
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
+    g_object_set_data_full(G_OBJECT(row), "summit-url", g_strdup(url.c_str()), g_free);
+    g_object_set_data_full(G_OBJECT(row), "summit-said", g_strdup((detail.empty() ? title : title + ", " + detail).c_str()), g_free);
+    gtk_list_box_insert(list, row, position);
+    return row;
+}
+
 std::string BrowserWindow::updateSuggestions(bool complete)
 {
     auto* list = GTK_LIST_BOX(fSuggestionList);
@@ -4007,28 +4032,11 @@ std::string BrowserWindow::updateSuggestions(bool complete)
     }
     auto& profile = browser().profile();
     auto matches = fModel->addressMatches(text, complete);
+    if (addressHasFocus())
+        fModel->askSearchSuggestions(text, matches);
     // The search for the text first, as other browsers do.
     auto addRow = [list](const std::string& title, const std::string& detail, const std::string& url, const char* icon, int position = -1) {
-        auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-        gtk_box_append(GTK_BOX(box), gtk_image_new_from_icon_name(icon));
-        auto* label = gtk_label_new(title.c_str());
-        gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
-        gtk_label_set_xalign(GTK_LABEL(label), 0);
-        gtk_widget_set_hexpand(label, TRUE);
-        gtk_box_append(GTK_BOX(box), label);
-        if (!detail.empty()) {
-            auto* address = gtk_label_new(detail.c_str());
-            gtk_label_set_ellipsize(GTK_LABEL(address), PANGO_ELLIPSIZE_MIDDLE);
-            gtk_label_set_max_width_chars(GTK_LABEL(address), 50);
-            gtk_widget_add_css_class(address, "dim-label");
-            gtk_box_append(GTK_BOX(box), address);
-        }
-        auto* row = gtk_list_box_row_new();
-        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
-        g_object_set_data_full(G_OBJECT(row), "summit-url", g_strdup(url.c_str()), g_free);
-        g_object_set_data_full(G_OBJECT(row), "summit-said", g_strdup((detail.empty() ? title : title + ", " + detail).c_str()), g_free);
-        gtk_list_box_insert(list, row, position);
-        return row;
+        return AddSuggestionRow(list, title, detail, url, icon, position);
     };
     std::string trimmed = summit::Trim(text);
     // One site is searched (#721): that search and the site's pages.
@@ -4064,6 +4072,10 @@ std::string BrowserWindow::updateSuggestions(bool complete)
                 g_object_set_data(G_OBJECT(row), "summit-preferred", GINT_TO_POINTER(1));
                 preferred = 1;
             }
+            continue;
+        }
+        if (page.kind == summit::Suggestion::Kind::Search) {
+            addRow(page.title, page.label, page.url, "system-search-symbolic");
             continue;
         }
         addRow(page.title.empty() ? summit::ShortAddress(page.url) : page.title, summit::ShortAddress(page.url), page.url,
@@ -4220,8 +4232,19 @@ bool BrowserWindow::addressHasFocus() const
     return focus && (focus == fAddress || gtk_widget_is_ancestor(focus, fAddress));
 }
 
+void BrowserWindow::searchSuggestionsArrived(const std::vector<summit::Suggestion>& rows)
+{
+    if (!addressHasFocus() || !gtk_widget_get_visible(fSuggestions))
+        return;
+    for (const auto& row : rows)
+        AddSuggestionRow(GTK_LIST_BOX(fSuggestionList), row.title, row.label, row.url, "system-search-symbolic", -1);
+    gtk_popover_present(GTK_POPOVER(fSuggestions));
+}
+
 void BrowserWindow::hideSuggestions()
 {
+    if (fModel)
+        fModel->stopSearchSuggestions();
     if (gtk_widget_get_visible(fSuggestions))
         gtk_popover_popdown(GTK_POPOVER(fSuggestions));
 }

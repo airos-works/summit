@@ -2794,6 +2794,8 @@ void Browser::saveAndScrub(const std::function<void(summit::Profile&)>& removal)
     // it. Then the backup copies (that one and the daily ones) forget the
     // same, and the damaged copies go (Profile::ScrubBackups, #425).
     fTypedRedirects.Clear();
+    for (auto& window : fWindows)
+        window->fSearchSuggestions.Clear();
     saveProfile();
     if (!fWriter.Flush().empty())
         fScrubWhenSaved.push_back(removal);

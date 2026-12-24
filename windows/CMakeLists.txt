@@ -15,7 +15,7 @@ set(sources CloudSync SyncPanel SyncRecords SyncTabs SyncTransport SyncVault Sav
     Address AddressField Bangs BeforeContact BookmarkIO BookmarkKeywords BookmarkQueries Bookmarks BrowserImport BrowserImportChromium BrowserImportFirefox BrowserImportArc BrowserImportStore EngineCookies ContentBlocker ContentBlockerService DownloadHistory DownloadText EnergySaver
     Favicon HistoryVisits ImportDatabase InternalPages LinkPrivacy ListsManifest LoadError NetworkSettings RequestRoute PrivacyStats Profile ProfileWriter ProxyScript Protocol
     PageTweaks ReadingList ReleaseSignature SinceLastVisit SinceLastVisitScript Suggest Tor UpdateCheck UserAgent Zoom
-    Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch Spaces
+    Calculator Commands PageLinks ContainerRules SettingsIndex Shortcuts SiteSearch SearchSuggest Spaces
     TabHygiene TabOrganizer TabStrip TabTiling LinkRouting MouseGestures MemorySaver CloseQuestions SiteDefaults TabGroups LiveFolders
     PageLanguage TranslationModels
     Mcp McpAgent McpClients McpHttp)

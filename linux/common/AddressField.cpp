@@ -6,6 +6,8 @@
 #include "WorldScripts.h"
 
 #include "core/AddressField.h"
+#include "core/OwnConnections.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
 #include <algorithm>
@@ -15,6 +17,15 @@ namespace summit::desktop {
 namespace {
 
 int64_t Milliseconds() { return g_get_monotonic_time() / 1000; }
+
+// Null when it has closed meanwhile.
+Window* FindWindow(uint64_t id)
+{
+    for (auto& window : Browser::shared().windows())
+        if (window->id() == id)
+            return window.get();
+    return nullptr;
+}
 
 } // namespace
 
@@ -42,6 +53,66 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
     if (profile.openTabFirst)
         summit::PreferOpenTab(matches, tabs, typed, kRows);
     return matches;
+}
+
+void Window::askSearchSuggestions(const std::string& typed, summit::AddressMatches& matches)
+{
+    stopSearchSuggestions();
+    const auto& profile = fBrowser->fProfile;
+    if (!profile.searchSuggestions) {
+        fSearchSuggestions.Clear();
+        return;
+    }
+    if (fPrivate || fTor || fSiteSearch.Active() || (fSelected && fSelected->unrecorded()) || !summit::OwnConnectionAllowed("search-suggestions"))
+        return;
+    const auto engine = searchEngine();
+    const auto step = fSearchSuggestions.Typed(typed, engine, Milliseconds(), [&profile](std::string_view word) {
+        return profile.bookmarks.ResolveKeyword(word).has_value() || summit::StartsLocalName(profile.history, word)
+            || summit::StartsLocalName(profile.bookmarks.Pages(), word);
+    });
+    if (!step.request) {
+        summit::AddSearchSuggestions(matches, step.searches, engine);
+        return;
+    }
+    fOwnMatches = matches.pages;
+    struct Question {
+        uint64_t window, request;
+        summit::SearchEngine engine;
+    };
+    fSuggestSource = g_timeout_add_full(G_PRIORITY_DEFAULT, static_cast<guint>(step.wait), +[](gpointer data) -> gboolean {
+        const auto question = *static_cast<Question*>(data);
+        auto* window = FindWindow(question.window);
+        if (!window)
+            return G_SOURCE_REMOVE;
+        window->fSuggestSource = 0;
+        SiteQuestion get;
+        get.url = window->fSearchSuggestions.Due(question.request, Milliseconds());
+        if (get.url.empty())
+            return G_SOURCE_REMOVE;
+        get.accept = "application/x-suggestions+json, application/json, text/javascript;q=0.9";
+        get.most = summit::kMaxSuggestAnswer;
+        get.seconds = 5;
+        AskSite(get, [question](SiteAnswer answer) {
+            auto* window = FindWindow(question.window);
+            std::vector<std::string> searches;
+            if (!window || !window->fSearchSuggestions.Answered(question.request, answer.status, answer.body, answer.retryAfter, Milliseconds(), searches))
+                return;
+            summit::AddressMatches matches { {}, std::move(window->fOwnMatches) };
+            const auto own = matches.pages.size();
+            summit::AddSearchSuggestions(matches, searches, question.engine);
+            matches.pages.erase(matches.pages.begin(), matches.pages.begin() + static_cast<std::ptrdiff_t>(own));
+            if (window->fDelegate && !matches.pages.empty())
+                window->fDelegate->searchSuggestionsArrived(matches.pages);
+        });
+        return G_SOURCE_REMOVE;
+    }, new Question { id(), step.request, engine }, +[](gpointer data) { delete static_cast<Question*>(data); });
+}
+
+void Window::stopSearchSuggestions()
+{
+    fSearchSuggestions.Stop();
+    if (fSuggestSource)
+        g_source_remove(std::exchange(fSuggestSource, 0));
 }
 
 void Window::goTyped(const std::string& text)

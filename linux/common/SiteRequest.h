@@ -14,6 +14,8 @@ struct SiteAnswer {
     // 0: no answer.
     int status = 0;
     std::string body;
+    // How long to wait before the next one, as the server says; 0: it did not.
+    long retryAfter = 0;
 };
 struct SiteQuestion {
     std::string url, accept, userAgent;
