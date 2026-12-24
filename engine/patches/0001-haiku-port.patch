@@ -128803,6 +128803,24 @@ index 7e2e0cba10862683bfccf3d4541f2a79a363d16c..ee359a84cf6245743d39febe803e1731
      std::atomic<int> m_requestsInFlight;
      MonotonicTime m_lastProxyEnabledStatusCheckTime;
  };
+diff --git a/Source/WebCore/platform/network/FormData.cpp b/Source/WebCore/platform/network/FormData.cpp
+index 0a18cf0b9e167cf3c0ac3fb02b1af0037dd948fa..b19ed8cf13a66d02d9f5d7c79de2d7855fe38785 100644
+--- a/Source/WebCore/platform/network/FormData.cpp
++++ b/Source/WebCore/platform/network/FormData.cpp
+@@ -223,7 +223,13 @@ void FormData::appendMultiPartFileValue(const File& file, Vector<uint8_t>& heade
+     FormDataBuilder::finishMultiPartHeader(header);
+     appendData(header.span());
+ 
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    // An empty file too: the network process may not see its path, only the file
++    // the browser handed over, and an upload whose file cannot be read fails.
++    if (!file.url().isEmpty())
++#else
+     if (file.size())
++#endif
+         appendBlob(file.url());
+     else if (!file.path().isEmpty())
+         appendFile(file.path());
 diff --git a/Source/WebCore/platform/network/ResourceHandle.cpp b/Source/WebCore/platform/network/ResourceHandle.cpp
 index 6946632d04ae12837236569fa2204757bcf799c4..80af2d380b13e175ccd8650159c2817c30c0f752 100644
 --- a/Source/WebCore/platform/network/ResourceHandle.cpp
