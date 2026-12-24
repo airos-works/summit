@@ -1396,15 +1396,20 @@ class Browser private constructor(private val appContext: Context) {
     }
     configure(tab, page)
     energySaver.start()
-    if (privacy.clearing && !tab.private && !tab.tor) {
-      Log.i(TAG, "tab ${tab.id} waits for the last run's data to go")
+    if (waitsToLoad(tab)) {
+      Log.i(TAG, "tab ${tab.id} waits for the last run's data to go, or for an extension's proxy")
       waiting += tab
-      if (waitingSaid) sayWaiting(tab)
+      if (waitingSaid || extensions.proxyOverdue) sayWaiting(tab)
     } else firstLoad(tab, page)
     return page
   }
 
-  /** Tabs with a page that loads once the last run's cookies and site data are gone (#819). */
+  private fun waitsToLoad(tab: Tab) = !tab.tor && (privacy.clearing && !tab.private || extensions.proxyAwaited(tab.private))
+
+  /**
+   * Tabs with a page that loads once the last run's cookies and site data are gone (#819), and the proxy that an
+   * extension had set is there again.
+   */
   private val waiting = LinkedHashSet<Tab>()
 
   private var waitingSaid = false
@@ -1420,16 +1425,30 @@ class Browser private constructor(private val appContext: Context) {
     if (!tab.url.startsWith("http")) return
     tab.failedLoad = tab.url
     tab.errorPageComing = true
-    ErrorPage.show(tab, page, tab.url, "Clearing is not done yet",
+    if (!privacy.clearing || tab.private) ErrorPage.show(tab, page, tab.url, "The proxy is not ready",
+      "An extension sets the proxy, and it has not started. Nothing was sent. This page opens when the extension is ready. " +
+        "“Load Without the Proxy” opens pages without it until then, or until Summit quits.",
+      "Load Without the Proxy" to "summit-proxy:without")
+    else ErrorPage.show(tab, page, tab.url, "Clearing is not done yet",
       "You chose to clear cookies and website data when Summit quits. Summit does that now, before a site can see them, " +
         "and this page opens when it is done. If that takes long, quit Summit and start it again, or open the page in a private tab.", again = false)
     tab.loading = false
   }
 
+  /** Tabs that show the page about the proxy script. */
+  private val heldByScript = LinkedHashSet<Tab>()
+
+  /** Another proxy was chosen: the pages that the script held back load. */
+  internal fun loadHeldByScript() {
+    val tabs = heldByScript.filterNot { extensions.proxyScriptHolds(it.private) }
+    heldByScript -= tabs.toSet()
+    for (tab in tabs) if (tab in this.tabs && tab.url == tab.failedLoad) tab.page?.loadUrl(tab.url)
+  }
+
   internal fun loadWaiting() {
-    waitingSaid = false
-    val tabs = waiting.toList()
-    waiting.clear()
+    if (!privacy.clearing) waitingSaid = false
+    val tabs = waiting.filterNot(::waitsToLoad)
+    waiting -= tabs.toSet()
     for (tab in tabs) tab.page?.let { firstLoad(tab, it) }
   }
 
@@ -1796,6 +1815,14 @@ class Browser private constructor(private val appContext: Context) {
       tab.loading = false
       return
     }
+    if (!tab.tor && extensions.proxyScriptHolds(tab.private)) {
+      heldByScript += tab
+      ErrorPage.show(tab, page, url, "Summit for Android can’t use a proxy script",
+        "The network settings have one. Pages don’t load while it is chosen, and nothing was sent. Choose another proxy, or none.",
+        "Network Settings" to "summit-proxy:settings")
+      tab.loading = false
+      return
+    }
     val kind = when {
       // A chosen secure DNS provider did not answer (#484): no fallback to the network's name server.
       error.description.startsWith("Secure DNS is unavailable") -> "securedns"
@@ -1960,6 +1987,7 @@ class Browser private constructor(private val appContext: Context) {
   private val torPreferences by lazy { appContext.getSharedPreferences(Profiles.preferenceName(appContext, "tor"), Context.MODE_PRIVATE) }
   /** Opens Settings › Tor (the Tor page's Tor Settings button). Set by BrowserScreen. */
   var showTorSettings: (() -> Unit)? = null
+  var showNetworkSettings: (() -> Unit)? = null
   private var torSupported: Boolean? = null
 
   /** Whether this build has Tor tabs: the engine has the Tor session and the app has tor. */
@@ -2081,6 +2109,11 @@ class Browser private constructor(private val appContext: Context) {
       "summit-onion:open" -> tab.blockedOnion.takeIf { it.isNotEmpty() }?.let { newTorTab(it, after = tab) }
       "summit-tor:retry" -> restartTor()
       "summit-tor:settings" -> showTorSettings?.invoke()
+      "summit-proxy:settings" -> showNetworkSettings?.invoke()
+      "summit-proxy:without" -> {
+        OwnPages.used(tab)
+        extensions.extensionProxiesKnown()
+      }
       "summit-https:continue" -> {
         OwnPages.used(tab)
         privacy.httpsPageAction(tab)

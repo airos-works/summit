@@ -145,6 +145,8 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     if (browser.extensions.options != null) panel = Panel.Extensions
     // The Tor page's Tor Settings.
     browser.showTorSettings = { settings(SettingsPage.Tor) }
+    // The button of a page that a proxy script holds back.
+    browser.showNetworkSettings = { settings(SettingsPage.Network) }
     browser.showDownloads = { panel = Panel.Downloads }
     browser.showSyncAuthorization = { panel = Panel.Page }
   }

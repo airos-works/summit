@@ -721,6 +721,8 @@ private fun ProxySettings(browser: Browser) {
     offer = SummitCore.proxyToOfferForHttps()
     if (before.isEmpty() && offer.isNotEmpty()) say(view, directly)
   }
+  if (mode == "pac") Text("A proxy script is set. Summit for Android can’t use one, and pages don’t load until you choose another proxy, or none.",
+    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
   for ((id, label) in listOf("system" to "The network's proxy (Android's Wi-Fi settings)", "none" to "No proxy",
     "manual" to "Manual")) {
     Row(Modifier.fillMaxWidth().clickable {

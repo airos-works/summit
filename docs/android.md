@@ -934,7 +934,12 @@ profile format matches the compiler's.
   (the profile's `network.proxy`, as Linux's Preferences). An extension's
   `proxy.settings` takes precedence; where it names no proxy that can be followed,
   the tabs keep the one of Settings. Tor tabs keep Tor.
-  Every session uses the network settings.
+  Every session uses the network settings and always knows its proxy: it is set
+  right after the session is made. After a start, pages wait for an extension
+  that had set one (`extensions/proxies` notes that) until it has started or
+  failed to; after 20 seconds the page says so and offers to load without it. A
+  proxy script in the profile is not run: pages do not load, and their page has a
+  button to these settings.
 - **Entries that are not taken** (#839): `EntryField` (`ui/PanelComponents.kt`)
   says why in a sentence under the field and speaks it, again at each try, and
   the field keeps the focus: proxy, secure DNS, filter lists, an extension's

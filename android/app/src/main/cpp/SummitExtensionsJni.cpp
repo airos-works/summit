@@ -9,6 +9,7 @@
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
 #include "core/NetworkSettings.h"
+#include "core/RequestRoute.h"
 #include "core/ExtensionStore.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionUpdate.h"
@@ -696,8 +697,10 @@ SUMMIT_EXT_JNI(jboolean, setPageZoom)(JNIEnv*, jclass, jlong webView, jdouble zo
 
 // proxy.settings (#329, #399): the controlling extension's value (Chrome's or Firefox's, core/NetworkSettings'
 // ProxyFromExtension) applied to a network session (WebContext's handle); "" gives the session back its default (the
-// system's). Returns "" or why the value cannot be followed (the session keeps its proxy then).
-SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring valueJson)
+// system's). unknown: the real one comes later; the session gets a proxy that nobody answers at until then, as it does
+// with a proxy script in the profile, which the engine does not run here. Returns "" or why the value cannot be
+// followed (the session keeps its proxy then).
+SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring valueJson, jboolean unknown)
 {
     using SettingsNew = void* (*)(const char*, const char* const*);
     using AddForScheme = void (*)(void*, const char*, const char*);
@@ -715,6 +718,13 @@ SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring 
     const auto proxy = summit::android::SessionProxy(ToString(env, valueJson));
     if (!proxy)
         return ToJava(env, "it names no proxy, or a script or a detection, which are not followed");
+    if (unknown || proxy->mode == "pac") {
+        const char* local[] = { "localhost", "127.0.0.1", "::1", nullptr };
+        void* held = settingsNew(summit::network::kNoRoute, local);
+        setProxy(reinterpret_cast<void*>(session), modeCustom, held);
+        settingsFree(held);
+        return ToJava(env, "");
+    }
     if (proxy->mode == "none" || proxy->mode == "system" || !proxy->Manual()) {
         setProxy(reinterpret_cast<void*>(session), proxy->mode == "none" ? modeNoProxy : modeDefault, nullptr);
         return ToJava(env, "");

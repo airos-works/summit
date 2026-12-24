@@ -57,7 +57,7 @@ object ExtensionsNative {
   @JvmStatic external fun downloadStoreItem(url: String, temporaryDirectory: String): String
   @JvmStatic external fun cancelStoreDownload()
   @JvmStatic external fun setPageZoom(webView: Long, zoom: Double): Boolean
-  @JvmStatic external fun applyProxy(session: Long, value: String): String
+  @JvmStatic external fun applyProxy(session: Long, value: String, unknown: Boolean): String
   @JvmStatic external fun managementInfo(identifier: String, running: Boolean, baseURL: String): String
   @JvmStatic external fun permissionWarnings(identifier: String, manifest: String): String
   @JvmStatic external fun setEnabled(identifier: String, enabled: Boolean): String
@@ -280,7 +280,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     instance = this
     // Settings › Proxy until an extension sets one (#484).
     normalSession = sessionHandle
-    applyProxy(sessionHandle, proxyRegular, "")
+    applyProxy(sessionHandle, false)
     reapplyNetwork()
     val storage = File(Profiles.files(context), "extensions/storage").apply { mkdirs() }
     val catalog = File(Profiles.files(context), "extensions/catalog").apply { mkdirs() }
@@ -488,7 +488,20 @@ class Extensions(private val context: Context, private val browser: Browser) {
     open(winner?.startupURL.orEmpty())
   }
 
+  /** Debug builds: `setprop debug.summit.extensions` "delay8000": the extensions start that much later. */
+  private val startDelay: Long by lazy {
+    if (!works.airos.summit.BuildConfig.DEBUG) 0L else runCatching {
+      ProcessBuilder("getprop", "debug.summit.extensions").start().inputStream.bufferedReader().readText().filter { it.isDigit() }.toLong()
+    }.getOrDefault(0L)
+  }
+  private var startDelayed = false
+
   private fun loadNextAtStartup() {
+    if (startDelay > 0 && !startDelayed) {
+      startDelayed = true
+      handler.postDelayed(::loadNextAtStartup, startDelay)
+      return
+    }
     // After what the last one reported (PROXY_CHANGED), which is on its way.
     if (startupLoading == 0 && startupQueue.isEmpty()) handler.post { extensionProxiesKnown() }
     while (startupLoading < STARTUP_LOADS_AT_ONCE && startupQueue.isNotEmpty()) {
@@ -956,7 +969,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** The private tabs' session was made (0: it ended): it gets the proxy an extension set for private browsing. */
   fun privateSessionCreated(sessionHandle: Long) {
     privateSession = sessionHandle
-    if (sessionHandle != 0L) applyProxy(sessionHandle, proxyPrivate, "")
+    applyProxy(sessionHandle, true)
     reapplyNetwork()
     if (ready) ExtensionsNative.attachPrivateSession(sessionHandle)
   }
@@ -967,19 +980,19 @@ class Extensions(private val context: Context, private val browser: Browser) {
    * this one soon ends.
    */
   fun quietSessionStarted(session: Long, privateTab: Boolean) {
-    applyProxy(session, if (privateTab) proxyPrivate else proxyRegular, "")
+    applyProxy(session, privateTab)
     SummitCore.applyNetworkSettings(session, true, false, nameServers(), "", "", "")
   }
 
   fun visitStarted(session: Long) {
     visits += session
-    applyProxy(session, proxyPrivate, "")
+    applyProxy(session, true)
     reapplyNetwork()
   }
 
   fun containerStarted(session: Long) {
     containers += session
-    applyProxy(session, proxyRegular, "")
+    applyProxy(session, false)
     reapplyNetwork()
   }
 
@@ -1024,14 +1037,37 @@ class Extensions(private val context: Context, private val browser: Browser) {
     tellOwnRequests(nameServers())
     if (!proxyMayCome) return
     handler.postDelayed({ if (!ready) browser.normalWebContext() }, 3000)
-    // One that does not load is not waited for.
-    handler.postDelayed({ extensionProxiesKnown() }, 20000)
+    savedProxies = runCatching { savedProxiesFile.readText() }.getOrDefault("")
+    // One that does not load is not waited for; the pages that wait for its proxy say so.
+    handler.postDelayed({
+      proxyOverdue = proxyAwaited(false) || proxyAwaited(true)
+      if (proxyOverdue) browser.sayWaiting() else extensionProxiesKnown()
+    }, 20000)
   }
 
-  private fun extensionProxiesKnown() {
+  /** The kinds of tabs an extension had set a proxy for when Summit ended: "r" ordinary, "p" private ones. */
+  private var savedProxies = ""
+  private val savedProxiesFile get() = File(Profiles.files(context), "extensions/proxies")
+
+  /** The time for it is over. */
+  var proxyOverdue = false
+    private set
+
+  /** An extension's proxy comes once the extension has started: these tabs' pages wait for it. */
+  fun proxyAwaited(privateTab: Boolean) = proxyMayCome && (if (privateTab) "p" else "r") in savedProxies &&
+    (if (privateTab) proxyPrivate else proxyRegular).isEmpty()
+
+  /** The profile has a proxy script, and no extension's proxy is in force instead of it. */
+  fun proxyScriptHolds(privateTab: Boolean) = (if (privateTab) proxyPrivate else proxyRegular).isEmpty() &&
+    JSONObject(SummitCore.proxySettings()).optString("mode") == "pac"
+
+  /** All extensions have started or failed to, or the person does not want to wait. */
+  internal fun extensionProxiesKnown() {
     if (!proxyMayCome) return
+    val waited = proxyAwaited(false) || proxyAwaited(true)
     proxyMayCome = false
-    tellOwnRequests(nameServers())
+    if (waited) reapplyProxy() else tellOwnRequests(nameServers())
+    browser.loadWaiting()
   }
 
   /** Summit's own requests go as the tabs' sessions do. */
@@ -1123,20 +1159,23 @@ class Extensions(private val context: Context, private val browser: Browser) {
   }
 
   /** Settings › Proxy changed (#484): the sessions an extension's proxy.settings does not control follow it. */
-  fun reapplyProxy() {
-    applyProxy(normalSession, proxyRegular, "")
-    for (container in containers) applyProxy(container, proxyRegular, "")
-    applyProxy(privateSession, proxyPrivate, "")
+  fun reapplyProxy(regularExtension: String = "", privateExtension: String = "") {
+    applyProxy(normalSession, false, regularExtension)
+    for (container in containers) applyProxy(container, false, regularExtension)
+    applyProxy(privateSession, true, privateExtension)
+    for (visit in visits) applyProxy(visit, true, privateExtension)
     applyWebRTCPolicy()
-    for (visit in visits) applyProxy(visit, proxyPrivate, "")
     reapplyNetwork()
+    browser.loadHeldByScript()
   }
 
-  private fun applyProxy(session: Long, value: String, extension: String) {
+  /** The session gets the proxy of its kind of tabs. Right after it is made, before anything loads in it. */
+  private fun applyProxy(session: Long, privateTab: Boolean, extension: String = "") {
     if (session == 0L) return
-    val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() })
+    val value = if (privateTab) proxyPrivate else proxyRegular
+    val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() }, proxyAwaited(privateTab))
     // One of an extension that cannot be followed (a proxy script): the session has the usual one.
-    if (error.isNotEmpty() && value.isNotEmpty()) ExtensionsNative.applyProxy(session, systemProxy())
+    if (error.isNotEmpty() && value.isNotEmpty()) ExtensionsNative.applyProxy(session, systemProxy(), false)
     if (error.isNotEmpty()) Log.w(TAG, "proxy.settings of ${extension.ifEmpty { "an extension" }} not applied: $error")
   }
 
@@ -1891,11 +1930,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
         PROXY_CHANGED -> handler.post {
           proxyRegular = fields.string("regular")
           proxyPrivate = fields.string("private")
-          applyProxy(normalSession, proxyRegular, fields.string("regular_extension"))
-          for (container in containers) applyProxy(container, proxyRegular, fields.string("regular_extension"))
-          applyProxy(privateSession, proxyPrivate, fields.string("private_extension"))
-          for (visit in visits) applyProxy(visit, proxyPrivate, fields.string("private_extension"))
-          reapplyNetwork()
+          val proxies = (if (proxyRegular.isEmpty()) "" else "r") + (if (proxyPrivate.isEmpty()) "" else "p")
+          // Not while others are still to start: they may have one too.
+          if (proxies != savedProxies && (!proxyMayCome || proxies.length > savedProxies.length)) {
+            savedProxies = proxies
+            runCatching { savedProxiesFile.writeText(proxies) }.onFailure { Log.w(TAG, "extensions' proxies not noted", it) }
+          }
+          reapplyProxy(fields.string("regular_extension"), fields.string("private_extension"))
+          browser.loadWaiting()
         }
       }
     }

@@ -442,8 +442,9 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
 - **Answered:** native messaging (Chrome's, Chromium's and Mozilla's host
   folders), private windows, pinning, moving tabs between windows, `sessions`,
   `browsingData` (no passwords), page downloads in `chrome.downloads` and
-  `getFileIcon`, `downloads.setUiOptions`, `proxy.settings` (no PAC),
-  `management`, the window type and state, and the simple `tabs` additions
+  `getFileIcon`, `downloads.setUiOptions`, `proxy.settings` (a proxy script
+  or automatic detection is refused with an error, and the proxy stays as it
+  was), `management`, the window type and state, and the simple `tabs` additions
   (autoDiscardable, successors, zoom settings, titlePreface, session values),
   and `tabs.print`, `printPreview` and `saveAsPDF(pageSettings)` (the print
   dialog; the Save as PDF dialog, then the status Firefox answers), and tab
@@ -510,6 +511,8 @@ extension's redirect URL. For a completed download with no installed viewer,
   `getFileIcon`, `setUiOptions`, `proxy`, notification icons and `onClosed`,
   interactive `launchWebAuthFlow` in a popup window,
   `runtime.getPlatformInfo().os` "android", `gecko_android` shown on install.
+- **Refused, the proxy stays as it was:** a proxy script or automatic
+  detection in `proxy.settings.set`.
 - **Refused:** reader mode (no Reader view), sidebars, tab groups, developer
   tools, containers.
 - `windows.update({drawAttention: true})` marks Summit in Android’s recent
