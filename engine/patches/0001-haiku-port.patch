@@ -46190,6 +46190,53 @@ index 5dbacab23fb59df66889d87608ee078b745044be..4dfbf5d461707b9d37cd4302b5caec59
  
      struct UIEventWithKeyStateData {
          NODELETE UIEventWithKeyStateData(const UIEventWithKeyState&);
+diff --git a/Source/WebCore/loader/NavigationScheduler.cpp b/Source/WebCore/loader/NavigationScheduler.cpp
+index 3efcdc97af4677fcca9909b05102f264917e3799..d37133d5863f9cba835b8ab5d2641b37acb50347 100644
+--- a/Source/WebCore/loader/NavigationScheduler.cpp
++++ b/Source/WebCore/loader/NavigationScheduler.cpp
+@@ -111,6 +111,7 @@ public:
+ 
+     enum class AccumulateResult : uint8_t { NotHandled, Accumulated, CancelPending };
+     virtual AccumulateResult accumulateHistorySteps(Frame& /*frame*/, int /*additionalSteps*/) { return AccumulateResult::NotHandled; }
++    virtual bool isStepForUIProcess(const Frame&) const { return false; }
+ 
+     NODELETE double delay() const { return m_delay; }
+     NODELETE LockHistory lockHistory() const { return m_lockHistory; }
+@@ -381,6 +382,12 @@ public:
+         return ShouldCancel::No;
+     }
+ 
++    bool isStepForUIProcess(const Frame& frame) const final
++    {
++        RefPtr page = frame.page();
++        return m_steps && page && page->settings().useUIProcessForBackForwardItemLoading();
++    }
++
+     AccumulateResult accumulateHistorySteps(Frame& frame, int additionalSteps) final
+     {
+         // history.go(0) is reload per spec, not a delta-traversal — fall through to normal scheduling.
+@@ -909,6 +916,11 @@ void NavigationScheduler::scheduleHistoryNavigation(Frame& originatingFrame, int
+             cancel();
+             return;
+         case ScheduledNavigation::AccumulateResult::NotHandled:
++            // Steps within a document are taken one by one, so the earlier one must not get lost.
++            if (steps && m_redirect->isStepForUIProcess(m_frame)) {
++                m_timer.stop();
++                std::exchange(m_redirect, nullptr)->fire(protect(m_frame));
++            }
+             break;
+         }
+     }
+@@ -920,6 +932,9 @@ void NavigationScheduler::scheduleHistoryNavigation(Frame& originatingFrame, int
+     if ((steps > 0 && static_cast<unsigned>(steps) > backForward->forwardCount())
+         || (steps < 0 && static_cast<unsigned>(-steps) > backForward->backCount())) {
+         cancel();
++        // The UI process counts the steps that are still on their way, which this process can't.
++        if (RefPtr localFrame = dynamicDowncast<LocalFrame>(m_frame.get()); localFrame && steps && page->settings().useUIProcessForBackForwardItemLoading())
++            localFrame->loader().client().dispatchGoToBackForwardItemAtIndex(steps);
+         return;
+     }
+ 
 diff --git a/Source/WebCore/loader/PingLoader.cpp b/Source/WebCore/loader/PingLoader.cpp
 index 61b8336b9848cd02c7e5b8191282fa80845fbb13..4e3b2f9228a2d0414a79f73d05f8370603078acb 100644
 --- a/Source/WebCore/loader/PingLoader.cpp
@@ -260902,6 +260949,62 @@ index 0000000000000000000000000000000000000000..d621e0c9c46350a2c701eba5673a6f70
 +} // namespace WebKit
 +
 +#endif // ENABLE(GENERIC_SENSORS) && PLATFORM(HAIKU)
+diff --git a/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.cpp b/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.cpp
+index 12db69ff879543bfc193d77491e49f80ef0a193d..379e9c0a3e1f767324af2102322c94f60bd54594 100644
+--- a/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.cpp
++++ b/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.cpp
+@@ -100,6 +100,38 @@ void SessionHistoryTraversalQueue::enqueueDelta(int32_t delta)
+     scheduleFlush();
+ }
+ 
++// A page can ask for steps faster than they are taken.
++static constexpr size_t maximumPendingTraversals = 200;
++
++void SessionHistoryTraversalQueue::enqueueDeltaInList(int32_t delta)
++{
++    if (m_pendingTraversals.size() >= maximumPendingTraversals)
++        return;
++
++    Ref pageProxy = m_pageProxy;
++    Ref backForwardList = pageProxy->backForwardListWrapper();
++    auto isInList = [&](int32_t deltaFromCurrentItem) {
++        return !!backForwardList->itemAtDeltaFromCurrentIndex(deltaFromCurrentItem, AllowSkippingBackForwardItems::No);
++    };
++
++    WTF::CheckedInt32 position = 0;
++    if (m_inFlightTraversal && m_inFlightTraversal->targetItem)
++        position = deltaToItem(backForwardList, Ref { *m_inFlightTraversal->targetItem }).value_or(0);
++    for (auto& traversal : m_pendingTraversals) {
++        auto* pendingDelta = std::get_if<int32_t>(&traversal);
++        if (!pendingDelta) {
++            // Where a traversal by key leads is only known when its turn comes, and flush() checks again.
++            enqueueDelta(delta);
++            return;
++        }
++        if (auto next = position + *pendingDelta; !next.hasOverflowed() && isInList(next.value()))
++            position = next;
++    }
++
++    if (auto next = position + delta; !next.hasOverflowed() && isInList(next.value()))
++        enqueueDelta(delta);
++}
++
+ void SessionHistoryTraversalQueue::enqueueItem(WebCore::BackForwardFrameItemIdentifier frameItemID, CompletionHandler<void(bool)>&& completionHandler)
+ {
+     m_pendingTraversals.append(ItemTraversal { frameItemID, WTF::move(completionHandler) });
+diff --git a/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.h b/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.h
+index b4507880366d25feda181996364df39b38767e14..89c0f403a15241aaf421c26ad4fb721a2afa5117 100644
+--- a/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.h
++++ b/Source/WebKit/UIProcess/SessionHistoryTraversalQueue.h
+@@ -56,6 +56,8 @@ public:
+     ~SessionHistoryTraversalQueue();
+ 
+     void enqueueDelta(int32_t delta);
++    // Drops a step that leaves the back/forward list, counted from where the steps before it lead.
++    void enqueueDeltaInList(int32_t delta);
+     void enqueueItem(WebCore::BackForwardFrameItemIdentifier, CompletionHandler<void(bool didTakeTraversal)>&&);
+     void cancel();
+ 
 diff --git a/Source/WebKit/UIProcess/TextChecker.cpp b/Source/WebKit/UIProcess/TextChecker.cpp
 index 36316127214c806c85fe86bee755714c318c0e4a..f57e376c619fe6d9799e3b964effd3ffca31abab 100644
 --- a/Source/WebKit/UIProcess/TextChecker.cpp
@@ -267309,7 +267412,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..1056afcbb958b27f9ccc5836e304e9a6
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..d6dfbc9395a827e536efdc0013e35ce0c56a867c 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..fc94951ba765b2192ce9dd102cea6a879db87aa6 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -267664,6 +267767,15 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..d6dfbc9395a827e536efdc0013e35ce0
          }
          didHandleTraversal(result != FrameTraversalResult::NotTaken);
      }, webPageIDInProcess(process));
+@@ -3625,7 +3784,7 @@ void WebPageProxy::shouldGoToBackForwardListItemSync(BackForwardItemIdentifier i
+ void WebPageProxy::goToBackForwardItemAtIndex(int32_t steps)
+ {
+     if (protect(preferences())->shouldUseUIProcessForBackForwardItemLoading()) {
+-        m_sessionHistoryTraversalQueue->enqueueDelta(steps);
++        m_sessionHistoryTraversalQueue->enqueueDeltaInList(steps);
+         return;
+     }
+     goToBackForwardItemAtIndexForTraversal(steps, [] { });
 @@ -4340,6 +4499,11 @@ void WebPageProxy::dispatchActivityStateChange()
              // stop the unresponsiveness timer here.
              protect(legacyMainFrameProcess())->stopResponsivenessTimer();
