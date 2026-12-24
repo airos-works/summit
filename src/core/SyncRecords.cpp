@@ -689,6 +689,17 @@ Json Archive::Encode() const
     return {{"version", 1}, {"seen", seen}, {"rows", std::move(entries)}};
 }
 
+bool SameRecords(const Checkpoint& a, const Checkpoint& b, uint32_t categories)
+{
+    const auto selected = [&](const Checkpoint& state) {
+        std::vector<std::pair<std::string_view, std::string_view>> rows;
+        for (const auto& row : state.baseline)
+            if (Group(row.first) & categories) rows.emplace_back(row.first, row.second);
+        return rows;
+    };
+    return selected(a) == selected(b);
+}
+
 void StartAgain(Checkpoint& state, const Archive& archive, const Snapshot& input, uint32_t categories)
 {
     std::erase_if(state.baseline, [&](const auto& row) { return (Group(row.first) & categories) != 0; });

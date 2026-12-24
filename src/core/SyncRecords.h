@@ -71,6 +71,8 @@ struct MergeResult {
 // not deleted here, and what differs is not newer. Call before Merge, which
 // then joins the two sides as at a first connection.
 void StartAgain(Checkpoint&, const Archive&, const Snapshot&, uint32_t categories);
+// Whether both were made of the same records of these categories.
+bool SameRecords(const Checkpoint&, const Checkpoint&, uint32_t categories);
 MergeResult Merge(Archive&, const Checkpoint&, const Snapshot&, uint32_t categories, const std::string& device, const PasswordChoices& choices = {});
 // Verify only the data being changed. Session state and unselected local
 // changes (including new visits while syncing bookmarks) are untouched.

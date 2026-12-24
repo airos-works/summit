@@ -120,6 +120,15 @@ struct Stores {
     // is called after a sync that took it in.
     std::function<bool()> startedAgain;
     std::function<void()> merged;
+    // The same for a store that is not a file of Summit's, such as the
+    // system's key store: a mark that is kept in it. It changes with the
+    // sign-ins, and the last one is known here too. Another mark, or none,
+    // means that the store began anew or that an older copy took its place;
+    // so does a store that Sync knows from a version without marks. readMark
+    // gives an empty mark when there is none and fails when the store cannot
+    // be read. Both or neither, on the worker.
+    std::function<bool(std::string& mark)> readMark;
+    std::function<bool(const std::string& mark)> writeMark;
     // Optional, on the worker. Seals (or opens) the keys of an unlocked
     // vault with a key only this app can use on this device (Android
     // Keystore, the air/OS password vault, the Linux Secret Service,

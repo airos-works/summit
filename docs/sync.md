@@ -214,6 +214,11 @@ categories in the local account for the same reason. The rules are in
   history and the sign-in store of Windows remember themselves that they
   began without a file. Another store of sign-ins tells Sync with
   `Stores::startedAgain`.
+  A key store of the system's cannot remember it, so Sync keeps a random mark
+  in it, beside the sign-ins, and changes it with them (`Stores::readMark`
+  and `writeMark`, used on air/OS). Without the mark that Sync knows, both
+  sides are joined again. That also happens once with the first sync of a
+  version that has marks.
 - The same address saved on two devices before they knew of each other
   becomes one entry, if every field is equal. An equal one that you add
   later stays.

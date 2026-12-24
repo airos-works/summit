@@ -33,6 +33,7 @@ struct Original {
     bool backedUp;
 };
 using Originals = std::map<KeyID, Original>;
+constexpr const char* kMarkKey = "summit-sync"; // Stores::readMark
 
 std::string Bytes(const BMessage& fields, const char* name)
 {
@@ -203,6 +204,28 @@ sync::Stores SyncStores(FormHistory& forms, bool defaultProfile)
         stores.save = [](uint32_t groups, const Secrets& expected, const Secrets& after) {
             const KeyringUse use;
             return Save(groups, expected, after);
+        };
+        // Beside the accounts: whoever loses or restores them does so with
+        // the mark (#961): the passkeys' keyring is in the same file. It says
+        // nothing about them.
+        stores.readMark = [](std::string& mark) {
+            const KeyringUse use;
+            BKeyStore store;
+            BKey key;
+            const status_t status = store.GetKey(KeyringName("Summit"), B_KEY_TYPE_GENERIC, kMarkKey, key);
+            if (status == B_OK && key.Data()) mark.assign(reinterpret_cast<const char*>(key.Data()), key.DataLength());
+            else mark.clear();
+            return status == B_OK || status == B_ENTRY_NOT_FOUND || status == B_BAD_VALUE; // no key, or no keyring yet
+        };
+        stores.writeMark = [](const std::string& mark) {
+            const KeyringUse use;
+            const char* ring = KeyringName("Summit");
+            BKeyStore store;
+            store.AddKeyring(ring);
+            BKey old;
+            if (store.GetKey(ring, B_KEY_TYPE_GENERIC, kMarkKey, old) == B_OK && store.RemoveKey(ring, old) != B_OK) return false;
+            return store.AddKey(ring, BKey(B_KEY_PURPOSE_GENERIC, kMarkKey, nullptr,
+                reinterpret_cast<const uint8*>(mark.data()), mark.size())) == B_OK;
         };
     }
     return stores;

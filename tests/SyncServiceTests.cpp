@@ -64,12 +64,15 @@ struct Browser {
     unsigned reads = 0;
     // The sign-in store's file was lost, or could not be opened any more.
     bool startedAgain = false;
+    // A key store of the system's that keeps Sync's mark beside the sign-ins.
+    std::string mark;
+    bool markRefused = false;
     std::vector<SyncedTab> tabs;
     summit::ProfileWriter writer;
     std::unique_ptr<Service> service;
     enum Write { Normal, Failed, LostAcknowledgement };
 
-    Browser(fs::path directory, fs::path executable, bool keyStore = false, std::string name = {})
+    Browser(fs::path directory, fs::path executable, bool keyStore = false, std::string name = {}, bool marks = false)
         : root(std::move(directory)), helper(std::move(executable)), forms(root / "form-history.json", true)
     {
         fs::create_directories(root);
@@ -92,6 +95,16 @@ struct Browser {
         };
         stores.startedAgain = [this] { return startedAgain; };
         stores.merged = [this] { startedAgain = false; };
+        if (marks) {
+            stores.startedAgain = nullptr;
+            stores.merged = nullptr;
+            stores.readMark = [this](std::string& out) { out = mark; return !locked; };
+            stores.writeMark = [this](const std::string& value) {
+                if (markRefused) return false;
+                mark = value;
+                return true;
+            };
+        }
         if (!name.empty()) {
             stores.openTabs = [this] { return tabs; };
             stores.deviceName = std::move(name);
@@ -643,6 +656,63 @@ static void NewStore(const fs::path& helper, const fs::path& root, const std::st
     CHECK(a.secrets == b.secrets && a.secrets.logins.size() == 3);
 }
 
+// The system's key store keeps a mark for Sync beside the sign-ins (#961):
+// lost, or put back from an older copy, it takes the vault's sign-ins.
+static void MarkedStore(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "marked-store", true);
+    setup.categories = Logins;
+    Browser a(root / "a", helper), b(root / "b", helper, true, {}, true);
+    const Login one {"https://one.example", "sam", "first"}, two {"https://two.example", "sam", "second"},
+        three {"https://three.example", "sam", "third"};
+    const auto sync = [](Browser& browser) { browser.service->SyncNow(); browser.Wait(); };
+    a.secrets.logins = {one};
+    a.service->Connect(setup);
+    a.Wait();
+    setup.create = false;
+    b.service->Connect(setup);
+    b.Wait();
+    CHECK(b.secrets == a.secrets && !b.mark.empty());
+    // It changes with the sign-ins, and not without them.
+    const auto first = b.mark;
+    const auto older = b.secrets;
+    sync(b);
+    CHECK(b.mark == first);
+    b.secrets.logins.push_back(two);
+    sync(b);
+    CHECK(b.mark != first);
+    // An older copy.
+    b.secrets = older;
+    b.mark = first;
+    sync(b);
+    sync(a);
+    CHECK(b.secrets.logins.size() == 2 && a.secrets == b.secrets);
+    // An empty store, with a new sign-in.
+    b.secrets.logins = {three};
+    b.mark.clear();
+    sync(b);
+    sync(a);
+    CHECK(b.secrets.logins.size() == 3 && a.secrets == b.secrets);
+    // A store that Sync knew before there were marks: nothing is asked or doubled.
+    b.mark.clear();
+    sync(b);
+    CHECK(b.secrets == a.secrets && !b.mark.empty());
+    // A mark that cannot be written: said, and joined again later.
+    b.secrets.logins = {};
+    b.mark.clear();
+    b.markRefused = true;
+    b.service->SyncNow();
+    b.Wait(false);
+    b.markRefused = false;
+    sync(b);
+    CHECK(b.secrets == a.secrets && a.secrets.logins.size() == 3);
+    // The person's own deletion still counts, also after a new start.
+    std::erase(b.secrets.logins, one);
+    sync(b);
+    sync(a);
+    CHECK(a.secrets.logins.size() == 2 && a.secrets == b.secrets);
+}
+
 // A profile's folder copied to another computer, where the kept keys cannot
 // be opened, goes on as a device of its own once it is unlocked (#961).
 static void CopiedProfile(const fs::path& helper, const fs::path& root, const std::string& url)
@@ -1009,6 +1079,7 @@ int main(int argc, char** argv)
     CHECK(!c.Wait().connected && !fs::exists(c.root / "sync-account.bin"));
     Conflicts(helper, root / "conflicts", url);
     NewStore(helper, root / "new-store", url);
+    MarkedStore(helper, root / "marked-store", url);
     LostFiles(helper, root / "lost-files", url);
     CopiedProfile(helper, root / "copied", url);
     ConcurrentWriters(helper, root / "parallel", url);

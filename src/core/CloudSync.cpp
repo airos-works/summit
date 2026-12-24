@@ -76,6 +76,9 @@ struct Account {
     // The receipt of the profile that the checkpoint is about. Another one,
     // or none, means that the file was lost or put back from a copy.
     std::string profileReceipt;
+    // The mark that the store of the sign-ins got with the last sync that
+    // changed them (Stores::readMark). Empty before the first one.
+    std::string signInsMark;
     // Open tabs and Send to Device (SyncTabs.h). Tabs on their way out, tabs
     // that the profile may not have saved yet, the ids of those it has, and
     // what is known of the other devices.
@@ -99,6 +102,7 @@ struct Account {
                 {"outbox", outbox}, {"inbox", inbox}, {"shown", shown}, {"forget", forget}, {"devices", devices}}}, {"automatic", interval != 0min}, {"intervalMinutes", interval.count()},
             {"paused", paused}, {"lastSync", lastSync}, {"header", Base64(header)}, {"checkpoint", checkpoint}};
         if (!profileReceipt.empty()) document["profileReceipt"] = profileReceipt;
+        if (!signInsMark.empty()) document["signInsMark"] = signInsMark;
         if (applying) {
             document["receipt"] = receipt;
             document["applying"] = *applying;
@@ -153,6 +157,7 @@ struct Account {
             doc.at("profileReceipt").get_to(profileReceipt);
             if (!IsHex(profileReceipt, 32)) throw Error(kLocalError);
         }
+        if (doc.contains("signInsMark")) doc.at("signInsMark").get_to(signInsMark);
         if (doc.contains("applying")) {
             doc.at("receipt").get_to(receipt);
             if (!IsHex(receipt, 32)) throw Error(kLocalError);
@@ -650,11 +655,12 @@ std::string Service::Impl::Sync(Transport& remote)
     const uint32_t groups = account->categories;
     const uint32_t secrets = groups & (Logins | Passkeys);
     Snapshot before;
+    std::string mark;
     if ((groups & Forms) && !stores.forms->Snapshot(before.forms))
         throw Error("Couldn’t read saved form details. Check the form history file.");
     if (secrets) {
         Report("Reading saved sign-ins… Check for a system password store prompt.");
-        if (!stores.read(secrets, before.secrets)) throw Error(kLocked);
+        if (!stores.read(secrets, before.secrets) || (stores.readMark && !stores.readMark(mark))) throw Error(kLocked);
         Check();
     }
     Report("Merging browser data…");
@@ -695,7 +701,8 @@ std::string Service::Impl::Sync(Transport& remote)
     // the person deleting what it lacks (also in categories that are off now).
     const bool newProfile = !account->profileReceipt.empty() && before.profile.syncReceipt != account->profileReceipt;
     const bool newForms = (groups & Forms) && stores.forms->StartedAgain();
-    const bool newSignIns = secrets && stores.startedAgain && stores.startedAgain();
+    const bool newSignIns = secrets && ((stores.startedAgain && stores.startedAgain())
+        || (stores.readMark && (mark.empty() || mark != account->signInsMark)));
     if (const uint32_t anew = (newProfile ? uint32_t(kProfileData) : 0) | (newForms ? uint32_t(Forms) : 0) | (newSignIns ? uint32_t(Logins | Passkeys) : 0))
         StartAgain(account->checkpoint, archive, before, anew);
     const auto previous = archive.clock;
@@ -757,6 +764,12 @@ std::string Service::Impl::Sync(Transport& remote)
         account->profileReceipt = account->receipt;
     }
     Check();
+    if (secrets && stores.writeMark && (newSignIns || !SameRecords(account->checkpoint, result.next, secrets))) {
+        // If only one of the two is kept, the next sync joins both sides again.
+        if (!stores.writeMark(mark = Hex(RandomBytes(16))))
+            throw Error("Couldn’t update saved sign-ins. Unlock the password store and sync again.");
+        account->signInsMark = mark;
+    }
     account->checkpoint = std::move(result.next);
     account->applying.reset();
     account->receipt.clear();
