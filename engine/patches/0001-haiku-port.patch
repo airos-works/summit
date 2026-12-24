@@ -136843,7 +136843,7 @@ index 0000000000000000000000000000000000000000..6127000bc7fda2ac9c3e8a68b070ef8f
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f66119c2c2 100644
+index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb46342c23b 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,479 @@
@@ -137470,8 +137470,8 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  {
 -    ensureOnMainThread(WTF::move(task));
 +    ensureOnMainThread(std::move(task));
-+}
-+
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void CurlRequest::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
 +{
@@ -137515,9 +137515,9 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
 +        if (!isCompletedOrCancelled() && m_curlHandle)
 +            m_curlHandle->setTimeout(stallTimeout);
 +    });
- }
++}
 +#endif
- 
++
  void CurlRequest::runOnWorkerThreadIfRequired(Function<void()>&& task)
  {
      if (isMainThread())
@@ -137807,7 +137807,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -296,12 +1106,24 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -296,12 +1106,32 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -137818,6 +137818,14 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  
      auto receiveBytes = static_cast<size_t>(header.length());
  
++#if PLATFORM(HAIKU)
++    // An answer before the whole body went out (a redirect, 413): libcurl stops
++    // sending then, and over HTTP/2 the transfer never ended (Summit #1015). It
++    // sends on; a server that wants no more of it ends the stream.
++    if (header.startsWith("HTTP/2"_s) || header.startsWith("HTTP/3"_s))
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_KEEP_SENDING_ON_ERROR, 1L);
++#endif
++
      // The HTTP standard requires to use \r\n but for compatibility it recommends to accept also \n.
      if ((header != emptyLineCRLF) && (header != emptyLineLF)) {
 +#if PLATFORM(HAIKU)
@@ -137832,7 +137840,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -335,6 +1157,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -335,6 +1165,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -137845,7 +137853,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -345,6 +1173,51 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -345,6 +1181,51 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -137897,7 +137905,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -370,15 +1243,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -370,15 +1251,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -137931,7 +137939,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -395,7 +1286,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -395,7 +1294,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -137940,7 +137948,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -448,16 +1339,89 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -448,16 +1347,89 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -138032,7 +138040,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
      if (needToInvokeDidReceiveResponse() && (result == CURLE_OK || isProxyAuthenticationRequired || isConnectionCloseEndOfBody)) {
          // Processing of didReceiveResponse() has not been completed. (For example, HEAD Method, Proxy authentication, etc.)
          m_mustInvokeCancelTransfer = true;
-@@ -477,6 +1441,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -477,6 +1449,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -138052,7 +138060,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -486,8 +1463,56 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -486,8 +1471,56 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -138109,7 +138117,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -505,13 +1530,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -505,13 +1538,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -138241,7 +138249,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -555,10 +1698,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -555,10 +1706,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -138256,7 +138264,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -566,10 +1712,11 @@ void CurlRequest::setupPUT()
+@@ -566,10 +1720,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -138269,7 +138277,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -634,6 +1781,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -634,6 +1789,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -138358,7 +138366,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -655,6 +1884,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -655,6 +1892,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -138416,7 +138424,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..4e87d5af7ba2a8fc49fb2b81f90767f6
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -670,6 +1950,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -670,6 +1958,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
