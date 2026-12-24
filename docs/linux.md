@@ -256,10 +256,22 @@ hardware where the machine can:
     once, in its `webglcontextrestored` handler, is shown; that first picture
     could be dropped before.
 
+  A context that is lost while a frame is being drawn (a canvas's raster thread
+  shares its objects) starts the repair right after that frame (#867). Before,
+  the frame was never finished, and the page stood still for good. The
+  compositor alone replaces its context: `skiaGLContext()` gives a new one to
+  every other thread whose context is lost. When it did so here too, tiles
+  could show a canvas's picture, and a 2D canvas could stand still until
+  something else on the page changed.
+  Tiles that are painted ahead, just out of sight, wait until there is a new
+  context: without that the page's process ended when the driver refused the
+  first new one.
+
   Not repaired: a video that has ended stays empty until it is played again.
 
   Test: `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N`, with
-  `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` to let the first new context fail.
+  `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` to let the first new context fail,
+  or `after-paint` for a loss after the Nth frame is painted, before it is shown.
 - **Painting without a GPU**: OpenGL then runs on the CPU as well. Skia paints
   the pages itself; only compositing goes through OpenGL. Each web process
   has one GL context fewer and compiles fewer shaders (#753).
