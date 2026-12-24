@@ -23,6 +23,19 @@ static bool Has(const std::string& text, const std::string& part) { return text.
 
 int main()
 {
+    Check(FeedPlainText("Caf&eacute; &#128; &NotEqualTilde; &Afr;") == "Café € ≂\u0338 𝔄", "HTML characters and pairs");
+    Check(FeedPlainText("&notin; &notit; &copy &COPY; &unknown; &#x41!") == "∉ ¬it; © © &unknown; A!", "longest HTML match");
+    Check(FeedPlainText("&#0; &#xD800; &#999999999999999999999999; &#x;") == "� � � &#x;", "invalid references");
+    Check(FeedPlainText("&#00000000000000000065; &#x91;hi&#146;") == "A ‘hi’", "numeric references");
+    Check(FeedPlainText(std::string(65536, '&')).size() == 65536, "literal ampersands");
+    Check(Has(SanitizeFeedHTML("<a href='?a=1&copy=2&notit=3' title='caf&eacute; &copy!'>x</a>", "https://e/"),
+        "href=\"https://e/?a=1&amp;copy=2&amp;notit=3\""), "attribute parameters stay literal");
+    Check(Has(SanitizeFeedHTML("<a href='/' title='caf&eacute; &copy!'>x</a>", "https://e/"), "title=\"café ©!\""),
+        "attribute characters");
+    Check(!Has(SanitizeFeedHTML("<a href='javascript&colon;x'>x</a>", "https://e/"), "href="), "decode before scheme check");
+    const auto xml = ParseXML("<title>&copy=2&amp;y=&#128;</title>");
+    Check(xml && xml->text == "&copy=2&y=\xC2\x80", "XML requires semicolons and keeps C1 code points");
+
     // RSS 2.0: a podcast with content:encoded, CDATA, entities and a ttl.
     const auto rss = ParseFeed(R"FEED(<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">

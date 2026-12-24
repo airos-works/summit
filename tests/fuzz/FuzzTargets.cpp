@@ -10,6 +10,7 @@
 #include "core/Favicon.h"
 #include "core/FeedPages.h"
 #include "core/Feeds.h"
+#include "core/HTMLCharacterReferences.h"
 #include "core/LiveFolders.h"
 #include "core/Mcp.h"
 #include "core/ReleaseSignature.h"
@@ -65,6 +66,16 @@ void FilterList(std::string_view input)
     contentblocker::ParseListInfo(input);
     contentblocker::PageExceptions(input);
     contentblocker::Convert({ input }, { });
+}
+
+void CharacterReferences(std::string_view input)
+{
+    using namespace references;
+    for (auto context : {Context::Text, Context::Attribute, Context::XML}) {
+        auto text = Decode(input, context);
+        if (input.find('&') == input.npos && text != input)
+            Broken("text without a character reference is unchanged");
+    }
 }
 
 void FeedDocument(std::string_view input)
@@ -229,7 +240,7 @@ const std::vector<Target>& Targets()
 {
     static const std::vector<Target> targets {
         { "bookmarks", Bookmarks }, { "sessions", Sessions }, { "filter-list", FilterList }, { "feed", FeedDocument },
-        { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
+        { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
         { "updates", Updates }, { "live-folder", LiveFolder },

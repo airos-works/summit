@@ -251,6 +251,9 @@ int main()
         CHECK(Child(root, "Other Bookmarks")->children[0].url == "https://example.com/?a=1&b=2");
         CHECK(root.children[2].url == "place:sort=8&maxResults=10");
         CHECK(!ParseNetscapeBookmarks("<html><body>Hello</body></html>", root, error) && !error.empty());
+        CHECK(ParseNetscapeBookmarks(R"(<DL><DT><A HREF="https://e/?a=1&copy=2&amp;x=3">Caf&eacute; &#128; &NewLine; &fjlig;</A></DL>)", root, error));
+        CHECK(root.children.size() == 1 && root.children[0].title == "Café € \n fj"
+            && root.children[0].url == "https://e/?a=1&copy=2&x=3");
         // Unclosed lists and stray tags still give what they can.
         CHECK(ParseNetscapeBookmarks("<DL><DT><H3>F</H3><DL><DT><A HREF=\"https://x.example/\">X", root, error));
         CHECK(Titles(root) == "F/" && root.children[0].children.size() == 1 && root.children[0].children[0].title == "X");

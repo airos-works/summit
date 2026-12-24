@@ -1,6 +1,7 @@
 #include "DamagedFile.h"
 #include "EnergySaver.h"
 #include "Feeds.h"
+#include "HTMLCharacterReferences.h"
 #include "WebAppManifest.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -27,55 +28,6 @@ std::string Trim(std::string_view text)
     if (first == std::string_view::npos) return {};
     const auto last = text.find_last_not_of(" \t\r\n");
     return std::string(text.substr(first, last - first + 1));
-}
-void AppendUTF8(std::string& out, uint32_t code)
-{
-    if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
-    if (code < 0x80) out += char(code);
-    else if (code < 0x800) { out += char(0xC0 | (code >> 6)); out += char(0x80 | (code & 0x3F)); }
-    else if (code < 0x10000) {
-        out += char(0xE0 | (code >> 12)); out += char(0x80 | ((code >> 6) & 0x3F)); out += char(0x80 | (code & 0x3F));
-    } else {
-        out += char(0xF0 | (code >> 18)); out += char(0x80 | ((code >> 12) & 0x3F));
-        out += char(0x80 | ((code >> 6) & 0x3F)); out += char(0x80 | (code & 0x3F));
-    }
-}
-// &amp; &#38; &#x26; and the HTML entities feeds use in practice.
-std::string DecodeEntities(std::string_view text)
-{
-    static const std::map<std::string, uint32_t, std::less<>> named {
-        {"amp", '&'}, {"lt", '<'}, {"gt", '>'}, {"quot", '"'}, {"apos", '\''}, {"nbsp", 0xA0}, {"ndash", 0x2013},
-        {"mdash", 0x2014}, {"hellip", 0x2026}, {"lsquo", 0x2018}, {"rsquo", 0x2019}, {"ldquo", 0x201C},
-        {"rdquo", 0x201D}, {"copy", 0xA9}, {"reg", 0xAE}, {"trade", 0x2122}, {"euro", 0x20AC}, {"laquo", 0xAB},
-        {"raquo", 0xBB}, {"middot", 0xB7}, {"bull", 0x2022}, {"times", 0xD7}, {"deg", 0xB0}
-    };
-    std::string out;
-    out.reserve(text.size());
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != '&') { out += text[i]; continue; }
-        const auto end = text.find(';', i + 1);
-        if (end == std::string_view::npos || end - i > 12) { out += '&'; continue; }
-        const auto entity = text.substr(i + 1, end - i - 1);
-        if (!entity.empty() && entity[0] == '#') {
-            uint32_t code = 0;
-            bool hex = entity.size() > 1 && (entity[1] == 'x' || entity[1] == 'X');
-            bool valid = entity.size() > (hex ? 2u : 1u);
-            for (size_t j = hex ? 2 : 1; j < entity.size() && valid; ++j) {
-                const char c = entity[j];
-                const int digit = std::isdigit(static_cast<unsigned char>(c)) ? c - '0'
-                    : hex && std::isxdigit(static_cast<unsigned char>(c)) ? std::tolower(c) - 'a' + 10 : -1;
-                if (digit < 0 || code > 0x10FFFF) valid = false;
-                else code = code * (hex ? 16 : 10) + digit;
-            }
-            if (valid) { AppendUTF8(out, code); i = end; continue; }
-        } else if (auto found = named.find(entity); found != named.end()) {
-            AppendUTF8(out, found->second);
-            i = end;
-            continue;
-        }
-        out += '&';
-    }
-    return out;
 }
 std::string EscapeHTML(std::string_view text, bool attribute = false)
 {
@@ -105,7 +57,7 @@ public:
             if (fText[fPos] != '<') {
                 const auto next = fText.find('<', fPos);
                 const auto run = fText.substr(fPos, next == std::string_view::npos ? std::string_view::npos : next - fPos);
-                if (!stack.empty()) stack.back().text += DecodeEntities(run);
+                if (!stack.empty()) stack.back().text += references::Decode(run, references::Context::XML);
                 fPos = next == std::string_view::npos ? fText.size() : next;
                 continue;
             }
@@ -177,7 +129,7 @@ private:
             if (quote == std::string_view::npos || (fText[quote] != '"' && fText[quote] != '\'')) return false;
             const auto close = fText.find(fText[quote], quote + 1);
             if (close == std::string_view::npos || name.empty()) return false;
-            node.attributes[name] = DecodeEntities(fText.substr(quote + 1, close - quote - 1));
+            node.attributes[name] = references::Decode(fText.substr(quote + 1, close - quote - 1), references::Context::XML);
             fPos = close + 1;
         }
         return false;
@@ -574,7 +526,7 @@ std::string FeedPlainText(std::string_view html)
         else if (c == '>' && inTag) inTag = false;
         else if (!inTag) text += c;
     }
-    text = DecodeEntities(text);
+    text = references::Decode(text, references::Context::Text);
     std::string out;
     bool space = false;
     for (char c : text) {
@@ -614,7 +566,7 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
         "link", "meta", "input"};
     static const std::set<std::string> voids {"br", "hr", "img", "source", "wbr", "input", "meta", "link", "base"};
     auto safeURL = [&](const std::string& value) {
-        const auto url = ResolveURL(baseURL, DecodeEntities(Trim(value)));
+        const auto url = ResolveURL(baseURL, references::Decode(Trim(value), references::Context::Attribute));
         return url.starts_with("http://") || url.starts_with("https://") ? url : std::string();
     };
     std::string out;
@@ -730,14 +682,14 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
         if (name == "a") {
             const auto href = safeURL(attribute("href"));
             if (!href.empty()) element += " href=\"" + EscapeHTML(href, true) + "\" target=\"_blank\" rel=\"noopener noreferrer\"";
-            if (const auto title = attribute("title"); !title.empty()) element += " title=\"" + EscapeHTML(DecodeEntities(title), true) + "\"";
+            if (const auto title = attribute("title"); !title.empty()) element += " title=\"" + EscapeHTML(references::Decode(title, references::Context::Attribute), true) + "\"";
         } else if (name == "img") {
             auto source = safeURL(attribute("src"));
             if (source.empty()) source = safeURL(attribute("data-src"));
             const auto width = number("width"), height = number("height");
             // Tracking pixels.
             if (source.empty() || (!width.empty() && std::stoi(width) <= 2) || (!height.empty() && std::stoi(height) <= 2)) continue;
-            const auto alt = DecodeEntities(attribute("alt"));
+            const auto alt = references::Decode(attribute("alt"), references::Context::Attribute);
             if (!images) {
                 out += "<a href=\"" + EscapeHTML(source, true) + "\" target=\"_blank\" rel=\"noopener noreferrer\">[Image"
                     + (alt.empty() ? std::string() : ": " + EscapeHTML(alt)) + "]</a>";
@@ -746,7 +698,7 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
             element += " src=\"" + EscapeHTML(source, true) + "\" loading=\"lazy\" referrerpolicy=\"no-referrer\"";
             if (!alt.empty()) element += " alt=\"" + EscapeHTML(alt, true) + "\"";
             // Comics keep their joke there.
-            if (const auto title = DecodeEntities(attribute("title")); !title.empty())
+            if (const auto title = references::Decode(attribute("title"), references::Context::Attribute); !title.empty())
                 element += " title=\"" + EscapeHTML(title, true) + "\"";
             if (!width.empty()) element += " width=\"" + width + "\"";
             if (!height.empty()) element += " height=\"" + height + "\"";
@@ -761,7 +713,7 @@ std::string SanitizeFeedHTML(std::string_view html, const std::string& baseURL, 
         } else if (name == "ol") {
             if (const auto value = number("start"); !value.empty()) element += " start=\"" + value + "\"";
         } else if (name == "time") {
-            if (const auto value = attribute("datetime"); !value.empty()) element += " datetime=\"" + EscapeHTML(DecodeEntities(value), true) + "\"";
+            if (const auto value = attribute("datetime"); !value.empty()) element += " datetime=\"" + EscapeHTML(references::Decode(value, references::Context::Attribute), true) + "\"";
         }
         element += ">";
         out += element;

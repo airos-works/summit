@@ -12,6 +12,7 @@ jsonfeed.org           the JSON Feed version identifier the feed parser checks
 accounts.google.com    a URL pattern Sync's sign-in recognizes, not fetched
 
 # Credits, licences and documentation in comments or text
+html.spec.whatwg.org   HTML character references in parser comments and generated data
 www.apache.org         a licence link in a vendored header
 creativecommons.org    a licence link in the time zone data's credit
 www.geonames.org       the time zone data's credit

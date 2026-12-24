@@ -1,4 +1,5 @@
 #include "BookmarkIO.h"
+#include "HTMLCharacterReferences.h"
 #include "HistoryVisits.h"
 #include "Address.h"
 #include "BookmarkQueries.h"
@@ -55,47 +56,6 @@ bool ReadFile(const std::filesystem::path& path, std::string& data, std::string&
     return true;
 }
 
-void AppendUTF8(std::string& text, uint32_t code)
-{
-    if (code == 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
-    if (code < 0x80) text += char(code);
-    else if (code < 0x800) { text += char(0xC0 | (code >> 6)); text += char(0x80 | (code & 0x3F)); }
-    else if (code < 0x10000) {
-        text += char(0xE0 | (code >> 12)); text += char(0x80 | ((code >> 6) & 0x3F)); text += char(0x80 | (code & 0x3F));
-    } else {
-        text += char(0xF0 | (code >> 18)); text += char(0x80 | ((code >> 12) & 0x3F));
-        text += char(0x80 | ((code >> 6) & 0x3F)); text += char(0x80 | (code & 0x3F));
-    }
-}
-
-std::string DecodeEntities(std::string_view text)
-{
-    static const std::map<std::string, uint32_t> named = {{"amp", '&'}, {"lt", '<'}, {"gt", '>'}, {"quot", '"'},
-        {"apos", '\''}, {"nbsp", 0xA0}, {"ndash", 0x2013}, {"mdash", 0x2014}, {"hellip", 0x2026}, {"laquo", 0xAB},
-        {"raquo", 0xBB}, {"copy", 0xA9}, {"reg", 0xAE}, {"trade", 0x2122}};
-    std::string result;
-    result.reserve(text.size());
-    for (size_t i = 0; i < text.size(); ++i) {
-        if (text[i] != '&') { result += text[i]; continue; }
-        const size_t end = text.find(';', i + 1);
-        if (end == std::string_view::npos || end - i > 12) { result += '&'; continue; }
-        const std::string name(text.substr(i + 1, end - i - 1));
-        uint32_t code = 0;
-        if (name.size() > 1 && name[0] == '#') {
-            const bool hex = name[1] == 'x' || name[1] == 'X';
-            const std::string digits = name.substr(hex ? 2 : 1);
-            if (digits.empty() || digits.find_first_not_of(hex ? "0123456789abcdefABCDEF" : "0123456789") != std::string::npos) {
-                result += '&'; continue;
-            }
-            code = static_cast<uint32_t>(std::min<unsigned long>(std::strtoul(digits.c_str(), nullptr, hex ? 16 : 10), 0x110000));
-        } else if (auto found = named.find(Lower(name)); found != named.end()) code = found->second;
-        else { result += '&'; continue; }
-        AppendUTF8(result, code);
-        i = end;
-    }
-    return result;
-}
-
 // Text between tags: entities decoded, inner tags left out, white space collapsed.
 std::string ElementText(std::string_view html)
 {
@@ -109,7 +69,7 @@ std::string ElementText(std::string_view html)
         space = false;
         text += c;
     }
-    return DecodeEntities(text);
+    return references::Decode(text, references::Context::Text);
 }
 
 struct Tag {
@@ -149,12 +109,12 @@ bool ReadTag(std::string_view html, size_t& position, Tag& tag)
                 const char quote = html[i++];
                 const size_t end = html.find(quote, i);
                 const size_t stop = end == std::string_view::npos ? html.size() : end;
-                value = DecodeEntities(html.substr(i, stop - i));
+                value = references::Decode(html.substr(i, stop - i), references::Context::Attribute);
                 i = stop + 1;
             } else {
                 const size_t valueStart = i;
                 while (i < html.size() && html[i] != '>' && !std::isspace(static_cast<unsigned char>(html[i]))) ++i;
-                value = DecodeEntities(html.substr(valueStart, i - valueStart));
+                value = references::Decode(html.substr(valueStart, i - valueStart), references::Context::Attribute);
             }
         }
         if (!name.empty() && !tag.attributes.count(name)) tag.attributes.emplace(std::move(name), std::move(value));
