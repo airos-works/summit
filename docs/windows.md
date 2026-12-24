@@ -417,6 +417,28 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
   [page-tweaks.md](page-tweaks.md#dark-pages-every-site-without-a-dark-version-739).
 * Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
 
+### Touch (#906)
+
+On a touch screen a page follows the finger, as in Edge:
+
+* **One finger** scrolls and glides on after a flick. The innermost box that can go that way has the whole drag. At
+  its end the next drag moves what is around it, unless `overscroll-behavior` keeps it there. A box with scroll
+  snapping comes to rest at a snap point. A new finger stops the glide, and that tap clicks nothing.
+* **A tap** clicks, two quick ones double-click. **A long press** selects the word under the finger, which can then
+  go on to select more. The page's menu comes when the finger is lifted, elsewhere than on text too.
+* **Two fingers** zoom the page up to five times about the point between them, and move it. Ctrl+0 undoes it.
+* **A pen** is a mouse, as before.
+
+Pages get pointer events of the type `touch`: `pointercancel` when scrolling begins, whether or not they prevented
+`pointerdown`, and the mouse events only with a tap. `touch-action` decides what a drag may do. The window recognizes the gesture
+(`engine/windows/platform/TouchInputWin.cpp`), and the page answers and scrolls (`TouchPageWin.cpp`);
+`engine/windows/touch.patch` ties both in.
+
+There are no touch events (`touchstart` and the like): `ENABLE_TOUCH_EVENTS` is off on Windows. So a drag that
+scrolls nothing, on a map, a slider or a carousel, also gives the page the mouse events of a drag, without a click or
+a text selection at its end. Edge sends only pointer and touch events there. Drags do not scroll Summit's own
+sidebar, tab strip and lists yet.
+
 ## Preferences
 
 Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
@@ -631,7 +653,7 @@ and attempt. Each build performs these steps.
    other tab in its web process, because the message that releases its layers can
    overtake its last update: such an update is now skipped. Then apply
    [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
-   (#797).
+   (#797) and [touch](../engine/windows/touch.patch) (#906).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
