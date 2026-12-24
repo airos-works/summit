@@ -3655,7 +3655,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         ProbeTranslation(fTabs[i]);
 #endif
         fTabs[i].view->MakeFocus();
-        fAddress->SetText(DisplayURL(fTabs[i].ShownURL()).c_str());
+        fAddressOfPage = DisplayURL(fTabs[i].ShownURL());
+        fAddress->SetText(fAddressOfPage.c_str());
 #if SUMMIT_MODERN_WEBKIT
         if (fTabs[i].errorView) ShowLoadErrorView(fTabs[i]);
         ShowUnloadedPage(fTabs[i]);
@@ -4685,8 +4686,11 @@ bool BrowserWindow::AddressKey(char key)
 #if SUMMIT_MODERN_WEBKIT
             // With nothing typed to give up, Escape stops the page (#813).
             if (tab->loading && textView->Text() == DisplayURL(tab->url)) PostMessage(kStopLoading);
-#endif
+            fAddressOfPage = DisplayURL(tab->ShownURL());
+            fAddressTyped = fAddressShown = fAddressOfPage;
+#else
             fAddressTyped = fAddressShown = DisplayURL(tab->url);
+#endif
             show(fAddressShown, 0);
             fAddressUndo.Changed(fAddressShown);
 #if SUMMIT_MODERN_WEBKIT
@@ -11298,7 +11302,6 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     auto* tab = FindTab(sender);
     if (!tab) return;
     const std::string titleBefore = tab->title;
-    const std::string urlBefore = tab->url;
     if (message.what == B_WEBKIT_PROCESS_EXITED && message.HasString("reason")) {
         // The engine's second notice says why the process ended.
         ProcessExitReason(*tab, message.GetString("reason", ""));
@@ -11618,15 +11621,9 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     ReadingListTabUpdated(*tab);
     UpdateSafetyWarning(*tab);
     if (tab->id == fSelected) {
-        if (!fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
-        else if (tab->loadOutcome == "cancelled" && tab->url != urlBefore && fAddress->Text() == DisplayURL(urlBefore)) {
-            // Stopped with Escape in the field: the address of the page that
-            // stays, not that of the one that did not come.
-            fAddressTyped = fAddressShown = DisplayURL(tab->ShownURL());
-            fAddress->SetText(fAddressShown.c_str());
-            fAddress->TextView()->SelectAll();
-            fAddressUndo.Changed(fAddressShown);
-        }
+        // Also when it was stopped with Escape in the field: the address of
+        // the page that stays, not that of the one that did not come.
+        ShowPageAddress(tab->ShownURL());
         ShowTabStatus(*tab);
         if (tab->certificate && !tab->certificate->asked) AskAboutCertificate(*tab);
         ProbeReader(*tab);

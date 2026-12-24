@@ -330,7 +330,7 @@ void BrowserWindow::ShowSafetyWarning(Tab& tab, const std::string& url, const st
         // address entered stays in the field, to correct.
         if (hadFocus || !CurrentFocus() || CurrentFocus() == tab.view || CurrentFocus() == fAddress->TextView())
             view->FocusButton();
-        if (!fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(url).c_str());
+        ShowPageAddress(url);
         ShowTabStatus(tab);
     }
     RefreshChrome();
@@ -354,7 +354,7 @@ void BrowserWindow::RemoveSafetyWarning(Tab& tab, bool focus)
     }
     view->RemoveSelf();
     delete view;
-    if (tab.id == fSelected && !fAddress->TextView()->IsFocus()) fAddress->SetText(DisplayURL(tab.ShownURL()).c_str());
+    if (tab.id == fSelected) ShowPageAddress(tab.ShownURL());
     RefreshChrome();
 }
 

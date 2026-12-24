@@ -15,6 +15,7 @@
 #include <WebKit/WebKitView.h>
 #include <algorithm>
 #include <ctime>
+#include <utility>
 
 namespace summit {
 namespace {
@@ -27,6 +28,29 @@ std::string WithoutScheme(const std::string& url)
     return address;
 }
 int64_t Now() { return system_time() / 1000; }
+}
+
+void BrowserWindow::ShowPageAddress(const std::string& url)
+{
+    const std::string shown = DisplayURL(url), before = std::exchange(fAddressOfPage, shown);
+    auto* textView = fAddress->TextView();
+    if (!textView->IsFocus()) {
+        fAddress->SetText(shown.c_str());
+        return;
+    }
+    if (fSiteSearch.Active() || !fOmniboxExtension.empty()) return;
+    const std::string text = fAddress->Text();
+    if (text == shown || text != before) return;
+    int32 start = 0, end = 0;
+    textView->GetSelection(&start, &end);
+    const bool all = start == 0 && end == int32(text.size());
+    HideSuggestions();
+    fAutofill = {};
+    fAddressTyped = fAddressShown = shown;
+    fAddress->SetText(shown.c_str());
+    if (all) textView->SelectAll();
+    else textView->Select(std::min(start, int32(shown.size())), std::min(end, int32(shown.size())));
+    fAddressUndo.Changed(shown);
 }
 
 // An address the user typed or completed (or, typed false, any other

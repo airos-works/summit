@@ -1330,6 +1330,11 @@ private:
     // What was typed in the field, and what the field shows for it (the
     // typed text and its completion).
     std::string fAddressTyped, fAddressShown;
+    // The field shows the address of the page that is shown. With the focus it
+    // follows the page too, and stays selected, as long as it still has the
+    // page's address in it; what was typed stays.
+    void ShowPageAddress(const std::string& url);
+    std::string fAddressOfPage;
     Autofill fAutofill;
     // What the field remembers (#722) and site searches (#721),
     // BrowserWindowAddressField.cpp.
