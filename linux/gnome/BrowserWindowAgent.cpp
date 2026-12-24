@@ -53,7 +53,7 @@ void BrowserWindow::remoteControlChanged()
     gtk_widget_set_tooltip_text(fStopAgent, tip.c_str());
 }
 
-void BrowserWindow::askMcpClient(const std::string& client, const std::string& address,
+std::function<void()> BrowserWindow::askMcpClient(const std::string& client, const std::string& address,
     std::function<void(summit::mcp::Approval)> answer)
 {
     const bool local = summit::mcp::LocalAddress(address);
@@ -78,28 +78,25 @@ void BrowserWindow::askMcpClient(const std::string& client, const std::string& a
                 : chosen == "always" ? summit::mcp::Approval::Always
                                      : summit::mcp::Approval::Denied);
     }), callback, [](gpointer data, GClosure*) {
-        // Closed without an answer: denied.
+        // Gone without an answer, with its window.
         auto* answer = static_cast<std::function<void(summit::mcp::Approval)>*>(data);
         if (*answer)
-            (*answer)(summit::mcp::Approval::Denied);
+            (*answer)(summit::mcp::Approval::None);
         delete answer;
     }, GConnectFlags(0));
     present();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    // The request gives up after two minutes (Mcp.cpp): the question goes
-    // with it, so a late answer cannot allow a client that was denied.
-    auto* weak = g_new0(GWeakRef, 1);
-    g_weak_ref_init(weak, dialog);
-    g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 115, [](gpointer data) -> gboolean {
-        if (auto* dialog = g_weak_ref_get(static_cast<GWeakRef*>(data))) {
+    std::shared_ptr<GWeakRef> weak(g_new0(GWeakRef, 1), [](GWeakRef* weak) {
+        g_weak_ref_clear(weak);
+        g_free(weak);
+    });
+    g_weak_ref_init(weak.get(), dialog);
+    return [weak] {
+        if (auto* dialog = g_weak_ref_get(weak.get())) {
             adw_dialog_force_close(ADW_DIALOG(dialog));
             g_object_unref(dialog);
         }
-        return G_SOURCE_REMOVE;
-    }, weak, [](gpointer data) {
-        g_weak_ref_clear(static_cast<GWeakRef*>(data));
-        g_free(data);
-    });
+    };
 }
 
 void BrowserWindow::showFirstRun(bool first)

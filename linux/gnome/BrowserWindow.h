@@ -119,7 +119,7 @@ public:
     void remoteControlChanged() override;
     // MCP clients (#648, BrowserWindowAgent.cpp): approval, and who is in
     // control of the tabs (the toolbar's badge with Stop, the tabs' dots).
-    void askMcpClient(const std::string& client, const std::string& address,
+    std::function<void()> askMcpClient(const std::string& client, const std::string& address,
         std::function<void(summit::mcp::Approval)> answer) override;
     // First-run setup (#647, FirstRun.cpp).
     void showFirstRun(bool first) override;

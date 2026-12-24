@@ -32,6 +32,7 @@
 #include <sstream>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 
 extern char** environ;
 
@@ -822,6 +823,71 @@ std::string Hex(const unsigned char* bytes, size_t size)
     return hex;
 }
 
+
+// ---------------------------------------------------------------- the question about a new client
+
+struct ClientQuestion {
+    mcp::Caller caller;
+    std::function<void(Json)> reply;
+    std::function<void()> close;
+    int64_t until = 0;
+    bool done = false;
+
+    bool gone() const { return caller.gone && caller.gone(); }
+
+    // An answer that comes after the client has gone allows nothing, and
+    // nothing remembers it. None is no answer: nobody refused.
+    void answer(mcp::Approval approval)
+    {
+        if (std::exchange(done, true))
+            return;
+        if (gone())
+            approval = mcp::Approval::None;
+        if (approval != mcp::Approval::None)
+            mcp::Clients::Shared().Approve(caller.session, approval, mcp::SteadySeconds());
+        if (approval == mcp::Approval::Always) {
+            auto& browser = Browser::shared();
+            browser.profile().mcpApprovedClients.insert(mcp::Clients::ClientKey(caller));
+            browser.saveSoon();
+        }
+        reply(approval != mcp::Approval::Denied && approval != mcp::Approval::None);
+    }
+};
+
+// Asks in the front window; the calling thread waits for the answer. The
+// question closes when its client goes (#838), and before OnMain gives up
+// after two minutes.
+bool AskAboutClient(const mcp::Caller& caller)
+{
+    try {
+        const Json answer = OnMain([caller](auto reply, auto fail) {
+            if (caller.gone && caller.gone())
+                return fail("the client is gone");
+            Window* window = FrontWindow(Browser::shared());
+            if (!window || !window->delegate())
+                return fail("no window to ask in");
+            auto question = std::make_shared<ClientQuestion>();
+            question->caller = caller;
+            question->reply = reply;
+            question->until = mcp::SteadySeconds() + 115;
+            question->close = window->delegate()->askMcpClient(caller.client.empty() ? "An MCP client" : caller.client, caller.address,
+                [question](mcp::Approval approval) { question->answer(approval); });
+            g_timeout_add_full(G_PRIORITY_DEFAULT, 250, [](gpointer data) -> gboolean {
+                auto question = *static_cast<std::shared_ptr<ClientQuestion>*>(data);
+                if (!question->done && (question->gone() || mcp::SteadySeconds() >= question->until)) {
+                    question->answer(mcp::Approval::None);
+                    if (question->close)
+                        question->close();
+                }
+                return question->done ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+            }, new std::shared_ptr<ClientQuestion>(question), [](gpointer data) { delete static_cast<std::shared_ptr<ClientQuestion>*>(data); });
+        }, 120000);
+        return answer.is_boolean() && answer.get<bool>();
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------- the service
@@ -1001,7 +1067,7 @@ void McpService::apply()
         // Client approval (#648): Preferences › Developer's "Ask before new
         // MCP clients act" (new profiles; not test profiles saved before
         // it); clients from other computers are asked too, unless allowed
-        // always. The front window asks; no answer in two minutes denies.
+        // always. The front window asks.
         summit::mcp::Clients::Shared().SetAlwaysApproved(fBrowser.profile().mcpApprovedClients);
         options.askLocalClients = true;
         // A copy started by a script with its own token is driven by that
@@ -1011,31 +1077,7 @@ void McpService::apply()
         if (const char* value = g_getenv("SUMMIT_MCP_TOKEN"); value && *value) ask = false;
         if (const char* value = g_getenv("SUMMIT_MCP_ASK"); value && *value) ask = strcmp(value, "0") != 0;
         if (ask)
-            options.approve = [](const summit::mcp::Caller& caller) {
-                try {
-                    const Json answer = OnMain([caller](auto reply, auto fail) {
-                        auto& browser = Browser::shared();
-                        Window* window = FrontWindow(browser);
-                        if (!window || !window->delegate()) {
-                            fail("no window to ask in");
-                            return;
-                        }
-                        window->delegate()->askMcpClient(caller.client.empty() ? "An MCP client" : caller.client, caller.address,
-                            [caller, reply](summit::mcp::Approval approval) {
-                                summit::mcp::Clients::Shared().Approve(caller.session, approval, summit::mcp::SteadySeconds());
-                                if (approval == summit::mcp::Approval::Always) {
-                                    auto& browser = Browser::shared();
-                                    browser.profile().mcpApprovedClients.insert(summit::mcp::Clients::ClientKey(caller));
-                                    browser.saveSoon();
-                                }
-                                reply(approval != summit::mcp::Approval::Denied && approval != summit::mcp::Approval::None);
-                            });
-                    }, 120000);
-                    return answer.is_boolean() && answer.get<bool>();
-                } catch (const std::exception&) {
-                    return false;
-                }
-            };
+            options.approve = AskAboutClient;
         fHttp = std::make_unique<mcp::HttpServer>(fServer, options);
         fError = fHttp->Start();
         if (!fError.empty()) {

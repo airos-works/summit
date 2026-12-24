@@ -13,8 +13,8 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
-#include <QTimer>
 #include <QToolBar>
 #include <QVariant>
 
@@ -76,7 +76,7 @@ void BrowserWindow::remoteControlChanged()
     }
 }
 
-void BrowserWindow::askMcpClient(const std::string& client, const std::string& address,
+std::function<void()> BrowserWindow::askMcpClient(const std::string& client, const std::string& address,
     std::function<void(summit::mcp::Approval)> answer)
 {
     const bool local = summit::mcp::LocalAddress(address);
@@ -101,16 +101,23 @@ void BrowserWindow::askMcpClient(const std::string& client, const std::string& a
                 : button == always ? summit::mcp::Approval::Always
                                    : summit::mcp::Approval::Denied);
     });
-    connect(box, &QObject::destroyed, [shared] {
+    // Closed by its title bar: the person did not want it.
+    connect(box, &QDialog::finished, this, [shared] {
         if (*shared)
             std::exchange(*shared, nullptr)(summit::mcp::Approval::Denied);
+    });
+    // Gone without an answer, with its window.
+    connect(box, &QObject::destroyed, [shared] {
+        if (*shared)
+            std::exchange(*shared, nullptr)(summit::mcp::Approval::None);
     });
     raise();
     activateWindow();
     box->open();
-    // The request gives up after two minutes (Mcp.cpp): the question goes
-    // with it, so a late answer cannot allow a client that was denied.
-    QTimer::singleShot(115000, box, [deny] { deny->click(); });
+    return [box = QPointer<QMessageBox>(box)] {
+        if (box)
+            box->reject();
+    };
 }
 
 void BrowserWindow::showFirstRun(bool first)

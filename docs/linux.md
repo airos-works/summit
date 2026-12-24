@@ -2054,15 +2054,17 @@ session's own tab, closed when the session ends) and `lean` (no images, no
 autoplay: `webkit_settings_set_auto_load_images` and
 `media_playback_requires_user_gesture` in the tab's own settings). The
 scripts run in the isolated world `summit-mcp`; a named world lives only
-while something holds it, so `RunScript` adds an empty user script of that
-world to the view's content manager (without it every call got a new world
-and refs were gone by the next call). A tab a client acts in, or its agent
+while something holds it, so its name goes through `HeldWorld`
+(`linux/common/WorldScripts`; without it every call got a new world and refs
+were gone by the next call). A tab a client acts in, or its agent
 tab, is marked (GNOME an orange dot, KDE orange text, the tooltip names the
 client). When you select that tab, the toolbar shows **Stop**, which ends
 the session; its tooltip names the client. In Preferences ›
 Developer you can enable "Ask before new MCP clients act" and forget
-previously approved clients. The approval dialog closes after 115 seconds.
-The request times out after 120 seconds.
+previously approved clients. The approval dialog closes after 115 seconds, or
+within a second when its client ends the connection (#838, `AskAboutClient` in
+`linux/common/Mcp.cpp`; the windows only show it and close it). The request
+times out after 120 seconds.
 
 Checked 18 December 2026 in the test container on both shells with the login
 fixture: the question came for a new client ("Claude Code"); Allow for 30

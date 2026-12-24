@@ -652,10 +652,12 @@ public:
     virtual void remoteControlChanged() { }
     // An MCP client's first request (#648, McpClients.h) when Preferences ›
     // Developer asks about new clients: Deny, Allow Once, Allow for 30
-    // Minutes or Always Allow, answered once (Denied when the window cannot
-    // ask). The front window is asked.
-    virtual void askMcpClient(const std::string& client, const std::string& address,
-        std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::Denied); }
+    // Minutes or Always Allow, answered once (None when the window cannot
+    // ask, or goes without an answer). The front window is asked. Returns
+    // what closes the question, if it is still there: Mcp.cpp does when the
+    // client is gone or nobody answers (#838), and takes no answer after it.
+    virtual std::function<void()> askMcpClient(const std::string& client, const std::string& address,
+        std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::None); return {}; }
     // First-run setup (#647, core/FirstRun.h): show it over this window.
     // first: Summit's own connections wait for it (it cannot be closed
     // without choosing); else Run Setup Again.
