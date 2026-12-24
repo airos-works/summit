@@ -84,6 +84,7 @@ class FeedService;
 class ToolButton;
 class ExtensionActionButton;
 class TabStripView;
+enum class LoadFailure;
 struct StripTab;
 class ProgressLine;
 class DownloadsButton;
@@ -1995,6 +1996,8 @@ private:
     // state notification of the tab.
     void UpdateLoadErrorView(Tab& tab);
     void ShowLoadErrorView(Tab& tab);
+    // Why its page did not load, with the proxy of its session in mind (#923).
+    LoadFailure FailureOf(const Tab& tab) const;
     void ContinueOverHttp(Tab& tab, const std::string& url);
     void OpenCaptivePortalTab();
     // The hosts Continue to http Site was chosen for in this window's

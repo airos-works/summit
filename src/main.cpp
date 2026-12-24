@@ -4068,6 +4068,7 @@ private:
             return choices;
         });
         if (const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy) choices.proxy = *extension;
+        summit::SetSessionProxy(&context, choices.proxy);
         auto json = nlohmann::json::parse(summit::network::EngineSettingsJSON(choices, fNameServers, privateSession, !privateSession && !container));
         // HSTS (#407): the profile's and each container's hosts in a file,
         // a private session's in memory only.

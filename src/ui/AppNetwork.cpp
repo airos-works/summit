@@ -28,6 +28,7 @@ std::mutex gMutex;
 network::NetworkChoices gChoices;
 network::ResolvedDNS gDNS;
 std::string gPaused;
+std::map<const void*, network::ProxySettings> gSessionProxies;
 std::condition_variable gUpdateReady;
 uint16_t gUpdatePort = 0;
 std::chrono::steady_clock::time_point gBootstrapDeadline;
@@ -289,6 +290,31 @@ bool AppNetworkHasProxy()
 {
     std::lock_guard lock(gMutex);
     return gChoices.proxy.mode == "pac" || gChoices.proxy.Manual();
+}
+
+void SetSessionProxy(const void* context, const network::ProxySettings& proxy)
+{
+    std::lock_guard lock(gMutex);
+    gSessionProxies[context] = proxy;
+}
+
+std::string SessionProxyFor(const void* context, const std::string& url)
+{
+    network::ProxySettings proxy;
+    bool profile = false;
+    {
+        std::lock_guard lock(gMutex);
+        const auto found = gSessionProxies.find(context);
+        if (found == gSessionProxies.end()) return {};
+        proxy = found->second;
+        profile = proxy == gChoices.proxy;
+    }
+#if SUMMIT_MODERN_WEBKIT
+    // The engine runs the profile's script, not one that another session has.
+    if (std::string answer; proxy.mode == "pac" && profile && BWebKitContext::ProfileProxyForURL(url.c_str(), answer))
+        return answer == network::kNoRoute ? std::string() : answer;
+#endif
+    return network::ProxyFor(proxy, url).value_or("");
 }
 
 std::vector<std::string> SystemNameServers()

@@ -18,6 +18,10 @@ void SetAppNetwork(const network::NetworkChoices&, const std::vector<std::string
 // Whether these settings have a proxy of Summit's: the user's or an
 // extension's, also as a script. Any thread.
 bool AppNetworkHasProxy();
+// The proxy that a session (its BWebKitContext) was given, and the one it uses
+// for an address, as network::ProxyFor() answers. Any thread.
+void SetSessionProxy(const void* context, const network::ProxySettings&);
+std::string SessionProxyFor(const void* context, const std::string& url);
 // The name and password that the person typed for a proxy ("host:port") on a
 // page: Summit's own requests and sync use them too. Any thread.
 void SetProxyAccount(const std::string& server, const std::string& user, const std::string& password);

@@ -166,6 +166,11 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   a few wrong tries. What was typed stays in memory for that proxy, as the key
   store can be slow; not in private windows. Cancel holds for the page until it is loaded anew. The
   rule is `httpsignin::ProxySignIns` (`src/core/HttpSignIn.h`).
+- **A proxy that does not answer** (#923) is named on the error page, not the
+  site: "Can't connect to the proxy". `LoadFailureThrough()` (`src/core/LoadError.h`)
+  tells the two apart by the proxy that the address uses
+  (`network::ProxyFor`, for a script the engine's own answer). A proxy that
+  answers but opens no connection to the site has a text of its own.
 - **Summit's own requests** go one way (`network::OwnRequest`,
   `src/core/OwnRequest.h`): each address, also one a server redirects to, gets the
   proxy that is set for it, with the name and password typed for that proxy or

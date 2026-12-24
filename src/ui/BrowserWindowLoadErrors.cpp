@@ -202,10 +202,16 @@ private:
     bool fSafeFirst = false;
 };
 
-LoadFailure FailureOf(const std::string& domain, int32 code, bool offline)
-{
-    return offline ? LoadFailure::Offline : ClassifyLoadFailure(domain, code);
 }
+
+LoadFailure BrowserWindow::FailureOf(const Tab& tab) const
+{
+    if (tab.errorOffline) return LoadFailure::Offline;
+    const auto failure = ClassifyLoadFailure(tab.loadErrorDomain, tab.loadErrorCode);
+    // Tor is not a proxy that the person set.
+    if (fTor) return failure == LoadFailure::ByProxy ? LoadFailure::Refused : failure;
+    if (failure != LoadFailure::Refused && failure != LoadFailure::HostNotFound) return failure;
+    return LoadFailureThrough(SessionProxyFor(TabContext(tab).get(), tab.errorURL), failure);
 }
 
 bool BrowserWindow::NetworkAvailable()
@@ -260,7 +266,7 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
 {
     auto* view = static_cast<LoadErrorView*>(tab.errorView);
     if (tab.errorGeneration == tab.loadGeneration && !tab.loading) {
-        const auto failure = FailureOf(tab.loadErrorDomain, tab.loadErrorCode, tab.errorOffline);
+        const auto failure = FailureOf(tab);
         // A captive portal's sign-in pages are http: its tab goes on to them.
         if (tab.captivePortal && failure == LoadFailure::HttpsOnly && !fTor && tab.errorURL.rfind("http://", 0) == 0) {
             ContinueOverHttp(tab, tab.errorURL);
@@ -277,7 +283,7 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
     // What failed is in the tab's error fields only while that load is the
     // latest: a newer one (Try Again) clears them, and the page stays as it is.
     if (!view || tab.errorGeneration == tab.loadGeneration) {
-        const auto failure = FailureOf(tab.loadErrorDomain, tab.loadErrorCode, tab.errorOffline);
+        const auto failure = FailureOf(tab);
         const auto text = DescribeLoadFailure(failure == LoadFailure::None ? LoadFailure::Other : failure,
             tab.errorURL, tab.loadErrorDescription);
         tab.errorTitle = text.title;
