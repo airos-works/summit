@@ -773,6 +773,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "autoPictureInPicture") value = gProfile.autoPictureInPicture.enabled ? "true" : "false";
     else if (key == "darkPages") value = gProfile.darkPages.enabled ? "true" : "false";
     else if (key == "openTabFirst") value = gProfile.openTabFirst ? "true" : "false";
+    else if (key == "searchSuggestions") value = flag(gProfile.searchSuggestions);
     else if (key == "switchToOpen") value = flag(gProfile.tabPreferences.switchToOpen != "off");
     else if (key == "closeUnusedHours") value = std::to_string(summit::CloseUnusedHours(gProfile.tabPreferences.closeUnusedHours));
     else if (key == "unloadWhenMemoryIsLow") value = flag(gProfile.unloadWhenMemoryIsLow);
@@ -888,6 +889,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "autoPictureInPicture") gProfile.autoPictureInPicture.enabled = value == "true";
     else if (key == "darkPages") gProfile.darkPages.enabled = value == "true";
     else if (key == "openTabFirst") gProfile.openTabFirst = value == "true";
+    else if (key == "searchSuggestions") gProfile.searchSuggestions = on;
     else if (key == "memorySaver") gProfile.memorySaver = summit::memory::ModeName(summit::memory::ParseMode(value));
     // One window here: "all" means the same to a profile used elsewhere.
     else if (key == "switchToOpen") gProfile.tabPreferences.switchToOpen = on ? "all" : "off";
@@ -945,13 +947,14 @@ std::vector<summit::OwnConnection> OwnConnections(bool updates)
         // Not on Android: Google Play updates its builds, the system finds sign-in pages, and there are no
         // feeds or breach check.
         if ((id == "updates" && !updates) || id == "captive-portal" || id == "feeds" || id == "password-check") continue;
-        // Not yet (#825).
-        if (id == "search-suggestions") continue;
         if (id == "updates") {
             connection.destination = "github.com: the signed list of the latest release. A build is downloaded only when you choose Update";
             connection.when = "2 to 60 minutes after starting if due, then once a day while Summit is open";
             connection.control = "Security › \"Check for updates\"";
             connection.whenOff = "Summit does not look for new builds, not even with Check now";
+        } else if (id == "search-suggestions") {
+            connection.when = "while you type, once you have turned it on; never in private or Tor tabs";
+            connection.control = "Search engine and home page \u203a \"Show suggestions from the search engine\"";
         } else if (id == "filter-lists") {
             connection.control = "Trackers and ads (the blocker and its filter lists)";
         } else if (id == "translation-models") {

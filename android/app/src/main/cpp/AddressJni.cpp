@@ -1,21 +1,27 @@
 // The Android app's address field besides pages: browser commands, the
 // calculator and quick create (#631, #723; core/Commands.h), where typed sites
 // lead (#722, core/AddressField.h), and searching a site and search engines of
-// the person's own (#721, core/SiteSearch.h). Kotlin:
+// the person's own (#721, core/SiteSearch.h), and the search engine's
+// suggestions (#825, core/SearchSuggest.h). Kotlin:
 // works.airos.summit.browser.AddressNative.
 #include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/Commands.h"
+#include "core/OwnConnections.h"
+#include "core/OwnRequest.h"
 #include "core/PageAddress.h"
 #include "core/Profile.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <ctime>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -136,6 +142,134 @@ ADDRESS_JNI(jstring, siteSearchEnter)(JNIEnv* env, jclass, jstring text, jboolea
 
 ADDRESS_JNI(jstring, siteSearchURL)(JNIEnv* env, jclass, jstring text) { return ToJava(env, json::array({ gSiteSearch.URL(ToString(env, text)) })); }
 ADDRESS_JNI(void, siteSearchLeave)(JNIEnv*, jclass) { gSiteSearch.Leave(); }
+
+// ---- Suggestions from the search engine (#825) ----
+
+namespace {
+
+// The one address field there is; main thread only.
+summit::SearchSuggestions gSuggestions;
+summit::SearchEngine gSuggestEngine;
+// The request that may go on; another number ends the one on its way.
+std::atomic<uint64_t> gSuggestAsked { 0 };
+struct SuggestAnswer {
+    int status = 0;
+    std::string body;
+    int64_t retryAfter = 0;
+};
+std::mutex gSuggestAnswersLock;
+std::map<uint64_t, SuggestAnswer> gSuggestAnswers;
+
+json SuggestRows(const std::vector<std::string>& searches)
+{
+    summit::AddressMatches matches;
+    summit::AddSearchSuggestions(matches, searches, gSuggestEngine);
+    json rows = json::array();
+    for (const auto& row : matches.pages)
+        rows.push_back({ { "url", row.url }, { "title", row.title }, { "label", row.label } });
+    return rows;
+}
+
+} // namespace
+
+// The text in the field changed, in an ordinary tab: {"rows", "request", "wait": milliseconds until suggestDue}.
+ADDRESS_JNI(jstring, suggestTyped)(JNIEnv* env, jclass, jstring text)
+{
+    gSuggestAsked = 0;
+    std::lock_guard lock(gLock);
+    summit::SearchSuggestions::Step step;
+    if (!gProfile.searchSuggestions)
+        gSuggestions.Clear();
+    else if (summit::OwnConnectionAllowed("search-suggestions")) {
+        gSuggestEngine = summit::SuggestionSearchEngine(false);
+        step = gSuggestions.Typed(ToString(env, text), gSuggestEngine, Milliseconds(), [](std::string_view word) {
+            return gProfile.bookmarks.ResolveKeyword(word).has_value() || summit::StartsLocalName(gProfile.history, word)
+                || summit::StartsLocalName(gProfile.bookmarks.Pages(), word);
+        });
+    }
+    return ToJava(env, { { "rows", SuggestRows(step.searches) }, { "request", step.request }, { "wait", step.wait } });
+}
+
+// [the address to ask now], or [""].
+ADDRESS_JNI(jstring, suggestDue)(JNIEnv* env, jclass, jlong request)
+{
+    const auto url = gSuggestions.Due(static_cast<uint64_t>(request), Milliseconds());
+    if (!url.empty())
+        gSuggestAsked = static_cast<uint64_t>(request);
+    return ToJava(env, json::array({ url }));
+}
+
+// On a thread of its own. The answer is for suggestAnswered.
+ADDRESS_JNI(void, suggestAsk)(JNIEnv* env, jclass, jlong number, jstring url)
+{
+    const auto id = static_cast<uint64_t>(number);
+    SuggestAnswer answer;
+    summit::network::OwnRequest request(ToString(env, url));
+    if (auto* handle = request.Handle()) {
+        request.TimeLimit(std::chrono::seconds(5));
+        request.Body([](char* data, size_t size, size_t count, void* context) -> size_t {
+            auto& body = static_cast<SuggestAnswer*>(context)->body;
+            if (body.size() + size * count > summit::kMaxSuggestAnswer)
+                return 0;
+            body.append(data, size * count);
+            return size * count;
+        }, &answer);
+        std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(
+            curl_slist_append(nullptr, "Accept: application/x-suggestions+json, application/json, text/javascript;q=0.9"), curl_slist_free_all);
+        curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
+        curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
+        // Given up: newer text, the field left, or Summit in the background.
+        curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+            return gSuggestAsked.load() == *static_cast<const uint64_t*>(context) ? 0 : 1;
+        });
+        curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &id);
+        curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
+        if (gSuggestAsked == id && request.Perform() == CURLE_OK) {
+            answer.status = static_cast<int>(request.Status());
+            curl_off_t retry = 0;
+            if (curl_easy_getinfo(handle, CURLINFO_RETRY_AFTER, &retry) == CURLE_OK)
+                answer.retryAfter = std::clamp<curl_off_t>(retry, 0, 24 * 3600);
+        }
+    }
+    std::lock_guard lock(gSuggestAnswersLock);
+    gSuggestAnswers[id] = std::move(answer);
+}
+
+// Its rows, when they are still wanted.
+ADDRESS_JNI(jstring, suggestAnswered)(JNIEnv* env, jclass, jlong number)
+{
+    const auto id = static_cast<uint64_t>(number);
+    SuggestAnswer answer;
+    {
+        std::lock_guard lock(gSuggestAnswersLock);
+        if (const auto found = gSuggestAnswers.extract(id))
+            answer = std::move(found.mapped());
+    }
+    std::vector<std::string> searches;
+    if (!gSuggestions.Answered(id, answer.status, answer.body, answer.retryAfter, Milliseconds(), searches))
+        searches.clear();
+    return ToJava(env, SuggestRows(searches));
+}
+
+// The field was left, a page opens, or Summit went to the background; forget: history was cleared, or they were turned off.
+ADDRESS_JNI(void, suggestStop)(JNIEnv*, jclass, jboolean forget)
+{
+    gSuggestAsked = 0;
+    if (forget)
+        gSuggestions.Clear();
+    else
+        gSuggestions.Stop();
+}
+
+ADDRESS_JNI(jstring, suggestNote)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    auto note = summit::SearchSuggestionsNote(summit::SuggestionSearchEngine(false));
+    // Android has tabs of these, no windows.
+    if (const auto at = note.find("Tor windows"); at != std::string::npos)
+        note.replace(at, 11, "Tor tabs");
+    return ToJava(env, json::array({ note }));
+}
 
 // ---- Search engines of the person's own (#721) ----
 

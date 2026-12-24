@@ -176,7 +176,9 @@ object SummitCore {
     /** A browser command's id, or "=" for a calculation (AddressCommands); Enter runs the [preferred] row. */
     val command: String = "", val preferred: Boolean = false,
     /** The site of a typed e-mail address (#722). */
-    val site: Boolean = false)
+    val site: Boolean = false,
+    /** The search engine's (#825); [label] says which. */
+    val search: Boolean = false)
   /** A !bang being typed ("!g" offers "!gh"): [fill] is the text with it in place. */
   data class Bang(val trigger: String, val name: String, val host: String, val fill: String)
   /** [go] is what Enter does with a !bang in the text: the site's name, and what it searches or opens. */

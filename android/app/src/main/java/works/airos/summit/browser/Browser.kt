@@ -140,6 +140,7 @@ class Browser private constructor(private val appContext: Context) {
   val linkRules = LinkRules(this, appContext)
   val engines by lazy { OwnEngines(this) }
   val addressFocus by lazy { AddressFocus({ host }, { view }) }
+  val searchSuggestions by lazy { SearchSuggestions() }
   val deviceTabs by lazy { DeviceTabs(this) }
   val pictureInPicture by lazy { PictureInPicture(this) }
   /** The part of the window that the floating picture covers: touches there are its own. */
@@ -483,6 +484,7 @@ class Browser private constructor(private val appContext: Context) {
     energySaver.foreground(false)
     memorySaver.stop()
     translation.background(true)
+    searchSuggestions.stop()
     syncForeground = false
     savedDetails.dismiss()
     works.airos.summit.core.SignIns.cancel(visibleTab?.page?.engineHandle ?: 0)

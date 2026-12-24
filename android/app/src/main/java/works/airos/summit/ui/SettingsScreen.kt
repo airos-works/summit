@@ -126,7 +126,12 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
     SettingsPage.Search -> {
       Heading("Search Engine")
       val engines = remember(browser.engines.version) { SummitCore.engines() }
-      androidx.compose.runtime.key(browser.engines.version) { EngineChoices("searchEngine", engines) }
+      var chosen by remember { mutableStateOf(0) }
+      androidx.compose.runtime.key(browser.engines.version) { EngineChoices("searchEngine", engines) { chosen++ } }
+      Toggle("Show suggestions from the search engine", "searchSuggestions",
+        remember(chosen, browser.engines.version) { browser.searchSuggestions.note() }) { on ->
+        if (!on) browser.searchSuggestions.stop(forget = true)
+      }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       // Extensions' engines are not used in private tabs, nor any of these in Tor tabs (#624).
       Heading("Search Engine in Private Tabs")
@@ -375,12 +380,13 @@ internal fun Toggle(label: String, key: String, detail: String? = null, enabled:
 
 /** The search engine in normal tabs (searchEngine) or private ones (privateSearchEngine). */
 @Composable
-private fun EngineChoices(key: String, choices: List<SummitCore.Choice>) {
+private fun EngineChoices(key: String, choices: List<SummitCore.Choice>, changed: () -> Unit = {}) {
   var engine by remember { mutableStateOf(SummitCore.setting(key)) }
   Column(Modifier.selectableGroup()) {
     for (choice in choices) {
       Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = engine == choice.id, role = Role.RadioButton) {
         if (SummitCore.setSetting(key, choice.id)) engine = choice.id
+        changed()
       }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = engine == choice.id, onClick = null, modifier = Modifier.padding(8.dp))
         Text(choice.name)

@@ -23,6 +23,13 @@ internal object AddressNative {
   @JvmStatic external fun siteSearchEnter(text: String, privateTab: Boolean): String
   @JvmStatic external fun siteSearchURL(text: String): String
   @JvmStatic external fun siteSearchLeave()
+  // Suggestions from the search engine (#825): SearchSuggestions.
+  @JvmStatic external fun suggestTyped(text: String): String
+  @JvmStatic external fun suggestDue(request: Long): String
+  @JvmStatic external fun suggestAsk(request: Long, url: String)
+  @JvmStatic external fun suggestAnswered(request: Long): String
+  @JvmStatic external fun suggestStop(forget: Boolean)
+  @JvmStatic external fun suggestNote(): String
   @JvmStatic external fun engines(): String
   @JvmStatic external fun saveEngine(json: String): String
   @JvmStatic external fun removeEngine(id: String)

@@ -1106,8 +1106,13 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
       JSONArray(AddressNative.siteSearchHint(name, tab?.private == true)).getString(0).ifEmpty { null }?.also { input.hintFor = name }
     }.orEmpty()
   }
+  // The search engine's (#825): at the end, so that nothing moves when they come.
+  val suggestions = browser.searchSuggestions
+  LaunchedEffect(typed, tab?.id, input.site) { suggestions.typed(tab, typed, input.site != null) }
+  DisposableEffect(suggestions) { onDispose { suggestions.stop() } }
   // The row Enter runs is first; commands that only match come after the pages.
-  val pages = (matches?.pages.orEmpty() + commands).sortedBy { !it.preferred }
+  val own = (matches?.pages.orEmpty() + commands).sortedBy { !it.preferred }
+  val pages = own + suggestions.rows.filter { row -> suggestions.rowsFor == typed && own.none { it.url == row.url } }
   // Keep the selected identity until the next edit, even if a matching tab closes.
   SideEffect {
     input.rows = pages
@@ -1166,6 +1171,7 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
     page.command.startsWith("settings:") -> "Settings"
     page.command.isNotEmpty() -> "Command"
     page.site -> "Site of the e-mail address"
+    page.search -> page.label
     page.tabID != 0L -> "Switch to " + page.label + " · " + SummitCore.shortAddress(page.url)
     else -> SummitCore.shortAddress(page.url)
   }
@@ -1174,7 +1180,7 @@ private fun PageSuggestion(browser: Browser, tab: Tab?, input: AddressInput, pag
       page.command.startsWith("settings:") -> SummitIcons.Settings
       page.command.isNotEmpty() -> SummitIcons.ChevronRight
       page.bookmark -> SummitIcons.Star
-      page.site -> SummitIcons.Search
+      page.site || page.search -> SummitIcons.Search
       else -> SummitIcons.Reload
     }, page.title.ifBlank { page.url }, detail) {
       if (!browser.focusPage()) focusManager.clearFocus()
