@@ -48,6 +48,9 @@ extern "C" __declspec(dllimport) void WKSummitUsePolicyWith(WKPageRef, WKNavigat
 namespace summit::safebrowsing { class Updater; }
 namespace summit::win {
 namespace fs = std::filesystem;
+// Before the engine starts: files of older versions (EngineFolders.cpp).
+// firstProfile: the one they were of.
+void tidyEngineFolders(const fs::path& localAppData, const fs::path& data, bool firstProfile);
 
 template<typename T> struct Release {
     void operator()(T ref) const { WKRelease(ref); }

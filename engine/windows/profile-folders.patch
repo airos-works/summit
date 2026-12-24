@@ -1,0 +1,306 @@
+diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
+--- a/Source/WebCore/platform/network/curl/CurlContext.cpp
++++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
+@@ -712,7 +712,7 @@
+ }
+ #endif
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ // libcurl keeps Alt-Svc in a file each transfer reads when it starts and
+ // writes when it ends, so of transfers that overlap the last one to end wins
+ // and the others' entries are lost: a page's own origin rarely kept its h3
+@@ -794,6 +794,19 @@
+ }
+ #endif
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++// No proxy, from the settings or from the environment, which libcurl reads
++// when they leave it to it.
++static bool connectsDirectlyWin()
++{
++    auto mode = CurlContext::singleton().proxySettings().mode();
++    if (mode != CurlProxySettings::Mode::Default)
++        return mode == CurlProxySettings::Mode::NoProxy;
++    static const bool noProxyInEnvironment = !getenv("HTTPS_PROXY") && !getenv("ALL_PROXY");
++    return noProxyInEnvironment;
++}
++#endif
++
+ void CurlHandle::enableHttp()
+ {
+     auto isHttp2Enabled = CurlContext::singleton().isHttp2Enabled();
+@@ -811,6 +824,13 @@
+         curl_easy_setopt(m_handle, CURLOPT_PIPEWAIT, 0L);
+         return;
+     }
++#elif PLATFORM(WIN) && USE(SUMMIT)
++    // Through a proxy, QUIC would go around it: TCP only.
++    if (connectsDirectlyWin() && CurlContext::singleton().prefersHttp3Haiku(m_url, m_http3ScopeHaiku)) {
++        curl_easy_setopt(m_handle, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_3);
++        curl_easy_setopt(m_handle, CURLOPT_PIPEWAIT, 0L);
++        return;
++    }
+ #endif
+     if (m_url.protocolIs("https"_s) && (isHttp2Enabled || isHttp3Enabled)) {
+         // The appropriate HTTP version is selected based on ALPN, Alt-Svc, etc.
+@@ -877,6 +897,13 @@
+ 
+ void CurlHandle::enableAltSvc()
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // Not libcurl's file: as on air/OS, each session remembers its HTTP/3
++    // origins in memory (noteAlternativeServiceHaiku); enableHttp() asks
++    // for them.
++    return;
++#endif
++
+     if (!CurlContext::singleton().isAltSvcEnabled())
+         return;
+ 
+diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
+--- a/Source/WebCore/platform/network/curl/CurlContext.h
++++ b/Source/WebCore/platform/network/curl/CurlContext.h
+@@ -142,7 +142,7 @@
+     bool isAltSvcEnabled() const { return m_isAltSvcEnabled; }
+     bool isHttp2Enabled() const { return m_isHttp2Enabled; }
+     bool isHttp3Enabled() const { return m_isHttp3Enabled; }
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+     // Origins that said with Alt-Svc they answer over HTTP/3 on the same port.
+     // A third-party request's origins are kept per top-level site (its
+     // partition, #327).
+@@ -177,7 +177,7 @@
+     bool m_isAltSvcEnabled { false };
+     bool m_isHttp2Enabled { false };
+     bool m_isHttp3Enabled { false };
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+     Lock m_http3OriginsLock;
+     HashMap<String, MonotonicTime> m_http3OriginsHaiku WTF_GUARDED_BY_LOCK(m_http3OriginsLock);
+ #endif
+@@ -337,6 +337,11 @@
+     void setSslECCurves(const char*);
+ 
+     void enableProxyIfExists();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // The session and top-level site whose HTTP/3 memory the handle uses.
++    void setHttp3ScopeHaiku(const String& scope) { m_http3ScopeHaiku = scope; }
++#endif
++
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+     // A network session's settings (CurlNetworkSettingsHaiku::apply): the
+     // caches a partition shares (third-party requests per top-level site,
+@@ -423,6 +428,9 @@
+ #endif
+     const std::unique_ptr<TLSConnectionInfo> m_tlsConnectionInfo;
+     mutable std::unique_ptr<CertificateInfo> m_certificateInfo;
++#if PLATFORM(WIN) && USE(SUMMIT)
++    String m_http3ScopeHaiku;
++#endif
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+     // Released after curl_easy_cleanup (the destructor's body): a share
+     // handle must outlive the easy handles that use it.
+diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+--- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+@@ -843,6 +843,7 @@
+ 
+     m_curlHandle->setURL(m_request.url(), m_localhostAlias);
+ #if PLATFORM(WIN) && USE(SUMMIT)
++    m_curlHandle->setHttp3ScopeHaiku(m_http3ScopeHaiku);
+     // Summit's Tor windows on Windows (#609): the Tor session has a network
+     // process of its own, whose proxy is tor's SOCKS port with the user name
+     // "summit-tor" and the session's secret. Each top-level site gets SOCKS
+@@ -1148,6 +1149,9 @@
+ #else
+                 m_partitionHaiku);
+ #endif
++#elif PLATFORM(WIN) && USE(SUMMIT)
++        if (!m_http3ScopeHaiku.isEmpty() && header.startsWithIgnoringASCIICase("alt-svc:"_s))
++            CurlContext::singleton().noteAlternativeServiceHaiku(m_request.url(), StringView(header).substring(8), m_http3ScopeHaiku);
+ #endif
+         m_response.headers.append(WTF::move(header));
+         return receiveBytes;
+diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
+--- a/Source/WebCore/platform/network/curl/CurlRequest.h
++++ b/Source/WebCore/platform/network/curl/CurlRequest.h
+@@ -106,6 +106,10 @@
+     // Processing for DidReceiveResponse
+     WEBCORE_EXPORT void completeDidReceiveResponse();
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // The session and top-level site whose HTTP/3 memory the request uses.
++    void setHttp3ScopeHaiku(const String& scope) { m_http3ScopeHaiku = scope.isolatedCopy(); }
++#endif
+ #if PLATFORM(HAIKU)
+     // Connects (DNS, TCP, TLS) and stops before sending the request: libcurl
+     // keeps an HTTP/2 connection stopped that way in its pool for the loads
+@@ -301,6 +305,9 @@
+ #if USE(SUMMIT)
+     std::atomic<bool> m_mayHaveSentRequestSummit { true };
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    String m_http3ScopeHaiku;
++#endif
+ #if PLATFORM(HAIKU)
+     MonotonicTime m_netTraceQueuedAtHaiku;
+     bool m_preconnectOnlyHaiku { false };
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+@@ -269,6 +269,14 @@
+ 
+     if (protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(curlRequest->resourceRequest().url().host()))
+         curlRequest->enableLocalhostAlias();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // HTTP/3 is remembered for each session, in memory, and for a third party
++    // apart under each top-level site.
++    {
++        WebCore::RegistrableDomain site { curlRequest->resourceRequest().url() }, top { curlRequest->resourceRequest().firstPartyForCookies() };
++        curlRequest->setHttp3ScopeHaiku(makeString(m_session->sessionID().toUInt64(), ' ', top.isEmpty() || top == site ? emptyString() : top.string()));
++    }
++#endif
+ #if PLATFORM(HAIKU)
+     if (preconnectOnly)
+         curlRequest->setPreconnectOnly();
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
+@@ -62,7 +62,7 @@
+ #endif
+ }
+ 
+-static String alternativeServicesStorageFile(const String& alternativeServicesDirectory)
++[[maybe_unused]] static String alternativeServicesStorageFile(const String& alternativeServicesDirectory)
+ {
+     static constexpr auto defaultFileName = "altsvc-cache.txt"_s;
+ 
+@@ -126,10 +126,15 @@
+     // :memory: creates in-memory database, see https://www.sqlite.org/inmemorydb.html
+     , m_cookieDatabase(makeUniqueRef<CookieJarDB>(sessionID.isEphemeral() ? ":memory:"_s : defaultCookieJarPath()))
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // Sessions remember HTTP/3 in memory (CurlHandle::enableAltSvc).
++    UNUSED_PARAM(alternativeServicesDirectory);
++#else
+     if (!alternativeServicesDirectory.isEmpty()) {
+         FileSystem::makeAllDirectories(alternativeServicesDirectory.impl());
+         CurlContext::singleton().setAlternativeServicesStorageFile(alternativeServicesStorageFile(alternativeServicesDirectory));
+     }
++#endif
+ }
+ 
+ NetworkStorageSession::~NetworkStorageSession()
+diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
+--- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
+@@ -39,8 +39,10 @@
+ #include <mutex>
+ #include <wtf/JSONValues.h>
+ #include <wtf/Threading.h>
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (PLATFORM(WIN) && USE(SUMMIT))
+ #include <WebCore/CurlContext.h>
++#endif
++#if PLATFORM(HAIKU)
+ #include <WebCore/CurlRequestScheduler.h>
+ #include <wtf/haiku/RunLoopHaiku.h>
+ #endif
+@@ -1108,7 +1110,7 @@
+ void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
+ {
+     RELEASE_ASSERT(RunLoop::isMain());
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // The session's HTTP/3 memory goes with its site data and with it (#414).
+     WebCore::CurlContext::singleton().forgetHttp3OriginsHaiku(sessionID.toUInt64());
+ #endif
+@@ -2348,7 +2350,7 @@
+ 
+ void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
+ {
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // The session's HTTP/3 memory goes with its site data and with it (#414).
+     WebCore::CurlContext::singleton().forgetHttp3OriginsHaiku(sessionID.toUInt64());
+ #endif
+@@ -2528,7 +2530,7 @@
+ 
+ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
+ {
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // The session's HTTP/3 memory goes with its site data and with it (#414).
+     WebCore::CurlContext::singleton().forgetHttp3OriginsHaiku(sessionID.toUInt64());
+ #endif
+@@ -2564,7 +2566,7 @@
+ 
+ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
+ {
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // The session's HTTP/3 memory goes with its site data and with it (#414).
+     WebCore::CurlContext::singleton().forgetHttp3OriginsHaiku(sessionID.toUInt64());
+ #endif
+@@ -2693,7 +2695,7 @@
+ 
+ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
+ {
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // The session's HTTP/3 memory goes with its site data and with it (#414).
+     WebCore::CurlContext::singleton().forgetHttp3OriginsHaiku(sessionID.toUInt64());
+ #endif
+diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.cpp
+@@ -44,6 +44,18 @@
+     return toAPILeakingRef(WTF::move(configuration));
+ }
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++WKWebsiteDataStoreConfigurationRef WKSummitWebsiteDataStoreConfigurationCreate(WKStringRef directory)
++{
++    auto path = protect(WebKit::toImpl(directory))->string();
++    Ref configuration = WebKit::WebsiteDataStoreConfiguration::createWithBaseDirectories(path, path);
++    // The curl network process has no use for these two.
++    configuration->setAlternativeServicesDirectory({ });
++    configuration->setHSTSStorageDirectory({ });
++    return toAPILeakingRef(WTF::move(configuration));
++}
++#endif
++
+ WKStringRef WKWebsiteDataStoreConfigurationCopyNetworkCacheDirectory(WKWebsiteDataStoreConfigurationRef configuration)
+ {
+     return WebKit::toCopiedAPI(WebKit::toImpl(configuration)->networkCacheDirectory());
+diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.h b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.h
+--- a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.h
++++ b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreConfigurationRef.h
+@@ -35,6 +35,12 @@
+ WK_EXPORT WKTypeID WKWebsiteDataStoreConfigurationGetTypeID();
+ 
+ WK_EXPORT WKWebsiteDataStoreConfigurationRef WKWebsiteDataStoreConfigurationCreate();
++#if defined(_WIN32)
++// Summit: every folder of the store lies in directory, a full path, also those
++// that have no function here. WKWebsiteDataStoreConfigurationCreate is for
++// the engine's own default folder.
++WK_EXPORT WKWebsiteDataStoreConfigurationRef WKSummitWebsiteDataStoreConfigurationCreate(WKStringRef directory);
++#endif
+ 
+ WK_EXPORT WKStringRef WKWebsiteDataStoreConfigurationCopyNetworkCacheDirectory(WKWebsiteDataStoreConfigurationRef configuration);
+ WK_EXPORT void WKWebsiteDataStoreConfigurationSetNetworkCacheDirectory(WKWebsiteDataStoreConfigurationRef configuration, WKStringRef directory);
+diff --git a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+--- a/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKWebsiteDataStoreRef.cpp
+@@ -882,6 +882,10 @@
+         for (auto&& site : sites->elementsOfType<API::String>())
+             kept.add(site->string());
+     }
++    // It only names the folders of media keys, all of which go. The next start
++    // makes another one.
++    if (auto folder = store->configuration().mediaKeysStorageDirectory(); kept.isEmpty() && !folder.isEmpty())
++        FileSystem::deleteFile(String(FileSystem::pathByAppendingComponent(String(FileSystem::pathByAppendingComponent(folder, "v1"_s)), "salt"_s)).impl());
+     // Of no site by itself.
+     store->removeData({ WebsiteDataType::SessionStorage, WebsiteDataType::Credentials, WebsiteDataType::PrivateClickMeasurements }, -WallTime::infinity(), [finished] { });
+     const OptionSet<WebsiteDataType> types { WebsiteDataType::Cookies, WebsiteDataType::LocalStorage, WebsiteDataType::IndexedDBDatabases,

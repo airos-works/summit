@@ -274,9 +274,12 @@ Application::Application()
     PWSTR local = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local)))
         throw std::runtime_error("Unable to locate your Windows profile.");
-    path = fs::path(local) / L"Summit" SUMMIT_INSTANCE / L"Profile.json";
+    const fs::path localAppData = local;
     CoTaskMemFree(local);
+    path = localAppData / L"Summit" SUMMIT_INSTANCE / L"Profile.json";
     fs::create_directories(path.parent_path() / L"Data");
+    // Before the engine runs.
+    tidyEngineFolders(localAppData, path.parent_path() / L"Data", true);
     keepCrashNotes(path.parent_path() / L"Crashes");
     auto loaded = Profile::LoadOrRestore(path);
     profile = std::move(loaded.profile);
@@ -404,7 +407,9 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
         applyTracking();
     }
     if (!privateMode && !store) {
-        auto options = adopt(WKWebsiteDataStoreConfigurationCreate());
+        auto options = adopt(WKSummitWebsiteDataStoreConfigurationCreate(wkString((path.parent_path() / L"Data").wstring()).get()));
+        // Set by name where the engine's own name for the folder is another,
+        // or was not always this one.
         auto location = [this](const wchar_t* name) {
             return wkString((path.parent_path() / L"Data" / name).wstring());
         };

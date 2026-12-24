@@ -61,6 +61,10 @@ The profile, site data and caches are in `%LOCALAPPDATA%\Summit`, separate
 from the versioned program files. Uninstalling from Installed apps preserves
 that directory. Quit Summit before uninstalling.
 
+Everything the engine stores is in the `Data` folder there
+(`engine/windows/profile-folders.patch`). HTTP/3 is remembered in memory for
+each session.
+
 ## Using the preview
 
 * Ctrl+L selects the address bar. Type a URL or a search, or choose a
