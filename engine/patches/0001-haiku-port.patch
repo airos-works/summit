@@ -346333,7 +346333,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e510c7b78 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..b230db49bdfba99745ec5db20982201f96fd3b3c 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -346371,15 +346371,17 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
  class CachedPage;
  class CaptureDevice;
  class DocumentLoader;
-@@ -990,6 +1002,98 @@ public:
+@@ -990,6 +1002,100 @@ public:
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
-+#if USE(SUMMIT) && PLATFORM(WPE)
-+    // Printing and Save as PDF on Linux (WebPagePrintSummitWPE.cpp): the
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
++    // Printing and Save as PDF on Linux and Windows (WebPagePrintSummitWPE.cpp): the
 +    // frame laid out for printInfo, every page in one PDF.
 +    void drawPagesForPrintingSummit(WebCore::FrameIdentifier, const PrintInfo&, bool printBackgrounds,
 +        CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, uint32_t pageCount)>&&);
++#endif
++#if USE(SUMMIT) && PLATFORM(WPE)
 +    // Site isolation (#455): pictures of a cross-site iframe this page hosts,
 +    // passed on by the UI process from the frame's process
 +    // (WebPageRemoteFramesHaiku.cpp).
@@ -346470,7 +346472,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1200,6 +1304,10 @@ public:
+@@ -1200,6 +1306,10 @@ public:
  
      void disabledAdaptationsDidChange(const OptionSet<WebCore::DisabledAdaptations>&);
      void viewportPropertiesDidChange(const WebCore::ViewportArguments&);
@@ -346481,7 +346483,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
      void executeEditCommandWithCallback(const String&, const String& argument, CompletionHandler<void()>&&);
      void selectAll();
  
-@@ -1560,7 +1668,7 @@ public:
+@@ -1560,7 +1670,7 @@ public:
      void restoreSelectionInFocusedEditableElement();
  
  #if ENABLE(DRAG_SUPPORT) && (PLATFORM(GTK) || PLATFORM(WPE))
@@ -346490,7 +346492,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
  #endif
  
  #if ENABLE(DRAG_SUPPORT) && !PLATFORM(GTK) && !PLATFORM(WPE)
-@@ -1751,7 +1859,18 @@ public:
+@@ -1751,7 +1861,18 @@ public:
  #if ENABLE(IOS_TOUCH_EVENTS)
      std::expected<bool, WebCore::RemoteFrameGeometryTransformer> dispatchTouchEvent(WebCore::FrameIdentifier, const WebTouchEvent&);
  #elif ENABLE(COORDINATED_TOUCH_EVENTS)
@@ -346510,7 +346512,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
  #endif
  
      bool shouldUseCustomContentProviderForResponse(const WebCore::ResourceResponse&);
-@@ -1931,7 +2050,7 @@ public:
+@@ -1931,7 +2052,7 @@ public:
  #endif
  
      void themeColorChanged() { m_pendingThemeColorChange = true; }
@@ -346519,7 +346521,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2014,7 +2133,7 @@ public:
+@@ -2014,7 +2135,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -346528,7 +346530,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2595,7 +2714,7 @@ private:
+@@ -2595,7 +2716,7 @@ private:
  
      void setLastKnownMousePosition(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&, std::optional<WebCore::LastKnownMousePositionSource>&& = std::nullopt);
      void mousePointerDidDisappear();
@@ -346537,7 +346539,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
      void dispatchFakeMouseMoveEventInFrame(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&);
  
      RefPtr<WebCore::SecurityOrigin> potentialTapSecurityOrigin(const WebCore::LocalFrame&) const;
-@@ -2683,6 +2802,13 @@ private:
+@@ -2683,6 +2804,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -346551,7 +346553,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2806,6 +2932,15 @@ private:
+@@ -2806,6 +2934,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -346567,7 +346569,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3119,6 +3254,10 @@ private:
+@@ -3119,6 +3256,10 @@ private:
      WTF::Function<void()> m_selectionChangedHandler;
  
      bool m_useFixedLayout { false };
@@ -346578,7 +346580,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
      bool m_isInRedo { false };
      bool m_isClosed { false };
      bool m_tabToLinks { false };
-@@ -3188,6 +3327,10 @@ private:
+@@ -3188,6 +3329,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -346589,7 +346591,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3407,31 @@ private:
+@@ -3264,8 +3409,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -346624,7 +346626,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..18065407f7a2934f2f7aa1957a79c13e
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 519835784c5e7a430f8db02f176af9fbe34c6475..9008f3a275ddff1ef7e4deabd95110b72b21bdca 100644
+index 519835784c5e7a430f8db02f176af9fbe34c6475..9bf1d968543d674b194664f1d4dd4bc71c9f1c8e 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -68,7 +68,7 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -346673,7 +346675,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..9008f3a275ddff1ef7e4deabd95110b7
      UserMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice audioDevice, WebCore::CaptureDevice videoDevice, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts, Vector<WebKit::SandboxExtensionHandle> sandboxExtensionHandles) -> ()
      UserMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier userMediaID, uint64_t reason, String messsage, enum:uint8_t WebCore::MediaConstraintType invalidConstraint)
      CaptureDevicesChanged()
-@@ -581,6 +595,37 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -581,6 +595,39 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
@@ -346706,12 +346708,14 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..9008f3a275ddff1ef7e4deabd95110b7
 +    RemoteFrameAccessibilityHaiku(WebCore::FrameIdentifier frameID, String plugID)
 +    RemoteFrameAccessibilityParentHaiku(WebCore::FrameIdentifier frameID, String parentReference)
 +#endif
++#endif
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 +    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount)
 +#endif
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -666,6 +711,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -666,6 +713,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
@@ -350825,10 +350829,10 @@ index 0000000000000000000000000000000000000000..2c4c34c4696fcd35ffb03b8253c551e7
 +#endif
 diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3992bc718
+index 0000000000000000000000000000000000000000..281192ba8455450443ac8215f2d165960756c691
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,143 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -350846,15 +350850,16 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 + * LIABLE FOR ANY DAMAGES ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE.
 + */
 +
-+// Printing and Save as PDF for Summit on Linux (WPE has no printing of its
-+// own): the frame laid out for paper and spooled into a PDF with SkPDF, as
-+// air/OS's WebPage::drawPagesForPrintingHaiku does. The application prints
-+// the PDF (GTK's print job, CUPS) or saves it.
++// Printing and Save as PDF for Summit on Linux and Windows (WPE has no
++// printing of its own): the frame laid out for paper and spooled into a PDF
++// with SkPDF, as air/OS's WebPage::drawPagesForPrintingHaiku does. The
++// application prints the PDF (GTK's print job, CUPS, Windows' PDF renderer)
++// or saves it.
 +
 +#include "config.h"
 +#include "WebPage.h"
 +
-+#if USE(SUMMIT) && PLATFORM(WPE)
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 +
 +#include "PrintInfo.h"
 +#include "WebFrame.h"
@@ -350869,6 +350874,7 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +#include <WebCore/SharedBuffer.h>
 +#include <WebCore/SharedMemory.h>
 +#include <ctime>
++#include <optional>
 +
 +WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
 +#include <skia/core/SkCanvas.h>
@@ -350879,6 +350885,22 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +
 +namespace WebKit {
 +using namespace WebCore;
++
++// The local time and its distance from UTC in minutes.
++static std::optional<std::pair<std::tm, int>> localTime(std::time_t now)
++{
++    std::tm local;
++#if OS(WINDOWS)
++    if (localtime_s(&local, &now))
++        return std::nullopt;
++    auto asUTC = local;
++    return { { local, static_cast<int>((_mkgmtime(&asUTC) - now) / 60) } };
++#else
++    if (!localtime_r(&now, &local))
++        return std::nullopt;
++    return { { local, static_cast<int>(local.tm_gmtoff / 60) } };
++#endif
++}
 +
 +void WebPage::drawPagesForPrintingSummit(FrameIdentifier frameID, const PrintInfo& printInfo, bool printBackgrounds,
 +    CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, uint32_t)>&& completion)
@@ -350921,9 +350943,9 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +        // SkPDF refuses to make a document without these (pictures in JPEG).
 +        metadata.jpegDecoder = SkPDF::JPEG::Decode;
 +        metadata.jpegEncoder = SkPDF::JPEG::Encode;
-+        std::time_t now = std::time(nullptr);
-+        if (std::tm local; localtime_r(&now, &local)) {
-+            metadata.fCreation = SkPDF::DateTime { static_cast<int16_t>(local.tm_gmtoff / 60), static_cast<uint16_t>(local.tm_year + 1900),
++        if (auto time = localTime(std::time(nullptr))) {
++            auto& [local, offset] = *time;
++            metadata.fCreation = SkPDF::DateTime { static_cast<int16_t>(offset), static_cast<uint16_t>(local.tm_year + 1900),
 +                static_cast<uint8_t>(local.tm_mon + 1), static_cast<uint8_t>(local.tm_wday), static_cast<uint8_t>(local.tm_mday),
 +                static_cast<uint8_t>(local.tm_hour), static_cast<uint8_t>(local.tm_min), static_cast<uint8_t>(local.tm_sec) };
 +            metadata.fModified = metadata.fCreation;
@@ -350953,7 +350975,7 @@ index 0000000000000000000000000000000000000000..37ed025535a4f26f558d9fa7422f29a3
 +
 +} // namespace WebKit
 +
-+#endif // USE(SUMMIT) && PLATFORM(WPE)
++#endif // USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPageRequestedPictureInPictureSummit.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPageRequestedPictureInPictureSummit.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..819fc1a2f114e5a1773dcc3178031735e5180f13
