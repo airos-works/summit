@@ -2616,6 +2616,10 @@ shown in the parent page's layer for the iframe. Since 22 December 2026:
 - **A frame's size** goes to the UI process before the frame's page is loaded in
   another process. Without it that page was first laid out in the size of the
   whole tab, and its scripts read that size.
+- **Steps in the history** (`history.go()`) that a page or frame asks for in
+  quick succession are counted in the UI process, from where the steps before
+  them lead. Before, a frame that stepped back and forth every few milliseconds
+  could move the page itself.
 - **A page that another page's process sees** (a pop-up, for the page that
   opened it) is not kept in the back/forward cache: the other process would keep
   the old child frames in `length`.
@@ -2697,7 +2701,10 @@ Thresholds for turning the switch on by default on Linux:
   times.
 
 The switch stays off by default. Known gaps with it on: the limits of touch (see
-above), and the hang in going forward. Not tested: DMA-BUF buffers (a real GPU), fractional scales and arm64.
+above), and the hang in going forward. A page whose cross-site frame steps the
+history every 2 ms can still be moved itself: on KDE in one of three runs. Not
+tested: DMA-BUF buffers (a real GPU) with the current engine, arm64 and scales
+other than 1 and 1.25.
 Video in a cross-site frame, downloads, file inputs, pop-ups, context menus,
 find, copy and paste, and keyboard scrolling work as with isolation off on both
 desktops. So do permission prompts on GNOME; on KDE the location prompt appears,

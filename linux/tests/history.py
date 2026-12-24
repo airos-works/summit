@@ -147,7 +147,7 @@ def cases(driver, base):
     driver.go(base + "/a")
 
     # A frame that goes back and forward while the driver asks: with site isolation the UI process moves it.
-    # Each step waits for the one before: made faster than that, they can move the page itself (#455).
+    # Each step waits for the one before: at one every 2 ms they can still move the page itself on KDE (#455).
     driver.go(base + "/frame")
     time.sleep(1)
     driver.script("""window.steps = 0; window.finished = false; const frame = document.querySelector('iframe');
