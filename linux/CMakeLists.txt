@@ -162,7 +162,7 @@ if (SUMMIT_KDE)
     add_executable(summit-kde kde/main.cpp kde/BrowserWindow.cpp kde/BrowserWindowDownloads.cpp kde/ContainerPreferences.cpp kde/EntryProblem.cpp kde/BrowserWindowExtensions.cpp kde/BrowserWindowShield.cpp kde/BrowserWindowTranslate.cpp
     kde/Announce.cpp kde/PageAccessible.cpp
     kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp
-    kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
+    kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/PageCanvas.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
     kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
     kde/PreferencesSearch.cpp
     kde/SearchEngines.cpp

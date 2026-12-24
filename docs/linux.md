@@ -218,6 +218,22 @@ hardware where the machine can:
   Arm's Panfrost and V3D, Qualcomm's Freedreno) and NVIDIA's own driver
   (with GBM, 495 and later) work. Without a GPU, pages render on the CPU into
   shared memory.
+- **Only pages on screen have an OpenGL surface (KDE)**: a Qt OpenGL widget
+  has a context, a picture and a depth buffer of its own for as long as it
+  lives. So the page's widget (`WebViewWidget`) is a plain one that takes a
+  canvas (`PageCanvas`) as it is shown and gives it back as it is hidden, and
+  a window keeps one unused canvas for the next tab. Before, each tab that had
+  been shown kept its own: with software drawing (Mesa's llvmpipe, Fedora 45,
+  1280 × 800) the browser process had 546 MB with nine tabs and has 257 MB now,
+  as with one. With a GPU most of it was graphics memory (not measured).
+  GTK has one context for a window.
+- **A new web process's empty first frame (KDE)**: when a tab moves to another
+  site, the first frame of the new process can be all transparent. The canvas
+  keeps its content and draws each frame over it, so the page before stays
+  until there is something to show. It was black for a moment.
+- **Loading keeps the page's size (KDE)**: the line of a loading page lies over
+  the page's top edge (`LoadingLinePlace`). In the layout it took 2 pixels, and
+  each page was laid out again as its load began and as it ended.
 - **Painting with NVIDIA's driver**: pages are painted on the CPU and
   composited on the GPU. On the Tesla P4, MotionMark scored higher with CPU
   painting in 8 of 9 paired runs (medians 1729 against 1429), and scrolling
@@ -3106,7 +3122,7 @@ ARM boards (the V4L2 stateless path is tested with `visl`, above).
 |---|---|
 | `linux/common` | the browser both interfaces share (`Browser.h`), downloads (`Downloads.h`), extensions (`Extensions.h`), keyboard state, video settings per GPU driver (`VideoDrivers.h`) |
 | `linux/gnome` | GTK 4 interface and its WPE platform (`WebViewWidget`) |
-| `linux/kde` | Qt 6 interface and its WPE platform (`WPEDisplayQt`, `WebViewWidget`) |
+| `linux/kde` | Qt 6 interface and its WPE platform (`WPEDisplayQt`, `WebViewWidget`, `PageCanvas`) |
 | `linux/launcher` | `summit-open`, which hands links to the Summit that runs |
 | `linux/data` | desktop entry, AppStream data, launcher, AppArmor profile |
 | `tools/linux` | container, build and packaging scripts |

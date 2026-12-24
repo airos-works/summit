@@ -623,6 +623,33 @@ QString permissionQuestion(const PermissionPrompt& prompt)
 
 constexpr const char* kTabId = "summitTabId";
 
+// Where the line of a loading page is: without a height of its own, so the
+// line lies over what follows and the page keeps its size. In the layout, the
+// line made every page lay itself out again as it began and as it ended to load.
+class LoadingLinePlace final : public QWidget {
+public:
+    LoadingLinePlace(QWidget* line, QWidget* parent)
+        : QWidget(parent)
+        , m_line(line)
+    {
+        setFixedHeight(0);
+        m_line->setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+protected:
+    void moveEvent(QMoveEvent*) override { place(); }
+    void resizeEvent(QResizeEvent*) override { place(); }
+
+private:
+    void place()
+    {
+        m_line->setGeometry(x(), y(), width(), 2);
+        m_line->raise();
+    }
+
+    QWidget* m_line;
+};
+
 } // namespace
 
 namespace {
@@ -1121,11 +1148,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     layout->addWidget(m_bookmarkActions);
     m_bookmarkActions->hide();
     m_progress = new QProgressBar(central);
-    m_progress->setMaximumHeight(2);
     m_progress->setTextVisible(false);
     m_progress->setRange(0, 100);
     m_progress->setVisible(false);
-    layout->addWidget(m_progress);
+    layout->addWidget(new LoadingLinePlace(m_progress, central));
     m_notice = new QLabel(central);
     m_notice->setWordWrap(true);
     m_notice->setContentsMargins(10, 6, 10, 6);

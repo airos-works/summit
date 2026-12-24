@@ -18,7 +18,6 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QMouseEvent>
-#include <QOpenGLContext>
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
@@ -129,7 +128,7 @@ void releaseBuffer(WPEView* view, WPEBuffer*& buffer)
 } // namespace
 
 WebViewWidget::WebViewWidget(WebKitWebView* webView, QWidget* parent)
-    : QOpenGLWidget(parent)
+    : QWidget(parent)
     , m_webView(WEBKIT_WEB_VIEW(g_object_ref(webView)))
     , m_view(webkit_web_view_get_wpe_view(webView))
 {
@@ -137,7 +136,7 @@ WebViewWidget::WebViewWidget(WebKitWebView* webView, QWidget* parent)
 }
 
 WebViewWidget::WebViewWidget(WPEView* view, QWidget* parent)
-    : QOpenGLWidget(parent)
+    : QWidget(parent)
     , m_holdsView(true)
     , m_view(WPE_VIEW(g_object_ref(view)))
 {
@@ -154,7 +153,8 @@ void WebViewWidget::setUp()
     setAttribute(Qt::WA_OpaquePaintEvent);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     attachWidget(m_view, this);
-    connect(this, &QOpenGLWidget::frameSwapped, this, &WebViewWidget::frameSwapped);
+    if (!PageCanvas::windowHasOne(window()))
+        m_canvas = PageCanvas::take(this, this);
     static bool grabberSet = false;
     if (!grabberSet) {
         grabberSet = true;
@@ -169,11 +169,18 @@ bool WebViewWidget::grabFrame(summit::desktop::frames::Picture& picture)
 {
     if (!m_current && !m_pending)
         return false;
+    // A hidden page has none.
+    const bool borrowed = !m_canvas;
+    if (borrowed)
+        m_canvas = PageCanvas::take(this, this);
     // What the widget draws, cut to the page (Responsive Design Mode leaves
     // a margin around it); the grab paints, so a real paint follows to let
     // the engine know its frame is on screen.
-    QImage image = grabFramebuffer();
-    update();
+    QImage image = m_canvas->grabFramebuffer();
+    if (borrowed)
+        dropCanvas();
+    else
+        m_canvas->update();
     if (image.isNull())
         return false;
     const qreal ratio = devicePixelRatioF();
@@ -197,11 +204,8 @@ WebViewWidget::~WebViewWidget()
         summit::kde::bindToplevel(m_view, nullptr);
     }
     flushPending();
-    makeCurrent();
-    if (m_texture)
-        glDeleteTextures(1, &m_texture);
-    m_blitter.destroy();
-    doneCurrent();
+    // With its window perhaps, which takes nothing back then.
+    delete std::exchange(m_canvas, nullptr);
     releaseBuffer(m_view, m_previous);
     releaseBuffer(m_view, m_current);
     g_clear_object(&m_imContext);
@@ -253,7 +257,7 @@ void WebViewWidget::queueFrame(WPEBuffer* buffer)
     summit::desktop::frames::Delivered(m_view);
     if (window()->property("summitPagesOccluded").toBool())
         keepPending();
-    update();
+    updateCanvas();
 }
 
 // The window is out of view and does not paint: the frame counts as shown, and
@@ -271,17 +275,33 @@ void WebViewWidget::keepPending()
     summit::desktop::frames::Acknowledge(m_view, m_current);
 }
 
-void WebViewWidget::initializeGL()
+void WebViewWidget::takeCanvas()
 {
-    initializeOpenGLFunctions();
-    m_blitter.create();
+    if (!m_canvas)
+        m_canvas = PageCanvas::take(this, this);
+    m_canvas->setGeometry(rect());
+    m_canvas->show();
 }
 
-void WebViewWidget::resizeGL(int, int) { }
+void WebViewWidget::dropCanvas()
+{
+    if (m_canvas)
+        PageCanvas::giveBack(std::exchange(m_canvas, nullptr));
+    // Nothing samples it any more.
+    releaseBuffer(m_view, m_previous);
+}
+
+void WebViewWidget::updateCanvas()
+{
+    if (m_canvas)
+        m_canvas->update();
+}
 
 void WebViewWidget::resizeEvent(QResizeEvent* event)
 {
-    QOpenGLWidget::resizeEvent(event);
+    QWidget::resizeEvent(event);
+    if (m_canvas)
+        m_canvas->setGeometry(rect());
     // The page follows its widget (a window resize, a tile's splitter,
     // #336): before, only showing the widget told the engine its size, and
     // a resized window kept showing the page at its old size, stretched.
@@ -312,63 +332,10 @@ void WebViewWidget::setPageSize(QSize size)
     m_pageSize = size;
     if (isVisible())
         resizePage();
-    update();
+    updateCanvas();
 }
 
-unsigned WebViewWidget::textureForBuffer(WPEBuffer* buffer)
-{
-    if (m_textureBuffer == buffer && m_texture)
-        return m_texture;
-    if (!m_texture)
-        glGenTextures(1, &m_texture);
-    glBindTexture(GL_TEXTURE_2D, m_texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    bool done = false;
-    if (WPE_IS_BUFFER_DMA_BUF(buffer)) {
-        // The engine's frame as it is (WPE caches the EGLImage in the buffer).
-        GError* error = nullptr;
-        if (EGLImage image = wpe_buffer_import_to_egl_image(buffer, &error)) {
-            glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
-            done = true;
-        } else {
-            static bool warned;
-            if (!warned)
-                g_warning("Summit: Qt's EGL cannot import the engine's frames: %s", error ? error->message : "?");
-            warned = true;
-            g_clear_error(&error);
-        }
-    }
-    if (!done) {
-        GBytes* pixels = nullptr;
-        int stride = 0;
-        GLenum format = GL_RGBA;
-        if (WPE_IS_BUFFER_SHM(buffer)) {
-            pixels = wpe_buffer_shm_get_data(WPE_BUFFER_SHM(buffer));
-            stride = wpe_buffer_shm_get_stride(WPE_BUFFER_SHM(buffer));
-            format = GL_BGRA;
-        } else {
-            GError* error = nullptr;
-            pixels = wpe_buffer_import_to_pixels(buffer, &error);
-            stride = wpe_buffer_get_width(buffer) * 4;
-            g_clear_error(&error);
-        }
-        if (pixels) {
-            glPixelStorei(GL_UNPACK_ROW_LENGTH, stride / 4);
-            // OpenGL ES takes BGRA pixels only into a BGRA texture: with GL_RGBA the page stayed black (#755).
-            const GLint internalFormat = format == GL_BGRA && QOpenGLContext::currentContext()->isOpenGLES() ? GL_BGRA : GL_RGBA;
-            glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, wpe_buffer_get_width(buffer), wpe_buffer_get_height(buffer), 0, format,
-                GL_UNSIGNED_BYTE, g_bytes_get_data(pixels, nullptr));
-            glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        }
-    }
-    m_textureBuffer = buffer;
-    return m_texture;
-}
-
-void WebViewWidget::paintGL()
+void WebViewWidget::paintCanvas(PageCanvas& canvas)
 {
     if (m_pending) {
         // The frame shown until now is let go once this one is on screen.
@@ -380,37 +347,34 @@ void WebViewWidget::paintGL()
         m_pending = nullptr;
         m_renderedPending = m_current;
     }
-    // White, a dark page's colour (#739), or the neutral background around a
-    // page in Responsive Design Mode.
-    if (m_pageSize.isValid())
-        glClearColor(0.55f, 0.55f, 0.57f, 1);
-    else if (summit::desktop::PageTools::hasDarkBackground(m_webView)) {
-        constexpr float shade = (summit::darkpages::kBackground & 0xff) / 255.0f;
-        glClearColor(shade, shade, shade, 1);
-    } else
-        glClearColor(1, 1, 1, 1);
-    glClear(GL_COLOR_BUFFER_BIT);
-    if (!m_current)
-        return;
-    unsigned texture = textureForBuffer(m_current);
-    if (!texture)
-        return;
-    qreal ratio = devicePixelRatioF();
-    QSize viewport(std::lround(width() * ratio), std::lround(height() * ratio));
-    glViewport(0, 0, viewport.width(), viewport.height());
-    m_blitter.bind();
+    const qreal ratio = devicePixelRatioF();
     const QRect page = pageRect();
     QRectF pageInPixels(page.x() * ratio, page.y() * ratio, page.width() * ratio, page.height() * ratio);
     // The page got taller or lower and its new frame is not here yet (#732):
     // the last one stays where it is, from the top, and is not stretched.
-    if (std::abs(wpe_buffer_get_width(m_current) - pageInPixels.width()) <= 1)
+    const bool fits = m_current && std::abs(wpe_buffer_get_width(m_current) - pageInPixels.width()) <= 1;
+    const bool covers = fits && !m_pageSize.isValid() && std::abs(wpe_buffer_get_height(m_current) - pageInPixels.height()) <= 1;
+    if (fits)
         pageInPixels.setHeight(wpe_buffer_get_height(m_current));
-    QMatrix4x4 target = QOpenGLTextureBlitter::targetTransform(pageInPixels, QRect(QPoint(0, 0), viewport));
-    m_blitter.blit(texture, target, QOpenGLTextureBlitter::OriginTopLeft);
-    m_blitter.release();
+    // A frame that covers all of it goes over the one before, which stays when
+    // the new one is empty (a page's new web process). Else below it is white, a
+    // dark page's colour (#739), or the neutral background around a page in
+    // Responsive Design Mode.
+    if (!covers || !canvas.hasPicture()) {
+        if (m_pageSize.isValid())
+            canvas.clear(0.55f, 0.55f, 0.57f);
+        else if (summit::desktop::PageTools::hasDarkBackground(m_webView)) {
+            constexpr float shade = (summit::darkpages::kBackground & 0xff) / 255.0f;
+            canvas.clear(shade, shade, shade);
+        } else
+            canvas.clear(1, 1, 1);
+    }
+    if (!m_current)
+        return;
+    canvas.draw(m_current, pageInPixels);
 }
 
-void WebViewWidget::frameSwapped()
+void WebViewWidget::canvasSwapped()
 {
     flushRendered();
     // The texture sampled the previous frame for the last time already.
@@ -827,7 +791,7 @@ bool WebViewWidget::event(QEvent* event)
     default:
         break;
     }
-    return QOpenGLWidget::event(event);
+    return QWidget::event(event);
 }
 
 void WebViewWidget::bindToplevel()
@@ -840,7 +804,7 @@ void WebViewWidget::focusInEvent(QFocusEvent* event)
 {
     if (m_view)
         wpe_view_focus_in(m_view);
-    QOpenGLWidget::focusInEvent(event);
+    QWidget::focusInEvent(event);
 }
 
 void WebViewWidget::focusOutEvent(QFocusEvent* event)
@@ -849,7 +813,7 @@ void WebViewWidget::focusOutEvent(QFocusEvent* event)
         showTrail();
     if (m_view)
         wpe_view_focus_out(m_view);
-    QOpenGLWidget::focusOutEvent(event);
+    QWidget::focusOutEvent(event);
 }
 
 void WebViewWidget::enterEvent(QEnterEvent* event)
@@ -874,7 +838,8 @@ void WebViewWidget::leaveEvent(QEvent*)
 
 void WebViewWidget::showEvent(QShowEvent* event)
 {
-    QOpenGLWidget::showEvent(event);
+    QWidget::showEvent(event);
+    takeCanvas();
     bindToplevel();
     if (m_view) {
         const QSize size = pageRect().size();
@@ -897,7 +862,7 @@ void WebViewWidget::setWindowOccluded(QWidget* window, bool occluded)
             widget->keepPending();
         } else {
             wpe_view_map(widget->m_view);
-            widget->update();
+            widget->updateCanvas();
         }
     }
 }
@@ -907,7 +872,10 @@ void WebViewWidget::hideEvent(QHideEvent* event)
     if (m_view)
         wpe_view_unmap(m_view);
     flushPending();
-    QOpenGLWidget::hideEvent(event);
+    // Minimised: it is back at once, with the same picture.
+    if (!event->spontaneous())
+        dropCanvas();
+    QWidget::hideEvent(event);
 }
 
 void WebViewWidget::contextMenuEvent(QContextMenuEvent* event)
@@ -935,7 +903,7 @@ QVariant WebViewWidget::inputMethodQuery(Qt::InputMethodQuery query) const
     // The page's coordinates; the widget's are offset in Responsive Design Mode.
     if (query == Qt::ImCursorRectangle && value.isValid())
         value = value.toRect().translated(pageRect().topLeft());
-    return value.isValid() ? value : QOpenGLWidget::inputMethodQuery(query);
+    return value.isValid() ? value : QWidget::inputMethodQuery(query);
 }
 
 } // namespace summit::kde
