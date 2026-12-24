@@ -1019,7 +1019,7 @@ index d556b07fbc..b85b4eec69 100644
 +    return B_NOT_SUPPORTED;
 +#else
      struct stat info;
-     if (lstat(makeUTF8CString(path).legacyCStringPointer(), &info)) {
+     if (lstat(makeUTF8CString(pausedFile(path)).legacyCStringPointer(), &info)) {
 @@ -303,4 +313,5 @@ status_t DownloadRegistryHaiku::prepareResume(const String& path, const String&
      resume.offset = static_cast<uint64_t>(info.st_size);
      return B_OK;
@@ -1027,7 +1027,7 @@ index d556b07fbc..b85b4eec69 100644
  }
  
 @@ -483,4 +494,5 @@ String DownloadRegistryHaiku::chooseDestination(const Entry& item, const String&
-         if (reserved)
+         if (isReserved(item, destination))
              continue;
 +#if !OS(WINDOWS)
          struct stat info;
