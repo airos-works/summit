@@ -6722,7 +6722,7 @@ void Browser::showWarningPage(Tab& tab, const std::string& url, const std::strin
 
 std::string Browser::webSite(const std::string& url)
 {
-    return WebHost(url).empty() ? std::string() : summit::CrossSiteCookieSite(url);
+    return WebHost(url).empty() ? std::string() : summit::RegistrableDomain(url);
 }
 
 void Browser::noteUserGesture(WPEView* view)
@@ -8590,8 +8590,15 @@ void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::
     for (const auto& host : kept)
         keptSites.insert(summit::RegistrableDomain(host));
     kept = std::move(keptSites);
+    const bool chosen = !sites.empty();
     for (auto& host : sites)
         host = summit::RegistrableDomain(host);
+    std::erase(sites, "");
+    if (chosen && sites.empty()) { // None of them is a site: that is not all of them.
+        if (done)
+            done();
+        return;
+    }
     // Since Last Visit's pages go with the sites' cookies.
     if ((types & WEBKIT_WEBSITE_DATA_COOKIES) && fSinceLastVisit)
         fSinceLastVisit->forgetSiteData(sites, 0, { kept.begin(), kept.end() });
