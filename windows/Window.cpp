@@ -1036,6 +1036,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_DISPLAYCHANGE:
         fitWindow(hwnd, fullscreen);
         break;
+    case WM_POWERBROADCAST:
+        if (w == PBT_APMPOWERSTATUSCHANGE || w == PBT_APMRESUMEAUTOMATIC) app.updateEnergySaver();
+        break;
     case WM_SETTINGCHANGE:
         if (w == SPI_SETWORKAREA) fitWindow(hwnd, fullscreen);
         [[fallthrough]];

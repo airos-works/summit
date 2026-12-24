@@ -141,6 +141,13 @@ at 60 a second, at 30 with Battery Saver on, and at 60 again after it. With a
 one-minute limit two plain tabs were unloaded and a tab with typed text was
 kept.
 
+## Windows (#948)
+
+Preferences › Browsing › Energy and memory has the same choices, and saves on battery or while Windows' own battery
+saver is on. `windows/EnergySaver.cpp` reads `GetSystemPowerStatus` when Windows says that the power changed
+(`WM_POWERBROADCAST`) and looks at the tabs every 10 s while it saves. The engine's low power mode is its export
+`WKSummitSetLowPowerMode`; with an engine that lacks it, pages keep their frames and the rest works.
+
 ## Not done
 
 - Freezing hidden tabs (#617) is not on main yet; when it lands, Energy

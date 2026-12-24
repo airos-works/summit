@@ -25,6 +25,7 @@ public:
         uint64_t id = 0;
         DownloadRecord record;
         bool isPrivate = false, isTor = false;
+        int64_t tab = 0; // whose page began it
         // Over https first (SecureFiles.cpp): a Tor window's.
         std::shared_ptr<SecureFile> secure;
         // Until its last byte has come: the engine's download, which writes
@@ -121,6 +122,7 @@ private:
         Owned<WKDownloadRef> handle; // of one that no page holds
         std::string site; // a page's second download by itself: its site
         HWND owner = nullptr;
+        int64_t tab = 0;
     };
     bool mayFollow(WKDownloadRef); // asks
     // Until Summit ends; private and Tor windows' sites apart.

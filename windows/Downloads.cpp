@@ -287,6 +287,7 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
     auto& asking = fAsking[download];
     asking = { isPrivate, isTor, std::move(secure) };
     if (from) {
+        asking.tab = from->id;
         const auto last = std::exchange(from->downloadInput, from->window.lastInput);
         if (last == from->window.lastInput) {
             auto site = RegistrableDomain(from->record.url);
@@ -422,6 +423,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
             made->isTor = asked.mapped().isTor;
             made->leaves = made->isPrivate && !windowOpen(made->isTor);
             made->secure = asked.mapped().secure;
+            made->tab = asked.mapped().tab;
             WKRetain(key);
             made->handle.reset(key);
             item = made.get();

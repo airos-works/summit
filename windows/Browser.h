@@ -18,6 +18,7 @@
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/ChromeReveal.h"
+#include "core/EnergySaver.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
 #include "core/Suggest.h"
@@ -166,6 +167,7 @@ struct Tab {
     // unloaded and then loaded again, and was selected. postPage: the page
     // answered a form.
     int64_t audibleUntil = 0, unloadedAt = 0, reopened = 0;
+    int64_t editedUntil = 0; // its page has a changed form, asked again then (EnergySaver.cpp)
     std::vector<int64_t> selections;
     // Counts up over all tabs with each selection: the order of last use.
     uint64_t turn = 0;
@@ -945,6 +947,12 @@ struct Application {
     void startMemorySaver();
     void checkMemoryIn(unsigned delay);
     void checkMemory();
+    // EnergySaver.cpp (#948)
+    UINT_PTR energyTimer = 0;
+    void updateEnergySaver();
+    void unloadUnusedTabs();
+    void unloadUnlessEdited(Tab&, int64_t idle);
+    energy::Tab energyTab(const Tab&) const;
     // MoveTabs.cpp
     Tab* transfer(Tab&, Window& to, size_t index, bool merging = false);
     void moveToWindow(Tab&, Window&);

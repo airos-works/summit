@@ -483,7 +483,18 @@ PreferencePage browsing(Application& app)
     rows.push_back(toggle(app, "selection-search", L"Show a Search button at selected text", profile.selectionSearchButton, L"It searches with this window’s search engine, in a new tab.", &Application::applyPageTools));
     rows.push_back(toggle(app, "dark-pages", L"Dark pages", profile.darkPages.enabled, L"While Windows’ app mode is dark, sites without a dark version are shown dark. Pictures and video keep their colours.", &Application::applyPageTools));
     rows.push_back(toggle(app, "auto-picture", L"Move playing videos to Picture in Picture when leaving their tab", profile.autoPictureInPicture.enabled, L"Videos with sound and video calls. Showing the tab again puts them back.", &Application::applyPageTools));
-    rows.push_back(heading(L"Memory"));
+    rows.push_back(heading(L"Energy and memory"));
+    rows.push_back(names(app, "energy-saver", L"Energy Saver", profile.energySaver, { { "off", L"Off" }, { "battery", L"On battery" }, { "always", L"Always" } },
+        L"Animations run at 30 frames a second, background work waits longer, and unused tabs are unloaded. On battery: also while Windows’ battery saver is on.", &Application::updateEnergySaver));
+    std::vector<int> minutes = energy::UnloadChoices();
+    // A value from elsewhere shows as itself.
+    if (std::ranges::find(minutes, profile.unloadUnusedMinutes) == minutes.end()) minutes.push_back(profile.unloadUnusedMinutes);
+    std::vector<std::wstring> waits;
+    for (int wait : minutes) waits.push_back(wide(energy::UnloadLabel(wait)));
+    rows.push_back(choice("unload-unused", L"While saving, unload tabs not used for", waits, int(std::ranges::find(minutes, profile.unloadUnusedMinutes) - minutes.begin()), [&app, minutes](int index) {
+        app.profile.unloadUnusedMinutes = minutes[index];
+        app.schedule();
+    }, L"Not tabs with sound, a camera or microphone, a running download, typed text or a form’s answer. They load again when selected."));
     rows.push_back(names(app, "memory-saver", L"Memory Saver", profile.memorySaver,
         { { "off", L"Off" }, { "moderate", L"Moderate" }, { "balanced", L"Balanced" }, { "maximum", L"Maximum" } },
         L"Keeps as many tabs loaded as this computer’s memory allows, and unloads the heaviest unused ones first. They load again when selected.", &Application::startMemorySaver));
@@ -502,7 +513,7 @@ PreferencePage browsing(Application& app)
         app.profile.keepAwakeSites = std::move(sites);
         app.schedule();
         return {};
-    }, L"Memory Saver never unloads them. A site covers its subdomains."));
+    }, L"Energy Saver and Memory Saver never unload them. A site covers its subdomains."));
     rows.push_back(toggle(app, "busy-tabs", L"Warn about background tabs that use a lot of power", profile.busyTabWarnings, L"When a tab you don’t see keeps the processor busy for two minutes. Never about private windows and the sites above.", &Application::applyBusyTabs));
     rows.push_back(heading(L"Text and accessibility"));
     constexpr int sizes[] = { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };

@@ -810,6 +810,7 @@ int Application::run(const LaunchRequest& request)
             if (!privateOnly && tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
     if (another) openAsked(false, asked);
     startMemorySaver();
+    updateEnergySaver();
     applyBusyTabs();
     pictures = std::make_unique<PagePictures>();
     if (std::exchange(picturesLeftOver, false)) pictures->forget();
