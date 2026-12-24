@@ -79,6 +79,7 @@
 #include "core/UserAgent.h"
 #include "core/ProfileLock.h"
 #include "core/Protocol.h"
+#include "core/QuitClearing.h"
 #include "core/Spelling.h"
 #include "core/TestingSwitches.h"
 #include "ui/Vpn.h"
@@ -225,6 +226,14 @@ public:
     {
         summit::StallScope scope("app", message ? message->what : 0);
 #if SUMMIT_MODERN_WEBKIT
+        // What the last run left to be cleared goes first (#819): whatever
+        // else is asked for waits, for ten seconds at most.
+        if (fHoldForClearing && message && handler == this && message->what != B_WEBKIT_WEBSITE_DATA_SIZES
+            && message->what != B_WEBKIT_WEBSITE_DATA_REMOVED && message->what != B_QUIT_REQUESTED && message->what != kLeftOverDue
+            && message->what != B_PULSE && message->what != B_READY_TO_RUN) {
+            if (auto* held = DetachCurrentMessage()) fHeldMessages.push_back(held);
+            return;
+        }
         // Before a shutdown or reboot the registrar asks each application to
         // quit, and a negative answer cancels the shutdown. Summit's quit
         // takes several turns that each answer "not yet" (QuitRequested), so
@@ -785,6 +794,12 @@ public:
             return bytes && size ? std::string(bytes, size) : std::string();
         });
 #if SUMMIT_MODERN_WEBKIT
+        // Before a window, a page or an extension: all of them wait for it.
+        ClearLeftOver();
+        if (!fHoldForClearing) FinishStarting();
+    }
+    void FinishStarting()
+    {
         // Safe Mode (#628): extensions are off until the user turns them
         // back on (the notice the start's window shows says so).
         fSafeModeExtensionsOff = fSafeMode && fPermissionPrompts;
@@ -888,6 +903,11 @@ public:
             return;
         }
         if (message->what == kNetworkLockWait) return;
+        if (message->what == kLeftOverDue) {
+            if (fHoldForClearing) std::fprintf(stderr, "Summit: the engine does not answer, starting without the clearing\n");
+            StopHolding();
+            return;
+        }
         if (message->what == summit::kSafeModeRestore || message->what == summit::kSafeModeExtensions) {
             SafeModeMessage(message->what);
             return;
@@ -2259,6 +2279,7 @@ public:
                 && !message->GetBool("private", false)) {
                 GiveLinkPrivacyChoices();
                 UpdateClosedSites();
+                fShared->Read([this](const summit::Profile& profile) { if (fQuitNote) fQuitNote->Keep(profile); });
             }
             if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kHistoryChanged | summit::SharedProfile::kHistoryCleared
                     | summit::SharedProfile::kBookmarksChanged))
@@ -4330,8 +4351,6 @@ private:
         UpdateEnergySaver();
         // The screen saver starting locks private and Tor windows (#430).
         be_roster->StartWatching(BMessenger(this), B_REQUEST_LAUNCHED);
-        // What the last quit could not finish (#328).
-        ResumeQuitClearing();
     }
     static std::string ReadSmallFile(const std::filesystem::path& path)
     {
@@ -4615,41 +4634,49 @@ private:
     }
     // When Summit quits, clear (#328): history and downloads at once; the
     // engine's data (and the sites whose tabs closed in the grace period)
-    // within the quit's budget, else at the next start (clear-on-quit.json).
+    // within the quit's budget. What was not cleared then, or after a crash
+    // all of it, goes at the next start (#819, core/QuitClearing.h).
     bool StartQuitClearing()
     {
         if (fQuitClearing != QuitClearing::None || !fShared || !fWebKitContext) return false;
         fQuitClearing = QuitClearing::Done;
-        auto [choices, kept] = fShared->Read([](const summit::Profile& profile) {
-            std::set<std::string> kept;
-            for (const auto& [site, entry] : profile.siteShields)
-                if (entry.keepSignedIn) kept.insert(site);
-            return std::make_pair(profile.clearOnQuit, kept);
+        const auto work = fShared->Read([this](const summit::Profile& profile) {
+            if (fQuitNote) fQuitNote->Keep(profile);
+            return summit::quitclearing::WorkOf(profile);
         });
-        if (choices.count("history")) {
-            fShared->Forms().Clear(0);
-            fShared->ClearHistory(BMessenger());
-        }
-        if (choices.count("downloads")) summit::DownloadList::Default().ClearFinished(false);
-        const uint32 types = summit::forgetting::QuitDataTypes(choices);
         const auto waiting = fClosedSites.Due(std::numeric_limits<int64>::max());
-        if (!types && waiting.empty()) return false;
-        nlohmann::json pending { { "types", types }, { "kept", kept }, { "sites", waiting } };
-        {
-            std::ofstream file(fProfile / "clear-on-quit.json", std::ios::binary | std::ios::trunc);
-            file << pending.dump();
+        if (work.choices.empty() && waiting.empty()) return false;
+        if (!waiting.empty()) {
+            std::ofstream file(fProfile / kSitesToForget, std::ios::binary | std::ios::trunc);
+            file << nlohmann::json(waiting).dump();
         }
-        IssueQuitClearing(pending);
+        if (!ClearNow(work, waiting)) {
+            ClearingDone();
+            return false;
+        }
         fQuitClearing = QuitClearing::Started;
         fQuitClearDeadline = system_time() + 800000;
         return true;
+    }
+    // False when the engine has nothing to clear.
+    bool ClearNow(const summit::quitclearing::Work& work, const std::vector<std::string>& sites)
+    {
+        if (work.Has("history")) {
+            fShared->Forms().Clear(0);
+            fShared->ClearHistory(BMessenger());
+        }
+        if (work.Has("downloads")) summit::DownloadList::Default().ClearFinished(false);
+        const uint32 types = summit::forgetting::QuitDataTypes(work.choices);
+        if (types || !sites.empty()) IssueQuitClearing({ { "types", types }, { "kept", work.kept }, { "sites", sites } });
+        return fQuitClearRemaining;
     }
     void IssueQuitClearing(const nlohmann::json& pending)
     {
         const uint32 types = pending.value("types", 0u);
         std::vector<std::string> sites = pending.value("sites", std::vector<std::string>());
         std::set<std::string> kept = pending.value("kept", std::set<std::string>());
-        fQuitClearRemaining = 0;
+        // A quit right after the start: what that clears counts too.
+        if (!fLeftOver) fQuitClearRemaining = 0;
         if (!sites.empty()) {
             ++fQuitClearRemaining;
             ForgetSitesData(sites, kQuitClearing);
@@ -4677,19 +4704,70 @@ private:
     void QuitClearingAnswered()
     {
         if (fQuitClearRemaining && --fQuitClearRemaining) return;
-        std::error_code ignored;
-        std::filesystem::remove(fProfile / "clear-on-quit.json", ignored);
-        if (fQuitClearing == QuitClearing::Started) fQuitClearing = QuitClearing::Done;
+        ClearingDone();
     }
-    void ResumeQuitClearing()
+    void ClearingDone()
     {
-        const auto text = ReadSmallFile(fProfile / "clear-on-quit.json");
-        if (text.empty()) return;
-        const auto pending = nlohmann::json::parse(text, nullptr, false);
-        if (!pending.is_object()) return;
-        std::fprintf(stderr, "Summit: finishing what the last quit was to clear\n");
-        IssueQuitClearing(pending);
+        std::error_code ignored;
+        std::filesystem::remove(fProfile / kSitesToForget, ignored);
+        fLeftOver = false;
+        if (fQuitClearing != QuitClearing::None) {
+            if (fQuitNote) fQuitNote->End();
+            fQuitClearing = QuitClearing::Done;
+            return;
+        }
+        fShared->Read([this](const summit::Profile& profile) { if (fQuitNote) fQuitNote->Cleared(profile); });
+        StopHolding();
     }
+    // At the start: the note of what is to be cleared, from here on, and what
+    // the last run left over.
+    void ClearLeftOver()
+    {
+        const auto path = fProfile / "clear-on-quit.json";
+        auto sites = nlohmann::json::parse(ReadSmallFile(fProfile / kSitesToForget), nullptr, false);
+        // A version before #819 noted the engine's types, and the sites here.
+        if (const auto old = nlohmann::json::parse(ReadSmallFile(path), nullptr, false); old.is_object() && old.contains("types")
+            && old["types"].is_number_unsigned()) {
+            auto choices = nlohmann::json::array();
+            for (const char* choice : { "cookies", "cache" }) {
+                const uint32 types = summit::forgetting::QuitDataTypes({ choice });
+                if ((old["types"].get<uint32>() & types) == types) choices.push_back(choice);
+            }
+            if (!sites.is_array()) sites = old.value("sites", nlohmann::json::array());
+            std::ofstream(path, std::ios::binary | std::ios::trunc) << nlohmann::json { { "choices", choices },
+                { "kept", old.value("kept", nlohmann::json::array()) } }.dump();
+        }
+        fQuitNote.emplace(path);
+        const auto left = fShared->Read([this](const summit::Profile& profile) { return fQuitNote->Begin(profile); });
+        std::vector<std::string> waiting;
+        if (sites.is_array())
+            for (const auto& site : sites) if (site.is_string()) waiting.push_back(site.get<std::string>());
+        if (!left && waiting.empty()) return;
+        std::fprintf(stderr, "Summit: clearing what the last run was to clear when it quit\n");
+        if (!ClearNow(left.value_or(summit::quitclearing::Work {}), waiting)) {
+            ClearingDone();
+            return;
+        }
+        fLeftOver = fHoldForClearing = true;
+        BMessage due(kLeftOverDue);
+        fLeftOverDue = std::make_unique<BMessageRunner>(BMessenger(this), &due, 10000000, 1);
+    }
+    void StopHolding()
+    {
+        if (!std::exchange(fHoldForClearing, false)) return;
+        fLeftOverDue.reset();
+        if (!fQuitting) FinishStarting();
+        for (auto* message : std::exchange(fHeldMessages, {})) {
+            DispatchMessage(message, this);
+            delete message;
+        }
+    }
+    static constexpr const char* kSitesToForget = "forget-at-start.json";
+    static constexpr uint32 kLeftOverDue = 'fgld';
+    std::optional<summit::quitclearing::Note> fQuitNote;
+    bool fLeftOver = false, fHoldForClearing = false;
+    std::unique_ptr<BMessageRunner> fLeftOverDue;
+    std::vector<BMessage*> fHeldMessages;
     enum class QuitClearing { None, Started, Done };
     static constexpr uint32 kQuitClearing = 'fgqt';
     QuitClearing fQuitClearing = QuitClearing::None;

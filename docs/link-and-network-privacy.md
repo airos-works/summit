@@ -129,8 +129,12 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
 - **When Summit quits, clear:** History and form values, Cache, Cookies and
   site data, Downloads list. History and the downloads list go at once; the
   engine's data is waited for within the quit (0.8 s at most, inside the
-  ~1.3 s budget) and otherwise finished at the next start
-  (`clear-on-quit.json` in the profile records what is left). This is air/OS's;
+  ~1.3 s budget) and otherwise finished at the next start. `clear-on-quit.json`
+  in the profile notes the choices from the start on, so a crash or a kill
+  doesn't skip it (#819, `src/core/QuitClearing.h`): the next start clears before
+  it opens a window, a page or an extension, and waits at most ten seconds for the
+  engine. Sites that a normal quit had still to forget are in
+  `forget-at-start.json`. This is air/OS's;
   on Linux *Browsing history* leaves the form values, which have a Clear of
   their own and may sync.
 - **Forget sites when their last tab closes, except:** the list of sites kept
