@@ -623,7 +623,8 @@ certificate exceptions and bounce tracking protection.
   versions survive a range clear. Clearing all time removes those too and
   signs out even sites kept signed in. With the cookies, whatever the time
   range, go the names and passwords typed for websites' and proxies' sign-in
-  questions, except those remembered in the keyring. The cache is always cleared whole:
+  questions, except those remembered in the keyring. Forget This Site and
+  clearing one site's data forget those of that site's hosts. The cache is always cleared whole:
   the engine cannot tell the age of all its files and would keep those. What is cleared from the
   history, Forget This Site and a removed certificate exception also leave
   the profile's backup copies (`profile.json.1` and the daily

@@ -99,6 +99,7 @@ extern "C" void webkit_summit_fingerprinting_set_site_policy(WebKitNetworkSessio
 extern "C" void webkit_summit_set_website_policies_function(WebKitNetworkSession*, WebKitWebsitePolicies* (*)(const char* uri, void*), void*);
 // The sites whose third parties keep their cookies (#483, UIProcess/API/glib/WebKitNetworkSession.cpp).
 extern "C" void webkit_summit_network_session_set_cross_site_cookie_sites(WebKitNetworkSession*, const char* const* sites);
+extern "C" void webkit_summit_network_session_forget_site_sign_ins(WebKitNetworkSession*, const char* site);
 extern "C" void webkit_summit_settings_set_network_prediction(WebKitSettings*, gboolean);
 extern "C" void webkit_summit_settings_set_webrtc_ip_policy(WebKitSettings*, guint);
 extern "C" void webkit_summit_settings_set_web_share(WebKitSettings*, gboolean);
@@ -9647,6 +9648,10 @@ void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::
     auto remaining = std::make_shared<size_t>(sessions.size());
     auto shared = std::make_shared<std::function<void()>>(std::move(done));
     for (auto* each : sessions) {
+        // What was typed for the sites' sign-in questions goes with the cookies.
+        if (types & WEBKIT_WEBSITE_DATA_COOKIES)
+            for (const auto& site : sites)
+                webkit_summit_network_session_forget_site_sign_ins(each, site.c_str());
         clearWebsiteDataOf(each, types, kept, sites, [remaining, shared] {
             if (--*remaining == 0 && *shared)
                 (*shared)();
@@ -9668,6 +9673,8 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
             (*done)();
     };
     if (sites.empty() && kept.empty()) {
+        if (types & WEBKIT_WEBSITE_DATA_COOKIES)
+            ForgetProxySignIns(session);
         webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), 0, nullptr, finished, callback);
         return;
     }
