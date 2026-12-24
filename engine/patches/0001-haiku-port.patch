@@ -257557,10 +257557,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4de58077a695cc477a4bea77261506c2d8eb055
+index 0000000000000000000000000000000000000000..b911b27ddb00b9019f83af8a4072518d74961ae7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,855 @@
+@@ -0,0 +1,862 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -257993,6 +257993,13 @@ index 0000000000000000000000000000000000000000..c4de58077a695cc477a4bea77261506c
 +        h.packages->commands(reply, identifier);
 +    else if (op == "performCommand"_s)
 +        h.packages->performCommand(request.getString("extension"_s), request.getString("command"_s), NativeBrowserTarget { numberFrom(request, "window"_s) });
++    else if (op == "setCommandShortcut"_s) {
++        // BWebKitContext::SetExtensionCommandShortcut: "extension", "command", "shortcut" (Chrome's text, "" for no keys);
++        // without "shortcut" the manifest's come back.
++        String shortcut = request.getString("shortcut"_s);
++        h.packages->setCommandShortcut(request.getString("extension"_s), request.getString("command"_s),
++            shortcut.isNull() ? std::nullopt : std::optional { shortcut }, reply, identifier);
++    }
 +    else if (op == "setPrivateAccess"_s)
 +        h.packages->setPrivateAccess(request.getString("extension"_s), request.getBoolean("allowed"_s).value_or(false));
 +    else if (op == "setHostAccess"_s) {
