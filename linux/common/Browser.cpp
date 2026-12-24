@@ -2350,7 +2350,7 @@ std::string Browser::open(WPEDisplay* display)
         std::error_code error;
         auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
         const auto helper = error ? std::filesystem::path("/opt/summit/bin/summit-rclone") : exe.parent_path() / "summit-rclone";
-        auto stores = SyncStores(fAutoFill->formHistory(), sProfileID == summit::BrowserProfiles::kDefaultID);
+        auto stores = SyncStores(fAutoFill->formHistory(), sProfileID == summit::BrowserProfiles::kDefaultID, fConfigDir.string());
         // The worker asks for a pulse when it needs the profile, has a
         // sign-in link or has finished (from its own thread).
         stores.wake = [this] {

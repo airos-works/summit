@@ -49,6 +49,9 @@ const SecretSchema kCardSchema = { "works.airos.Summit.Card", 0,
 const SecretSchema kSyncSchema = { "works.airos.Summit.SyncUnlock", 0,
     { { "profile", 0 }, { nullptr, 0 } }, 0, { } };
 
+const SecretSchema kSyncMarkSchema = { "works.airos.Summit.SyncMark", 0,
+    { { "profile", 0 }, { nullptr, 0 } }, 0, { } };
+
 // Form saves read the origin's list and write it back: one at a time.
 std::mutex gFormMutex;
 
@@ -376,20 +379,49 @@ static bool ReadLoginsLocked(std::vector<sync::Login>& out)
     return true;
 }
 
+static GHashTable* ProfileAttributes(const std::string& profile)
+{
+    GHashTable* table = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
+    g_hash_table_insert(table, const_cast<char*>("profile"), g_strdup(profile.c_str()));
+    return table;
+}
+
+bool ReadSyncMark(const std::string& profile, std::string& mark)
+{
+    mark.clear();
+    if (!SecretsAvailable() || !library().search) return false;
+    g_autoptr(GHashTable) attributes = ProfileAttributes(profile);
+    g_autoptr(GError) error = nullptr;
+    // A lookup in a locked keyring says that there is none: ask for the item
+    // first (SECRET_SEARCH_ALL | SECRET_SEARCH_UNLOCK).
+    GList* items = library().search(&kSyncMarkSchema, attributes, (1 << 1) | (1 << 2), nullptr, &error);
+    const bool found = items;
+    g_list_free_full(items, g_object_unref);
+    if (error || !found) return !error;
+    char* text = library().lookup(&kSyncMarkSchema, attributes, nullptr, &error);
+    if (error || !text) return false;
+    mark = text;
+    library().free(text);
+    return true;
+}
+
+bool WriteSyncMark(const std::string& profile, const std::string& mark)
+{
+    if (!SecretsAvailable()) return false;
+    g_autoptr(GHashTable) attributes = ProfileAttributes(profile);
+    g_autoptr(GError) error = nullptr;
+    return library().store(&kSyncMarkSchema, attributes, nullptr, "Summit Sync: state of the sign-ins", mark.c_str(), nullptr, &error) && !error;
+}
+
 bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in, std::string& out)
 {
     const auto& secret = library();
     if (!secret.loaded() || in.empty()) return false;
-    auto attributes = [&] {
-        GHashTable* table = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
-        g_hash_table_insert(table, const_cast<char*>("profile"), g_strdup(profile.c_str()));
-        return table;
-    };
     static std::mutex mutex;
     std::lock_guard lock(mutex);
     std::string key;
     {
-        g_autoptr(GHashTable) table = attributes();
+        g_autoptr(GHashTable) table = ProfileAttributes(profile);
         GError* error = nullptr;
         char* stored = secret.lookup(&kSyncSchema, table, nullptr, &error);
         if (error) {
@@ -406,7 +438,7 @@ bool ProtectSyncKeys(const std::string& profile, bool seal, std::string_view in,
         if (key.empty()) {
             if (!seal) return false;
             key = sync::Hex(sync::RandomBytes(sync::VaultKey::kKeySize));
-            g_autoptr(GHashTable) table = attributes();
+            g_autoptr(GHashTable) table = ProfileAttributes(profile);
             GError* error = nullptr;
             const bool stored = secret.store(&kSyncSchema, table, nullptr, "Summit Sync", key.c_str(), nullptr, &error);
             if (error) g_error_free(error);
@@ -436,8 +468,8 @@ bool ForgetSyncKey(const std::string& profile)
 {
     if (!SecretsAvailable())
         return true; // None was ever kept.
-    g_autoptr(GHashTable) attributes = g_hash_table_new_full(g_str_hash, g_str_equal, nullptr, g_free);
-    g_hash_table_insert(attributes, const_cast<char*>("profile"), g_strdup(profile.c_str()));
+    g_autoptr(GHashTable) attributes = ProfileAttributes(profile);
+    library().clear(&kSyncMarkSchema, attributes, nullptr, nullptr); // no secret: it may stay
     g_autoptr(GError) error = nullptr;
     library().clear(&kSyncSchema, attributes, nullptr, &error); // FALSE without an error: it had none
     // A locked keyring clears nothing and calls that no error: look, without
