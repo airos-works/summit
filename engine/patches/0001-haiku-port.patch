@@ -45586,7 +45586,7 @@ index 4258423c70b7ac3411bf9c70ba5a39e9c8becbc9..0bc6b3f5b97066d20d07b207bccc9916
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0f8cd8b5a 100644
+index c03bc4274b80e7fa3ab72475776be1dbeecb751f..58b67152db7408e462c50c84274b38bf16a5768c 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -45647,7 +45647,18 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
  void FrameLoader::reportBlockedLoadFailed(LocalFrame& frame, const URL& url)
  {
      ASSERT(!url.isEmpty());
-@@ -3718,7 +3738,14 @@ String FrameLoader::userAgent(const URL& url) const
+@@ -3381,6 +3401,10 @@ void FrameLoader::checkLoadCompleteForThisFrame(LoadWillContinueInAnotherProcess
+         bool isHTTPSFirstApplicable = (isHTTPSByDefaultEnabled || provisionalDocumentLoader->httpsByDefaultMode() == HTTPSByDefaultMode::UpgradeWithAutomaticFallback)
+             && provisionalDocumentLoader->httpsByDefaultMode() != HTTPSByDefaultMode::UpgradeWithUserMediatedFallback
+             && !isHTTPFallbackInProgressOrUpgradeDisabled()
++#if USE(SUMMIT) && USE(SOUP)
++            // Going back here asks for the address anew, without a form's data.
++            && provisionalDocumentLoader->request().httpMethod() == "GET"_s
++#endif
+             && provisionalDocumentLoader->request().wasSchemeOptimisticallyUpgraded();
+ 
+         // Only reset if we aren't already going to a new provisional item.
+@@ -3718,7 +3742,14 @@ String FrameLoader::userAgent(const URL& url) const
  
      InspectorInstrumentation::applyUserAgentOverride(protect(m_frame), userAgent);
  
@@ -45662,7 +45673,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
          userAgent = m_client->userAgent(url);
  
      if (m_frame->settings().needsSiteSpecificQuirks()) {
-@@ -3886,6 +3913,45 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
+@@ -3886,6 +3917,45 @@ URL FrameLoader::partitionedFirstPartyForCookiesForSubframeNavigation(const Docu
      return document.firstPartyForCookies();
  }
  
@@ -45708,7 +45719,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
  void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceRequest& request, IsMainResource mainResource, FrameLoadType loadType, ShouldUpdateAppInitiatedValue shouldUpdate, IsServiceWorkerNavigationLoad isServiceWorkerNavigationLoad, WillOpenInNewWindow willOpenInNewWindow, Document* initiator)
  {
      ASSERT(isServiceWorkerNavigationLoad == IsServiceWorkerNavigationLoad::No || mainResource != IsMainResource::Yes);
-@@ -3975,6 +4041,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
+@@ -3975,6 +4045,15 @@ void FrameLoader::updateRequestAndAddExtraFields(Frame& targetFrame, ResourceReq
  
      applyUserAgentIfNeeded(request);
  
@@ -45724,7 +45735,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
      if (isMainResource)
          request.setHTTPHeaderField(HTTPHeaderName::Accept, CachedResourceRequest::acceptHeaderValueFromType(CachedResource::Type::MainResource, request.url().protocolIsSecure()));
  
-@@ -4160,7 +4235,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
+@@ -4160,7 +4239,7 @@ void FrameLoader::loadPostRequest(FrameLoadRequest&& request, const String& refe
      });
  }
  
@@ -45733,7 +45744,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
  {
      ASSERT(m_frame->document());
      String referrer = SecurityPolicy::generateReferrerHeader(m_frame->document()->referrerPolicy(), request.url(), outgoingReferrerURL(), OriginAccessPatternsForWebProcess::singleton());
-@@ -4732,8 +4807,14 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
+@@ -4732,8 +4811,14 @@ void FrameLoader::continueLoadAfterNavigationPolicy(const ResourceRequest& reque
  
      if (auto pendingDispatchNavigateEvent = m_policyDocumentLoader ? m_policyDocumentLoader->triggeringAction().takePendingDispatchNavigateEvent() : NavigationAction::DispatchNavigateEventFunction { }) {
          if (pendingDispatchNavigateEvent().isNotCompleted()) {
@@ -45748,7 +45759,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
              return;
          }
      }
-@@ -5138,9 +5219,27 @@ void FrameLoader::loadSameDocumentItem(HistoryItem& item)
+@@ -5138,9 +5223,27 @@ void FrameLoader::loadSameDocumentItem(HistoryItem& item)
          history->restoreScrollPositionAndViewState();
  }
  
@@ -45776,7 +45787,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
  }
  
  void FrameLoader::resumeDeferredTraversal()
-@@ -5158,6 +5257,13 @@ void FrameLoader::setRedirectedRequestForContinuingHistoryLoad(std::optional<Res
+@@ -5158,6 +5261,13 @@ void FrameLoader::setRedirectedRequestForContinuingHistoryLoad(std::optional<Res
      m_redirectedRequestForContinuingHistoryLoad = request ? makeUnique<ResourceRequest>(WTF::move(*request)) : nullptr;
  }
  
@@ -45790,7 +45801,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
  // FIXME: This function should really be split into a couple pieces, some of
  // which should be methods of HistoryController and some of which should be
  // methods of FrameLoader.
-@@ -5167,6 +5273,9 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
+@@ -5167,6 +5277,9 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
  
      Ref frame = m_frame.get();
      auto redirectedRequest = std::exchange(m_redirectedRequestForContinuingHistoryLoad, nullptr);
@@ -45800,7 +45811,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
  
      // History items should not be reported to the parent.
      m_shouldReportResourceTimingToParentFrame = false;
-@@ -5280,6 +5389,15 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
+@@ -5280,6 +5393,15 @@ void FrameLoader::loadDifferentDocumentItem(HistoryItem& item, HistoryItem* from
      action.setNavigationAPIType(determineNavigationType(loadType, NavigationHistoryBehavior::Auto));
      action.setPolicyAlreadyDecided(policyAlreadyDecided);
  
@@ -45816,7 +45827,7 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..72dcb165966b7b467c5e0898a5e9cac0
      ResourceRequest originalRequest;
      if (redirectedRequest && shouldTreatAsContinuingLoad != ShouldTreatAsContinuingLoad::No)
          originalRequest = std::exchange(request, WTF::move(*redirectedRequest));
-@@ -5315,8 +5433,12 @@ void FrameLoader::loadItem(HistoryItem& item, HistoryItem* fromItem, FrameLoadTy
+@@ -5315,8 +5437,12 @@ void FrameLoader::loadItem(HistoryItem& item, HistoryItem* fromItem, FrameLoadTy
              if (RefPtr window = frame().document()->window()) {
                  if (RefPtr navigation = window->navigation(); navigation->frame()) {
                      auto dispatchResult = navigation->dispatchTraversalNavigateEvent(item);
@@ -46682,7 +46693,7 @@ index e815eceeffbbd45cc57f362214d081e26b32e3c6..6676d67d09170a0c05d10cbd7ae85dc7
          mutableResponse().setTainting(m_responseTainting);
  }
 diff --git a/Source/WebCore/loader/cache/CachedResourceLoader.cpp b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
-index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..3f923b6192cef9008e618b78aa5692352b0b28d9 100644
+index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..1c739b7d0f2b86398e65d86f51fd9666ccb4520a 100644
 --- a/Source/WebCore/loader/cache/CachedResourceLoader.cpp
 +++ b/Source/WebCore/loader/cache/CachedResourceLoader.cpp
 @@ -107,6 +107,11 @@
@@ -46723,7 +46734,37 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..3f923b6192cef9008e618b78aa569235
              CACHEDRESOURCELOADER_RELEASE_LOG("canRequestAfterRedirection: URL was not allowed by SecurityOrigin::canRequest");
              printAccessDeniedMessage(url);
              return false;
-@@ -1380,6 +1393,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -830,6 +843,19 @@ static bool shouldPerformHTTPSUpgrade(const URL& originalURL, const URL& newURL,
+         && !frame.loader().isHTTPFallbackInProgressOrUpgradeDisabled();
+ }
+ 
++#if USE(SUMMIT)
++// A form whose host has no https comes back as a redirect to http that keeps its
++// data (NetworkResourceLoader::repeatFormOverHTTPSummit), as does one of the
++// host's own. Not to https again: going back from there would lose the data.
++static bool isFormBackFromHTTPS(const ResourceRequest& request, const URL& lastRedirectURL, HTTPSByDefaultMode mode)
++{
++    return request.httpMethod() != "GET"_s && lastRedirectURL.protocolIs("https"_s) && lastRedirectURL.host() == request.url().host()
++        && mode != HTTPSByDefaultMode::UpgradeWithUserMediatedFallback && mode != HTTPSByDefaultMode::UpgradeAndNoFallback;
++}
++#else
++static bool isFormBackFromHTTPS(const ResourceRequest&, const URL&, HTTPSByDefaultMode) { return false; }
++#endif
++
+ bool CachedResourceLoader::updateRequestAfterRedirection(CachedResource::Type type, ResourceRequest& request, const ResourceLoaderOptions& options, FetchMetadataSite site, const URL& preRedirectURL, const URL& lastRedirectURL)
+ {
+     ASSERT(m_documentLoader);
+@@ -845,7 +871,8 @@ bool CachedResourceLoader::updateRequestAfterRedirection(CachedResource::Type ty
+     if (frame) {
+         RefPtr page = frame->page();
+         bool isHTTPSByDefaultEnabled = page ? page->settings().httpsByDefault() : false;
+-        if (shouldPerformHTTPSUpgrade(lastRedirectURL, request.url(), *frame, type, isHTTPSByDefaultEnabled, m_documentLoader->advancedPrivacyProtections(), m_documentLoader->httpsByDefaultMode())) {
++        if (shouldPerformHTTPSUpgrade(lastRedirectURL, request.url(), *frame, type, isHTTPSByDefaultEnabled, m_documentLoader->advancedPrivacyProtections(), m_documentLoader->httpsByDefaultMode())
++            && !isFormBackFromHTTPS(request, lastRedirectURL, m_documentLoader->httpsByDefaultMode())) {
+             auto portsForUpgradingInsecureScheme = page ? std::optional { page->portsForUpgradingInsecureSchemeForTesting() } : std::nullopt;
+             auto upgradePort = (portsForUpgradingInsecureScheme && request.url().port() == portsForUpgradingInsecureScheme->first) ? std::optional { portsForUpgradingInsecureScheme->second } : std::nullopt;
+             request.upgradeInsecureRequestIfNeeded(ShouldUpgradeLocalhostAndIPAddress::No, upgradePort);
+@@ -1380,6 +1407,10 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
      }
  
      if (!ResourceLoader::isPortAllowed(url)) {
@@ -46734,7 +46775,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..3f923b6192cef9008e618b78aa569235
          if (forPreload == ForPreload::No)
              FrameLoader::reportBlockedLoadFailed(frame, url);
          CACHEDRESOURCELOADER_RELEASE_LOG_WITH_FRAME("CachedResourceLoader::requestResource URL has a blocked port", frame.get());
-@@ -1412,7 +1429,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
+@@ -1412,7 +1443,7 @@ ResourceErrorOr<Ref<CachedResource>> CachedResourceLoader::requestResource(Cache
              if (request.hasFragmentIdentifier())
                  urlToMatch.setFragmentIdentifier(request.fragmentIdentifier());
  
@@ -46743,7 +46784,7 @@ index ce76ecbad8c09e8ce80ab55e077ee7c60dbea096..3f923b6192cef9008e618b78aa569235
              madeHTTPS = results.summary.madeHTTPS;
              bool shouldBlock = results.shouldBlock();
              Vector<String> blockingIdentifiers = shouldBlock ? blockingContentRuleListIdentifiers(results) : Vector<String> { };
-@@ -1744,6 +1761,27 @@ CachedResourceLoader::RevalidationPolicy CachedResourceLoader::determineRevalida
+@@ -1744,6 +1775,27 @@ CachedResourceLoader::RevalidationPolicy CachedResourceLoader::determineRevalida
          return Reload;
      }
  
@@ -143186,7 +143227,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a22
      return sanitizeFilename(filename);
  }
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..aebfea853c21b137bdb94186b9d748ffe1ca33c5 100644
+index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..5f0e22f5c60d095309c4c43394332a2791f56fe9 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -38,12 +38,27 @@
@@ -143228,7 +143269,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..aebfea853c21b137bdb94186b9d748ff
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +167,571 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +167,564 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -143490,25 +143531,19 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..aebfea853c21b137bdb94186b9d748ff
 +}
 +
 +// A gate whose requests have all been given up: its preconnection may wait for
-+// a server that never answers, and no new request is to wait for that. False
-+// while it is wanted, or while its certificate is being checked.
-+static bool dropAbandonedCertificateGateSummit(CertificateGateSummit& gate)
++// a server that never answers, and no new request is to wait for that. It is
++// ended here, and the gate released when it has really ended: until then
++// libsoup would hand its connection to a new request, which would then end as
++// cancelled too. Not while it is wanted, or its certificate is being checked.
++static void endAbandonedCertificateGateSummit(CertificateGateSummit& gate)
 +{
 +    if (!gate.session || gate.checking)
-+        return false;
++        return;
 +    for (auto& cancellable : gate.waitingCancellables) {
 +        if (!cancellable || !g_cancellable_is_cancelled(cancellable.get()))
-+            return false;
++            return;
 +    }
-+    Ref protectedGate = gate;
-+    auto session = std::exchange(gate.session, nullptr);
-+    certificateGatesSummit(session.get()).pending.remove(gate.host);
 +    g_cancellable_cancel(gate.cancellable.get());
-+    gate.waitingCancellables.clear();
-+    // Sent, they end at once by their cancellables.
-+    for (auto& send : std::exchange(gate.waiting, { }))
-+        send();
-+    return true;
 +}
 +
 +void SoupNetworkSession::sendWhenCertificateCheckedSummit(SoupSession* session, SoupMessage* message, GCancellable* cancellable, BlockResolvedHost blockResolvedHost, Function<void()>&& send)
@@ -143537,11 +143572,10 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..aebfea853c21b137bdb94186b9d748ff
 +    }
 +    if (auto it = gates.pending.find(host); it != gates.pending.end()) {
 +        Ref gate = it->value;
-+        if (!dropAbandonedCertificateGateSummit(gate)) {
-+            gate->waiting.append(WTF::move(send));
-+            gate->waitingCancellables.append(cancellable);
-+            return;
-+        }
++        endAbandonedCertificateGateSummit(gate);
++        gate->waiting.append(WTF::move(send));
++        gate->waitingCancellables.append(cancellable);
++        return;
 +    }
 +    if (!isHTTPS) {
 +        send();
@@ -143800,7 +143834,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..aebfea853c21b137bdb94186b9d748ff
  SoupNetworkSession::~SoupNetworkSession()
  {
      soup_session_abort(m_soupSession.get());
-@@ -332,11 +916,44 @@ static StringView hostForComparison(const URL& requestURL)
+@@ -332,11 +909,44 @@ static StringView hostForComparison(const URL& requestURL)
      return host;
  }
  
@@ -159194,7 +159228,7 @@ index 539858a327c1b2eca3e965d291979e581f2a671b..6a6e30f048aacb12f2d733ededb0f4e4
  
  String NetworkDataTask::attributedBundleIdentifier(WebPageProxyIdentifier pageID)
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.h b/Source/WebKit/NetworkProcess/NetworkDataTask.h
-index 64bdbbc7498fd23fcf92acf138c4ddcf4243f3f6..85a1f63b5db18f835839d4a03cbef9ddd118788b 100644
+index 64bdbbc7498fd23fcf92acf138c4ddcf4243f3f6..7559207953a5bad41871fbe9b09dd756e63b8557 100644
 --- a/Source/WebKit/NetworkProcess/NetworkDataTask.h
 +++ b/Source/WebKit/NetworkProcess/NetworkDataTask.h
 @@ -45,6 +45,9 @@
@@ -159230,10 +159264,15 @@ index 64bdbbc7498fd23fcf92acf138c4ddcf4243f3f6..85a1f63b5db18f835839d4a03cbef9dd
  
      void didReceiveInformationalResponse(WebCore::ResourceResponse&&);
      void didReceiveResponse(WebCore::ResourceResponse&&, NegotiatedLegacyTLS, PrivateRelayed, std::optional<WebCore::IPAddress>, ResponseCompletionHandler&&);
-@@ -146,6 +158,10 @@ public:
+@@ -146,6 +158,15 @@ public:
  
      virtual String description() const;
      virtual Vector<String> resolvedCNAMEChain() const { return { }; }
++#if USE(SUMMIT)
++    // false: it ended before a connection was ready, so the server has got
++    // nothing of the request.
++    virtual bool mayHaveSentRequestSummit() const { return true; }
++#endif
 +#if PLATFORM(HAIKU)
 +    // The server's address once the response arrived (webRequest ip, #371).
 +    virtual String remoteIPHaiku() const { return { }; }
@@ -159319,20 +159358,21 @@ index a420fdf29ebec4f7e564eaecfb0fb0e06f620ad6..4e2b9745261856aec2e60d66b7d71297
  {
      if (RefPtr client = m_client.get())
 diff --git a/Source/WebKit/NetworkProcess/NetworkLoad.h b/Source/WebKit/NetworkProcess/NetworkLoad.h
-index 9a73ff2e1cbabaaf382a95d01b4057a491fc8afa..b81fded381cdfb3e6f1e7bf90b4e5627fcadafe9 100644
+index 9a73ff2e1cbabaaf382a95d01b4057a491fc8afa..9c290ea76f3af08899984e86995b681ab41370b6 100644
 --- a/Source/WebKit/NetworkProcess/NetworkLoad.h
 +++ b/Source/WebKit/NetworkProcess/NetworkLoad.h
-@@ -69,6 +69,9 @@ public:
+@@ -69,6 +69,10 @@ public:
      bool isAllowedToAskUserForCredentials() const;
  
      const WebCore::ResourceRequest& currentRequest() const LIFETIME_BOUND { return m_currentRequest; }
 +#if USE(SUMMIT)
 +    void stopAtRedirectResponse(WebCore::ResourceRequest&& request) { m_currentRequest = WTF::move(request); }
++    bool mayHaveSentRequestSummit() const { return !m_task || m_task->mayHaveSentRequestSummit(); }
 +#endif
      void updateRequestAfterRedirection(WebCore::ResourceRequest&) const;
      void reprioritizeRequest(WebCore::ResourceLoadPriority);
  
-@@ -82,8 +85,14 @@ public:
+@@ -82,8 +86,14 @@ public:
      void setPendingDownloadLocation(const String& path, SandboxExtension::Handle&&, bool allowOverwrite);
      NODELETE void setPendingDownload(PendingDownload&);
      std::optional<DownloadID> pendingDownloadID() { return m_task->pendingDownloadID(); }
@@ -159347,7 +159387,7 @@ index 9a73ff2e1cbabaaf382a95d01b4057a491fc8afa..b81fded381cdfb3e6f1e7bf90b4e5627
  
      String description() const;
      Vector<String> resolvedCNAMEChain() const;
-@@ -119,6 +128,9 @@ private:
+@@ -119,6 +129,9 @@ private:
  #endif // ENABLE(INSPECTOR_NETWORK_THROTTLING)
  
      void notifyDidReceiveResponse(WebCore::ResourceResponse&&, NegotiatedLegacyTLS, PrivateRelayed, ResponseCompletionHandler&&);
@@ -160437,7 +160477,7 @@ index 78ebb92d361c43551f1a75ce1b2db9754c37ea39..d8bd43b9fec135a83a1889acb0033f6d
  
  using WebCore::FetchingWorkerIdentifier = Variant<std::monostate, WebCore::SharedWorkerIdentifier, WebCore::ServiceWorkerIdentifier>;
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc31830abe8ccf 100644
+index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..4aea22bdea09dbfccdce28430f854c9b0c1a3ce9 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 @@ -26,6 +26,10 @@
@@ -160525,8 +160565,8 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
 +    if (m_parameters.pageHasLoadedWebExtensions && !isSynchronous())
 +        protect(NetworkProcess::singleton())->unregisterWebExtensionLoadHaiku(m_resourceLoadID.toUInt64());
 +#endif
-+}
-+
+ }
+ 
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT)
 +void NetworkResourceLoader::checkContentScriptHostAccess(const URL& url, CompletionHandler<void(std::optional<bool>)>&& completion)
 +{
@@ -160552,8 +160592,8 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
 +            protectedThis->didFailLoading(ResourceError { errorDomainWebKitInternal, 0, url, "The extension does not have access to this response."_s, ResourceError::Type::AccessControl });
 +    });
 +    completion(PolicyAction::Ignore);
- }
- 
++}
++
 +#endif
 +
  bool NetworkResourceLoader::canUseCache(const ResourceRequest& request) const
@@ -161229,7 +161269,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          m_resourceLoadID,
          m_parameters.webFrameID,
          m_parameters.parentFrameID,
-@@ -682,9 +1159,62 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -682,10 +1159,63 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
          originalRequest().httpMethod(),
          WallTime::now(),
          loadedFromCache(m_response),
@@ -161241,8 +161281,8 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
 +        fillWebRequestDetailsHaiku(info);
 +#endif
 +    return info;
-+}
-+
+ }
+ 
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +void NetworkResourceLoader::fillWebRequestDetailsHaiku(ResourceLoadInfo& info) const
 +{
@@ -161288,11 +161328,12 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
 +    if (RefPtr body = originalRequest().httpBody())
 +        info.requestSize = body->lengthInBytes();
 +    info.responseSize = m_numBytesReceived;
- }
++}
 +#endif
- 
++
  void NetworkResourceLoader::cleanup(LoadResult result)
  {
+     RELEASE_ASSERT(RunLoop::isMain());
 @@ -1037,7 +1567,24 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
          if (requesterProcess != connection->webProcessIdentifier() && NetworkProcess::singleton().allowsWebPageProxyIdentifier(requesterProcess, webPageProxyID()))
              clientConnection = NetworkProcess::singleton().webProcessConnection(requesterProcess);
@@ -161318,7 +161359,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      bool recordMatchesClient = record && record->origin == sourceOrigin;
      if (!recordMatchesClient)
          sourceOrigin = SecurityOriginData::createOpaque();
-@@ -1066,12 +1613,112 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
+@@ -1066,12 +1613,141 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
          return finish(WTF::move(requirement.error()));
      if (*requirement == LocalNetworkAccessRequirement::None)
          return finish(std::nullopt);
@@ -161426,12 +161467,41 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
 +    });
 +    return true;
 +}
++
++// HTTPS first, for a form's data: its host has no https. The same request goes
++// to http, as after a redirect, with its method and its data. Only when no
++// connection was ready to take it: a form is never sent twice. A page (GET)
++// goes back by a new load (FrameLoader::checkLoadCompleteForThisFrame).
++bool NetworkResourceLoader::repeatFormOverHTTPSummit(const ResourceError& error)
++{
++    RefPtr networkLoad = m_networkLoad;
++    if (!networkLoad || m_isDone || !isMainFrameLoad() || networkLoad->mayHaveSentRequestSummit() || error.errorRecoveryMethod() != ResourceError::ErrorRecoveryMethod::HTTPFallback)
++        return false;
++    auto request = networkLoad->currentRequest();
++    if (!request.wasSchemeOptimisticallyUpgraded() || request.httpMethod() == "GET"_s)
++        return false;
++    auto url = request.url();
++    url.setProtocol("http"_s);
++    LOADER_RELEASE_LOG("repeatFormOverHTTPSummit: no https, nothing was sent (errorCode=%d)", error.errorCode());
++    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }, networkLoad = WTF::move(networkLoad), request = WTF::move(request), url = WTF::move(url)]() mutable {
++        if (m_networkLoad != networkLoad || m_isDone)
++            return; // Cancelled meanwhile.
++        auto response = ResourceResponse::syntheticRedirectResponse(request.url(), url);
++        response.setHTTPStatusCode(307);
++        auto httpRequest = request;
++        httpRequest.setURL(WTF::move(url));
++        httpRequest.setWasSchemeOptimisticallyUpgraded(false);
++        m_repeatsFormOverHTTPSummit = true;
++        willSendRedirectedRequest(WTF::move(request), WTF::move(httpRequest), WTF::move(response), [](auto) { });
++    });
++    return true;
++}
 +#endif
 +
  void NetworkResourceLoader::processClearSiteDataHeader(const WebCore::ResourceResponse& response, CompletionHandler<void()>&& completionHandler)
  {
      if (!m_parameters.isClearSiteDataHeaderEnabled)
-@@ -1301,7 +1948,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
+@@ -1301,7 +1977,7 @@ ResourceRequest NetworkResourceLoader::constructPreconnectRequest(const Resource
  
  void NetworkResourceLoader::startPreconnectTask(const URL& baseURL, const LinkHeader& header, const ContentSecurityPolicy& contentSecurityPolicy)
  {
@@ -161440,7 +161510,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      if (!parameters().linkPreconnectEarlyHintsEnabled)
          return;
  
-@@ -1384,6 +2031,84 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
+@@ -1384,6 +2060,84 @@ void NetworkResourceLoader::startPreconnectTaskIgnoringContentRuleLists(NetworkL
  
  void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedResponse, PrivateRelayed privateRelayed, ResponseCompletionHandler&& completionHandler)
  {
@@ -161525,7 +161595,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
  #if HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)
      if (m_isProcessingResponse) {
          m_deferredMessages.append(DeferredResponse { WTF::move(receivedResponse), privateRelayed, WTF::move(completionHandler) });
-@@ -1433,6 +2158,11 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
+@@ -1433,6 +2187,11 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
      }
  
      auto resourceLoadInfo = this->resourceLoadInfo();
@@ -161537,7 +161607,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
  
      auto isFetchOrXHR = [] (const ResourceLoadInfo& info) {
          return info.type == ResourceLoadInfo::Type::Fetch
-@@ -1514,6 +2244,23 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
+@@ -1514,6 +2273,23 @@ void NetworkResourceLoader::didReceiveResponse(ResourceResponse&& receivedRespon
              });
              return completionHandler(PolicyAction::Ignore);
          }
@@ -161561,7 +161631,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          continueDidReceiveResponseAfterLocalNetworkAccessCheck(privateRelayed, WTF::move(resourceLoadInfo), WTF::move(completionHandler));
      });
  }
-@@ -1610,7 +2357,19 @@ void NetworkResourceLoader::continueDidReceiveResponseAfterLocalNetworkAccessChe
+@@ -1610,7 +2386,19 @@ void NetworkResourceLoader::continueDidReceiveResponseAfterLocalNetworkAccessChe
  
          if (m_isKeptAlive) {
              LOADER_RELEASE_LOG("didReceiveResponse: Ignoring response because of keepalive option");
@@ -161581,7 +161651,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          }
  
          LOADER_RELEASE_LOG("didReceiveResponse: Using response");
-@@ -1787,6 +2546,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
+@@ -1787,6 +2575,14 @@ void NetworkResourceLoader::didReceiveBuffer(const WebCore::FragmentedSharedBuff
          else
              m_bufferedDataForCache.reset();
      }
@@ -161596,7 +161666,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      if (isCrossOriginPrefetch())
          return;
  
-@@ -1807,6 +2574,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
+@@ -1807,6 +2603,14 @@ void NetworkResourceLoader::didFinishLoading(const NetworkLoadMetrics& originalN
      }
  #endif
  
@@ -161611,18 +161681,20 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      // https://fetch.spec.whatwg.org/#navigation-tao-check
      std::optional<NetworkLoadMetrics> navigationMetrics;
      if (parameters().options.mode == FetchOptions::Mode::Navigate && originalNetworkLoadMetrics.hasCrossOriginRedirect
-@@ -1892,6 +2667,10 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1892,6 +2696,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      }
  #endif
  
 +#if USE(SUMMIT)
 +    if (retryAfterLocalNetworkStopSummit(error))
 +        return;
++    if (repeatFormOverHTTPSummit(error))
++        return;
 +#endif
      bool wasServiceWorkerLoad = false;
      wasServiceWorkerLoad = !!m_serviceWorkerFetchTask;
      LOADER_RELEASE_LOG_ERROR("didFailLoading: (wasServiceWorkerLoad=%d, isTimeout=%d, isCancellation=%d, isAccessControl=%d, errorCode=%d)", wasServiceWorkerLoad, error.isTimeout(), error.isCancellation(), error.isAccessControl(), error.errorCode());
-@@ -1904,6 +2683,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
+@@ -1904,6 +2714,12 @@ void NetworkResourceLoader::didFailLoading(const ResourceError& error)
      ASSERT(!error.isNull());
  
      m_cacheEntryForValidation = nullptr;
@@ -161635,7 +161707,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      m_requestForCacheEntryValidation = { };
  
      if (isSynchronous()) {
-@@ -1941,6 +2726,48 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
+@@ -1941,6 +2757,48 @@ void NetworkResourceLoader::didReceiveChallenge(const AuthenticationChallenge& c
          protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidReceiveChallenge(webPageProxyID(), resourceLoadInfo(), challenge), 0);
  }
  
@@ -161684,7 +161756,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
  std::optional<Seconds> NetworkResourceLoader::validateCacheEntryForMaxAgeCapValidation(const ResourceRequest& request, const ResourceRequest& redirectRequest, const ResourceResponse& redirectResponse)
  {
      bool existingCacheEntryMatchesNewResponse = false;
-@@ -1975,6 +2802,9 @@ void NetworkResourceLoader::willSendRedirectedRequestInternal(ResourceRequest&&
+@@ -1975,6 +2833,9 @@ void NetworkResourceLoader::willSendRedirectedRequestInternal(ResourceRequest&&
  {
      LOADER_RELEASE_LOG("willSendRedirectedRequest:");
      ++m_redirectCount;
@@ -161694,7 +161766,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      m_redirectResponse = redirectResponse;
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = redirectResponse.url();
-@@ -2000,7 +2830,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
+@@ -2000,7 +2861,11 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterContentFilteri
  {
      // A redirect never reaches didReceiveResponse, so this hop needs its own check, judged against the
      // connection that served the 302 rather than the one the request started on.
@@ -161707,7 +161779,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          if (localNetworkAccessError) {
              LOADER_RELEASE_LOG_ERROR("willSendRedirectedRequest: Blocked by Local Network Access check");
              didFailLoading(*localNetworkAccessError);
-@@ -2073,8 +2907,7 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
+@@ -2073,8 +2938,7 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
  
          LOADER_RELEASE_LOG("willSendRedirectedRequest: NetworkLoadChecker::checkRedirection is done");
          if (m_parameters.options.redirect == FetchOptions::Redirect::Manual) {
@@ -161717,7 +161789,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          }
  
          if (this->isSynchronous()) {
-@@ -2091,6 +2924,10 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
+@@ -2091,7 +2955,15 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
              return;
          }
  
@@ -161726,9 +161798,14 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
 +            result->redirectResponse.setHasContentScriptHostGrant(true);
 +#endif
          m_shouldRestartLoad = storedCredentialsPolicy != m_networkLoadChecker->storedCredentialsPolicy();
++#if USE(SUMMIT)
++        if (std::exchange(m_repeatsFormOverHTTPSummit, false))
++            m_shouldRestartLoad = true;
++#endif
          this->continueWillSendRedirectedRequest(WTF::move(result->request), WTF::move(result->redirectRequest), WTF::move(result->redirectResponse), WTF::move(privateClickMeasurementAttributionTriggerData), WTF::move(completionHandler));
      };
-@@ -2117,6 +2954,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+     m_networkLoadChecker->checkRedirection(WTF::move(request), WTF::move(redirectRequest), WTF::move(redirectResponse), this, WTF::move(continueAfterRedirectionCheck));
+@@ -2117,6 +2989,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
          return;
      }
  
@@ -161749,7 +161826,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      // We send the request body separately because the ResourceRequest body normally does not get encoded when sent over IPC, as an optimization.
      // However, we really need the body here because a redirect cross-site may cause a process-swap and the request to start again in a new WebContent process.
      sendWithAsyncReply(Messages::WebResourceLoader::WillSendRequest(redirectRequest, IPC::FormDataReference { redirectRequest.httpBody() }, sanitizeResponseIfPossible(WTF::move(redirectResponse), ResourceResponse::SanitizationType::Redirection)), [weakThis = WeakPtr { *this }, completionHandler = WTF::move(completionHandler), firstPartyForCookiesFromRedirectRequest = redirectRequest.firstPartyForCookies()] (ResourceRequest&& newRequest, bool isAllowedToAskUserForCredentials) mutable {
-@@ -2124,6 +2975,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2124,6 +3010,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
          if (!protectedThis)
              return completionHandler({ });
  
@@ -161759,7 +161836,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          Ref connection = protectedThis->m_connection;
          if (!connection->connection().isValid())
              return completionHandler({ });
-@@ -2142,25 +2996,52 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2142,25 +3031,52 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
      });
  }
  
@@ -161825,7 +161902,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
  }
  
  static bool shouldSanitizeResponse(const NetworkProcess& process, std::optional<PageIdentifier> pageIdentifier, const FetchOptions& options, const URL& url)
-@@ -2221,6 +3102,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
+@@ -2221,6 +3137,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
  
      completionHandler({ });
  
@@ -161841,7 +161918,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      if (!newRequest.isEmpty())
          startNetworkLoad(WTF::move(newRequest), load);
  }
-@@ -2235,6 +3125,18 @@ NODELETE static bool shouldTryToMatchRegistrationOnRedirection(const FetchOption
+@@ -2235,6 +3160,18 @@ NODELETE static bool shouldTryToMatchRegistrationOnRedirection(const FetchOption
  void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest, bool isAllowedToAskUserForCredentials, CompletionHandler<void(WebCore::ResourceRequest&&)>&& completionHandler)
  {
      LOADER_RELEASE_LOG("continueWillSendRequest: (isAllowedToAskUserForCredentials=%d)", isAllowedToAskUserForCredentials);
@@ -161860,7 +161937,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
  
      // If there is a match in the network cache, we need to reuse the original cache policy and partition.
      // This must happen before any branch below that may store a redirect in the disk cache, otherwise a
-@@ -2314,6 +3216,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2314,6 +3251,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
          LOG(NetworkCache, "(NetworkProcess) Retrieving cached redirect");
          LOADER_RELEASE_LOG("continueWillSendRequest: m_isWaitingContinueWillSendRequestForCachedRedirect was set");
  
@@ -161879,7 +161956,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          if (canUseCachedRedirect(newRequest))
              retrieveCacheEntry(newRequest);
          else
-@@ -2324,6 +3238,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2324,6 +3273,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
      if (m_networkLoad) {
          LOADER_RELEASE_LOG("continueWillSendRequest: Telling NetworkLoad to proceed with the redirect");
  
@@ -161907,7 +161984,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          if (shouldSendResourceLoadMessages() && !newRequest.isNull())
              protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidPerformHTTPRedirection(webPageProxyID(), resourceLoadInfo(), m_redirectResponse, newRequest), 0);
  
-@@ -2488,6 +3423,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
+@@ -2488,6 +3458,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
  
  void NetworkResourceLoader::tryStoreAsCacheEntry()
  {
@@ -161920,7 +161997,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      if (!canUseCache(m_networkLoad->currentRequest())) {
          LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Not storing cache entry because request is not eligible");
          return;
-@@ -2498,6 +3439,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
+@@ -2498,6 +3474,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
      }
  
      if (isCrossOriginPrefetch()) {
@@ -161931,7 +162008,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          if (CheckedPtr session = protect(NetworkProcess::singleton())->networkSession(sessionID())) {
              LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Storing entry in prefetch cache");
              session->prefetchCache().store(m_networkLoad->currentRequest().url(), WTF::move(m_response), m_privateRelayed, m_bufferedDataForCache.takeBuffer());
-@@ -2574,7 +3519,13 @@ void NetworkResourceLoader::initializeReportingEndpoints(const ResourceResponse&
+@@ -2574,7 +3554,13 @@ void NetworkResourceLoader::initializeReportingEndpoints(const ResourceResponse&
  void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::Entry> entry)
  {
      LOADER_RELEASE_LOG("didRetrieveCacheEntry:");
@@ -161945,7 +162022,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
  
      // A cached response still carries Use-As-Dictionary, and re-fetching a dictionary is how a page
      // renews its registration, so a cache hit has to register it just as a network response does.
-@@ -2607,6 +3558,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2607,6 +3593,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  void NetworkResourceLoader::continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry> entry)
  {
      auto response = entry->response();
@@ -161957,7 +162034,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      recordLocalNetworkAccessFrame(protect(connectionToWebProcess()), response);
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = response.url();
-@@ -2673,8 +3629,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2673,8 +3664,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
          metrics.responseBodyDecodedSize = 0;
          send(Messages::WebResourceLoader::DidFinishResourceLoad(WTF::move(metrics)));
  
@@ -161976,7 +162053,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      };
  
      LOADER_RELEASE_LOG("sendResultForCacheEntry:");
-@@ -2724,6 +3689,8 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2724,6 +3724,8 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
  
  void NetworkResourceLoader::validateCacheEntry(WebCore::ResourceRequest&& request, std::unique_ptr<NetworkCache::Entry> entry)
  {
@@ -161985,7 +162062,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
      LOADER_RELEASE_LOG("validateCacheEntry:");
      ASSERT(!m_networkLoad);
  
-@@ -3030,6 +3997,12 @@ void NetworkResourceLoader::startWithServiceWorker()
+@@ -3030,6 +4032,12 @@ void NetworkResourceLoader::startWithServiceWorker()
  {
      LOADER_RELEASE_LOG("startWithServiceWorker:");
  
@@ -161999,7 +162076,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..f308b697fb4d77a59a91ee4f4ccc3183
          ASSERT(RunLoop::isMain());
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
-index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..fed05fabd58c3cdca4e17376bd7a2f72740cfd99 100644
+index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..f6004dd68ef9255fe6b34bf7ba5df033582ffc8b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 @@ -35,6 +35,16 @@
@@ -162050,7 +162127,7 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..fed05fabd58c3cdca4e17376bd7a2f72
      bool shouldCaptureExtraNetworkLoadMetrics() const final;
  
  #if HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)
-@@ -209,7 +229,17 @@ public:
+@@ -209,7 +229,18 @@ public:
      std::optional<WebCore::ResourceError> doCrossOriginOpenerHandlingOfResponse(const WebCore::ResourceResponse&);
      std::optional<WebCore::ResourceError> doCrossOriginEmbedderPolicyHandlingOfNavigationResponse(const WebCore::ResourceResponse&);
      void recordLocalNetworkAccessFrame(NetworkConnectionToWebProcess&, const WebCore::ResourceResponse&);
@@ -162064,11 +162141,12 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..fed05fabd58c3cdca4e17376bd7a2f72
 +#if USE(SUMMIT)
 +    WebCore::IPAddressSpace localNetworkGuardSummit() const;
 +    bool retryAfterLocalNetworkStopSummit(const WebCore::ResourceError&);
++    bool repeatFormOverHTTPSummit(const WebCore::ResourceError&);
 +#endif
      void continueDidReceiveResponseAfterLocalNetworkAccessCheck(PrivateRelayed, ResourceLoadInfo&&, ResponseCompletionHandler&&);
      void continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry>);
      void sendDidReceiveResponseWithPotentialProcessSwap(const WebCore::ResourceResponse&, PrivateRelayed, bool needsContinueDidReceiveResponseMessage);
-@@ -276,6 +306,44 @@ private:
+@@ -276,6 +307,44 @@ private:
      void startNetworkLoad(WebCore::ResourceRequest&&, FirstLoad);
      bool shouldFetchWithCompressionDictionary(const WebCore::ResourceRequest&) const;
      void continueStartNetworkLoad(WebCore::ResourceRequest&&, NetworkLoadParameters&&);
@@ -162113,7 +162191,7 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..fed05fabd58c3cdca4e17376bd7a2f72
      void restartNetworkLoad(WebCore::ResourceRequest&&, CompletionHandler<void(WebCore::ResourceRequest&&)>&&);
      void continueDidReceiveResponse();
      void didReceiveMainResourceResponse(const WebCore::ResourceResponse&);
-@@ -304,7 +372,7 @@ private:
+@@ -304,7 +373,7 @@ private:
  #endif
  
      void continueWillSendRedirectedRequest(WebCore::ResourceRequest&&, WebCore::ResourceRequest&& redirectRequest, WebCore::ResourceResponse&&, std::optional<WebCore::PCM::AttributionTriggerData>&&, CompletionHandler<void(WebCore::ResourceRequest&&)>&&);
@@ -162122,7 +162200,7 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..fed05fabd58c3cdca4e17376bd7a2f72
      WebCore::ResourceResponse sanitizeResponseIfPossible(WebCore::ResourceResponse&&, WebCore::ResourceResponse::SanitizationType);
  
      // ContentSecurityPolicyClient
-@@ -344,6 +412,9 @@ private:
+@@ -344,6 +413,9 @@ private:
  
      void startRequest(const WebCore::ResourceRequest&);
      bool abortIfServiceWorkersOnly();
@@ -162132,7 +162210,7 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..fed05fabd58c3cdca4e17376bd7a2f72
  
      NODELETE bool shouldSendResourceLoadMessages() const;
  
-@@ -398,6 +469,33 @@ private:
+@@ -398,9 +470,39 @@ private:
      WebCore::ResourceRequest m_requestForCacheEntryValidation;
      std::unique_ptr<NetworkCache::Entry> m_cacheEntryForMaxAgeCapValidation;
      bool m_isWaitingContinueWillSendRequestForCachedRedirect { false };
@@ -162166,6 +162244,12 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..fed05fabd58c3cdca4e17376bd7a2f72
      std::unique_ptr<NetworkCache::Entry> m_cacheEntryWaitingForContinueDidReceiveResponse;
      const Ref<NetworkLoadChecker> m_networkLoadChecker;
      bool m_shouldRestartLoad { false };
++#if USE(SUMMIT)
++    bool m_repeatsFormOverHTTPSummit { false };
++#endif
+     // Holds the completion handler of the response currently awaiting ContinueDidReceiveResponse from the WebProcess.
+     // Multipart/x-mixed-replace can add more than one when the network layer does not serialize the parts itself
+     // (see HAVE(BROKEN_MULTIPART_RESPONSE_FLOW_CONTROL)), hence a Deque rather than a single handler: every handler
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.messages.in b/Source/WebKit/NetworkProcess/NetworkResourceLoader.messages.in
 index ee6b18ffd981e313380dc43d3180d4b567901916..455d83c1faa0c8498630903bad7bf60089f27572 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.messages.in
@@ -168203,7 +168287,7 @@ index 0000000000000000000000000000000000000000..36f2d13505b55cf6abb5af24c339adfe
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de28360983a 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..60a7de6c62388b9c3eed55062d869a1c170e0e05 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -168341,11 +168425,12 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +275,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +275,17 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
 +#if USE(SUMMIT)
++    m_mayHaveSentRequestSummit = false; // A redirect's request is another one.
 +    // HSTS only for the top-level site's own requests (#484, as Safari limits
 +    // it): a third party's Strict-Transport-Security neither sets the
 +    // session's HSTS state nor is upgraded by it, so the state cannot carry
@@ -168358,7 +168443,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -220,6 +319,10 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -220,6 +320,10 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      if (blockCookies)
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
      m_isBlockingCookies = blockCookies;
@@ -168369,7 +168454,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  
      if ((m_currentRequest.url().protocolIs("https"_s) && !shouldAllowHSTSPolicySetting()) || (m_currentRequest.url().protocolIs("http"_s) && !shouldAllowHSTSProtocolUpgrade()))
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
-@@ -244,10 +347,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -244,10 +348,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
@@ -168400,7 +168485,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -291,13 +414,40 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +415,40 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -168443,7 +168528,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +455,16 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +456,16 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -168460,7 +168545,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
          }
          return;
      }
-@@ -312,9 +472,15 @@ void NetworkDataTaskSoup::resume()
+@@ -312,9 +473,15 @@ void NetworkDataTaskSoup::resume()
      if (m_file && !m_cancellable) {
          m_networkLoadMetrics.fetchStart = MonotonicTime::now();
          m_cancellable = adoptGRef(g_cancellable_new());
@@ -168476,7 +168561,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      }
  
      if (m_pendingResult) {
-@@ -324,7 +490,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +491,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -168485,7 +168570,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -336,6 +502,42 @@ void NetworkDataTaskSoup::resume()
+@@ -336,6 +503,42 @@ void NetworkDataTaskSoup::resume()
      }
  }
  
@@ -168528,7 +168613,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  void NetworkDataTaskSoup::cancel()
  {
      if (m_state == State::Canceling || m_state == State::Completed)
-@@ -416,12 +618,97 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +619,97 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -168626,7 +168711,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -466,11 +753,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -466,11 +754,29 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      return std::nullopt;
  }
  
@@ -168656,7 +168741,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +802,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +803,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -168704,7 +168789,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +856,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +857,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -168715,7 +168800,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +985,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +986,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -168732,7 +168817,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -646,6 +1006,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
+@@ -646,6 +1007,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
  
  void NetworkDataTaskSoup::completeAuthentication(const AuthenticationChallenge& challenge, const Credential& credential)
  {
@@ -168743,7 +168828,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      switch (challenge.protectionSpace().authenticationScheme()) {
      case ProtectionSpace::AuthenticationScheme::Default:
      case ProtectionSpace::AuthenticationScheme::HTTPBasic:
-@@ -698,6 +1062,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
+@@ -698,6 +1063,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
  void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  {
      ASSERT(m_soupMessage);
@@ -168754,7 +168839,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
          if (!m_initialCredential.isEmpty() || challenge.previousFailureCount()) {
              // The stored credential wasn't accepted, stop using it. There is a race condition
-@@ -744,6 +1112,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+@@ -744,6 +1113,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  
  void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
  {
@@ -168768,7 +168853,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
          if (m_state == State::Canceling || m_state == State::Completed) {
              cancelAuthentication(challenge);
-@@ -758,6 +1133,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+@@ -758,6 +1134,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
              return;
          }
  
@@ -168778,7 +168863,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
              if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
                  // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
-@@ -1093,6 +1471,11 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1472,11 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -168790,7 +168875,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1754,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1755,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -168811,7 +168896,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1779,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1780,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -168827,7 +168912,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +1873,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1874,30 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -168849,11 +168934,16 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
 +            return;
 +        }
 +    }
++    task->m_mayHaveSentRequestSummit = true;
++    // The short time an upgraded load gets is for its host to have https. A
++    // form that is on its way is not given up: it could not be sent again.
++    if (task->m_currentRequest.wasSchemeOptimisticallyUpgraded() && task->m_currentRequest.httpMethod() != "GET"_s)
++        task->stopTimeout();
 +#endif
      task->didStartRequest();
  }
  
-@@ -1543,6 +1963,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1969,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -168870,7 +168960,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..16d5940b44637e73ed226f3b1f5f5de2
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-index 0a7e52d01dd56d51e8436587c304e53f72d738f6..b0543e36bbb3f39dfc7a59029f1f496157272536 100644
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..dc3026287e428feb0a4aba46266f33891877de6d 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 @@ -34,6 +34,10 @@
@@ -168892,7 +168982,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..b0543e36bbb3f39dfc7a59029f1f4961
  
      struct SendRequestData {
          WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(SendRequestData);
-@@ -138,6 +143,12 @@ private:
+@@ -138,11 +143,20 @@ private:
  #endif
  
      static void startingCallback(SoupMessage*, NetworkDataTaskSoup*);
@@ -168905,7 +168995,15 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..b0543e36bbb3f39dfc7a59029f1f4961
      bool shouldAllowHSTSPolicySetting() const;
      bool shouldAllowHSTSProtocolUpgrade() const;
      void protocolUpgradedViaHSTS(SoupMessage*);
-@@ -160,7 +171,26 @@ private:
+     static void hstsEnforced(SoupMessage*, NetworkDataTaskSoup*);
+     void didStartRequest();
++#if USE(SUMMIT)
++    bool mayHaveSentRequestSummit() const final { return m_mayHaveSentRequestSummit; }
++#endif
+     static void restartedCallback(SoupMessage*, NetworkDataTaskSoup*);
+     void didRestart();
+ 
+@@ -160,7 +174,27 @@ private:
      WebCore::ContentSniffingPolicy m_shouldContentSniff;
      PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
      GRefPtr<SoupMessage> m_soupMessage;
@@ -168920,6 +169018,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..b0543e36bbb3f39dfc7a59029f1f4961
 +    WebCore::IPAddressSpace m_localNetworkGuardSummit { WebCore::IPAddressSpace::Loopback };
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkAllowedSummit;
 +    std::optional<WebCore::IPAddressSpace> m_localNetworkStopSummit;
++    bool m_mayHaveSentRequestSummit { false };
 +#endif
      GRefPtr<GFile> m_file;
 +#if USE(SUMMIT)
