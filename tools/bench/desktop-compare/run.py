@@ -113,6 +113,8 @@ def main():
         command += [args.image, 'python3', '-Bu', '/kit/measure.py', args.what, '--browsers', args.browsers, '--rounds', str(args.rounds),
                     '--size', args.size, '--max-others', str(args.max_others), '--repeats', str(args.repeats),
                     '--quiet-wait', str(args.quiet_wait)]
+        if args.gpu == 'none':  # sway's GLES renderer needs a card
+            command += ['--renderer', 'pixman']
     return subprocess.run(command).returncode
 
 
