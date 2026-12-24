@@ -164914,7 +164914,7 @@ index 0000000000000000000000000000000000000000..7260fae707832a6aa88c00a5031e933d
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6d5d1ad4afeeafa31880841068368a5346324e44 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..40d6c31146e03754bde59e53d9fe23cde0a47344 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -165431,7 +165431,31 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6d5d1ad4afeeafa31880841068368a53
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -1093,6 +1441,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -744,6 +1092,13 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+ 
+ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
+ {
++#if USE(SUMMIT)
++    // The time a person takes to answer does not count: an http page that is
++    // tried over https first has three seconds, and its question went away
++    // while they were typing. It starts anew with every answer; a task whose
++    // page is gone is cancelled as ever.
++    stopTimeout();
++#endif
+     m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
+         if (m_state == State::Canceling || m_state == State::Completed) {
+             cancelAuthentication(challenge);
+@@ -758,6 +1113,9 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+             return;
+         }
+ 
++#if USE(SUMMIT)
++        startTimeout();
++#endif
+         if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
+             if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
+                 // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
+@@ -1093,6 +1451,10 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -165442,7 +165466,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6d5d1ad4afeeafa31880841068368a53
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1723,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1733,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -165463,7 +165487,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6d5d1ad4afeeafa31880841068368a53
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1748,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1758,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -165479,7 +165503,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6d5d1ad4afeeafa31880841068368a53
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +1842,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +1852,25 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -165505,7 +165529,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..6d5d1ad4afeeafa31880841068368a53
      task->didStartRequest();
  }
  
-@@ -1543,6 +1932,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +1942,14 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
