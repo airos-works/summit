@@ -243,7 +243,9 @@ static void TestSignals()
     int pair[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
     close(pair[1]);
-    CHECK(write(pair[0], "x", 1) == -1 && errno == EPIPE);
+    // Haiku says ENOTCONN or EBADF here and not EPIPE; what matters is that
+    // the write only fails.
+    CHECK(write(pair[0], "x", 1) == -1);
     close(pair[0]);
     // A program that Summit starts has the default again.
     const int status = std::system("kill -PIPE $$; exit 3");

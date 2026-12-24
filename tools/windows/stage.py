@@ -10,7 +10,7 @@ repo = pathlib.Path(__file__).resolve().parents[2]
 # Imports supplied by Windows 10/11. Missing third-party libraries fail the
 # build here, instead of giving the user a missing-DLL error at startup.
 system = set("""
-advapi32 avrt bcrypt bcryptprimitives comctl32 comdlg32 cfgmgr32 crypt32 cryptbase cryptui
+advapi32 avrt bcrypt bcryptprimitives comctl32 comdlg32 cfgmgr32 credui crypt32 cryptbase cryptui
 d2d1 d3d9 d3d11 d3d12 d3dcompiler_47 dbghelp dcomp dnsapi dwrite dwmapi dxgi dxva2
 evr gdi32 gdiplus glu32 imm32 iphlpapi kernel32 kernelbase mfuuid mf mfcore mfplat
 mfreadwrite mmdevapi msimg32 msvcrt ncrypt netapi32 normaliz ntdll ole32 oleaut32
