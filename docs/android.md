@@ -448,6 +448,9 @@ profile format matches the compiler's.
   Home screen and a Quick Settings tile, too. **Add to Home Screen…**, in the
   page menu under More, keeps the page there under the name the person gives
   it, with the site's icon; not from private and Tor tabs. It opens as a tab.
+- **View Page Source** (#951), in the same place, shows the document as the
+  server sent it (`WebPage.getSource`), without loading it again. It is kept
+  nowhere.
 - **Selected text** (#951) can be translated, on the device and with the
   language files of pages (`PageTranslation.translateSelected`, not in Tor
   tabs), and read aloud with the voice of Android's settings. Private and Tor
