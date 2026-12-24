@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QPointer>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -32,6 +33,23 @@ using Binding = summit::ExtensionCommandBinding;
 
 Extensions& running() { return Browser::shared().extensions(); }
 QString qt(const std::string& text) { return QString::fromStdString(text); }
+
+// Qt's field drops Shift where the key types another character with it
+// (Ctrl+Shift+8 becomes "Ctrl+*"): the press itself tells the keys.
+class KeysEdit final : public QKeySequenceEdit {
+public:
+    using QKeySequenceEdit::QKeySequenceEdit;
+    std::optional<summit::ExtensionShortcutKeys> keys;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        const int key = event->key();
+        if (key != Qt::Key_Control && key != Qt::Key_Shift && key != Qt::Key_Alt && key != Qt::Key_Meta && key != Qt::Key_AltGr)
+            keys = ExtensionKeys(*event);
+        QKeySequenceEdit::keyPressEvent(event);
+    }
+};
 
 class KeysDialog final : public QDialog {
 public:
@@ -54,7 +72,7 @@ public:
         layout->addWidget(m_list, 1);
         auto* row = new QHBoxLayout;
         auto* label = new QLabel(QStringLiteral("&New keys:"), this);
-        m_edit = new QKeySequenceEdit(this);
+        m_edit = new KeysEdit(this);
         label->setBuddy(m_edit);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         m_edit->setMaximumSequenceLength(1);
@@ -133,8 +151,7 @@ private:
         m_keys.clear();
         const auto* binding = chosen();
         if (binding && !sequence.isEmpty()) {
-            const auto last = sequence[sequence.count() - 1];
-            const auto keys = ExtensionKeys(QKeyEvent(QEvent::KeyPress, last.key(), last.keyboardModifiers()));
+            const auto keys = m_edit->keys;
             const auto text = keys ? summit::ExtensionShortcutText(*keys) : std::string();
             const auto problem = text.empty()
                 ? std::string("Use Ctrl or Alt, and Shift if you like, with a letter, a digit, an arrow, comma, period or space, or a function key.")
@@ -142,6 +159,15 @@ private:
             if (problem.empty())
                 m_keys = text;
             m_status->setText(qt(problem.empty() ? text : problem));
+            if (keys && keys->key < 0x80) { // the field, too, says Ctrl+Shift+8
+                const QSignalBlocker quiet(m_edit);
+                Qt::KeyboardModifiers held;
+                held.setFlag(Qt::ShiftModifier, keys->modifiers & summit::ExtensionShortcutKeys::Shift);
+                held.setFlag(Qt::ControlModifier, keys->modifiers & summit::ExtensionShortcutKeys::Command);
+                held.setFlag(Qt::AltModifier, keys->modifiers & summit::ExtensionShortcutKeys::Control);
+                const int key = keys->key >= 'a' && keys->key <= 'z' ? keys->key - 32 : keys->key;
+                m_edit->setKeySequence(QKeySequence(QKeyCombination(held, Qt::Key(key))));
+            }
         }
         buttons();
     }
@@ -165,7 +191,7 @@ private:
     }
 
     QTreeWidget* m_list;
-    QKeySequenceEdit* m_edit;
+    KeysEdit* m_edit;
     QPushButton *m_set, *m_clear, *m_reset;
     QLabel* m_status;
     std::vector<Binding> m_bindings;

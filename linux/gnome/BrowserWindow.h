@@ -620,7 +620,7 @@ void AddShortcutsPage(AdwPreferencesDialog*);
 // Its group of the extensions' commands (#952, ExtensionKeys.cpp), and a key
 // press as such a command's keys.
 void AddExtensionKeys(AdwPreferencesPage*);
-std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModifierType state);
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, guint keycode, GdkModifierType state);
 // "Ctrl+Shift+T" for a registry shortcut ("Mod+Shift+T").
 std::string ShortcutLabel(std::string_view shortcut);
 // First-run setup (#647, FirstRun.cpp) over parent.

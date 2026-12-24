@@ -272,6 +272,7 @@ public:
     // A key press in a window (Ctrl is ExtensionShortcutKeys::Command, Alt is
     // Control): runs the command it is the shortcut of; false for none.
     bool handleShortcut(const summit::ExtensionShortcutKeys&, Window&);
+    bool hasShortcut(const summit::ExtensionShortcutKeys&) const;
 
     // Context menus: the extensions' items of the menu that just opened.
     std::vector<ExtensionMenu> contextMenuItems();

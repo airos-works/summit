@@ -24,6 +24,12 @@ struct ExtensionShortcutKeys {
 };
 // Keys from the engine's text, or nothing when it is no valid shortcut.
 std::optional<ExtensionShortcutKeys> ParseExtensionShortcut(const std::string&);
+// The digit, comma or period of a key that typed another character: Linux's
+// toolkits report only that, '*' or '(' for Shift+8, and '_' for the 8 of a
+// French keyboard, where the digit itself needs Shift. By the key's place on
+// the keyboard (X11's and Wayland's key codes); 0 for other keys. modifiers are those of
+// ExtensionShortcutKeys.
+unsigned ShortcutKeyByPlace(unsigned keycode, char32_t typed, unsigned modifiers);
 // The engine's text for keys (commands.update()); empty when they cannot be
 // a shortcut: letters, digits and the like need Ctrl or Alt, and at most two
 // modifiers go with a key.

@@ -265,7 +265,7 @@ AdwTabPage* BrowserWindow::pageForTab(const Tab& tab) const
 
 // A key press as an extension command's keys (Ctrl is Command, Alt is
 // Control, as Linux browsers read the commands API's "Ctrl" and "Alt").
-std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModifierType state)
+std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, guint keycode, GdkModifierType state)
 {
     using Keys = summit::ExtensionShortcutKeys;
     unsigned modifiers = 0;
@@ -293,6 +293,8 @@ std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(guint keyval, GdkModi
             if (keyval == gdk)
                 key = ours;
         }
+        if (!key)
+            key = summit::ShortcutKeyByPlace(keycode, gdk_keyval_to_unicode(keyval), modifiers);
     }
     // Media keys work alone; the others need Ctrl or Alt.
     if (!key || (key < Keys::MediaNextTrack && !(modifiers & (Keys::Command | Keys::Control))))
@@ -661,7 +663,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     // field takes the keys. They never have Summit's own shortcuts.
     auto* keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
-    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, BrowserWindow* self) -> gboolean {
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint keycode, GdkModifierType state, BrowserWindow* self) -> gboolean {
         // While an input method composes in the page, every key is its own:
         // Escape gives the text up, Up, Down and Enter choose in its list.
         if (auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow)); focus && SUMMIT_IS_WEB_VIEW_WIDGET(focus)
@@ -705,7 +707,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             if (auto* tab = self->selectedTab(); tab && tab->loading())
                 browser().stop(*tab);
         }
-        auto shortcut = ExtensionKeys(keyval, state);
+        auto shortcut = ExtensionKeys(keyval, keycode, state);
         return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
     }), this);
     g_signal_connect(keys, "key-released", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint, GdkModifierType, BrowserWindow* self) {

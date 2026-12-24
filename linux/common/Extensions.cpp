@@ -618,6 +618,11 @@ void Extensions::refreshCommands(std::function<void()> done)
     });
 }
 
+bool Extensions::hasShortcut(const summit::ExtensionShortcutKeys& keys) const
+{
+    return fReady && summit::FindExtensionShortcut(fCommands, keys);
+}
+
 bool Extensions::handleShortcut(const summit::ExtensionShortcutKeys& keys, Window& window)
 {
     const auto* binding = summit::FindExtensionShortcut(fCommands, keys);

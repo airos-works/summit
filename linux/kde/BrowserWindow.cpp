@@ -691,6 +691,9 @@ std::optional<summit::ExtensionShortcutKeys> ExtensionKeys(const QKeyEvent& even
             if (code == qtKey)
                 key = ours;
         }
+        // Qt's codes of characters are their Unicode ones.
+        if (!key && code < Qt::Key_Escape)
+            key = summit::ShortcutKeyByPlace(event.nativeScanCode(), char32_t(code), modifiers);
     }
     // Media keys work alone; the others need Ctrl or Alt.
     if (!key || (key < Keys::MediaNextTrack && !(modifiers & (Keys::Command | Keys::Control))))
@@ -724,6 +727,13 @@ public:
             && (key->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier) {
             if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
             if (event->type() == QEvent::KeyPress) return window->window().cycleTab(key->modifiers() & Qt::ShiftModifier);
+        }
+        // Qt can take keys with Shift for those without it: on a French keyboard,
+        // whose digits need Shift, Ctrl+Shift+8 for Summit's Ctrl+8. The
+        // extension that has such keys gets them; Summit's own, such as KDE's
+        // Ctrl+Shift+, for its settings, are never an extension's.
+        if (event->type() == QEvent::ShortcutOverride && (key->modifiers() & Qt::ShiftModifier)) {
+            if (const auto keys = ExtensionKeys(*key); keys && browser().extensions().hasShortcut(*keys)) { event->accept(); return true; }
         }
         if (event->type() != QEvent::KeyPress) return false;
         if (key->key() == Qt::Key_Escape && window->window().endCycle(true)) return true;

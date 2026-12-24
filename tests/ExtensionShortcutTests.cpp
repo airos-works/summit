@@ -16,6 +16,19 @@ int main()
     CHECK(ExtensionShortcutText(*keys) == "Alt+Shift+D");
     CHECK(ExtensionShortcutLabel(*keys, "Alt", "Ctrl") == "Shift+Ctrl+D");
     CHECK(ExtensionShortcutLabel(*ParseExtensionShortcut("Ctrl+Period"), "Alt", "Ctrl") == "Alt+Period");
+    const unsigned plain = Keys::Command, shifted = Keys::Command | Keys::Shift;
+    // Shift+8 is "*" (US) or "(" (German), and Shift with comma "<" or ";".
+    CHECK(ShortcutKeyByPlace(17, '*', shifted) == '8' && ShortcutKeyByPlace(17, '(', shifted) == '8');
+    CHECK(ShortcutKeyByPlace(10, '!', shifted) == '1' && ShortcutKeyByPlace(19, ')', shifted) == '0' && ShortcutKeyByPlace(12, 0xa7, shifted) == '3');
+    CHECK(ShortcutKeyByPlace(59, '<', shifted) == ',' && ShortcutKeyByPlace(59, ';', shifted) == ',' && ShortcutKeyByPlace(60, ':', shifted) == '.');
+    // French: the digits need Shift, and ";" and ":" are keys of their own.
+    CHECK(ShortcutKeyByPlace(17, '_', plain) == '8' && ShortcutKeyByPlace(11, 0xe9, plain) == '2' && !ShortcutKeyByPlace(17, '8', shifted));
+    CHECK(!ShortcutKeyByPlace(59, ';', plain) && !ShortcutKeyByPlace(60, ':', plain) && !ShortcutKeyByPlace(60, '/', shifted) && !ShortcutKeyByPlace(58, '?', shifted));
+    // German: Ctrl+AltGr+8 is Ctrl+[.
+    CHECK(!ShortcutKeyByPlace(17, '[', plain));
+    // Ctrl+- on a French keyboard, Ctrl++ on a Swiss one.
+    CHECK(!ShortcutKeyByPlace(15, '-', plain) && !ShortcutKeyByPlace(10, '+', shifted) && ShortcutKeyByPlace(15, '-', Keys::Control) == '6');
+    CHECK(!ShortcutKeyByPlace(20, '_', shifted) && !ShortcutKeyByPlace(9, '!', shifted) && !ShortcutKeyByPlace(17, 0, shifted) && !ShortcutKeyByPlace(17, 'a', shifted));
     keys = ParseExtensionShortcut("F5");
     CHECK(keys && keys->key == Keys::F1 + 4 && !keys->modifiers && ExtensionShortcutText(*keys) == "F5");
     CHECK(ParseExtensionShortcut("Ctrl+F19") && !ParseExtensionShortcut("F20") && !ParseExtensionShortcut("F0"));

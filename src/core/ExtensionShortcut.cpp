@@ -72,6 +72,34 @@ std::optional<ExtensionShortcutKeys> ParseExtensionShortcut(const std::string& t
     return keys;
 }
 
+unsigned ShortcutKeyByPlace(unsigned keycode, char32_t typed, unsigned modifiers)
+{
+    const bool shift = modifiers & ExtensionShortcutKeys::Shift;
+    const auto oneOf = [typed](const char* characters) { return typed < 0x80 && std::string(characters).find(char(typed)) != std::string::npos; };
+    // A letter or digit says itself which key it is.
+    if (typed < '!' || (typed >= '0' && typed <= '9') || (typed >= 'A' && typed <= 'Z') || (typed >= 'a' && typed <= 'z'))
+        return 0;
+    // The row above the letters: 1 to 9, 0.
+    if (keycode >= 10 && keycode <= 19) {
+        // Without Shift these come with AltGr: a page may want Ctrl+[.
+        if (!shift && oneOf("[]{}\\|@#~^`"))
+            return 0;
+        // Ctrl zooms with these ("-" is a French 6, "+" a Swiss Shift+1).
+        if ((modifiers & ExtensionShortcutKeys::Command) && !(modifiers & ExtensionShortcutKeys::Control) && oneOf("+-="))
+            return 0;
+        return '0' + (keycode - 9) % 10;
+    }
+    if (!shift)
+        return 0;
+    // Beside M: "<" and ">" (US), ";" and ":" (German). A French comma types
+    // "?", and Ctrl+? is Summit's own.
+    if (keycode == 59 && (typed == '<' || typed == ';'))
+        return ',';
+    if (keycode == 60 && (typed == '>' || typed == ':'))
+        return '.';
+    return 0;
+}
+
 std::string ExtensionShortcutText(const ExtensionShortcutKeys& keys)
 {
     if (!valid(keys)) return {};

@@ -125,7 +125,7 @@ struct KeysGroup {
         g_object_set_data_full(G_OBJECT(dialog), "summit-capture", capture, [](gpointer data) { delete static_cast<Capture*>(data); });
         auto* keys = gtk_event_controller_key_new();
         gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
-        g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey* controller, guint keyval, guint, GdkModifierType state, Capture* capture) -> gboolean {
+        g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey* controller, guint keyval, guint keycode, GdkModifierType state, Capture* capture) -> gboolean {
             if (keyval == GDK_KEY_Escape) {
                 adw_dialog_close(ADW_DIALOG(capture->dialog));
                 return TRUE;
@@ -136,7 +136,7 @@ struct KeysGroup {
             if (!(state & (GDK_CONTROL_MASK | GDK_ALT_MASK)) && (keyval == GDK_KEY_Tab || keyval == GDK_KEY_ISO_Left_Tab || keyval == GDK_KEY_Return
                     || keyval == GDK_KEY_KP_Enter || keyval == GDK_KEY_space))
                 return FALSE;
-            const auto pressed = ExtensionKeys(keyval, state);
+            const auto pressed = ExtensionKeys(keyval, keycode, state);
             capture->keys = pressed ? summit::ExtensionShortcutText(*pressed) : std::string();
             const auto text = capture->keys.empty()
                 ? std::string("Use Ctrl or Alt, and Shift if you like, with a letter, a digit, an arrow, comma, period or space, or a function key.")
