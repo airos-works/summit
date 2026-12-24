@@ -48,6 +48,8 @@ public:
 
     // A download of a page in this window (or one made again).
     void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr);
+    // A file nobody has asked for yet, not of a Tor window (startSecure).
+    bool start(const std::string& url, bool isPrivate);
     // A file of a Tor window, over https first (#343).
     bool startSecure(std::shared_ptr<SecureFile>);
     // Newest first.
@@ -119,4 +121,9 @@ private:
     bool fQuitting = false, fFailed = false;
     ITaskbarList3* fTaskbar = nullptr;
 };
+
+std::filesystem::path downloadsFolder();
+// Puts a finished file in its place, with Windows' mark for files from the
+// internet (source: the address, or about:internet). Not on the main thread; COM is started there.
+bool saveFile(const std::filesystem::path& partial, const std::filesystem::path& target, const std::wstring& source, const std::stop_token&);
 }

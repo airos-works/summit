@@ -656,6 +656,7 @@ void Window::command(unsigned id)
         if (const auto files = chooseFiles(panel, Choose::Open, privateMode); !files.empty()) navigate(fileURL(files.front()));
         break;
     }
+    case SavePage: savePage(); break;
     case ZoomReset:
     case ZoomIn:
     case ZoomOut:

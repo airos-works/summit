@@ -22,11 +22,6 @@
 #include <WebKit/WKURLResponse.h>
 
 namespace summit::win {
-namespace {
-constexpr size_t kKept = 100;
-using State = DownloadStatus::State;
-DownloadList* shared;
-
 fs::path downloadsFolder()
 {
     PWSTR folder = nullptr;
@@ -51,6 +46,11 @@ bool saveFile(const fs::path& partial, const fs::path& target, const std::wstrin
     return ok && !stop.stop_requested()
         && MoveFileExW(partial.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
+
+namespace {
+constexpr size_t kKept = 100;
+using State = DownloadStatus::State;
+DownloadList* shared;
 
 // A file that is being downloaded is "{GUID}.download", which says nothing
 // about it. When everything stops at once (a power cut, all processes ended)
@@ -443,6 +443,17 @@ void DownloadList::retry(uint64_t id)
     // Asks again if there is still no https.
     if (item->secure) item->secure = std::make_shared<SecureFile>(item->secure->URL(), item->secure->From(), true);
     begin(id);
+}
+
+bool DownloadList::start(const std::string& url, bool isPrivate)
+{
+    auto address = adopt(WKURLCreateWithUTF8CString(url.c_str()));
+    auto download = adopt(WKSummitStartDownload(fApp.context.get(), fApp.dataStore(isPrivate), address.get()));
+    if (!download) return false;
+    track(download.get(), isPrivate, false);
+    WKRetain(download.get());
+    fAsking[download.get()].handle.reset(download.get());
+    return true;
 }
 
 void DownloadList::begin(uint64_t id)

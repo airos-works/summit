@@ -108,6 +108,7 @@ enum Command : unsigned {
     SharePage = 314, // Share.cpp
     KeepAbove = 316, // Links.cpp
     SiteInfo = 317, // Connection.cpp
+    SavePage = 318, // SavePage.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -514,6 +515,7 @@ struct Window {
     bool barMouse(UINT message, POINT client);
     void endBarDrag();
     bool dropOnBar(POINT client, const std::vector<PageRecord>&);
+    void savePage();
     std::shared_ptr<Sharing> sharing;
     void searchFor(Tab& from, const std::string& terms);
     // PageTools.cpp. The bars above the page while it is scrolled down

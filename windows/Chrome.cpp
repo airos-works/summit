@@ -772,6 +772,7 @@ void Window::menu(unsigned kind)
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");
         add(root, NewSmallWindow, (L"New s&mall window\t" + shortcutFor("new-small-window")).c_str());
         add(root, OpenFile, L"&Open file…\tCtrl+O");
+        add(root, SavePage, (L"Save pa&ge as…\t" + shortcutFor("save-page")).c_str(), tab() && tab()->page && !tab()->failed);
         separator(root);
         if (!compact) {
             auto tabMenu = submenu(L"T&abs");
