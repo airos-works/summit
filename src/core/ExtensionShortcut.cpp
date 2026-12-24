@@ -100,6 +100,12 @@ unsigned ShortcutKeyByPlace(unsigned keycode, char32_t typed, unsigned modifiers
     return 0;
 }
 
+unsigned TabOfShortcut(const ExtensionShortcutKeys& keys)
+{
+    const bool one = keys.modifiers == ExtensionShortcutKeys::Command || keys.modifiers == ExtensionShortcutKeys::Control;
+    return one && keys.key >= '1' && keys.key <= '9' ? keys.key - '0' : 0;
+}
+
 std::string ExtensionShortcutText(const ExtensionShortcutKeys& keys)
 {
     if (!valid(keys)) return {};

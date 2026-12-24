@@ -708,7 +708,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 browser().stop(*tab);
         }
         auto shortcut = ExtensionKeys(keyval, keycode, state);
-        return shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel);
+        if (!shortcut || !self->fModel)
+            return FALSE;
+        if (browser().extensions().handleShortcut(*shortcut, *self->fModel))
+            return TRUE;
+        const auto tab = keyval < '0' || keyval > '9' ? summit::TabOfShortcut(*shortcut) : 0;
+        if (tab)
+            self->fModel->selectNumber(int(tab));
+        return tab != 0;
     }), this);
     g_signal_connect(keys, "key-released", G_CALLBACK(+[](GtkEventControllerKey*, guint key, guint, GdkModifierType, BrowserWindow* self) {
         if (self->fModel && (key == GDK_KEY_Control_L || key == GDK_KEY_Control_R)) self->fModel->endCycle(false);

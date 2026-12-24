@@ -739,7 +739,14 @@ public:
         if (key->key() == Qt::Key_Escape && window->window().endCycle(true)) return true;
         if (window->switcherKey(key->key())) return true;
         auto keys = ExtensionKeys(*key);
-        return keys && browser().extensions().handleShortcut(*keys, window->window());
+        if (!keys)
+            return false;
+        if (browser().extensions().handleShortcut(*keys, window->window()))
+            return true;
+        const auto tab = key->key() < Qt::Key_0 || key->key() > Qt::Key_9 ? summit::TabOfShortcut(*keys) : 0;
+        if (tab)
+            window->window().selectNumber(int(tab));
+        return tab != 0;
     }
 };
 

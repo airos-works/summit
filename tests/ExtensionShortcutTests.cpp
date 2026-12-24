@@ -29,6 +29,8 @@ int main()
     // Ctrl+- on a French keyboard, Ctrl++ on a Swiss one.
     CHECK(!ShortcutKeyByPlace(15, '-', plain) && !ShortcutKeyByPlace(10, '+', shifted) && ShortcutKeyByPlace(15, '-', Keys::Control) == '6');
     CHECK(!ShortcutKeyByPlace(20, '_', shifted) && !ShortcutKeyByPlace(9, '!', shifted) && !ShortcutKeyByPlace(17, 0, shifted) && !ShortcutKeyByPlace(17, 'a', shifted));
+    CHECK(TabOfShortcut({ '1', Keys::Command }) == 1 && TabOfShortcut({ '9', Keys::Control }) == 9);
+    CHECK(!TabOfShortcut({ '0', Keys::Command }) && !TabOfShortcut({ '1', shifted }) && !TabOfShortcut({ '1', 0 }) && !TabOfShortcut({ 'a', Keys::Command }));
     keys = ParseExtensionShortcut("F5");
     CHECK(keys && keys->key == Keys::F1 + 4 && !keys->modifiers && ExtensionShortcutText(*keys) == "F5");
     CHECK(ParseExtensionShortcut("Ctrl+F19") && !ParseExtensionShortcut("F20") && !ParseExtensionShortcut("F0"));

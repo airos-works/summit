@@ -30,6 +30,10 @@ std::optional<ExtensionShortcutKeys> ParseExtensionShortcut(const std::string&);
 // the keyboard (X11's and Wayland's key codes); 0 for other keys. modifiers are those of
 // ExtensionShortcutKeys.
 unsigned ShortcutKeyByPlace(unsigned keycode, char32_t typed, unsigned modifiers);
+// The tab of Ctrl or Alt with a digit: 1 to 8, 9 for the last one; 0 for
+// other keys. The toolkits match these by what a key types; this is for
+// keyboards where that is no digit (#1012).
+unsigned TabOfShortcut(const ExtensionShortcutKeys&);
 // The engine's text for keys (commands.update()); empty when they cannot be
 // a shortcut: letters, digits and the like need Ctrl or Alt, and at most two
 // modifiers go with a key.
