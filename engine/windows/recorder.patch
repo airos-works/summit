@@ -1,0 +1,587 @@
+--- a/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp
++++ b/Source/WebCore/Modules/mediarecorder/MediaRecorder.cpp
+@@ -47,7 +47,7 @@
+ #include "MediaRecorderPrivateAVFImpl.h"
+ #endif
+ 
+-#if PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(LIBWEBRTC)
+ #include "MediaRecorderPrivateHaiku.h"
+ #endif
+ 
+@@ -113,7 +113,7 @@
+     std::unique_ptr<MediaRecorderPrivate> result = MediaRecorderPrivateAVFImpl::create(stream, options);
+ #elif USE(GSTREAMER)
+     std::unique_ptr<MediaRecorderPrivate> result = MediaRecorderPrivateGStreamer::create(stream, options);
+-#elif PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#elif (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(LIBWEBRTC)
+     std::unique_ptr<MediaRecorderPrivate> result = MediaRecorderPrivateHaiku::create(stream, options);
+ #else
+     std::unique_ptr<MediaRecorderPrivate> result;
+--- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateHaiku.cpp
++++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateHaiku.cpp
+@@ -18,7 +18,7 @@
+ #include "config.h"
+ #include "MediaRecorderPrivateHaiku.h"
+ 
+-#if ENABLE(MEDIA_RECORDER) && PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#if ENABLE(MEDIA_RECORDER) && (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(LIBWEBRTC)
+ 
+ #include "MIMEType.h"
+ #include "HaikuAudioData.h"
+@@ -39,14 +39,20 @@
+ #include <opus.h>
+ #include <vpx/vp8cx.h>
+ #include <vpx/vpx_encoder.h>
++#if PLATFORM(HAIKU)
+ #include <third_party/openh264/src/codec/api/wels/codec_api.h>
++#endif
+ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
+ 
++#if PLATFORM(WIN)
++#include "RecorderEncodersWin.h"
++#else
+ namespace webrtc {
+ // libopenh264.so.7 loads, and is the version this was built against
+ // (h264_encoder_haiku.cc, which also defines WelsCreateSVCEncoder).
+ bool IsOpenH264EncoderAvailableHaiku();
+ }
++#endif
+ 
+ namespace WebCore {
+ 
+@@ -58,9 +64,19 @@
+ static constexpr unsigned maximumQueuedVideoFrames = 4;
+ 
+ enum class VideoCodec : uint8_t { None, VP8, VP9, H264 };
+-// WebM (VP8/VP9, Opus) or fragmented MP4 (H.264, Opus), Safari's default.
++// AAC is only in MP4, and only where the system has an encoder (Windows).
++enum class AudioCodec : uint8_t { None, Opus, AAC };
++// WebM (VP8/VP9, Opus) or fragmented MP4 (H.264, Opus or AAC), Safari's default.
+ enum class Container : uint8_t { WebM, MP4 };
+ 
++#if PLATFORM(WIN)
++static bool hasH264Encoder() { return H264RecorderEncoderWin::isAvailable(); }
++static bool hasAACEncoder() { return AACRecorderEncoderWin::isAvailable(); }
++#else
++static bool hasH264Encoder() { return webrtc::IsOpenH264EncoderAvailableHaiku(); }
++static bool hasAACEncoder() { return false; }
++#endif
++
+ // ISO base media file boxes, big-endian.
+ class BoxWriter {
+ public:
+@@ -129,19 +145,21 @@
+ 
+ class HaikuWebMRecorder final : public ThreadSafeRefCounted<HaikuWebMRecorder, WTF::DestructionThread::Main> {
+ public:
+-    static Ref<HaikuWebMRecorder> create(Container container, VideoCodec codec, bool hasAudio, unsigned videoBitRate, unsigned audioBitRate, double videoFrameRate)
++    static Ref<HaikuWebMRecorder> create(Container container, VideoCodec codec, unsigned h264Profile, AudioCodec audioCodec, unsigned videoBitRate, unsigned audioBitRate, double videoFrameRate)
+     {
+-        return adoptRef(*new HaikuWebMRecorder(container, codec, hasAudio, videoBitRate, audioBitRate, videoFrameRate));
++        return adoptRef(*new HaikuWebMRecorder(container, codec, h264Profile, audioCodec, videoBitRate, audioBitRate, videoFrameRate));
+     }
+ 
+     ~HaikuWebMRecorder()
+     {
+         if (m_vpxReady)
+             vpx_codec_destroy(&m_vpx);
++#if PLATFORM(HAIKU)
+         if (m_h264) {
+             m_h264->Uninitialize();
+             WelsDestroySVCEncoder(m_h264);
+         }
++#endif
+         if (m_opus)
+             opus_encoder_destroy(m_opus);
+     }
+@@ -228,11 +246,12 @@
+     }
+ 
+ private:
+-    HaikuWebMRecorder(Container container, VideoCodec codec, bool hasAudio, unsigned videoBitRate, unsigned audioBitRate, double videoFrameRate)
++    HaikuWebMRecorder(Container container, VideoCodec codec, unsigned h264Profile, AudioCodec audioCodec, unsigned videoBitRate, unsigned audioBitRate, double videoFrameRate)
+         : m_queue(WorkQueue::create("Summit MediaRecorder"_s))
+         , m_container(container)
+         , m_videoCodec(codec)
+-        , m_hasAudio(hasAudio)
++        , m_h264Profile(h264Profile)
++        , m_audioCodec(audioCodec)
+         , m_videoBitRate(videoBitRate)
+         , m_audioBitRate(audioBitRate)
+         , m_videoFrameRate(videoFrameRate > 0 && videoFrameRate <= 240 ? videoFrameRate : 30)
+@@ -262,7 +281,7 @@
+             // H.264 parameter sets come with the first key frame.
+             if (m_videoCodec != VideoCodec::None)
+                 m_videoTrack = 1;
+-            if (m_hasAudio && ensureOpus())
++            if (ensureAudio())
+                 m_audioTrack = m_videoTrack + 1;
+             m_segmentStarted = true;
+             return true;
+@@ -284,7 +303,7 @@
+                 track->set_frame_rate(m_videoFrameRate);
+             }
+         }
+-        if (m_hasAudio && ensureOpus()) {
++        if (ensureAudio()) {
+             m_audioTrack = m_segment.AddAudioTrack(opusRate, opusChannels, 0);
+             if (auto* track = static_cast<mkvmuxer::AudioTrack*>(m_segment.GetTrackByNumber(m_audioTrack))) {
+                 track->set_codec_id(mkvmuxer::Tracks::kOpusCodecId);
+@@ -302,6 +321,21 @@
+         return true;
+     }
+ 
++    bool ensureAudio()
++    {
++#if PLATFORM(WIN)
++        if (m_audioCodec == AudioCodec::AAC) {
++            if (!m_aac && !std::exchange(m_aacFailed, true))
++                m_aac = AACRecorderEncoderWin::create(m_audioBitRate);
++            return !!m_aac;
++        }
++#endif
++        return m_audioCodec == AudioCodec::Opus && ensureOpus();
++    }
++
++    // Samples of a channel in one packet.
++    unsigned audioFrame() const { return m_audioCodec == AudioCodec::AAC ? 1024 : opusFrame; }
++
+     bool ensureOpus()
+     {
+         if (m_opus)
+@@ -323,9 +357,9 @@
+     {
+         if (m_vpxReady)
+             return true;
+-        vpx_codec_iface_t* interface = m_videoCodec == VideoCodec::VP9 ? vpx_codec_vp9_cx() : vpx_codec_vp8_cx();
++        vpx_codec_iface_t* codecInterface = m_videoCodec == VideoCodec::VP9 ? vpx_codec_vp9_cx() : vpx_codec_vp8_cx();
+         vpx_codec_enc_cfg_t config;
+-        if (vpx_codec_enc_config_default(interface, &config, 0))
++        if (vpx_codec_enc_config_default(codecInterface, &config, 0))
+             return false;
+         config.g_w = size.width();
+         config.g_h = size.height();
+@@ -338,7 +372,7 @@
+         config.kf_mode = VPX_KF_AUTO;
+         config.kf_max_dist = 300;
+         config.g_threads = std::min(std::max(WTF::numberOfProcessorCores() / 2, 1), 8);
+-        if (vpx_codec_enc_init(&m_vpx, interface, &config, 0))
++        if (vpx_codec_enc_init(&m_vpx, codecInterface, &config, 0))
+             return false;
+         if (m_videoCodec == VideoCodec::VP9) {
+             vpx_codec_control(&m_vpx, VP8E_SET_CPUUSED, 7);
+@@ -360,6 +394,13 @@
+                 m_videoSize = m_videoSize.transposedSize();
+         }
+         if (m_videoCodec == VideoCodec::H264) {
++#if PLATFORM(WIN)
++            // Windows' encoder takes 48 x 48 to 4096 x 2304.
++            if (!m_h264 && !m_videoSize.isEmpty()) {
++                double scale = std::min({ 1.0, 4096.0 / m_videoSize.width(), 2304.0 / m_videoSize.height() });
++                m_videoSize = { std::max<int>(48, m_videoSize.width() * scale), std::max<int>(48, m_videoSize.height() * scale) };
++            }
++#endif
+             // Even sizes: I420 chroma planes and the encoder want them.
+             m_videoSize = { m_videoSize.width() & ~1, m_videoSize.height() & ~1 };
+         }
+@@ -407,6 +448,74 @@
+         collectVideoPackets();
+     }
+ 
++#if PLATFORM(WIN)
++    bool ensureH264(IntSize size)
++    {
++        if (!m_h264 && !std::exchange(m_h264Failed, true))
++            m_h264 = H264RecorderEncoderWin::create(size.width(), size.height(), m_videoBitRate, m_videoFrameRate, m_h264Profile);
++        return !!m_h264;
++    }
++
++    H264RecorderEncoderWin::Output h264Output()
++    {
++        return [this](std::span<const uint8_t> data, int64_t pts, bool isKey) {
++            appendH264(data, pts, isKey);
++        };
++    }
++
++    void encodeH264(VideoFrameHaiku& picture, Seconds time)
++    {
++        int64_t pts = time.milliseconds();
++        if (pts <= m_lastVideoPts)
++            pts = m_lastVideoPts + 1;
++        m_lastVideoPts = pts;
++        H264RecorderEncoderWin::Plane planes[3];
++        for (unsigned plane = 0; plane < 3; ++plane)
++            planes[plane] = { picture.plane(plane).data, picture.plane(plane).stride };
++        m_h264->encode(planes, pts, h264Output());
++    }
++
++    // An Annex B picture: each NAL unit behind its length (the MP4 form);
++    // the parameter sets go to the track description.
++    void appendH264(std::span<const uint8_t> data, int64_t pts, bool isKey)
++    {
++        Vector<uint8_t> sample;
++        auto take = [&](std::span<const uint8_t> unit) {
++            while (!unit.empty() && !unit.back())
++                unit = unit.first(unit.size() - 1);
++            if (unit.empty())
++                return;
++            uint8_t type = unit[0] & 0x1f;
++            if (type == 7)
++                m_sps = Vector<uint8_t>(unit);
++            else if (type == 8)
++                m_pps = Vector<uint8_t>(unit);
++            else if (type != 9) { // access unit delimiters say nothing here
++                uint32_t size = unit.size();
++                uint8_t prefix[4] = { uint8_t(size >> 24), uint8_t(size >> 16), uint8_t(size >> 8), uint8_t(size) };
++                sample.append(std::span<const uint8_t>(prefix, 4));
++                sample.append(unit);
++            }
++        };
++        std::optional<size_t> start;
++        for (size_t index = 0; index + 2 < data.size(); ++index) {
++            if (data[index] || data[index + 1] || data[index + 2] != 1)
++                continue;
++            if (start)
++                take(data.subspan(*start, index - *start));
++            start = index + 3;
++            index += 2;
++        }
++        if (start)
++            take(data.subspan(*start));
++        if (sample.isEmpty())
++            return;
++        uint64_t timestamp = uint64_t(std::max<int64_t>(pts, 0)) * 1000000ull;
++        m_lastVideoTimestamp = timestamp;
++        m_videoPackets.append({ m_videoTrack, timestamp, isKey, WTF::move(sample) });
++        writePackets(false);
++    }
++#else
+     bool ensureH264(IntSize size)
+     {
+         if (m_h264)
+@@ -508,6 +617,7 @@
+         m_videoPackets.append({ m_videoTrack, timestamp, info.eFrameType == videoFrameTypeIDR, WTF::move(sample) });
+         writePackets(false);
+     }
++#endif
+ 
+     void collectVideoPackets()
+     {
+@@ -526,12 +636,12 @@
+ 
+     void encodeAudio(Vector<float>&& samples, unsigned channels, double rate, bool silent, Seconds time)
+     {
+-        if (m_finished || !ensureOpus())
++        if (m_finished || !ensureAudio())
+             return;
+         if (!m_audioAnchored) {
+             // Samples count from the first ones that came (after a pause, from
+             // the first ones after it).
+-            m_audioOrigin = time - Seconds(double(m_audioSamplesEncoded + m_audioFifo.size() / opusChannels) / opusRate);
++            m_audioOrigin = time - Seconds(double(m_audioSamplesTaken + m_audioFifo.size() / opusChannels) / opusRate);
+             m_audioAnchored = true;
+         }
+ 
+@@ -568,29 +678,50 @@
+ 
+     void encodeAudioFrames(bool flush)
+     {
+-        size_t chunk = opusFrame * opusChannels;
++        size_t chunk = audioFrame() * opusChannels;
+         if (flush && m_audioFifo.size() % chunk)
+             m_audioFifo.grow(m_audioFifo.size() + chunk - m_audioFifo.size() % chunk);
+-        uint8_t packet[4000];
+         size_t offset = 0;
++#if PLATFORM(WIN)
++        if (m_audioCodec == AudioCodec::AAC) {
++            // The encoder holds samples back; its packets come in order, one
++            // for each 1024 samples from the first.
++            auto take = [&](std::span<const uint8_t> packet) { appendAudioPacket(packet); };
++            offset = m_audioFifo.size() - m_audioFifo.size() % chunk;
++            m_audioSamplesTaken += offset / opusChannels;
++            m_aac->encode(m_audioFifo.span().first(offset), take);
++            if (flush)
++                m_aac->finish(take);
++            m_audioFifo.removeAt(0, offset);
++            writePackets(flush);
++            return;
++        }
++#endif
++        uint8_t packet[4000];
+         while (m_audioFifo.size() - offset >= chunk) {
+             int bytes = opus_encode_float(m_opus, m_audioFifo.span().subspan(offset).data(), opusFrame, packet, sizeof(packet));
+             offset += chunk;
++            m_audioSamplesTaken += opusFrame;
+             if (bytes <= 0) {
+                 m_audioSamplesEncoded += opusFrame;
+                 continue;
+             }
+-            auto timestamp = (m_audioOrigin + Seconds(double(m_audioSamplesEncoded) / opusRate)).nanoseconds();
+-            m_audioSamplesEncoded += opusFrame;
+-            uint64_t time = timestamp > 0 ? uint64_t(timestamp) : 0;
+-            m_lastAudioTimestamp = time;
+-            m_audioPackets.append({ m_audioTrack, time, true, Vector<uint8_t>(std::span<const uint8_t>(packet, bytes)) });
++            appendAudioPacket({ packet, static_cast<size_t>(bytes) });
+         }
+         if (offset)
+             m_audioFifo.removeAt(0, offset);
+         writePackets(flush);
+     }
+ 
++    void appendAudioPacket(std::span<const uint8_t> packet)
++    {
++        auto timestamp = (m_audioOrigin + Seconds(double(m_audioSamplesEncoded) / opusRate)).nanoseconds();
++        m_audioSamplesEncoded += audioFrame();
++        uint64_t time = timestamp > 0 ? uint64_t(timestamp) : 0;
++        m_lastAudioTimestamp = time;
++        m_audioPackets.append({ m_audioTrack, time, true, Vector<uint8_t>(packet) });
++    }
++
+     struct Packet {
+         uint64_t track { 0 };
+         uint64_t timestamp { 0 };
+@@ -641,7 +772,7 @@
+ 
+     static uint64_t toTimescale(uint64_t nanoseconds, uint32_t timescale)
+     {
+-        return static_cast<uint64_t>((static_cast<__uint128_t>(nanoseconds) * timescale) / 1000000000ull);
++        return nanoseconds / 1000000000ull * timescale + nanoseconds % 1000000000ull * timescale / 1000000000ull;
+     }
+ 
+     static void writeMatrix(BoxWriter& box)
+@@ -767,7 +898,7 @@
+                 box.end(avc1);
+             } else {
+                 // Opus in ISO BMFF (opus-codec.org/docs/opus_in_isobmff.html).
+-                size_t opus = box.begin("Opus");
++                size_t opus = box.begin(m_audioCodec == AudioCodec::AAC ? "mp4a" : "Opus");
+                 box.zeros(6);
+                 box.u16(1);
+                 box.zeros(8);
+@@ -776,14 +907,42 @@
+                 box.u16(0);
+                 box.u16(0);
+                 box.u32(opusRate << 16);
+-                size_t dOps = box.begin("dOps");
+-                box.u8(0);
+-                box.u8(opusChannels);
+-                box.u16(m_opusPreSkip);
+-                box.u32(opusRate);
+-                box.u16(0);
+-                box.u8(0);
+-                box.end(dOps);
++#if PLATFORM(WIN)
++                if (m_audioCodec == AudioCodec::AAC) {
++                    // ISO 14496-1: ES, decoder configuration (AAC, audio
++                    // stream) with the AudioSpecificConfig, SL (MP4 files).
++                    auto& configuration = m_aac->configuration();
++                    size_t esds = box.beginFull("esds", 0, 0);
++                    box.u8(3);
++                    box.u8(23 + configuration.size());
++                    box.u16(track);
++                    box.u8(0);
++                    box.u8(4);
++                    box.u8(15 + configuration.size());
++                    box.u8(0x40);
++                    box.u8(0x15);
++                    box.u24(0);
++                    box.u32(m_aac->bitRate());
++                    box.u32(m_aac->bitRate());
++                    box.u8(5);
++                    box.u8(configuration.size());
++                    box.bytes({ configuration.data(), configuration.size() });
++                    box.u8(6);
++                    box.u8(1);
++                    box.u8(2);
++                    box.end(esds);
++                }
++#endif
++                if (m_audioCodec == AudioCodec::Opus) {
++                    size_t dOps = box.begin("dOps");
++                    box.u8(0);
++                    box.u8(opusChannels);
++                    box.u16(m_opusPreSkip);
++                    box.u32(opusRate);
++                    box.u16(0);
++                    box.u8(0);
++                    box.end(dOps);
++                }
+                 box.end(opus);
+             }
+             box.end(stsd);
+@@ -875,8 +1034,8 @@
+                 m_mp4AudioDecodeTime = toTimescale(m_mp4AudioSamples[0].timestamp, opusRate);
+             run.decodeTime = m_mp4AudioDecodeTime;
+             for (size_t index = 0; index < audioCount; ++index)
+-                run.durations.append(opusFrame);
+-            m_mp4AudioDecodeTime += uint64_t(opusFrame) * audioCount;
++                run.durations.append(audioFrame());
++            m_mp4AudioDecodeTime += uint64_t(audioFrame()) * audioCount;
+             for (size_t index = 0; index < audioCount; ++index)
+                 run.samples.append(WTF::move(m_mp4AudioSamples[index]));
+             m_mp4AudioSamples.removeAt(0, audioCount);
+@@ -940,9 +1099,15 @@
+             vpx_codec_encode(&m_vpx, nullptr, -1, 1, 0, VPX_DL_REALTIME);
+             collectVideoPackets();
+         }
++#if PLATFORM(WIN)
++        if (m_h264)
++            m_h264->finish(h264Output());
++        if (m_aac && m_segmentStarted)
++            encodeAudioFrames(true);
++#endif
+         if (m_opus && m_segmentStarted)
+             encodeAudioFrames(true);
+-        if (!m_segmentStarted && m_videoCodec == VideoCodec::None && m_hasAudio)
++        if (!m_segmentStarted && m_videoCodec == VideoCodec::None)
+             startSegment();
+         writePackets(true);
+         if (m_container == Container::MP4)
+@@ -954,7 +1119,8 @@
+     const Ref<WorkQueue> m_queue;
+     const Container m_container;
+     const VideoCodec m_videoCodec;
+-    const bool m_hasAudio;
++    [[maybe_unused]] const unsigned m_h264Profile;
++    const AudioCodec m_audioCodec;
+     const unsigned m_videoBitRate;
+     const unsigned m_audioBitRate;
+     const double m_videoFrameRate;
+@@ -976,7 +1142,13 @@
+     IntSize m_videoSize;
+     vpx_codec_ctx_t m_vpx { };
+     bool m_vpxReady { false };
++#if PLATFORM(WIN)
++    std::unique_ptr<H264RecorderEncoderWin> m_h264;
++    std::unique_ptr<AACRecorderEncoderWin> m_aac;
++    bool m_aacFailed { false };
++#else
+     ISVCEncoder* m_h264 { nullptr };
++#endif
+     bool m_h264Failed { false };
+     Vector<uint8_t> m_sps;
+     Vector<uint8_t> m_pps;
+@@ -1003,6 +1175,8 @@
+     double m_resamplePosition { 0 };
+     bool m_audioAnchored { false };
+     Seconds m_audioOrigin;
++    // Given to the encoder, and in packets it gave back.
++    uint64_t m_audioSamplesTaken { 0 };
+     uint64_t m_audioSamplesEncoded { 0 };
+     Deque<Packet> m_videoPackets;
+     Deque<Packet> m_audioPackets;
+@@ -1019,7 +1193,8 @@
+ struct RecorderConfiguration {
+     Container container { Container::WebM };
+     VideoCodec videoCodec { VideoCodec::None };
+-    bool hasAudio { false };
++    unsigned h264Profile { 66 };
++    AudioCodec audioCodec { AudioCodec::None };
+     String mimeType;
+ };
+ 
+@@ -1031,30 +1206,45 @@
+     if (container == "audio/webm"_s || container == "audio/mp4"_s)
+         hasVideo = false;
+     bool mp4 = container.endsWith("/mp4"_s);
+-    // MP4 video is H.264 from OpenH264, which air/OS ships; without it
+-    // there is no MP4 video.
+-    if (mp4 && hasVideo && !webrtc::IsOpenH264EncoderAvailableHaiku())
++    // MP4 video is H.264, from OpenH264, which air/OS ships, or from Windows;
++    // without an encoder there is no MP4 video.
++    if (mp4 && hasVideo && !hasH264Encoder())
+         return std::nullopt;
+ 
+     RecorderConfiguration configuration;
+     configuration.container = mp4 ? Container::MP4 : Container::WebM;
+     configuration.videoCodec = hasVideo ? (mp4 ? VideoCodec::H264 : VideoCodec::VP8) : VideoCodec::None;
+-    configuration.hasAudio = hasAudio;
+-    bool askedForAudio = false;
++    // AAC plays in more programs than Opus in MP4.
++    configuration.audioCodec = !hasAudio ? AudioCodec::None : mp4 && hasAACEncoder() ? AudioCodec::AAC : AudioCodec::Opus;
++    auto h264Codec = "avc1.42E01F"_str; // Constrained Baseline
+     for (auto& codec : requestedCodecs) {
+         auto name = codec.convertToASCIILowercase();
+         if (!mp4 && (name == "vp8"_s || name == "vp8.0"_s))
+             configuration.videoCodec = hasVideo ? VideoCodec::VP8 : VideoCodec::None;
+         else if (!mp4 && (name == "vp9"_s || name.startsWith("vp09"_s) || name == "vp9.0"_s))
+             configuration.videoCodec = hasVideo ? VideoCodec::VP9 : VideoCodec::None;
+-        else if (mp4 && (name.startsWith("avc1"_s) || name == "h264"_s))
++        else if (mp4 && (name.startsWith("avc1"_s) || name == "h264"_s)) {
+             configuration.videoCodec = hasVideo ? VideoCodec::H264 : VideoCodec::None;
+-        else if (name == "opus"_s)
+-            askedForAudio = true;
++#if PLATFORM(WIN)
++            // Windows writes the profile that was asked for.
++            if (name.length() == 11 && name[4] == '.') {
++                if (name.substring(5, 2) == "4d"_s)
++                    configuration.h264Profile = 77;
++                else if (name.substring(5, 2) == "64"_s)
++                    configuration.h264Profile = 100;
++                else if (name.substring(5, 2) != "42"_s)
++                    return std::nullopt;
++                h264Codec = codec;
++            } else if (name != "avc1"_s && name != "h264"_s)
++                return std::nullopt;
++#endif
++        } else if (name == "opus"_s)
++            configuration.audioCodec = hasAudio ? AudioCodec::Opus : AudioCodec::None;
++        else if (mp4 && (name == "mp4a.40.2"_s || name == "mp4a.40.02"_s) && hasAACEncoder())
++            configuration.audioCodec = hasAudio ? AudioCodec::AAC : AudioCodec::None;
+         else
+             return std::nullopt;
+     }
+-    UNUSED_PARAM(askedForAudio);
+ 
+     StringBuilder codecs;
+     if (configuration.videoCodec == VideoCodec::VP8)
+@@ -1062,9 +1252,9 @@
+     else if (configuration.videoCodec == VideoCodec::VP9)
+         codecs.append("vp9"_s);
+     else if (configuration.videoCodec == VideoCodec::H264)
+-        codecs.append("avc1.42E01F"_s); // Constrained Baseline
+-    if (configuration.hasAudio)
+-        codecs.append(codecs.isEmpty() ? ""_s : ","_s, "opus"_s);
++        codecs.append(h264Codec);
++    if (configuration.audioCodec != AudioCodec::None)
++        codecs.append(codecs.isEmpty() ? ""_s : ","_s, configuration.audioCodec == AudioCodec::AAC ? "mp4a.40.2"_s : "opus"_s);
+     auto type = configuration.videoCodec != VideoCodec::None ? (mp4 ? "video/mp4"_s : "video/webm"_s) : (mp4 ? "audio/mp4"_s : "audio/webm"_s);
+     configuration.mimeType = makeString(type, codecs.isEmpty() ? ""_s : "; codecs="_s, codecs.toString());
+     return configuration;
+@@ -1083,13 +1273,13 @@
+     if (!mimeType && !options.mimeType.isEmpty())
+         return nullptr;
+     auto configuration = configurationFor(mimeType ? mimeType->essence() : String { }, mimeType ? mimeType->codecs() : Vector<String> { }, !!tracks.videoTrack, !!tracks.audioTrack);
+-    if (!configuration || (configuration->videoCodec == VideoCodec::None && !configuration->hasAudio))
++    if (!configuration || (configuration->videoCodec == VideoCodec::None && configuration->audioCodec == AudioCodec::None))
+         return nullptr;
+     auto bitRates = computeBitRates(options, &stream);
+     double frameRate = 0;
+     if (RefPtr videoTrack = tracks.videoTrack.get())
+         frameRate = videoTrack->settings().frameRate();
+-    auto recorder = HaikuWebMRecorder::create(configuration->container, configuration->videoCodec, configuration->hasAudio, bitRates.video, bitRates.audio, frameRate);
++    auto recorder = HaikuWebMRecorder::create(configuration->container, configuration->videoCodec, configuration->h264Profile, configuration->audioCodec, bitRates.video, bitRates.audio, frameRate);
+     auto result = makeUnique<MediaRecorderPrivateHaiku>(stream, options, WTF::move(recorder));
+     result->m_mimeType = configuration->mimeType;
+     return result;
+--- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateHaiku.h
++++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateHaiku.h
+@@ -17,7 +17,7 @@
+ 
+ #pragma once
+ 
+-#if ENABLE(MEDIA_RECORDER) && PLATFORM(HAIKU) && USE(LIBWEBRTC)
++#if ENABLE(MEDIA_RECORDER) && (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(LIBWEBRTC)
+ 
+ #include "MediaRecorderPrivate.h"
+ #include "MediaRecorderPrivateOptions.h"
+@@ -29,7 +29,7 @@
+ 
+ // MediaRecorder on Haiku: WebM with VP8 or VP9 (libvpx) and Opus, encoded on
+ // a work queue of its own and muxed as it goes (libwebm), all from the
+-// libwebrtc tree.
++// libwebrtc tree. On Windows too, with its own H.264 and AAC for MP4.
+ class MediaRecorderPrivateHaiku final : public MediaRecorderPrivate {
+     WTF_MAKE_TZONE_ALLOCATED(MediaRecorderPrivateHaiku);
+ public:
