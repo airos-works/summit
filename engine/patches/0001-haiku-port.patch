@@ -49640,7 +49640,7 @@ index 4f0457bab5765eba9fbbc7ff526d397bf945d21d..45c34f15d2fb3e4a893b9a257c3399da
      bool m_isTypeObserver { false };
      bool m_hasNavigationTiming { false };
 diff --git a/Source/WebCore/page/PointerCaptureController.cpp b/Source/WebCore/page/PointerCaptureController.cpp
-index b14585807934f0acc736baf1b12b346cc69375b9..c7635a2695623b7fd85021a968eed3a29cabae1a 100644
+index b14585807934f0acc736baf1b12b346cc69375b9..2a5db6d114ee987e5bb01553eff6829b77deacc4 100644
 --- a/Source/WebCore/page/PointerCaptureController.cpp
 +++ b/Source/WebCore/page/PointerCaptureController.cpp
 @@ -32,6 +32,7 @@
@@ -49725,7 +49725,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..c7635a2695623b7fd85021a968eed3a2
  #endif
  
      dispatchEvent(pointerEvent, &target);
-@@ -531,6 +552,50 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
+@@ -531,10 +552,59 @@ void PointerCaptureController::clearUnmatchedMouseDown(PointerID pointerID)
          capturingData->pointerIsPressed = false;
  }
  
@@ -49776,7 +49776,16 @@ index b14585807934f0acc736baf1b12b346cc69375b9..c7635a2695623b7fd85021a968eed3a2
  RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const MouseEvent& mouseEvent, PointerID pointerId, const String& pointerType)
  {
      // If we already have known touches then we cannot dispatch a mouse event,
-@@ -548,14 +613,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
+     // for instance in the case of a long press to initiate a system drag.
++#if USE(SUMMIT)
++    // But contextmenu, or the first long press on a page opened no menu (summit#960): the finger is down, and a cancel
++    // may come after the right click. As in Chrome, the page gets no other event of that click.
++    if (mouseEvent.type() != eventNames().contextmenuEvent)
++#endif
+     for (auto& capturingData : borrow(m_activePointerIdsToCapturingData).values()) {
+         if (capturingData->pointerType == touchPointerEventType() && capturingData->state == CapturingData::State::Ready)
+             return nullptr;
+@@ -548,14 +618,7 @@ RefPtr<PointerEvent> PointerCaptureController::pointerEventForMouseEvent(const M
  
      auto newButton = mouseEvent.button();
      std::expected<MouseButton, MouseButtonState> previousMouseButton = capturingData ? capturingData->previousMouseButton : std::unexpected { MouseButtonState::PointerHasNotChanged };
@@ -49792,7 +49801,7 @@ index b14585807934f0acc736baf1b12b346cc69375b9..c7635a2695623b7fd85021a968eed3a2
  
      // https://w3c.github.io/pointerevents/#chorded-button-interactions
      // Some pointer devices, such as mouse or pen, support multiple buttons. In the Mouse Event model, each button
-@@ -771,28 +829,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
+@@ -771,28 +834,27 @@ void PointerCaptureController::processPendingPointerCapture(PointerID pointerId)
      // 1. If the pointer capture target override for this pointer is set and is not equal to the pending pointer capture target override,
      // then fire a pointer event named lostpointercapture at the pointer capture target override node.
      if (auto targetOverride = capturingData->targetOverride; targetOverride && targetOverride != pendingTargetOverride) {
