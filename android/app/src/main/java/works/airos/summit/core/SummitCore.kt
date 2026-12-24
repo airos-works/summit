@@ -101,6 +101,12 @@ object SummitCore {
   @JvmStatic external fun editedFormScript(): String
   @JvmStatic external fun forgetExtensionSearchEngine(identifier: String): Boolean
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
+  /** Page zoom, kept for each site; 1 is 100 %. */
+  @JvmStatic external fun pageZoom(url: String): Double
+  @JvmStatic external fun setPageZoom(url: String, zoom: Double)
+  @JvmStatic external fun nextZoom(zoom: Double, direction: Int): Double
+  @JvmStatic external fun zoomLabel(zoom: Double): String
+  @JvmStatic external fun compatibilitySites(): String
   @JvmStatic external fun translationTarget(locale: String, privateTab: Boolean, manual: Boolean): String
   @JvmStatic external fun pageTranslation(text: ByteArray, address: String, language: String, registry: String): String
   @JvmStatic external fun neverTranslate(url: String, never: Boolean)

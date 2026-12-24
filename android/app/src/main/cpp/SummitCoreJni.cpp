@@ -42,6 +42,7 @@
 #include "core/Suggest.h"
 #include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
+#include "core/Zoom.h"
 
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
@@ -1383,7 +1384,8 @@ SUMMIT_JNI(jstring, shieldChoices)(JNIEnv* env, jclass, jstring originString)
     };
     const int agent = index(summit::SiteUserAgentChoices(), choices.shields.userAgent, 0);
     const int fonts = index(summit::WebFontChoices(), choices.shields.webFonts, -1);
-    return ToJava(env, json({ { "site", site }, { "off", choices.shields.off }, { "blocking", choices.shields.blocking },
+    return ToJava(env, json({ { "site", site }, { "off", choices.shields.off || choices.shields.compatibility }, { "compatibility", choices.shields.compatibility },
+        { "blocking", choices.shields.blocking },
         { "blockerOff", choices.blockerOff }, { "cookieNoticesShown", choices.shields.cookieNoticesShown },
         { "scriptsOff", choices.shields.scriptsOff }, { "httpsOnly", choices.shields.httpsOnly },
         { "hardened", choices.shields.hardened }, { "hardenedOff", choices.shields.hardenedOff },
@@ -1432,6 +1434,43 @@ SUMMIT_JNI(jstring, changeShield)(JNIEnv* env, jclass, jstring originString, jst
     for (const auto& [policy, value] : summit::ShieldSitePolicies(choices))
         policies.push_back({ policy, value });
     return ToJava(env, json({ { "site", site }, { "policies", policies } }).dump());
+}
+
+// Page zoom (core/Zoom.h), kept for each site as on the desktops: 1 for the
+// sites that have none.
+SUMMIT_JNI(jdouble, pageZoom)(JNIEnv* env, jclass, jstring url)
+{
+    std::lock_guard lock(gLock);
+    const auto zoom = gProfile.siteZoom.find(summit::ZoomKey(ToString(env, url)));
+    return zoom != gProfile.siteZoom.end() ? zoom->second : 1;
+}
+
+SUMMIT_JNI(void, setPageZoom)(JNIEnv* env, jclass, jstring url, jdouble zoom)
+{
+    std::lock_guard lock(gLock);
+    const auto key = summit::ZoomKey(ToString(env, url));
+    if (key.empty()) return;
+    if (summit::IsDefaultZoom(zoom)) gProfile.siteZoom.erase(key);
+    else gProfile.siteZoom[key] = std::clamp(double(zoom), summit::kMinimumZoom, summit::kMaximumZoom);
+    if (gOpen && gWritable) gProfileWriter.Schedule(gProfile, gProfilePath);
+}
+
+// The step above or below (direction 1 or -1).
+SUMMIT_JNI(jdouble, nextZoom)(JNIEnv*, jclass, jdouble zoom, jint direction)
+{
+    return summit::NextZoomLevel(zoom, direction);
+}
+
+SUMMIT_JNI(jstring, zoomLabel)(JNIEnv* env, jclass, jdouble zoom)
+{
+    return ToJava(env, summit::ZoomLabel(zoom));
+}
+
+// The sites in Compatibility mode (#628), where no extension runs.
+SUMMIT_JNI(jstring, compatibilitySites)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, json(gProfile.CompatibilitySites()).dump());
 }
 
 // Every site's choices for the engine at start: [[site, policy, state]].

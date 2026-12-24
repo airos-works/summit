@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -195,6 +196,11 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
       browser.reloadForLayout(tab)
       onDismiss()
     }
+    if (tab.live && !tab.crashed) MenuRowLayout(SummitIcons.Search, "Zoom", false, {
+      IconButton(onClick = { browser.stepZoom(tab, -1) }) { Icon(SummitIcons.Remove, "Zoom out") }
+      TextButton(onClick = { browser.stepZoom(tab, 0) }) { Text(SummitCore.zoomLabel(tab.zoom)) }
+      IconButton(onClick = { browser.stepZoom(tab, 1) }) { Icon(SummitIcons.Add, "Zoom in") }
+    }, Modifier)
     val extra = buildList<Triple<ImageVector, String, () -> Unit>> {
       if (web) add(Triple(SummitIcons.ReadingList, "Add to Reading List") { SummitCore.addToReadingList(tab.url, tab.title); Unit })
       // Since Last Visit: the next visit shows what changed since now.

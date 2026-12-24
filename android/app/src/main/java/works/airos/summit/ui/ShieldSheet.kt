@@ -77,6 +77,8 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
   // Private and Tor tabs keep their protections up (#463) and save nothing about the sites they visit: the site's
   // choices are made in normal tabs.
   val forced = tab.private || tab.tor
+  // Only a site in Compatibility mode (#628) has it: its shields are down with it, and stay so for its switch.
+  val compatibility = !forced && choices.optBoolean("compatibility")
   var advanced by remember { mutableStateOf(false) }
   var forgetting by remember { mutableStateOf(false) }
 
@@ -93,13 +95,17 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
       Text(site.ifEmpty { "This page" }, style = MaterialTheme.typography.titleMedium)
       Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Shields for this site", modifier = Modifier.weight(1f).padding(end = 12.dp))
-        Switch(checked = up, enabled = !forced && blocker.level() != "off" && site.isNotEmpty(), onCheckedChange = { on ->
+        Switch(checked = up, enabled = !forced && !compatibility && blocker.level() != "off" && site.isNotEmpty(), onCheckedChange = { on ->
           change("shields", if (on) -1 else 0)
         })
       }
+      if (!forced && site.isNotEmpty()) SiteSwitch("Compatibility mode for this site",
+        if (compatibility) "Cookie and fingerprinting protection and the site's user agent and font choices are off too."
+        else "For a site that does not work.", compatibility) { change("compatibility", if (it) 1 else -1) }
       if (forced) Note("Private tabs always block trackers and keep this site's protections up. Choices for the site are made in normal tabs.")
       when {
         !forced && blocker.level() == "off" -> Note("Blocking trackers and ads is off in Settings.")
+        compatibility -> Note("Compatibility mode: nothing is blocked and no extension runs on this site.")
         !up -> Note("Shields are down: this site loads everything.")
         else -> {
           val stopped = protections.optInt("stopped")

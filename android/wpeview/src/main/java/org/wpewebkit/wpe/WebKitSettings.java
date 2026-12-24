@@ -83,6 +83,10 @@ public final class WebKitSettings {
     public boolean getZoomTextOnly() { return nativeGetZoomTextOnly(mNativePtr); }
     public void setZoomTextOnly(boolean zoomTextOnly) { nativeSetZoomTextOnly(mNativePtr, zoomTextOnly); }
 
+    /** Summit: the smallest size text is drawn at, in CSS pixels; 0 for none. */
+    public int getMinimumFontSize() { return nativeGetMinimumFontSize(mNativePtr); }
+    public void setMinimumFontSize(int pixels) { nativeSetMinimumFontSize(mNativePtr, pixels); }
+
     /** Summit: whether the page runs JavaScript (a site's "Block scripts" turns it off). */
     public boolean getJavaScriptEnabled() { return nativeGetJavaScriptEnabled(mNativePtr); }
     public void setJavaScriptEnabled(boolean enabled) { nativeSetJavaScriptEnabled(mNativePtr, enabled); }
@@ -117,4 +121,6 @@ public final class WebKitSettings {
     private native void nativeSetJavaScriptEnabled(long nativePtr, boolean enabled);
     private native boolean nativeGetZoomTextOnly(long nativePtr);
     private native void nativeSetZoomTextOnly(long nativePtr, boolean zoomTextOnly);
+    private native int nativeGetMinimumFontSize(long nativePtr);
+    private native void nativeSetMinimumFontSize(long nativePtr, int pixels);
 }

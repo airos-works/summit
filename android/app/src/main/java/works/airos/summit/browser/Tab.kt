@@ -126,6 +126,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var autoDiscardable = true
   var successorId = 0L
   var zoomMode = "automatic"
+  /** The page's zoom, 1 for 100 %. */
+  var zoom by mutableStateOf(1.0)
   /**
    * A Tor tab's address that waits for tor to connect (#357): the tab shows the Tor page (summit:tor) until then, and
    * nothing it loads goes out before.

@@ -49,9 +49,24 @@ object KeyboardShortcuts {
     // Tab stays within a page, so a key opens the buttons' lists (#829).
     add(Shortcut("List of earlier pages", KeyEvent.KEYCODE_DPAD_LEFT, ALT or SHIFT) { b -> b.showPageRequests++; b.pagesAsked = false })
     add(Shortcut("List of later pages", KeyEvent.KEYCODE_DPAD_RIGHT, ALT or SHIFT) { b -> b.showPageRequests++; b.pagesAsked = true })
+    add(Shortcut("Add bookmark", KeyEvent.KEYCODE_D, CTRL) { b -> command(b, "bookmark") })
+    add(Shortcut("History", KeyEvent.KEYCODE_H, CTRL) { b -> command(b, "show-history") })
+    add(Shortcut("Downloads", KeyEvent.KEYCODE_J, CTRL) { b -> command(b, "downloads") })
+    // "+" is a key of its own, needs Shift, or is on the number pad.
+    for ((key, modifiers) in listOf(KeyEvent.KEYCODE_EQUALS to CTRL, KeyEvent.KEYCODE_EQUALS to (CTRL or SHIFT),
+        KeyEvent.KEYCODE_PLUS to CTRL, KeyEvent.KEYCODE_NUMPAD_ADD to CTRL))
+      add(Shortcut("Zoom in", key, modifiers) { b -> b.selected?.let { b.stepZoom(it, 1) } })
+    for (key in listOf(KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT))
+      add(Shortcut("Zoom out", key, CTRL) { b -> b.selected?.let { b.stepZoom(it, -1) } })
+    for (key in listOf(KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0))
+      add(Shortcut("Actual size", key, CTRL) { b -> b.selected?.let { b.stepZoom(it, 0) } })
     for (n in 1..8)
       add(Shortcut("Tab $n", KeyEvent.KEYCODE_1 + n - 1, CTRL) { b -> selectTab(b, n - 1) })
     add(Shortcut("Last tab", KeyEvent.KEYCODE_9, CTRL) { b -> selectTab(b, -1) })
+  }
+
+  private fun command(browser: Browser, id: String) {
+    browser.selected?.let { browser.commands.run(it, id) }
   }
 
   private fun focusAddress(browser: Browser) {

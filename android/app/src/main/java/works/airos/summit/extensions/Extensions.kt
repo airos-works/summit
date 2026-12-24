@@ -297,6 +297,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
     Thread {
       context.cacheDir.listFiles { file -> file.name.startsWith("WebKitPackage-") }?.forEach { it.deleteRecursively() }
     }.apply { priority = Thread.MIN_PRIORITY }.start()
+    // Compatibility mode's sites (#628): no extension runs there.
+    val compatible = JSONArray(SummitCore.compatibilitySites())
+    for (i in 0 until compatible.length()) setOffForSite(compatible.getString(i), true)
     reloadCatalog()
     // The bookmarks as they are now; their later changes are reported.
     SummitCore.bookmarkChanges()
@@ -495,6 +498,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }.getOrDefault(0L)
   }
   private var startDelayed = false
+
+  /** No extension runs on the site, or they do again (Compatibility mode, #628). */
+  internal fun setOffForSite(site: String, off: Boolean) {
+    if (ready && site.isNotEmpty()) call(JSONObject().put("op", "setExtensionsOffForSite").put("site", site).put("off", off))
+  }
 
   private fun loadNextAtStartup() {
     if (startDelay > 0 && !startDelayed) {
@@ -2123,7 +2131,11 @@ class Extensions(private val context: Context, private val browser: Browser) {
           tab.zoomMode == "disabled" -> respond("B_NOT_ALLOWED", error = "Zooming is turned off for this tab.")
           page == null || !ExtensionsNative.setPageZoom(page.engineHandle, zoom) ->
             respond("B_NOT_SUPPORTED", error = "This version of Summit cannot zoom pages.")
-          else -> respond("B_OK")
+          else -> {
+            // Kept for the site, as the person's own (#950).
+            if (tab.page != null) browser.setZoom(tab, if (zoom > 0) zoom else 1.0)
+            respond("B_OK")
+          }
         }
       }
       BrowserCodes.BROWSER_SET_PINNED -> {

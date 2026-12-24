@@ -65,7 +65,13 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "add-search-engine" to { tab -> browser.engines.offer(tab) },
     "capture-visible" to { tab -> browser.capture.visible(tab) },
     "capture-page" to { tab -> browser.capture.full(tab) },
-    "bookmark" to { tab -> if (!SummitCore.isBookmarked(tab.url)) SummitCore.toggleBookmark(tab.url, tab.title) },
+    "bookmark" to { tab ->
+      if (tab.url.startsWith("http") && !SummitCore.isBookmarked(tab.url)) {
+        SummitCore.toggleBookmark(tab.url, tab.title)
+        browser.extensions.bookmarksChanged()
+        browser.showBarMessage(Browser.BarMessage("Bookmark added"))
+      }
+    },
     "add-reading-list" to { tab -> SummitCore.addToReadingList(tab.url, tab.title) },
     "copy-clean-link" to { tab -> copy(browser.privacy.cleanLink(tab.url)) },
     "copy-address" to { tab -> copy(browser.privacy.copiedAddress(tab, tab.url)) },
@@ -90,7 +96,12 @@ class AddressCommands(private val browser: Browser, private val context: Context
       AddressNative.commandPicked(typed, row.command)
       SummitCore.save()
     }
-    actions[row.command]?.invoke(tab) ?: screen?.invoke(row.command)
+    run(tab, row.command)
+  }
+
+  /** A command by its id, for a key. */
+  fun run(tab: Tab, id: String) {
+    actions[id]?.invoke(tab) ?: screen?.invoke(id)
   }
 
   private fun copy(text: String) {

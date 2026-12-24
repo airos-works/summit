@@ -443,6 +443,19 @@ profile format matches the compiler's.
   key, Shift+F10 or Alt+Down on them, or Alt+Shift+Left and Right anywhere)
   list the pages there, the nearest first
   (#829). Icons are the ones the tab has shown since Summit started.
+- **Zoom** (#950), in the page's menu and with Ctrl and +, - or 0: the shared
+  steps, kept for the site in `profile.json` (`siteZoom`) as on the desktops
+  ([private windows, zoom](browser-privacy.md#zoom)). It zooms the whole page
+  and lays it out again, unlike the pinch, and goes on top of Android's font
+  size. A private or Tor tab's zoom is its own and is not saved.
+- **Smallest text size** (#950), in Settings › Tabs and appearance: text
+  smaller than that is drawn at it (`minimumFontSize`). Tor tabs keep the
+  page's sizes, which are part of what a site could tell visitors apart by.
+- **Compatibility mode for this site** (#628, #950) is in the shield's panel;
+  what it turns off is the same as elsewhere
+  ([content blocker](content-blocker.md#compatibility-mode-628)).
+- **Keys** (#950): Ctrl+D adds a bookmark, Ctrl+H shows the history, Ctrl+J
+  the downloads. Meta+/ lists all of them.
 - **Ctrl+Enter and Alt+Enter** in the address field (#824): see
   [the browser's interface](browser-ui.md).
 - **Saving fails** (#837), for example as the storage is full: the shared

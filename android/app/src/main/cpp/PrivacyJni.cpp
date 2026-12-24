@@ -683,7 +683,7 @@ SUMMIT_PRIVACY_JNI(jstring, filterNavigation)(JNIEnv* env, jclass, jstring urlSt
         if (!isPrivate) {
             // Sites that keep their parameters (the shield's choice, #324), and those whose shields are down.
             for (const auto& [site, shields] : gProfile.siteShields) {
-                if (shields.linkTrackingKept || shields.off)
+                if (shields.linkTrackingKept || shields.off || shields.compatibility)
                     keptSites.insert(site);
             }
         }

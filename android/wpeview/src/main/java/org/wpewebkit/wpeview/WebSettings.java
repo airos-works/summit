@@ -58,6 +58,7 @@ public class WebSettings {
     private boolean javaScriptEnabled = true;
     private int autoplayPolicy = AUTOPLAY_DEFAULT;
     private int globalPrivacyControl = -1;
+    private int minimumFontSize;
 
     // Autoplay policies for setAutoplayPolicy(): WebKit's own (GLib's: without sound), media start by themselves,
     // muted media do, or none do.
@@ -137,6 +138,7 @@ public class WebSettings {
         disableWebSecurity = settings.getDisableWebSecurity();
         audiblePlaybackRequiresPageVisibility = settings.getAudiblePlaybackRequiresPageVisibility();
         javaScriptEnabled = settings.getJavaScriptEnabled();
+        minimumFontSize = settings.getMinimumFontSize();
         settings = null;
         webView = null;
         followingFontScale.remove(this);
@@ -154,6 +156,15 @@ public class WebSettings {
             settings.setUserAgentString(userAgent);
         else
             this.userAgent = userAgent;
+    }
+
+    /** Summit: the smallest size the text of pages is drawn at, in CSS pixels; 0, the default, for none. */
+    public int getMinimumFontSize() { return settings != null ? settings.getMinimumFontSize() : minimumFontSize; }
+    public void setMinimumFontSize(int pixels) {
+        if (settings != null)
+            settings.setMinimumFontSize(pixels);
+        else
+            minimumFontSize = pixels;
     }
 
     /**

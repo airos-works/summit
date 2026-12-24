@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,6 +111,16 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       Toggle("Bookmarks bar", "showBookmarksBar", "Show the Bookmarks Bar folder above the vertical tabs.")
       Toggle("Dark pages", "darkPages", "With Android’s dark theme, show sites without a dark version dark. A site can be left alone in the menu under More.") {
         browser.darkPages.changed()
+      }
+      // The desktops' Preferences have the same sizes (#950).
+      val sizes = listOf(0, 9, 10, 11, 12, 14, 16, 18, 20, 24)
+      var smallest by remember { mutableIntStateOf(SummitCore.number("minimumFontSize")) }
+      ChoiceRow("Smallest text size", sizes.map { if (it == 0) "None" else "$it pixels" }, sizes.indexOf(smallest).coerceAtLeast(0),
+        Modifier.padding(horizontal = 16.dp)) {
+        smallest = sizes[it]
+        SummitCore.setSetting("minimumFontSize", smallest.toString())
+        SummitCore.save()
+        for (tab in browser.tabs) browser.applySettings(tab)
       }
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
       Heading("Tab behavior")

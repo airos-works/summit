@@ -1652,6 +1652,7 @@ class Browser private constructor(private val appContext: Context) {
         tab.committedUrl = url
         tab.hasPage = true
         siteSound.apply(tab)
+        siteZoom(tab, url)
         if (tab.committedDocument != tab.mediaDocument) {
           tab.committedDocument = tab.mediaDocument
           pictureInPicture.pageGone(tab)
@@ -1879,6 +1880,7 @@ class Browser private constructor(private val appContext: Context) {
       if (context.isTrackingPreventionEnabled != preventTracking) context.isTrackingPreventionEnabled = preventTracking
     privateContext?.let { if (!it.isTrackingPreventionEnabled) it.isTrackingPreventionEnabled = true }
     val page = tab.page ?: return
+    page.settings.minimumFontSize = if (tab.tor) 0 else SummitCore.number("minimumFontSize")
     if (!tab.tor) page.settings.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
     // Global Privacy Control (#325): Settings, always in private and Tor tabs (core NetworkSettings: gpc || private).
     page.settings.globalPrivacyControl = if (tab.private || tab.tor || SummitCore.flag("globalPrivacyControl")) 1 else 0
@@ -1904,6 +1906,27 @@ class Browser private constructor(private val appContext: Context) {
     page.settings.mediaPlaybackRequiresUserGesture = false
     page.settings.autoplayPolicy = autoplayPolicy(tab, tab.url)
   }
+
+  /** The zoom kept for the site; a private tab keeps the one it has, and reads none (as on the desktops). */
+  private fun siteZoom(tab: Tab, url: String) {
+    if (tab.recorded) tab.zoom = SummitCore.pageZoom(url)
+    tab.page?.let { works.airos.summit.extensions.ExtensionsNative.setPageZoom(it.engineHandle, tab.zoom) }
+  }
+
+  /** Page zoom (#950): kept for the site and shown by its other tabs too; a private tab's is its own. */
+  fun setZoom(tab: Tab, zoom: Double): Boolean {
+    val page = tab.page ?: return false
+    if (!works.airos.summit.extensions.ExtensionsNative.setPageZoom(page.engineHandle, zoom)) return false
+    tab.zoom = zoom
+    if (tab.recorded) {
+      SummitCore.setPageZoom(tab.url, zoom)
+      for (other in tabs) if (other !== tab && other.recorded && other.page != null) siteZoom(other, other.url)
+    }
+    return true
+  }
+
+  /** One step larger (1), smaller (-1), or back to 100 % (0). */
+  fun stepZoom(tab: Tab, direction: Int) = setZoom(tab, if (direction == 0) 1.0 else SummitCore.nextZoom(tab.zoom, direction))
 
   /** The site's own answer (#730), else Settings'. Private tabs keep only refusals, and Tor tabs no answers (#463). */
   private fun autoplayPolicy(tab: Tab, url: String): Int {
