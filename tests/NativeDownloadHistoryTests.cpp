@@ -28,8 +28,8 @@ int main()
     Profile profile;
     int visits = 0, titles = 0, retired = 0;
     auto receive = [&](const BMessage& message, bool privateBrowsing, bool active) {
-        if (!active) { ++retired; return; }
-        if (auto change = list.Update(message, privateBrowsing)) {
+        if (!active) ++retired;
+        if (auto change = list.Update(message, privateBrowsing, false, {}, active)) {
             if (change->newVisit) { ++visits; profile.VisitDownload({change->url, change->title}, change->started); }
             else { ++titles; profile.SetDownloadTitle(change->url, change->started, change->title); }
         }
@@ -85,7 +85,16 @@ int main()
     privateSession.MessageReceived(&start);
     CHECK(list.Entries(true).size() == 1 && visits == 1);
     privateSession.Deactivate();
-    list.ForgetPrivate();
+    // It is still running: it stays until it ends.
+    const auto running = list.WindowsClosed(false);
+    CHECK(running.size() == 1 && list.Entries(true).size() == 1 && list.Entries(true)[0].leaving);
+    CHECK(running.size() == 1 && !list.RemoveEnded(running[0]));
+    auto ended = start;
+    ended.what = B_WEBKIT_DOWNLOAD_FINISHED;
+    ended.AddUInt32("result", B_WEBKIT_DOWNLOAD_SUCCEEDED);
+    privateSession.MessageReceived(&ended);
+    CHECK(running.size() == 1 && list.RemoveEnded(running[0]) && list.Entries(true).empty());
+    retired = 0;
     start.ReplaceUInt64("identifier", 5);
     privateSession.MessageReceived(&start);
     CHECK(retired == 1 && list.Entries(true).empty() && list.Entries(false).size() == 1);
@@ -94,6 +103,30 @@ int main()
     CHECK(list.Entries(true).size() == 1 && visits == 1);
     privateSession.MessageReceived(&start);
     CHECK(retired == 2 && list.Entries(true).size() == 1);
+    // Tor windows' downloads have a list of their own, each cleared alone.
+    auto other = start;
+    other.ReplaceUInt64("identifier", 20);
+    list.Update(other, true, true);
+    CHECK(list.Entries(true, true).size() == 1 && list.Entries(true).size() == 1 && list.Entries(true, true)[0].tor);
+    CHECK(list.Summarize(true, true).active == 1 && list.Summarize(true).active == 1 && list.AllEntries().size() == 3);
+    other.what = B_WEBKIT_DOWNLOAD_FINISHED;
+    other.AddUInt32("result", B_WEBKIT_DOWNLOAD_PAUSED);
+    list.Update(other, true, true);
+    CHECK(list.Entries(true, true)[0].tor && !list.Entries(true, true)[0].engine);
+    // Another list's download is not what continues a paused one.
+    auto continued = start;
+    continued.ReplaceUInt64("identifier", 21);
+    continued.AddUInt64("continues", 20);
+    list.Update(continued, true, false);
+    CHECK(list.Entries(true, true)[0].state == DownloadStatus::State::Paused && list.Entries(true).size() == 2);
+    list.ClearFinished(true);
+    CHECK(list.Entries(true, true).size() == 1);
+    CHECK(list.WindowsClosed(true).empty() && list.Entries(true, true).empty() && list.Entries(true).size() == 2);
+    continued.what = B_WEBKIT_DOWNLOAD_FINISHED;
+    continued.AddUInt32("result", B_WEBKIT_DOWNLOAD_CANCELLED);
+    list.Update(continued, true, false);
+    list.Remove(list.Entries(true)[0].identifier);
+    CHECK(list.Entries(true).size() == 1);
     // A private context never depends on a message field or a current window.
     start.ReplaceUInt64("identifier", 7);
     start.AddBool("private", false);
@@ -111,10 +144,10 @@ int main()
     start.AddUInt32("result", B_WEBKIT_DOWNLOAD_SUCCEEDED);
     normal.MessageReceived(&start);
     CHECK(titles == 2 && profile.history.empty());
-    list.ForgetPrivate();
+    list.WindowsClosed(false);
     DownloadList saved;
     saved.Open(root / "downloads.json");
-    CHECK(saved.Entries(true).empty() && saved.Entries(false).size() == 2);
+    CHECK(saved.Entries(true).empty() && saved.Entries(true, true).empty() && saved.Entries(false).size() == 2);
     std::filesystem::remove_all(root);
     std::cout << checks << " native download history checks, " << failures << " failures\n";
     return failures ? 1 : 0;

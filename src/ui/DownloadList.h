@@ -5,12 +5,14 @@
 #include <Messenger.h>
 #include <OS.h>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 class BMessage;
+class BWebKitContext;
 namespace summit {
 // Sent to the list's listeners (browser windows, their downloads panels)
 // when a download started, moved on, ended or was taken off the list.
@@ -35,6 +37,12 @@ public:
         // starts a download that "continues" it.
         uint64 lastEngine = 0;
         bool privateBrowsing = false;
+        // The session it began in, set with its first message and kept: it
+        // goes on in that one or not at all. tor: the Tor windows'.
+        bool tor = false;
+        std::weak_ptr<BWebKitContext> session;
+        // Its windows have closed: it leaves the list when it ends.
+        bool leaving = false;
         // Finished since its window's panel was last open: the button shows a dot.
         bool unseen = false;
         // It started over: the server sent the whole file again.
@@ -72,15 +80,21 @@ public:
         bool newVisit = false;
     };
     // A public download may add a visit or fill its initially missing title.
-    std::optional<HistoryChange> Update(const BMessage& notification, bool privateBrowsing);
-    std::vector<Entry> Entries(bool privateBrowsing) const;
+    // Private windows (and off-the-record visits) and Tor windows (both
+    // arguments true) each have a list of their own. A session that has ended
+    // (active false) adds nothing to it.
+    std::optional<HistoryChange> Update(const BMessage& notification, bool privateBrowsing, bool tor = false,
+        const std::weak_ptr<BWebKitContext>& session = {}, bool active = true);
+    std::vector<Entry> Entries(bool privateBrowsing, bool tor = false) const;
+    // Every list's.
+    std::vector<Entry> AllEntries() const;
     std::optional<Entry> Find(uint64 identifier) const;
     // The entry the engine's download is (or, once it stopped, was) for.
     std::optional<Entry> FindByEngine(uint64 engine) const;
     // A failed entry is to be continued shortly by itself (or no longer is):
     // the panel says so, and the downloads button shows no failure for it.
     void SetReconnecting(uint64 identifier, bool);
-    Summary Summarize(bool privateBrowsing) const;
+    Summary Summarize(bool privateBrowsing, bool tor = false) const;
     // The engine continues the entry as download engine (ResumeDownload).
     void Resumed(uint64 identifier, uint64 engine);
     // It could not: the entry fails with error, keeping its partial file.
@@ -90,11 +104,16 @@ public:
     // A download no longer in progress leaves the list. Its file stays when
     // it is complete; a partial file is removed.
     void Remove(uint64 identifier);
-    void ClearFinished(bool privateBrowsing);
+    void ClearFinished(bool privateBrowsing, bool tor = false);
     // Only those selected says so, started since then (seconds) (browsingData).
-    void ClearFinished(bool privateBrowsing, const std::function<bool(const Entry&)>& selected);
-    void ForgetPrivate();
-    void MarkSeen(bool privateBrowsing);
+    void ClearFinished(bool privateBrowsing, bool tor, const std::function<bool(const Entry&)>& selected);
+    // The last private (or Tor) window closed: its downloads leave the list.
+    // Finished files stay. Those still running are returned; they leave when
+    // they end (RemoveEnded).
+    std::vector<uint64> WindowsClosed(bool tor);
+    // Whether a leaving download is gone from the list, now or before.
+    bool RemoveEnded(uint64 identifier);
+    void MarkSeen(bool privateBrowsing, bool tor = false);
 
     void AddListener(const BMessenger&);
     void RemoveListener(const BMessenger&);

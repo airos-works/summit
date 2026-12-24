@@ -982,6 +982,9 @@ private:
     std::map<uint64, std::string> fSaveAsDownloads;
     std::unique_ptr<BFilePanel> fSavePanel;
     std::string fSavePanelURL;
+#if SUMMIT_MODERN_WEBKIT
+    std::weak_ptr<BWebKitContext> fSavePanelSession;
+#endif
     std::string fHoveredLink;
     // Background tabs opened from the current tab go after it, in order.
     int32 fBackgroundInsert = -1;

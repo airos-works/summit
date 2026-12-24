@@ -494,7 +494,7 @@ void DownloadsPanel::Place()
 
 void DownloadsPanel::Refresh()
 {
-    auto entries = DownloadList::Default().Entries(fPrivate);
+    auto entries = DownloadList::Default().Entries(fPrivate, fTor);
     if (fPending)
         std::erase_if(entries, [&](const auto& entry) { return entry.identifier == fPending; });
     if (entries.size() > kShownRows) entries.resize(kShownRows);
@@ -530,7 +530,7 @@ void DownloadsPanel::Refresh()
         Place();
     }
     // What is shown is no longer news.
-    if (!IsHidden()) DownloadList::Default().MarkSeen(fPrivate);
+    if (!IsHidden()) DownloadList::Default().MarkSeen(fPrivate, fTor);
 }
 
 void DownloadsPanel::Act(uint32 what, uint64 identifier)
@@ -618,8 +618,9 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
         if (url.empty()) break;
         BMessage retry(kDownloadRetry);
         retry.AddString("url", url.c_str());
+        // The window takes the old entry off the list.
+        retry.AddUInt64("identifier", identifier);
         fOwner.SendMessage(&retry);
-        DownloadList::Default().Remove(identifier);
         break;
     }
     case kRemoveDownload:
@@ -663,7 +664,7 @@ void DownloadsPanel::MessageReceived(BMessage* message)
     case kDeferRemove: {
         if (!fUndo || fPending || message->IsSourceRemote()) break;
         const auto entry = DownloadList::Default().Find(message->GetUInt64("identifier", 0));
-        if (!entry || entry->privateBrowsing != fPrivate || entry->state != DownloadStatus::State::Succeeded) break;
+        if (!entry || entry->privateBrowsing != fPrivate || entry->tor != fTor || entry->state != DownloadStatus::State::Succeeded) break;
         BMessage commit(kCommitRemove);
         commit.AddInt64("generation", ++fGeneration);
         if (BMessageRunner::StartSending(BMessenger(this), &commit, 6000000, 1) != B_OK) break;
@@ -689,7 +690,7 @@ void DownloadsPanel::MessageReceived(BMessage* message)
         Place();
         break;
     }
-    case kClearDownloads: DownloadList::Default().ClearFinished(fPrivate); break;
+    case kClearDownloads: DownloadList::Default().ClearFinished(fPrivate, fTor); break;
     case kShowDownloads:
         fOwner.SendMessage(kShowDownloads);
         PostMessage(B_QUIT_REQUESTED);
@@ -707,7 +708,7 @@ void DownloadsPanel::WindowActivated(bool active)
     BWindow::WindowActivated(active);
     if (active) {
         fWasActive = true;
-        DownloadList::Default().MarkSeen(fPrivate);
+        DownloadList::Default().MarkSeen(fPrivate, fTor);
     } else if (fWasActive && !fDeactivated) {
         // Like a menu: a click anywhere else closes it.
         fDeactivated = true;

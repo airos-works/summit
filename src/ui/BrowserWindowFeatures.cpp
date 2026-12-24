@@ -1858,7 +1858,7 @@ void BrowserWindow::BrowsingDataCommand(const BMessage& message, uint64 identifi
     }
     if (downloads) {
         if (filtered || since > 0)
-            DownloadList::Default().ClearFinished(false, [&](const DownloadList::Entry& entry) {
+            DownloadList::Default().ClearFinished(false, false, [&](const DownloadList::Entry& entry) {
                 return (since <= 0 || entry.started >= since) && (!filtered || selectedSite(entry.url));
             });
         else DownloadList::Default().ClearFinished(false);

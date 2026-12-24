@@ -951,7 +951,7 @@ public:
             if (entry && entry->state == summit::DownloadStatus::State::Failed && entry->reconnecting) {
                 fprintf(stderr, "Summit: continuing download %llu (%s) from %llu bytes, try %u\n", (unsigned long long)identifier,
                     entry->filename.c_str(), (unsigned long long)entry->received, fDownloadRetries[identifier].attempts);
-                ResumeDownload(identifier, FrontWindow());
+                ResumeDownload(identifier, FrontWindow(entry->privateBrowsing, entry->tor));
             }
             return;
         }
@@ -1031,10 +1031,7 @@ public:
                 if (message->what == summit::kDownloadCancel) context.CancelDownload(entry->engine);
                 else context.PauseDownload(entry->engine);
             };
-            if (fWebKitContext) stop(*fWebKitContext);
-            if (fPrivateContext) stop(*fPrivateContext);
-            if (fTorContext) stop(*fTorContext);
-            for (const auto& context : fRetiredPrivateContexts) stop(*context);
+            if (const auto session = entry->privateBrowsing ? entry->session.lock() : fWebKitContext) stop(*session);
             return;
         }
         if (message->what == summit::kDownloadResume) {
@@ -1482,7 +1479,7 @@ public:
                 if (connection || !fTor || (fUpdatesThroughTor && !before.updatesThroughTor && !HasTorWindows()))
                     StartTor();
                 else GiveUpdateNetworkSettings();
-            } else if (fTor) fTor->Stop();
+            } else StopUnusedTor();
             ForwardTorState();
             return;
         }
@@ -2521,6 +2518,7 @@ public:
                 fPermissionPrompts.reset();
             }
             if (fPrivateContext) EndPrivateSession();
+            CancelLeavingDownloads();
             ReleaseRetiredPrivateContexts();
             if (fWebKitContext->HasPendingDownloads() || !fRetiredPrivateContexts.empty()) {
                 if (!fCancellingDownloads) {
@@ -3071,12 +3069,10 @@ private:
     status_t ListenForDownloads(const std::shared_ptr<BWebKitContext>& context, bool privateBrowsing, bool tor = false)
     {
         auto listener = std::make_unique<summit::DownloadListener>(privateBrowsing, context,
-            [this, tor](const BMessage& message, bool isPrivate, bool active) {
-                // The Tor session's downloads (#330) are continued only
-                // through it, and go to Tor windows.
-                if (tor && active)
-                    if (const uint64 engine = message.GetUInt64("identifier", 0)) fTorDownloads.insert(engine);
-                DownloadReceived(message, isPrivate, active, tor);
+            [this, tor, session = std::weak_ptr<BWebKitContext>(context)](const BMessage& message, bool isPrivate, bool active) {
+                // Each is continued only through the session it began in,
+                // and goes to that kind of windows (#330).
+                DownloadReceived(message, isPrivate, active, tor, session);
             });
         AddHandler(listener.get());
         const auto status = context->SetDownloadListener(BMessenger(listener.get()));
@@ -3084,15 +3080,20 @@ private:
         fDownloadListeners.emplace(context.get(), std::move(listener));
         return B_OK;
     }
-    void DownloadReceived(const BMessage& message, bool privateBrowsing, bool active, bool tor = false)
+    void DownloadReceived(const BMessage& message, bool privateBrowsing, bool active, bool tor, const std::weak_ptr<BWebKitContext>& session)
     {
         // Cleanup runs on a later application turn, after this listener's
         // callback has returned. A retired private context cannot repopulate
         // either the public profile or a newer private session.
         if (message.what == B_WEBKIT_DOWNLOAD_FINISHED) PostMessage(kReleaseDownloadContexts);
-        if (!active) return;
         const uint64 identifier = message.GetUInt64("identifier", 0);
         if (!identifier) return;
+        // Of an ended session only the downloads that were running still count.
+        if (!active && !summit::DownloadList::Default().FindByEngine(identifier)) {
+            if (message.what == B_WEBKIT_DOWNLOAD_STARTED)
+                if (const auto ended = session.lock()) ended->CancelDownload(identifier);
+            return;
+        }
         BMessenger target;
         if (auto found = fDownloads.find(identifier); found != fDownloads.end()) target = found->second;
         if (!target.IsValid()) {
@@ -3110,7 +3111,7 @@ private:
                 break;
             }
         }
-        if (auto change = summit::DownloadList::Default().Update(message, privateBrowsing); change && fShared) {
+        if (auto change = summit::DownloadList::Default().Update(message, privateBrowsing, tor, session, active); change && fShared) {
             fShared->Change([&](summit::Profile& profile) -> uint32 {
                 const bool changed = change->newVisit
                     ? profile.VisitDownload({change->url, change->title}, change->started)
@@ -3200,6 +3201,9 @@ private:
         std::vector<std::shared_ptr<BWebKitContext>> contexts;
         if (fPrivateContext) contexts.push_back(fPrivateContext);
         for (const auto& [token, visit] : fOffTheRecord) contexts.push_back(visit.context);
+        // An ended one whose downloads still run.
+        for (const auto& context : fRetiredPrivateContexts)
+            if (!fEndedTorSessions.contains(context.get())) contexts.push_back(context);
         return contexts;
     }
     // Off-the-record visits (#345, ui/OffTheRecord.h): a window asks for a
@@ -3318,14 +3322,21 @@ private:
     // nothing listens on (discard), so that every load fails.
     void GiveTorNetworkSettings()
     {
-        if (!fTorContext) return;
+        if (fTorContext) GiveTorNetworkSettings(*fTorContext, fTorSecret, fTorGenerations);
+        // Ended sessions whose downloads still run.
+        for (const auto& context : fRetiredPrivateContexts)
+            if (const auto ended = fEndedTorSessions.find(context.get()); ended != fEndedTorSessions.end())
+                GiveTorNetworkSettings(*context, ended->second.first, ended->second.second);
+    }
+    void GiveTorNetworkSettings(BWebKitContext& context, const std::string& secret, const std::map<std::string, int>& generations)
+    {
         uint16 port = 0;
         if (fTor && fTor->Current().phase == summit::TorService::Phase::Ready) port = fTor->Current().socksPort;
-        auto json = nlohmann::json::parse(summit::tor::EngineSettingsJSON(port ? port : 9, fTorSecret, fTorGenerations));
+        auto json = nlohmann::json::parse(summit::tor::EngineSettingsJSON(port ? port : 9, secret, generations));
         // The preload list only: what a Tor window learns stays in memory (#407).
         if (const auto preload = HSTSPreloadFile(); !preload.empty()) json["hsts"] = {{"preload", preload}};
         json["ct"] = CertificateSettings();
-        fTorContext->SetNetworkSettings(json.dump().c_str());
+        context.SetNetworkSettings(json.dump().c_str());
     }
     // While only Tor windows are open, what Summit asks for by a schedule waits
     // (#831). Without a window it stays as it was: the last one may have been
@@ -3375,23 +3386,28 @@ private:
         fTor->Start(TorSettings());
         GiveTorNetworkSettings();
     }
+    void StopUnusedTor()
+    {
+        if (!fTor || fUpdatesThroughTor || HasTorWindows()) return;
+        for (const auto& [identifier, session] : fLeavingDownloads)
+            if (const auto entry = summit::DownloadList::Default().Find(identifier); entry && entry->tor) return;
+        fTor->Stop();
+    }
     void EndTorSession()
     {
-        if (fTor && !fUpdatesThroughTor) fTor->Stop();
         fShared->ClearTorSession();
-        if (!fTorContext) return;
-        // Its cookies, cache and storage were only in memory.
+        // Its cookies, cache and storage are only in memory: they go with
+        // the context, once its last download has ended; so does tor.
+        WindowDownloadsLeave(true);
+        if (!fTorContext) {
+            StopUnusedTor();
+            return;
+        }
         if (auto found = fDownloadListeners.find(fTorContext.get()); found != fDownloadListeners.end()) found->second->Deactivate();
-        if (fTorContext->HasPendingDownloads()) fTorContext->CancelAllDownloads();
-        // Its downloads leave the list (finished files stay).
-        for (const auto& entry : summit::DownloadList::Default().Entries(true))
-            if (fTorDownloads.contains(entry.engine)) {
-                fDownloads.erase(entry.engine);
-                summit::DownloadList::Default().Remove(entry.identifier);
-            }
-        fTorDownloads.clear();
+        fEndedTorSessions[fTorContext.get()] = { fTorSecret, fTorGenerations };
         fRetiredPrivateContexts.push_back(std::move(fTorContext));
         ReleaseRetiredPrivateContexts();
+        StopUnusedTor();
         fTorGenerations.clear();
         fTorSecret.clear();
     }
@@ -4766,8 +4782,8 @@ private:
         // Its zoom, handlers, statistics, icons, downloads and the profile's
         // backup copies (#425, #426).
         fShared->ForgetSite(site, BMessenger());
-        for (const bool privateBrowsing : { false, true })
-            summit::DownloadList::Default().ClearFinished(privateBrowsing, [&](const summit::DownloadList::Entry& entry) {
+        for (const auto& [privateBrowsing, tor] : { std::pair(false, false), std::pair(true, false), std::pair(true, true) })
+            summit::DownloadList::Default().ClearFinished(privateBrowsing, tor, [&](const summit::DownloadList::Entry& entry) {
                 return summit::RegistrableDomain(entry.url) == site || summit::RegistrableDomain(entry.requestURL) == site;
             });
         GiveLinkPrivacyChoices();
@@ -5217,14 +5233,10 @@ private:
         fShared->ClearPrivateSession();
 #if SUMMIT_MODERN_WEBKIT
         if (fPrivateContext) fDownloadListeners.at(fPrivateContext.get())->Deactivate();
-        for (const auto& entry : summit::DownloadList::Default().Entries(true)) fDownloads.erase(entry.engine);
-        summit::DownloadList::Default().ForgetPrivate();
+        WindowDownloadsLeave(false);
         if (!fPrivateContext) return;
         // Its cookies, cache and storage are only in memory: releasing the
-        // context forgets them. Downloads still running are cancelled first.
-        if (fPrivateContext->HasPendingDownloads()) {
-            fPrivateContext->CancelAllDownloads();
-        }
+        // context forgets them, once its last download has ended.
         fRetiredPrivateContexts.push_back(std::move(fPrivateContext));
         GivePrivateSessionsToBlocker();
         ReleaseRetiredPrivateContexts();
@@ -5257,9 +5269,8 @@ private:
     {
         if (!fAutomation.empty() || fShutdownRequest) return false;
         summit::ClosingState state;
-        for (bool privateBrowsing : {false, true})
-            for (const auto& entry : summit::DownloadList::Default().Entries(privateBrowsing))
-                if (entry.state == summit::DownloadStatus::State::Active) ++state.downloads;
+        for (const auto& entry : summit::DownloadList::Default().AllEntries())
+            if (entry.state == summit::DownloadStatus::State::Active) ++state.downloads;
         auto question = fShared->Read([&](const summit::Profile& profile) {
             return summit::AskBeforeClosing(summit::Closing::Quit, state, profile);
         });
@@ -5291,12 +5302,11 @@ private:
     std::string DownloadsLostOnQuit() const
     {
         size_t restarting = 0, cancelled = 0;
-        for (bool privateBrowsing : {false, true})
-            for (const auto& entry : summit::DownloadList::Default().Entries(privateBrowsing)) {
-                if (entry.state != summit::DownloadStatus::State::Active) continue;
-                if (privateBrowsing) ++cancelled;
-                else if (entry.received && !entry.acceptsRanges) ++restarting;
-            }
+        for (const auto& entry : summit::DownloadList::Default().AllEntries()) {
+            if (entry.state != summit::DownloadStatus::State::Active) continue;
+            if (entry.privateBrowsing) ++cancelled;
+            else if (entry.received && !entry.acceptsRanges) ++restarting;
+        }
         if (!restarting && !cancelled) return {};
         std::string text;
         if (cancelled)
@@ -5349,22 +5359,47 @@ private:
         retry.timer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, bigtime_t(delay * 1e6), 1);
         summit::DownloadList::Default().SetReconnecting(entry->identifier, true);
     }
+    // The last private (or Tor) window closed: its downloads leave the list
+    // and finished files stay. One still running goes on in its session,
+    // which is kept for it, and leaves when it ends; not when Summit quits.
+    void WindowDownloadsLeave(bool tor)
+    {
+        for (const uint64 identifier : summit::DownloadList::Default().WindowsClosed(tor)) {
+            const auto entry = summit::DownloadList::Default().Find(identifier);
+            if (!entry) continue;
+            if (auto session = entry->session.lock()) fLeavingDownloads[identifier] = std::move(session);
+        }
+        if (fQuitting) CancelLeavingDownloads();
+    }
+    void CancelLeavingDownloads()
+    {
+        for (const auto& [identifier, session] : fLeavingDownloads) {
+            const auto entry = summit::DownloadList::Default().Find(identifier);
+            if (!entry) continue;
+            if (entry->engine) session->CancelDownload(entry->engine);
+            else if (entry->state == summit::DownloadStatus::State::Paused) summit::DownloadList::Default().Discard(identifier);
+            else summit::DownloadList::Default().SetReconnecting(identifier, false);
+        }
+        for (const auto& context : fRetiredPrivateContexts)
+            if (context->HasPendingDownloads()) context->CancelAllDownloads();
+    }
     // Continues a paused or failed download of the list in its partial file
-    // (or afresh), in the context it belongs to.
+    // (or afresh), in the session it began in. Without that session it does
+    // not go on: never in another one.
     void ResumeDownload(uint64 identifier, const BMessenger& window)
     {
         const auto entry = summit::DownloadList::Default().Find(identifier);
         if (!entry || entry->state == summit::DownloadStatus::State::Active) return;
-        const bool tor = fTorDownloads.contains(entry->engine);
-        BWebKitContext* context = tor ? fTorContext.get() : entry->privateBrowsing ? fPrivateContext.get() : fWebKitContext.get();
+        const auto context = entry->privateBrowsing || entry->tor ? entry->session.lock() : fWebKitContext;
         if (!context) {
-            summit::DownloadList::Default().ResumeFailed(identifier, tor ? "Its Tor session has ended" : "Its private session has ended");
+            summit::DownloadList::Default().ResumeFailed(identifier, entry->tor ? "Its Tor session has ended"
+                : entry->privateBrowsing ? "Its private session has ended" : "Summit is quitting");
             return;
         }
         const std::string& url = entry->requestURL.empty() ? entry->url : entry->requestURL;
         uint64 engine = 0;
         const status_t status = context->ResumeDownload(url.c_str(), entry->partial ? entry->path.c_str() : "",
-            entry->validator.c_str(), entry->expected, window.IsValid() ? window : FrontWindow(), &engine);
+            entry->validator.c_str(), entry->expected, window.IsValid() ? window : FrontWindow(entry->privateBrowsing, entry->tor), &engine);
         if (status != B_OK) {
             summit::DownloadList::Default().ResumeFailed(identifier, "Could not resume: " + std::string(std::strerror(status)));
             return;
@@ -5374,14 +5409,23 @@ private:
     void ReleaseRetiredPrivateContexts()
     {
 #if SUMMIT_MODERN_WEBKIT
+        bool ended = false;
+        std::erase_if(fLeavingDownloads, [&](const auto& item) {
+            if (!summit::DownloadList::Default().RemoveEnded(item.first)) return false;
+            fDownloadRetries.erase(item.first);
+            return ended = true;
+        });
         std::erase_if(fRetiredPrivateContexts, [this](const std::shared_ptr<BWebKitContext>& context) {
-            if (context->HasPendingDownloads()) return false;
+            if (context->HasPendingDownloads() || std::any_of(fLeavingDownloads.begin(), fLeavingDownloads.end(),
+                    [&](const auto& item) { return item.second == context; })) return false;
+            fEndedTorSessions.erase(context.get());
             if (auto found = fDownloadListeners.find(context.get()); found != fDownloadListeners.end()) {
                 RemoveHandler(found->second.get());
                 fDownloadListeners.erase(found);
             }
             return true;
         });
+        if (ended) StopUnusedTor();
 #endif
     }
     // The browser window that owns a page view.
@@ -6013,32 +6057,32 @@ private:
                     BMessage stop(what == "pause" ? summit::kDownloadPause : summit::kDownloadCancel);
                     stop.AddUInt64("identifier", identifier);
                     PostMessage(&stop);
-                } else if (what == "resume" || (what == "retry" && entry->CanContinue())) ResumeDownload(identifier, FrontWindow());
+                } else if (what == "resume" || (what == "retry" && entry->CanContinue()))
+                    ResumeDownload(identifier, FrontWindow(entry->privateBrowsing, entry->tor));
                 else if (what == "retry") {
-                    const auto window = FrontNormalWindow();
-                    if (!window.IsValid()) { summit::McpReplyError(message, "retry needs a normal browser window"); return; }
+                    const auto window = FrontWindow(entry->privateBrowsing, entry->tor);
+                    if (!window.IsValid()) { summit::McpReplyError(message, "retry needs a browser window of the download's kind"); return; }
                     BMessage retry(summit::kDownloadRetry);
                     retry.AddString("url", (entry->requestURL.empty() ? entry->url : entry->requestURL).c_str());
+                    retry.AddUInt64("identifier", identifier);
                     window.SendMessage(&retry);
-                    downloads.Remove(identifier);
                 } else if (what == "remove") downloads.Remove(identifier);
                 else { summit::McpReplyError(message, "unknown do: " + what); return; }
             }
             json list = json::array();
-            for (bool privateBrowsing : {false, true})
-                for (const auto& item : downloads.Entries(privateBrowsing)) {
-                    // Private windows' downloads only when MCP may see them (#488).
-                    if (privateBrowsing && !summit::McpPrivateWindowsAllowed()) continue;
-                    static const char* const states[] = {"active", "paused", "succeeded", "failed", "cancelled"};
-                    json record = {{"id", item.identifier}, {"engine", item.engine}, {"state", states[int(item.state)]},
-                        {"url", item.url}, {"requestURL", item.requestURL}, {"path", item.path}, {"filename", item.filename},
-                        {"received", item.received}, {"expected", item.expected}, {"partial", item.partial},
-                        {"interrupted", item.interrupted}, {"restarted", item.restarted}, {"reconnecting", item.reconnecting}, {"validator", item.validator},
-                        {"acceptsRanges", item.acceptsRanges}, {"canResume", item.CanResume()}, {"private", privateBrowsing},
-                        {"status", summit::DownloadStatusText(item.Status())}};
-                    if (!item.error.empty()) record["error"] = item.error;
-                    list.push_back(std::move(record));
-                }
+            for (const auto& item : downloads.AllEntries()) {
+                // Private windows' downloads only when MCP may see them (#488).
+                if (item.privateBrowsing && !summit::McpPrivateWindowsAllowed()) continue;
+                static const char* const states[] = {"active", "paused", "succeeded", "failed", "cancelled"};
+                json record = {{"id", item.identifier}, {"engine", item.engine}, {"state", states[int(item.state)]},
+                    {"url", item.url}, {"requestURL", item.requestURL}, {"path", item.path}, {"filename", item.filename},
+                    {"received", item.received}, {"expected", item.expected}, {"partial", item.partial},
+                    {"interrupted", item.interrupted}, {"restarted", item.restarted}, {"reconnecting", item.reconnecting}, {"validator", item.validator},
+                    {"acceptsRanges", item.acceptsRanges}, {"canResume", item.CanResume()}, {"private", item.privateBrowsing}, {"tor", item.tor},
+                    {"status", summit::DownloadStatusText(item.Status())}};
+                if (!item.error.empty()) record["error"] = item.error;
+                list.push_back(std::move(record));
+            }
             summit::McpReply(message, {{"downloads", list}});
             return;
         }
@@ -6995,7 +7039,10 @@ private:
     std::shared_ptr<BWebKitContext> fWebKitContext;
     std::shared_ptr<BWebKitContext> fPrivateContext;
     // The engine identifiers of the Tor session's downloads.
-    std::set<uint64> fTorDownloads;
+    // Those still running after their windows closed, and their sessions.
+    std::map<uint64, std::shared_ptr<BWebKitContext>> fLeavingDownloads;
+    // The network settings' part of Tor sessions among fRetiredPrivateContexts.
+    std::map<BWebKitContext*, std::pair<std::string, std::map<std::string, int>>> fEndedTorSessions;
     // Closed private sessions whose downloads are still being cancelled.
     std::vector<std::shared_ptr<BWebKitContext>> fRetiredPrivateContexts;
     std::map<BWebKitContext*, std::unique_ptr<summit::DownloadListener>> fDownloadListeners;

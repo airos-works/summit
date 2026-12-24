@@ -104,7 +104,8 @@ void DownloadList::Open(const std::filesystem::path& file)
     Announce();
 }
 
-std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& message, bool privateBrowsing)
+std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& message, bool privateBrowsing, bool tor,
+    const std::weak_ptr<BWebKitContext>& session, bool active)
 {
     const uint64 engine = message.GetUInt64("identifier", 0);
     if (!engine) return {};
@@ -115,10 +116,11 @@ std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& 
         std::lock_guard lock(fMutex);
         auto entry = std::find_if(fEntries.begin(), fEntries.end(), [&](const Entry& item) { return item.engine == engine; });
         if (const uint64 continues = message.GetUInt64("continues", 0);
-            message.what == B_WEBKIT_DOWNLOAD_STARTED && entry == fEntries.end() && continues) {
+            message.what == B_WEBKIT_DOWNLOAD_STARTED && entry == fEntries.end() && continues && active) {
             // An extension resumed a paused entry (downloads.resume()).
             entry = std::find_if(fEntries.begin(), fEntries.end(), [&](const Entry& item) {
-                return item.lastEngine == continues && item.state == DownloadStatus::State::Paused;
+                return item.lastEngine == continues && item.state == DownloadStatus::State::Paused
+                    && item.privateBrowsing == privateBrowsing && item.tor == tor;
             });
             if (entry != fEntries.end()) {
                 entry->engine = engine;
@@ -131,11 +133,13 @@ std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& 
                 save = true;
             }
         }
-        if (message.what == B_WEBKIT_DOWNLOAD_STARTED && entry == fEntries.end()) {
+        if (message.what == B_WEBKIT_DOWNLOAD_STARTED && entry == fEntries.end() && active) {
             Entry item;
             item.identifier = ++fLastIdentifier;
             item.engine = engine;
             item.privateBrowsing = privateBrowsing;
+            item.tor = tor;
+            item.session = session;
             item.started = std::time(nullptr);
             fEntries.insert(fEntries.begin(), item);
             entry = fEntries.begin();
@@ -225,13 +229,19 @@ std::optional<DownloadList::HistoryChange> DownloadList::Update(const BMessage& 
     return history;
 }
 
-std::vector<DownloadList::Entry> DownloadList::Entries(bool privateBrowsing) const
+std::vector<DownloadList::Entry> DownloadList::Entries(bool privateBrowsing, bool tor) const
 {
     std::lock_guard lock(fMutex);
     std::vector<Entry> entries;
     for (const auto& entry : fEntries)
-        if (entry.privateBrowsing == privateBrowsing) entries.push_back(entry);
+        if (entry.privateBrowsing == privateBrowsing && entry.tor == tor) entries.push_back(entry);
     return entries;
+}
+
+std::vector<DownloadList::Entry> DownloadList::AllEntries() const
+{
+    std::lock_guard lock(fMutex);
+    return fEntries;
 }
 
 std::optional<DownloadList::Entry> DownloadList::Find(uint64 identifier) const
@@ -268,14 +278,14 @@ void DownloadList::SetReconnecting(uint64 identifier, bool reconnecting)
     if (changed) Announce();
 }
 
-DownloadList::Summary DownloadList::Summarize(bool privateBrowsing) const
+DownloadList::Summary DownloadList::Summarize(bool privateBrowsing, bool tor) const
 {
     std::lock_guard lock(fMutex);
     Summary summary;
     uint64 received = 0, expected = 0;
     bool sized = true;
     for (const auto& entry : fEntries) {
-        if (entry.privateBrowsing != privateBrowsing) continue;
+        if (entry.privateBrowsing != privateBrowsing || entry.tor != tor) continue;
         // One that lost its connection still counts: it goes on shortly.
         if (entry.state == DownloadStatus::State::Active || (entry.state == DownloadStatus::State::Failed && entry.reconnecting)) {
             ++summary.active;
@@ -361,17 +371,17 @@ void DownloadList::Remove(uint64 identifier)
     Announce();
 }
 
-void DownloadList::ClearFinished(bool privateBrowsing)
+void DownloadList::ClearFinished(bool privateBrowsing, bool tor)
 {
-    ClearFinished(privateBrowsing, nullptr);
+    ClearFinished(privateBrowsing, tor, nullptr);
 }
 
-void DownloadList::ClearFinished(bool privateBrowsing, const std::function<bool(const Entry&)>& selected)
+void DownloadList::ClearFinished(bool privateBrowsing, bool tor, const std::function<bool(const Entry&)>& selected)
 {
     {
         std::lock_guard lock(fMutex);
         std::erase_if(fEntries, [&](const Entry& entry) {
-            if (entry.privateBrowsing != privateBrowsing || InProgress(entry)) return false;
+            if (entry.privateBrowsing != privateBrowsing || entry.tor != tor || InProgress(entry)) return false;
             if (selected && !selected(entry)) return false;
             RemovePartialFile(entry);
             return true;
@@ -381,28 +391,48 @@ void DownloadList::ClearFinished(bool privateBrowsing, const std::function<bool(
     Announce();
 }
 
-void DownloadList::ForgetPrivate()
+std::vector<uint64> DownloadList::WindowsClosed(bool tor)
 {
+    std::vector<uint64> running;
     {
         std::lock_guard lock(fMutex);
-        std::erase_if(fEntries, [](const Entry& entry) {
-            if (!entry.privateBrowsing) return false;
-            // Nothing of a private session stays behind (its context
-            // cancels what still downloads).
-            if (entry.state == DownloadStatus::State::Paused || entry.state == DownloadStatus::State::Failed) RemovePartialFile(entry);
+        std::erase_if(fEntries, [&](Entry& entry) {
+            if (!entry.privateBrowsing || entry.tor != tor) return false;
+            if (entry.state == DownloadStatus::State::Active || (entry.state == DownloadStatus::State::Failed && entry.reconnecting)) {
+                entry.leaving = true;
+                running.push_back(entry.identifier);
+                return false;
+            }
+            RemovePartialFile(entry);
             return true;
         });
     }
     Announce();
+    return running;
 }
 
-void DownloadList::MarkSeen(bool privateBrowsing)
+bool DownloadList::RemoveEnded(uint64 identifier)
+{
+    {
+        std::lock_guard lock(fMutex);
+        auto entry = std::find_if(fEntries.begin(), fEntries.end(), [&](const Entry& item) { return item.identifier == identifier; });
+        if (entry == fEntries.end()) return true;
+        // Paused from a window opened since, it can still go on.
+        if (!entry->leaving || InProgress(*entry) || entry->reconnecting) return false;
+        RemovePartialFile(*entry);
+        fEntries.erase(entry);
+    }
+    Announce();
+    return true;
+}
+
+void DownloadList::MarkSeen(bool privateBrowsing, bool tor)
 {
     bool changed = false;
     {
         std::lock_guard lock(fMutex);
         for (auto& entry : fEntries)
-            if (entry.privateBrowsing == privateBrowsing && entry.unseen) {
+            if (entry.privateBrowsing == privateBrowsing && entry.tor == tor && entry.unseen) {
                 entry.unseen = false;
                 changed = true;
             }

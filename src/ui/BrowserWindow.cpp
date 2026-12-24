@@ -10001,8 +10001,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kDownloadRetry: {
             const char* url = nullptr;
             auto* active = ActiveTab();
-            if (message->FindString("url", &url) != B_OK || !url || !*url || !active) break;
+            if (message->FindString("url", &url) != B_OK || !url || !*url || !active || !active->view) break;
+            const uint64 before = message->GetUInt64("identifier", 0);
+            // A private one only in the session it began in.
+            if (const auto entry = DownloadList::Default().Find(before); entry && (fPrivate || entry->privateBrowsing)
+                && (entry->tor != fTor || !TabContext(*active) || entry->session.lock() != TabContext(*active))) {
+                fStatus->SetText(entry->tor ? "The download was not started: its Tor session has ended" : "The download was not started: its private session has ended");
+                break;
+            }
+            active->releasedDownloads.insert(url); // The person's own: not held as an automatic one.
             active->view->DownloadURL(url);
+            if (before) DownloadList::Default().Remove(before);
             break;
         }
         case kStoreItemResolved: StoreItemResolved(*message); break;
@@ -10347,9 +10356,17 @@ void BrowserWindow::MessageReceived(BMessage* message)
             entry_ref directory;
             const char* name = nullptr;
             if (message->FindRef("directory", &directory) != B_OK || message->FindString("name", &name) != B_OK
-                || fSavePanelURL.empty() || !tab) break;
+                || fSavePanelURL.empty() || !tab || !tab->view) break;
             BPath path(&directory);
             if (path.InitCheck() != B_OK || path.Append(name) != B_OK) break;
+#if SUMMIT_MODERN_WEBKIT
+            // Another tab may be in front by now: only one of the same session.
+            if (const auto session = fSavePanelSession.lock(); !session || session != TabContext(*tab)) {
+                fStatus->SetText("Not saved: the link's tab is no longer open. Open it and save the link again.");
+                fSavePanelURL.clear();
+                break;
+            }
+#endif
             fSaveAsTargets[fSavePanelURL] = path.Path();
             tab->view->DownloadURL(fSavePanelURL.c_str());
             fStatus->SetText(("Saving " + std::string(name) + "…").c_str());
@@ -11138,6 +11155,10 @@ void BrowserWindow::SaveLinkAs(const std::string& url, const std::string& filena
         if (FindDownloads(downloads, error)) fSavePanel->SetPanelDirectory(downloads.Path());
     }
     fSavePanelURL = url;
+#if SUMMIT_MODERN_WEBKIT
+    const auto* active = ActiveTab();
+    fSavePanelSession = active ? TabContext(*active) : nullptr;
+#endif
     fSavePanel->SetSaveText(filename.c_str());
     fSavePanel->Window()->SetTitle("Summit: Save As");
     fSavePanel->Show();
@@ -11838,7 +11859,7 @@ void BrowserWindow::ProbeReader(Tab& tab)
 
 void BrowserWindow::RefreshDownloadsButton()
 {
-    if (fDownloadsButton) fDownloadsButton->SetSummary(DownloadList::Default().Summarize(fPrivate));
+    if (fDownloadsButton) fDownloadsButton->SetSummary(DownloadList::Default().Summarize(fPrivate, fTor));
 }
 
 void BrowserWindow::ToggleDownloadsPanel(bool open)
