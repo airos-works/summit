@@ -298315,18 +298315,27 @@ index 1a7067ab0193029ecd4ab149465ad4ce0e88c45d..17c5118e61fc0b0a1d93dbdcda0ddfb2
  {
      if (!newEditorState.shouldIgnoreSelectionChanges) {
 diff --git a/Source/WebKit/UIProcess/wpe/WebPasteboardProxyWPE.cpp b/Source/WebKit/UIProcess/wpe/WebPasteboardProxyWPE.cpp
-index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5ed021330 100644
+index d6f2253d9ebb71dbdc08940237a78ff8addf5464..1dbcf9844677d222d77d1f9c1bcd6e24b1e0febf 100644
 --- a/Source/WebKit/UIProcess/wpe/WebPasteboardProxyWPE.cpp
 +++ b/Source/WebKit/UIProcess/wpe/WebPasteboardProxyWPE.cpp
-@@ -34,6 +34,7 @@
+@@ -28,12 +28,16 @@
+ 
+ #if PLATFORM(WPE)
+ #include "Connection.h"
++#include <WebCore/ImageUtilities.h>
++#include <WebCore/NativeImage.h>
+ #include <WebCore/Pasteboard.h>
+ #include <WebCore/PasteboardCustomData.h>
+ #include <WebCore/PasteboardItemInfo.h>
  #include <WebCore/PlatformPasteboard.h>
  #include <WebCore/SelectionData.h>
++#include <WebCore/ShareableBitmap.h>
  #include <wtf/ListHashSet.h>
 +#include <wtf/NeverDestroyed.h>
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GSpanExtras.h>
  
-@@ -47,6 +48,32 @@ namespace WebKit {
+@@ -47,6 +51,32 @@ namespace WebKit {
  using namespace WebCore;
  
  #if ENABLE(WPE_PLATFORM)
@@ -298359,7 +298368,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
  static Vector<String> clipboardFormats(WPEClipboard* clipboard)
  {
      const auto formats = span(wpe_clipboard_get_formats(clipboard));
-@@ -56,11 +83,11 @@ static Vector<String> clipboardFormats(WPEClipboard* clipboard)
+@@ -56,11 +86,11 @@ static Vector<String> clipboardFormats(WPEClipboard* clipboard)
  }
  #endif
  
@@ -298373,7 +298382,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          completionHandler(clipboardFormats(clipboard));
          return;
      }
-@@ -73,11 +100,11 @@ void WebPasteboardProxy::getTypes(const String&, CompletionHandler<void(Vector<S
+@@ -73,11 +103,11 @@ void WebPasteboardProxy::getTypes(const String&, CompletionHandler<void(Vector<S
  #endif
  }
  
@@ -298387,7 +298396,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          gsize textLength;
          GUniquePtr<char> text(wpe_clipboard_read_text(clipboard, makeUTF8CString(pasteboardType).legacyCStringPointer(), &textLength));
          completionHandler(String::fromUTF8(unsafeMakeSpan(text.get(), textLength)));
-@@ -95,11 +122,11 @@ void WebPasteboardProxy::readFilePaths(IPC::Connection&, const String&, Completi
+@@ -95,11 +125,11 @@ void WebPasteboardProxy::readFilePaths(IPC::Connection&, const String&, Completi
      completionHandler({ });
  }
  
@@ -298401,7 +298410,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          if (GRefPtr<GBytes> bytes = adoptGRef(wpe_clipboard_read_bytes(clipboard, makeUTF8CString(pasteboardType).legacyCStringPointer()))) {
              completionHandler(SharedBuffer::create(bytes.get()));
              return;
-@@ -117,7 +144,7 @@ static void setClipboardContentFromSpan(WPEClipboardContent* content, const char
+@@ -117,7 +147,7 @@ static void setClipboardContentFromSpan(WPEClipboardContent* content, const char
  }
  #endif
  
@@ -298410,16 +298419,25 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
  {
  #if ENABLE(WPE_PLATFORM)
      if (WKWPE::isUsingWPEPlatformAPI()) {
-@@ -135,7 +162,7 @@ void WebPasteboardProxy::writeToClipboard(const String&, SelectionData&& selecti
+@@ -134,8 +164,16 @@ void WebPasteboardProxy::writeToClipboard(const String&, SelectionData&& selecti
+         }
          if (selectionData.hasCustomData())
              wpe_clipboard_content_set_bytes(content.get(), PasteboardCustomData::wpeType().characters(), selectionData.customData()->createGBytes().get());
++        // Copy Image: other programs take a picture as PNG.
++        if (selectionData.hasImage()) {
++            auto encoded = encodeData(NativeImage::create(protect(selectionData.image())->createPlatformImage()), "image/png"_s);
++            if (!encoded.isEmpty()) {
++                GRefPtr<GBytes> bytes = adoptGRef(g_bytes_new(encoded.span().data(), encoded.size()));
++                wpe_clipboard_content_set_bytes(content.get(), "image/png", bytes.get());
++            }
++        }
  
 -        auto* clipboard = wpe_display_get_clipboard(wpe_display_get_primary());
 +        auto* clipboard = clipboardForName(pasteboardName);
          wpe_clipboard_set_content(clipboard, content.get());
          return;
      }
-@@ -151,21 +178,21 @@ void WebPasteboardProxy::writeToClipboard(const String&, SelectionData&& selecti
+@@ -151,21 +189,21 @@ void WebPasteboardProxy::writeToClipboard(const String&, SelectionData&& selecti
  #endif
  }
  
@@ -298445,7 +298463,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          ListHashSet<String> domTypes;
          if (GRefPtr<GBytes> bytes = adoptGRef(wpe_clipboard_read_bytes(clipboard, PasteboardCustomData::wpeType().characters()))) {
              Ref buffer = SharedBuffer::create(bytes.get());
-@@ -191,11 +218,11 @@ void WebPasteboardProxy::typesSafeForDOMToReadAndWrite(IPC::Connection&, const S
+@@ -191,11 +229,11 @@ void WebPasteboardProxy::typesSafeForDOMToReadAndWrite(IPC::Connection&, const S
      completionHandler({ });
  }
  
@@ -298459,7 +298477,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          if (data.isEmpty() || data.size() > 1) {
              // We don't support more than one custom item in the clipboard.
              completionHandler(wpe_clipboard_get_change_count(clipboard));
-@@ -255,11 +282,11 @@ static PasteboardItemInfo pasteboardItemInfoFromFormats(Vector<String>&& formats
+@@ -255,11 +293,11 @@ static PasteboardItemInfo pasteboardItemInfoFromFormats(Vector<String>&& formats
  }
  #endif
  
@@ -298473,7 +298491,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          if (wpe_clipboard_get_change_count(clipboard) != changeCount) {
              completionHandler(std::nullopt);
              return;
-@@ -272,11 +299,11 @@ void WebPasteboardProxy::allPasteboardItemInfo(IPC::Connection&, const String&,
+@@ -272,11 +310,11 @@ void WebPasteboardProxy::allPasteboardItemInfo(IPC::Connection&, const String&,
      completionHandler(std::nullopt);
  }
  
@@ -298487,7 +298505,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          if (wpe_clipboard_get_change_count(clipboard) != changeCount) {
              completionHandler(std::nullopt);
              return;
-@@ -289,11 +316,11 @@ void WebPasteboardProxy::informationForItemAtIndex(IPC::Connection&, uint64_t in
+@@ -289,11 +327,11 @@ void WebPasteboardProxy::informationForItemAtIndex(IPC::Connection&, uint64_t in
      completionHandler(std::nullopt);
  }
  
@@ -298501,7 +298519,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          const auto* formats = wpe_clipboard_get_formats(clipboard);
          completionHandler(formats && formats[0] ? 1 : 0);
          return;
-@@ -302,7 +329,7 @@ void WebPasteboardProxy::getPasteboardItemsCount(IPC::Connection&, const String&
+@@ -302,7 +340,7 @@ void WebPasteboardProxy::getPasteboardItemsCount(IPC::Connection&, const String&
      completionHandler(0);
  }
  
@@ -298510,7 +298528,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
  {
  #if ENABLE(WPE_PLATFORM)
      if (WKWPE::isUsingWPEPlatformAPI()) {
-@@ -312,7 +339,7 @@ void WebPasteboardProxy::readURLFromPasteboard(IPC::Connection& connection, uint
+@@ -312,7 +350,7 @@ void WebPasteboardProxy::readURLFromPasteboard(IPC::Connection& connection, uint
              return;
          }
  
@@ -298519,7 +298537,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          if (GRefPtr<GBytes> bytes = adoptGRef(wpe_clipboard_read_bytes(clipboard, "text/uri-list"))) {
              auto buffer = SharedBuffer::create(bytes.get());
              completionHandler(String(byteCast<Latin1Character>(buffer->span())), { });
-@@ -323,7 +350,7 @@ void WebPasteboardProxy::readURLFromPasteboard(IPC::Connection& connection, uint
+@@ -323,7 +361,7 @@ void WebPasteboardProxy::readURLFromPasteboard(IPC::Connection& connection, uint
      completionHandler({ }, { });
  }
  
@@ -298528,7 +298546,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
  {
  #if ENABLE(WPE_PLATFORM)
      if (WKWPE::isUsingWPEPlatformAPI()) {
-@@ -333,7 +360,7 @@ void WebPasteboardProxy::readBufferFromPasteboard(IPC::Connection& connection, s
+@@ -333,7 +371,7 @@ void WebPasteboardProxy::readBufferFromPasteboard(IPC::Connection& connection, s
              return;
          }
  
@@ -298537,7 +298555,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          if (GRefPtr<GBytes> bytes = adoptGRef(wpe_clipboard_read_bytes(clipboard, makeUTF8CString(pasteboardType).legacyCStringPointer()))) {
              completionHandler(SharedBuffer::create(bytes.get()));
              return;
-@@ -343,11 +370,11 @@ void WebPasteboardProxy::readBufferFromPasteboard(IPC::Connection& connection, s
+@@ -343,11 +381,11 @@ void WebPasteboardProxy::readBufferFromPasteboard(IPC::Connection& connection, s
      completionHandler({ });
  }
  
@@ -298551,7 +298569,7 @@ index d6f2253d9ebb71dbdc08940237a78ff8addf5464..7878bc3245fd1d01e1eeb2ac694de0f5
          completionHandler(wpe_clipboard_get_change_count(clipboard));
          return;
      }
-@@ -360,4 +387,18 @@ void WebPasteboardProxy::getPasteboardChangeCount(IPC::Connection&, const String
+@@ -360,4 +398,18 @@ void WebPasteboardProxy::getPasteboardChangeCount(IPC::Connection&, const String
  
  } // namespace WebKit
  
