@@ -851,6 +851,10 @@ bool Window::handle(MSG& msg)
         palette->accept(alt ? Palette::Where::NewTab : Palette::Where::Here, ctrl);
         return true;
     }
+    if (key == VK_ESCAPE && shift && !ctrl && !alt) {
+        command(ShowTasks);
+        return true;
+    }
     // The registry's commands, with the keys the profile gives them.
     if (ctrl)
         if (auto number = commandNumber(shortcuts::CommandWith(app.profile.shortcuts, pressedKeys(msg)))) {

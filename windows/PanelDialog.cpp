@@ -17,9 +17,32 @@ INT_PTR PanelDialog::run(HWND owner, const std::wstring& text, int w, int h, boo
     height = h;
     sizable = canSize;
     struct { DLGTEMPLATE dialog; WORD menu, type, title; } layout {};
-    layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | (sizable ? WS_THICKFRAME : DS_MODALFRAME);
-    layout.dialog.dwExtendedStyle = WS_EX_CONTROLPARENT;
-    return DialogBoxIndirectParamW(GetModuleHandleW(nullptr), &layout.dialog, owner, proc, reinterpret_cast<LPARAM>(this));
+    layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN | (sizable ? WS_THICKFRAME : DS_MODALFRAME) | (modeless ? WS_MINIMIZEBOX : 0);
+    layout.dialog.dwExtendedStyle = WS_EX_CONTROLPARENT | (modeless ? WS_EX_APPWINDOW : 0);
+    const auto instance = GetModuleHandleW(nullptr);
+    if (modeless) return reinterpret_cast<INT_PTR>(CreateDialogIndirectParamW(instance, &layout.dialog, nullptr, proc, reinterpret_cast<LPARAM>(this)));
+    return DialogBoxIndirectParamW(instance, &layout.dialog, owner, proc, reinterpret_cast<LPARAM>(this));
+}
+
+bool PanelDialog::open(const std::wstring& text, int w, int h, bool canSize)
+{
+    modeless = true;
+    if (!run(nullptr, text, w, h, canSize)) return false;
+    ShowWindow(hwnd, SW_SHOW);
+    return true;
+}
+
+void PanelDialog::finish(INT_PTR result)
+{
+    if (modeless) DestroyWindow(hwnd);
+    else EndDialog(hwnd, result);
+}
+
+bool PanelDialog::key(MSG& message)
+{
+    const auto root = GetAncestor(message.hwnd, GA_ROOT);
+    if (!root || DLGPROC(GetWindowLongPtrW(root, DWLP_DLGPROC)) != proc) return false;
+    return IsDialogMessageW(root, &message);
 }
 
 HWND PanelDialog::add(const wchar_t* type, const std::wstring& text, DWORD style, int id, DWORD ex)
@@ -126,6 +149,10 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
     auto* self = reinterpret_cast<PanelDialog*>(GetWindowLongPtrW(dialog, DWLP_USER));
     if (!self) return FALSE;
     switch (message) {
+    case WM_NCDESTROY:
+        SetWindowLongPtrW(dialog, DWLP_USER, 0);
+        self->ended();
+        return TRUE;
     case WM_CTLCOLORDLG: case WM_CTLCOLORSTATIC: case WM_CTLCOLOREDIT: case WM_CTLCOLORBTN: case WM_CTLCOLORLISTBOX:
         return dialogColor(message, w, l, self->dark);
     case WM_SIZE:

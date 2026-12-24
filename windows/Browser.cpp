@@ -5,6 +5,7 @@
 #include "DeviceTabs.h"
 #include "LiveFolders.h"
 #include "PageTools.h"
+#include "PanelDialog.h"
 #include "Palette.h"
 #include "Preferences.h"
 #include "core/Bangs.h"
@@ -520,6 +521,7 @@ void Application::closed(Window* window)
     if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
         ContentBlockerService::Shared().SetPrivateSessions(false);
     if (wasPrivate) downloads->windowClosed();
+    if (windows.empty()) closeTaskManager();
     if (windows.empty()) clearAtQuit([this] { downloads->quit(); });
     else schedule();
 }
@@ -829,7 +831,7 @@ int Application::run(const LaunchRequest& request)
     });
     WKViewRunMessageLoop([](MSG* message) {
         if (!message->hwnd) return false;
-        if (preferencesMessage(*message)) return true;
+        if (preferencesMessage(*message) || PanelDialog::key(*message)) return true;
         if (application->pip && application->pip->key(*message)) return true;
         if (MediaPanel::key(*message) || DownloadPanel::key(*message) || TabCard::key(*message) || GroupPanel::key(*message)) return true;
         if (ReplaceBar::owns(message->hwnd)) return ReplaceBar::key(*message);

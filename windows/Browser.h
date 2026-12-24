@@ -110,6 +110,8 @@ enum Command : unsigned {
     SiteInfo = 317, // Connection.cpp
     SavePage = 318, // SavePage.cpp
     ViewSource = 327, // PageSource.cpp
+    CopyHighlightLink = 328, ReadAloud = 329, // SmallCommands.cpp
+    ShowTasks = 330, // TaskManager.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -526,6 +528,9 @@ struct Window {
     bool dropOnBar(POINT client, const std::vector<PageRecord>&);
     void savePage();
     void viewSource();
+    // SmallCommands.cpp (#948).
+    void copyHighlightLink();
+    void readAloud(); // or stops
     std::shared_ptr<Sharing> sharing;
     void searchFor(Tab& from, const std::string& terms);
     // PageTools.cpp. The bars above the page while it is scrolled down
@@ -1065,6 +1070,9 @@ std::string pressedKeys(const MSG&);
 void copyText(HWND owner, const std::wstring&);
 // Data.rc: a file built into Summit.exe.
 std::string builtIn(const wchar_t* name);
+bool readsAloud(); // SmallCommands.cpp
+void showTaskManager(Application&); // TaskManager.cpp
+void closeTaskManager();
 // The built-in lists for links with tracking and redirectors (Commands.cpp).
 const linkprivacy::Rules& linkRules();
 // Startup.cpp: Summit in Windows' list of start-up apps.

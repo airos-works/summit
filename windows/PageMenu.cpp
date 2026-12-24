@@ -140,6 +140,9 @@ void Tab::configureMenu()
                 Items search { tab, {} };
                 search.add((L"Search with " + tab.window.searchEngineName()).c_str(), [](Tab& tab) { tab.window.searchSelection(); });
                 if (!tab.window.tor) search.add(L"Translate Selection", [](Tab& tab) { tab.window.translateSelection(); });
+                if (tab.window.webPage() && !tab.readerActive && !tab.record.url.starts_with("file:"))
+                    search.add(L"Copy Link with Highlight", [](Tab& tab) { tab.window.copyHighlightLink(); });
+                search.add(readsAloud() ? L"Stop Reading" : L"Read Aloud", [](Tab& tab) { tab.window.readAloud(); });
                 search.add(L"Share Selection…", [](Tab& tab) { tab.window.shareSelection(); });
                 append(search.list);
             } else WKArrayAppendItem(menu.get(), item);

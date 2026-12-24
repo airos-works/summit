@@ -855,6 +855,8 @@ void Window::menu(unsigned kind)
         separator(page);
         add(page, JumpToSelection, L"&Jump to selection", tab()->page);
         add(page, FindSelection, L"&Use selection for find", tab()->page);
+        add(page, CopyHighlightLink, L"Copy link with high&light", web);
+        add(page, ReadAloud, readsAloud() ? L"Stop readin&g" : L"Read alou&d", tab()->page);
         add(page, SharePage, L"S&hare…", web);
         add(page, EmailPage, L"&E-mail page address", web);
         add(root, MediaMenu, L"&Media controls…");
@@ -873,6 +875,7 @@ void Window::menu(unsigned kind)
             add(root, CloudSync, L"Summit S&ync…", !!app.sync);
         }
         add(root, Preferences, L"P&references…\tCtrl+,");
+        add(root, ShowTasks, L"Tas&k manager\tShift+Esc");
         add(root, CheckUpdates, L"Check for &updates…");
         add(root, About, L"&About Summit");
         add(root, Exit, L"Close window\tAlt+F4");

@@ -662,6 +662,11 @@ Saved sign-ins, addresses, cards and what was typed before are listed right unde
 chose, and Escape closes the list. Enter without a choice is the page's. A page can neither read nor click the list, and
 clicks in its first 0.4 seconds do nothing, as a page could put a field under a click meant for something else.
 
+**Copy link with highlight** and **Read aloud** (#948, `windows/SmallCommands.cpp`) are in the page menu, for a selection
+in its context menu, and in the address field. The first makes a link that scrolls to the selection (text fragment). The
+second reads the selection or the article with Windows' own voices on this computer, in the page's language where there
+is a voice for it; the same command, another page or closing the tab stops it.
+
 A field for a new password gets **Use a strong password** there (#953, `src/core/PasswordSuggestion`): 20 characters, or
 what the site's `passwordrules`, `minlength` and `maxlength` allow. It goes into the field and its repetition and is saved
 without a question when the form is sent. Not in sign-in forms, in private windows, where saving is off or on sites never
