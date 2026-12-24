@@ -488,6 +488,10 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
     auto window = std::make_unique<Window>(*this, privateMode, torMode, compact);
     auto* result = window.get();
     windows.push_back(std::move(window));
+    if (!compact) {
+        result->compactMode = session ? session->compact : profile.compactMode;
+        result->focusMode = session && session->focus;
+    }
     updateScheduledConnections();
     if (result->privateMode) ContentBlockerService::Shared().SetPrivateSessions(true);
     if (!result->create(session)) {

@@ -565,7 +565,7 @@ void Window::focusChrome(bool inStrip, int64_t key)
     if (fullscreen) return;
     dismiss();
     if (inStrip) key = stripKey(key);
-    showBars();
+    needBars();
     focusInStrip = inStrip;
     focusKey = key;
     if (GetFocus() != hwnd) SetFocus(hwnd);

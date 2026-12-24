@@ -835,6 +835,9 @@ after it leaves the window). Different:
 - The notice for a tab opened in the background is GNOME's toast and KDE's
   message line.
 
+**On Windows** (#948, `windows/FocusMode.cpp`) both are in the ⋯ menu, with GNOME's and KDE's shortcuts. The page is
+pushed down as on KDE, and Windows' title bar stays.
+
 **How it works.** `src/core/ChromeReveal.h` decides what shows (pointer,
 rests, holds, times; `summit_chrome_reveal_tests`).
 `linux/common/WindowChrome.cpp` has a window's modes and a 50 ms timer that

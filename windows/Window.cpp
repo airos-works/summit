@@ -197,6 +197,8 @@ WindowSession Window::session() const
         }
     }
     result.selected = active;
+    result.compact = compactMode;
+    result.focus = focusMode;
     WINDOWPLACEMENT position { sizeof(position) };
     if (GetWindowPlacement(hwnd, &position)) {
         const auto& kept = fullscreen ? placement : position;
@@ -260,6 +262,7 @@ void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
         if (opener && !config) added->load();
         layout();
         invalidate();
+        if (tabsAway()) showToast(L"Opened in the background: " + wide(DisplayText(added->record.title.empty() ? added->record.url : added->record.title, 80)));
     }
     dropBlank();
     if (!privateMode) app.schedule();
@@ -375,7 +378,7 @@ summit::Address Window::resolve(const std::string& text) const
 void Window::focusAddress()
 {
     if (fullscreen) toggleFullscreen();
-    showBars();
+    needBars();
     editing = true;
     SetFocus(address);
     SendMessageW(address, EM_SETSEL, 0, -1);
@@ -426,7 +429,8 @@ void Window::leaveAddress()
 void Window::showFind(bool on)
 {
     if (on && !tab()->page) return;
-    showBars();
+    if (on) needBars();
+    else showBars();
     hideSearchButton();
     if (on) showReplace(false);
     finding = on;
@@ -537,7 +541,7 @@ void Window::command(unsigned id)
     auto& profile = app.profile;
     hideSearchButton();
     // What opens at the bars, or shows there, brings them back.
-    if (lift && (id == Star || id == Menu || id == TabList || id == HistoryMenu || id == ExtensionMenu || id == TorMenu || id == TranslateMenu)) showBars();
+    if (lift && (id == Star || id == Menu || id == TabList || id == HistoryMenu || id == ExtensionMenu || id == TorMenu || id == TranslateMenu)) needBars();
     if (compact)
         switch (id) {
         // For the tabs of the browser window.
@@ -811,6 +815,7 @@ bool Window::handle(MSG& msg)
     if (!tab() || closing) return false;
     if (app.sync && app.sync->handle(msg)) return true;
     if (lift) barsPointer(msg);
+    if (msg.message == WM_MOUSEMOVE || msg.message == WM_NCMOUSEMOVE) modesPointer();
     if (searchButton && msg.hwnd != searchButton) {
         const bool pressed = msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN || msg.message == WM_NCLBUTTONDOWN || msg.message == WM_POINTERDOWN;
         const bool key = (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && (msg.wParam == VK_ESCAPE || msg.wParam == VK_APPS || msg.wParam == VK_F10);
@@ -1061,6 +1066,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         if (w == cleanUpTimer) cleanUp();
         if (w == slideTimer) stepBars();
+        if (w == modesTimer) modesTick();
         if (w == cardTimer) cardDue();
         else if (w == panelTimer) panelDue();
         if (w == cycleTimer) cycleDue();
@@ -1198,7 +1204,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_COMMAND:
         if (reinterpret_cast<HWND>(l) == address) {
             switch (HIWORD(w)) {
-            case EN_SETFOCUS: showBars(); editing = true; invalidate(); break;
+            case EN_SETFOCUS: needBars(); editing = true; invalidate(); break;
             case EN_KILLFOCUS:
                 editing = false;
                 siteShown = {};

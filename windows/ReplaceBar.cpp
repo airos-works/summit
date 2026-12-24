@@ -415,7 +415,7 @@ void Window::showReplace(bool on)
     if (on && (!tab() || !tab()->page || tab()->popped)) return;
     if (!on && !replacing) return;
     if (on) {
-        showBars();
+        needBars();
         hideSearchButton();
         if (finding) showFind(false);
         if (fullscreen) toggleFullscreen();

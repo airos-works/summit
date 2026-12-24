@@ -71,6 +71,7 @@ void Window::layout()
     RECT client {};
     GetClientRect(hwnd, &client);
     int width = client.right;
+    applyModes();
     // Vertical tabs need no row above the toolbar.
     const bool side = vertical();
     // The rows above the page, moved out of the window by lift while it is
@@ -89,7 +90,7 @@ void Window::layout()
     tabRow = { 0, top, width, bottom };
     // Laid out once for a slide: the page has its height without the bars
     // from the start of their going to the end of their coming.
-    const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen ? std::max(0, bars - lift) : 0)), column = sideWidth();
+    const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen && !reveal.hides() ? std::max(0, bars - lift) : 0)), column = sideWidth();
     sideRect = side ? RECT { 0, bottom, column, std::max<LONG>(bottom, client.bottom) } : RECT {};
     pageRect = { column, bottom, std::max(column, width), below };
     showPages();
@@ -120,7 +121,7 @@ void Window::layout()
         SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     };
     // Tor windows show tor's state beside the tabs (#609).
-    if (side) {
+    if (side && column) {
         const bool narrow = app.profile.verticalTabsCollapsed;
         const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42));
         const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, foot - sideRect.top - px(4)) : 0;
@@ -134,8 +135,9 @@ void Window::layout()
             button(TabList, column - px(76), foot + px(5), L"\uE70D", L"All tabs");
             button(SidebarCollapse, column - px(41), foot + px(5), L"\uE76B", L"Show tab icons only");
         }
-    } else if (compact) {
+    } else if (compact || side) {
         stripRect = {};
+        if (liveList) liveList->place({});
         layoutStrip();
     } else {
         stripRect = { px(9), top + px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), top + px(38) };
@@ -863,6 +865,10 @@ void Window::menu(unsigned kind)
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
         add(root, FindReplace, L"Fin&d and replace…", tab()->page && !tab()->popped);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
+        if (!compact) {
+            add(root, CompactModeOn, (L"C&ompact mode\t" + shortcutFor("compact-mode")).c_str(), true, compactMode);
+            add(root, FocusModeOn, (L"Foc&us mode\t" + shortcutFor("focus-mode")).c_str(), true, focusMode);
+        }
         add(root, ViewSource, (L"&View page source\t" + shortcutFor("view-source")).c_str(), tab()->page && !tab()->failed);
         add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
         // Since Last Visit: the next visit shows what changed since now.

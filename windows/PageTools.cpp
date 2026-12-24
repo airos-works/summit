@@ -232,14 +232,16 @@ int Window::barsHeight() const
 
 // The keyboard, a menu, a list or a drag needs them, or the pointer is at the
 // window's top edge, on its title bar, or on the bars while they are there.
-bool Window::barsInUse() const
+bool Window::barsInUse() const { return barsHeld() || pointerAtBars(); }
+
+bool Window::barsHeld() const
 {
     if (finding || replacing || editing || drag.key || drag.resizing || media || panel || asking || (palette && palette->visible())) return true;
     const auto focus = GetFocus();
     if (focus == address || focus == find || (focus == hwnd && focusKey)) return true;
     GUITHREADINFO thread { sizeof(thread) };
     if (GetGUIThreadInfo(GetCurrentThreadId(), &thread) && (thread.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) return true;
-    return pointerAtBars();
+    return false;
 }
 
 bool Window::pointerAtBars() const
@@ -252,7 +254,7 @@ bool Window::pointerAtBars() const
 
 void Window::pageScrolled(const scrollchrome::Position& position)
 {
-    if (!app.profile.hideToolbarWhileScrolling || fullscreen || minimized || closing || !tab() || tab()->popped) return;
+    if (!app.profile.hideToolbarWhileScrolling || reveal.hides() || fullscreen || minimized || closing || !tab() || tab()->popped) return;
     scrolled.SetHeight(barsHeight() * 96. / dpi);
     bool changed = scrolled.SetNeeded(barsInUse());
     changed |= scrolled.Scrolled(position, int64_t(GetTickCount64()));

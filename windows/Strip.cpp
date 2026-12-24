@@ -33,7 +33,7 @@ bool Window::vertical() const { return app.profile.verticalTabs && !fullscreen &
 
 int Window::sideWidth() const
 {
-    if (!vertical()) return 0;
+    if (!vertical() || (reveal.hides() && !reveal.shown().side)) return 0;
     if (app.profile.verticalTabsCollapsed) return px(kSideCollapsed);
     RECT client {};
     GetClientRect(hwnd, &client);

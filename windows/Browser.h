@@ -17,6 +17,7 @@
 #include "core/TabSelection.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "core/ChromeReveal.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
 #include "core/Suggest.h"
@@ -112,6 +113,7 @@ enum Command : unsigned {
     ViewSource = 327, // PageSource.cpp
     CopyHighlightLink = 328, ReadAloud = 329, // SmallCommands.cpp
     ShowTasks = 330, // TaskManager.cpp
+    CompactModeOn = 331, FocusModeOn = 332, // FocusMode.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -544,6 +546,7 @@ struct Window {
     static constexpr UINT_PTR slideTimer = 10;
     int barsHeight() const;
     bool barsInUse() const;
+    bool barsHeld() const; // for other reasons than the pointer
     bool pointerAtBars() const;
     void pageScrolled(const scrollchrome::Position&);
     void revealBars();
@@ -552,6 +555,17 @@ struct Window {
     void slideBars();
     void stepBars();
     void barsPointer(const MSG&);
+    // FocusMode.cpp: Compact Mode and Focus Mode (#948).
+    ChromeReveal reveal;
+    bool compactMode = false, focusMode = false, modesTimed = false;
+    static constexpr UINT_PTR modesTimer = 12;
+    void setModes(bool compactMode, bool focusMode);
+    void applyModes();
+    void timeModes();
+    void modesPointer();
+    void modesTick();
+    void needBars();
+    bool tabsAway() const;
     // The Search button at selected text (#720).
     HWND searchButton = nullptr;
     std::string searchText;
