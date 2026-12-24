@@ -158677,7 +158677,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..589e016d19781e20a27957a8f6cb9167
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ffcf57ae57 100644
+index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..1a1bfd4b5636637e4836b92e12728ea8a4eadd71 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -158813,7 +158813,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  
      CheckedPtr storage = storageSession(sessionID);
  
-@@ -955,6 +1039,47 @@ void NetworkProcess::cookieAcceptPolicyChanged(HTTPCookieAcceptPolicy newPolicy)
+@@ -955,6 +1039,48 @@ void NetworkProcess::cookieAcceptPolicyChanged(HTTPCookieAcceptPolicy newPolicy)
          connection->cookieAcceptPolicyChanged(newPolicy);
  }
  
@@ -158832,7 +158832,8 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
 +        if (!sessionID || connection->sessionID() == *sessionID)
 +            connection->openSocketsFollowProxySummit();
 +    }
-+#if PLATFORM(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID))
++#if PLATFORM(WPE) && !OS(ANDROID)
++    // On Haiku setNetworkSettingsHaiku() does it, when the way out changed.
 +    for (auto id : copyToVector(m_networkSessions.keys())) {
 +        if (sessionID && id != *sessionID)
 +            continue;
@@ -158861,7 +158862,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  NetworkStorageSession* NetworkProcess::storageSession(PAL::SessionID sessionID) const
  {
      return m_networkStorageSessions.get(sessionID);
-@@ -981,6 +1106,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
+@@ -981,6 +1107,10 @@ void NetworkProcess::setSession(PAL::SessionID sessionID, std::unique_ptr<Networ
  void NetworkProcess::destroySession(PAL::SessionID sessionID, CompletionHandler<void()>&& completionHandler)
  {
      RELEASE_ASSERT(RunLoop::isMain());
@@ -158872,7 +158873,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  
      if (auto session = m_networkSessions.take(sessionID)) {
          auto dataStoreIdentifier = session->dataStoreIdentifier();
-@@ -1047,6 +1176,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
+@@ -1047,6 +1177,11 @@ void NetworkProcess::getAllPushSubscriptionOrigins(PAL::SessionID sessionID, Com
          session->notificationManager().getAllPushSubscriptionOrigins(WTF::move(completionHandler));
          return;
      }
@@ -158884,7 +158885,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  #endif
      completionHandler({ });
  }
-@@ -2032,7 +2166,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
+@@ -2032,7 +2167,7 @@ void NetworkProcess::preconnectTo(PAL::SessionID sessionID, WebPageProxyIdentifi
  
      LOG_WITH_STREAM(Network, stream << "(NetworkProcess) Preconnecting to URL "_s << url.string() << " (storedCredentialsPolicy "_s << (int)storedCredentialsPolicy << ")"_s);
  
@@ -158893,7 +158894,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  #if ENABLE(LEGACY_CUSTOM_PROTOCOL_MANAGER)
      if (RefPtr { supplement<LegacyCustomProtocolManager>() }->supportsScheme(url.protocol().toString()))
          return;
-@@ -2144,7 +2278,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+@@ -2144,7 +2279,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
          }
      }
  
@@ -158902,7 +158903,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
  #endif
-@@ -2212,6 +2346,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
+@@ -2212,6 +2347,10 @@ void NetworkProcess::performDeleteWebsiteDataTask(TaskIdentifier taskIdentifier,
  
  void NetworkProcess::deleteWebsiteData(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, WallTime modifiedSince, const HashSet<WebCore::ProcessIdentifier>& activeWebProcesses, CompletionHandler<void()>&& completionHandler)
  {
@@ -158913,7 +158914,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      auto taskIdentifier = TaskIdentifier::generate();
      bool willWait = false;
      m_deleteWebsiteDataTasks.add(taskIdentifier, DeleteWebsiteDataTask { sessionID, websiteDataTypes, modifiedSince, WTF::move(completionHandler) });
-@@ -2266,7 +2404,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2266,7 +2405,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
      CheckedPtr session = networkSession(sessionID);
  
@@ -158922,7 +158923,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          clearHSTSCache(sessionID, modifiedSince);
  #endif
-@@ -2274,6 +2412,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2274,6 +2413,13 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteAllCookiesModifiedSince(modifiedSince, [clearTasksHandler] { });
@@ -158936,7 +158937,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      }
  
      if (websiteDataTypes.contains(WebsiteDataType::Credentials)) {
-@@ -2289,6 +2434,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+@@ -2289,6 +2435,9 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
          session->notificationManager().removeAllPushSubscriptions([clearTasksHandler](auto&&) { });
@@ -158946,7 +158947,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  #endif
      }
  
-@@ -2378,6 +2526,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+@@ -2378,6 +2527,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
  {
@@ -158957,7 +158958,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigin finished deleting data");
-@@ -2410,6 +2562,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
+@@ -2410,6 +2563,10 @@ void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, Option
  
  void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const Vector<SecurityOriginData>& originDatas, const Vector<String>& cookieHostNames, const Vector<String>& HSTSCacheHostNames, const Vector<RegistrableDomain>& registrableDomains, CompletionHandler<void()>&& completionHandler)
  {
@@ -158968,7 +158969,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      auto clearTasksHandler = WTF::CallbackAggregator::create([completionHandler = WTF::move(completionHandler)]() mutable {
          completionHandler();
          RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataForOrigins finished deleting data");
-@@ -2422,9 +2578,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2422,9 +2579,15 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
      if (websiteDataTypes.contains(WebsiteDataType::Cookies)) {
          if (CheckedPtr networkStorageSession = storageSession(sessionID))
              networkStorageSession->deleteCookiesForHostnames(borrowedCookieHostNames->span(), [clearTasksHandler] { });
@@ -158985,7 +158986,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
          deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
  #endif
-@@ -2452,6 +2614,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+@@ -2452,6 +2615,9 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
  
  #if ENABLE(WEB_PUSH_NOTIFICATIONS)
              session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { originData }, [clearTasksHandler](auto&&) { });
@@ -158995,7 +158996,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  #endif
          }
      }
-@@ -2526,6 +2691,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2526,6 +2692,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -159006,7 +159007,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2635,6 +2804,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2635,6 +2805,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -159016,7 +159017,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  #endif
                  }
              }
-@@ -3082,6 +3254,11 @@ void NetworkProcess::systemDidWake()
+@@ -3082,6 +3255,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -159028,7 +159029,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3162,6 +3339,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3162,6 +3340,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -159097,7 +159098,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3390,6 +3629,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3390,6 +3630,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -159113,7 +159114,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  #endif
      callback();
  }
-@@ -3401,6 +3649,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3401,6 +3650,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -159125,7 +159126,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  #endif
      callback(0);
  }
-@@ -3841,6 +4094,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+@@ -3841,6 +4095,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
  
  void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
  {
@@ -159135,7 +159136,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
      if (CheckedPtr storageSession = this->storageSession(sessionID))
          storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
  
-@@ -3887,6 +4143,51 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
+@@ -3887,6 +4144,51 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
      completionHandler();
  }
  
@@ -159187,7 +159188,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..cfabe04bba756554154fed8d02c0e7ff
  void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier processID, const String& path, std::optional<WebKit::SandboxExtensionHandle> handle, CompletionHandler<void()>&& completionHandler)
  {
      if (RefPtr connection = webProcessConnection(processID)) {
-@@ -3894,6 +4195,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3894,6 +4196,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
