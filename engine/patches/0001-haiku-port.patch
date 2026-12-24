@@ -100159,10 +100159,10 @@ index 60eeda8d6c095b39c87be6f15e4c35276f25dad6..69d4f07f95743b350784a81eddd9871d
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a22494b13a 100644
+index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..e166f455b8fb404dacc05c34c05220a5dbaa9bff 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-@@ -38,18 +38,34 @@
+@@ -38,18 +38,41 @@
  #include "PlatformDisplay.h"
  #include "ProcessCapabilities.h"
  #include "SkiaRecordingResult.h"
@@ -100186,6 +100186,13 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
++#if OS(LINUX) && !OS(ANDROID)
++#if USE(LIBEPOXY)
++#include <epoxy/egl.h>
++#else
++#include <EGL/egl.h>
++#endif
++#endif
 +#endif
 +
  #if USE(COORDINATED_GRAPHICS)
@@ -100197,10 +100204,41 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  #include "GraphicsLayerContentsDisplayDelegateCoordinated.h"
  #endif
  
-@@ -112,6 +128,45 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -95,6 +118,25 @@ static inline bool shouldEnableDynamicMSAA()
+     return enableDynamicMSAA;
+ }
+ 
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++// NVIDIA's own driver (seen with 580.196.07) does not reliably wait for a drawing that takes longer than
++// about five seconds, and a canvas then shows wrong content. Until every wait is safe there, 2D canvases
++// are drawn by the CPU. SUMMIT_GPU_CANVAS=1 is for tests.
++static bool canvasesDrawInSoftwareSummit()
++{
++    static const bool inSoftware = [] {
++        if (const char* value = std::getenv("SUMMIT_GPU_CANVAS"); value && !std::strcmp(value, "1"))
++            return false;
++        const char* vendor = eglQueryString(PlatformDisplay::sharedDisplay().eglDisplay(), EGL_VENDOR);
++        bool isNVIDIA = vendor && std::strstr(vendor, "NVIDIA");
++        if (isNVIDIA)
++            WTFLogAlways("Summit canvas: 2D canvases are drawn by the CPU with this graphics driver");
++        return isNVIDIA;
++    }();
++    return inSoftware;
++}
++#endif
++
+ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBackend::create(const ImageBufferParameters& parameters, const ImageBufferCreationContext& creationContext)
+ {
+     IntSize backendSize = calculateSafeBackendSize(parameters);
+@@ -112,6 +154,50 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
          return nullptr;
  #endif
  
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++    if (isForCanvas && canvasesDrawInSoftwareSummit())
++        return nullptr;
++#endif
++
 +#if USE(SUMMIT)
 +    // The canvas raster thread (summit#307): the surface is made, and only
 +    // ever drawn, there. A thread without a GPU context falls back to this
@@ -100243,7 +100281,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
      auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
      if (!glContext || !glContext->makeContextCurrent())
          return nullptr;
-@@ -134,6 +189,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -134,6 +220,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
      auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
      if (!surface || !surface->getCanvas())
          return nullptr;
@@ -100256,7 +100294,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  
      auto backend = create(parameters, creationContext, WTF::move(surface));
      backend->m_usesMSAA = msaaSampleCount > 0;
-@@ -149,6 +210,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -149,6 +241,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
  
  ImageBufferSkiaAcceleratedBackend::ImageBufferSkiaAcceleratedBackend(const ImageBufferParameters& parameters, sk_sp<SkSurface>&& surface)
      : ImageBufferSkiaSurfaceBackend(parameters, WTF::move(surface), RenderingMode::Accelerated)
@@ -100267,7 +100305,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  {
  #if USE(COORDINATED_GRAPHICS)
      // Use a content layer for canvas.
-@@ -164,10 +229,103 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+@@ -164,10 +260,103 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
      // Unwind the surface context's save/restore stack before destruction
      if (m_canvasRecordingContext)
          m_canvasRecordingContext->unwindStateStack();
@@ -100371,7 +100409,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
      if (purpose() != RenderingPurpose::Canvas)
          return ImageBufferSkiaSurfaceBackend::context();
  
-@@ -207,17 +365,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
+@@ -207,17 +396,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
      return m_pictureRecorder.beginRecording(size().width(), size().height(), m_needsSurfaceSwitch || !m_spareSurfaces.isEmpty() ? &rtreeFactory : nullptr);
  }
  
@@ -100413,11 +100451,11 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
 -    if (!m_canvasRecordingContext || !m_hasActiveRecording)
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
-         return;
++        return;
 +#endif
 +    if (!m_canvasRecordingContext || !m_hasActiveRecording) {
 +        COUNT_CANVAS_EVENT_HAIKU(NoRecording);
-+        return;
+         return;
 +    }
  
      auto* grContext = this->grContext();
@@ -100436,7 +100474,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
-@@ -235,7 +437,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -235,7 +468,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
      auto* surfaceCanvas = m_surface->getCanvas();
      auto surfaceSaveCount = surfaceCanvas->getSaveCount();
  
@@ -100459,7 +100497,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  
      // Undo unbalanced saves from the picture playback on the surface canvas.
      surfaceCanvas->restoreToCount(surfaceSaveCount);
-@@ -250,7 +467,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -250,7 +498,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  void ImageBufferSkiaAcceleratedBackend::flushContext()
  {
@@ -100482,7 +100520,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -261,20 +493,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
+@@ -261,20 +524,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
      grContext->flushAndSubmit(m_surface.get(), GrSyncCpu::kNo);
@@ -100525,7 +100563,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -285,10 +537,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
+@@ -285,10 +568,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
@@ -100542,7 +100580,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
  
      // Re-enable recording mode for subsequent drawing operations.
      // This allows batching to occur again after each prepareForDisplay() cycle.
-@@ -376,6 +634,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
+@@ -376,6 +665,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
  
  RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReference()
  {
@@ -100557,7 +100595,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -393,6 +659,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -393,6 +690,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
@@ -100580,7 +100618,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -404,6 +686,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+@@ -404,6 +717,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
@@ -100603,7 +100641,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..4257c203296ed07fa485876ead1ca2a2
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -413,6 +711,157 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -413,6 +742,157 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
