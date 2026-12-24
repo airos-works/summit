@@ -139,7 +139,7 @@ private:
         const auto decision = routing::Route(rules, { url, "", true });
         if (!typed.empty() && !(decision.container + decision.space + decision.profile).empty()) text += L" Summit for Windows has no containers, spaces or profiles, so here it opens as usual.";
         SetWindowTextW(item(Answer), text.c_str());
-        NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, item(Answer), OBJID_CLIENT, CHILDID_SELF);
+        if (!typed.empty()) sayProblem(item(Answer), text);
     }
     void layout(int width, int height) override
     {

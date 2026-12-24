@@ -24,6 +24,7 @@ struct Picking {
     uint64_t session = 0;
     std::string url;
     bool waiting = false;
+    int looks = 0;
     UINT_PTR timer = 0;
     RuleDialog* dialog = nullptr;
     HWND hint = nullptr;
@@ -65,8 +66,10 @@ void showHint(Tab& tab)
     const bool shown = GetForegroundWindow() == window.hwnd && IsWindowVisible(tab.child);
     if (!SendMessageW(picking.hint, TTM_GETTOOLCOUNT, 0, 0)) {
         SendMessageW(picking.hint, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
-        window.announce(text);
     }
+    // Once the menu is gone and the page has the focus: a screen reader drops
+    // what comes before that.
+    if (++picking.looks == 5) window.announce(text);
     SendMessageW(picking.hint, TTM_SETMAXTIPWIDTH, 0, std::max<LONG>(window.px(120), page.right - page.left - window.px(40)));
     const auto size = SendMessageW(picking.hint, TTM_GETBUBBLESIZE, 0, reinterpret_cast<LPARAM>(&tool));
     const POINT at { (page.left + page.right - GET_X_LPARAM(size)) / 2, page.bottom - GET_Y_LPARAM(size) - window.px(12) };
@@ -124,7 +127,7 @@ private:
     {
         if (windowText(item(Note)) == wide(text)) return;
         SetWindowTextW(item(Note), wide(text).c_str());
-        NotifyWinEvent(EVENT_OBJECT_LIVEREGIONCHANGED, item(Note), OBJID_CLIENT, CHILDID_SELF);
+        if (!text.empty()) sayProblem(item(Note), wide(text));
     }
     void changed()
     {
@@ -147,7 +150,7 @@ private:
         else if ((id == Rule && code == EN_CHANGE) || (id == Preview && code == BN_CLICKED)) changed();
         else if (id == IDOK) {
             if (const auto wrong = blockelement::Problem(typed()); !wrong.empty()) {
-                note(wrong);
+                SetWindowTextW(item(Note), wide(wrong).c_str());
                 sayProblem(item(Note), wide(wrong));
                 MessageBeep(MB_ICONWARNING);
                 return SetFocus(item(Rule)), void();
