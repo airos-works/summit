@@ -27,13 +27,18 @@ const test = async (name, fn) => {
     }
 };
 
-function makePage(body) {
+// jsdom's events are all a script's, and the picker takes only the person's:
+// it is told that they are, except where the test is about the page's own.
+const believing = source.replace('if (!e.isTrusted) return;', '');
+assert.notEqual(believing, source);
+
+function makePage(body, script = believing) {
     const dom = new JSDOM(`<!doctype html><html><head></head><body>${body}</body></html>`,
         { url: 'https://example.com/article?id=3', runScripts: 'outside-only', pretendToBeVisual: true });
     const window = dom.window;
     const keys = new Set(Object.getOwnPropertyNames(window));
     // What the browser does: evaluate the file, then call snippets.
-    window.eval(source);
+    window.eval(script);
     const leaked = Object.getOwnPropertyNames(window).filter((k) => !keys.has(k));
     const call = (snippet) => JSON.parse(JSON.stringify(window.eval(snippet)));
     return { window, document: window.document, picker: window.summitPicker, leaked, call,
@@ -177,6 +182,21 @@ await test('picking with the pointer; nothing reaches the page', async () => {
     page.call('summitPicker.finish()');
     assert.equal(document.querySelector('summit-picker'), null);
     assert.equal(page.call('summitPicker.state()').state, 'picked');
+});
+
+await test('events that the page makes choose nothing', async () => {
+    const page = makePage('<div id="a">a</div><div id="b">b</div>', source);
+    const { window, document } = page;
+    page.document.elementsFromPoint = () => [document.documentElement.lastElementChild, page.$('#a')];
+    assert.equal(page.call('summitPicker.start(5, 5)'), true);
+    const host = document.documentElement.lastElementChild;
+    host.dispatchEvent(new window.MouseEvent('click', { clientX: 5, clientY: 5, bubbles: true, cancelable: true }));
+    const point = { clientX: 5, clientY: 5 };
+    for (const type of ['touchstart', 'touchend'])
+        host.dispatchEvent(Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), { touches: type === 'touchstart' ? [point] : [] }));
+    for (const key of ['Enter', 'Escape'])
+        document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    assert.equal(page.call('summitPicker.state()').state, 'picking');
 });
 
 await test('arrow keys move the pick to the parent', async () => {
