@@ -765,6 +765,27 @@ private fun submitAddress(browser: Browser, tab: Tab?, input: AddressInput, text
   if (tab != null) browser.navigateResolved(tab, url)
 }
 
+/** Enter with Ctrl or Alt, or on a chosen row (#824). */
+private fun enterAddress(browser: Browser, tab: Tab?, input: AddressInput, text: String, row: SummitCore.Page?, word: String, newTab: Boolean) {
+  if (tab == null || browser.selected !== tab || (tab.private && browser.privateLocked)) return
+  val search = if (row == null && input.site != null) JSONArray(AddressNative.siteSearchURL(text)).getString(0) else ""
+  input.leaveSite()
+  // A command, a result and an open tab are not opened anywhere.
+  val opens = newTab && text.isNotBlank() && (row == null || (row.command.isEmpty() && row.tabID == 0L))
+  if (opens && tab.visit != null) {
+    // Its site stays off the record in the new tab, another site is not: the address decides, so the tab is made with it.
+    val url = row?.url ?: search.ifEmpty { SummitCore.resolve(word.ifEmpty { text.trim() }, true).url }
+    if (url.isNotEmpty()) browser.newTab(url, private = tab.private, after = tab)
+    return
+  }
+  val target = if (opens) browser.newTab(private = tab.private, after = tab, tor = tab.tor) else tab
+  when {
+    row != null -> choosePage(browser, target, row, text)
+    search.isNotEmpty() -> browser.navigateResolved(target, search)
+    else -> browser.go(word.ifEmpty { text }, target, typed = true)
+  }
+}
+
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modifier: Modifier, onFocus: (Boolean) -> Unit) {
@@ -938,10 +959,20 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
                 input.selected = rows.getOrNull(index)
                 true
               }
-              android.view.KeyEvent.KEYCODE_ENTER -> {
-                val row = input.selected ?: return@onPreviewKeyEvent false
+              android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                // Ctrl: www. and .com around one word; Alt: in a new tab (#824). The two go together.
+                val text = value.text
+                val chosen = input.selected
+                if (chosen == null && !key.isCtrlPressed && !key.isAltPressed) return@onPreviewKeyEvent false
+                val word = if (key.isCtrlPressed && chosen == null && input.site == null) JSONArray(AddressNative.wordAddress(text)).getString(0) else ""
+                val row = chosen ?: input.rows.firstOrNull { it.preferred }
+                  ?.takeIf { word.isEmpty() && input.rowsFor == text && input.site == null }
+                // A command may open a panel, which then takes the focus. An address loads first: the page that goes
+                // away would else get the focus, with the keyboard for its own field.
+                val command = row?.command.orEmpty().isNotEmpty()
+                if (!command) enterAddress(browser, tab, input, text, row, word, newTab = key.isAltPressed)
                 if (!browser.focusPage()) focusManager.clearFocus()
-                choosePage(browser, tab, row, value.text)
+                if (command) enterAddress(browser, tab, input, text, row, word, newTab = false)
                 true
               }
               else -> false

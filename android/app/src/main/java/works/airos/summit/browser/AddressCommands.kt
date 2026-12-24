@@ -10,6 +10,7 @@ import works.airos.summit.core.SummitCore
 internal object AddressNative {
   @JvmStatic external fun commands(typed: String, supported: String, page: Boolean, privateTab: Boolean, tor: Boolean): String
   @JvmStatic external fun commandPicked(typed: String, id: String)
+  @JvmStatic external fun wordAddress(text: String): String
   // Where typed sites lead (#722).
   @JvmStatic external fun typed(tab: Long, url: String)
   @JvmStatic external fun forgetTyped(tab: Long)

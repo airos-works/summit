@@ -78,5 +78,8 @@ object KeyboardShortcuts {
   /** The shortcuts, for Android's list of the app's shortcuts. */
   fun group(): KeyboardShortcutGroup = KeyboardShortcutGroup("Summit",
     shortcuts.distinctBy { it.label + it.modifiers }.filter { it.keyCode !in KeyEvent.KEYCODE_2..KeyEvent.KEYCODE_8 }
-      .map { KeyboardShortcutInfo(if (it.label == "Tab 1") "Tab 1 to 8" else it.label, it.keyCode, it.modifiers) })
+      .map { KeyboardShortcutInfo(if (it.label == "Tab 1") "Tab 1 to 8" else it.label, it.keyCode, it.modifiers) } +
+      // The address field's own (#824).
+      listOf(KeyboardShortcutInfo("Address field: www. and .com around one word", KeyEvent.KEYCODE_ENTER, CTRL),
+        KeyboardShortcutInfo("Address field: open in a new tab", KeyEvent.KEYCODE_ENTER, ALT)))
 }

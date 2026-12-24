@@ -3,6 +3,7 @@
 // lead (#722, core/AddressField.h), and searching a site and search engines of
 // the person's own (#721, core/SiteSearch.h). Kotlin:
 // works.airos.summit.browser.AddressNative.
+#include "core/Address.h"
 #include "core/AddressField.h"
 #include "core/Commands.h"
 #include "core/PageAddress.h"
@@ -92,6 +93,8 @@ ADDRESS_JNI(void, commandPicked)(JNIEnv* env, jclass, jstring typed, jstring id)
 // ---- Where typed sites lead (#722). Each answers whether the profile changed. ----
 
 ADDRESS_JNI(void, typed)(JNIEnv* env, jclass, jlong tab, jstring url) { gTyped.Typed(tab, ToString(env, url), Milliseconds()); }
+// Ctrl+Enter (#824): www.word.com of one word, else "".
+ADDRESS_JNI(jstring, wordAddress)(JNIEnv* env, jclass, jstring text) { return ToJava(env, json::array({ summit::WordAddress(ToString(env, text)) })); }
 ADDRESS_JNI(void, forgetTyped)(JNIEnv*, jclass, jlong tab) { gTyped.Closed(tab); }
 
 ADDRESS_JNI(jboolean, committed)(JNIEnv* env, jclass, jlong tab, jstring url, jstring title)
