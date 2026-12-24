@@ -5,6 +5,7 @@
 #include "ui/SyncStores.h"
 #include "ui/AppNetwork.h"
 #include "ui/LinkPrivacyService.h"
+#include "core/ClosedPipe.h"
 #include "core/TabHygiene.h"
 #include "core/TabOrganizer.h"
 #include "core/SiteForgetting.h"
@@ -7315,6 +7316,7 @@ namespace summit { int RunMcpDebugHelper(int argc, char** argv); }
 
 int main(int argc, char** argv)
 {
+    summit::SurviveClosedPipes();
 #if SUMMIT_MODERN_WEBKIT
     // The MCP server's stacks and profile tools run Summit again as a short
     // debugger of a team (McpDebugHelper.cpp), never as a second browser.

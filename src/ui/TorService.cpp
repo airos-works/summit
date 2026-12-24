@@ -178,7 +178,7 @@ bool TorService::Command(const std::string& line, tor::Reply* reply)
     if (socket < 0) return false;
     const std::string text = line + "\r\n";
     for (size_t sent = 0; sent < text.size();) {
-        const ssize_t done = send(socket, text.data() + sent, text.size() - sent, 0);
+        const ssize_t done = send(socket, text.data() + sent, text.size() - sent, MSG_NOSIGNAL);
         if (done <= 0) {
             if (done < 0 && errno == EINTR) continue;
             return false;

@@ -44,6 +44,7 @@ Socket OpenSocket(int type)
 }
 // Two servers could share a port with SO_REUSEADDR.
 constexpr int kListenOption = SO_EXCLUSIVEADDRUSE;
+constexpr int kNoSignal = 0;
 // Windows waits for sockets only: one that hears itself.
 bool MakeSignal(Socket (&ends)[2])
 {
@@ -73,6 +74,12 @@ void NotInherited(Socket socket) { fcntl(socket, F_SETFD, FD_CLOEXEC); }
 void PrepareSockets() { }
 Socket OpenSocket(int type) { return socket(AF_INET, type, 0); }
 constexpr int kListenOption = SO_REUSEADDR;
+// A client that has gone must not end Summit (SIGPIPE).
+#ifdef MSG_NOSIGNAL
+constexpr int kNoSignal = MSG_NOSIGNAL;
+#else
+constexpr int kNoSignal = 0;
+#endif
 bool MakeSignal(Socket (&ends)[2]) { return pipe(ends) == 0; }
 void Signal(const Socket (&ends)[2])
 {
@@ -135,12 +142,19 @@ std::string Response(int status, const std::string& type, const std::string& bod
     return response;
 }
 
+// A connection that ends without an answer although its client did not close
+// it: to the log, or nobody can tell why.
+void NoteDropped(const char* when, int error, int events)
+{
+    std::fprintf(stderr, "Summit MCP: connection lost while %s: %s (events 0x%x)\n", when, error ? ErrorText(error).c_str() : "no data", unsigned(events));
+}
+
 bool SendAll(Socket socket, const std::string& data)
 {
     size_t done = 0;
     while (done < data.size()) {
         // An int's worth at a time: Windows counts in ints.
-        const auto written = send(socket, data.data() + done, static_cast<int>(std::min<size_t>(data.size() - done, 1 << 20)), 0);
+        const auto written = send(socket, data.data() + done, static_cast<int>(std::min<size_t>(data.size() - done, 1 << 20)), kNoSignal);
         if (written < 0 && Interrupted()) continue;
         if (written <= 0) return false;
         done += static_cast<size_t>(written);
@@ -326,7 +340,8 @@ struct Waiting {
         if (Poll(&wait, 1, 0) <= 0) return false;
         // Closed or broken; a next request that is there already is neither.
         char next;
-        return recv(socket, &next, 1, MSG_PEEK) <= 0;
+        const auto got = recv(socket, &next, 1, MSG_PEEK);
+        return !got || (got < 0 && !Interrupted());
     }
     void answered()
     {
@@ -417,7 +432,12 @@ std::string HttpServer::Start()
             sockaddr_in peer {};
             socklen_t peerLength = sizeof(peer);
             const Socket connection = accept(state->listener, reinterpret_cast<sockaddr*>(&peer), &peerLength);
-            if (connection == kNoSocket) continue;
+            if (connection == kNoSocket) {
+                // Too many open files: the client still waits, so don't spin.
+                pollfd stop { state->stop[0], POLLIN, 0 };
+                if (!Interrupted()) Poll(&stop, 1, 100);
+                continue;
+            }
             NotInherited(connection);
             SetOption(connection, IPPROTO_TCP, TCP_NODELAY);
             char name[INET_ADDRSTRLEN] = "?";
@@ -436,9 +456,15 @@ std::string HttpServer::Start()
                         int ready = 0;
                         do ready = Poll(waits, 2, kIdleMilliseconds);
                         while (ready < 0 && Interrupted());
-                        if (ready <= 0 || !state->running || !(waits[0].revents & (POLLIN | POLLHUP | POLLERR))) { parsed = -1; break; }
+                        if (ready <= 0 || !state->running || !(waits[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+                            if (ready && state->running) NoteDropped("waiting", ready < 0 ? LastError() : 0, waits[0].revents);
+                            parsed = -1;
+                            break;
+                        }
                         char chunk[65536];
                         const auto got = recv(connection, chunk, sizeof(chunk), 0);
+                        if (got < 0 && Interrupted()) continue; // a signal, not the end
+                        if (got < 0) NoteDropped("reading", LastError(), waits[0].revents);
                         if (got <= 0) { parsed = -1; break; }
                         buffer.append(chunk, static_cast<size_t>(got));
                         parsed = ParseHttpRequest(buffer, request);

@@ -1,3 +1,4 @@
+#include "core/ClosedPipe.h"
 #include "core/Mcp.h"
 #include "core/McpHttp.h"
 #include "core/McpInspector.h"
@@ -8,11 +9,14 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 static int closesocket(int socket) { return close(socket); }
 #endif
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -230,6 +234,60 @@ static void TestHttpServer()
 }
 
 
+#ifndef _WIN32
+// A signal while a client's request arrives is not the end of the connection,
+// and writing to a client that has gone does not end the program.
+static void TestSignals()
+{
+    summit::SurviveClosedPipes();
+    int pair[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    close(pair[1]);
+    CHECK(write(pair[0], "x", 1) == -1 && errno == EPIPE);
+    close(pair[0]);
+    // A program that Summit starts has the default again.
+    const int status = std::system("kill -PIPE $$; exit 3");
+    CHECK(WIFSIGNALED(status) || WEXITSTATUS(status) == 128 + SIGPIPE);
+
+    HttpOptions options;
+    options.address = "127.0.0.1";
+    options.port = 0;
+    options.token = "abc";
+    HttpServer http(MakeServer(), options);
+    struct sigaction nothing {};
+    nothing.sa_handler = [](int) { }; // without SA_RESTART
+    sigemptyset(&nothing.sa_mask);
+    sigaction(SIGUSR1, &nothing, nullptr);
+    CHECK(http.Start().empty());
+    // For the server's threads only.
+    sigset_t mine;
+    sigemptyset(&mine);
+    sigaddset(&mine, SIGUSR1);
+    const std::string body = R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"in pieces"}}})";
+    const std::string request = "POST /mcp HTTP/1.1\r\nConnection: close\r\nAuthorization: Bearer abc\r\n"
+        "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in address {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(http.BoundPort());
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    pthread_sigmask(SIG_BLOCK, &mine, nullptr);
+    for (size_t i = 0; i < request.size(); ++i) {
+        CHECK(send(fd, &request[i], 1, 0) == 1);
+        kill(getpid(), SIGUSR1);
+        if (i < 100) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::string reply;
+    char chunk[4096];
+    for (ssize_t got; (got = recv(fd, chunk, sizeof(chunk), 0)) > 0;) reply.append(chunk, size_t(got));
+    close(fd);
+    CHECK(reply.find("in pieces") != std::string::npos);
+    http.Stop();
+    pthread_sigmask(SIG_UNBLOCK, &mine, nullptr);
+}
+#endif
+
 // The question about a client goes away with it (#838).
 static void TestQuestionWithoutClient()
 {
@@ -398,6 +456,9 @@ int main()
     TestHttpParsing();
     TestHttpResponses();
     TestHttpServer();
+#ifndef _WIN32
+    TestSignals();
+#endif
     TestQuestionWithoutClient();
     TestInspectorChannel();
     TestSummaries();
