@@ -68235,7 +68235,7 @@ index f2e9fcbce80505145e2639e1bb61b4662a2b57a8..6b4700e3a26fc7981a94eb5d68b7f5d2
      void serverWait() override;
  
 diff --git a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
-index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f15422eea528e 100644
+index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..c00fe40f5a285d8606688b630ea0fb71c40078e0 100644
 --- a/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 +++ b/Source/WebCore/platform/graphics/egl/GraphicsContextGLEGL.cpp
 @@ -26,6 +26,10 @@
@@ -68385,10 +68385,31 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
  
          if (m_contextObj) {
              for (auto* image : m_eglImages.values()) {
-@@ -254,6 +339,14 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+@@ -250,10 +335,35 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+         convertImagePixels(source, destination, pixelBuffer->size());
+         pixelBuffer = WTF::move(unpremultipliedPixelBuffer);
+     }
++#if USE(SUMMIT)
++    // GL's rows are bottom-up. They are put right here: a frame that says it is
++    // rotated and mirrored arrives mirrored in a call, which carries the
++    // rotation alone (summit#844).
++    const size_t rowBytes = static_cast<size_t>(pixelBuffer->size().width()) * PixelBuffer::bytesPerPixel(pixelBuffer->format().pixelFormat);
++    const size_t rows = pixelBuffer->size().height();
++    auto pixels = pixelBuffer->bytes();
++    if (pixels.size() < rowBytes * rows)
++        return nullptr;
++    for (size_t top = 0, bottom = rows; top + 1 < bottom; ++top) {
++        --bottom;
++        auto upper = pixels.subspan(top * rowBytes, rowBytes);
++        std::ranges::swap_ranges(upper, pixels.subspan(bottom * rowBytes, rowBytes));
++    }
++    return VideoFrameGStreamer::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { }, 30, { });
++#else
+     VideoFrameGStreamer::CreateOptions options;
      options.rotation = VideoFrameGStreamer::Rotation::UpsideDown;
      options.isMirrored = true;
      return VideoFrameGStreamer::createFromPixelBuffer(pixelBuffer.releaseNonNull(), { }, 30, options);
++#endif
 +#elif USE(SUMMIT)
 +    // Canvas capture needs the presented WebGL buffer, including when the
 +    // drawing buffer is discarded after presentation. copyNativeImage reads
@@ -68400,7 +68421,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
  #else
      UNUSED_PARAM(buffer);
      return nullptr;
-@@ -261,9 +354,32 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
+@@ -261,9 +371,32 @@ RefPtr<VideoFrame> GraphicsContextGLEGL::surfaceBufferToVideoFrame(SurfaceBuffer
  }
  #endif
  
@@ -68433,7 +68454,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
      m_displayObj = sharedDisplay.angleEGLDisplay();
      if (m_displayObj == EGL_NO_DISPLAY)
          return false;
-@@ -290,6 +406,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -290,6 +423,9 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      EGL_ChooseConfig(m_displayObj, configAttributes, &m_configObj, 1, &numberConfigsReturned);
      if (numberConfigsReturned != 1) {
          LOG(WebGL, "EGLConfig Initialization failed.");
@@ -68443,7 +68464,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
          return false;
      }
      LOG(WebGL, "Got EGLConfig");
-@@ -323,6 +442,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -323,6 +459,14 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      eglContextAttributes.append(EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL requires that all resources are cleared at creation.
@@ -68458,7 +68479,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
      eglContextAttributes.append(EGL_ROBUST_RESOURCE_INITIALIZATION_ANGLE);
      eglContextAttributes.append(EGL_TRUE);
      // WebGL doesn't allow client arrays.
-@@ -331,9 +458,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -331,9 +475,26 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      // WebGL doesn't allow implicit creation of objects on bind.
      eglContextAttributes.append(EGL_CONTEXT_BIND_GENERATES_RESOURCE_CHROMIUM);
      eglContextAttributes.append(EGL_FALSE);
@@ -68486,7 +68507,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
  #endif
  
      if (WTF::contains(unsafeSpan(displayExtensions), "EGL_ANGLE_power_preference"_span)) {
-@@ -344,26 +488,57 @@ bool GraphicsContextGLEGL::platformInitializeContext()
+@@ -344,26 +505,57 @@ bool GraphicsContextGLEGL::platformInitializeContext()
      }
      eglContextAttributes.append(EGL_NONE);
  
@@ -68501,12 +68522,12 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
  #if PLATFORM(WIN)
 -    m_contextObj = EGL_CreateContext(m_displayObj, m_configObj, sharedDisplay.angleSharingGLContext(), eglContextAttributes.span().data());
 +    m_contextObj = EGL_CreateContext(m_displayObj, m_configObj, sharedDisplay.angleSharingGLContext(sharedDisplay.sharingGLContext()), eglContextAttributes.span().data());
-+#else
+ #else
+-    m_angleSharingContextObj = sharedDisplay.angleSharingGLContext();
 +    {
 +#if USE(SUMMIT)
 +    auto nativeSharingContext = m_nativeSharingContextHaiku;
- #else
--    m_angleSharingContextObj = sharedDisplay.angleSharingGLContext();
++#else
 +    auto nativeSharingContext = sharedDisplay.sharingGLContext();
 +#endif
 +    m_angleSharingContextObj = sharedDisplay.angleSharingGLContext(nativeSharingContext);
@@ -68546,7 +68567,7 @@ index 81fa7808e3851ecb4c1a415e66a02b2c1299324e..b1fc0c5fb666acfa910f3c1d0b6f1542
      return true;
  }
  
-@@ -434,6 +609,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
+@@ -434,6 +626,10 @@ GLContextWrapper::Type GraphicsContextGLEGL::type() const
  
  bool GraphicsContextGLEGL::makeCurrentImpl()
  {
