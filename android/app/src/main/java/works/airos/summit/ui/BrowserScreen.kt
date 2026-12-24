@@ -795,6 +795,16 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
   // A locked private tab (#479) shows nothing of its site.
   val url = tab?.url.orEmpty().let { if (it == Browser.TOR_PAGE || (browser.privateLocked && tab?.private == true)) "" else it }
   val blank = url.isEmpty() || url == "about:blank"
+  // The address the field was given. While nothing is typed it follows the page that is shown; typed words stay.
+  var given by remember(tab?.id) { mutableStateOf("") }
+  LaunchedEffect(url, focused) {
+    val text = if (blank) "" else url
+    if (!focused || input.site != null || value.text != given || text == given) return@LaunchedEffect
+    given = text
+    value = TextFieldValue(text, TextRange(0, text.length))
+    input.text = text
+    input.selected = null
+  }
   // The lock is the connection's (#415), not the address's: an error page for an https address has none.
   val connection = if (url.isEmpty()) null else tab?.connection
   val secure = connection?.secure == true && url.startsWith("https://")
@@ -938,6 +948,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
               // The tab's address now (this handler can run before a recomposition).
               val current = if (browser.privateLocked && tab?.private == true) "" else tab?.url.orEmpty()
               val text = if (current == "about:blank") "" else current
+              given = text
               TextFieldValue(text, TextRange(0, text.length))
             } else TextFieldValue("")
             input.rows = emptyList()
