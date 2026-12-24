@@ -91,6 +91,8 @@
         <data android:scheme="https" />
         <data android:mimeType="text/html" />
         <data android:mimeType="application/xhtml+xml" />
+        <!-- Some apps give a link this type (#922). Only with the schemes above, so not for files. -->
+        <data android:mimeType="text/plain" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.WEB_SEARCH" />
