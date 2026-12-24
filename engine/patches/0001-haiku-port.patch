@@ -7399,7 +7399,7 @@ index ae947fe28021c584967c900b16bf0a364affd9be..e357e409e33dd1f96bbbbefe35c75b08
  
  std::optional<uint64_t> FileHandle::read(std::span<uint8_t> data)
 diff --git a/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp b/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
-index 581c21b35e31c8af0f8ecb698586bf6f023bb132..0ab9b3d335549f2646bea23957ad58125ddee926 100644
+index 581c21b35e31c8af0f8ecb698586bf6f023bb132..91bfb0f12a0f27a874598a433d61796396b24482 100644
 --- a/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
 +++ b/Source/WTF/wtf/posix/OSAllocatorPOSIX.cpp
 @@ -27,6 +27,8 @@
@@ -7411,7 +7411,41 @@ index 581c21b35e31c8af0f8ecb698586bf6f023bb132..0ab9b3d335549f2646bea23957ad5812
  #include <mutex>
  #include <sys/mman.h>
  #include <wtf/Assertions.h>
-@@ -260,7 +262,17 @@ void OSAllocator::commit(void* address, size_t bytes, bool writable, bool execut
+@@ -132,6 +134,22 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+     return result.leakSpan().subspan(guardSize).data();
+ }
+ 
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++// Reserved memory stays out of a core dump: with the structures' 4 GB and the JIT's 1 GB, of which a page uses a few MB,
++// systemd-coredump wrote zeros for a minute, and the crashed page looked frozen for that long (#845). What libpas
++// commits is marked for the dump again. SUMMIT_FULL_CORE_DUMPS=1 leaves all of it in.
++static void leaveOutOfCoreDumpsSummit(void* address, size_t bytes)
++{
++    static const bool fullDumps = [] {
++        const char* value = getenv("SUMMIT_FULL_CORE_DUMPS");
++        return value && !strcmp(value, "1");
++    }();
++    if (fullDumps)
++        return;
++    while (madvise(address, bytes, MADV_DONTDUMP) == -1 && errno == EAGAIN) { }
++}
++#endif
++
+ void* OSAllocator::tryReserveUncommitted(size_t bytes, Usage usage, void* address, bool writable, bool executable, bool jitCageEnabled, unsigned numGuardPagesToAddOnEachEnd)
+ {
+ #if OS(LINUX) || OS(HAIKU)
+@@ -139,6 +157,10 @@ void* OSAllocator::tryReserveUncommitted(size_t bytes, Usage usage, void* addres
+     void* result = tryReserveAndCommitImpl(bytes, usage, address, writable, executable, jitCageEnabled, numGuardPagesToAddOnEachEnd, /* uncommitted */ true);
+     if (result)
+         while (madvise(result, bytes, MADV_DONTNEED) == -1 && errno == EAGAIN) { }
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++    if (result)
++        leaveOutOfCoreDumpsSummit(result, bytes);
++#endif
+ #else // not OS(LINUX) || OS(HAIKU)
+     void* result = tryReserveAndCommit(bytes, usage, address, writable, executable, jitCageEnabled, numGuardPagesToAddOnEachEnd);
+ #if HAVE(MADV_FREE_REUSE)
+@@ -260,7 +282,17 @@ void OSAllocator::commit(void* address, size_t bytes, bool writable, bool execut
  
  void OSAllocator::decommit(void* address, size_t bytes)
  {
@@ -7430,7 +7464,7 @@ index 581c21b35e31c8af0f8ecb698586bf6f023bb132..0ab9b3d335549f2646bea23957ad5812
      while (madvise(address, bytes, MADV_DONTNEED) == -1 && errno == EAGAIN) { }
  #elif HAVE(MADV_FREE_REUSE)
      while (madvise(address, bytes, MADV_FREE_REUSABLE) == -1 && errno == EAGAIN) { }
-@@ -276,7 +288,14 @@ void OSAllocator::decommit(void* address, size_t bytes)
+@@ -276,7 +308,14 @@ void OSAllocator::decommit(void* address, size_t bytes)
  
  void OSAllocator::hintMemoryNotNeededSoon(void* address, size_t bytes)
  {
@@ -188510,7 +188544,7 @@ index 0000000000000000000000000000000000000000..964df248231137e87da9c37afbb37b84
 +}
 +#endif
 diff --git a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
-index 55c44d5be0c04091ef77d2a9bc129d8919205f36..55a796c4c2357e84a01f1d69c43b3df6ad234fcd 100644
+index 55c44d5be0c04091ef77d2a9bc129d8919205f36..bc07544c595c9dae4d5e6fd82c9d8cb5c8c88292 100644
 --- a/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
 +++ b/Source/WebKit/Shared/unix/AuxiliaryProcessMain.cpp
 @@ -24,8 +24,16 @@
@@ -188530,7 +188564,92 @@ index 55c44d5be0c04091ef77d2a9bc129d8919205f36..55a796c4c2357e84a01f1d69c43b3df6
  #include <JavaScriptCore/Options.h>
  #include <WebCore/ProcessIdentifier.h>
  #include <signal.h>
-@@ -84,6 +92,51 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
+@@ -46,14 +54,84 @@
+ #include <glib-unix.h>
+ #endif
+ 
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++#include <fcntl.h>
++#include <sys/socket.h>
++#include <time.h>
++#include <unistd.h>
++#endif
++
+ #if ENABLE(LLVM_PROFILE_GENERATION)
+ __attribute__((weak)) extern "C" int __llvm_profile_dump(void);
+ #endif
+ 
+ namespace WebKit {
+ 
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++// Until the kernel writes the core dump of this process's parent: its other threads stand still from then on.
++static void waitForCoreDumpOfParentSummit(pid_t parent)
++{
++    char path[32] = "/proc/";
++    size_t length = 6;
++    char digits[12];
++    size_t count = 0;
++    for (auto number = parent; number; number /= 10)
++        digits[count++] = '0' + number % 10;
++    while (count)
++        path[length++] = digits[--count];
++    memcpy(path + length, "/status", 8);
++
++    for (int i = 0; i < 400 && getppid() == parent; ++i) {
++        char status[4096];
++        ssize_t size = -1;
++        if (int file = open(path, O_RDONLY | O_CLOEXEC); file >= 0) {
++            size = read(file, status, sizeof(status));
++            close(file);
++        }
++        if (size > 0 && memmem(status, size, "CoreDumping:\t1", 14))
++            return;
++        struct timespec pause { 0, 5'000'000 };
++        nanosleep(&pause, nullptr);
++    }
++}
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++// The kernel closes a crashed process's connections when its core dump is written, which takes systemd-coredump seconds:
++// until then the browser took the process for a busy one, and the page looked frozen (#845). A copy of this process ends
++// them as soon as the dump has begun. Not earlier: a thread of this one would see its connection closed, and exit
++// without the dump.
++static void endConnectionsDuringCoreDumpSummit(int signal, siginfo_t* info, void*)
++{
++    auto parent = getpid();
++    if (!_Fork()) {
++        waitForCoreDumpOfParentSummit(parent);
++        for (int descriptor = STDERR_FILENO + 1; descriptor < 4096; ++descriptor)
++            shutdown(descriptor, SHUT_RDWR);
++        _exit(0);
++    }
++
++    struct sigaction action { };
++    action.sa_handler = SIG_DFL;
++    sigaction(signal, &action, nullptr);
++    // A fault happens again on return, with its address for the report. Others (abort(), a trap, kill) are sent again.
++    bool isFault = info && info->si_code > 0 && signal != SIGTRAP && signal != SIGSYS;
++    if (!isFault)
++        raise(signal);
++}
++#endif
++
+ AuxiliaryProcessMainCommon::AuxiliaryProcessMainCommon()
+ {
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++    // Before JavaScriptCore's handlers, which pass on what is not theirs.
++    struct sigaction action { };
++    action.sa_sigaction = endConnectionsDuringCoreDumpSummit;
++    action.sa_flags = SA_SIGINFO | SA_ONSTACK;
++    sigfillset(&action.sa_mask);
++    for (int signal : { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP, SIGSYS })
++        sigaction(signal, &action, nullptr);
++#endif
+ #if ENABLE(BREAKPAD)
+     installBreakpadExceptionHandler();
+ #endif
+@@ -84,6 +162,51 @@ bool AuxiliaryProcessMainCommon::parseCommandLine(int argc, char** argv)
      if (!m_parameters.processIdentifier->toUInt64() || m_parameters.connectionIdentifier.handle.value() <= 0)
          return false;
  

@@ -11,9 +11,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <fcntl.h>
 #include <linux/close_range.h>
 #include <string>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <thread>
@@ -30,17 +33,61 @@ constexpr const char* kSecondStart = "SUMMIT_SECOND_START";
 constexpr const char* kMesaVendor = "/usr/share/glvnd/egl_vendor.d/50_mesa.json";
 constexpr unsigned kGuardedSeconds = 10;
 
+constexpr int kCrashes[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP, SIGSYS };
+
 std::atomic<bool> sGuarded { false };
 // Made before anything can crash: the handler must not allocate.
 std::vector<std::string> sStrings;
 std::vector<char*> sArguments, sEnvironment;
 char sProgram[4096];
 
-void StartAgain(int signal)
+// Until the kernel writes the core dump of this process's parent: its other threads stand still from then on.
+void WaitForCoreDumpOf(pid_t parent)
+{
+    // Without the C library's printf(), which a crashed process may hold locked.
+    char path[32] = "/proc/", digits[12];
+    size_t length = 6, count = 0;
+    for (auto number = parent; number; number /= 10)
+        digits[count++] = '0' + number % 10;
+    while (count)
+        path[length++] = digits[--count];
+    memcpy(path + length, "/status", 8);
+    for (int i = 0; i < 400 && getppid() == parent; ++i) {
+        char status[4096];
+        ssize_t size = -1;
+        if (int file = open(path, O_RDONLY | O_CLOEXEC); file >= 0) {
+            size = read(file, status, sizeof(status));
+            close(file);
+        }
+        if (size > 0 && memmem(status, size, "CoreDumping:\t1", 14))
+            return;
+        timespec pause { 0, 5'000'000 };
+        nanosleep(&pause, nullptr);
+    }
+}
+
+// The kernel closes a crashed process's connections when its core dump is written, which takes systemd-coredump seconds:
+// the window stood still for as long (#845). A copy of this process ends them as soon as the dump has begun. Not
+// earlier: Qt's and GTK's threads end a process without the dump when the desktop closes its connection.
+void Crash(int signal, siginfo_t* info, void*)
+{
+    auto parent = getpid();
+    if (!_Fork()) {
+        WaitForCoreDumpOf(parent);
+        for (int descriptor = STDERR_FILENO + 1; descriptor < 4096; ++descriptor)
+            shutdown(descriptor, SHUT_RDWR);
+        _exit(0);
+    }
+    ::signal(signal, SIG_DFL);
+    // A fault happens again on return, with its address for the report. Others (abort(), a trap, kill) are sent again.
+    if (!info || info->si_code <= 0 || signal == SIGTRAP || signal == SIGSYS)
+        raise(signal);
+}
+
+void StartAgain(int signal, siginfo_t* info, void* context)
 {
     if (!sGuarded.exchange(false)) {
-        // The crash happens again, as it would have.
-        ::signal(signal, SIG_DFL);
+        Crash(signal, info, context);
         return;
     }
     static const char message[] = "Summit: crashed while starting; starting once more, with a check of the graphics driver\n";
@@ -127,7 +174,7 @@ bool DriverWorks(bool testing)
     if (child < 0)
         return true;
     if (!child) {
-        for (int signal : { SIGSEGV, SIGBUS, SIGABRT })
+        for (int signal : kCrashes)
             ::signal(signal, SIG_DFL);
         // The driver's crash here is an answer, not one to report.
         prctl(PR_SET_DUMPABLE, 0);
@@ -143,6 +190,14 @@ bool DriverWorks(bool testing)
 
 void GuardStart(int argc, char** argv)
 {
+    // Before the engine's handlers, which pass on what is not theirs.
+    struct sigaction crash { };
+    crash.sa_sigaction = Crash;
+    crash.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigfillset(&crash.sa_mask);
+    for (int signal : kCrashes)
+        sigaction(signal, &crash, nullptr);
+
     if (getenv(kSecondStart)) {
         // The only second start: a crash of this one ends it.
         unsetenv(kSecondStart);
@@ -181,7 +236,8 @@ void GuardStart(int argc, char** argv)
 
     sGuarded = true;
     struct sigaction action { };
-    action.sa_handler = StartAgain;
+    action.sa_sigaction = StartAgain;
+    action.sa_flags = SA_SIGINFO;
     sigaction(SIGSEGV, &action, nullptr);
     sigaction(SIGBUS, &action, nullptr);
     // The handler stays (the engine may have put its own before it) and lets later crashes through.

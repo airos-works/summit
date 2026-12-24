@@ -293,6 +293,22 @@ hardware where the machine can:
   now knows which picture was the newest when it was queued, and leaves a newer
   one and an existing copy alone. This is WebKit's own code and needs no lost
   context, but one made it frequent.
+- **A crash shows at once** (#845). The kernel closes a crashed process's
+  connections when its core dump is written. With `systemd-coredump` that took
+  64 seconds for a small page (Ubuntu 24.04, 4 processors): the tab looked
+  frozen, and so did the window after a crash of Summit itself (63 seconds).
+  - Reserved memory stays out of the dump (`OSAllocatorPOSIX.cpp`). JavaScriptCore
+    reserves 4 GB for structures and 1 GB for the JIT and uses a few MB; the dump
+    had 5.6 GB, nearly all of it zeros. `SUMMIT_FULL_CORE_DUMPS=1` leaves all
+    of it in, for debugging JIT code or structures.
+  - A crashing process makes a copy of itself that ends its connections as soon
+    as the kernel has begun the dump (`AuxiliaryProcessMain.cpp`, and
+    `linux/common/StartGuard.cpp` for Summit itself). Ended earlier, they made
+    Qt exit before there was a dump. The dump goes on behind, with the stacks of
+    all threads, and `coredumpctl` and the `crash_reports` tool have it as before.
+
+  Not covered: a stack that overflows leaves no room for the handler. That
+  crash shows when the dump is written.
 - **After a lost GL context** (#852; a GPU reset, or a driver that fails): the
   compositor makes a new context and paints the page again, as
   [on Android](android.md) (#402). On Linux the page stayed black with
