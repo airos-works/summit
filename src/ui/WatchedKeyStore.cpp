@@ -15,6 +15,9 @@
 
 namespace summit {
 namespace {
+// Held while the application server is asked, which goes through be_app.
+std::mutex sAsking;
+bool sEnded = false;
 std::mutex sLock;
 int sOpen = 0;
 unsigned sCalls = 0;
@@ -67,11 +70,22 @@ void Watch()
             }
             if (std::exchange(calls, sCalls) != sCalls) raised.clear();
         }
-        if (const bool asks = RaiseQuestion(raised); asks != told) Tell(told = asks);
+        {
+            std::lock_guard guard(sAsking);
+            if (sEnded) return;
+            if (const bool asks = RaiseQuestion(raised); asks != told) Tell(told = asks);
+        }
         snooze(200000);
     }
-    if (told) Tell(false);
+    std::lock_guard guard(sAsking);
+    if (told && !sEnded) Tell(false);
 }
+}
+
+void WatchedKeyStore::EndWatching()
+{
+    std::lock_guard guard(sAsking);
+    sEnded = true;
 }
 
 WatchedKeyStore::WatchedKeyStore()

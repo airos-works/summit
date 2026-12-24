@@ -86,6 +86,7 @@
 #include "core/TestingSwitches.h"
 #include "ui/Vpn.h"
 #include "ui/OffTheRecord.h"
+#include "ui/WatchedKeyStore.h"
 #include "core/RequestOtr.h"
 #include <fs_info.h>
 #include <Accelerant.h>
@@ -7451,7 +7452,9 @@ static int RunApplication()
         }
         app.Run();
         SUMMIT_QUIT_TRACE("application loop ended");
-#if !SUMMIT_MODERN_WEBKIT
+#if SUMMIT_MODERN_WEBKIT
+        summit::WatchedKeyStore::EndWatching();
+#else
         if (app.WebKitInitialized()) BWebPage::ShutdownOnce();
 #endif
         exitStatus = app.ExitStatus();

@@ -12,5 +12,8 @@ public:
     ~WatchedKeyStore();
     WatchedKeyStore(const WatchedKeyStore&) = delete;
     WatchedKeyStore& operator=(const WatchedKeyStore&) = delete;
+    // Before the BApplication goes: a call can still be waiting then (the
+    // profile's last save), and looking for its window needs be_app.
+    static void EndWatching();
 };
 }
