@@ -1095,6 +1095,40 @@ picture is not unloaded. With **Lock private tabs when you leave Summit** on, a
 private tab's video does not go to Android's window, and private tabs lock when
 another video does.
 
+### Touch scrolling, zoom and video in a canvas (24 December 2026)
+
+- **`scrollend` (#861).** A page gets one `scrollend` for each touch, after the
+  glide, or when the finger lifts without one. Each movement of the finger used
+  to end a short animation of its own, and each end was reported. The view
+  tells the engine when a touch begins and ends (`WPEWebViewPlatform.cpp`), and
+  the scrolling thread holds the event back until then
+  (`ScrollingEffectsController`).
+- **Zoom (#989).** `WebPage::fitPageToViewSummit()` fits a page to the view.
+  When only the view's size changes (keyboard, turning the phone, toolbars), a
+  page that the reader zoomed keeps that zoom and its place. A page at its first
+  scale is fitted again.
+- **`initial-scale` (#990).** A page opens at the scale its viewport tag names,
+  also when the tag gives a width, but never smaller than the whole width.
+- **Ended video in a canvas (#987).** GStreamer wraps texture uploads in a timer
+  query for its debug log. On a Mali-G52 that query fails, and Summit took its
+  GL error for one of its own and threw the picture away. The contexts of
+  Summit's picture pools make no timer queries now
+  (`GStreamerVideoFrameConverter.cpp`). Open: an ended Media Source video still
+  gives an empty picture.
+
+Measured on a POCO C95 Pro, an arm64 build of main at 7c4ebc01 with these changes:
+
+| | Before | Now | Chrome 159 |
+|---|---|---|---|
+| `scrollend` for one slow drag | 49 to 51 | 1 | 1 |
+| Scale after zooming, then keyboard and turning | 1.56, then 1.00 | 1.53, stays 1.53 | 1.81, stays 1.81 |
+| Opening scale of `width=600,initial-scale=2` | 0.6 | 2 | 2 |
+| Ended VP8 file, reads with a picture | none | all | all |
+| Playing VP8 file, GPU canvas, reads with a picture | 235 of 248 | 288 of 288 | 360 of 360 |
+
+On a page with scroll snapping Summit still goes back to the section it came
+from where Chrome goes on to the next one (#793).
+
 ### Dark Pages (#739)
 
 **Settings › Tabs and appearance › Dark pages** (off by default) shows sites

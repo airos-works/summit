@@ -1,5 +1,31 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 24 December 2026 — Style rules are not built for the title and the viewport tag (#982)
+
+Each complete build of a large site's style rules takes 70 to 120 ms on a phone.
+Two of the six builds in one load of a GitHub repository page had no use, and
+both came before anything was shown:
+
+- **The title (all platforms).** To learn the direction of its text, `<title>`
+  asked for its computed style, for which all rules there are so far are built.
+  It reads the `dir` attributes instead (`HTMLTitleElement.cpp`).
+- **The viewport tag (Android).** It sets the page's scale, and that resolved the
+  whole page's style at once. While there is no body, the style is only marked as
+  outdated (`Page::setPageScaleFactor()`).
+
+In the CPU profile the pass for the viewport tag, 101 ms before, is gone. Times
+on a POCO C95 Pro (Android 16), old and new package in turn, each time after a
+fresh start of the app, for https://github.com/WebKit/WebKit opened by a tap:
+
+| Median | Before (9a0fa4e0, 32 loads) | After (32 loads) |
+|---|---:|---:|
+| First picture | 664 ms | 528 ms |
+| `DOMContentLoaded` | 1,981 ms | 1,858 ms |
+
+The packages differ by everything that landed in between (7c4ebc01) as well. The
+share of these two changes alone was not measured. Single loads vary widely, 456
+to 1,448 ms to the first picture, so compare medians of many.
+
 ## 24 December 2026 — Less memory after a heavy page, less work for the content blocker (#862, #868, #873)
 
 All measured on the X399 (air/OS, Clang engine). Speedometer 3.1 stays the
