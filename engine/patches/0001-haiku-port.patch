@@ -172407,10 +172407,14 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..81005169afa805d24d28ca29af03278f
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
-index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca300809528 100644
+index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..384ca39af6e066fcdbb7b3b0e686f462d4707fff 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
-@@ -44,6 +44,7 @@
+@@ -41,9 +41,11 @@
+ #include <WebCore/URLSoup.h>
+ #include <libsoup/soup.h>
+ #include <optional>
++#include <sqlite3.h>
  #include <wtf/DateMath.h>
  #include <wtf/MainThread.h>
  #include <wtf/NeverDestroyed.h>
@@ -172418,7 +172422,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
  #include <wtf/Vector.h>
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GUniquePtr.h>
-@@ -126,6 +127,39 @@ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, Sou
+@@ -126,6 +128,39 @@ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, Sou
  {
      if (session->m_cookieObserverHandler)
          session->m_cookieObserverHandler();
@@ -172458,7 +172462,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
      if (session->m_cookieChangeObservers.isEmpty())
-@@ -174,6 +208,23 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
+@@ -174,6 +209,43 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
  #endif
  }
  
@@ -172472,6 +172476,26 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
 +    soup_cookie_jar_delete_cookie(jar, cookie);
 +}
 +
++#if USE(SUMMIT)
++// The jar's file is written through a log. After cookies were cleared the log
++// is taken into the file and emptied, so that it keeps no bytes of theirs.
++static void emptyCookieLogSummit(SoupCookieJar* jar)
++{
++    if (!SOUP_IS_COOKIE_JAR_DB(jar))
++        return;
++    GUniqueOutPtr<char> path;
++    g_object_get(jar, "filename", &path.outPtr(), nullptr);
++    if (!path || !*path)
++        return;
++    sqlite3* database = nullptr;
++    if (sqlite3_open_v2(path.get(), &database, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK) {
++        // As a statement: it reads the file first, which a new connection needs to see the log.
++        sqlite3_exec(database, "PRAGMA wal_checkpoint(TRUNCATE)", nullptr, nullptr, nullptr);
++    }
++    sqlite3_close(database);
++}
++#endif
++
 +#if USE(SUMMIT_COOKIE_CHANGES)
 +void NetworkStorageSession::setCookieChangesHandler(Function<void(Vector<CookieChange>&&)>&& handler)
 +{
@@ -172482,7 +172506,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
  void NetworkStorageSession::setCookieObserverHandler(Function<void ()>&& handler)
  {
      m_cookieObserverHandler = WTF::move(handler);
-@@ -542,7 +593,7 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
+@@ -542,7 +614,7 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
  void NetworkStorageSession::deleteCookie(const Cookie& cookie, CompletionHandler<void()>&& completionHandler)
  {
      GUniquePtr<SoupCookie> targetCookie(cookie.toSoupCookie());
@@ -172491,7 +172515,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
      completionHandler();
  }
  
-@@ -562,7 +613,7 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
+@@ -562,7 +634,7 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
      for (GSList* iter = cookies.get(); iter; iter = g_slist_next(iter)) {
          SoupCookie* cookie = static_cast<SoupCookie*>(iter->data);
          if (!wasDeleted && cookieName == UTF8CStringView::unsafeFromUTF8(soup_cookie_get_name(cookie))) {
@@ -172500,16 +172524,21 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
              wasDeleted = true;
          }
      }
-@@ -575,7 +626,7 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+@@ -575,8 +647,12 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
      CookieList cookies(soup_cookie_jar_all_cookies(cookieJar));
      for (GSList* item = cookies.get(); item; item = g_slist_next(item)) {
          auto* cookie = static_cast<SoupCookie*>(item->data);
 -        soup_cookie_jar_delete_cookie(cookieJar, cookie);
 +        deleteCookieExplicitlySummit(cookieJar, cookie);
      }
++#if USE(SUMMIT)
++    if (cookies)
++        emptyCookieLogSummit(cookieJar);
++#endif
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
-@@ -590,6 +641,22 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+     for (auto& [host, observers] : m_cookieChangeObservers) {
+@@ -590,6 +666,27 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
  
  void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, CompletionHandler<void()>&& completionHandler)
  {
@@ -172520,19 +172549,24 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
 +    auto since = timestamp.secondsSinceEpoch().microsecondsAs<int64_t>();
 +    auto* jar = cookieStorage();
 +    CookieList cookies(soup_cookie_jar_all_cookies(jar));
++    bool deleted = false;
 +    for (auto* item = cookies.get(); item; item = g_slist_next(item)) {
 +        auto* cookie = static_cast<SoupCookie*>(item->data);
 +        // Jars from older versions have no dates. Keep undated cookies
 +        // for an explicit all-time clear, even on a recently visited site.
-+        if (auto modified = soup_cookie_get_last_modified(cookie); modified && modified >= since)
++        if (auto modified = soup_cookie_get_last_modified(cookie); modified && modified >= since) {
 +            deleteCookieExplicitlySummit(jar, cookie);
++            deleted = true;
++        }
 +    }
++    if (deleted)
++        emptyCookieLogSummit(jar);
 +    completionHandler();
 +#else
      // FIXME: Add support for deleting cookies modified since the given timestamp. It should probably be added to libsoup.
      if (timestamp == WallTime::fromRawSeconds(0))
          deleteAllCookies(WTF::move(completionHandler));
-@@ -597,6 +664,7 @@ void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, Co
+@@ -597,11 +694,15 @@ void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, Co
          g_warning("Deleting cookies modified since a given time span is not supported yet");
          completionHandler();
      }
@@ -172540,15 +172574,35 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..293b6cb14ac9a62ebb5d282fad05bca3
  }
  
  void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> hostnames, IncludeHttpOnlyCookies includeHttpOnlyCookies, ScriptWrittenCookiesOnly, ExemptAllowlistedCookies, CompletionHandler<void()>&& completionHandler)
-@@ -612,7 +680,7 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
+ {
+     SoupCookieJar* cookieJar = cookieStorage();
++#if USE(SUMMIT)
++    bool deleted = false;
++#endif
+     for (const auto& hostname : hostnames) {
+         auto hostNameString = makeUTF8CString(hostname);
+ 
+@@ -611,10 +712,18 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
+             if (includeHttpOnlyCookies == IncludeHttpOnlyCookies::No && soup_cookie_get_http_only(cookie))
                  continue;
  
-             if (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer()))
+-            if (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer()))
 -                soup_cookie_jar_delete_cookie(cookieJar, cookie);
++            if (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer())) {
 +                deleteCookieExplicitlySummit(cookieJar, cookie);
++#if USE(SUMMIT)
++                deleted = true;
++#endif
++            }
          }
      }
++#if USE(SUMMIT)
++    if (deleted)
++        emptyCookieLogSummit(cookieJar);
++#endif
      completionHandler();
+ }
+ 
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..8fc7f79f6a0b4db2c6fd49f5e0fbb784f572e4b2
