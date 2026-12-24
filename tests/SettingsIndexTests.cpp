@@ -186,6 +186,7 @@ int main(int argc, char** argv)
         Expect(Lists("tabs restore", platform, "restore-session"), "words in another order");
         Expect(Lists("fingrprinting", platform, "fingerprinting-protection"), "a missing letter");
         Expect(Lists("history and data", platform, "lock-private"), "a section's name lists its settings");
+        Expect(Lists("passkey", platform, "saved-passwords"), "passkeys are listed with the passwords");
         Expect(si::Search("xqzw", platform).empty() && si::Search("  ", platform).empty(), "nothing for nothing");
         Expect(si::Search("e", platform, 4).size() == 4, "limit");
     }
