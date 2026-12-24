@@ -788,7 +788,8 @@ supported (the network process there has no PAC evaluator).
   Continue choice.
   On Linux downloads follow both rules (`SecureFile`, `src/core/HttpsOnly.h`):
   https first, then http without a question, or with HTTPS-Only a question
-  for that one file.
+  for that one file. On Windows the files of Tor windows follow the rule of
+  HTTPS-Only (`windows/SecureFiles.cpp`).
 - **HSTS** (#407): Chromium's preload list ships as a resource, and
   `Strict-Transport-Security` is honoured over trusted https from the
   top-level site only. Stores are per session (the profile and containers

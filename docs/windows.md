@@ -235,7 +235,12 @@ finished download opens it. Programs, scripts and other files that can run
 ask first, and so does every file from a Tor window.
 
 The list keeps the last 100 downloads in `downloads.json` in the profile.
-Private windows' downloads are never written there. **Clear history** also
+Private windows' downloads are never written there. They leave the list when
+the last private window closes, those of Tor windows with the last Tor window;
+the files stay. One that still runs goes on in the session it began in, tor
+with it, and leaves when it ends. A Tor window's files come over https first,
+and a question names the host before one comes over http
+(`windows/SecureFiles.cpp`). **Clear history** also
 clears the list; the files stay. A download that Summit's end interrupted
 can only be started again from the beginning.
 

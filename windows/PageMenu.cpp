@@ -43,6 +43,15 @@ struct Items {
     void separator() { list.push_back(WKRetain(WKContextMenuItemSeparatorItem())); }
 };
 
+// What a Download item of the engine fetches.
+std::string fileAddress(WKContextMenuItemTag tag, WKHitTestResultRef hit)
+{
+    if (tag == kWKContextMenuItemTagDownloadLinkToDisk) return urlString(adopt(WKHitTestResultCopyAbsoluteLinkURL(hit)).get());
+    if (tag == kWKContextMenuItemTagDownloadImageToDisk) return urlString(adopt(WKHitTestResultCopyAbsoluteImageURL(hit)).get());
+    if (tag == kWKContextMenuItemTagDownloadMediaToDisk) return urlString(adopt(WKHitTestResultCopyAbsoluteMediaURL(hit)).get());
+    return {};
+}
+
 void linkItems(Items& items, const std::string& link, const std::string& text)
 {
     auto& window = items.tab.window;
@@ -121,6 +130,11 @@ void Tab::configureMenu()
                 }
                 if (const auto clean = linkRules().CleanForSharing(address); clean != text) copy(L"Copy Clean Link", clean);
                 append(copies.list);
+            } else if (const auto file = tab.window.tor ? fileAddress(tag, hit) : std::string(); !file.empty() && !tab.overHttps(file).empty()) {
+                // The engine's own goes over http at once.
+                Items files { tab, {} };
+                files.add(string(adopt(WKContextMenuItemCopyTitle(item)).get()).c_str(), [file](Tab& tab) { tab.startFile(file); });
+                append(files.list);
             } else if (tag == kWKContextMenuItemTagSearchWeb) {
                 // The engine's own goes to Google, whatever was chosen.
                 Items search { tab, {} };

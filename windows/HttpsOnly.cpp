@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Downloads.h"
 #include "MainThread.h"
 #include "core/LoadError.h"
 #include <WebKit/WKFrameInfoRef.h>
@@ -18,6 +19,11 @@ std::string Tab::overHttps(const std::string& url) const
 {
     if (!window.tor) return {};
     return window.app.httpsOnly.AddressInstead(url, HttpsOnly::Window::Tor, true).value_or("");
+}
+
+void Tab::startFile(const std::string& url)
+{
+    window.app.downloads->startSecure(std::make_shared<SecureFile>(url, HttpsOnly::Window::Tor, true));
 }
 
 // A link, a script or a redirect to an http address: its https one comes, or

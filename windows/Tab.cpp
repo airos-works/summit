@@ -128,8 +128,14 @@ void Tab::connect()
     nav.base = { 3, this };
     nav.decidePolicyForNavigationAction = [](WKPageRef sender, WKNavigationActionRef action,
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
-        if (WKNavigationActionShouldPerformDownload(action))
-            WKFramePolicyListenerDownload(listener);
+        if (WKNavigationActionShouldPerformDownload(action)) {
+            const auto file = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
+            if (from(info).overHttps(file).empty()) WKFramePolicyListenerDownload(listener);
+            else {
+                from(info).refuse(action, listener);
+                onMain([id = from(info).id, file] { if (auto* tab = tabWithID(id)) tab->startFile(file); });
+            }
+        }
         // A web archive cannot be shown here; the engine would first make a
         // session of its own for it.
         else if (webArchive(urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()))) {

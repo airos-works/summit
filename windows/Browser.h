@@ -251,6 +251,7 @@ struct Tab {
     ULONGLONG httpsSentAt = 0;
     std::string httpOffer;
     std::string overHttps(const std::string& url) const;
+    void startFile(const std::string& url); // over https first
     bool sentOverHttps(WKNavigationActionRef);
     void offerHttp(const std::string& url);
     void explainHttpsOnly(const std::string& url);

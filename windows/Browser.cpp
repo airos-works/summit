@@ -498,12 +498,13 @@ void Application::closed(Window* window)
         torStore.reset();
         torSecret.clear();
         httpsOnly.TorWindowsClosed();
-        if (tor) tor->stop();
+        if (tor && !downloads->runsInTor()) tor->stop();
     }
     if (wasPrivate && !wasTor && std::ranges::none_of(windows, [](auto& w) { return w->privateMode && !w->tor; }))
         privateStore.reset();
     if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
         ContentBlockerService::Shared().SetPrivateSessions(false);
+    if (wasPrivate) downloads->windowClosed();
     if (windows.empty()) clearAtQuit([this] { downloads->quit(); });
     else schedule();
 }

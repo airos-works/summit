@@ -1,5 +1,6 @@
 #include "Downloads.h"
 #include "DownloadPanel.h"
+#include "MainThread.h"
 #include "Menu.h"
 #include "core/LoadError.h"
 #include "FileDialogs.h"
@@ -95,6 +96,22 @@ struct DownloadList::Client {
     {
         return shared ? shared->destination(key, response, suggested) : nullptr;
     }
+    // Asked before anything goes to the next address.
+    static bool redirect(WKDownloadRef key, WKURLResponseRef, WKURLRequestRef request, const void*)
+    {
+        if (!shared) return false;
+        const auto asked = shared->fAsking.find(key);
+        const auto* item = shared->find(key);
+        const auto secure = asked != shared->fAsking.end() ? asked->second.secure : item ? item->secure : nullptr;
+        if (!secure || secure->Redirect(shared->fApp.httpsOnly, urlString(adopt(WKURLRequestCopyURL(request)).get()))) return true;
+        // Not inside the engine's call.
+        WKRetain(key);
+        onMain([key] {
+            const auto held = adopt(key);
+            if (shared && shared->stoppedInsecure(key, true)) WKDownloadCancel(key, nullptr, [](WKDataRef, const void*) { });
+        });
+        return false;
+    }
     static void wrote(WKDownloadRef key, long long, long long total, long long expected, const void*)
     {
         auto* item = shared ? shared->find(key) : nullptr;
@@ -122,7 +139,7 @@ struct DownloadList::Client {
     }
     static void failed(WKDownloadRef key, WKErrorRef error, WKDataRef, const void*)
     {
-        if (!shared) return;
+        if (!shared || shared->stoppedInsecure(key, false)) return;
         shared->fAsking.erase(key);
         if (auto* item = shared->find(key))
             shared->fail(*item, error ? utf8(string(adopt(WKErrorCopyLocalizedDescription(error)).get())) : std::string());
@@ -220,11 +237,15 @@ std::wstring DownloadList::statusText(const Item& item) const
     return wide(DownloadStatusText(status));
 }
 
-void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor)
+void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> secure)
 {
     if (!download) return;
-    fAsking[download] = { isPrivate, isTor };
+    // One that a page or its menu began: it has gone out as it is (over http
+    // only where the person let the site's page through), and keeps the rule.
+    if (isTor && !secure) secure = std::make_shared<SecureFile>(urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(download)).get())).get()), HttpsOnly::Window::Tor, true);
+    fAsking[download] = { isPrivate, isTor, std::move(secure) };
     WKDownloadClientV0 client {};
+    client.willPerformHTTPRedirection = Client::redirect;
     client.decideDestinationWithResponse = Client::destination;
     client.didWriteData = Client::wrote;
     client.didFinish = Client::finished;
@@ -239,17 +260,19 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
     std::error_code ignored;
     // One made again goes where it would have gone, unless a file is there now.
     fs::path target = item ? item->target() : fs::path();
-    if (!item || fs::exists(target, ignored)) {
+    // One that ended without https never had a place.
+    const bool placed = item && !item->record.path.empty();
+    if (!placed || fs::exists(target, ignored)) {
         const auto asked = fAsking.extract(key);
         if (!item && asked.empty()) return nullptr;
         const auto id = item ? item->id : 0;
-        std::wstring name = item ? target.filename().wstring() : string(suggested).substr(0, 200);
+        std::wstring name = placed ? target.filename().wstring() : string(suggested).substr(0, 200);
         for (auto& c : name)
             if (c < 32 || wcschr(L"\\/:*?\"<>|", c) || (c >= 0x202a && c <= 0x202e)
                 || (c >= 0x2066 && c <= 0x2069)) c = L'_';
         if (name.empty() || name == L"." || name == L"..") name = L"Download";
         name.resize(32768);
-        const auto folder = item ? target.parent_path() : downloadsFolder();
+        const auto folder = placed ? target.parent_path() : downloadsFolder();
         OPENFILENAMEW panel { sizeof(panel) };
         panel.hwndOwner = GetActiveWindow();
         panel.lpstrInitialDir = folder.c_str();
@@ -260,7 +283,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         // Other downloads go on, and the last window can close, behind it.
         WKRetain(key);
         const auto held = adopt(key);
-        const bool ownLists = item ? item->isPrivate || item->isTor : asked.mapped().first || asked.mapped().second;
+        const bool ownLists = item ? item->isPrivate || item->isTor : asked.mapped().isPrivate || asked.mapped().isTor;
         const auto chosen = chooseFiles(panel, Choose::Save, ownLists);
         if (!shared || fQuitting) return nullptr;
         item = id ? find(id) : nullptr;
@@ -276,7 +299,10 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         if (!item) {
             auto made = std::make_unique<Item>();
             made->id = fNext++;
-            std::tie(made->isPrivate, made->isTor) = asked.mapped();
+            made->isPrivate = asked.mapped().isPrivate;
+            made->isTor = asked.mapped().isTor;
+            made->leaves = made->isPrivate && !windowOpen(made->isTor);
+            made->secure = asked.mapped().secure;
             WKRetain(key);
             made->handle.reset(key);
             item = made.get();
@@ -403,16 +429,24 @@ void DownloadList::cancel(uint64_t id)
 
 void DownloadList::retry(uint64_t id)
 {
+    auto* item = find(id);
+    if (!item || item->active()) return;
+    // Asks again if there is still no https.
+    if (item->secure) item->secure = std::make_shared<SecureFile>(item->secure->URL(), item->secure->From(), true);
+    begin(id);
+}
+
+void DownloadList::begin(uint64_t id)
+{
     const auto found = std::ranges::find_if(fItems, [&](auto& item) { return item->id == id; });
     if (found == fItems.end() || (*found)->active() || (*found)->record.requestURL.empty()) return;
     auto& item = **found;
     // A Tor window's download goes through tor again or not at all.
-    if (item.isTor && !fApp.torReady()) return;
-    if (item.isTor && std::ranges::none_of(fApp.windows, [](auto& window) { return window->tor && !window->closing; })) return;
-    auto url = adopt(WKURLCreateWithUTF8CString(item.record.requestURL.c_str()));
+    if (item.isTor && !torOpen()) return;
+    auto url = adopt(WKURLCreateWithUTF8CString((item.secure ? item.secure->Start(fApp.httpsOnly) : item.record.requestURL).c_str()));
     auto download = adopt(WKSummitStartDownload(fApp.context.get(), fApp.dataStore(item.isPrivate, item.isTor), url.get()));
     if (!download) return;
-    track(download.get(), item.isPrivate, item.isTor);
+    track(download.get(), item.isPrivate, item.isTor, item.secure);
     fAsking.erase(download.get());
     item.handle = std::move(download);
     item.record.state = State::Active;
@@ -499,6 +533,9 @@ void DownloadList::changed()
     if (fQuitting) return;
     save();
     notify();
+    // Not here: callers go on with their item.
+    if (std::ranges::any_of(fItems, [](auto& item) { return item->leaves && !item->active(); }))
+        onMain([&app = fApp] { if (app.downloads) app.downloads->dropEnded(); });
 }
 
 void DownloadList::notify()

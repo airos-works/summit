@@ -2,6 +2,7 @@
 
 #include "Browser.h"
 #include "core/DownloadHistory.h"
+#include "core/HttpsOnly.h"
 
 #include <WebKit/WKDownloadRef.h>
 #include <thread>
@@ -23,6 +24,8 @@ public:
         uint64_t id = 0;
         DownloadRecord record;
         bool isPrivate = false, isTor = false;
+        // Over https first (SecureFiles.cpp): a Tor window's.
+        std::shared_ptr<SecureFile> secure;
         // Until its last byte has come: the engine's download, which writes
         // to partial.
         Owned<WKDownloadRef> handle;
@@ -32,6 +35,8 @@ public:
         std::unique_ptr<void, decltype(&CloseHandle)> held { nullptr, CloseHandle };
         // Windows checks the finished file before it gets its name.
         bool saving = false;
+        // The last window of its kind closed: it leaves the list when it ends.
+        bool leaves = false;
         double rate = 0; // bytes a second lately
         ULONGLONG sampled = 0;
         uint64_t sampledBytes = 0;
@@ -42,7 +47,9 @@ public:
     ~DownloadList();
 
     // A download of a page in this window (or one made again).
-    void track(WKDownloadRef, bool isPrivate, bool isTor);
+    void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr);
+    // A file of a Tor window, over https first (#343).
+    bool startSecure(std::shared_ptr<SecureFile>);
     // Newest first.
     const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }
     Item* find(uint64_t id) const;
@@ -63,6 +70,11 @@ public:
     void show(uint64_t id, HWND owner);
     void remove(uint64_t id);
     void clear(); // those that are not running
+    // Downloads of private windows leave the list with the last private
+    // window, those of Tor windows with the last Tor window. The files stay.
+    void windowClosed();
+    // Tor stays up for it although its windows are closed.
+    bool runsInTor() const;
     // As clear(), and those that are running are not kept for the next start.
     void clearForQuit();
 
@@ -76,6 +88,12 @@ private:
     WKStringRef destination(WKDownloadRef, WKURLResponseRef, WKStringRef suggested); // where it is written
     void started(Item&);
     void fail(Item&, const std::string& error);
+    bool stoppedInsecure(WKDownloadRef, bool answered); // whether a question comes in place of the error
+    void askInsecure(uint64_t id);
+    void begin(uint64_t id); // again
+    bool windowOpen(bool isTor) const; // a private one, or a Tor one
+    void dropEnded();
+    bool torOpen() const;
     void check();
     void changed();
     void progressed();
@@ -87,7 +105,12 @@ private:
     const fs::path fFile;
     std::vector<std::unique_ptr<Item>> fItems;
     // Those whose place the person has yet to choose.
-    std::map<WKDownloadRef, std::pair<bool, bool>> fAsking;
+    struct Asking {
+        bool isPrivate = false, isTor = false;
+        std::shared_ptr<SecureFile> secure;
+        Owned<WKDownloadRef> handle; // of one that no page holds
+    };
+    std::map<WKDownloadRef, Asking> fAsking;
     uint64_t fNext = 1;
     std::unique_ptr<Check> fCheck;
     std::jthread fLeftovers;
