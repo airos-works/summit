@@ -284,6 +284,15 @@ hardware where the machine can:
   remembered, and the system still records the crash. The log says what was
   done. Test: `SUMMIT_TEST_START_BROKEN=1`, with `--testing`, lets that check
   fail; then send SIGSEGV to a Summit that is starting.
+- **A paused video shows where it was moved to** (#898). Each jump queues a task
+  for the compositor's thread that replaces the shown picture with a copy
+  (`CoordinatedPlatformLayer::replaceCurrentContentsBufferWithCopy()`). When the
+  compositor was busy, the task came after the jump's own picture and threw it
+  away: the video went on showing the old one. After two jumps the second task
+  replaced the first one's copy with nothing, and the place was empty. The task
+  now knows which picture was the newest when it was queued, and leaves a newer
+  one and an existing copy alone. This is WebKit's own code and needs no lost
+  context, but one made it frequent.
 - **After a lost GL context** (#852; a GPU reset, or a driver that fails): the
   compositor makes a new context and paints the page again, as
   [on Android](android.md) (#402). On Linux the page stayed black with
@@ -312,6 +321,10 @@ hardware where the machine can:
   Tiles that are painted ahead, just out of sight, wait until there is a new
   context: without that the page's process ended when the driver refused the
   first new one.
+
+  A paused video is decoded again where the page's last jump went (#898), also
+  when that jump has no picture yet: the player's position is 0 until then, and
+  the repair undid the jump. A context lost during a jump is repaired after it.
 
   Not repaired: a video that has ended stays empty until it is played again.
 
