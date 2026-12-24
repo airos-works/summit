@@ -172,6 +172,11 @@ void Window::layout()
         button(Downloads, width - right - px(30), toolbar + px(8), L"\uE896", L"Downloads (Ctrl+J)");
         right += px(38);
     }
+    // In a narrow window the address goes first; the menu has it too.
+    if (compact && width - right - px(38) - px(118) >= px(100)) {
+        button(KeepAbove, width - right - px(30), toolbar + px(8), L"\uE718", above ? L"Do not keep above other windows" : L"Keep above other windows");
+        right += px(38);
+    }
     addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
     // In place of the field's icon (docs/mcp.md).
     if (!remoteTip.empty()) button(RemoteControl, addressRect.left + px(2), toolbar + px(8), L"", remoteTip.c_str());
@@ -568,6 +573,7 @@ void Window::paint(HDC target, RECT dirty)
                 break;
             }
             if (b.id == ReaderView) selected = tab()->readerActive;
+            if (b.id == KeepAbove && (selected = above)) glyph = L"\uE840";
             if (b.id == TranslateMenu) selected = app.translation->active(*tab());
             if (b.id >= NoticeButton && b.id < NoticeButton + noticeButtons.size()) {
                 // The first is what the notice is about.
@@ -728,6 +734,7 @@ void Window::menu(unsigned kind)
     } else {
         if (compact) {
             add(root, OpenInMainWindow, L"Open in &main window");
+            add(root, KeepAbove, L"&Keep above other windows", true, above);
             separator(root);
         }
         add(root, NewTab, L"New &tab\tCtrl+T");

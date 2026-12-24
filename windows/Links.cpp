@@ -145,6 +145,19 @@ Window* Application::openSmall(bool privateMode, const std::string& url, Window*
     return window;
 }
 
+void Window::setAbove(bool on)
+{
+    if (above == on || (on && !compact)) return;
+    above = on;
+    SetWindowPos(hwnd, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+bool Application::frontIsAbove() const
+{
+    const auto front = GetForegroundWindow();
+    return std::ranges::any_of(windows, [front](const auto& window) { return window->above && window->hwnd == front; });
+}
+
 bool Window::canBeSmall() const { return !compact && !tor; }
 
 void Application::moveToSmall(Tab& tab)

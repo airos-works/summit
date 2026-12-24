@@ -103,6 +103,7 @@ enum Command : unsigned {
     DarkPages = 310, DarkPage = 311, AutoPicture = 312, // PageTools.cpp
     StopLoading = 313,
     SharePage = 314, // Share.cpp
+    KeepAbove = 316, // Links.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ChooseTab = 2000,
@@ -330,6 +331,9 @@ struct Window {
     const bool compact;
     // The empty tab of a window made for another, which takes its place.
     int64_t blankTab = 0;
+    // A small window above other programs' windows (#841; Links.cpp).
+    bool above = false;
+    void setAbove(bool);
     const int64_t id = Tab::newID();
     HWND hwnd = nullptr, address = nullptr, find = nullptr, tip = nullptr;
     UINT dpi = 96;
@@ -772,6 +776,9 @@ struct Application {
     ~Application();
     WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
     Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false);
+    // The window in front is one that stays above others: what opens from it
+    // has to as well, or it is behind it.
+    bool frontIsAbove() const;
     Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false, bool compact = false);
     bool torReady() const { return tor && tor->state().ready(); }
     void startTor();

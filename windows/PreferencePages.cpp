@@ -298,6 +298,7 @@ PreferencePage general(Application& app)
     rows.push_back(action("make-default-browser", L"Default browser", L"Open links from other apps in Summit.",
         { { L"Choose default browser…", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
     linkRows(app, rows);
+    rows.push_back(toggle(app, "small-windows-above", L"Keep small windows above other windows", app.profile.smallWindowsAbove, L"For new ones. The pin in a small window’s bar does it for that window."));
     rows.push_back(heading(L"Ask before"));
     rows.push_back(toggle(app, "ask-close-window", L"Closing a window with several tabs", profile.closeWarnings.window, L"Not for the last window when its tabs come back at the next start."));
     rows.push_back(toggle(app, "ask-close-group", L"Closing a tab group", profile.closeWarnings.group));

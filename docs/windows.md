@@ -332,6 +332,17 @@ to search from, **Open in small window** in a tab's menu, **Open Link in Small W
 tab goes to the browser window used last. **Open in main window**, the button beside the address, moves the page there as
 it is. Small windows do not come back at the next start. The code is `Window::compact`.
 
+**Keep above other windows** (#841), the pin beside it and in the Summit menu, makes this small window topmost
+(`Window::setAbove`). "Keep small windows above other windows" in Preferences › General (`Profile::smallWindowsAbove`,
+off) does it for new ones. A small window and Preferences opened from such a window are topmost too, or they would open
+behind it; menus, dialogs and extensions' pop-ups belong to the window and are above it anyway. In a very narrow window
+the pin is only in the menu.
+
+## The list of pages behind Back and Forward
+
+Holding Back or Forward for half a second, a right click on it, or the menu key while it has the keyboard lists the
+pages before or after this one (#829), nearest first, with their icons (`Window::stepsMenu`).
+
 ## Tabs from other devices
 
 With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked (#725):

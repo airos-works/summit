@@ -1194,6 +1194,9 @@ void showPreferences(std::string_view page, std::string_view row)
             return;
         }
     }
+    // Not behind a small window that stays above others (#841).
+    if (GetForegroundWindow() != window->hwnd)
+        SetWindowPos(window->hwnd, Application::shared->frontIsAbove() ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     window->show(page, row);
 }
 

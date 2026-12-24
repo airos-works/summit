@@ -116,6 +116,7 @@ bool Window::create(const WindowSession* session)
         }
     }
     fitWindow(hwnd);
+    if (compact && (app.profile.smallWindowsAbove || app.frontIsAbove())) setAbove(true);
     if (tor) {
         // Tor windows open with a page area rounded to 200 x 100 CSS pixels,
         // as Tor Browser's new windows, so the size says less about the screen.

@@ -327,6 +327,12 @@ bool Window::pageCommand(unsigned id)
     case NewLiveFolder: editLiveFolder(*this); return true;
     case NewSmallWindow: app.openSmall(privateMode && !tor); return true;
     case OpenInSmallWindow: app.moveToSmall(*current); return true;
+    case KeepAbove:
+        setAbove(!above);
+        layout();
+        invalidate();
+        announce(above ? L"This window stays above other windows." : L"This window no longer stays above other windows.");
+        return true;
     case OpenInMainWindow:
         if (auto& home = tabHome(); &home != this) app.moveToWindow(*current, home);
         return true;
