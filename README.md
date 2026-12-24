@@ -284,8 +284,10 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   uBlock Origin Lite starts blocking only some time after each start (#1072),
   and Dark Reader darkens pages but its popup does not load.
 - On air/OS, earlier versions of uBlock Origin and Dark Reader passed native
-  runtime suites, and 1Password was verified with sign-in, inline filling and
-  [Web Authentication/passkey integration](docs/webauthn-passkeys.md);
+  runtime suites. 1Password signs in to an account, shows its icon in login
+  fields and has
+  [Web Authentication/passkey integration](docs/webauthn-passkeys.md)
+  (filling a saved login from an unlocked vault is not verified yet);
   [chrome.debugger](docs/webextensions-debugger.md) is there for extensions
   such as Claude in Chrome. This is not a promise that every Chrome, Firefox,
   or Safari extension works. See the [verification record](docs/STATUS.md) and
