@@ -724,6 +724,12 @@ void WebViewWidget::keyReleaseEvent(QKeyEvent* event)
 {
     if (!m_view)
         return;
+    // Qt lets a key that is held go before each repetition. A page gets one
+    // keyup, at the end, and `repeat` on the keydowns between.
+    if (event->isAutoRepeat()) {
+        event->accept();
+        return;
+    }
     sendEvent(m_view, wpe_event_keyboard_new(WPE_EVENT_KEYBOARD_KEY_UP, m_view, WPE_INPUT_SOURCE_KEYBOARD,
         static_cast<guint32>(event->timestamp()), wpeModifiers(event->modifiers()), event->nativeScanCode(), event->nativeVirtualKey()));
     event->accept();
