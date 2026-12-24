@@ -122,6 +122,26 @@ SUMMIT_ENERGY_JNI(jboolean, sending)(JNIEnv*, jclass, jlong webView)
     return webView && sending && sending(reinterpret_cast<void*>(webView));
 }
 
+// The message after a group's Unload Tabs (#919). kept: what each tab that stays awake would lose, of "form",
+// "unknown", "capture" and "sound".
+SUMMIT_ENERGY_JNI(jstring, unloadedText)(JNIEnv* env, jclass, jint unloaded, jstring keptJson)
+{
+    std::vector<energy::Losses> kept;
+    const auto list = json::parse(ToString(env, keptJson), nullptr, false);
+    if (list.is_array())
+        for (const auto& item : list) {
+            energy::Losses losses;
+            for (const auto& loss : item) {
+                if (loss == "form") losses.insert(energy::Loss::Form);
+                else if (loss == "unknown") losses.insert(energy::Loss::Unknown);
+                else if (loss == "capture") losses.insert(energy::Loss::Capture);
+                else if (loss == "sound") losses.insert(energy::Loss::Sound);
+            }
+            kept.push_back(std::move(losses));
+        }
+    return env->NewStringUTF(energy::UnloadedText(size_t(unloaded), kept).c_str());
+}
+
 // "Unload tabs not used for": [{"minutes", "label"}].
 SUMMIT_ENERGY_JNI(jstring, unloadChoices)(JNIEnv* env, jclass)
 {

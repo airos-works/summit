@@ -155,8 +155,32 @@ class MemorySaver(private val browser: Browser, private val handler: Handler, co
     }, if (patience > 0) patience else EnergySaver.NO_ANSWER_MS)
   }
 
+  /**
+   * Unloading by hand (#919): what would end with the tab's page, as unloadedText's words. The page is asked now whether
+   * something was typed in it; what the automatic rules remember can be minutes old.
+   */
+  fun askLosses(tab: Tab, answer: (Set<String>) -> Unit) {
+    val losses = mutableSetOf<String>()
+    val page = tab.page
+    if (page != null && EnergyNative.capturing(page.engineHandle)) losses += "capture"
+    if (tab.playingAudio || browser.pictureInPicture.tab === tab) losses += "sound"
+    if (page == null || tab.crashed) return answer(losses)
+    var open = true
+    fun answered(loss: String?) {
+      if (!open) return
+      open = false
+      loss?.let { losses += it }
+      answer(losses)
+    }
+    page.evaluateJavascriptInWorld("summit-energy-saver", SummitCore.editedFormScript()) { edited ->
+      handler.post { answered(when (edited) { "true" -> "form"; "false" -> null; else -> "unknown" }) }
+    }
+    handler.postDelayed({ answered("unknown") }, HAND_ANSWER_MS)
+  }
+
   companion object {
     private const val TAG = "Summit"
+    private const val HAND_ANSWER_MS = 2000L
     private const val INTERVAL_MS = 60_000L
     private const val HALF_HOUR_MS = 30 * 60_000L
     private const val TWO_HOURS_MS = 2 * 3600_000L

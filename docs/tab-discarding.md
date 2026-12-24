@@ -97,7 +97,8 @@ hold typed text. The reasons and words are shared (`energy::UnloadLosses`,
 tab unloads it and takes it back to its pinned page (#632,
 `BrowserWindow::ResetPinnedTab`, which calls `DiscardTab(id, true)`: the
 user's close also stops a pinned tab's sound or capture). Unloaded tabs are
-drawn faded, their icons greyed (`MakeFadedIcon` in `Chrome.cpp`).
+drawn faded, their icons greyed (`MakeFadedIcon` in `Chrome.cpp`). On
+Android a group's Unload Tabs asks and says the same (`TabGroups.unload`).
 
 **Close tabs not used for** (#633, browser-ui.md) closes tabs, unlike
 unloading: they go to History › Recently Cleaned. Each tab's last use is

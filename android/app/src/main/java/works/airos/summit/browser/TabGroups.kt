@@ -86,9 +86,33 @@ class TabGroups(private val browser: Browser) {
     changed(tabs(group))
   }
 
-  /** Unload Tabs (#735): its pages go, and load again when they are shown. */
+  /**
+   * Unload Tabs (#735): its pages go, and load again when they are shown. One with typed text, sound or a camera stays
+   * awake, and the message says how many and why (#919).
+   */
   fun unload(group: TabGroup) {
-    if (tabs(group).filter { it.live && it !== browser.visibleTab }.count { browser.discard(it) } > 0) browser.pagesUnloaded()
+    val asked = tabs(group).filter { it.live && it !== browser.visibleTab }
+    val pages = asked.map { it.page }
+    val answers = arrayOfNulls<Set<String>>(asked.size)
+    fun finish() {
+      var unloaded = 0
+      val kept = JSONArray()
+      asked.forEachIndexed { i, tab ->
+        // Shown, closed or unloaded by the time of the answer.
+        if (tab.page == null || tab.page !== pages[i] || tab === browser.visibleTab) return@forEachIndexed
+        val losses = answers[i].orEmpty()
+        if (losses.isEmpty() && browser.discard(tab)) unloaded++ else kept.put(JSONArray(losses.ifEmpty { setOf("sound") }))
+      }
+      if (unloaded > 0) browser.pagesUnloaded()
+      browser.showBarMessage(Browser.BarMessage(EnergyNative.unloadedText(unloaded, kept.toString())))
+    }
+    if (asked.isEmpty()) return finish()
+    asked.forEachIndexed { i, tab ->
+      browser.memorySaver.askLosses(tab) {
+        answers[i] = it
+        if (answers.none { answer -> answer == null }) finish()
+      }
+    }
   }
 
   /** A name for a group of these tabs, from what they share (#723); "" when they share nothing. */
