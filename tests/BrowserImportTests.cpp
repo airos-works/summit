@@ -682,6 +682,88 @@ static void SearchEngineTests(const fs::path& work)
     summit::Profile().ApplySearchSettings();
 }
 
+// Arc on Windows (#827): favorites, pinned tabs and folders, open tabs.
+static void ArcTests(const fs::path& work)
+{
+    const auto arc = work / "arclocal/Packages/TheBrowserCompany.Arc_abc123/LocalCache/Local/Arc";
+    WriteText(arc / "StorableSidebar.json", R"json({"version":1,"firebaseSyncState":{},"sidebar":{"containers":[{"global":{}},{
+"topAppsContainerIDs":[{"default":true},"FAV",{"custom":{"_0":{"directoryBasename":"Profile 1","machineID":"m"}}},"FAV1"],
+"spaces":["S1",{"id":"S1","title":"Home","profile":{"default":true},"containerIDs":["unpinned","U1","pinned","P1"],"newContainerIDs":[{"unpinned":{"_0":{"shared":{}}}},"U1",{"pinned":{}},"P1"]},
+"S2",{"id":"S2","title":"Work","profile":{"custom":{"_0":{"directoryBasename":"Profile 1","machineID":"m"}}},"containerIDs":["pinned","P2","unpinned","U2"]},
+"S3",{"id":"S3","profile":{"default":true},"newContainerIDs":[{"pinned":{}},"P3",{"unpinned":{}},"U3"]}],
+"items":["FAV",{"id":"FAV","parentID":null,"childrenIds":["f1"],"title":null,"data":{"itemContainer":{"containerType":{"topApps":{"_0":{"default":true}}}}}},
+"f1",{"id":"f1","parentID":"FAV","childrenIds":[],"title":null,"data":{"tab":{"savedURL":"https://mail.example/","savedTitle":"Mail","timeLastActiveAt":1}}},
+"FAV1",{"id":"FAV1","parentID":null,"childrenIds":[],"data":{"itemContainer":{}}},
+"P1",{"id":"P1","childrenIds":["p1","folder","split"],"data":{"itemContainer":{}}},
+"p1",{"id":"p1","parentID":"P1","childrenIds":[],"title":"My news","data":{"tab":{"savedURL":"https://news.example/","savedTitle":"News"}}},
+"folder",{"id":"folder","parentID":"P1","childrenIds":["p2","note","folder"],"title":"Reading","data":{"list":{}}},
+"p2",{"id":"p2","parentID":"folder","childrenIds":[],"title":null,"data":{"tab":{"savedURL":"https://read.example/a","savedTitle":"An article"}}},
+"note",{"id":"note","parentID":"folder","childrenIds":[],"title":"Note","data":{"note":{}}},
+"split",{"id":"split","parentID":"P1","childrenIds":["l","r"],"title":null,"data":{"splitView":{"layoutOrientation":"horizontal"}}},
+"l",{"id":"l","parentID":"split","childrenIds":[],"data":{"tab":{"savedURL":"https://left.example/","savedTitle":"Left"}}},
+"r",{"id":"r","parentID":"split","childrenIds":[],"data":{"tab":{"savedURL":"https://right.example/","savedTitle":"Right"}}},
+"U1",{"id":"U1","childrenIds":["o1","o2"],"data":{"itemContainer":{}}},
+"o1",{"id":"o1","parentID":"U1","childrenIds":[],"data":{"tab":{"savedURL":"https://open.example/1","savedTitle":"Open 1"}}},
+"o2",{"id":"o2","parentID":"U1","childrenIds":[],"data":{"tab":{"savedURL":"arc://settings","savedTitle":"Settings"}}},
+"P2",{"id":"P2","childrenIds":["w1"],"data":{"itemContainer":{}}},
+"w1",{"id":"w1","parentID":"P2","childrenIds":[],"title":"Wiki","data":{"tab":{"savedURL":"https://wiki.example/","savedTitle":"x"}}},
+"U2",{"id":"U2","childrenIds":[],"data":{"itemContainer":{}}},
+"P3",{"id":"P3","childrenIds":[],"data":{"itemContainer":{}}},
+"U3",{"id":"U3","childrenIds":[],"data":{"itemContainer":{}}},
+"late",{"id":"late","parentID":"U3","childrenIds":[],"data":{"tab":{"savedURL":"https://open.example/3","savedTitle":"Open 3"}}}]}]}})json");
+    WriteText(arc / "User Data/Default/Preferences", "{}");
+    WriteText(arc / "User Data/Default/History", "");
+    WriteText(arc / "User Data/Profile 1/Preferences", "{}");
+    WriteText(work / "arclocal/Packages/Another.App_1/readme", "x");
+    Folders folders;
+    folders.local = work / "arclocal";
+    const auto sources = FindSources(folders);
+    CHECK(sources.size() == 2);
+    const auto* home = Find(sources, "Arc — Default");
+    const auto* office = Find(sources, "Arc — Profile 1");
+    CHECK(home && home->lastUsed && home->kinds == (BookmarksAndHistory | OpenTabs) && office && !office->lastUsed);
+    if (!home || !office) return;
+    const auto show = [](const summit::BookmarkNode& folder) {
+        std::string text;
+        std::function<void(const summit::BookmarkNode&)> add = [&](const auto& node) {
+            for (const auto& child : node.children) {
+                text += child.title + (child.folder ? "(" : "=" + child.url);
+                if (child.folder) { add(child); text += ")"; }
+                text += " ";
+            }
+        };
+        add(folder);
+        return text;
+    };
+    summit::BookmarkImportOptions options;
+    options.sqliteLibrary = kLibrary;
+    summit::ImportedBookmarks read;
+    std::vector<std::string> notes;
+    std::string error;
+    // The empty History is no database: said, and the rest comes.
+    CHECK(ReadBookmarks(*home, options, read, error, notes) && error.empty() && read.source == "Arc");
+    CHECK(show(read.bookmarks) == "Favorites(Mail=https://mail.example/ ) Home(My news=https://news.example/ Reading(An article=https://read.example/a ) "
+        "Left=https://left.example/ Right=https://right.example/ ) ");
+    CHECK(!notes.empty() && notes.back() == "1 thing in Arc’s sidebar is no web page (a note or an easel, for example) and stayed there.");
+    const auto got = Read(*home, OpenTabs, Quiet());
+    CHECK(got.notes.empty() && got.windows.size() == 2 && got.windows[0].tabs.size() == 2 && got.windows[0].selected == 1);
+    if (got.windows.size() == 2 && got.windows[0].tabs.size() == 2) {
+        CHECK(got.windows[0].tabs[0].pinned && got.windows[0].tabs[0].url == "https://mail.example/" && !got.windows[0].tabs[1].pinned);
+        CHECK(got.windows[1].tabs.size() == 1 && got.windows[1].tabs[0].title == "Open 3");
+    }
+    notes.clear();
+    CHECK(ReadBookmarks(*office, options, read, error, notes) && notes.empty() && show(read.bookmarks) == "Work(Wiki=https://wiki.example/ ) ");
+    CHECK(Read(*office, OpenTabs, Quiet()).windows.empty());
+    // Damaged, or of a form that is not known: said.
+    for (const auto* broken : { "{", "[]", "{\"sidebar\":{\"containers\":[{\"items\":5,\"spaces\":[1]}]}}" }) {
+        WriteText(arc / "StorableSidebar.json", broken);
+        notes.clear();
+        ReadBookmarks(*office, options, read, error, notes);
+        CHECK(notes.size() == 1 && notes[0] == "The pinned tabs of Arc could not be read. Close it and import again.");
+        CHECK(Read(*office, OpenTabs, Quiet()).notes.size() == 1);
+    }
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2) return 2;
@@ -702,6 +784,7 @@ int main(int argc, char** argv)
     PasswordFile();
     Texts();
     SearchEngineTests(work);
+    ArcTests(work);
     // No copy of a database stays behind.
     CHECK(fs::is_empty(work / "tmp"));
     fs::remove_all(work);

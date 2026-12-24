@@ -231,6 +231,8 @@ constexpr Browser kBrowsers[] = {
     {"Opera", C, "opera", "Opera Software/Opera Stable", "com.opera.Opera", "opera", "opera", "Opera"},
     {"Opera GX", C, "opera-gx", "Opera Software/Opera GX Stable", "", "", "opera", "Opera"},
     {"Helium", C, "net.imput.helium", "imput/Helium/User Data", "", "", "chromium", "Chromium"},
+    // The folder's name goes on with the publisher's id.
+    {"Arc", C, "", "Packages/TheBrowserCompany.Arc*/LocalCache/Local/Arc/User Data", "", "", "", "Arc"},
     {"Firefox", F, ".mozilla/firefox", "Mozilla/Firefox", "org.mozilla.firefox", "firefox", "", ""},
     // Firefox 147 and later follow XDG for new profiles.
     {"Firefox", F, "mozilla/firefox", "", "org.mozilla.firefox", "", "", ""},
@@ -295,6 +297,10 @@ void AddChromium(const Browser& browser, const fs::path& root, std::vector<Sourc
         if (!ChromiumSessions(folder, &encrypted).empty() || encrypted) source.kinds |= OpenTabs;
         if (Has(folder, "Bookmarks")) source.bookmarks = folder / "Bookmarks";
         else if (Has(folder, "History")) source.bookmarks = folder / "History";
+        if (std::string_view(browser.name) == "Arc" && !name.empty() && Has(root.parent_path(), "StorableSidebar.json")) {
+            source.sidebar = root.parent_path() / "StorableSidebar.json";
+            source.kinds |= BookmarksAndHistory | OpenTabs;
+        }
         if (!source.bookmarks.empty()) source.kinds |= BookmarksAndHistory;
         if (!source.kinds || !(Has(folder, "Preferences") || (source.kinds & (Passwords | BookmarksAndHistory)))) continue;
         if (info.is_object() && info.contains(name))
@@ -429,7 +435,7 @@ std::vector<Source> FindSources(const Folders& folders)
         const std::string_view place = browser.place;
         const bool dotted = place.starts_with('.');
         const auto leaf = fs::path(place).filename();
-        if (!folders.config.empty() && !dotted) add(browser, folders.config / place, "");
+        if (!folders.config.empty() && !dotted && !place.empty()) add(browser, folders.config / place, "");
         if (!folders.home.empty()) {
             if (dotted) add(browser, folders.home / place, "");
             if (*browser.flatpak) {
@@ -447,7 +453,18 @@ std::vector<Source> FindSources(const Folders& folders)
         if (*browser.onWindows) {
             const bool roams = browser.family == Family::Firefox || std::string_view(browser.name).starts_with("Opera");
             const auto& base = roams ? folders.roaming : folders.local;
-            if (!base.empty()) add(browser, base / browser.onWindows, "");
+            if (base.empty()) continue;
+            const std::string_view inside = browser.onWindows;
+            const auto star = inside.find('*');
+            if (star == inside.npos) {
+                add(browser, base / inside, "");
+                continue;
+            }
+            const auto slash = inside.rfind('/', star);
+            std::error_code code;
+            for (auto entry = fs::directory_iterator(base / inside.substr(0, slash), code); !code && entry != fs::directory_iterator(); entry.increment(code))
+                if (PathText(entry->path().filename()).starts_with(inside.substr(slash + 1, star - slash - 1)))
+                    add(browser, entry->path() / inside.substr(star + 2), "");
         }
     }
     if (!folders.settings.empty()) {

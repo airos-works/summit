@@ -63,6 +63,14 @@ EngineEntry ReadChromiumEngine(const Source& source);
 EngineEntry ReadFirefoxEngine(const Source& source);
 // A "mozLz40" file.
 std::optional<std::string> OpenMozLz4(std::string_view data);
+// What Arc's sidebar holds of the source's profile; nothing when it cannot be
+// read. left: things that are no page.
+struct ArcSidebar {
+    std::vector<BookmarkNode> bookmarks; // folders: the favorites, each space's pinned tabs
+    std::vector<Window> windows;         // each space's open tabs
+    size_t left = 0;
+};
+std::optional<ArcSidebar> ReadArcSidebar(const Source& source);
 // The newest session files of a profile, best first.
 std::vector<std::filesystem::path> ChromiumSessions(const std::filesystem::path& profile, bool* encrypted = nullptr);
 std::vector<std::filesystem::path> FirefoxSessions(const std::filesystem::path& profile);

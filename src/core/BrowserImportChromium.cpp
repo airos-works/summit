@@ -386,6 +386,10 @@ void ReadChromium(Job& job, uint32_t kinds)
         if ((kinds & Cookies) && !job.Cancelled()) ReadCookies(job, keys);
     }
     if (!(kinds & OpenTabs) || job.Cancelled()) return;
+    if (auto sidebar = ReadArcSidebar(job.source)) {
+        job.out.windows = std::move(sidebar->windows);
+        return;
+    }
     bool encrypted = false, read = false;
     for (const auto& path : ChromiumSessions(job.source.folder, &encrypted)) {
         std::string data;

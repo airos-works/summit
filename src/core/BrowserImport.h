@@ -17,8 +17,8 @@
 //     its text, and a check box for each kind in `kinds` (KindName). Finding
 //     them reads names only. Nothing else is read before the user chose a
 //     profile, chose what to bring and pressed Import.
-//  2. For Bookmarks, call ReadImport(source.bookmarks, …) of BookmarkIO as
-//     for a chosen file, with imported.source = source.browser.
+//  2. For Bookmarks, call ReadBookmarks(), or ReadImport(source.bookmarks, …)
+//     of BookmarkIO as for a chosen file, with imported.source = source.browser.
 //  3. For the rest, call Read(source, kinds, helpers) in a thread of its
 //     own: it copies databases and derives keys, and a helper may wait for
 //     the user. The helpers are called in that thread.
@@ -52,6 +52,8 @@ struct Source {
     std::filesystem::path bookmarks; // for ReadImport
     // Linux, Chromium: whose key to ask the keyring for.
     std::string application, product;
+    // Arc: the file with its favorites, pinned tabs and open tabs.
+    std::filesystem::path sidebar {};
     // "Google Chrome — Work"
     std::string Label() const;
 };
@@ -121,6 +123,10 @@ struct Imported {
     ~Imported();
 };
 Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers);
+// Step 2 for a browser's profile: ReadImport() of source.bookmarks, and what
+// Arc pins, a folder for each of its spaces. Lines for the user go into notes.
+bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, ImportedBookmarks& imported, std::string& error,
+    std::vector<std::string>& notes);
 
 // The search engine a browser searches with (#827): ReadSearchEngine() once
 // Import was pressed (it reads two small files and may run on any thread).

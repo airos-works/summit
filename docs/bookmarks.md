@@ -1227,6 +1227,12 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   `%APPDATA%`, on air/OS and Haiku in `~/config/settings` (`Mozilla/*`,
   `falkon`). Only profiles that belong to the current user, and only names and
   which files exist until the user chose.
+- **Arc** (#827, Windows; `src/core/BrowserImportArc.cpp`) is a Chromium, but its
+  favorites, pinned tabs and folders are in `StorableSidebar.json` beside its
+  `User Data`, for all profiles. They come as bookmarks, a folder for each space,
+  split views as single pages; the tabs below them as open tabs, a window for each
+  space. Notes and easels are no web pages: the import says how many stayed.
+  Written from the public description of the file, not yet tried with a real one.
 - **Chromium's passwords and cookies** are encrypted. On Linux the key is fixed
   or in the desktop's keyring (Secret Service or KWallet, which may ask); on
   Windows it is in `Local State`, sealed for the user. What newer versions on
@@ -1253,8 +1259,8 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   the others the note says so. Chrome and Edge write nothing down while their
   default was never changed. `UseSearchEngine` makes it Summit's, only when the
   person says so, and private windows keep the engine they had: where they had
-  "the same as in normal windows", the old engine is now set for them. GNOME and KDE offer it on
-  the import's last page.
+  "the same as in normal windows", the old engine is now set for them. GNOME, KDE and Windows
+  offer it on the import's last page.
 - A browser may be running: its databases are copied, with their logs, to a
   folder only the user can open, and the copy is removed after reading. Chrome
   on Windows keeps its cookies to itself while it runs; the import then says to
