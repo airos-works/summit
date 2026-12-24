@@ -1,0 +1,123 @@
+# The shared profile-training workload (docs/pgo.md) on real arm64 hardware,
+# for the Linux arm64 engine (#610): GitHub's arm64 machines run Ubuntu 24.04,
+# the system of the Linux build container, and are free for a public
+# repository. The engines are cross-built on the build server and uploaded to
+# the pgo-profiles release as ENGINE.tar.zst: an archive with the folders
+# summit (engine/arm64) and summit-deps (deps/arm64).
+#
+#   train    an instrumented engine: a capture per segment, then merged
+#   measure  each segment on one or more engines, alternating
+name: Linux arm64 profile
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [train, measure]
+        required: true
+      engines:
+        description: Assets of the pgo-profiles release without .tar.zst (measure takes several)
+        required: true
+      segments:
+        description: Segments, separated by spaces
+        default: speedometer jetstream motionmark pages sites
+      rounds:
+        description: Rounds (measure)
+        default: '6'
+
+permissions:
+  contents: read
+
+jobs:
+  segments:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - id: list
+        env:
+          SEGMENTS: ${{ inputs.segments }}
+        run: echo "list=$(jq -cn '$ENV.SEGMENTS | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: segments
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        segment: ${{ fromJSON(needs.segments.outputs.list) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Machine and packages
+        run: |
+          lscpu | head -20; free -g; df -h /
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' \
+            | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-21 lld-21 llvm-21 pkgconf zstd bubblewrap xdg-dbus-proxy \
+            libglib2.0-dev libsoup-3.0-dev glib-networking libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgstreamer-plugins-bad1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            libharfbuzz-dev libfontconfig-dev libxslt1-dev libsqlite3-dev libwebp-dev libwoff-dev liblcms2-dev \
+            libepoxy-dev libgbm-dev libdrm-dev libegl-dev libgles-dev libgl1-mesa-dri libegl-mesa0 libwayland-dev \
+            libxkbcommon-dev libinput-dev libudev-dev libseccomp-dev libgcrypt20-dev libtasn1-6-dev libatspi2.0-dev \
+            libsystemd-dev libmanette-0.2-dev libhyphen-dev libenchant-2-dev > /dev/null
+          for tool in clang ld.lld llvm-profdata; do sudo ln -sf "/usr/bin/$tool-21" "/usr/local/bin/$tool"; done
+      - name: Benchmarks
+        run: |
+          fetch() { git init -q "$2" && git -C "$2" fetch -q --depth 1 "https://github.com/WebKit/$1" "$3" && git -C "$2" checkout -q FETCH_HEAD; }
+          sudo mkdir -m 777 /bench /out
+          fetch Speedometer /bench/speedometer-3.1 1386415be8fef2f6b6bbdbe1828872471c5d802a
+          fetch JetStream /bench/jetstream-3.0 06785cf861ac44855f168cbbe829278c2802e6de
+          fetch MotionMark /bench/motionmark-1.3.1 be2a5fea89b6ef411b053ebeb95a6302b3dc0ecb
+          sudo ln -s "$GITHUB_WORKSPACE" /repo
+      - name: Engines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENGINES: ${{ inputs.engines }}
+        run: |
+          for engine in $ENGINES; do
+            gh release download pgo-profiles -R "$GITHUB_REPOSITORY" -p "$engine.tar.zst" -D /tmp
+            sudo mkdir -p "/engines/$engine"
+            sudo tar --zstd -xf "/tmp/$engine.tar.zst" -C "/engines/$engine"
+          done
+      - name: Run
+        env:
+          MODE: ${{ inputs.mode }}
+          ENGINES: ${{ inputs.engines }}
+          ROUNDS: ${{ inputs.rounds }}
+          SEGMENT: ${{ matrix.segment }}
+        run: tools/pgo/linux-arm64-run.sh "$MODE" "$SEGMENT" "$ROUNDS" $ENGINES
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ${{ inputs.mode }}-${{ matrix.segment }}
+          path: /out
+          if-no-files-found: warn
+
+  merge:
+    needs: run
+    if: inputs.mode == 'train'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: train-*
+          path: captures
+          merge-multiple: true
+      - run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' \
+            | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends llvm-21 > /dev/null
+          sudo ln -sf /usr/bin/llvm-profdata-21 /usr/local/bin/llvm-profdata
+          python3 tools/pgo/merge.py clang captures/merged.profdata captures
+          python3 tools/pgo/check-capture.py clang captures/merged.profdata --merged
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: merged
+          path: captures/merged.profdata

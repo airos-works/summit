@@ -19,8 +19,10 @@
 # checkouts of speedometer-3.1, jetstream-3.0 and motionmark-1.3.1 (serve.py);
 # SUMMIT_PGO_CPUS (default 0-7) and SUMMIT_PGO_MEMORY (16g) confine the
 # container. The engine runs headless with Mesa's software renderer, web
-# processes without their sandbox (Docker forbids user namespaces). x86_64
-# only: an arm64 engine would run under emulation.
+# processes without their sandbox (Docker forbids user namespaces). Here x86_64
+# only: an arm64 engine would run under emulation. arm64 is trained on GitHub's
+# arm64 machines (.github/workflows/linux-arm64-profile.yml), which run Ubuntu
+# 24.04 as the container does: "linux.sh inside" with the same folders.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 if [ "${1:-}" != inside ]; then
