@@ -280,6 +280,30 @@ stream's nominal frame rate, as Chrome writes it: a live file has no
 duration or index, and Haiku's FFmpeg reader, which counts frames, otherwise
 takes the timestamps' unit (a thousand a second) as the rate.
 
+Windows has the same recorder (#878, `engine/windows/recorder.patch`), with
+libvpx, Opus and libwebm's muxer from libwebrtc's tree (BSD licences; libwebm
+is the only one that was not in the Windows build before). Only MP4 differs:
+
+- H.264 and AAC come from Windows' own encoders, two Media Foundation
+  transforms (`engine/windows/platform/RecorderEncodersWin.cpp`). Summit ships
+  no encoder for them. Editions of Windows without media features (N) have
+  neither until the Media Feature Pack is installed, and `isTypeSupported()`
+  then says no to MP4 video and to AAC.
+- MP4 has AAC (`mp4a.40.2`) unless the page asks for Opus. `avc1` strings for
+  baseline, main and high are written in the profile asked for; others are
+  refused. H.264 or AV1 in WebM is not offered.
+- The software encoder is used, not a graphics card's. Without its low latency
+  mode it holds back at most 8 pictures and took about two thirds of the time
+  (300 pictures of 1280x720: 4.6 s against 6.7 s on a busy virtual machine).
+  So a time slice of a picture that changes once a second can be empty; the
+  pictures are in a later one, or in the last.
+- Pictures beyond 4096x2304 are recorded smaller, and those below 48 pixels
+  larger: the encoder's limits.
+
+`RecorderEncodersTest.exe OUT [WIDTH HEIGHT PROFILE]`, built with the app, runs
+both encoders alone and writes `OUT.h264` and `OUT.aac`. Its AAC started at the
+first sample when decoded with FFmpeg, so the file has no edit list.
+
 ### Web Audio
 
 - `AudioDestinationHaiku`: a BSoundPlayer at the system mixer's rate.
@@ -440,7 +464,7 @@ socket is refused is finished even without a STUN server (it stayed in progress
 for good), and a TURN server over UDP whose name was not found fails at once
 instead of after 40 seconds. air/OS has the same two waits still.
 
-Not on Windows yet: H.264 (calls use VP8 or VP9), MediaRecorder, answering for
+Not on Windows yet: H.264 (calls use VP8 or VP9), answering for
 host names on the network (above), system or tab audio with a shared screen, and a
 choice of camera or microphone in the permission dialog (the page's own
 device picker or the first one).

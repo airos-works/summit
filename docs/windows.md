@@ -119,8 +119,9 @@ This is a native Win32 shell around the same pinned WebKit revision as the
 other Summit builds. It shares profile handling, address parsing, search,
 history, bookmarks, filter lists, update verification and other browser
 logic in [src/core](../src/core). Features in the main README describe the
-other ports too. The WebCodecs API, MediaRecorder and protected video
-requiring a DRM module are unavailable in this preview.
+other ports too. Protected video requiring a DRM module is unavailable in
+this preview. [WebCodecs](webcodecs.md) and [MediaRecorder](webrtc.md#mediarecorder)
+write H.264 with Windows' own encoder, and MediaRecorder AAC too.
 
 **Known playback issue.** Some YouTube videos stop within the first
 minute. The embedded player reports error 5. Switching to software
