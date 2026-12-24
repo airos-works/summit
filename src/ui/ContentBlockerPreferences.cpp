@@ -1,4 +1,5 @@
 #include "ContentBlockerPreferences.h"
+#include "EntryProblem.h"
 #include "core/ContentBlockerService.h"
 #include "FeatureMessages.h"
 #include "Messages.h"
@@ -637,6 +638,7 @@ void FilterListsWindow::AddByAddress()
     if (name.empty()) {
         fNote = error.empty() ? "Summit cannot fetch a list from that address." : error;
         fStatus->SetText(fNote.c_str());
+        AnnounceText(fNote);
         return;
     }
     fNote.clear();
@@ -657,6 +659,7 @@ void FilterListsWindow::AddFile(const BMessage& message)
     if (name.empty()) {
         fNote = error.empty() ? std::string(path.Leaf()) + " is not a filter list or hosts file." : error;
         fStatus->SetText(fNote.c_str());
+        AnnounceText(fNote);
         return;
     }
     fNote.clear();

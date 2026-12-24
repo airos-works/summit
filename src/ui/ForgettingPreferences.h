@@ -38,6 +38,7 @@ private:
     BCheckBox* fOnClose = nullptr;
     BColumnListView* fKept = nullptr;
     BTextControl* fKeepInput = nullptr;
+    class EntryProblem* fKeepProblem = nullptr;
     BButton* fKeepAdd = nullptr;
     BButton* fKeepRemove = nullptr;
     BMenuField* fLock = nullptr;

@@ -1761,17 +1761,7 @@ public:
                     changed = true;
                 }
                 if (const char* text = nullptr; message->FindString("keep_awake_sites", &text) == B_OK && text) {
-                    std::vector<std::string> sites;
-                    std::string part;
-                    for (const char* c = text;; ++c) {
-                        if (!*c || *c == ',' || *c == ' ' || *c == '\n' || *c == ';') {
-                            if (auto host = summit::energy::NormalizeSite(part); !host.empty()
-                                && std::find(sites.begin(), sites.end(), host) == sites.end() && sites.size() < 500)
-                                sites.push_back(std::move(host));
-                            part.clear();
-                            if (!*c) break;
-                        } else part += *c;
-                    }
+                    auto sites = summit::energy::SiteList(text);
                     if (profile.keepAwakeSites != sites) { profile.keepAwakeSites = std::move(sites); changed = true; }
                 }
                 return changed ? summit::SharedProfile::kSettingsChanged : 0;

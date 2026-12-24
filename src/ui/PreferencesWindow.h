@@ -131,6 +131,7 @@ private:
     NetworkPreferences* fNetwork = nullptr;
     ForgettingPreferences* fForgetting = nullptr;
     BTextControl* fCookieSiteInput = nullptr;
+    class EntryProblem* fCookieSiteProblem = nullptr;
     BButton* fCookieSiteAdd = nullptr;
     BButton* fCookieSiteRemove = nullptr;
     std::vector<std::string> fCookieSiteEntries;

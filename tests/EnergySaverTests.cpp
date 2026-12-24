@@ -32,6 +32,10 @@ int main()
     CHECK(NormalizeSite("https://Mail.Example.com/inbox?x=1") == "mail.example.com");
     CHECK(NormalizeSite("*.example.com") == "example.com" && NormalizeSite(" example.com:8080 ") == "example.com");
     CHECK(NormalizeSite("user@example.org/") == "example.org");
+    std::string wrong;
+    CHECK((SiteList(" a.example, https://b.example/x;a.example\nc.example ", &wrong) == std::vector<std::string> { "a.example", "b.example", "c.example" }) && wrong.empty());
+    CHECK((SiteList("a.example *!, ?? b.example", &wrong) == std::vector<std::string> { "a.example", "b.example" }) && wrong == "*!");
+    CHECK(SiteList(" ,; ", nullptr).empty());
     CHECK(NormalizeSite("").empty() && NormalizeSite("https://").empty() && NormalizeSite("exa mple").size() && NormalizeSite("a*b.com").empty());
     CHECK(NormalizeSite("ex<ample.com").empty());
     const std::vector<std::string> awake { "example.com", "music.site.net" };

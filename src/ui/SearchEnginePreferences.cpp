@@ -1,6 +1,7 @@
 // Search engines of one's own (SearchEnginePreferences.h, #721).
 #if SUMMIT_MODERN_WEBKIT
 #include "SearchEnginePreferences.h"
+#include "EntryProblem.h"
 #include "SessionRequest.h"
 #include "Messages.h"
 #include "SharedProfile.h"
@@ -95,7 +96,10 @@ public:
             return problem.empty() ? SharedProfile::kSettingsChanged : 0;
         });
         if (problem.empty()) PostMessage(B_QUIT_REQUESTED);
-        else fProblem->SetText(problem.c_str());
+        else {
+            fProblem->SetText(problem.c_str());
+            AnnounceText(problem);
+        }
     }
 
 private:

@@ -1,4 +1,6 @@
 #include "ContainerPreferences.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 
 #include "Chrome.h"
 #include "LossAlert.h"
@@ -110,7 +112,7 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
     fSites->SetExplicitMinSize(BSize(470, 90));
-    fSite = new BTextControl("container-site", nullptr, "", nullptr);
+    fSite = new BTextControl("container-site", nullptr, "", new BMessage(kAddSite));
     fSite->SetModificationMessage(new BMessage(kSiteEdited));
     fAddSite = new BButton("container-add-site", "Add Site", new BMessage(kAddSite));
     fRemoveSite = new BButton("container-remove-site", "Remove", new BMessage(kRemoveSite));
@@ -144,6 +146,7 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
             .Add(fAddSite)
             .Add(fRemoveSite)
         .End()
+        .Add(fSiteProblem = new EntryProblem("container-site-problem"))
         .Add(sitesHint)
         .Add(fWaiting)
         .AddGlue();
@@ -281,7 +284,7 @@ void ContainerPreferences::ShowSelected()
             : ("Website data: " + Size(size->second)).c_str());
     } else fData->SetText("");
     fSite->SetEnabled(entry != nullptr);
-    fAddSite->SetEnabled(entry != nullptr && !ContainerRuleHost(fSite->Text()).empty());
+    fAddSite->SetEnabled(entry != nullptr && *fSite->Text());
     fRemoveSite->SetEnabled(entry != nullptr && fSites->CurrentSelection() != nullptr);
 }
 
@@ -359,12 +362,12 @@ void ContainerPreferences::MessageReceived(BMessage* message)
             Send("clear_data", std::move(fields));
             break;
         }
-        case kSiteEdited: ShowSelected(); break;
+        case kSiteEdited: fSiteProblem->Clear(fSite); ShowSelected(); break;
         case kSiteSelected: fRemoveSite->SetEnabled(Selected() && fSites->CurrentSelection()); break;
         case kAddSite: {
             const auto* entry = Selected();
             const auto host = ContainerRuleHost(fSite->Text());
-            if (!entry || host.empty()) break;
+            if (!entry || (*fSite->Text() && fSiteProblem->Refuse(fSite, desktop::ContainerSiteProblem(fSite->Text()))) || host.empty()) break;
             BMessage fields;
             fields.AddString("host", host.c_str());
             fields.AddUInt32("container", entry->id);

@@ -1496,7 +1496,7 @@ after that is not read.
 
 A preference that does not take what was typed says why in a sentence under the
 field, and a screen reader says it, each time (#839). The sentences are in
-`linux/common/EntryProblems.h`; `Refuse()` (`linux/gnome/EntryProblem.h`) and
+`src/core/EntryProblems.h`; `Refuse()` (`linux/gnome/EntryProblem.h`) and
 `refuse()` (`linux/kde/EntryProblem.h`) show and speak them.
 
 Checked on 23 December with Orca 50 on both shells, on X11 and on Wayland

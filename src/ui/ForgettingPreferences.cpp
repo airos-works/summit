@@ -1,4 +1,6 @@
 #include "ForgettingPreferences.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 
 #include "Messages.h"
 #include "core/Profile.h"
@@ -89,6 +91,7 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
             .Add(fKeepAdd)
             .Add(fKeepRemove)
         .End()
+        .Add(fKeepProblem = new EntryProblem("kept-site-problem"))
         .Add(hint("forget-hint", "A site's cookies, storage and cache go 30 seconds after its last tab closes; pinned and "
             "restored tabs count as open."))
         .Add(hint("forget-hint2", "A site's shield panel can also forget only that site, or keep it."))
@@ -163,10 +166,12 @@ void ForgettingPreferences::MessageReceived(BMessage* message)
         break;
     }
     case kKeepEdited:
-        fKeepAdd->SetEnabled(!CrossSiteCookieSite(fKeepInput->Text()).empty());
+        fKeepProblem->Clear(fKeepInput);
+        fKeepAdd->SetEnabled(*fKeepInput->Text());
         break;
     case kKeepAdd: {
         const std::string site = CrossSiteCookieSite(fKeepInput->Text());
+        if (*fKeepInput->Text() && fKeepProblem->Refuse(fKeepInput, site.empty() ? desktop::kNotASite : "")) break;
         if (site.empty()) break;
         Keep(site, true);
         fKeepInput->SetText("");

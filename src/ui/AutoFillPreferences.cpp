@@ -1,4 +1,5 @@
 #include "AutoFillPreferences.h"
+#include "EntryProblem.h"
 #include "AutoFillStore.h"
 #include "core/AutoFill.h"
 #include "LossAlert.h"
@@ -97,14 +98,14 @@ public:
         if (fKind == "card") {
             const std::string number = values["number"];
             if ((!number.empty() || fID.empty()) && CardNumberDigits(number).empty()) {
-                fProblem->SetText("That is not a card number.");
+                Say("That is not a card number.");
                 return;
             }
             const int month = std::atoi(values["month"].c_str());
             int year = std::atoi(values["year"].c_str());
             if (year > 0 && year < 100) year += 2000;
             if ((!values["month"].empty() && (month < 1 || month > 12)) || (!values["year"].empty() && (year < 2000 || year > 2100))) {
-                fProblem->SetText("The expiry month is 1-12, and the year as on the card (28 or 2028).");
+                Say("The expiry month is 1-12, and the year as on the card (28 or 2028).");
                 return;
             }
             values["number"] = CardNumberDigits(number);
@@ -117,6 +118,11 @@ public:
     }
 
 private:
+    void Say(const char* problem)
+    {
+        fProblem->SetText(problem);
+        AnnounceText(problem);
+    }
     BMessenger fTarget;
     std::string fKind, fID;
     std::vector<std::pair<std::string, BTextControl*>> fControls;

@@ -1,4 +1,6 @@
 #include "BrowsingPreferences.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 #include "MemorySaverService.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
@@ -48,7 +50,7 @@ constexpr uint32 spellingToggled = 'bpsp', passwordsToggled = 'bppw',
     accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', removeAccountConfirmed = 'bprc', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
     appSelected = 'bpap', showAllowed = 'bpsa', checkPasswords = 'bpck', checkAllowed = 'bpca', checkDone = 'bpcd', exportAllowed = 'bpea', primaryPassword = 'bppp', removeApp = 'bpra', spellingLanguageChosen = 'bpsl', aidToggled = 'bpai', minimumFontChosen = 'bpmf',
-    energyChosen = 'bpen', memorySaverChosen = 'bpms', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka';
+    energyChosen = 'bpen', memorySaverChosen = 'bpms', unloadUnusedChosen = 'bpuu', keepAwakeEdited = 'bpka', keepAwakeTyped = 'bpkt';
 constexpr std::array<int, 10> kMinimumFontSizes { 0, 9, 10, 11, 12, 14, 16, 18, 20, 24 };
 BStringView* Title(const char* name, const char* text)
 {
@@ -140,6 +142,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     std::string sites;
     for (const auto& site : aids.keepAwakeSites) sites += (sites.empty() ? "" : ", ") + site;
     fKeepAwake = new BTextControl("keep-awake", "Keep these sites awake:", sites.c_str(), new BMessage(keepAwakeEdited));
+    fKeepAwake->SetModificationMessage(new BMessage(keepAwakeTyped));
     fBusyTabs = aid("busy-tabs", "Tell me when a background tab keeps using a lot of power", "busy_tab_warnings", aids.busyTabWarnings);
     fFreeze = aid("freeze-tabs", "Freeze tabs left in the background for 5 minutes", "freeze_hidden_tabs", aids.freezeHiddenTabs);
     fDownloadOrigin = aid("download-origin", "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)",
@@ -225,6 +228,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
             .AddGroup(B_HORIZONTAL, 0).Add(fUnloadUnused).AddGlue().End()
             .Add(Hint("energy-hint-2", "Tabs playing sound, capturing, downloading or with a form being filled stay loaded."))
             .Add(fKeepAwake)
+            .Add(fKeepAwakeProblem = new EntryProblem("keep-awake-problem"))
             .Add(Hint("energy-hint-3", "Host names, separated by commas; a site's subdomains count too."))
             .Add(fBusyTabs)
         .End()
@@ -287,7 +291,8 @@ void BrowsingPreferences::ShowState(const BMessage& state)
     if (int32 minutes = 0; state.FindInt32("unload_unused_minutes", &minutes) == B_OK)
         for (int32 i = 0; auto* item = fUnloadUnused->Menu()->ItemAt(i); ++i)
             if (item->Message() && item->Message()->GetInt32("minutes", -1) == minutes) item->SetMarked(true);
-    if (const char* sites = nullptr; state.FindString("keep_awake_sites", &sites) == B_OK && !fKeepAwake->TextView()->IsFocus())
+    if (const char* sites = nullptr; state.FindString("keep_awake_sites", &sites) == B_OK && !fKeepAwake->TextView()->IsFocus()
+        && fKeepAwakeProblem->IsHidden(fKeepAwakeProblem))
         fKeepAwake->SetText(sites);
     int32 size = 0;
     if (state.FindInt32("minimum_font_size", &size) == B_OK)
@@ -433,7 +438,14 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         fOwner.SendMessage(&changed);
         return;
     }
+    case keepAwakeTyped:
+        fKeepAwakeProblem->Clear(fKeepAwake);
+        return;
     case keepAwakeEdited: {
+        // The sites of the line are taken, the word that is none is not.
+        std::string wrong;
+        energy::SiteList(fKeepAwake->Text(), &wrong);
+        fKeepAwakeProblem->Refuse(fKeepAwake, desktop::SiteListProblem(wrong));
         BMessage changed(kPreferencesChanged);
         changed.AddString("keep_awake_sites", fKeepAwake->Text());
         fOwner.SendMessage(&changed);

@@ -4,7 +4,7 @@
 #include "Announce.h"
 #include "BrowserWindow.h"
 #include "EntryProblem.h"
-#include "common/EntryProblems.h"
+#include "core/EntryProblems.h"
 #include "common/Fingerprint.h"
 #include "common/LiveFolders.h"
 #include "common/OwnConnections.h"

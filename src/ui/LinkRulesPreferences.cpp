@@ -1,5 +1,6 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "LinkRulesPreferences.h"
+#include "EntryProblem.h"
 
 #include "Containers.h"
 #include "LinkRouter.h"
@@ -196,6 +197,7 @@ public:
             rule = routing::Cleaned(rule);
             if (const auto problem = routing::Problem(rule); !problem.empty()) {
                 fProblem->SetText(problem.c_str());
+                AnnounceText(problem);
                 (rule.match == routing::Match::Any ? static_cast<BView*>(fSource) : fText)->MakeFocus();
                 break;
             }
@@ -453,6 +455,7 @@ void LinkRulesPreferences::MessageReceived(BMessage* message)
         auto problem = routing::Problem(rewrite);
         if (!problem.empty()) {
             fProblem->SetText(problem.c_str());
+            AnnounceText(problem);
             break;
         }
         change([&](routing::Rules& rules) {

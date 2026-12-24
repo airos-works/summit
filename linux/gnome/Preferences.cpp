@@ -8,7 +8,7 @@
 #include "core/AutoFill.h"
 
 #include "common/Browser.h"
-#include "common/EntryProblems.h"
+#include "core/EntryProblems.h"
 #include "common/Fingerprint.h"
 #include "common/LiveFolders.h"
 #include "common/OwnConnections.h"

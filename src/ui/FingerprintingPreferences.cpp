@@ -1,4 +1,6 @@
 #include "FingerprintingPreferences.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 
 #include "Messages.h"
 #include "core/Profile.h"
@@ -62,6 +64,7 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
             .Add(fSiteAdd)
             .Add(fSiteRemove)
         .End()
+        .Add(fSiteProblem = new EntryProblem("fingerprinting-site-problem"))
         .Add(hint("fingerprinting-sites-hint", "Add a site whose drawing, maps or games look wrong; it applies when "
             "its pages load again."));
 }
@@ -101,6 +104,7 @@ void FingerprintingPreferences::ShowState(const BMessage& state)
 void FingerprintingPreferences::AddSite()
 {
     const std::string site = CrossSiteCookieSite(fSiteInput->Text());
+    if (*fSiteInput->Text() && fSiteProblem->Refuse(fSiteInput, site.empty() ? desktop::kNotASite : "")) return;
     if (site.empty()) return;
     BMessage change(kSitePermissionChange);
     change.AddString("permission", "fingerprinting");
@@ -127,7 +131,8 @@ void FingerprintingPreferences::MessageReceived(BMessage* message)
         break;
     }
     case kSiteEdited:
-        fSiteAdd->SetEnabled(!CrossSiteCookieSite(fSiteInput->Text()).empty());
+        fSiteProblem->Clear(fSiteInput);
+        fSiteAdd->SetEnabled(*fSiteInput->Text());
         break;
     case kSiteAdd:
         AddSite();

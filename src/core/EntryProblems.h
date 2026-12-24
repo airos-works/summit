@@ -1,10 +1,11 @@
 // Why Preferences do not take what was typed, in words (#839): shown beside
-// the field and spoken by both interfaces. Empty: it is taken.
+// the field and spoken by the interfaces. Empty: it is taken.
 #pragma once
 
-#include "core/Address.h"
-#include "core/ContainerRules.h"
-#include "core/NetworkSettings.h"
+#include "Address.h"
+#include "ContainerRules.h"
+#include "EnergySaver.h"
+#include "NetworkSettings.h"
 
 #include <string>
 
@@ -32,17 +33,20 @@ inline std::string SecureDNSProblem(const std::string& text)
     return summit::network::ValidDoHURL(text) ? "" : "Write the server's whole address, starting with https://.";
 }
 
+inline constexpr const char* kNotASite = "This is not a site's name. Write it as in example.com.";
+
 inline std::string ContainerSiteProblem(const std::string& text)
 {
-    return summit::ContainerRuleHost(text).empty() ? "This is not a site's name. Write it as in example.com." : "";
+    return summit::ContainerRuleHost(text).empty() ? kNotASite : "";
 }
 
-// For ParseSiteList()'s word that is no site.
+// For energy::SiteList()'s word that is no site.
 inline std::string SiteListProblem(const std::string& notASite)
 {
     return notASite.empty() ? "" : "“" + notASite + "” is not a site's name. Write it as in example.com.";
 }
 
+// GNOME and KDE have them in one line.
 inline constexpr const char* kStartPagesProblem = "These are not all addresses. Put a space between them (20 at most).";
 
 } // namespace summit::desktop

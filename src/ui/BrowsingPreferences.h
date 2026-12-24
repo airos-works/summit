@@ -74,6 +74,7 @@ private:
     BStringView* fMemorySaverHint;
     BMenuField* fUnloadUnused;
     BTextControl* fKeepAwake;
+    class EntryProblem* fKeepAwakeProblem;
     BCheckBox* fBusyTabs;
     BCheckBox* fFreeze;
     BCheckBox* fDownloadOrigin = nullptr;

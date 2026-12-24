@@ -1,4 +1,5 @@
 #include "StartupPreferences.h"
+#include "EntryProblem.h"
 
 #include "Messages.h"
 #include "SharedProfile.h"
@@ -27,7 +28,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kStartChosen = 'spst', kPagesEdited = 'sppe', kPagesDue = 'sppd', kUseOpen = 'spuo', kLoginToggled = 'splg',
+constexpr uint32 kStartChosen = 'spst', kPagesEdited = 'sppe', kPagesDue = 'sppd', kPagesLeft = 'sppl', kUseOpen = 'spuo', kLoginToggled = 'splg',
     kAskToggled = 'spas';
 
 // One address a line. Tab moves on to the next control; what is typed is
@@ -46,7 +47,7 @@ public:
         BTextView::MakeFocus(focus);
         // Text views in a scroll view: its border shows the focus.
         if (auto* scroll = dynamic_cast<BScrollView*>(Parent())) scroll->SetBorderHighlighted(focus);
-        if (!focus) fOwner.SendMessage(kPagesDue);
+        if (!focus) fOwner.SendMessage(kPagesLeft);
     }
     void InsertText(const char* text, int32 length, int32 offset, const text_run_array* runs) override
     {
@@ -63,15 +64,22 @@ private:
     BMessenger fOwner;
 };
 
-std::vector<std::string> PagesIn(const std::string& text)
+// problem: why a line is not taken, "" when all are.
+std::vector<std::string> PagesIn(const std::string& text, std::string* problem = nullptr)
 {
     std::vector<std::string> pages;
-    for (size_t start = 0; start < text.size() && pages.size() < Profile::kMaxStartPages;) {
+    for (size_t start = 0; start < text.size();) {
         const size_t end = std::min(text.find('\n', start), text.size());
-        const auto address = ResolveAddress(Trim(text.substr(start, end - start)));
-        if (const auto url = address.search ? std::string() : WebActionURL(address.url);
-            !url.empty() && std::find(pages.begin(), pages.end(), url) == pages.end()) pages.push_back(url);
+        const auto line = Trim(text.substr(start, end - start));
         start = end + 1;
+        if (line.empty()) continue;
+        const auto address = ResolveAddress(line);
+        const auto url = address.search ? std::string() : WebActionURL(address.url);
+        if (url.empty()) {
+            if (problem && problem->empty()) *problem = "“" + line + "” is not an address. Write it as in example.com.";
+        } else if (std::find(pages.begin(), pages.end(), url) != pages.end()) continue;
+        else if (pages.size() < Profile::kMaxStartPages) pages.push_back(url);
+        else if (problem && problem->empty()) *problem = "Summit opens " + std::to_string(Profile::kMaxStartPages) + " pages at most.";
     }
     return pages;
 }
@@ -128,6 +136,7 @@ StartupPreferences::StartupPreferences(std::shared_ptr<SharedProfile> profile)
         .Add(hint("restore-hint", "Also after the computer was shut down or restarted, or Summit crashed."))
         .Add(new BStringView("start-pages-label", "Pages to open at every start, one address a line:"))
         .Add(scroll)
+        .Add(fPagesProblem = new EntryProblem("start-pages-problem"))
         .AddGroup(B_HORIZONTAL, 0).AddGlue().Add(new BButton("use-open-pages", "Use Open Pages", new BMessage(kUseOpen))).End()
         .Add(fLogin)
         .AddStrut(2)
@@ -165,7 +174,7 @@ void StartupPreferences::Show()
     const auto& [restore, unloaded, pages, warnings] = state;
     fStart->Menu()->ItemAt(!restore ? 2 : unloaded ? 1 : 0)->SetMarked(true);
     // Never over what is being typed.
-    if (!fPages->IsFocus() && !fSavePages && PagesIn(fPages->Text()) != pages) {
+    if (!fPages->IsFocus() && !fSavePages && fPagesProblem->IsHidden(fPagesProblem) && PagesIn(fPages->Text()) != pages) {
         fShowing = true;
         fPages->SetText(Lines(pages).c_str());
         fShowing = false;
@@ -242,6 +251,7 @@ void StartupPreferences::MessageReceived(BMessage* message)
         break;
     case kPagesEdited:
         if (!fShowing) {
+            fPagesProblem->Clear(nullptr);
             BMessage due(kPagesDue);
             fSavePages = std::make_unique<BMessageRunner>(BMessenger(this), &due, 800000, 1);
         }
@@ -249,6 +259,13 @@ void StartupPreferences::MessageReceived(BMessage* message)
     case kPagesDue:
         if (fSavePages) SavePages();
         break;
+    case kPagesLeft: {
+        if (fSavePages) SavePages();
+        std::string problem;
+        PagesIn(fPages->Text(), &problem);
+        fPagesProblem->Show(problem);
+        break;
+    }
     case kUseOpen: UseOpenPages(); break;
     case kLoginToggled: SetOpenAtLogin(fLogin->Value() == B_CONTROL_ON); break;
     case kAskToggled:

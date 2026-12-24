@@ -30,6 +30,7 @@ private:
     std::shared_ptr<SharedProfile> fProfile;
     BMenuField* fStart;
     BTextView* fPages;
+    class EntryProblem* fPagesProblem;
     BCheckBox* fLogin;
     BCheckBox* fAskWindow;
     BCheckBox* fAskGroup;

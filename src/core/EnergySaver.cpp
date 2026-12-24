@@ -73,6 +73,21 @@ std::string NormalizeSite(std::string_view input)
     return text;
 }
 
+std::vector<std::string> SiteList(std::string_view text, std::string* notASite)
+{
+    constexpr std::string_view kBetween = ",; \t\r\n";
+    std::vector<std::string> sites;
+    for (size_t start = text.find_first_not_of(kBetween); start != text.npos; start = text.find_first_not_of(kBetween, start)) {
+        const auto end = std::min(text.find_first_of(kBetween, start), text.size());
+        const auto word = text.substr(start, end - start);
+        if (auto site = NormalizeSite(word); site.empty()) {
+            if (notASite && notASite->empty()) *notASite = word;
+        } else if (std::find(sites.begin(), sites.end(), site) == sites.end() && sites.size() < 500) sites.push_back(std::move(site));
+        start = end;
+    }
+    return sites;
+}
+
 bool KeepAwake(const std::vector<std::string>& sites, std::string_view url)
 {
     const std::string host = linkprivacy::HostOf(url);

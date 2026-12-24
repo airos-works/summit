@@ -57,6 +57,9 @@ int64_t BackgroundInterval(int64_t interval);
 // Example.com/inbox" -> "mail.example.com", "*.example.com" ->
 // "example.com"); empty when it names no host.
 std::string NormalizeSite(std::string_view input);
+// The rules in a line of them, with commas, semicolons or spaces between; the
+// first word that is no site goes into notASite.
+std::vector<std::string> SiteList(std::string_view text, std::string* notASite = nullptr);
 bool KeepAwake(const std::vector<std::string>& sites, std::string_view url);
 // The choices of "Unload tabs not used for": minutes, 0 for never.
 const std::vector<int>& UnloadChoices();

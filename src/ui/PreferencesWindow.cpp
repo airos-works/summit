@@ -1,4 +1,6 @@
 #include "PreferencesWindow.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowsingPreferences.h"
 #include "Location.h"
@@ -832,6 +834,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 .Add(fCookieSiteAdd)
                 .Add(fCookieSiteRemove)
             .End()
+            .Add(fCookieSiteProblem = new EntryProblem("cross-site-cookie-problem"))
             .Add(sitesHint)
         .End()
         .AddStrut(6)
@@ -965,6 +968,7 @@ void PreferencesWindow::SendMcpPort()
     const long port = std::strtol(fMcpPort->Text(), nullptr, 10);
     if (port <= 0 || port > 65535) {
         fMcpStatus->SetText("Status: the port must be between 1 and 65535");
+        AnnounceText("The port must be between 1 and 65535.");
         return;
     }
     BMessage changed(kPreferencesChanged);
@@ -1094,6 +1098,7 @@ void PreferencesWindow::ShowCrossSiteCookieSites(const std::vector<std::string>&
 void PreferencesWindow::AddCrossSiteCookieSite()
 {
     const std::string site = CrossSiteCookieSite(fCookieSiteInput->Text());
+    if (*fCookieSiteInput->Text() && fCookieSiteProblem->Refuse(fCookieSiteInput, site.empty() ? desktop::kNotASite : "")) return;
     if (site.empty()) return;
     BMessage change(kSitePermissionChange);
     change.AddString("permission", "cross-site-cookies");
@@ -1257,7 +1262,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
         }
         case cookieSiteEdited:
-            fCookieSiteAdd->SetEnabled(!CrossSiteCookieSite(fCookieSiteInput->Text()).empty());
+            fCookieSiteProblem->Clear(fCookieSiteInput);
+            fCookieSiteAdd->SetEnabled(*fCookieSiteInput->Text());
             break;
         case cookieSiteAdd:
             AddCrossSiteCookieSite();

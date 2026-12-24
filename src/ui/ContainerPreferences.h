@@ -65,6 +65,7 @@ private:
     BButton* fAddSite = nullptr;
     BButton* fRemoveSite = nullptr;
     BPopUpMenu* fNewTabsMenu = nullptr;
+    class EntryProblem* fSiteProblem = nullptr;
 };
 
 } // namespace summit

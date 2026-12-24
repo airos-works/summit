@@ -1,4 +1,6 @@
 #include "NetworkPreferences.h"
+#include "core/EntryProblems.h"
+#include "EntryProblem.h"
 
 #include "Messages.h"
 #include "core/NetworkSettings.h"
@@ -16,7 +18,7 @@ namespace summit {
 
 namespace {
 constexpr uint32 kModeChanged = 'npmd', kApply = 'npap', kEdited = 'nped', kScopeChosen = 'npsc', kUseProfile = 'npup',
-    kDNSChosen = 'npdn', kDNSEdited = 'npde';
+    kDNSChosen = 'npdn', kDNSTyped = 'nptd', kDNSEdited = 'npde';
 
 BStringView* Hint(const char* name, const char* text)
 {
@@ -26,6 +28,8 @@ BStringView* Hint(const char* name, const char* text)
 }
 
 // Show() and Hide() nest: only a view whose state differs is changed.
+constexpr const char* kProxyNote = "host:port. Without an HTTPS proxy, secure sites go through the SOCKS5 host, else the HTTP proxy.";
+
 void SetVisible(BView* view, bool visible)
 {
     if (visible == view->IsHidden(view)) {
@@ -75,7 +79,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
     fSocksResolves->SetValue(B_CONTROL_ON);
     fApply = new BButton("proxy-apply", "Apply", new BMessage(kApply));
     fApply->SetEnabled(false);
-    fProxyNote = Hint("proxy-note", "host:port. Without an HTTPS proxy, secure sites go through the SOCKS5 host, else the HTTP proxy.");
+    fProxyNote = Hint("proxy-note", kProxyNote);
     fExtension = new BStringView("proxy-extension", "");
     fExtension->SetFont(be_bold_font);
 
@@ -95,6 +99,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
     fDNS = new BMenuField("secure-dns", "Secure DNS:", dnsMenu);
     fNextDNS = new BTextControl("secure-dns-nextdns", "NextDNS ID:", "", new BMessage(kDNSEdited));
     fCustom = new BTextControl("secure-dns-custom", "Address:", "", new BMessage(kDNSEdited));
+    for (auto* field : { fNextDNS, fCustom }) field->SetModificationMessage(new BMessage(kDNSTyped));
     fDNSStatus = Hint("secure-dns-status", "");
 
     BLayoutBuilder::Group<>(this).SetInsets(18)
@@ -118,9 +123,13 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
                 .AddTextControl(fExitLocation, 0, 5)
                 .Add(fCheckZone, 2, 5)
             .End()
+            .AddGroup(B_VERTICAL, 0).SetInsets(20, 0, 0, 0)
+                .Add(fProxyProblem = new EntryProblem("proxy-problem"))
+            .End()
             .Add(fPac)
             .AddGroup(B_VERTICAL, 4).SetInsets(20, 0, 0, 0)
                 .Add(fPacURL)
+                .Add(fPacProblem = new EntryProblem("proxy-pac-problem"))
                 .Add(Hint("proxy-pac-hint", "Fetched without a proxy. http://wpad/wpad.dat: the network's own (WPAD). "
                     "Summit's own downloads ignore it."))
             .End()
@@ -138,6 +147,7 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
             .Add(fDNS)
             .Add(fNextDNS)
             .Add(fCustom)
+            .Add(fDNSProblem = new EntryProblem("secure-dns-problem"))
             .Add(fDNSStatus)
             .Add(Hint("secure-dns-note", "Automatic uses the system's DNS when the provider doesn't answer."))
             .Add(Hint("secure-dns-hint", "Names are looked up over HTTPS. Local names (single words, .local, the hosts "
@@ -216,30 +226,31 @@ NetworkPreferences::Proxy NetworkPreferences::Fields() const
     return proxy;
 }
 
+void NetworkPreferences::ClearProxyProblems()
+{
+    fProxyProblem->Clear(nullptr);
+    fPacProblem->Clear(fPacURL);
+    for (auto* field : { fHttp, fHttps, fSocks, fExitLocation }) field->MarkAsInvalid(false);
+}
+
 void NetworkPreferences::SendProxy()
 {
-    // Checked before it goes: an address that is not host:port stays here.
-    for (auto* field : { fHttp, fHttps, fSocks }) {
-        const std::string value = field->Text();
-        if (!value.empty() && !network::ValidHostPort(value)) {
-            fProxyNote->SetText(("Not a host:port: " + value).c_str());
-            field->MakeFocus(true);
-            return;
+    // Checked before it goes: what is not taken stays here.
+    ClearProxyProblems();
+    if (fManual->Value() == B_CONTROL_ON) {
+        using Settings = network::ProxySettings;
+        for (const auto& [field, which] : std::initializer_list<std::pair<BTextControl*, std::string Settings::*>> {
+                { fHttp, &Settings::http }, { fHttps, &Settings::https }, { fSocks, &Settings::socks }, { fExitLocation, &Settings::exitLocation } }) {
+            const auto why = desktop::ProxyProblem(which, field->Text());
+            // They share a line: it says which one it is about.
+            if (fProxyProblem->Refuse(field, why.empty() ? why : field->Label() + (" " + why))) return;
         }
     }
-    if (fManual->Value() == B_CONTROL_ON && *fExitLocation->Text() && network::ProxyTimeZone(fExitLocation->Text()).empty()) {
-        fProxyNote->SetText("Use a country code like NL or a time zone like America/Chicago, or leave it blank.");
-        fExitLocation->MakeFocus(true);
-        return;
-    }
-    fProxyNote->SetText("host:port. Without an HTTPS proxy, secure sites go through the SOCKS5 host, else the HTTP proxy.");
+    fProxyNote->SetText(kProxyNote);
     Proxy& proxy = fProxies[fShown];
     const std::string pac = fPacURL->Text();
-    if (fPac->Value() == B_CONTROL_ON && pac.rfind("http://", 0) != 0 && pac.rfind("https://", 0) != 0 && pac.rfind("file://", 0) != 0) {
-        fProxyNote->SetText("The PAC address must start with http://, https:// or file://.");
-        fPacURL->MakeFocus(true);
-        return;
-    }
+    if (fPacProblem->Refuse(fPacURL, fPac->Value() == B_CONTROL_ON && pac.rfind("http://", 0) != 0 && pac.rfind("https://", 0) != 0 && pac.rfind("file://", 0) != 0
+            ? "Write the script's whole address, starting with http://, https:// or file://." : "")) return;
     proxy = Fields();
     BMessage changed(kPreferencesChanged);
     if (fShown) {
@@ -268,10 +279,8 @@ void NetworkPreferences::SendDNS()
     } else
         changed.AddString("secure_dns_mode", fDNSChoice.c_str());
     changed.AddString("secure_dns_nextdns", fNextDNS->Text());
-    if (fDNSChoice == "custom" && *fCustom->Text() && !network::ValidDoHURL(fCustom->Text())) {
-        fDNSStatus->SetText("The address must start with https:// and name a host.");
-        return;
-    }
+    if (fDNSChoice == "custom" && *fCustom->Text() && fDNSProblem->Refuse(fCustom, desktop::SecureDNSProblem(fCustom->Text()))) return;
+    if (fDNSChoice == "provider:nextdns" && *fNextDNS->Text() && fDNSProblem->Refuse(fNextDNS, desktop::NextDNSProblem(fNextDNS->Text()))) return;
     changed.AddString("secure_dns_custom", fCustom->Text());
     fOwner.SendMessage(&changed);
 }
@@ -303,6 +312,7 @@ void NetworkPreferences::MessageReceived(BMessage* message)
     }
     case kModeChanged:
     case kEdited:
+        ClearProxyProblems();
         // SetText posts modification messages too. Showing a saved proxy
         // must not make it look unapplied or cancel a pending lookup.
         if (message->what == kEdited && Fields() == fProxies[fShown]) {
@@ -330,9 +340,15 @@ void NetworkPreferences::MessageReceived(BMessage* message)
         break;
     case kDNSChosen:
         fDNSChoice = message->GetString("choice", "automatic");
+        fDNSProblem->Clear(fDNSChoice == "custom" ? fCustom : fNextDNS);
         UpdateEnabled();
         InvalidateLayout();
         if ((fDNSChoice != "custom" || *fCustom->Text()) && (fDNSChoice != "provider:nextdns" || *fNextDNS->Text())) SendDNS();
+        break;
+    case kDNSTyped:
+        fDNSProblem->Clear(fNextDNS);
+        fNextDNS->MarkAsInvalid(false);
+        fCustom->MarkAsInvalid(false);
         break;
     case kDNSEdited:
         SendDNS();

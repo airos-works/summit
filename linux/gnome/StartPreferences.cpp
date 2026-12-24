@@ -6,7 +6,7 @@
 
 #include "common/Browser.h"
 #include "common/DefaultBrowser.h"
-#include "common/EntryProblems.h"
+#include "core/EntryProblems.h"
 #include "core/MemorySaver.h"
 
 #include <vector>

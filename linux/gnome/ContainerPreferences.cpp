@@ -10,7 +10,7 @@
 #include "ConfirmLoss.h"
 #include "EntryProblem.h"
 #include "common/Browser.h"
-#include "common/EntryProblems.h"
+#include "core/EntryProblems.h"
 #include "core/ContainerRules.h"
 #include "core/Profile.h"
 

@@ -118,24 +118,7 @@ void WindowDelegate::busyTabWarning(const std::string& site, const std::vector<u
 
 std::vector<std::string> ParseSiteList(const std::string& text, std::string* notASite)
 {
-    std::vector<std::string> sites;
-    std::string word;
-    auto take = [&] {
-        if (auto site = energy::NormalizeSite(word); site.empty()) {
-            if (notASite && notASite->empty())
-                *notASite = word;
-        } else if (std::find(sites.begin(), sites.end(), site) == sites.end())
-            sites.push_back(std::move(site));
-        word.clear();
-    };
-    for (char c : text) {
-        if (c == ',' || c == ';' || g_ascii_isspace(c))
-            take();
-        else
-            word += c;
-    }
-    take();
-    return sites;
+    return energy::SiteList(text, notASite);
 }
 
 std::string SiteListText(const std::vector<std::string>& sites)

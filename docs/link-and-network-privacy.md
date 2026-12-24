@@ -166,10 +166,15 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   `src/core/OwnRequest.h`): each address, also one a server redirects to, gets the
   proxy that is set for it, with the name and password typed for that proxy or
   saved in the key store. A refused account is not sent again until one is typed.
-- With only the HTTP proxy filled in, pages with https go directly
-  (`ProxyToOfferForHttps`, #875). GNOME, KDE and Android say so below the HTTPS field;
+- On GNOME, KDE and Android, with only the HTTP proxy filled in, pages with https go
+  directly (`ProxyToOfferForHttps`, #875). They say so below the HTTPS field;
   **Use It for https Too** puts the same proxy there. Nothing changes without
-  it.
+  it. On air/OS the HTTP proxy carries https too when there is no other
+  (`CurlNetworkSettingsHaiku::proxyFor`, `network::ProxyFor`), and the text below
+  the fields says so.
+- An entry that is not taken has a sentence below its field that says why, and a
+  screen reader says it at each try (#839; `src/core/EntryProblems.h`, on air/OS
+  `src/ui/EntryProblem.h`).
 - *The proxy is controlled by the extension NAME*: an extension's
   `chrome.proxy.settings` / `browser.proxy.settings` value wins (the extension
   installed last), as in Chrome; the controls are disabled until it clears it.

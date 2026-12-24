@@ -31,6 +31,7 @@ private:
     BCheckBox* fBlendIn = nullptr;
     BColumnListView* fSites = nullptr;
     BTextControl* fSiteInput = nullptr;
+    class EntryProblem* fSiteProblem = nullptr;
     BButton* fSiteAdd = nullptr;
     BButton* fSiteRemove = nullptr;
     std::vector<std::string> fSiteEntries;
