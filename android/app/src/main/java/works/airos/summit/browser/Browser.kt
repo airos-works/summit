@@ -1114,6 +1114,23 @@ class Browser private constructor(private val appContext: Context) {
     close(tab)
   }
 
+  /** Alt+Enter (#824): as [go], in a new tab beside [tab], of its kind and container. */
+  fun goBeside(text: String, tab: Tab, typed: Boolean) {
+    val address = if (tab.tor) torAddress(text.trim()) else null
+    val result = if (address == null) SummitCore.resolve(text.trim(), tab.private) else null
+    val opened = openBeside(address ?: result!!.url, tab) ?: return
+    if (typed && result?.search == false && !opened.private && !opened.tor) AddressNative.typed(opened.id, signIns.take(null, result.url))
+  }
+
+  /** Made with its address, which decides for the tab beside one off the record, and for which a Tor tab's page makes way. */
+  fun openBeside(url: String, tab: Tab): Tab? {
+    if (url.isEmpty()) return null
+    // Another app's address needs no tab.
+    if (externalLinks.isOne(url)) navigateResolved(tab, url)
+    else return newTab(url, private = tab.private, after = tab, tor = tab.tor)
+    return null
+  }
+
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
   fun go(text: String, tab: Tab? = selected, typed: Boolean = false, privateEngine: Boolean = tab?.private == true) {
     val target = tab ?: newTab()

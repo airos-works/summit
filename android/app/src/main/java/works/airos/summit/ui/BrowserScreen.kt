@@ -772,17 +772,12 @@ private fun enterAddress(browser: Browser, tab: Tab?, input: AddressInput, text:
   input.leaveSite()
   // A command, a result and an open tab are not opened anywhere.
   val opens = newTab && text.isNotBlank() && (row == null || (row.command.isEmpty() && row.tabID == 0L))
-  if (opens && tab.visit != null) {
-    // Its site stays off the record in the new tab, another site is not: the address decides, so the tab is made with it.
-    val url = row?.url ?: search.ifEmpty { SummitCore.resolve(word.ifEmpty { text.trim() }, true).url }
-    if (url.isNotEmpty()) browser.newTab(url, private = tab.private, after = tab)
-    return
-  }
-  val target = if (opens) browser.newTab(private = tab.private, after = tab, tor = tab.tor) else tab
   when {
-    row != null -> choosePage(browser, target, row, text)
-    search.isNotEmpty() -> browser.navigateResolved(target, search)
-    else -> browser.go(word.ifEmpty { text }, target, typed = true)
+    opens && search.isNotEmpty() -> browser.openBeside(search, tab)
+    opens -> browser.goBeside(row?.url ?: word.ifEmpty { text }, tab, typed = row == null)
+    row != null -> choosePage(browser, tab, row, text)
+    search.isNotEmpty() -> browser.navigateResolved(tab, search)
+    else -> browser.go(word.ifEmpty { text }, tab, typed = true)
   }
 }
 
