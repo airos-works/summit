@@ -157,6 +157,8 @@ void Tab::connect()
             auto request = adopt(WKNavigationActionCopyRequest(action));
             from(info).refuse(action, listener);
             tab.window.open({ urlString(adopt(WKURLRequestCopyURL(request.get())).get()) }, false, nullptr, &tab);
+        } else if (from(info).sentOverHttps(action)) {
+            WKFramePolicyListenerIgnore(listener); // the https address or a question comes
         } else if (from(info).signsInByAddress(action)) {
             WKFramePolicyListenerIgnore(listener); // the same address comes without them
         } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
@@ -361,6 +363,14 @@ void Tab::navigate(std::string url, bool forPage)
         return;
     }
     if (auto other = window.app.rewrittenAddress(next.url)) next.url = std::move(*other);
+    httpsRounds.Reset();
+    httpsSent.clear();
+    httpOffer.clear();
+    if (auto secure = overHttps(next.url); !secure.empty()) {
+        httpsRounds.Another(secure);
+        httpsSent = next.url = std::move(secure);
+        httpsSentAt = GetTickCount64();
+    }
     takeSignIn(next.url);
     const auto target = next.url;
     // The record follows the page that is shown.
@@ -665,6 +675,8 @@ void Tab::addressChanged()
 void Tab::committed()
 {
     provisional = 0;
+    httpsRounds.Reset();
+    httpsSent.clear();
     asked.clear();
     if (window.app.signIns) window.app.signIns->arrived(id);
     dropQuestion();
@@ -751,11 +763,17 @@ void Tab::fail(WKErrorRef reason)
         }
     } else {
         unverified = false;
+        httpOffer.clear();
         errorTitle = L"The page stopped working";
         error = L"The process that showed it has ended. What was typed on it may be lost.";
         errorDetail.clear();
         offline = false;
     }
+    showFailure();
+}
+
+void Tab::showFailure()
+{
     asked.clear();
     failed = true;
     if (window.tab() == this) {
@@ -765,6 +783,7 @@ void Tab::fail(WKErrorRef reason)
     record.title = utf8(errorTitle);
     show(false);
     if (window.tab() == this) window.announce(failureText());
+    if (!httpOffer.empty()) window.noticeChanged(*this);
     if (window.onScreen(*this)) window.invalidate();
     changed();
 }

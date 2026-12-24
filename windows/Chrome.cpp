@@ -274,6 +274,7 @@ std::optional<TranslationNotice> Window::translationNotice() const
 {
     auto* current = tab();
     if (!current || fullscreen || current->captureKinds() || !current->status.empty()) return std::nullopt;
+    if (auto http = httpNotice()) return http;
     if (!tor)
         if (auto script = app.scriptNotice()) return script;
     if (app.captures)

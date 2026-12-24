@@ -69,6 +69,10 @@ void Tab::explainFailure(const std::string& domain, int code, const std::string&
 {
     const auto host = LoadFailureHost(url);
     auto failure = ClassifyLoadFailure(domain, code);
+    httpOffer.clear();
+    // Not over its certificate: that page has no way on.
+    if (url == httpsSent && !(domain == "CurlErrorDomain" && code == CURLE_PEER_FAILED_VERIFICATION)) return explainHttpsOnly(url);
+    httpsSent.clear();
     const bool local = thisComputer(host);
     offline = domain == "CurlErrorDomain" && failure != LoadFailure::Secure && !window.tor && !local && !networkIsUp();
     if (offline) {

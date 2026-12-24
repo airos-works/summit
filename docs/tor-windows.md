@@ -127,8 +127,8 @@ network process ignores prefetch requests from the session. In the engine
   turn them off. Location is refused outright.
 - **HTTPS-Only** (#343): an http address, typed, followed or redirected to,
   loads over https, whatever Preferences and the site's shield say. On Linux
-  the page that says that a site has no secure connection offers to go on
-  over http; that counts for that host in Tor windows only, in memory, until
+  and Windows the page that says that a site has no secure connection offers
+  to go on over http; that counts for that host in Tor windows only, in memory, until
   the last one closes, and a normal window's Continue does not count here.
   air/OS offers no way on. Onion sites load over http as they are.
 - **certificate exceptions** (#513): "Continue to HOST" on a certificate
@@ -440,6 +440,11 @@ for tor, tor's error and "Press Ctrl+R to try again" when it failed, and
 that Summit isn't Tor Browser. Searches go to DuckDuckGo's onion service.
 An onion address typed in another window offers to open it in a Tor
 window; Tor windows open it, as http when no scheme was given.
+An http address of any other site loads over https in a Tor window (#343),
+also when a link, a script or a redirect leads to it
+(`windows/HttpsOnly.cpp`). If https fails there, or sends back to http, the
+page says so, and the bar above it has **Continue to the http Page**. A form
+for an http address is not sent.
 
 - **tor comes with Summit.** [`tools/windows/build-tor.sh`](../tools/windows/build-tor.sh)
   cross-builds `tor.exe` from the revisions of air/OS's `summit_tor` and

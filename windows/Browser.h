@@ -10,6 +10,7 @@
 #include "core/ChangeStack.h"
 #include "core/Connection.h"
 #include "core/CloseQuestions.h"
+#include "core/HttpsOnly.h"
 #include "core/LinkPrivacy.h"
 #include "core/LinkRouting.h"
 #include "core/MouseGestures.h"
@@ -242,6 +243,17 @@ struct Tab {
     bool toOpenTab(WKNavigationActionRef);
     bool routed(WKNavigationActionRef);
     bool rewritten(WKNavigationActionRef);
+    // HTTPS-Only in Tor windows (HttpsOnly.cpp). httpsSent: the https address
+    // that loads in place of an http one, and since when; httpOffer: the http
+    // address that the failure page lets a person go on to.
+    HttpsOnlyRounds httpsRounds;
+    std::string httpsSent;
+    ULONGLONG httpsSentAt = 0;
+    std::string httpOffer;
+    std::string overHttps(const std::string& url) const;
+    bool sentOverHttps(WKNavigationActionRef);
+    void offerHttp(const std::string& url);
+    void explainHttpsOnly(const std::string& url);
     // Since when the page to come is on its way, 0 when none is.
     ULONGLONG provisional = 0;
     // What a person asked this tab to load, until it arrives, for the
@@ -282,6 +294,7 @@ struct Tab {
     void committed();
     void finished();
     void fail(WKErrorRef);
+    void showFailure();
     void configureDialogs(WKPageUIClientV13&);
     void configureMenu();
     // Capture.cpp (#606).
@@ -542,6 +555,8 @@ struct Window {
     // The notice's own buttons (label, command), while it is a translation's.
     std::vector<std::pair<std::wstring, std::string>> noticeButtons;
     std::optional<TranslationNotice> translationNotice() const;
+    std::optional<TranslationNotice> httpNotice() const;
+    bool httpCommand(const std::string&);
     // The button and the notice's buttons, to tell whether they changed.
     std::wstring translationLook() const;
     void translationChanged(Tab&);
@@ -780,6 +795,7 @@ struct Application {
     Owned<WKWebsiteDataStoreRef> torStore;
     Owned<WKPreferencesRef> torPreferences;
     std::string torSecret;
+    HttpsOnly httpsOnly;
     std::unique_ptr<WinSinceLastVisit> sinceLastVisit;
     std::unique_ptr<WinSync> sync;
     std::unique_ptr<WinExtensions> extensions;

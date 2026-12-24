@@ -422,6 +422,10 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
         for (auto key : { L"CaretBrowsingEnabled", L"LinkPrefetchEnabled", L"SpeculationRulesPrefetchEnabled", L"LinkPreconnectEarlyHintsEnabled" })
             WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(key).get());
         WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"LinkPreconnect").get());
+        // HTTPS-Only decides here (HttpsOnly.cpp). The engine's own try over
+        // https came again after Continue, and did not go back to http when
+        // tor said that nothing answers there.
+        WKPreferencesSetBoolValueForKeyForTesting(torPreferences.get(), false, wkString(L"HTTPSByDefaultEnabled").get());
         // Nothing that connects outside tor or shows the person (#606): no
         // WebRTC, cameras, microphones or screen sharing.
         WKPreferencesSetPeerConnectionEnabled(torPreferences.get(), false);
@@ -491,6 +495,7 @@ void Application::closed(Window* window)
     if (wasTor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) {
         torStore.reset();
         torSecret.clear();
+        httpsOnly.TorWindowsClosed();
         if (tor) tor->stop();
     }
     if (wasPrivate && !wasTor && std::ranges::none_of(windows, [](auto& w) { return w->privateMode && !w->tor; }))

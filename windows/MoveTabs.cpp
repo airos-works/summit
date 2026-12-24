@@ -50,6 +50,10 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->failed = failed;
     next->secure = secure;
     next->unverified = unverified;
+    next->httpsRounds = httpsRounds;
+    next->httpsSent = httpsSent;
+    next->httpsSentAt = httpsSentAt;
+    next->httpOffer = httpOffer;
     next->progress = progress;
     next->zoom = zoom;
     next->error = error;

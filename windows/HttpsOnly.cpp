@@ -1,0 +1,97 @@
+#include "Browser.h"
+#include "MainThread.h"
+#include "core/LoadError.h"
+#include <WebKit/WKFrameInfoRef.h>
+#include <WebKit/WKNavigationActionRef.h>
+#include <WebKit/WKPage.h>
+#include <WebKit/WKURLRequest.h>
+
+// HTTPS-Only in Tor windows (#343). Which address loads instead is decided in
+// src/core/HttpsOnly.h; docs/tor-windows.md.
+namespace summit::win {
+namespace {
+constexpr auto kContinue = "http-continue";
+}
+
+// The https address to load in place of url; empty to load url as it is.
+std::string Tab::overHttps(const std::string& url) const
+{
+    if (!window.tor) return {};
+    return window.app.httpsOnly.AddressInstead(url, HttpsOnly::Window::Tor, true).value_or("");
+}
+
+// A link, a script or a redirect to an http address: its https one comes, or
+// the page that asks first.
+bool Tab::sentOverHttps(WKNavigationActionRef action)
+{
+    if (!window.tor) return false;
+    const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
+    if (frame && !WKFrameInfoGetIsMainFrame(frame.get())) return false;
+    const auto request = adopt(WKNavigationActionCopyRequest(action));
+    const auto url = urlString(adopt(WKURLRequestCopyURL(request.get())).get());
+    // A link, a form, Back or Reload starts anew; the engine's own step back
+    // to the http address does not, and comes without anything pressed.
+    if (window.lastInput > httpsSentAt) httpsRounds.Reset();
+    const auto secure = overHttps(url);
+    if (secure.empty()) return false;
+    const auto method = adopt(WKURLRequestCopyHTTPMethod(request.get()));
+    const bool added = !frame, behind = added && window.backgroundClick();
+    // A form is not sent, and not made a plain request.
+    const bool ask = (method && string(method.get()) != L"GET") || (!added && !httpsRounds.Another(secure));
+    if (behind) window.lastClick = {};
+    onMain([id = id, url, secure, ask, added, behind] {
+        auto* tab = tabWithID(id);
+        if (!tab || tab->window.closing) return;
+        if (ask) tab->offerHttp(url);
+        else if (added) tab->window.open({ url }, !behind, nullptr, tab); // navigate() sends it over https
+        else {
+            // navigate() is for another load; this one goes on.
+            const auto rounds = tab->httpsRounds;
+            tab->navigate(secure, true);
+            tab->httpsRounds = rounds;
+            tab->httpsSent = secure;
+            tab->httpsSentAt = GetTickCount64();
+        }
+    });
+    return true;
+}
+
+// The page in place of an http address, with a way on to it in the notice bar.
+void Tab::offerHttp(const std::string& url)
+{
+    if (page) WKPageStopLoading(page);
+    record.url = url;
+    explainHttpsOnly(url);
+    showFailure();
+}
+
+void Tab::explainHttpsOnly(const std::string& url)
+{
+    httpsSent.clear();
+    httpOffer = url.starts_with("https:") ? "http:" + url.substr(6) : url;
+    const auto text = DescribeLoadFailure(LoadFailure::HttpsOnly, url, {});
+    errorTitle = wide(text.title);
+    error = wide(text.explanation);
+    errorDetail.clear();
+    unverified = offline = false;
+}
+
+std::optional<TranslationNotice> Window::httpNotice() const
+{
+    const auto* current = tab();
+    if (!current || !current->failed || current->httpOffer.empty()) return std::nullopt;
+    return TranslationNotice { "This page can be opened without a secure connection. Summit then allows http on " + LoadFailureHost(current->httpOffer) + " until the last Tor window closes.",
+        { { "Continue to the http Page", kContinue } } };
+}
+
+bool Window::httpCommand(const std::string& command)
+{
+    auto* current = tab();
+    if (command != kContinue || !current || !current->failed || current->httpOffer.empty()) return false;
+    const auto url = std::exchange(current->httpOffer, {});
+    app.httpsOnly.Allow(url, HttpsOnly::Window::Tor);
+    current->navigate(url);
+    noticeChanged(*current);
+    return true;
+}
+}
