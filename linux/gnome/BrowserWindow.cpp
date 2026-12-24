@@ -4459,6 +4459,22 @@ void BrowserWindow::tabRemoving(Tab& tab)
 {
     tabCardRemoved(tab);
     updateSidebarRowsSoon();
+    // Its sign-in question goes with it; that of a tab which moves to another
+    // window (the model has let go of it) waits for its answer.
+    if (fModel->indexOf(tab)) {
+        GListModel* dialogs = adw_application_window_get_dialogs(ADW_APPLICATION_WINDOW(fWindow));
+        for (guint i = g_list_model_get_n_items(dialogs); i--;) {
+            auto* dialog = static_cast<AdwDialog*>(g_list_model_get_item(dialogs, i));
+            const auto* asking = static_cast<const uint64_t*>(g_object_get_data(G_OBJECT(dialog), "summit-asking-tab"));
+            if (asking && *asking == tab.id()) {
+                // Nobody said no.
+                g_object_set_data(static_cast<GObject*>(g_object_get_data(G_OBJECT(dialog), "summit-request")), "summit-withdrawn", GINT_TO_POINTER(1));
+                adw_dialog_force_close(dialog);
+            }
+            g_object_unref(dialog);
+        }
+        g_object_unref(dialogs);
+    }
     // Moved to another window by its tab bar: the page is gone from here.
     if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
         tab.interfaceData = nullptr;
@@ -5994,6 +6010,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     g_object_set_data(G_OBJECT(dialog), "summit-password", password);
     g_object_set_data(G_OBJECT(dialog), "summit-remember", remember);
     g_object_set_data_full(G_OBJECT(dialog), "summit-request", g_object_ref(request), g_object_unref);
+    g_object_set_data_full(G_OBJECT(dialog), "summit-asking-tab", new uint64_t(tab.id()), [](gpointer data) { delete static_cast<uint64_t*>(data); });
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer) {
         auto* request = WEBKIT_AUTHENTICATION_REQUEST(g_object_get_data(G_OBJECT(dialog), "summit-request"));
         if (g_strcmp0(response, "sign-in")) {

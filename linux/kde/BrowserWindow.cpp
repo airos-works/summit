@@ -4009,6 +4009,18 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 void BrowserWindow::tabRemoving(Tab& tab)
 {
     tabCardRemoved(tab);
+    // Its sign-in question goes with it; that of a tab which moves to another
+    // window (the model has let go of it) waits for its answer.
+    if (m_model->indexOf(tab)) {
+        for (auto* dialog : findChildren<QDialog*>(Qt::FindDirectChildrenOnly)) {
+            const auto asking = dialog->property("summitAskingTab");
+            if (asking.isValid() && asking.toULongLong() == tab.id()) {
+                // Nobody said no.
+                g_object_set_data(static_cast<GObject*>(dialog->property("summitRequest").value<void*>()), "summit-withdrawn", GINT_TO_POINTER(1));
+                dialog->reject();
+            }
+        }
+    }
     // A tile's page goes with its tab.
     if (auto* page = pageWidget(tab); page && page->parentWidget() == m_tiles)
         delete page;
@@ -5983,6 +5995,8 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     g_object_ref(request);
     gulong cancelledId = g_signal_connect_swapped(request, "cancelled", G_CALLBACK(+[](QDialog* dialog) { dialog->reject(); }), dialog);
+    dialog->setProperty("summitAskingTab", qulonglong(tab.id()));
+    dialog->setProperty("summitRequest", QVariant::fromValue(static_cast<void*>(request)));
     connect(dialog, &QDialog::finished, this, [request, user, password, cancelledId, remember, saved, signIn](int result) {
         g_signal_handler_disconnect(request, cancelledId);
         if (result == QDialog::Accepted) {
