@@ -166,6 +166,7 @@ std::string SafeFileName(const std::string& suggested)
 constexpr const char* kPagePart = "summit-page-part";
 constexpr const char* kAskedWhere = "summit-asked-where";
 constexpr const char* kFile = "summit-file"; // Browser::FileDownload
+constexpr const char* kSessionKind = "summit-kind"; // of a session: Browser::SessionKind + 1
 constexpr const char* kAskWhere = "summit-ask-where"; // its session, not in the list yet
 
 // A file that is part of a page (a data: or blob: address) has no name of its
@@ -2720,7 +2721,7 @@ void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::pat
         // of its kind.
         if (!window && !g_object_get_data(G_OBJECT(download.get()), kPagePart)) {
             auto* session = WEBKIT_NETWORK_SESSION(g_object_get_data(G_OBJECT(download.get()), kAskWhere));
-            const bool tor = session == fTorSession, isPrivate = tor || session == fPrivateSession;
+            const bool tor = madeAs(session, SessionKind::Tor), isPrivate = tor || madeAs(session, SessionKind::Private);
             for (auto& candidate : windows())
                 if (candidate->isTor() == tor && candidate->isPrivate() == isPrivate && (!window || candidate.get() == focusedWindow()))
                     window = candidate.get();
@@ -2754,6 +2755,7 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         auto* session = kind == SessionKind::Container
             ? webkit_summit_network_session_new_for_container((data / "website-data").c_str(), (fCacheDir / folder).c_str(), container)
             : webkit_network_session_new((data / "website-data").c_str(), (fCacheDir / "website-data").c_str());
+        g_object_set_data(G_OBJECT(session), kSessionKind, GINT_TO_POINTER(static_cast<int>(kind) + 1));
         if (kind == SessionKind::Profile)
             fSession = session;
         giveNetwork(session);
@@ -2769,6 +2771,7 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         return session;
     }
     auto* session = webkit_network_session_new_ephemeral();
+    g_object_set_data(G_OBJECT(session), kSessionKind, GINT_TO_POINTER(static_cast<int>(kind) + 1));
     switch (kind) {
     case SessionKind::Tor:
         // In a network process of its own, started now and ended with the
@@ -2791,6 +2794,11 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         break;
     }
     return session;
+}
+
+bool Browser::madeAs(WebKitNetworkSession* session, SessionKind kind)
+{
+    return session && g_object_get_data(G_OBJECT(session), kSessionKind) == GINT_TO_POINTER(static_cast<int>(kind) + 1);
 }
 
 // What every session but the Tor one gets besides its way to the network:
@@ -6459,7 +6467,8 @@ WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
     // goes through tor only, and none is made for a private window that has gone.
     WebKitNetworkSession* files = view ? webkit_web_view_get_network_session(view)
         : wanted->session ? wanted->session : tor ? fTorSession : wanted->isPrivate ? fPrivateSession : session(false);
-    if (!files)
+    // Nor in a session of another kind, whatever led here.
+    if (!files || madeAs(files, SessionKind::Tor) != tor || (wanted->isPrivate && !webkit_network_session_is_ephemeral(files)))
         return nullptr;
     g_autoptr(WebKitDownload) download = view ? webkit_web_view_download_uri(view, address.c_str()) : webkit_network_session_download_uri(files, address.c_str());
     if (wanted->file.Upgraded()) {

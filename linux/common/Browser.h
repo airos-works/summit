@@ -1583,6 +1583,9 @@ public:
     // Offline: for a page of Summit's own that loads nothing.
     enum class SessionKind { Profile, Container, Private, Tor, OffTheRecord, Offline };
     WebKitNetworkSession* makeSession(SessionKind, uint32_t container = 0);
+    // What it was made as, also once its last window has closed and
+    // fPrivateSession or fTorSession is empty or another one.
+    static bool madeAs(WebKitNetworkSession*, SessionKind);
     WebKitNetworkSession* session(const Tab& tab) { return tab.fOtr ? tab.fOtr->session : session(tab.fPrivate, tab.isTor(), tab.fContainer); }
     // The profile's own sessions made so far: the normal one and each
     // container's (#528). Settings and site choices go to all of them.

@@ -157,13 +157,15 @@ void Downloads::track(WebKitDownload* download, WebKitNetworkSession* session)
 {
     const auto* file = Browser::fileOf(download);
     const bool isPrivate = webkit_network_session_is_ephemeral(session);
-    const bool isTor = session == fBrowser.fTorSession || (file && file->file.From() == summit::HttpsOnly::Window::Tor);
+    // As the session was made: the last window of its kind can have closed
+    // while the person was asked for a place.
+    const bool isTor = Browser::madeAs(session, Browser::SessionKind::Tor) || (file && file->file.From() == summit::HttpsOnly::Window::Tor);
     auto item = std::make_unique<Item>();
     item->id = fNextId++;
     item->isPrivate = isPrivate;
     item->isTor = isTor;
     // (Not an off-the-record visit's: that is in an ordinary window.)
-    item->ofWindows = isTor || session == fBrowser.fPrivateSession || (file && file->isPrivate);
+    item->ofWindows = isTor || Browser::madeAs(session, Browser::SessionKind::Private) || (file && file->isPrivate);
     item->leaves = item->ofWindows && session != (isTor ? fBrowser.fTorSession : fBrowser.fPrivateSession);
     item->download = WEBKIT_DOWNLOAD(g_object_ref(download));
     if (auto* request = webkit_download_get_request(download)) {
