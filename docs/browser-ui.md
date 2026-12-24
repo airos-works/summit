@@ -122,11 +122,11 @@ working like Firefox's address bar:
   open in a tab, or a tab is on the site whose front page was typed, Return
   switches to it.
 - **Rows hold still (#722).** Suggestions that arrive late are put around the
-  row under the pointer and the selected one. On air/OS only an extension's
-  rows arrive late.
+  row under the pointer and the selected one. On air/OS an extension's rows
+  arrive late, and the search engine's, which only come at the end.
 - `src/core/AddressField.{h,cpp}` has these four, with
   `tests/AddressFieldTests.cpp`; its header says how a front end uses them.
-- **Suggestions from the search engine (#825; GNOME, KDE and Windows so far).** Off
+- **Suggestions from the search engine (#825; air/OS, GNOME, KDE and Windows so far).** Off
   until the person turns it on (Preferences › General, on Windows Search, *Show
   suggestions from the search engine*), as what is typed then goes to the chosen engine; the
   line under the switch names it. Never in private or Tor windows or in a tab

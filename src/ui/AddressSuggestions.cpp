@@ -301,6 +301,23 @@ void AddressSuggestions::Show(BRect field, std::vector<SuggestionRow> rows)
         return;
     }
     if (static_cast<int32>(rows.size()) > kMaximumRows) rows.resize(kMaximumRows);
+    Place(field, std::move(rows));
+}
+
+void AddressSuggestions::Append(BRect field, std::vector<SuggestionRow> rows)
+{
+    if (!fShowing || rows.empty() || !fWindow || !fWindow->Lock()) return;
+    const int32 selected = fSelected, hovered = fWindow->View()->Hovered();
+    auto all = fRows;
+    all.insert(all.end(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+    Place(field, std::move(all));
+    if (selected >= 0) Select(selected);
+    if (hovered >= 0) fWindow->View()->SetHovered(hovered);
+    fWindow->Unlock();
+}
+
+void AddressSuggestions::Place(BRect field, std::vector<SuggestionRow> rows)
+{
     fRows = rows;
     fSelected = -1;
     if (!fWindow) fWindow = new ListWindow(fOwner);

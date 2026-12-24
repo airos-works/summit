@@ -14,6 +14,7 @@
 #include "core/TabTiling.h"
 #include "core/TabFreezing.h"
 #include "core/AddressField.h"
+#include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 #include "core/Suggest.h"
 #include "core/Shortcuts.h"
@@ -1345,6 +1346,18 @@ private:
     // site, or the text as typed.
     std::string AddressTarget() const;
     std::unique_ptr<AddressSuggestions> fSuggestions;
+#if SUMMIT_MODERN_WEBKIT
+    // What the search engine suggests for the typed text (#825,
+    // core/SearchSuggest.h): asked after a pause, on a thread; the rows come
+    // after the person's own (fOwnMatches), whenever the answer is there.
+    void SearchSuggestionsFor(const std::string& typed, const SearchEngine&, AddressMatches);
+    void AskSearchSuggestions(uint64 request);
+    void SearchSuggestionsCame(const BMessage&);
+    void ShowSearchSuggestions(const std::vector<std::string>& searches);
+    SearchSuggestions fSearchSuggestions;
+    SearchEngine fSuggestEngine;
+    AddressMatches fOwnMatches;
+#endif
     // What was typed in the field, and what the field shows for it (the
     // typed text and its completion).
     std::string fAddressTyped, fAddressShown;

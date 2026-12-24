@@ -749,8 +749,6 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fOwnPendingRow)
             .AddStrut(4);
         for (const auto& connection : kOwnConnections) {
-            // Not on air/OS yet (#825).
-            if (std::string_view(connection.id) == "search-suggestions") continue;
             std::string text = std::string("To: ") + connection.destination + ".\nWhen: " + connection.when + ".";
             if (connection.switchable) {
                 auto* message = new BMessage(ownConnectionToggled);

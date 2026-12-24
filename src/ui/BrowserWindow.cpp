@@ -4474,6 +4474,7 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
 void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
 {
 #if SUMMIT_MODERN_WEBKIT
+    fSearchSuggestions.Stop();
     // An extension's keyword (omnibox, #391): its suggestions instead.
     if (fAddress->TextView()->IsFocus() && fSiteSearch.Active()) {
         ShowSiteSuggestions(typed);
@@ -4630,10 +4631,16 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         return;
     }
     fSuggestions->Show(fAddress->ConvertToScreen(fAddress->Bounds()), std::move(rows));
+#if SUMMIT_MODERN_WEBKIT
+    SearchSuggestionsFor(typed, provider, std::move(matches));
+#endif
 }
 
 void BrowserWindow::HideSuggestions()
 {
+#if SUMMIT_MODERN_WEBKIT
+    fSearchSuggestions.Stop();
+#endif
     if (fSuggestions) fSuggestions->Hide();
 }
 
@@ -6248,6 +6255,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         ClearTabChanges();
         ForgetTabPictures();
         ReportHeldContainers();
+        fSearchSuggestions.Clear();
 #endif
         // So are the privacy statistics of the time cleared (#342).
         if (auto* tab = ActiveTab(); tab && (tab->url == kHistoryPage || tab->url == kPrivacyReportPage)) RefreshInternalPage(*tab);
@@ -9435,6 +9443,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kNewSmallWindow: OpenSmallWindow({}); break;
         case kKeepAbove: SetKeptAbove(!fKeptAbove); break;
         case kLookAbove: LookAbove(); break;
+        case kAskSearchSuggestions: AskSearchSuggestions(message->GetUInt64("request", 0)); break;
+        case kSearchSuggestionsAnswer: SearchSuggestionsCame(*message); break;
         case kSmallWindow:
             if (const char* link = message->GetString("url", nullptr); link && *link) OpenSmallWindow(link);
             else SmallWindowCommand();

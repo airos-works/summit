@@ -6,15 +6,22 @@
 #include "AddressSuggestions.h"
 #include "Chrome.h"
 #include "FaviconCache.h"
+#include "FeatureMessages.h"
 #include "Messages.h"
 #include "SearchEnginePreferences.h"
 #include "SharedProfile.h"
+#include "core/OwnConnections.h"
+#include "core/OwnRequest.h"
+#include <MessageRunner.h>
 #include <StringView.h>
 #include <TextControl.h>
 #include <TextView.h>
 #include <WebKit/WebKitView.h>
 #include <algorithm>
+#include <chrono>
 #include <ctime>
+#include <memory>
+#include <thread>
 #include <utility>
 
 namespace summit {
@@ -28,6 +35,101 @@ std::string WithoutScheme(const std::string& url)
     return address;
 }
 int64_t Now() { return system_time() / 1000; }
+
+size_t ReceiveSuggestions(char* data, size_t size, size_t count, void* context)
+{
+    auto& body = *static_cast<std::string*>(context);
+    if (body.size() + size * count > kMaxSuggestAnswer) return 0;
+    body.append(data, size * count);
+    return size * count;
+}
+
+// No cookies and no redirects: only the engine's own address learns the text.
+void GetSuggestions(const std::string& url, BMessage& answer)
+{
+    std::string body;
+    network::OwnRequest get(url);
+    auto* handle = get.Handle();
+    if (!handle) return;
+    get.TimeLimit(std::chrono::seconds(5));
+    get.Body(ReceiveSuggestions, &body);
+    curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(nullptr,
+        "Accept: application/x-suggestions+json, application/json, text/javascript;q=0.9"), curl_slist_free_all);
+    curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
+    if (get.Perform() != CURLE_OK) return;
+    curl_off_t retry = 0;
+    if (curl_easy_getinfo(handle, CURLINFO_RETRY_AFTER, &retry) != CURLE_OK) retry = 0;
+    answer.AddInt32("status", int32(get.Status()));
+    answer.AddInt32("retry", int32(std::clamp<curl_off_t>(retry, 0, 24 * 3600)));
+    answer.AddData("body", B_RAW_TYPE, body.data(), body.size());
+}
+}
+
+void BrowserWindow::SearchSuggestionsFor(const std::string& typed, const SearchEngine& engine, AddressMatches matches)
+{
+    const auto* tab = ActiveTab();
+    SearchSuggestions::Step step;
+    fShared->Read([&](const Profile& profile) {
+        if (!profile.searchSuggestions) {
+            fSearchSuggestions.Clear();
+            return;
+        }
+        if (fPrivate || fTor || !tab || Unrecorded(*tab) || !OwnConnectionAllowed("search-suggestions")) return;
+        const auto pages = profile.bookmarks.Pages();
+        step = fSearchSuggestions.Typed(typed, engine, Now(), [&](std::string_view word) {
+            return profile.bookmarks.ResolveKeyword(word).has_value() || StartsLocalName(profile.history, word) || StartsLocalName(pages, word);
+        });
+    });
+    fSuggestEngine = engine;
+    fOwnMatches = std::move(matches);
+    if (!step.request) {
+        ShowSearchSuggestions(step.searches);
+        return;
+    }
+    BMessage ask(kAskSearchSuggestions);
+    ask.AddUInt64("request", step.request);
+    BMessageRunner::StartSending(BMessenger(this), &ask, std::max<int64_t>(step.wait, 1) * 1000, 1);
+}
+
+void BrowserWindow::AskSearchSuggestions(uint64 request)
+{
+    const std::string url = fSearchSuggestions.Due(request, Now());
+    if (url.empty()) return;
+    std::thread([url, request, window = BMessenger(this)] {
+        BMessage answer(kSearchSuggestionsAnswer);
+        answer.AddUInt64("request", request);
+        GetSuggestions(url, answer);
+        window.SendMessage(&answer);
+    }).detach();
+}
+
+void BrowserWindow::SearchSuggestionsCame(const BMessage& answer)
+{
+    const void* data = nullptr;
+    ssize_t size = 0;
+    if (answer.FindData("body", B_RAW_TYPE, &data, &size) != B_OK) size = 0;
+    std::vector<std::string> searches;
+    if (fSearchSuggestions.Answered(answer.GetUInt64("request", 0), answer.GetInt32("status", 0),
+            std::string_view(static_cast<const char*>(data), size_t(size)), answer.GetInt32("retry", 0), Now(), searches))
+        ShowSearchSuggestions(searches);
+}
+
+void BrowserWindow::ShowSearchSuggestions(const std::vector<std::string>& searches)
+{
+    if (searches.empty() || !fSuggestions->IsShowing() || !fAddress->TextView()->IsFocus()) return;
+    auto matches = fOwnMatches;
+    AddSearchSuggestions(matches, searches, fSuggestEngine);
+    std::vector<SuggestionRow> rows;
+    for (size_t i = fOwnMatches.pages.size(); i < matches.pages.size(); ++i) {
+        SuggestionRow row;
+        row.kind = SuggestionRow::Kind::Search;
+        row.title = row.fill = matches.pages[i].title;
+        row.detail = "Search with " + fSuggestEngine.name;
+        row.url = matches.pages[i].url;
+        rows.push_back(std::move(row));
+    }
+    fSuggestions->Append(fAddress->ConvertToScreen(fAddress->Bounds()), std::move(rows));
 }
 
 void BrowserWindow::ShowPageAddress(const std::string& url)

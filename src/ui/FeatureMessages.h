@@ -95,6 +95,10 @@ constexpr uint32 kNewSmallWindow = 'tnsm'; // empty, to type in
 // in front (KeptAboveWindowsLook).
 constexpr uint32 kKeepAbove = 'tkab';
 constexpr uint32 kLookAbove = 'tlab';
+// The search engine's suggestions (#825): the pause after a key is over
+// ("request"), and an answer is there ("request", "status", "body", "retry").
+constexpr uint32 kAskSearchSuggestions = 'sgak';
+constexpr uint32 kSearchSuggestionsAnswer = 'sgan';
 constexpr uint32 kOpenInMainWindow = 'tomw';
 // To the application: a link followed in a page, "url", that a rule sends
 // elsewhere (#715).
