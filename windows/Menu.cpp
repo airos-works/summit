@@ -96,6 +96,21 @@ void setWindowTheme(HWND window, const wchar_t* name)
     if (function) function(window, name, nullptr);
 }
 
+// The dark theme leaves the text of a list's column titles black.
+static LRESULT CALLBACK headerProc(HWND list, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
+{
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(list, headerProc, 8);
+    if (message == WM_NOTIFY) {
+        auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(l);
+        if (draw->hdr.code == NM_CUSTOMDRAW && draw->hdr.hwndFrom == ListView_GetHeader(list)) {
+            if (draw->dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+            if (draw->dwDrawStage == CDDS_ITEMPREPAINT) SetTextColor(draw->hdc, darkInk);
+            return CDRF_DODEFAULT;
+        }
+    }
+    return DefSubclassProc(list, message, w, l);
+}
+
 void themeDialog(HWND dialog, bool dark)
 {
     BOOL value = dark;
@@ -105,11 +120,14 @@ void themeDialog(HWND dialog, bool dark)
         GetClassNameW(child, name, 64);
         // A field with a scroll bar needs the other theme: its bar stays light otherwise.
         const bool field = (!_wcsicmp(name, L"Edit") && !(GetWindowLongW(child, GWL_STYLE) & WS_VSCROLL)) || !_wcsicmp(name, L"ComboBox");
-        setWindowTheme(child, dark ? (field ? L"DarkMode_CFD" : L"DarkMode_Explorer") : nullptr);
+        const bool header = !_wcsicmp(name, WC_HEADERW);
+        setWindowTheme(child, dark ? (field ? L"DarkMode_CFD" : header ? L"DarkMode_ItemsView" : L"DarkMode_Explorer") : nullptr);
         if (!_wcsicmp(name, WC_LISTVIEWW)) {
             SendMessageW(child, LVM_SETBKCOLOR, 0, dark ? darkField : GetSysColor(COLOR_WINDOW));
             SendMessageW(child, LVM_SETTEXTBKCOLOR, 0, dark ? darkField : GetSysColor(COLOR_WINDOW));
             SendMessageW(child, LVM_SETTEXTCOLOR, 0, dark ? darkInk : GetSysColor(COLOR_WINDOWTEXT));
+            if (dark) SetWindowSubclass(child, headerProc, 8, 0);
+            else RemoveWindowSubclass(child, headerProc, 8);
         }
         return TRUE;
     }, dark);

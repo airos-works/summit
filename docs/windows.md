@@ -474,6 +474,12 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
   the page fetches its own description, and the dialog shows it before anything is kept.
 * What a field or a dialog does not take stays there, with the reason in a sentence under it, and a screen reader says the
   sentence, each time (#839). `sayProblem()` (`windows/Access.cpp`) speaks it; `askForm()` takes a check for its fields.
+* **Privacy → Filter lists** (#907) has every list Summit offers, with its kind, rules and last download: the space bar
+  or the check box turns one on or off. A list is added by its address or from a file, updated and removed there.
+  **My filters** are the person's own rules, one per line. The lines Summit does not apply are listed with the reason;
+  Return on one goes to it. Rules count after **Apply**, from a page's next load, once they are compiled (some 30
+  seconds); the dialog and the Privacy page say while that is being done. Private windows use the same lists.
+  The dialogs are `windows/FilterLists.cpp`, their texts `src/core/FilterListText.h`, for every platform.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy

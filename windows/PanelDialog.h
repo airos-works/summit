@@ -24,6 +24,8 @@ protected:
     virtual void layout(int width, int height) = 0;
     virtual void command(int id, int code) = 0;
     virtual void timer(UINT_PTR) { }
+    // What a control says (WM_NOTIFY); true when that is all.
+    virtual bool notify(const NMHDR&) { return false; }
     // After the scale or the colours changed.
     virtual void restyled() { }
     virtual void draw(const DRAWITEMSTRUCT&) { }

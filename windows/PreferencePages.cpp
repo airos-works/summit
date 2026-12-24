@@ -7,6 +7,7 @@
 #include "Mcp.h"
 #include "Menu.h"
 #include "SinceLastVisit.h"
+#include "FilterLists.h"
 #include "Sync.h"
 #include "Translation.h"
 #include "Palette.h"
@@ -494,6 +495,10 @@ PreferencePage privacy(Application& app)
         } },
         { L"Remove", [&app, sites](int item) { app.setBlockerOff(sites[size_t(item)], false); }, true } }));
     rows.back().words = L"allow ads, blocking exceptions, whitelist, ad blocker off";
+    rows.push_back(action("content-blocking-lists", L"Filter lists", L"What is blocked comes from these lists. " + blockerStatus(),
+        { { L"Choose…", [](int) { showFilterLists(preferencesWindow()); } } }));
+    rows.push_back(action("my-filters", L"My filters", L"Your own rules for what to block and hide.",
+        { { L"Edit…", [](int) { showMyFilters(preferencesWindow()); } } }));
     rows.push_back(toggle(app, "prevent-tracking", L"Prevent cross-site tracking", profile.preventCrossSiteTracking,
         L"Other sites inside a page get no cookies unless you allow it when they ask. Always on in private windows.", &Application::applyTracking));
     std::vector<std::string> cookieSites(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());

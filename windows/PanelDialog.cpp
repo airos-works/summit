@@ -157,6 +157,7 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
         self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         return TRUE;
     case WM_NOTIFY: {
+        if (self->notify(*reinterpret_cast<const NMHDR*>(l))) return TRUE;
         // The dark theme leaves the text of a check box black: drawn here.
         const auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(l);
         wchar_t type[16] {};
