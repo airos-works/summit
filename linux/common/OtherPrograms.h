@@ -1,6 +1,8 @@
 // The environment for programs of the system's that Summit starts.
 #pragma once
 
+#include "DesktopScript.h"
+
 #include <gio/gio.h>
 
 #include <algorithm>
@@ -15,6 +17,7 @@ namespace summit::desktop {
 inline GAppLaunchContext* LaunchContext()
 {
     auto* context = g_app_launch_context_new();
+    RestoreEnvironment(context);
     const char* image = g_getenv("APPDIR");
     if (!image || !*image)
         return context;

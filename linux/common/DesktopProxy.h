@@ -22,6 +22,15 @@ struct DesktopProxy {
 // proxy, a script): the system answers then.
 std::optional<DesktopProxy> KdeProxy(const std::vector<std::string>& files,
     const std::function<std::string(const std::string&)>& environment);
+// The desktop's whole setting. Unknown: Summit does not read this desktop's,
+// and the system's library answers. Find: a script is looked for (WPAD).
+struct DesktopProxySetting {
+    enum class Kind { Unknown, None, Servers, Script, Find } kind = Kind::Unknown;
+    DesktopProxy servers;
+    std::string script; // an address or a path
+};
+DesktopProxySetting KdeProxySetting(const std::vector<std::string>& files,
+    const std::function<std::string(const std::string&)>& environment);
 // Where KDE has them for this person, the most important last. Empty in other desktops.
 std::vector<std::string> KdeProxyFiles();
 

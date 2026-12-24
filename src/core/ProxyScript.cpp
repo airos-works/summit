@@ -36,6 +36,10 @@ ProxyScriptPage ProxyScriptProblem(ProxyScriptFrom from, ProxyScriptFault fault,
     if (fault == ProxyScriptFault::NotAScript) {
         page.paragraphs.push_back(script + " could not be used, as the answer is not a script" + where + ". Nothing was sent.");
         page.paragraphs.push_back("This network may want you to sign in first. " + until);
+    } else if (fault == ProxyScriptFault::NoAnswer) {
+        page.title = "The proxy script does not work for this site";
+        page.paragraphs.push_back(script + " failed when Summit asked it for this site" + where + ". Nothing was sent.");
+        page.paragraphs.push_back("Whoever looks after the script can correct it. " + until);
     } else {
         page.paragraphs.push_back(script + " could not be loaded" + where + ". Nothing was sent.");
         page.paragraphs.push_back("Such a script can often be reached only in the network it belongs to, an office’s for example. " + until);
@@ -47,6 +51,28 @@ bool LooksLikeProxyScript(std::string_view text)
 {
     const auto start = text.find_first_not_of(" \t\r\n\xef\xbb\xbf");
     return start != std::string_view::npos && text[start] != '<' && text.find("FindProxyForURL") != std::string_view::npos;
+}
+
+std::string GuardedProxyScriptAnswer(const std::string& copy)
+{
+    return "http://" + copy + ".invalid:9";
+}
+
+std::string GuardedProxyScript(const std::string& text, const std::string& copy)
+{
+    return text + R"(
+;(function (script) {
+    FindProxyForURL = function (url, host) {
+        if (host === "proxy-script.invalid") return "PROXY )" + copy + R"(.invalid:9";
+        try {
+            var answer = script(url, host);
+            return answer === null || answer === undefined || answer === "" ? "DIRECT" : String(answer);
+        } catch (error) {
+            return "PROXY 127.0.0.1:9";
+        }
+    };
+})(FindProxyForURL);
+)";
 }
 
 bool ProxyScriptChoice::Use(std::string_view script)
@@ -72,9 +98,9 @@ void ProxyScriptChoice::NetworkChanged()
     fUsable = fAnswered = fWithout = fFetched = false;
 }
 
-void ProxyScriptChoice::LoadWithout()
+void ProxyScriptChoice::LoadWithout(bool noAnswer)
 {
-    if (!fScript.empty() && !fUsable) fWithout = true;
+    if (!fScript.empty() && (noAnswer || !fUsable)) fWithout = true;
 }
 
 bool ProxyScriptChoice::FetchNow(int64_t now, bool byPerson)

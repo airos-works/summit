@@ -359,6 +359,9 @@ private:
     // the HTTPS-Only page's Continue (the http address) and the certificate
     // warning's (the address, and the certificate shown with its host).
     std::string fSafetyURL, fSafetyToken;
+    // The address of the page that waits for the desktop's proxy script.
+    std::string fWaitsForScript, fScriptPage; // its text
+    bool fScriptNoAnswer = false; // the page is for an error of the script in use
     // A page the filter lists block whole (#636): the list whose warning
     // shows (empty for Safe Browsing's).
     std::string fSafetyList;
@@ -2209,7 +2212,7 @@ private:
     void enforceBudget();
     bool freezeExempt(const Tab&) const;
     void updateCoverage(Window&);
-    void showLoadError(Tab&, const char* uri, GError*);
+    void showLoadError(Tab&, const char* uri, GError*, bool scriptAsked = false);
     // Safe Browsing (#483): whether a navigation of the tab's page (its main
     // frame or a frame) to url is stopped as dangerous; a page's shows the
     // warning. A link of the warning (summit-safety:).
@@ -2223,7 +2226,15 @@ private:
     // A link page (the HTTPS-Only page, the certificate warning) whose links
     // carry a new token of the tab's.
     void showWarningPage(Tab&, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,
-        const std::string& continueAction, const std::string& continueLabel);
+        const std::string& continueAction, const std::string& continueLabel, const std::string& firstAction = "back",
+        const std::string& firstLabel = "Go Back");
+    // The desktop's proxy script cannot be loaded: nothing goes out until it
+    // is there or the person goes on without it (DesktopScript).
+    bool stoppedByScript(WebKitNetworkSession*) const;
+    void showScriptPage(Tab&, const std::string& url, bool noAnswer = false);
+    bool waitsForScript(const Tab&) const;
+    void proxyScriptAnswered();
+    void retryOwnRequests();
     // A page's certificate failed verification: the warning, or the
     // certificate trusted already given to the engine and the page loaded again.
     void certificateFailed(Tab&, const char* uri, GTlsCertificate*, GTlsCertificateFlags);
@@ -2487,6 +2498,8 @@ private:
     std::string fVpnTimeZone;
     std::string fNetworkPaused;
     bool fSyncStopped = false; // by the pause: it goes on after it
+    bool fOwnWayGiven = false, fOwnStoppedByScript = false; // Summit's own requests
+    guint fScriptSource = 0;
     bool fNetworkLockWaived = false;
     void setNetworkPaused(const std::string&);
     std::unique_ptr<AutoFill> fAutoFill;

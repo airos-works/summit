@@ -217,6 +217,9 @@ stopped page ("Dangerous page stopped (uBlock filters – Badware risks)").
 Nothing is checked where the blocker is off: level Off in a normal window,
 the site's blocker off or its shields down.
 
+On Linux the first page of a new profile, or after an update, can load before the lists
+are ready; it then gets no warning.
+
 - Rules: `contentblocker::DocumentBlocks` (`src/core/ContentBlocker.cpp`),
   built with the host index from the texts of the lists in use and My
   filters (`ContentBlockerService::IndexLists`). Counted: blocking rules

@@ -1,19 +1,17 @@
 #include "AppNetwork.h"
 
 #include "DesktopProxy.h"
+#include "DesktopScript.h"
 #include "core/Address.h"
 #include "core/RequestRoute.h"
 
-#include <fstream>
-#include <sstream>
-
 namespace summit::desktop {
 
-ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy)
+ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy, bool isPrivate)
 {
     ProxyChoice choice;
     if (proxy.mode != "none" && !(proxy.mode == "manual" && proxy.Manual()))
-        return Desktop();
+        return DesktopScript::shared().choice(isPrivate);
     if (proxy.mode == "none") {
         choice.mode = Mode::None;
         return choice;
@@ -41,32 +39,18 @@ ProxyChoice ProxyChoice::Of(const summit::network::ProxySettings& proxy)
     return choice;
 }
 
-ProxyChoice ProxyChoice::Desktop()
+ProxyChoice ProxyChoice::Of(const DesktopProxy& proxy)
 {
-    std::vector<std::string> texts;
-    for (const auto& path : KdeProxyFiles()) {
-        std::ifstream file(path);
-        std::ostringstream text;
-        if (file)
-            text << file.rdbuf();
-        texts.push_back(text.str());
-    }
-    const auto proxy = KdeProxy(texts, [](const std::string& name) {
-        const char* value = g_getenv(name.c_str());
-        return std::string(value ? value : "");
-    });
-    ProxyChoice choice;
-    if (!proxy)
-        return choice;
-    if (proxy->unusable)
+    if (proxy.unusable)
         return Paused();
+    ProxyChoice choice;
     choice.mode = Mode::Custom;
-    choice.fallback = proxy->socks;
-    choice.ignore = proxy->ignore;
-    if (!proxy->http.empty())
-        choice.schemes.emplace_back("http", proxy->http);
-    if (!proxy->https.empty())
-        choice.schemes.emplace_back("https", proxy->https);
+    choice.fallback = proxy.socks;
+    choice.ignore = proxy.ignore;
+    if (!proxy.http.empty())
+        choice.schemes.emplace_back("http", proxy.http);
+    if (!proxy.https.empty())
+        choice.schemes.emplace_back("https", proxy.https);
     return choice;
 }
 

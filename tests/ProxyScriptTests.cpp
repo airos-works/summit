@@ -25,6 +25,22 @@ int main()
     Expect(LooksLikeProxyScript("\n// office\nfunction FindProxyForURL(url, host) { return \"DIRECT\"; }"), "a script");
     Expect(!LooksLikeProxyScript("<html>FindProxyForURL</html>") && !LooksLikeProxyScript("") && !LooksLikeProxyScript("sign in"), "no script");
 
+    page = ProxyScriptProblem(ProxyScriptFrom::System, ProxyScriptFault::NoAnswer, "your desktop’s settings", "http://office.example/p.pac");
+    Expect(page.title == "The proxy script does not work for this site" && page.paragraphs[0].find("failed when Summit asked it for this site: http://office.example/p.pac. Nothing was sent.") != std::string::npos && page.without == "Load Without the Proxy", "a script with an error for an address");
+    {
+        ProxyScriptChoice used;
+        used.Use("a");
+        used.Loaded(true);
+        used.LoadWithout();
+        Expect(!used.Without(), "a script that works is not left out");
+        used.LoadWithout(true);
+        Expect(used.Without() && !used.Stops(), "unless its page for one address says so");
+        used.NetworkChanged();
+        Expect(!used.Without() && used.Stops(), "until the network changes");
+    }
+    const auto guarded = GuardedProxyScript("function FindProxyForURL(u, h) { return \"DIRECT\"; } // end", "c7");
+    Expect(LooksLikeProxyScript(guarded) && guarded.find("// end\n;") != std::string::npos && guarded.find("\"PROXY c7.invalid:9\"") != std::string::npos && GuardedProxyScriptAnswer("c7") == "http://c7.invalid:9", "the copy for the library");
+
     ProxyScriptChoice choice;
     Expect(!choice.Stops() && !choice.FetchNow(0), "no script, nothing to do");
     Expect(choice.Use("http://a/p.pac") && !choice.Use("http://a/p.pac"), "the same script again");

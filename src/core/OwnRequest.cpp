@@ -44,7 +44,8 @@ RequestWay OwnWay()
 #ifdef SUMMIT_LINUX_DESKTOP
     // A request at the start waits for the settings: failing, it would be
     // tried again only after half an hour or more.
-    gGiven.wait_for(lock, std::chrono::minutes(1), [] { return gWay != nullptr; });
+    // Never the main thread, which gives them.
+    if (!gWay && gettid() != getpid()) gGiven.wait_for(lock, std::chrono::minutes(1), [] { return gWay != nullptr; });
     if (!gWay) return [](CURL*, const std::string&, bool&) { return false; };
 #endif
     return gWay ? gWay : ByTheHook;

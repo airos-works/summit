@@ -16,6 +16,8 @@
 
 namespace summit::desktop {
 
+struct DesktopProxy;
+
 // The proxy of a session, from Preferences' setting or an extension's: what
 // the engine is given for the pages and what Summit's own requests follow, in
 // one place so that the two do not differ.
@@ -25,10 +27,10 @@ struct ProxyChoice {
     std::vector<std::string> ignore;
     std::vector<std::pair<std::string, std::string>> schemes; // "https", its proxy's address
 
-    static ProxyChoice Of(const summit::network::ProxySettings&);
-    // The desktop's setting: GLib asks for it (System), but KDE's servers are
-    // read here.
-    static ProxyChoice Desktop();
+    // isPrivate: for private windows, which choose for themselves when the
+    // desktop's proxy script cannot be loaded.
+    static ProxyChoice Of(const summit::network::ProxySettings&, bool isPrivate = false);
+    static ProxyChoice Of(const DesktopProxy&);
     // The network lock's pause (#419): a proxy that nobody listens on.
     static ProxyChoice Paused();
     bool operator==(const ProxyChoice&) const = default;

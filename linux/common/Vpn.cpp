@@ -403,7 +403,8 @@ void Vpn::showApp()
     if (g_autofree char* program = g_find_program_in_path("protonvpn-app")) {
         const char* argv[] = { program, nullptr };
         GError* error = nullptr;
-        if (!g_spawn_async(nullptr, const_cast<char**>(argv), nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error)) {
+        g_auto(GStrv) environment = SystemEnvironment();
+        if (!g_spawn_async(nullptr, const_cast<char**>(argv), environment, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error)) {
             g_message("Summit: cannot start Proton VPN: %s", error ? error->message : "");
             g_clear_error(&error);
         }

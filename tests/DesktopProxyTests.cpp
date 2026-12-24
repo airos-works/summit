@@ -37,6 +37,14 @@ int main()
     Expect(!read("ProxyType=1\nhttpProxy=http://a.example 1\nhttpsProxy=http://a.example 1\nNoProxyFor=b.example\nReversedException=true\n"), "only for the listed sites: libproxy's");
     proxy = KdeProxy({ "[Proxy Settings]\nProxyType=1\nsocksProxy=a.example 1\n", "[Proxy Settings][$i]\nsocksProxy=b.example 2\n" }, environment);
     Expect(proxy && proxy->socks == "socks5://b.example:2", "the person's own file goes before the system's");
+    using Kind = DesktopProxySetting::Kind;
+    const auto whole = [&](const char* lines) { return KdeProxySetting({ std::string("[Proxy Settings]\n") + lines }, environment); };
+    Expect(whole("").kind == Kind::None && whole("ProxyType=0\n").kind == Kind::None && whole("ProxyType=1\nhttpProxy=\n").kind == Kind::None, "no proxy");
+    Expect(whole("ProxyType=2\nProxy Config Script=http://a.example/p.pac\n").script == "http://a.example/p.pac", "a script");
+    Expect(whole("ProxyType=2\n").kind == Kind::Script && !whole("ProxyType=2\n").script.empty(), "a script without an address is not no proxy");
+    Expect(whole("ProxyType=3\n").kind == Kind::Find, "a script is looked for");
+    Expect(whole("ProxyType=1\nsocksProxy=socks://a.example 1\n").kind == Kind::Servers, "servers");
+    Expect(whole("ProxyType=1\nhttpProxy=http://a.example 1\nhttpsProxy=http://a.example 1\nNoProxyFor=b.example\nReversedException=true\n").kind == Kind::Unknown, "only for the listed sites");
     if (!gFailures) std::cout << "passed\n";
     return gFailures;
 }

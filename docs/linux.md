@@ -682,6 +682,25 @@ certificate exceptions and bounce tracking protection.
   proxy). Tests: `kit/ui/steps/vpn.txt` with `steps/fake-nm` (a
   NetworkManager on the session bus, `SUMMIT_VPN_SESSION_BUS=1`; source
   `kit/fake-nm.c`), GNOME and KDE.
+- **The desktop's proxy** (Preferences › Network, "System"): GLib gives it for
+  GNOME's servers. Summit reads KDE's own file, as libproxy uses a SOCKS
+  proxy there for neither http nor https; what cannot be read there closes
+  the way instead of counting as "no proxy".
+  A **script** (PAC, #892) that the desktop names, Summit loads itself
+  (`linux/common/DesktopScript.cpp`) and hands libproxy a checked copy:
+  libproxy says "no proxy" when a script does not load or has an error, and
+  GNOME's own resolver needs a helper that the network process's sandbox
+  cannot reach. Until the script is there nothing goes out. A page says why,
+  with **Try Again** and **Load Without the Proxy** (until the network
+  changes or Summit quits; private windows choose for themselves); the words
+  and the rule are `src/core/ProxyScript.h`. While a window shows the page
+  Summit tries again every 30 seconds. libproxy learns of the copy through
+  variables that it reads once, so a desktop that names its first script
+  while Summit runs needs a restart, and the page says so. It reads the copy
+  again when the network changes; a script that changes otherwise counts from
+  then or from the next start. Automatic detection (WPAD) that finds nothing
+  means no proxy. A network's sign-in page is reached with Load Without the
+  Proxy.
 - **Secure DNS** (#484, Preferences › Network beside the proxy): Off,
   Automatic (when the system's name server is a provider Summit knows;
   systemd-resolved's upstream servers count, not its 127.0.0.53 stub), a

@@ -73,7 +73,7 @@ static std::optional<std::string> Server(const std::string& value, const char* s
     return name + "://" + user + host + ":" + port;
 }
 
-std::optional<DesktopProxy> KdeProxy(const std::vector<std::string>& files, const std::function<std::string(const std::string&)>& environment)
+static std::map<std::string, std::string> KdeSettings(const std::vector<std::string>& files)
 {
     std::map<std::string, std::string> settings;
     for (const auto& text : files) {
@@ -94,6 +94,38 @@ std::optional<DesktopProxy> KdeProxy(const std::vector<std::string>& files, cons
             settings[Trimmed(line.substr(0, std::min(line.find('['), equals)))] = Trimmed(line.substr(equals + 1));
         }
     }
+    return settings;
+}
+
+DesktopProxySetting KdeProxySetting(const std::vector<std::string>& files, const std::function<std::string(const std::string&)>& environment)
+{
+    using Kind = DesktopProxySetting::Kind;
+    DesktopProxySetting setting;
+    auto settings = KdeSettings(files);
+    const std::string type = settings["ProxyType"];
+    if (type == "2") {
+        setting.kind = Kind::Script;
+        setting.script = settings["Proxy Config Script"];
+        if (setting.script.empty())
+            setting.script = "no address is given"; // no script, but not "no proxy" either
+    } else if (type == "3")
+        setting.kind = Kind::Find;
+    else if (auto servers = KdeProxy(files, environment)) {
+        setting.kind = Kind::Servers;
+        setting.servers = std::move(*servers);
+    } else {
+        // Servers that are only for the listed sites are the library's.
+        std::string reversed = settings["ReversedException"];
+        std::transform(reversed.begin(), reversed.end(), reversed.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if ((type != "1" && type != "4") || (reversed != "true" && reversed != "1"))
+            setting.kind = Kind::None;
+    }
+    return setting;
+}
+
+std::optional<DesktopProxy> KdeProxy(const std::vector<std::string>& files, const std::function<std::string(const std::string&)>& environment)
+{
+    auto settings = KdeSettings(files);
     const std::string type = settings["ProxyType"];
     if (type != "1" && type != "4") // servers, or the variables that name them
         return std::nullopt;

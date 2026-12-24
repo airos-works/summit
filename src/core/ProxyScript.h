@@ -16,6 +16,7 @@ enum class ProxyScriptFrom {
 enum class ProxyScriptFault {
     NotLoaded,
     NotAScript, // an answer that is something else, such as a network's sign-in page
+    NoAnswer,   // it is in use, and has an error for this address
 };
 
 struct ProxyScriptPage {
@@ -30,6 +31,14 @@ ProxyScriptPage ProxyScriptProblem(ProxyScriptFrom, ProxyScriptFault, const std:
 
 // Whether an answer can be a proxy script at all.
 bool LooksLikeProxyScript(std::string_view text);
+// The script for a library that takes an error in it for "no proxy": an error
+// answers with a proxy that nobody listens on. Asked for kProxyScriptQuestion
+// it names the copy (letters and digits), so that one can see which copy the
+// library runs: GuardedProxyScriptAnswer(copy).
+std::string GuardedProxyScript(const std::string& text, const std::string& copy);
+inline constexpr const char* kProxyScriptQuestion = "https://proxy-script.invalid/";
+std::string GuardedProxyScriptAnswer(const std::string& copy);
+inline constexpr const char* kProxyScriptError = "http://127.0.0.1:9"; // the answer for an error, as an address
 
 // The state of the script that is in force. Keep one for normal windows and
 // Summit's own requests and one for private windows: each has its own choice.
@@ -47,7 +56,8 @@ public:
     // ends, and the script has to be loaded again before anything goes out.
     void NetworkChanged();
     // The button. Until the network changes, the script does or Summit quits.
-    void LoadWithout();
+    // noAnswer: on the page of a script that is in use (NoAnswer).
+    void LoadWithout(bool noAnswer = false);
     // The last private window closed.
     void Forget() { fWithout = false; }
 

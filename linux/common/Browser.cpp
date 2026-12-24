@@ -1,6 +1,7 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
 #include "OtherPrograms.h"
+#include "DesktopScript.h"
 #include "FileWork.h"
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
@@ -198,7 +199,8 @@ bool Online()
 // happened, and Go Back or the Continue the page is for (links of the tab's
 // summit-safety: token, as Safe Browsing's warning).
 std::string WarningPageHtml(const std::string& title, const std::vector<std::string>& paragraphs, const std::string& url,
-    const std::string& token, const std::string& continueAction, const std::string& continueLabel)
+    const std::string& token, const std::string& continueAction, const std::string& continueLabel, const std::string& firstAction,
+    const std::string& firstLabel)
 {
     const std::string link = std::string(summit::desktop::kSafetyScheme) + ":";
     std::string body;
@@ -213,7 +215,7 @@ std::string WarningPageHtml(const std::string& title, const std::vector<std::str
            "nav{margin:1.4em 0}a{display:inline-block;font:inherit;padding:.45em 1.2em;margin:.3em .4em .3em 0;border-radius:6px;"
            "border:1px solid #8886;background:#8881;color:inherit;text-decoration:none}a.back{font-weight:600}"
            "</style></head><body><main><h1>" + EscapeHtml(title) + "</h1>" + body + "<p class=address>" + EscapeHtml(url)
-           + "</p><nav><a class=back href=\"" + link + "back?token=" + token + "\">Go Back</a><a href=\"" + link + continueAction
+           + "</p><nav><a class=back href=\"" + link + firstAction + "?token=" + token + "\">" + EscapeHtml(firstLabel) + "</a><a href=\"" + link + continueAction
            + "?token=" + token + "\">" + EscapeHtml(continueLabel) + "</a></nav></main></body></html>";
 }
 
@@ -2192,6 +2194,9 @@ std::string Browser::open(WPEDisplay* display)
     }
     if (const char* disabled = g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"); disabled && strcmp(disabled, "0"))
         g_warning("Summit: the sandbox is off (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS): web pages run with your rights");
+    // The desktop's proxy script: before the network process starts, whose
+    // environment names it, and before anything asks for a proxy.
+    DesktopScript::shared().prepare(fDataDir, [this] { proxyScriptAnswered(); });
     fContext = webkit_web_context_new();
     // The notification permissions each new web process and service worker
     // starts with (#148); changes reach the running ones (syncNotificationPermissions).
@@ -3074,7 +3079,8 @@ std::string Browser::openProfile(const std::string& id, const std::string& url, 
         argv.push_back(argument.data());
     argv.push_back(nullptr);
     g_autoptr(GError) error = nullptr;
-    if (!g_spawn_async(nullptr, argv.data(), nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error))
+    g_auto(GStrv) environment = SystemEnvironment();
+    if (!g_spawn_async(nullptr, argv.data(), environment, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr, &error))
         return error->message;
     return {};
 }
@@ -3394,6 +3400,8 @@ void Browser::quit()
     }
     saveSession();
     fQuitting = true;
+    // The threads that end here do not wait for the network settings.
+    summit::network::SetOwnRequestWay([](CURL*, const std::string&, bool&) { return false; });
     if (fBudgetSource)
         g_source_remove(std::exchange(fBudgetSource, 0));
     stopEnergyChecks();
@@ -3549,6 +3557,7 @@ void Browser::endPrivateBrowsing()
 {
     // The private session goes with its last window, taking its cookies,
     // storage and cache with it.
+    DesktopScript::shared().privateClosed();
     g_clear_object(&fPrivateSession);
     fAllowedCertificates[1].clear();
     if (fExtensions)
@@ -4348,16 +4357,31 @@ static constexpr const char* kAskingSession = "summit-session";
 // Summit's own requests go the way of the profile's pages.
 void Browser::giveOwnRequestWay()
 {
+    if (fQuitting)
+        return;
     RequestRoute route { proxyChoice(fSession), summit::network::ResolveSecureDNS(fProfile.network.dns, systemNameServers()),
         fSavedProxySignIns };
     // What was typed since goes before what the keyring has.
     for (const auto& [proxy, signIn] : ProxySignInsOf(fSession))
         route.keep(proxy, signIn);
-    summit::network::SetOwnRequestWay(route.way());
+    std::string paused = fNetworkPaused;
+    if (stoppedByScript(fSession)) {
+        fOwnStoppedByScript = true;
+        paused = DesktopScript::shared().page().paragraphs.front();
+        // At the start they wait until it is known whether the script loads.
+        if (fOwnWayGiven || !DesktopScript::shared().waiting(false))
+            summit::network::SetOwnRequestWay([](CURL*, const std::string&, bool&) {
+                g_idle_add_once([](gpointer) { DesktopScript::shared().wanted(); }, nullptr);
+                return false;
+            });
+    } else {
+        fOwnWayGiven = true;
+        summit::network::SetOwnRequestWay(route.way());
+    }
     {
         std::lock_guard lock(gSyncRoute.lock);
         gSyncRoute.route = route;
-        gSyncRoute.paused = fNetworkPaused;
+        gSyncRoute.paused = paused;
     }
     // The keyring's, once for each proxy and in the background: finding the
     // proxy can take as long as the desktop's setting takes to answer.
@@ -4415,9 +4439,98 @@ ProxyChoice Browser::proxyChoice(WebKitNetworkSession* session) const
     if (fExtensions && fExtensions->controlsProxy(isPrivate) && (isPrivate || !session || !webkit_network_session_is_ephemeral(session))) {
         const auto proxy = summit::network::ProxyFromExtension(nlohmann::json::parse(fExtensions->proxyValue(isPrivate), nullptr, false));
         if (proxy && proxy->mode != "pac")
-            return ProxyChoice::Of(*proxy);
+            return ProxyChoice::Of(*proxy, isPrivate);
     }
-    return ProxyChoice::Of(fProfile.network.proxy);
+    return ProxyChoice::Of(fProfile.network.proxy, isPrivate);
+}
+
+bool Browser::stoppedByScript(WebKitNetworkSession* session) const
+{
+    if (!fNetworkPaused.empty() || (session && session == fTorSession))
+        return false;
+    // proxyChoice() has asked for the desktop's setting only when it counts.
+    const bool isPrivate = session && session == fPrivateSession;
+    return DesktopScript::shared().stops(isPrivate) && proxyChoice(session) == ProxyChoice::Paused();
+}
+
+void Browser::showScriptPage(Tab& tab, const std::string& url, bool noAnswer)
+{
+    const auto page = DesktopScript::shared().page(noAnswer);
+    tab.fScriptNoAnswer = noAnswer;
+    // The same page again would only be one more step back.
+    if (std::string text = page.title + page.paragraphs.front(); tab.fSafetyToken.empty() || tab.fSafetyURL != url || tab.fScriptPage != text)
+        tab.fScriptPage = std::move(text);
+    else {
+        tab.fWaitsForScript = url;
+        return;
+    }
+    showWarningPage(tab, url, page.title, page.paragraphs, "script-without", page.without, "script-again", page.tryAgain);
+    tab.fWaitsForScript = url;
+    if (noAnswer)
+        return;
+    DesktopScript::shared().wanted();
+    // Tried again while a window shows such a page.
+    if (!fScriptSource)
+        fScriptSource = g_timeout_add_seconds(summit::network::ProxyScriptChoice::kFetchInterval + 1, +[](gpointer data) -> gboolean {
+            auto* browser = static_cast<Browser*>(data);
+            for (const auto& window : browser->fWindows) {
+                if (auto* shown = window->selected(); shown && browser->waitsForScript(*shown)) {
+                    DesktopScript::shared().wanted();
+                    return G_SOURCE_CONTINUE;
+                }
+            }
+            browser->fScriptSource = 0;
+            return G_SOURCE_REMOVE;
+        }, this);
+}
+
+bool Browser::waitsForScript(const Tab& tab) const
+{
+    if (tab.fWaitsForScript.empty() || !tab.fView)
+        return false;
+    const char* uri = webkit_web_view_get_uri(tab.fView);
+    return uri && tab.fWaitsForScript == uri;
+}
+
+// The desktop's proxy script is there, or it is not, or the person goes on
+// without it.
+void Browser::proxyScriptAnswered()
+{
+    const bool stopped = std::exchange(fOwnStoppedByScript, stoppedByScript(fSession));
+    refreshNetworkSettings();
+    for (auto& window : fWindows) {
+        for (auto& tab : window->tabs()) {
+            if (!waitsForScript(*tab))
+                continue;
+            const std::string url = std::exchange(tab->fWaitsForScript, std::string());
+            if (stoppedByScript(session(*tab))) {
+                showScriptPage(*tab, url);
+                continue;
+            }
+            tab->fSafetyToken.clear();
+            tab->fSafetyURL.clear();
+            tab->fBrowserNavigation = url;
+            loadIn(*tab, url);
+        }
+    }
+    if (stopped && !fOwnStoppedByScript)
+        retryOwnRequests();
+}
+
+// What failed while nothing could go out is not left for half an hour.
+void Browser::retryOwnRequests()
+{
+    if (const auto status = summit::ContentBlockerService::Shared().CurrentStatus(); !status.error.empty())
+        summit::ContentBlockerService::Shared().UpdateNow();
+    if (fSafeBrowsing && !fSafeBrowsing->status().error.empty())
+        fSafeBrowsing->updateNow();
+    if (fProtections)
+        fProtections->ownConnectionsReleased();
+    if (fSync)
+        if (const auto status = fSync->GetStatus(); std::exchange(fSyncStopped, false) || (status.failed && !status.paused)) {
+            fSync->SyncNow();
+            wakeSync();
+        }
 }
 
 RequestRoute Browser::requestRoute(WebKitNetworkSession* session)
@@ -4474,8 +4587,10 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
     if (!fWatchingNetwork) {
         fWatchingNetwork = true;
         g_signal_connect(g_network_monitor_get_default(), "network-changed", G_CALLBACK(+[](GNetworkMonitor*, gboolean, Browser* browser) {
+            DesktopScript::shared().networkChanged();
             browser->refreshNetworkSettings();
         }), this);
+        DesktopScript::shared().watch([this] { refreshNetworkSettings(); });
         // KDE's proxy, whose file Summit reads itself.
         if (const auto files = KdeProxyFiles(); !files.empty()) {
             g_autoptr(GFile) file = g_file_new_for_path(files.back().c_str());
@@ -6386,7 +6501,7 @@ std::string Browser::dropOnBookmarksBar(int64_t id, const std::string& url, cons
     return {};
 }
 
-void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
+void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scriptAsked)
 {
     std::string domain = g_quark_to_string(error->domain);
     if (summit::IsMediaTakeover(domain, error->code))
@@ -6432,6 +6547,35 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
             "Connect the VPN again and reload, or load pages without it until it is back." }, "vpn-continue", "Load Without VPN");
         return;
     }
+    // The desktop's proxy script is not there, so nothing goes out.
+    if (uri && Online() && stoppedByScript(session(tab))) {
+        showScriptPage(tab, uri);
+        return;
+    }
+    // Or it is there and has an error for this address. Only the library knows.
+    if (auto* of = session(tab); uri && !scriptAsked && failure != summit::LoadFailure::Secure && of != fTorSession
+        && DesktopScript::shared().decides(of && of == fPrivateSession) && proxyChoice(of) == ProxyChoice()) {
+        struct Asked {
+            uint64_t tab;
+            std::string uri;
+            GError* error;
+            ~Asked() { g_error_free(error); }
+        };
+        g_proxy_resolver_lookup_async(g_proxy_resolver_get_default(), uri, nullptr, +[](GObject* resolver, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Asked> asked(static_cast<Asked*>(data));
+            g_auto(GStrv) proxies = g_proxy_resolver_lookup_finish(G_PROXY_RESOLVER(resolver), result, nullptr);
+            auto& browser = shared();
+            auto* tab = browser.fQuitting ? nullptr : browser.findTab(asked->tab);
+            // Unless it goes somewhere else by now.
+            if (!tab || !tab->fView || tab->fLoading)
+                return;
+            if (proxies && proxies[0] && !std::strcmp(proxies[0], summit::network::kProxyScriptError))
+                browser.showScriptPage(*tab, asked->uri, true);
+            else
+                browser.showLoadError(*tab, asked->uri.c_str(), asked->error, true);
+        }, new Asked { tab.id(), uri, g_error_copy(error) });
+        return;
+    }
     auto text = summit::DescribeLoadFailure(failure, uri, error->message);
     // An onion site outside Tor windows (refused before any name lookup):
     // "Open in a Tor Window".
@@ -6461,7 +6605,7 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error)
 }
 
 void Browser::showWarningPage(Tab& tab, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,
-    const std::string& continueAction, const std::string& continueLabel)
+    const std::string& continueAction, const std::string& continueLabel, const std::string& firstAction, const std::string& firstLabel)
 {
     if (!tab.fView)
         return;
@@ -6474,7 +6618,7 @@ void Browser::showWarningPage(Tab& tab, const std::string& url, const std::strin
     tab.fSafetyList.clear();
     tab.fWarningCertificate = nullptr;
     tab.fWarningHost.clear();
-    std::string html = WarningPageHtml(title, paragraphs, url, tab.fSafetyToken, continueAction, continueLabel);
+    std::string html = WarningPageHtml(title, paragraphs, url, tab.fSafetyToken, continueAction, continueLabel, firstAction, firstLabel);
     webkit_web_view_load_alternate_html(tab.fView, html.c_str(), url.c_str(), nullptr);
 }
 
@@ -6737,6 +6881,15 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
         continueWithoutVpn();
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
+    } else if (action == "script-again" || action == "script-without") {
+        // The tab loads when the script has answered (proxyScriptAnswered).
+        // Until then the page and its buttons stay.
+        tab.fWaitsForScript = tab.fSafetyURL = url;
+        tab.fSafetyToken = link.substr(query + 7);
+        if (action == "script-again")
+            DesktopScript::shared().tryAgain();
+        else
+            DesktopScript::shared().loadWithout(session(tab) == fPrivateSession, tab.fScriptNoAnswer);
     } else if (action == "tor" && !tab.fBlockedOnion.empty()) {
         // An onion site outside Tor windows (#331): it opens in a Tor window.
         openInTorWindow(std::exchange(tab.fBlockedOnion, std::string()));
@@ -8736,17 +8889,14 @@ void Browser::setNetworkPaused(const std::string& reason)
     // Every session but Tor's: the profile's and containers', private and
     // off-the-record visits'.
     refreshNetworkSettings();
-    if (!fSync)
-        return;
-    if (!reason.empty()) {
+    if (reason.empty())
+        retryOwnRequests();
+    else if (fSync) {
         // One that runs has its way from before. The next is told why not.
         if (fSync->GetStatus().busy) {
             fSyncStopped = true;
             fSync->Cancel();
         }
-    } else if (std::exchange(fSyncStopped, false)) {
-        fSync->SyncNow();
-        wakeSync();
     }
 }
 
