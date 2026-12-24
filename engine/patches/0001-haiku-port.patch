@@ -175609,10 +175609,10 @@ index 0000000000000000000000000000000000000000..0ffc6490863eae088199d9c0467b1182
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f851b0fdd64e5c21e801086e52e5621adc1d267
+index 0000000000000000000000000000000000000000..1c4655087b559eb602dfa3d489780b55c09f38f5
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp
-@@ -0,0 +1,1938 @@
+@@ -0,0 +1,1942 @@
 +/*
 + * Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -176251,7 +176251,11 @@ index 0000000000000000000000000000000000000000..8f851b0fdd64e5c21e801086e52e5621
 +        // Verification runs in full, but its result is looked at once the
 +        // handshake is done: a failure may still be trusted by the user, as
 +        // for page loads, or by serverCertificateHashes.
-+        SSL_CTX_set_verify(sslContext, SSL_VERIFY_PEER, [](int, X509_STORE_CTX*) { return 1; });
++        // A certificate with a malformed extension ends the handshake: nobody
++        // needs to trust one, and OpenSSL cannot check its chain reliably.
++        SSL_CTX_set_verify(sslContext, SSL_VERIFY_PEER, [](int, X509_STORE_CTX* context) {
++            return X509_STORE_CTX_get_error(context) == X509_V_ERR_INVALID_EXTENSION ? 0 : 1;
++        });
 +
 +        if (ngtcp2_crypto_ossl_ctx_new(&osslContext, nullptr))
 +            return false;
