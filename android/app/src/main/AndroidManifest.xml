@@ -16,6 +16,8 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
   <!-- The lock of private tabs (#479): the device's biometrics or screen lock. -->
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -105,6 +107,8 @@
     <provider android:name=".browser.SharedFiles" android:authorities="${applicationId}.captures"
         android:exported="false" android:grantUriPermissions="true" />
     <service android:name=".browser.QuitWatch" android:exported="false" android:stopWithTask="false" />
+    <!-- Downloads and uploads go on after Summit was left. -->
+    <service android:name=".browser.TransferService" android:exported="false" android:foregroundServiceType="dataSync" />
     <service android:name=".extensions.ScreenProjectionService" android:exported="false"
         android:foregroundServiceType="mediaProjection" />
   </application>

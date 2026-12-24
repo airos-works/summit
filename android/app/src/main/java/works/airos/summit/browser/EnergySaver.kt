@@ -18,6 +18,7 @@ object EnergyNative {
   @JvmStatic external fun unload(tabs: String, now: Long): String
   @JvmStatic external fun editedFormScript(): String
   @JvmStatic external fun capturing(webView: Long): Boolean
+  @JvmStatic external fun sending(webView: Long): Boolean
   @JvmStatic external fun unloadChoices(): String
 }
 

@@ -528,6 +528,16 @@ profile format matches the compiler's.
   visible only in unlocked private tabs and disappear when the last private
   tab closes. Files already saved remain in **Open Android Downloads**.
   Extension-initiated downloads appear once the extension publishes the file.
+  A download goes on when the person leaves Summit: Android would take the
+  network from it within seconds, so a foreground service (`Transfers.kt`)
+  runs with a notification, with the progress and Cancel, until the last one
+  is done or Summit is in front again. It holds the device awake meanwhile.
+  For private and Tor tabs the notification names no file and is not on the
+  lock screen. Android allows such a service six hours a day; then, or when
+  the connection breaks, the download is listed as failed and **Try Again**
+  gets it from the start. The first download that takes longer than two
+  seconds asks for permission for notifications, once; without it the
+  download goes on, and Android lists Summit among the active apps.
 - **Settings**. Search by category or by a control such as “secure DNS”.
   Back returns to the filtered list. Done applies the settings and returns
   to browsing.
@@ -2688,6 +2698,15 @@ Next, in order:
    on the same network with a DNS answer for wpt's names).
 3. Extensions: menu item icons are not kept across restarts (the items
    are).
-4. CI: the Android workflow builds and signs the APKs and the AAB with the
+4. For the owner, when the app goes to Google Play: the console asks for a
+   declaration of the foreground service of the type `dataSync` (Policy ›
+   App content), with a short video. Text for it: "Summit is a web browser.
+   When the person starts a download or uploads a file on a web page and then
+   opens another app or turns the screen off, this service lets the transfer
+   finish. It starts only while such a transfer runs, shows a notification
+   with its progress and a button to cancel, and ends with the transfer."
+   The video: start a large download, go to the home screen, open the
+   notification, cancel.
+5. CI: the Android workflow builds and signs the APKs and the AAB with the
    upload key (secrets in place, signed run 29 Nov 2026) on demand and
    nightly; watch the first scheduled runs.

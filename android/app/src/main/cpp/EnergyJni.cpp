@@ -115,6 +115,13 @@ SUMMIT_ENERGY_JNI(jboolean, capturing)(JNIEnv*, jclass, jlong webView)
     return false;
 }
 
+// Whether a page sends a file.
+SUMMIT_ENERGY_JNI(jboolean, sending)(JNIEnv*, jclass, jlong webView)
+{
+    static const auto sending = reinterpret_cast<int (*)(void*)>(EngineSymbol("webkit_summit_web_view_is_sending"));
+    return webView && sending && sending(reinterpret_cast<void*>(webView));
+}
+
 // "Unload tabs not used for": [{"minutes", "label"}].
 SUMMIT_ENERGY_JNI(jstring, unloadChoices)(JNIEnv* env, jclass)
 {

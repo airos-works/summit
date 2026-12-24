@@ -215,6 +215,7 @@ class Browser private constructor(private val appContext: Context) {
   /** When the person last touched the window or pressed a key (uptime). */
   internal var lastInput = 0L
   val downloads = Downloads(appContext)
+  val transfers = Transfers(appContext, this)
   var showDownloads: (() -> Unit)? = null
   /** Summit's WebExtensions (the same engine code as air/OS's). */
   val extensions = works.airos.summit.extensions.Extensions(appContext, this)
@@ -296,6 +297,7 @@ class Browser private constructor(private val appContext: Context) {
         })
       }
     }
+    downloads.onBegan = { transfers.began() }
     downloads.confirmOpen = { name, site, open ->
       ask(Question("Open $name?", (if (site.isNotEmpty()) "It came from $site. " else "") +
         "Files of this kind can install or run programs, or open as web pages with access to your device's files.",
@@ -480,6 +482,7 @@ class Browser private constructor(private val appContext: Context) {
     privateTabsLeft()
     handler.removeCallbacks(backgroundDiscard)
     handler.postDelayed(backgroundDiscard, BACKGROUND_DISCARD_MS)
+    transfers.left()
   }
 
   /** Whether private tabs open with the device's unlock after Summit was left (#479). */
@@ -545,6 +548,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun onForeground() {
+    transfers.returned()
     translation.background(false)
     syncForeground = true
     tellSaving()
@@ -2129,8 +2133,17 @@ class Browser private constructor(private val appContext: Context) {
     discardTabs(tabs.toList(), if (keepSelected) selected else null, onChanged = ::scheduleTabSync, discard = ::discard)
   }
 
-  /** The page uses the camera, the microphone or the screen, or its video is in the floating picture. */
-  private fun inUse(tab: Tab) = pictureInPicture.tab === tab || tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+  /** The page uses the camera, the microphone or the screen, sends a file, or its video is in the floating picture. */
+  private fun inUse(tab: Tab) = pictureInPicture.tab === tab || sending(tab) || tab.page?.let { EnergyNative.capturing(it.engineHandle) } == true
+
+  /** The page sends a file. */
+  fun sending(tab: Tab) = tab.page?.let { EnergyNative.sending(it.engineHandle) } == true
+
+  /** The downloads and uploads that went on after Summit was left are done: its pages go after a while, as without them. */
+  internal fun transfersEnded() {
+    handler.removeCallbacks(backgroundDiscard)
+    handler.postDelayed(backgroundDiscard, BACKGROUND_DISCARD_MS)
+  }
 
   /**
    * Release a page that is silent and not in use, keeping its history, title and picture. The caller publishes
@@ -2288,6 +2301,16 @@ class Browser private constructor(private val appContext: Context) {
   /** Downloads an address from the context menu, as the page would (its cookies, its referrer). */
   fun downloadFromPage(tab: Tab, url: String) {
     tab.page?.downloadUrl(url)
+  }
+
+  /** Downloads a file again that broke off or was cancelled: from its start, in the session it was in. */
+  fun retryDownload(item: Downloads.Item) {
+    val tab = selected?.takeIf { it.private == item.private && it.tor == item.tor }
+      ?: tabs.firstOrNull { it.private == item.private && it.tor == item.tor }
+      ?: return showBarMessage(BarMessage(if (item.tor) "Open a Tor tab to try again" else "Open a tab to try again"))
+    downloads.items.remove(item)
+    // A tab without a page, such as the start page, asks for the address as if it was typed.
+    tab.page?.downloadUrl(item.url) ?: navigateResolved(tab, item.url)
   }
 
   /** A question with two answers for the person (repeated downloads, risky files), one at a time. */

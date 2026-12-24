@@ -50,6 +50,8 @@ class Downloads(private val context: Context) {
     val displayName get() = if (state == "done" && id != 0L) File(path).name else name
     var error = ""
     var cancelled = false
+    /** Broken off or cancelled, and its address can be asked for again. */
+    val mayRetry get() = state == "failed" && id != 0L && (url.startsWith("https://") || url.startsWith("http://"))
   }
 
   val items = mutableStateListOf<Item>()
@@ -111,6 +113,8 @@ class Downloads(private val context: Context) {
     val nominal = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name).path
     item.path = nominal
     items.add(0, item)
+    active.add(item)
+    onBegan?.invoke()
     // In the bar its end replaces: a toast stayed over that bar for a quick download.
     tell(item, "Downloading $name…")
     report("started", item)
@@ -143,6 +147,7 @@ class Downloads(private val context: Context) {
             saved to saved?.let { sharedPath(it) }
           }
           item.saving = false
+          active.remove(item)
           item.state = if (uri != null) "done" else "failed"
           if (uri != null) {
             item.path = path ?: nominal
@@ -160,6 +165,7 @@ class Downloads(private val context: Context) {
 
       override fun onFailed(download: WPEDownload, errorCode: Int, description: String) {
         item.download = null
+        active.remove(item)
         item.state = "failed"
         item.cancelled = item.cancelled || errorCode == WPEDownload.ERROR_CANCELLED
         item.error = description
@@ -171,6 +177,13 @@ class Downloads(private val context: Context) {
     })
   }
 
+  var onBegan: (() -> Unit)? = null
+
+  /** The downloads that are not in the shared Downloads yet, also those a private window's end took from the list. */
+  fun running(): List<Item> = active
+
+  private val active = ArrayList<Item>()
+
   /** Cancel from the pane or downloads.cancel(). A transfer already being published cannot be stopped. */
   fun cancel(id: Long): Boolean {
     val item = items.firstOrNull { it.id == id } ?: return false
@@ -179,6 +192,7 @@ class Downloads(private val context: Context) {
     // WPEDownload.cancel detaches its listener. No onFailed callback follows.
     download.cancel()
     item.download = null
+    active.remove(item)
     item.state = "failed"
     report("finished", item)
     return true
