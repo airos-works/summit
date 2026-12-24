@@ -190,11 +190,19 @@ std::optional<std::string> Browser::rewrittenAddress(const std::string& url) con
 Window* Browser::outsideWindow()
 {
     auto browserWindow = [](Window* window) { return window && !window->isPrivate() && window->webApp().empty() && !window->fSmall; };
-    if (browserWindow(fFocused))
-        return fFocused;
-    for (auto it = fWindows.rbegin(); it != fWindows.rend(); ++it)
-        if (browserWindow(it->get()))
-            return it->get();
+    auto open = [&]() -> Window* {
+        if (browserWindow(fFocused))
+            return fFocused;
+        for (auto it = fWindows.rbegin(); it != fWindows.rend(); ++it)
+            if (browserWindow(it->get()))
+                return it->get();
+        return nullptr;
+    };
+    if (auto* window = open())
+        return window;
+    openLastSessionFirst();
+    if (auto* window = open())
+        return window;
     return windowFactory ? windowFactory(false) : nullptr;
 }
 

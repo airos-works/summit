@@ -483,6 +483,8 @@ void Activate(GApplication* application, gpointer)
         return;
     }
     if (gFirstWindowAsked) {
+        if (gFirstWindowAsked == 1)
+            Browser::shared().openLastSessionFirst();
         SafeModeNotice(NewWindow(application, gFirstWindowAsked == 2));
         gFirstWindowAsked = 0;
         return;

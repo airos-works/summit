@@ -446,9 +446,14 @@ bool Browser::switchToOpenTab(const std::string& url, uint32_t container, Tab* s
 
 Window* Browser::openFromOutside(const std::vector<std::string>& urls, bool routed)
 {
-    std::vector<std::string> opening;
+    std::vector<std::string> here, opening;
     for (const auto& url : urls)
-        if (!(routed && routeOutside(url)) && !switchToOpenTab(url, 0, nullptr))
+        if (!(routed && routeOutside(url)))
+            here.push_back(url);
+    if (!here.empty())
+        openLastSessionFirst();
+    for (const auto& url : here)
+        if (!switchToOpenTab(url, 0, nullptr))
             opening.push_back(url);
     if (opening.empty())
         return fFocused;

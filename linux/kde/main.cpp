@@ -937,9 +937,10 @@ int main(int argc, char** argv)
         Browser::shared().openInPrivateWindow(privateURLs);
     else if (privateWindowAsked)
         newWindow(true);
-    else if (newWindowAsked)
+    else if (newWindowAsked) {
+        Browser::shared().openLastSessionFirst();
         safeModeNotice(newWindow(false));
-    else if (urls.empty())
+    } else if (urls.empty())
         Browser::shared().extensions().openAtStartup([](const std::string& url) {
             if (url.empty()) openFirstWindows();
             else newWindow(false, url);

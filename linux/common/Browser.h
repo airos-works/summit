@@ -1616,6 +1616,11 @@ public:
     // The saved session's windows open (the first windows after Safe Mode's
     // start was used elsewhere): it is the open windows' from now on.
     void savedSessionOpened();
+    // Before a page or window that something else than an ordinary start opens
+    // (a link of another program, --new-window): the last session's windows,
+    // when Preferences reopen them and no normal window is open. Without this
+    // the new window would become the session and those tabs be lost (#978).
+    void openLastSessionFirst();
     bool safeMode() const { return fSafeMode; }
     // What Safe Mode still keeps off, with a button for each ("Restore Last
     // Session", "Turn Extensions Back On"), in window's notice bar.
