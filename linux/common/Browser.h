@@ -426,6 +426,8 @@ private:
     // Typed without a scheme and loaded over https because its host has had it:
     // the http address its failure page offers.
     std::string fHttpOffer;
+    // The http address that page's Continue asked for.
+    std::string fHttpContinued;
     summit::HttpsOnlyRounds fHttpsOnlyRounds;
     // The question whether the failed page's proxy can be reached (#923).
     std::shared_ptr<void> fProxyAttempt;

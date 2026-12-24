@@ -94,6 +94,11 @@ std::string KnownSecureText(const std::string& host)
         "Continue over http only if you know that the site has given up secure connections.";
 }
 
+std::string DemandsSecureText(const std::string& host)
+{
+    return host + " itself demands a secure connection, so it can't be opened over http.";
+}
+
 std::string SecureFile::Start(const HttpsOnly& rule)
 {
     fUpgraded = false;

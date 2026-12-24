@@ -1999,6 +1999,7 @@ void Window::go(const std::string& text, Tab* target)
     fBrowser->noteUserGesture();
     fBrowser->navigate(tab, url);
     tab.fHttpOffer = http;
+    tab.fHttpContinued.clear();
 }
 
 std::string Browser::addressToLoad(const summit::Address& address, bool tor, std::string& offer) const
@@ -7392,6 +7393,9 @@ void Browser::showLoadError(Tab& tab, const char* uri, GError* error, bool scrip
             "load-http", "Continue to the http Page", "load-again", "Try Again");
         return;
     }
+    // Continue came back as https (#1016): the site demands it.
+    if (uri && !tab.fHttpContinued.empty() && tab.fHttpContinued != uri && summit::AddressToTryAgain(tab.fHttpContinued, uri) == tab.fHttpContinued)
+        text.explanation += " " + summit::DemandsSecureText(WebHost(uri));
     std::string html = ErrorPageHtml(text.title, text.explanation);
     loadErrorPage(tab, html, uri ? again.c_str() : nullptr);
 }
@@ -7736,8 +7740,9 @@ void Browser::safetyLink(Tab& tab, const std::string& link)
     } else if (action == "load-http" && url.starts_with("https://")) {
         // The page of a host that has had https before (#1016).
         tab.fHttpOffer.clear();
-        tab.fBrowserNavigation = "http://" + url.substr(8);
-        loadIn(tab, "http://" + url.substr(8));
+        tab.fHttpContinued = "http://" + url.substr(8);
+        tab.fBrowserNavigation = tab.fHttpContinued;
+        loadIn(tab, tab.fHttpContinued);
     } else if (action == "load-again") {
         tab.fBrowserNavigation = url;
         loadIn(tab, url);
