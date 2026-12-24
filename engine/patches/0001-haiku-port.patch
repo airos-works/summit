@@ -56123,7 +56123,7 @@ index d6898fb676cd602efa50472dbf3d8ef202d43109..14e27bae13657aac7c0aca340163b1e2
  {
      if (!usesScrollSnap())
 diff --git a/Source/WebCore/platform/ScrollingEffectsController.h b/Source/WebCore/platform/ScrollingEffectsController.h
-index 060c39a0fa45261b010ca5cef195cac632d3452d..9dddf54eb71c78d1ff00937bcaefa43c83888d16 100644
+index 060c39a0fa45261b010ca5cef195cac632d3452d..3fd71ba67714cfded3ff41e17db7e04279714cbe 100644
 --- a/Source/WebCore/platform/ScrollingEffectsController.h
 +++ b/Source/WebCore/platform/ScrollingEffectsController.h
 @@ -42,6 +42,11 @@
@@ -56131,7 +56131,7 @@ index 060c39a0fa45261b010ca5cef195cac632d3452d..9dddf54eb71c78d1ff00937bcaefa43c
  #include <wtf/TZoneMalloc.h>
  
 +// Summit (#861): a scroll by finger is one scroll for the page, with one scrollend event. Needs an end event for every gesture.
-+#if !defined(ENABLE_SUMMIT_ONE_SCROLL_PER_TOUCH) && USE(SUMMIT) && OS(ANDROID)
++#if !defined(ENABLE_SUMMIT_ONE_SCROLL_PER_TOUCH) && USE(SUMMIT) && PLATFORM(WPE)
 +#define ENABLE_SUMMIT_ONE_SCROLL_PER_TOUCH 1
 +#endif
 +
@@ -209898,7 +209898,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95
  
  } // namespace WKWPE
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
-index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..317f6446702e799401fc97eae08247603c1f618c 100644
+index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..5afd985920f2dd8211a0cb57b4c2e5cfe71b03ba 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 @@ -33,6 +33,9 @@
@@ -209925,19 +209925,19 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..317f6446702e799401fc97eae0824760
  
  void ViewPlatform::cancelGesture()
  {
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +    bool wasPanning = m_touchPanInProgress;
 +#endif
      m_touchPanInProgress = false;
      if (auto* gestureController = wpe_view_get_gesture_controller(m_wpeView.get()))
          wpe_gesture_controller_cancel(gestureController);
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +    if (wasPanning)
 +        endInterruptedTouchPan();
 +#endif
  }
  
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +// Summit (#861): when the system takes the touch (its own gestures) or the page
 +// cancels a move, no touch up ends the pan. The page then never got a scrollend
 +// event, and the scroll counted as in progress until the next touch. End it like
@@ -209977,11 +209977,11 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..317f6446702e799401fc97eae0824760
  
      // The gesture controller keeps reporting a drag after its touch sequence ends, until a new sequence
      // starts, so track the pan here. A touch down of another finger is not accepted and keeps the pan.
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +    bool wasPanning = m_touchPanInProgress;
 +#endif
      m_touchPanInProgress = gesture == WPE_GESTURE_DRAG && wpe_event_get_event_type(event) != WPE_EVENT_TOUCH_UP;
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +    if (wasPanning && gesture != WPE_GESTURE_DRAG)
 +        endInterruptedTouchPan();
 +#endif
@@ -210000,21 +210000,21 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..317f6446702e799401fc97eae0824760
                  m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, wpe_event_get_time(event), static_cast<WPEModifiers>(0), dx, dy, TRUE, FALSE, x, y
              ));
              page().handleNativeWheelEvent(WebKit::NativeWebWheelEvent::create(simulatedScrollEvent.get(), phase));
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +            m_lastTouchPan = { wpe_event_get_time(event), x, y };
 +#endif
          }
          break;
      }
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
-index 582d44db201a40ea5d116260e8e09b0bf3bd690e..dd021a6bf5fb7f49c166142861bee2fe00a63c57 100644
+index 582d44db201a40ea5d116260e8e09b0bf3bd690e..9d0cbe5b2e8f169557b1bfaef18efb52ee050055 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
 @@ -131,6 +131,14 @@ private:
      double m_longPressY { 0 };
  #endif // ENABLE(CONTEXT_MENUS)
      bool m_touchPanInProgress { false };
-+#if USE(SUMMIT) && OS(ANDROID)
++#if USE(SUMMIT)
 +    void endInterruptedTouchPan();
 +    struct {
 +        uint32_t time { 0 };
