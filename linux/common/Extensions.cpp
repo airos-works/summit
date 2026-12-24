@@ -1413,6 +1413,8 @@ void Extensions::syncTabs(Window* first, Tab* moved)
     // Tor windows are no extension's (#556): extensions never learn of them
     // (their pages have no extension controller either).
     std::erase_if(order, [](Window* window) { return window->isTor(); });
+    std::stable_partition(order.begin(), order.end(), [&](Window* window) { return window == first || takesPage(*window); });
+    std::map<uint64_t, uint64_t> reported;
     for (Window* window : order) {
         json pages = json::array();
         json movedPages = json::array();
@@ -1443,6 +1445,7 @@ void Extensions::syncTabs(Window* first, Tab* moved)
                 tab.fReportedPinned = pinned;
             }
             pages.push_back(std::to_string(id));
+            reported[id] = window->id();
             if (tab.highlighted())
                 highlighted.push_back(std::to_string(id));
             if (&tab == moved)
@@ -1488,6 +1491,18 @@ void Extensions::syncTabs(Window* first, Tab* moved)
             refreshActions(*window);
         }
     }
+    fReportedWindows = std::move(reported);
+    for (uint64_t window : std::exchange(fClosedWindows, {}))
+        call({ { "op", "setWindowTabs" }, { "window", std::to_string(window) }, { "pages", json::array() } });
+}
+
+// Whether the window has a page that the engine knows in another one.
+bool Extensions::takesPage(const Window& window) const
+{
+    return std::any_of(window.tabs().begin(), window.tabs().end(), [&](const auto& tab) {
+        const auto known = fReportedWindows.find(pageOf(*tab));
+        return known != fReportedWindows.end() && known->second != window.id();
+    });
 }
 
 void Extensions::windowClosed(Window& window)
@@ -1503,7 +1518,18 @@ void Extensions::windowClosed(Window& window)
     }
     fActions.erase(window.id());
     fReportedActive.erase(window.id());
-    if (fReady)
+    // Its last tab went to another window (Merge All Windows): that one is told
+    // first.
+    const bool moved = std::any_of(fBrowser.windows().begin(), fBrowser.windows().end(), [&](const auto& other) {
+        return other.get() != &window && !other->isTor() && std::any_of(other->tabs().begin(), other->tabs().end(), [&](const auto& tab) {
+            const auto known = fReportedWindows.find(pageOf(*tab));
+            return known != fReportedWindows.end() && known->second == window.id();
+        });
+    });
+    if (fReady && moved) {
+        fClosedWindows.push_back(window.id());
+        syncTabsSoon();
+    } else if (fReady)
         call({ { "op", "setWindowTabs" }, { "window", std::to_string(window.id()) }, { "pages", json::array() } });
     if (auto waiting = fWindowCloseCommands.extract(window.id()); !waiting.empty()) {
         for (const auto& identifier : waiting.mapped())

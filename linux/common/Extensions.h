@@ -212,8 +212,9 @@ public:
     // Tabs, pages and navigation: the engine learns the windows' tabs soon
     // after they change (coalesced), or now.
     void syncTabsSoon();
-    // first: a window told before the others (one a tab moved into, so that
-    // the engine sees a move rather than a closed tab and a new one).
+    // first: a window told before the others. A window that has a page the
+    // engine knows in another one comes before that one in any case: it sees
+    // a move then, rather than a closed tab and a new one (#805).
     void syncTabs(Window* first = nullptr, Tab* moved = nullptr);
     // A window went: its tabs and actions are forgotten.
     void windowClosed(Window&);
@@ -350,6 +351,7 @@ private:
     // The window extensions act in when they name none: the focused normal one.
     Window* currentWindow() const;
     uint64_t pageOf(const Tab&) const;
+    bool takesPage(const Window&) const;
     Installed* findInstalled(const std::string& identifier);
     nlohmann::json bookmarkEventsJson();
 
@@ -384,6 +386,8 @@ private:
     std::optional<Pending> fPending;
     uint64_t fApprovalWindow = 0;
     std::map<uint64_t, uint64_t> fReportedActive; // window: its shown page, as last told
+    std::map<uint64_t, uint64_t> fReportedWindows; // page: its window, as last told
+    std::vector<uint64_t> fClosedWindows; // gone with a tab of theirs in another: told after it
     std::shared_ptr<std::atomic<bool>> fStoreCancelled = std::make_shared<std::atomic<bool>>(false);
     std::unique_ptr<Popup> fPopup;
     // Each window's sidebar: the extension shown and its view (a reference),
