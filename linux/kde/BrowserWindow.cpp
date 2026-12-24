@@ -5294,11 +5294,11 @@ void BrowserWindow::updateAvailable(const std::string& version, const std::strin
     box->open();
 }
 
-void BrowserWindow::showCrashReport(const std::string& report, const std::string& form)
+void BrowserWindow::showCrashReport(const char* title, const std::string& report, const std::string& form)
 {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QString::fromUtf8(summit::crash::kTitle));
+    dialog->setWindowTitle(QString::fromUtf8(title));
     auto* layout = new QVBoxLayout(dialog);
     auto* question = new QLabel(QString::fromUtf8(summit::crash::kQuestion), dialog);
     question->setWordWrap(true);

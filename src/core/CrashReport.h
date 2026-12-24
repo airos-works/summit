@@ -31,6 +31,7 @@ struct Report {
     int signal = 0;
     uint32_t code = 0; // Windows' exception code
     std::vector<std::string> frames; // "libWPEWebKit-2.0.so.1+0x1a2b"
+    bool page = false; // not Summit itself but a page's process; said by the platform
 };
 
 // Said by the platform: the version now, for a note without one, and
@@ -55,6 +56,7 @@ std::optional<Report> Take(const std::filesystem::path& folder);
 
 // The question's words, the same on every platform.
 inline constexpr const char* kTitle = "Summit ended unexpectedly";
+inline constexpr const char* kPageTitle = "A page ended unexpectedly";
 inline constexpr const char* kQuestion = "Send this report to Summit's developers? The form that opens is on GitHub and has the report in it already; once you submit the form, "
     "anyone can read it. The report holds no addresses, titles or contents of pages.";
 inline constexpr const char* kSend = "Open the Form…";

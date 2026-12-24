@@ -3116,17 +3116,43 @@ void Browser::offerCrashReport()
     auto* window = noticeWindow();
     if (!window || fFirstRunPending)
         return; // a private window's start: another one asks
-    const auto report = crash::Take(CrashNoteFolder());
+    if (const auto report = crash::Take(CrashNoteFolder()))
+        askAboutCrash(*window, *report);
+}
+
+void Browser::offerPageCrashReport(Tab& tab)
+{
+    namespace crash = summit::crash;
+    // Taken in any case, so that it is not another page's later.
+    static const auto take = reinterpret_cast<char* (*)()>(dlsym(RTLD_DEFAULT, "webkit_summit_take_web_process_crash_note"));
+    g_autofree char* note = take ? take() : nullptr;
+    if (!note || !fProfile.askAfterCrash || tab.unrecorded() || tab.isTor())
+        return;
+    auto report = crash::Parse(note);
     if (!report)
         return;
+    report->page = true;
+    if (auto* window = tab.window().delegate())
+        askAboutCrash(*window, *report);
+}
+
+void Browser::askAboutCrash(WindowDelegate& window, const summit::crash::Report& report)
+{
+    namespace crash = summit::crash;
     g_autofree char* system = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME);
     utsname machine { };
     uname(&machine);
-    const crash::About about { SUMMIT_VERSION, std::string(system ? system : "Linux") + ", " + machine.machine + ", " + program_invocation_short_name };
-    const auto text = crash::Text(*report, about), form = crash::IssueURL(*report, about);
-    window->actionNotice("Summit ended unexpectedly the last time.", { { "See Report…", [text, form] {
+    const crash::About about { std::string(SUMMIT_VERSION ", WebKit ") + std::to_string(webkit_get_major_version()) + "." + std::to_string(webkit_get_minor_version()) + "." + std::to_string(webkit_get_micro_version()),
+        std::string(system ? system : "Linux") + ", " + machine.machine + ", " + program_invocation_short_name };
+    const auto text = crash::Text(report, about), form = crash::IssueURL(report, about);
+    // A page that crashes on every reload is asked about once.
+    static std::set<std::string> asked;
+    if (!asked.insert(text).second)
+        return;
+    const char* title = report.page ? crash::kPageTitle : crash::kTitle;
+    window.actionNotice(report.page ? "A page ended unexpectedly." : "Summit ended unexpectedly the last time.", { { "See Report…", [title, text, form] {
         if (auto* delegate = sShared ? sShared->noticeWindow() : nullptr)
-            delegate->showCrashReport(text, form);
+            delegate->showCrashReport(title, text, form);
     } }, { "Don't Ask Again", [] {
         if (sShared)
             sShared->neverAskAfterCrash();
@@ -8674,6 +8700,7 @@ void Browser::configurePage(Tab& tab)
             changes |= AddressChanged;
         }
         Browser::shared().changed(*tab, changes);
+        Browser::shared().offerPageCrashReport(*tab);
     }));
     connect("close", G_CALLBACK(+[](WebKitWebView*, Tab* tab) {
         // Later: the engine is inside the page's window.close().

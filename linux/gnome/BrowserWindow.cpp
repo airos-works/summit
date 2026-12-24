@@ -4302,9 +4302,9 @@ bool BrowserWindow::addressHasFocus() const
     return focus && (focus == fAddress || gtk_widget_is_ancestor(focus, fAddress));
 }
 
-void BrowserWindow::showCrashReport(const std::string& report, const std::string& form)
+void BrowserWindow::showCrashReport(const char* title, const std::string& report, const std::string& form)
 {
-    auto* dialog = adw_alert_dialog_new(summit::crash::kTitle, summit::crash::kQuestion);
+    auto* dialog = adw_alert_dialog_new(title, summit::crash::kQuestion);
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     auto* text = gtk_text_view_new();
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(text)), report.c_str(), -1);

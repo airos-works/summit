@@ -35,6 +35,10 @@ int main()
     for (const char* private_ : { "someone", "Secret", "Diary", "/opt", "/home", "7ffc" }) Expect(text.find(private_) == std::string::npos && IssueURL(*report, about).find(private_) == std::string::npos, std::string("not in the report: ") + private_);
     Expect(text.find("SIGSEGV (bad memory access)") != std::string::npos && text.find("Summit 0.1.0\nLinux x86_64, GNOME\n") == 0, "the report's text");
     Expect(IssueURL(*report, about).find("title=Crash%3A%20SIGSEGV%20in%20libWPEWebKit") != std::string::npos, "the form's title: " + IssueURL(*report, about));
+    auto page = *report;
+    page.page = true;
+    Expect(Text(page, about).find("\nA page's process\nSIGSEGV") != std::string::npos && IssueURL(page, about).find("title=Page%20crash%3A%20SIGSEGV") != std::string::npos, "a page's process");
+    Expect(Parse("summit-crash 1\nsignal 11\nframe 1\nend\nframe 2\n")->frames.size() == 2, "callers after the end, which a page's process adds when it can");
     Expect(!Parse(kNote.substr(0, kNote.size() - 4)), "a note that was cut short");
     Expect(!Parse("") && !Parse("end\n") && !Parse("summit-crash 2\nsignal 11\nend\n") && !Parse("summit-crash 1\nend\n"), "not a note");
     Report deep { "", 11, 0, std::vector<std::string>(64, std::string(90, 'x') + "+0x123456") };

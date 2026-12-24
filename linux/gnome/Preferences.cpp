@@ -1916,7 +1916,7 @@ void AddUpdateCheckRow(AdwPreferencesGroup* group)
 {
     AddSwitch(group, "Check for updates", "Once a day, Summit asks GitHub whether a newer Summit for Linux is out.",
         &Profile::checkForUpdates);
-    AddSwitch(group, "Ask to send a report after a crash", "The next start shows the report and asks. Nothing is sent without you.",
+    AddSwitch(group, "Ask to send a report after a crash", "Summit shows the report and asks, for a page at once, for itself at the next start. Nothing is sent without you.",
         &Profile::askAfterCrash);
 }
 

@@ -309,6 +309,14 @@ hardware where the machine can:
 
   Not covered: a stack that overflows leaves no room for the handler. That
   crash shows when the dump is written.
+  - Before that, a page's process that crashes writes a note for Summit's report
+    (#956): the signal, code addresses and the list of loaded files, as Summit
+    itself does (`core/CrashReport`). Its sandbox lets it write nowhere, so it
+    gets a memory file of fixed size from the launcher (`--crash-note`). Summit
+    reads it when the process has ended
+    (`webkit_summit_take_web_process_crash_note`) and asks, in a bar, whether to
+    send the report. Private and Tor windows never ask, nor do pages that are
+    kept out of the history.
 - **After a lost GL context** (#852; a GPU reset, or a driver that fails): the
   compositor makes a new context and paints the page again, as
   [on Android](android.md) (#402). On Linux the page stayed black with

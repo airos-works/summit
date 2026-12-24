@@ -1684,7 +1684,7 @@ QCheckBox* updateCheckBox(QWidget* parent)
 
 QCheckBox* crashReportBox(QWidget* parent)
 {
-    return flagBox(parent, "Ask to send a report after a crash", "The next start shows the report and asks. Nothing is sent without you.",
+    return flagBox(parent, "Ask to send a report after a crash", "Summit shows the report and asks, for a page at once, for itself at the next start. Nothing is sent without you.",
         &summit::Profile::askAfterCrash);
 }
 

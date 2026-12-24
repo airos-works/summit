@@ -73,7 +73,7 @@ std::string Encode(std::string_view text)
 
 std::string TextOf(const Report& report, const About& about, size_t frames)
 {
-    std::string text = "Summit " + (report.version.empty() ? about.version : report.version) + "\n" + about.system + "\n" + Fault(report) + "\n";
+    std::string text = "Summit " + (report.version.empty() ? about.version : report.version) + "\n" + about.system + "\n" + (report.page ? "A page's process\n" : "") + Fault(report) + "\n";
     if (report.frames.empty()) text += "No code addresses were found.\n";
     for (size_t i = 0; i < std::min(frames, report.frames.size()); ++i) text += "#" + std::to_string(i) + " " + report.frames[i] + "\n";
     if (frames < report.frames.size()) text += "(" + std::to_string(report.frames.size() - frames) + " more)\n";
@@ -163,7 +163,7 @@ std::string IssueURL(const Report& report, const About& about)
         at = " in " + frame;
         break;
     }
-    const auto prefix = "https://github.com/airos-works/summit/issues/new?labels=bug&title=" + Encode("Crash: " + fault.substr(0, fault.find(" (")) + at) + "&body=";
+    const auto prefix = "https://github.com/airos-works/summit/issues/new?labels=bug&title=" + Encode((report.page ? "Page crash: " : "Crash: ") + fault.substr(0, fault.find(" (")) + at) + "&body=";
     for (size_t frames = report.frames.size();; --frames) {
         const auto url = prefix + Encode("**What I was doing:** \n\n```\n" + TextOf(report, about, frames) + "```\n");
         if (url.size() <= kLongestURL || !frames) return url;

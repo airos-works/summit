@@ -186,7 +186,7 @@ public:
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
     void updateAvailable(const std::string& version, const std::string& page) override;
-    void showCrashReport(const std::string& report, const std::string& form) override;
+    void showCrashReport(const char* title, const std::string& report, const std::string& form) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void sidebarChanged(WebKitWebView*, const std::string& title) override;
     void containersChanged() override;
