@@ -301,7 +301,7 @@ bool BrowserWindow::SelectionResult(const BMessage& message)
 void BrowserWindow::EmailPageAddress()
 {
     auto* tab = ActiveTab();
-    const auto address = tab ? SharingAddress(*tab, true) : std::string();
+    const auto address = tab ? SharingAddress(*tab) : std::string();
     if (address.empty()) {
         fStatus->SetText("This page has no address to send.");
         return;

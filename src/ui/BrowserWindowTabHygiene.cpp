@@ -579,7 +579,7 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
         // Several selected tabs, with the clicked one among them: all of them.
         const bool several = clicked->highlighted || id == fSelected;
         for (const auto& tab : fTabs)
-            if (tab.id == id || (several && (tab.highlighted || tab.id == fSelected))) urls.push_back(SharingAddress(tab, false));
+            if (tab.id == id || (several && (tab.highlighted || tab.id == fSelected))) urls.push_back(SharingAddress(tab));
         const auto text = AddressLines(urls);
         if (text.empty()) return;
         CopyToClipboard(text);

@@ -1424,7 +1424,8 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             if (auto* tab = ActiveTab(); tab && be_clipboard->Lock()) {
                 be_clipboard->Clear();
                 if (BMessage* data = be_clipboard->Data()) {
-                    data->AddData("text/plain", B_MIME_TYPE, tab->url.data(), tab->url.size());
+                    const std::string address = SharingAddress(*tab);
+                    data->AddData("text/plain", B_MIME_TYPE, address.data(), address.size());
                     be_clipboard->Commit();
                 }
                 be_clipboard->Unlock();

@@ -270,6 +270,11 @@ std::shared_ptr<const linkprivacy::Rules> LinkPrivacyService::Rules() const
     return fRules;
 }
 
+std::string LinkPrivacyService::Copied(const std::string& url, bool removeTrackingParameters, bool privateOrTor) const
+{
+    return linkprivacy::CopiedAddress(Rules().get(), url, removeTrackingParameters, privateOrTor);
+}
+
 std::string LinkPrivacyService::CleanForSharing(const std::string& url) const
 {
     return linkprivacy::ForSharing(Rules().get(), url);

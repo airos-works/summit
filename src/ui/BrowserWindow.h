@@ -1298,9 +1298,15 @@ private:
     std::map<std::string, std::pair<char, uint32>, std::less<>> fMenuShortcutDefaults;
     shortcuts::PressAgain fPressAgain;
     // Edit › Copy Address, Copy as Markdown and Copy Link with Highlight
-    // (#644, BrowserWindowCopyLinks.cpp): the address to share (clean when
-    // links lose their tracking parameters, or when clean is set).
-    std::string SharingAddress(const Tab& tab, bool clean) const;
+    // (#644, BrowserWindowCopyLinks.cpp): the tab's address to copy or share,
+    // or "". Each copied address follows one rule (#822): without tracking
+    // parameters where links lose them, and in private windows.
+    std::string SharingAddress(const Tab& tab) const;
+    std::string CopiedAddress(const std::string& url, const Tab* tab) const;
+    bool RemovesTrackingParameters() const;
+    // A link's or the page's copy items in the page menu, with Copy Clean
+    // Link or Copy Original Link where that is another address.
+    void AddCopyAddressItems(BMenu* menu, const Tab& tab, const std::string& url, bool link);
     void CopyPageLink(uint32 what);
     void CopyLinkWithHighlight();
     bool HighlightLinkResult(const BMessage& message);

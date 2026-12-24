@@ -65,8 +65,8 @@ All on by default:
 Edit › Copy Clean Link (Shift+Alt+L, the page's address), the link menu, the
 page menu and the address field's menu copy an address without tracking
 parameters: Brave's navigation and clean-URL lists, plus `utm_*` and the
-common click identifiers. File › Share… (Copy Link, E-mail…) shares the clean
-address too. Pages' own `navigator.share()` data is passed on as the page gave
+common click identifiers. File › Share… (Copy Link, E-mail…) shares the address
+as every other copy gives it (#822, below). Pages' own `navigator.share()` data is passed on as the page gave
 it.
 
 ### Copy Address, Copy as Markdown, Copy Link with Highlight (#644)
@@ -99,10 +99,11 @@ always in private windows); the highlight link always does.
 `src/core/LinkPrivacy.h` decides it: clean while that setting is on and always
 in private and Tor windows, and never with a user name and password; an address
 with nothing to take away comes back character for character. With the setting off
-only Copy Clean Link cleans. GNOME and KDE use it for Copy Address (page, tab,
+only Copy Clean Link cleans. GNOME, KDE and air/OS use it for Copy Address (page, tab,
 bookmark), Copy as Markdown, a link's Copy Link, E-mail Page and Share. Where the
 copy differs from the address, the page's and the link's context menu has **Copy
-Original Address** or **Copy Original Link** as well.
+Original Address** or **Copy Original Link** as well, and Copy Clean Link only
+while the setting is off.
 
 The highlight's terms come from `resources/text-fragment/selection-link.js`,
 run in an isolated world of Summit's own (the page's scripts cannot see or

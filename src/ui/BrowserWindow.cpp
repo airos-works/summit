@@ -6777,8 +6777,7 @@ void BrowserWindow::SharePage()
     if (!tab || !(tab->url.starts_with("https://") || tab->url.starts_with("http://"))) return;
     BMessage share;
     share.AddString("title", tab->title.c_str());
-    // Shared without its tracking parameters (#324).
-    share.AddString("url", LinkPrivacyService::Shared().CleanForSharing(tab->url).c_str());
+    share.AddString("url", SharingAddress(*tab).c_str());
     share.AddInt64("tab", tab->id);
     ShowShareMenu(std::move(share));
 }
@@ -10602,10 +10601,7 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         auto* saveAs = new BMenuItem("Save Linked File As…", withURL(kSaveLinkAs, link, filename.c_str()));
         saveAs->SetEnabled(web);
         menu->AddItem(saveAs);
-        menu->AddItem(new BMenuItem("Copy Link", copy(link)));
-        // Without its tracking parameters (#324).
-        if (link.starts_with("https://") || link.starts_with("http://"))
-            menu->AddItem(new BMenuItem("Copy Clean Link", copy(LinkPrivacyService::Shared().CleanForSharing(link))));
+        AddCopyAddressItems(menu, *tab, link, true);
 #if SUMMIT_MODERN_WEBKIT
         if (!Unrecorded(tab))
             if (auto* send = SendToDeviceMenu("Send Link to Device", link, ShortLabel(message.GetString("link_label", ""), 200))) menu->AddItem(send);
@@ -10720,12 +10716,11 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
             menu->AddItem(new BMenuItem(tracked ? "Stop Tracking Changes" : "Track Changes", track));
         }
 #endif
-        auto* copyAddress = new BMenuItem("Copy Page Address", copy(tab->url));
-        copyAddress->SetEnabled(!DisplayURL(tab->url).empty());
-        menu->AddItem(copyAddress);
-        auto* copyClean = new BMenuItem("Copy Clean Link", copy(LinkPrivacyService::Shared().CleanForSharing(tab->url)));
-        copyClean->SetEnabled(tab->url.starts_with("https://") || tab->url.starts_with("http://"));
-        menu->AddItem(copyClean);
+        if (DisplayURL(tab->url).empty()) {
+            auto* copyAddress = new BMenuItem("Copy Page Address", copy(tab->url));
+            copyAddress->SetEnabled(false);
+            menu->AddItem(copyAddress);
+        } else AddCopyAddressItems(menu, *tab, tab->url, false);
         auto* share = new BMenuItem("Share…", new BMessage(kSharePage));
         share->SetEnabled(tab->url.starts_with("https://") || tab->url.starts_with("http://"));
         menu->AddItem(share);
