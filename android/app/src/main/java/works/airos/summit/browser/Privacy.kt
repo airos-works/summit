@@ -562,6 +562,11 @@ class Privacy private constructor(private val appContext: Context, private val b
       handler.postDelayed({ updateLinkLists() }, wait * 1000)
       return
     }
+    val wait = SummitCore.scheduledConnectionWait()
+    if (wait > 0) {
+      handler.postDelayed({ updateLinkLists() }, wait * 1000)
+      return
+    }
     Thread({
       val error = PrivacyNative.updateLinkLists(linkListDir)
       handler.post {

@@ -562,6 +562,7 @@ SUMMIT_PRIVACY_JNI(jlong, revocationCheckDelay)(JNIEnv* env, jclass, jstring dir
     const std::filesystem::path directory = ToString(env, directoryString);
     const int64_t now = std::time(nullptr);
     if (!refresh) return summit::revocations::NextCheck(directory, now) - now;
+    if (summit::ScheduledConnectionsWait()) return summit::kScheduledConnectionWait; // only Tor tabs (#831)
     std::error_code code;
     std::filesystem::create_directories(directory, code);
     if (code) return 30 * 60;

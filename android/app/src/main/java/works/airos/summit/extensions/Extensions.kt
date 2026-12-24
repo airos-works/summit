@@ -1274,8 +1274,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private val updateRequested = HashMap<String, Long>()
   private val updateTick = object : Runnable {
     override fun run() {
-      updateRound(manual = false)
-      handler.postDelayed(this, SummitCore.updateCheckDelaySeconds(false) * 1000L)
+      val wait = SummitCore.scheduledConnectionWait()
+      if (wait == 0L) updateRound(manual = false)
+      handler.postDelayed(this, if (wait > 0) wait * 1000 else SummitCore.updateCheckDelaySeconds(false) * 1000L)
     }
   }
 

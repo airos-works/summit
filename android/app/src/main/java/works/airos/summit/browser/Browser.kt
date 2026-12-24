@@ -691,10 +691,14 @@ class Browser private constructor(private val appContext: Context) {
     val index = after?.let { tabs.indexOf(it) + 1 } ?: tabs.size
     // After the pinned tabs, as Chrome opens them.
     tabs.add(index.coerceIn(tabs.count { it.pinned }, tabs.size), tab)
+    tellOnlyTor()
     if (select) select(tab, focusWindow = focusWindow)
     sessionChanged(tab)
     return tab
   }
+
+  /** Lists and update checks wait while there are only Tor tabs (#831). Other new tabs are of their opener's kind. */
+  private fun tellOnlyTor() = SummitCore.setOnlyTorTabs(tabs.isNotEmpty() && tabs.all { it.tor })
 
   fun showToolbars() = hideToolbars(false)
 
@@ -1095,6 +1099,7 @@ class Browser private constructor(private val appContext: Context) {
     }
     if (tabs.none { it.private && !it.isolated }) endPrivateBrowsing()
     if (tabs.none { it.tor }) endTorBrowsing()
+    tellOnlyTor()
     // A selection posts a sync. Publish the final state here, before answering an extension.
     handler.removeCallbacks(syncTabState)
     extensions.syncTabs()

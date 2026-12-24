@@ -111,6 +111,9 @@ object SummitCore {
   @JvmStatic external fun answerOwnConnections(allow: Boolean)
   /** "" when Summit may make the connection, or why not. */
   @JvmStatic external fun ownConnectionOff(id: String): String
+  /** While all open tabs are Tor tabs, scheduled requests wait (#831): the seconds until they look again, 0 when they need not. */
+  @JvmStatic external fun setOnlyTorTabs(only: Boolean)
+  @JvmStatic external fun scheduledConnectionWait(): Long
   @JvmStatic external fun userAgentPresets(): String
   @JvmStatic external fun backgroundUserAgent(): String
   @JvmStatic external fun updateCheckDelaySeconds(first: Boolean): Int

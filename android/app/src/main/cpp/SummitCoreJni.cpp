@@ -1013,6 +1013,18 @@ SUMMIT_JNI(jstring, ownConnectionOff)(JNIEnv* env, jclass, jstring idString)
     return ToJava(env, summit::OwnConnectionAllowed(id) ? std::string() : summit::OwnConnectionOffText(id));
 }
 
+// Whether all open tabs are Tor tabs: scheduled requests wait then (#831).
+SUMMIT_JNI(void, setOnlyTorTabs)(JNIEnv*, jclass, jboolean only)
+{
+    summit::SetOnlyTorWindows(only);
+}
+
+// The seconds after which a scheduled request looks again; 0: it can go out.
+SUMMIT_JNI(jlong, scheduledConnectionWait)(JNIEnv*, jclass)
+{
+    return summit::ScheduledConnectionsWait() ? summit::kScheduledConnectionWait : 0;
+}
+
 namespace {
 const std::string androidReleaseBase = "https://github.com/airos-works/summit/releases/download/latest-android/";
 std::atomic<bool> cancelAndroidDownload { false };

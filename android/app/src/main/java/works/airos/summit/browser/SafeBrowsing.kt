@@ -20,7 +20,12 @@ class SafeBrowsing(private val context: Context, private val blocker: ContentBlo
   private val handler = Handler(Looper.getMainLooper())
   private val worker = Executors.newSingleThreadExecutor { Thread(it, "Site warning lists") }
   private val directory = Profiles.directory(context).resolve("SafeBrowsing").absolutePath
-  private val refresh = Runnable { updateNow() }
+  private val refresh = object : Runnable {
+    override fun run() {
+      val wait = SummitCore.scheduledConnectionWait()
+      if (wait > 0) handler.postDelayed(this, wait * 1000) else updateNow()
+    }
+  }
   private val certificates = object : Runnable {
     override fun run() {
       worker.execute {
