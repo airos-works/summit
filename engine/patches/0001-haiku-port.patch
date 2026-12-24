@@ -134443,7 +134443,7 @@ index 0000000000000000000000000000000000000000..71c814f769e44e6d35dade5c478e44fc
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c416135e1a6af 100644
+index 6f34cfb3d6ed016a19258a41816e11aa0f952187..fe735287564f6c80258533528c081a4f473df18d 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,479 @@
@@ -135070,8 +135070,8 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
  {
 -    ensureOnMainThread(WTF::move(task));
 +    ensureOnMainThread(std::move(task));
-+}
-+
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void CurlRequest::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
 +{
@@ -135115,9 +135115,9 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
 +        if (!isCompletedOrCancelled() && m_curlHandle)
 +            m_curlHandle->setTimeout(stallTimeout);
 +    });
- }
++}
 +#endif
- 
++
  void CurlRequest::runOnWorkerThreadIfRequired(Function<void()>&& task)
  {
      if (isMainThread())
@@ -135630,7 +135630,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -486,8 +1441,35 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -486,8 +1441,41 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -135651,6 +135651,12 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
 +#endif
          auto type = (result == CURLE_OPERATION_TIMEDOUT && timeoutInterval()) ? ResourceError::Type::Timeout : ResourceError::Type::General;
          auto resourceError = ResourceError(result, m_request.url(), type);
++        // Curl gives a refused tunnel the code of a broken or missing
++        // connection, as if it were the site's fault (Summit #923).
++        if (result == CURLE_RECV_ERROR || result == CURLE_COULDNT_CONNECT) {
++            if (auto status = m_curlHandle->getHttpConnectCode(); status && *status >= 400)
++                resourceError = ResourceError::tunnelRefusedByProxy(static_cast<int>(*status), m_request.url());
++        }
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +        // A provider the user chose does not fall back to the system
 +        // resolver (#338): the page says secure DNS is unavailable.
@@ -135666,7 +135672,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -505,13 +1487,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -505,13 +1493,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -135798,7 +135804,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -555,10 +1655,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -555,10 +1661,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -135813,7 +135819,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -566,10 +1669,11 @@ void CurlRequest::setupPUT()
+@@ -566,10 +1675,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -135826,7 +135832,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -634,6 +1738,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -634,6 +1744,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -135915,7 +135921,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -655,6 +1841,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -655,6 +1847,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -135973,7 +135979,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..b9486a35a8d98fb89bd909230f2c4161
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -670,6 +1907,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -670,6 +1913,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -138397,11 +138403,17 @@ index 7f8a40fe438d4a859f1aae16d0c4f3c61de9eb5c..9b6fb7622056608976a53d0381a627cb
                  ipAddresses.append(canonicalizeIPv6Address(dataSpan));
              }
 diff --git a/Source/WebCore/platform/network/curl/ResourceError.h b/Source/WebCore/platform/network/curl/ResourceError.h
-index ace8e48724354162cc202326ce1e8ea301e5d3db..20f9dea60e3d4834c4fab0ec739b1bbfaf481e4a 100644
+index ace8e48724354162cc202326ce1e8ea301e5d3db..712194a8f9640a4dfdb8a5ba1ca7f5723a21550e 100644
 --- a/Source/WebCore/platform/network/curl/ResourceError.h
 +++ b/Source/WebCore/platform/network/curl/ResourceError.h
-@@ -57,7 +57,7 @@ public:
+@@ -55,9 +55,13 @@ public:
  
+     WEBCORE_EXPORT ResourceError(int curlCode, const URL& failingURL, Type = Type::General);
+ 
++    // The proxy answered, and opened no tunnel to the https server (Summit #923).
++    // The error's code is the HTTP status of that answer.
++    WEBCORE_EXPORT static ResourceError tunnelRefusedByProxy(int httpStatus, const URL& failingURL);
++
      WEBCORE_EXPORT bool isCertificationVerificationError() const;
  
 -    ErrorRecoveryMethod errorRecoveryMethod() const { return ErrorRecoveryMethod::NoRecovery; }
@@ -138410,10 +138422,32 @@ index ace8e48724354162cc202326ce1e8ea301e5d3db..20f9dea60e3d4834c4fab0ec739b1bbf
      static bool platformCompare(const ResourceError& a, const ResourceError& b);
  
 diff --git a/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp b/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp
-index 58ed88ac89507470c94ade2ef6bfd87e3074940e..beadf893687165da34c217412137382717889921 100644
+index 58ed88ac89507470c94ade2ef6bfd87e3074940e..3b78c20bd450f6013e7c6df0ee4d8c78c5ea3dac 100644
 --- a/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp
 +++ b/Source/WebCore/platform/network/curl/ResourceErrorCurl.cpp
-@@ -78,6 +78,35 @@ bool ResourceError::isCertificationVerificationError() const
+@@ -29,6 +29,7 @@
+ #if USE(CURL)
+ 
+ #include "CurlContext.h"
++#include <wtf/text/MakeString.h>
+ 
+ namespace WebCore {
+ 
+@@ -43,6 +44,13 @@ ResourceError::ResourceError(int curlCode, const URL& failingURL, Type type)
+ {
+ }
+ 
++static constexpr auto proxyRefusalDomain = "SummitProxyRefusal"_s;
++
++ResourceError ResourceError::tunnelRefusedByProxy(int httpStatus, const URL& failingURL)
++{
++    return { proxyRefusalDomain, httpStatus, failingURL, makeString("The proxy opened no connection (HTTP status "_s, httpStatus, ')') };
++}
++
+ ResourceError ResourceError::fromIPCData(std::optional<IPCData>&& ipcData)
+ {
+     if (!ipcData)
+@@ -78,6 +86,40 @@ bool ResourceError::isCertificationVerificationError() const
      return domain() == curlErrorDomain() && errorCode() == CURLE_PEER_FAILED_VERIFICATION;
  }
  
@@ -138441,6 +138475,11 @@ index 58ed88ac89507470c94ade2ef6bfd87e3074940e..beadf893687165da34c2174121373827
 +        }
 +    } else if (domain() == errorDomainWebKitNetwork)
 +        recoverable = errorCode() == errorCodeHTTPSUpgradeRedirectLoop;
++    else if (domain() == proxyRefusalDomain) {
++        // It looks like this when a site behind the proxy has no https. A
++        // proxy that wants a name and password would want them for http too.
++        recoverable = errorCode() != 407;
++    }
 +    if (type() == Type::Timeout)
 +        recoverable = true;
 +    return recoverable ? ErrorRecoveryMethod::HTTPFallback : ErrorRecoveryMethod::NoRecovery;
@@ -162995,7 +163034,7 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..76e5e4cc20551b1ff5465f204453eee9
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b0207868fbea 100644
+index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..f54bf81b76bd6839bff1b549ecc2e4a07dcc00ee 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,34 @@
@@ -163716,7 +163755,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -476,9 +948,100 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
+@@ -476,9 +948,101 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
      });
  }
  
@@ -163724,9 +163763,10 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
 +void NetworkDataTaskCurl::failForRefusedTunnel()
  {
 -    m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
++    int status = m_response.httpStatusCode();
 +    cancel();
 +    if (m_client)
-+        m_client->didCompleteWithError(ResourceError { CURLE_COULDNT_CONNECT, firstRequest().url() });
++        m_client->didCompleteWithError(ResourceError::tunnelRefusedByProxy(status, firstRequest().url()));
 +}
 +
 +// The name and password that the proxy gets with a request (Summit #882).
@@ -163819,7 +163859,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
          if (m_state == State::Canceling || m_state == State::Completed)
              return;
  
-@@ -489,11 +1052,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,11 +1053,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -163844,7 +163884,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
              return;
          }
  
-@@ -501,6 +1073,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +1074,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -163884,7 +163924,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +1128,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +1129,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -163925,7 +163965,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1169,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1170,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -163999,7 +164039,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1244,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1245,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -164079,7 +164119,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..fdc7a999d0e64d927d23a058c260b020
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1329,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1330,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -323385,7 +323425,7 @@ index ad99d13ee86ab5b1bfa76125a069813f66f59613..315a636175e399596a475029518a88d1
      // Windows
      DispatchWindowsEvent(WebKit::WebExtensionEventListenerType type, std::optional<WebKit::WebExtensionWindowParameters> windowParameters)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
-index 00212609509daf15bbe78507d16f02c2cf36acae..a388b65ec00f98a66a4bfa6a27c59a24fac0111a 100644
+index 00212609509daf15bbe78507d16f02c2cf36acae..1fd003164002105e286e866e343a9ae7f94740b4 100644
 --- a/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionControllerProxy.cpp
 @@ -37,10 +37,21 @@
@@ -324486,7 +324526,7 @@ index 00212609509daf15bbe78507d16f02c2cf36acae..a388b65ec00f98a66a4bfa6a27c59a24
      }
  
      // For each loaded extension, install a callback that fires only when an error's sourceURL
-@@ -334,17 +1330,153 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
+@@ -334,17 +1330,155 @@ void WebExtensionControllerProxy::addTestListenersToContext(WebExtensionContextP
  static WebExtensionFrameParameters toFrameParameters(WebFrame& frame, const URL& url, bool includeDocumentIdentifier = true)
  {
      auto parentFrameIdentifier = WebExtensionFrameConstants::NoneIdentifier;
@@ -324618,6 +324658,8 @@ index 00212609509daf15bbe78507d16f02c2cf36acae..a388b65ec00f98a66a4bfa6a27c59a24
 +        default: break;
 +        }
 +    }
++    if (domain == "SummitProxyRefusal"_s)
++        return "net::ERR_TUNNEL_CONNECTION_FAILED"_s;
 +    // libsoup (WPE): GLib error domains.
 +    if (domain == "g-resolver-error-quark"_s)
 +        return "net::ERR_NAME_NOT_RESOLVED"_s;
@@ -324642,7 +324684,7 @@ index 00212609509daf15bbe78507d16f02c2cf36acae..a388b65ec00f98a66a4bfa6a27c59a24
  void WebExtensionControllerProxy::didStartProvisionalLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -358,7 +1490,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
+@@ -358,7 +1492,11 @@ void WebExtensionControllerProxy::didCommitLoadForFrame(WebPage& page, WebFrame&
      if (!hasLoadedContexts())
          return;
  
@@ -324655,7 +324697,7 @@ index 00212609509daf15bbe78507d16f02c2cf36acae..a388b65ec00f98a66a4bfa6a27c59a24
  }
  
  void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
-@@ -369,6 +1505,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
+@@ -369,6 +1507,27 @@ void WebExtensionControllerProxy::didFinishLoadForFrame(WebPage& page, WebFrame&
      WebProcess::singleton().send(Messages::WebExtensionController::DidFinishLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
  
@@ -324683,7 +324725,7 @@ index 00212609509daf15bbe78507d16f02c2cf36acae..a388b65ec00f98a66a4bfa6a27c59a24
  void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& frame, const URL& url)
  {
      if (!hasLoadedContexts())
-@@ -376,6 +1533,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
+@@ -376,6 +1535,7 @@ void WebExtensionControllerProxy::didFailLoadForFrame(WebPage& page, WebFrame& f
  
      WebProcess::singleton().send(Messages::WebExtensionController::DidFailLoadForFrame(page.webPageProxyIdentifier(), toFrameParameters(frame, url), WallTime::now()), identifier());
  }
@@ -325909,10 +325951,10 @@ index 0000000000000000000000000000000000000000..8632934ea2d621688b51df26a89089f2
 +#endif // ENABLE(WK_WEB_EXTENSIONS)
 diff --git a/Source/WebKit/WebProcess/Extensions/WebExtensionWebRequestFilter.cpp b/Source/WebKit/WebProcess/Extensions/WebExtensionWebRequestFilter.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..36b008aaeebf95e674a764bd38a4f1b4f145e060
+index 0000000000000000000000000000000000000000..0462ce18ed4c61207c5b0c6c5cc7c14a339806d0
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/Extensions/WebExtensionWebRequestFilter.cpp
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,293 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -325979,6 +326021,8 @@ index 0000000000000000000000000000000000000000..36b008aaeebf95e674a764bd38a4f1b4
 +        return pick("net::ERR_TIMED_OUT"_s, "NS_ERROR_NET_TIMEOUT"_s);
 +    if (error.isAccessControl())
 +        return pick("net::ERR_FAILED"_s, "NS_ERROR_DOM_BAD_URI"_s);
++    if (error.domain() == "SummitProxyRefusal"_s)
++        return pick("net::ERR_TUNNEL_CONNECTION_FAILED"_s, "NS_ERROR_PROXY_CONNECTION_REFUSED"_s);
 +    if (error.domain() == "CurlErrorDomain"_s) {
 +        // libcurl's CURLcode.
 +        switch (error.errorCode()) {
