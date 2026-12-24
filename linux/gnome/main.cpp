@@ -509,8 +509,8 @@ void Activate(GApplication* application, gpointer)
     g_application_hold(application);
     Browser::shared().extensions().openAtStartup([application](const std::string& url) {
         awaitingFirstWindow = false;
-        if (!url.empty()) NewWindow(application, false, url.c_str());
-        else OpenFirstWindows(application);
+        if (url.empty()) OpenFirstWindows(application);
+        else if (!Browser::shared().openLastSessionWith(url)) NewWindow(application, false, url.c_str());
         g_application_release(application);
     });
 }

@@ -1622,6 +1622,10 @@ public:
     // the new window would become the session and those tabs be lost (#978).
     // True when they opened.
     bool openLastSessionFirst();
+    // The page an extension sets for the start (chrome_settings_overrides):
+    // beside the last session, not in place of it, and not again when one of
+    // the session's tabs is on its site. False without a session.
+    bool openLastSessionWith(const std::string& startPage);
     // As that, for a new window asked for while only private windows or web
     // apps' are open: not when this run had normal windows already (they were
     // closed on purpose and are in Recently Closed).

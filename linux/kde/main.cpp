@@ -948,7 +948,7 @@ int main(int argc, char** argv)
     } else if (urls.empty())
         Browser::shared().extensions().openAtStartup([](const std::string& url) {
             if (url.empty()) openFirstWindows();
-            else newWindow(false, url);
+            else if (!Browser::shared().openLastSessionWith(url)) newWindow(false, url);
         });
     if (!urls.empty())
         openUrls(urls);

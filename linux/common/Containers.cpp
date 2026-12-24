@@ -9,6 +9,7 @@
 #include "Browser.h"
 
 #include "core/ContainerRules.h"
+#include "core/LinkPrivacy.h"
 #include "core/LogText.h"
 
 #include <nlohmann/json.hpp>
@@ -691,6 +692,21 @@ bool Browser::openLastSessionFirst()
     fSessionTaken = true;
     sessionWindowsOpener(session);
     return anyNormal();
+}
+
+bool Browser::openLastSessionWith(const std::string& startPage)
+{
+    if (!openLastSessionFirst())
+        return false;
+    // The start saved it with the session the last time, perhaps under the
+    // address it leads to.
+    for (const auto& window : fWindows)
+        for (const auto& tab : window->tabs())
+            if (tab->restorableURL() == startPage || summit::linkprivacy::SameSite(tab->restorableURL(), startPage))
+                return true;
+    if (auto* window = outsideWindow())
+        window->newTab(startPage, false);
+    return true;
 }
 
 Window* Browser::newNormalWindow()
