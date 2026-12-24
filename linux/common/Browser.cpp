@@ -8736,6 +8736,18 @@ void Browser::setNetworkPaused(const std::string& reason)
     // Every session but Tor's: the profile's and containers', private and
     // off-the-record visits'.
     refreshNetworkSettings();
+    if (!fSync)
+        return;
+    if (!reason.empty()) {
+        // One that runs has its way from before. The next is told why not.
+        if (fSync->GetStatus().busy) {
+            fSyncStopped = true;
+            fSync->Cancel();
+        }
+    } else if (std::exchange(fSyncStopped, false)) {
+        fSync->SyncNow();
+        wakeSync();
+    }
 }
 
 void Browser::continueWithoutVpn()

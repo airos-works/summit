@@ -2486,6 +2486,7 @@ private:
     std::unique_ptr<Vpn> fVpn;
     std::string fVpnTimeZone;
     std::string fNetworkPaused;
+    bool fSyncStopped = false; // by the pause: it goes on after it
     bool fNetworkLockWaived = false;
     void setNetworkPaused(const std::string&);
     std::unique_ptr<AutoFill> fAutoFill;
