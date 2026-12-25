@@ -3093,6 +3093,24 @@ index 61090e7ad6e29a7157ac6898c48f7a22a2440179..b4b0fce4919edba91db242d95da37229
              fields.year = clampTo<int32_t>(y);
          }
      }
+diff --git a/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp b/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp
+index 646ee216906a26a7db949ed6cf7c481706af6296..9943692a6618e01b34f2fc41ffdb6c906d1301f1 100644
+--- a/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp
++++ b/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp
+@@ -508,7 +508,13 @@ JSC_DEFINE_HOST_FUNCTION(temporalPlainDateTimePrototypeFuncToJSON, (JSGlobalObje
+     if (!plainDateTime) [[unlikely]]
+         return throwVMTypeError(globalObject, scope, "Temporal.PlainDateTime.prototype.toJSON called on value that's not a PlainDateTime"_s);
+ 
++#if USE(SUMMIT)
++    // JSON uses automatic precision and the same calendar annotation as
++    // toString() without options. It never calls a user-provided method.
++    RELEASE_AND_RETURN(scope, JSValue::encode(jsString(vm, plainDateTime->toString(globalObject, jsUndefined()).impl())));
++#else
+     return JSValue::encode(jsString(vm, plainDateTime->toString().impl()));
++#endif
+ }
+ 
+ // https://tc39.es/proposal-temporal/#sup-temporal.plaindatetime.prototype.tolocalestring
 diff --git a/Source/JavaScriptCore/runtime/VMTraps.cpp b/Source/JavaScriptCore/runtime/VMTraps.cpp
 index 03d1091919def2aa0bfd5a9fe20e21481d41b3e9..0b9e7ab42ff1e130e91c44159c9a5529bfd5ba4b 100644
 --- a/Source/JavaScriptCore/runtime/VMTraps.cpp
