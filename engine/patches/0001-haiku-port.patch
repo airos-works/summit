@@ -177759,7 +177759,7 @@ index 0000000000000000000000000000000000000000..6b5d02a6575f88c37652129def37e82d
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a4e6fa4dc 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b057474f8e7 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -178545,7 +178545,25 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
          if (request.url().protocolIsInHTTPFamily()) {
              m_networkLoadMetrics.fetchStart = { };
              m_networkLoadMetrics.responseEnd = { };
-@@ -1093,6 +1617,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1071,9 +1595,17 @@ void NetworkDataTaskSoup::didRequestNextPart(GRefPtr<GInputStream>&& inputStream
+     m_inputStream = WTF::move(inputStream);
+     auto* headers = soup_multipart_input_stream_get_headers(m_multipartInputStream.get());
+     auto contentType = String::fromLatin1(soup_message_headers_get_one(headers, "Content-Type"));
++#if USE(SUMMIT)
++    // Every part comes over the connection of the whole answer. Without its
++    // address space the local network check refuses the part (#1163).
++    auto addressSpace = m_response.ipAddressSpace();
++#endif
+     m_response = ResourceResponse(URL { m_firstRequest.url() }, extractMIMETypeFromMediaType(contentType),
+         soup_message_headers_get_content_length(headers), extractCharsetFromMediaType(contentType).toString());
+     m_response.updateFromSoupMessageHeaders(headers);
++#if USE(SUMMIT)
++    m_response.setIPAddressSpace(addressSpace);
++#endif
+     dispatchDidReceiveResponse();
+ }
+ 
+@@ -1093,6 +1625,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -178562,7 +178580,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
      task->didGetHeaders();
  }
  
-@@ -1291,6 +1825,36 @@ void NetworkDataTaskSoup::didWriteBodyData(uint64_t bytesSent)
+@@ -1291,6 +1833,36 @@ void NetworkDataTaskSoup::didWriteBodyData(uint64_t bytesSent)
      m_client->didSendData(m_bodyDataTotalBytesSent, soup_message_headers_get_content_length(soup_message_get_request_headers(m_soupMessage.get())));
  }
  
@@ -178599,7 +178617,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
  void NetworkDataTaskSoup::download()
  {
      ASSERT(isDownload());
-@@ -1303,9 +1867,22 @@ void NetworkDataTaskSoup::download()
+@@ -1303,9 +1875,22 @@ void NetworkDataTaskSoup::download()
      }
  
      auto downloadDestinationPath = makeUTF8CString(m_pendingDownloadLocation);
@@ -178623,7 +178641,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
      if (m_allowOverwriteDownload)
          outputStream = adoptGRef(g_file_replace(m_downloadDestinationFile.get(), nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
      else
-@@ -1317,6 +1894,22 @@ void NetworkDataTaskSoup::download()
+@@ -1317,6 +1902,22 @@ void NetworkDataTaskSoup::download()
  
      auto intermediatePath = makeUTF8CString(makeString(m_pendingDownloadLocation, ".wkdownload"_s));
      m_downloadIntermediateFile = gFileNewForPath(intermediatePath);
@@ -178646,7 +178664,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
      outputStream = adoptGRef(g_file_replace(m_downloadIntermediateFile.get(), nullptr, TRUE, G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
      if (!outputStream) {
          didFailDownload(downloadDestinationError(m_response, String::fromUTF8(error->message)));
-@@ -1371,6 +1964,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1972,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -178667,7 +178685,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1989,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1997,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -178683,7 +178701,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1414,6 +2025,9 @@ void NetworkDataTaskSoup::cleanDownloadFiles()
+@@ -1414,6 +2033,9 @@ void NetworkDataTaskSoup::cleanDownloadFiles()
          m_downloadDestinationFile = nullptr;
      }
      if (m_downloadIntermediateFile) {
@@ -178693,7 +178711,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
          g_file_delete(m_downloadIntermediateFile.get(), nullptr, nullptr);
          m_downloadIntermediateFile = nullptr;
      }
-@@ -1472,6 +2086,34 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +2094,34 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -178728,7 +178746,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
      task->didStartRequest();
  }
  
-@@ -1495,6 +2137,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
+@@ -1495,6 +2145,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
  void NetworkDataTaskSoup::protocolUpgradedViaHSTS(SoupMessage* soupMessage)
  {
      m_response = ResourceResponse::syntheticRedirectResponse(m_currentRequest.url(), soupURIToURL(soup_message_get_uri(soupMessage)));
@@ -178739,7 +178757,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a
      continueHTTPRedirection();
  }
  
-@@ -1543,6 +2189,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +2197,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
