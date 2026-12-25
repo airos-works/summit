@@ -40583,16 +40583,23 @@ index ed92a7d0368d870ccfbd853f9687b127dd1cabb3..e95d7e659262095e2b420c73cf1fe839
      String customCSSText(const CSS::SerializationContext&) const;
      bool customTraverseSubresources(NOESCAPE const Function<bool(const CachedResource&)>&) const;
 diff --git a/Source/WebCore/css/CSSFontSelector.cpp b/Source/WebCore/css/CSSFontSelector.cpp
-index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b352f940bb 100644
+index 08337405b9191f230f99ac980180a24b5e931039..34966fcc71be2a41e31512c769ea75a3ec3a754e 100644
 --- a/Source/WebCore/css/CSSFontSelector.cpp
 +++ b/Source/WebCore/css/CSSFontSelector.cpp
-@@ -57,11 +57,199 @@
+@@ -57,11 +57,311 @@
  #include <wtf/Ref.h>
  #include <wtf/SetForScope.h>
  #include <wtf/text/AtomString.h>
 +#if USE(SUMMIT)
 +#include "CSSFontFamilyNameValue.h"
 +#include "CSSSerializationContext.h"
++#include "ComposedTreeIterator.h"
++#include "ContainerNodeInlines.h"
++#include "StyleDocumentScope.h"
++#include "PseudoElement.h"
++#include "RenderElement.h"
++#include "StyleComputedStyle+GettersInlines.h"
++#include <wtf/HashMap.h>
 +#include <wtf/WeakHashMap.h>
 +#endif
  
@@ -40783,10 +40790,115 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
 +}
 +#endif
 +
++#if USE(SUMMIT)
++// Upstream restyles the whole document for every web font that arrives: on a
++// phone nytimes.com spent 13 x 300 ms on elements that keep the style they
++// have. Here only the elements are invalidated whose fonts can come from the
++// face, in their own style or a pseudo-element's (Summit #1188). Everything
++// is restyled as before when that can't be told.
++// SUMMIT_FONT_LOAD_RESTYLE=all restyles everything; =verify also restyles
++// everything afterwards and reports differences.
++void summitVerifyStyleInvalidationHaiku(Document&);
++
++static CSSFontFace* s_loadedFontFaceHaiku;
++
++static const char* fontLoadRestyleModeHaiku()
++{
++    static const char* mode = [] {
++        const char* value = getenv("SUMMIT_FONT_LOAD_RESTYLE");
++        return value ? value : "";
++    }();
++    return mode;
++}
++
++static bool descriptionMayUseFaceHaiku(CSSFontSelector& selector, const FontCascadeDescription& description, CSSFontFace& face, const AtomString& family)
++{
++    if (!descriptionMayUseFamilyHaiku(selector, description, family))
++        return false;
++    // A face that failed is no longer chosen from, which can change the choice for every weight and style.
++    if (face.status() == CSSFontFace::Status::Failure || description.variantCaps() != FontVariantCaps::Normal)
++        return true;
++    for (unsigned i = 0; i < description.familyCount(); ++i) {
++        auto& candidate = description.familyAt(i);
++        if (candidate.isGeneric() && (candidate.name == mathFamily.get() || candidate.name == standardFamily.get()))
++            return true;
++    }
++    RefPtr chosen = selector.cssFontFaceSet().fontFace(description.fontSelectionRequest(), FontVariantCaps::Normal, family);
++    if (!chosen)
++        return true;
++    return chosen->constituentFaces().containsIf([&](auto& constituent) {
++        return constituent.ptr() == &face;
++    });
++}
++
++// Called for a font selector's fontsNeedUpdate(). False when everything has to be restyled.
++bool summitRestyleForLoadedFontHaiku(Document& document, FontSelector& fontSelector)
++{
++    RefPtr face = s_loadedFontFaceHaiku;
++    RefPtr selector = dynamicDowncast<CSSFontSelector>(fontSelector);
++    if (!face || !selector || !fontLoadFamilyVersionsEnabledHaiku() || !strcmp(fontLoadRestyleModeHaiku(), "all"))
++        return false;
++    auto family = summitFontFaceFamilyNameHaiku(*face);
++    if (family.isNull() || document.backForwardCacheState() != Document::NotInBackForwardCache || !document.renderView() || document.hasPendingFullStyleRebuild())
++        return false;
++
++    // Styles share their descriptions.
++    HashMap<const FontCascadeDescription*, bool> known;
++    auto uses = [&](const Style::ComputedStyle& style) {
++        auto usesOwn = [&](const Style::ComputedStyle& style) {
++            auto& description = style.fontDescription();
++            return known.ensure(&description, [&] {
++                return descriptionMayUseFaceHaiku(*selector, description, *face, family);
++            }).iterator->value;
++        };
++        if (usesOwn(style))
++            return true;
++        for (auto& pseudoStyle : style.pseudoElementStyles().values()) {
++            if (pseudoStyle && usesOwn(*pseudoStyle))
++                return true;
++        }
++        return false;
++    };
++    auto pseudoElementUses = [&](PseudoElement* pseudoElement) {
++        CheckedPtr renderer = pseudoElement ? pseudoElement->renderer() : nullptr;
++        return renderer && uses(renderer->style());
++    };
++
++    CheckedPtr documentStyle = document.initialContainingBlockStyle();
++    if (!documentStyle || uses(*documentStyle))
++        return false;
++
++    Vector<Ref<Element>> elements;
++    unsigned total = 0;
++    for (Ref node : composedTreeDescendants(document)) {
++        RefPtr element = dynamicDowncast<Element>(node);
++        if (!element)
++            continue;
++        ++total;
++        CheckedPtr style = element->renderOrDisplayContentsStyle();
++        CheckedPtr computedStyle = element->existingComputedStyle();
++        // Animations can bring in fonts that the style doesn't name.
++        if (element->mayHaveKeyframeEffects() || (style && uses(*style)) || (computedStyle && computedStyle != style && uses(*computedStyle))
++            || pseudoElementUses(element->beforePseudoElement()) || pseudoElementUses(element->afterPseudoElement()))
++            elements.append(element.releaseNonNull());
++    }
++
++    document.styleScope().invalidateMatchedDeclarationsCache();
++    for (auto& element : elements)
++        element->invalidateStyle();
++
++    if (fontLoadTraceHaiku())
++        WTFLogAlways("Summit font load: restyles %zu of %u elements for %s, url %s\n", elements.size(), total, makeUTF8CString(family.string()).legacyCStringPointer(), makeUTF8CString(String { document.url().string() }.left(80)).legacyCStringPointer());
++    if (!strcmp(fontLoadRestyleModeHaiku(), "verify"))
++        summitVerifyStyleInvalidationHaiku(document);
++    return true;
++}
++#endif
++
  static unsigned fontSelectorId;
  
  Ref<CSSFontSelector> CSSFontSelector::create(ScriptExecutionContext& context)
-@@ -93,6 +281,13 @@ CSSFontSelector::~CSSFontSelector()
+@@ -93,6 +393,13 @@ CSSFontSelector::~CSSFontSelector()
  
      clearFonts();
  
@@ -40800,7 +40912,7 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
      if (CheckedPtr fontCascadeCache = FontCascadeCache::forCurrentThreadIfNotDestroyed())
          fontCascadeCache->removeFontSelector(*this);
  }
-@@ -125,8 +320,17 @@ void CSSFontSelector::emptyCaches()
+@@ -125,8 +432,17 @@ void CSSFontSelector::emptyCaches()
  void CSSFontSelector::buildStarted()
  {
      m_buildIsUnderway = true;
@@ -40818,7 +40930,7 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
  
      ASSERT(m_cssConnectionsPossiblyToRemove.isEmpty());
      ASSERT(m_cssConnectionsEncounteredDuringBuild.isEmpty());
-@@ -147,12 +351,32 @@ void CSSFontSelector::buildCompleted()
+@@ -147,12 +463,32 @@ void CSSFontSelector::buildCompleted()
  
      m_buildIsUnderway = false;
  
@@ -40852,7 +40964,7 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
      }
  
      for (auto& item : m_stagingArea)
-@@ -160,6 +384,18 @@ void CSSFontSelector::buildCompleted()
+@@ -160,6 +496,18 @@ void CSSFontSelector::buildCompleted()
      m_cssConnectionsEncounteredDuringBuild.clear();
      m_stagingArea.clear();
      m_cssConnectionsPossiblyToRemove.clear();
@@ -40871,7 +40983,7 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
  }
  
  void CSSFontSelector::addFontFaceRule(StyleRuleFontFace& fontFaceRule, bool isInitiatingElementInUserAgentShadowTree)
-@@ -190,8 +426,36 @@ void CSSFontSelector::addFontFaceRule(StyleRuleFontFace& fontFaceRule, bool isIn
+@@ -190,8 +538,36 @@ void CSSFontSelector::addFontFaceRule(StyleRuleFontFace& fontFaceRule, bool isIn
      if (!srcList->length())
          return;
  
@@ -40908,7 +41020,7 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
  
      fontFace->setFamily(*fontFamily);
      if (fontStyle)
-@@ -305,15 +569,48 @@ void CSSFontSelector::opportunisticallyStartFontDataURLLoading(const FontCascade
+@@ -305,15 +681,53 @@ void CSSFontSelector::opportunisticallyStartFontDataURLLoading(const FontCascade
          face->opportunisticallyStartFontDataURLLoading(trustedType);
  }
  
@@ -40916,7 +41028,7 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
 +#if USE(SUMMIT)
 +// The next version (dispatchInvalidationCallbacks() makes it) changes only the faces of this family.
 +static void recordFamilyVersionHaiku(const ScriptExecutionContext* context, unsigned selectorID, unsigned version, const AtomString& family, ASCIILiteral what)
- {
++{
 +    if (!fontLoadFamilyVersionsEnabledHaiku() || !isMainThread() || !is<Document>(context))
 +        return;
 +    static const bool trace = [] {
@@ -40936,9 +41048,14 @@ index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b3
 +#endif
 +
 +void CSSFontSelector::fontLoaded(CSSFontFace& face)
-+{
+ {
 +#if USE(SUMMIT)
 +    recordFamilyVersionHaiku(m_context.get(), m_uniqueId, m_version + 1, summitFontFaceFamilyNameHaiku(face), "load"_s);
++    if (isMainThread()) {
++        SetForScope loadedFace { s_loadedFontFaceHaiku, &face };
++        dispatchInvalidationCallbacks();
++        return;
++    }
 +#else
 +    UNUSED_PARAM(face);
 +#endif
@@ -42210,7 +42327,7 @@ index 71c4d2e83215eca0b81064a646378b47c7621572..59a640622fbc62dd9f20c17e10035381
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d11d98b1d 100644
+index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247a3548ad9 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -394,6 +394,7 @@
@@ -42221,7 +42338,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  #include <ctime>
  #include <ranges>
  #include <wtf/ASCIICType.h>
-@@ -501,6 +502,25 @@
+@@ -501,6 +502,26 @@
  #define DOCUMENT_RELEASE_LOG(channel, fmt, ...) RELEASE_LOG(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  #define DOCUMENT_RELEASE_LOG_ERROR(channel, fmt, ...) RELEASE_LOG_ERROR(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  
@@ -42234,6 +42351,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
 +#endif
 +
 +bool summitInvalidateElementsWithMissingStyleHaiku(Document&);
++bool summitRestyleForLoadedFontHaiku(Document&, FontSelector&);
 +void summitForgetElementsWithMissingStyleHaiku(Document&);
 +
 +// LocalFrameView.cpp: whether the rendering update's own layout step runs
@@ -42247,7 +42365,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(Document);
-@@ -857,6 +877,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
+@@ -857,6 +878,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
  Document::~Document()
  {
      ASSERT(activeDOMObjectsAreStopped());
@@ -42257,7 +42375,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  
      // RejectedPromiseTracker holds a CheckedRef to us, so it must be destroyed while the CheckedPtr counter is still alive.
      removeRejectedPromiseTracker();
-@@ -2298,10 +2321,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
+@@ -2298,10 +2322,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
          return nullptr;
  
      RefPtr anchorNode = position.anchorNode();
@@ -42271,7 +42389,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      }
  
      bool adjustPosition = false;
-@@ -2768,6 +2791,17 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
+@@ -2768,6 +2792,17 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
  
  void Document::resolveStyle(ResolveStyleType type)
  {
@@ -42289,7 +42407,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
  
      ASSERT_WITH_SECURITY_IMPLICATION(!view() || !view()->isPainting());
-@@ -2818,6 +2852,9 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2818,6 +2853,9 @@ void Document::resolveStyle(ResolveStyleType type)
          if (type == ResolveStyleType::Rebuild) {
              // This may get set again during style resolve.
              m_hasNodesWithMissingStyle = false;
@@ -42299,7 +42417,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  
              auto newStyle = Style::resolveForDocument(*this);
  
-@@ -2837,19 +2874,45 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2837,19 +2875,45 @@ void Document::resolveStyle(ResolveStyleType type)
  
          {
              Style::TreeResolver resolver(*this, WTF::move(m_pendingRenderTreeUpdate));
@@ -42345,7 +42463,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
              }
  
              m_lastStyleUpdateSizeForTesting = styleUpdate ? styleUpdate->size() : 0;
-@@ -2864,12 +2927,48 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2864,12 +2928,48 @@ void Document::resolveStyle(ResolveStyleType type)
                  fontLoader->loadPendingFonts();
  
              if (styleUpdate) {
@@ -42394,7 +42512,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  
          if (m_renderView->needsLayout())
              layoutContext->scheduleLayout();
-@@ -2899,6 +2998,14 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2899,6 +2999,14 @@ void Document::resolveStyle(ResolveStyleType type)
      // Re-evaluate speculation rules after DOM changes that trigger style recalculation.
      // That helps ensure CSS selector matching works correctly.
      considerSpeculationRules();
@@ -42409,7 +42527,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  }
  
  void Document::updateTextRenderer(Text& text, unsigned offsetOfReplacedText, unsigned lengthOfReplacedText)
-@@ -3022,7 +3129,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
+@@ -3022,7 +3130,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
      bool oldIgnore = m_ignorePendingStylesheets;
      m_ignorePendingStylesheets = true;
      // FIXME: This should just invalidate elements with missing styles.
@@ -42421,7 +42539,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
          scheduleFullStyleRebuild();
  
      updateRelevancyOfContentVisibilityElements();
-@@ -3067,13 +3178,27 @@ static bool renderViewStateIsCurrent(const Document& document)
+@@ -3067,13 +3179,27 @@ static bool renderViewStateIsCurrent(const Document& document)
  
  auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Element* context) -> UpdateLayoutResult
  {
@@ -42449,7 +42567,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
                  scheduleFullStyleRebuild();
          }
  
-@@ -3104,8 +3229,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3104,8 +3230,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  result = UpdateLayoutResult::ChangesDone;
          }
  
@@ -42465,7 +42583,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  
          // FIXME: This settings().siteIsolationEnabled() indicates a bug when laying out with site isolation.
          ASSERT(isInStyleInterleavedLayoutForSelfOrAncestor() || renderViewStateIsCurrent(*this) || settings().siteIsolationEnabled());
-@@ -3175,6 +3307,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3175,6 +3308,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  return true;
              };
  
@@ -42475,7 +42593,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
              auto didRunLayout = runForcedLayoutOnSkippedContentIfNeeded();
              if (!didRunLayout && layoutContext->needsLayout(layoutOptions)) {
                  layoutContext->layout(layoutOptions.contains(LayoutOptions::CanDeferUpdateLayerPositions));
-@@ -3182,9 +3317,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3182,9 +3318,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
              }
  
              result = didRunLayout ? UpdateLayoutResult::ChangesDone : result;
@@ -42494,7 +42612,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
          }
      }
  
-@@ -3192,6 +3336,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3192,6 +3337,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
          protect(view())->flushAnyPendingPostLayoutTasks();
  
      m_ignorePendingStylesheets = oldIgnore;
@@ -42509,7 +42627,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      return result;
  }
  
-@@ -3230,6 +3382,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
+@@ -3230,6 +3383,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
  {
      ASSERT_WITH_SECURITY_IMPLICATION(isMainThread());
  
@@ -42522,7 +42640,25 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      // If the stylesheets haven't loaded, just give up and do a full layout ignoring pending stylesheets.
      if (!haveStylesheetsLoaded()) {
          updateLayoutIgnorePendingStylesheets(layoutOptions, &element);
-@@ -3507,6 +3665,9 @@ void Document::createRenderTree()
+@@ -3459,10 +3618,16 @@ RectEdges<std::optional<float>> Document::pageMarginInPixels(int pageIndex, Floa
+     return pageMarginForStyle(*style, pageBoxSizeInPixels);
+ }
+ 
+-void Document::fontsNeedUpdate(FontSelector&)
++void Document::fontsNeedUpdate(FontSelector& fontSelector)
+ {
+     ASSERT_WITH_SECURITY_IMPLICATION(!deletionHasBegun());
++#if USE(SUMMIT)
++    if (!summitRestyleForLoadedFontHaiku(*this, fontSelector))
++        invalidateMatchedPropertiesCacheAndForceStyleRecalc();
++#else
++    UNUSED_PARAM(fontSelector);
+     invalidateMatchedPropertiesCacheAndForceStyleRecalc();
++#endif
+     InspectorInstrumentation::fontDataChanged(*this);
+ }
+ 
+@@ -3507,6 +3672,9 @@ void Document::createRenderTree()
  
      renderView->setIsInWindow(true);
  
@@ -42532,7 +42668,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      resolveStyle(ResolveStyleType::Rebuild);
  
  #if PLATFORM(MAC)
-@@ -3517,6 +3678,8 @@ void Document::createRenderTree()
+@@ -3517,6 +3685,8 @@ void Document::createRenderTree()
  
  void Document::didBecomeCurrentDocumentInFrame()
  {
@@ -42541,7 +42677,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      // FIXME: Set these when the document is created.
      if (!isTopDocument())
          setCrossOriginOpenerPolicy(crossOriginOpenerPolicy());
-@@ -3601,6 +3764,7 @@ void Document::willDetachPage()
+@@ -3601,6 +3771,7 @@ void Document::willDetachPage()
  void Document::attachToCachedFrame(CachedFrameBase& cachedFrame)
  {
      RELEASE_ASSERT(cachedFrame.document() == this);
@@ -42549,7 +42685,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      ASSERT(cachedFrame.view());
      ASSERT(m_backForwardCacheState == Document::InBackForwardCache);
      if (CheckedPtr localFrameView = dynamicDowncast<LocalFrameView>(cachedFrame.view()))
-@@ -3768,8 +3932,13 @@ void Document::willBeRemovedFromFrame()
+@@ -3768,8 +3939,13 @@ void Document::willBeRemovedFromFrame()
  #endif
  
  #if ENABLE(PICTURE_IN_PICTURE_API)
@@ -42564,7 +42700,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  #endif
  
      protect(cachedResourceLoader())->stopUnusedPreloadsTimer();
-@@ -6375,6 +6544,37 @@ void Document::runScrollSteps()
+@@ -6375,6 +6551,37 @@ void Document::runScrollSteps()
      if (auto page = this->page(); page && page->shouldDeferScrollEvents())
          return;
  
@@ -42602,7 +42738,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      // Service user scroll animations before scroll event dispatch.
      if (RefPtr frameView = view()) {
          MonotonicTime now = MonotonicTime::now();
-@@ -6396,7 +6596,13 @@ void Document::runScrollSteps()
+@@ -6396,7 +6603,13 @@ void Document::runScrollSteps()
          if (scrollAnimationsInProgress)
              protect(page())->scheduleRenderingUpdate({ RenderingUpdateStep::Scroll });
  
@@ -42616,7 +42752,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      }
  
      // FIXME: The order of dispatching is not specified: https://github.com/WICG/visual-viewport/issues/66.
-@@ -6405,6 +6611,15 @@ void Document::runScrollSteps()
+@@ -6405,6 +6618,15 @@ void Document::runScrollSteps()
          auto currentTargets = WTF::move(m_pendingScrollEventTargetList->targets);
          for (auto& [reachableTarget, type] : currentTargets) {
              Ref target = reachableTarget.get();
@@ -42632,7 +42768,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
              auto bubbles = target->isDocumentNode() ? Event::CanBubble::Yes : Event::CanBubble::No;
              auto eventName = [&] {
                  switch (type) {
-@@ -6426,13 +6641,31 @@ void Document::runScrollSteps()
+@@ -6426,13 +6648,31 @@ void Document::runScrollSteps()
                  return frameView->scrollableAreaForNode(target);
              }();
  
@@ -42664,7 +42800,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
          }
      }
      if (m_needsVisualViewportScrollEvent) {
-@@ -6441,6 +6674,17 @@ void Document::runScrollSteps()
+@@ -6441,6 +6681,17 @@ void Document::runScrollSteps()
          if (RefPtr window = this->window())
              protect(window->visualViewport())->dispatchEvent(Event::create(eventNames().scrollEvent, Event::CanBubble::No, Event::IsCancelable::No));
      }
@@ -42682,7 +42818,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  }
  
  void Document::flushDeferredScrollEvents()
-@@ -6738,6 +6982,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
+@@ -6738,6 +6989,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
          source.setMuted(page.mutedState().contains(MediaProducerMutedState::WindowCaptureIsMuted));
          break;
      case CaptureDevice::DeviceType::SystemAudio:
@@ -42694,7 +42830,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      case CaptureDevice::DeviceType::Speaker:
      case CaptureDevice::DeviceType::Unknown:
          ASSERT_NOT_REACHED();
-@@ -8195,6 +8444,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
+@@ -8195,6 +8451,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
      if (m_backForwardCacheState == state)
          return;
  
@@ -42702,7 +42838,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      m_backForwardCacheState = state;
  
      RefPtr frameView = view();
-@@ -8310,6 +8560,8 @@ void Document::resume(ReasonForSuspension reason)
+@@ -8310,6 +8567,8 @@ void Document::resume(ReasonForSuspension reason)
      if (!m_isSuspended)
          return;
  
@@ -42711,7 +42847,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      for (auto element : copyToVectorOf<Ref<Element>>(m_documentSuspensionCallbackElements))
          element->resumeFromDocumentSuspension();
  
-@@ -9156,6 +9408,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
+@@ -9156,6 +9415,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
      setIsOriginKeyed(ownerDocument->isOriginKeyed());
      m_isSecureContext = ownerDocument->m_isSecureContext;
      setAgentClusterIdentifier(ownerDocument->agentClusterIdentifier());
@@ -42723,7 +42859,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  
      // https://html.spec.whatwg.org/multipage/browsers.html#creating-a-new-browsing-context (Step 12)
      // If creator is non-null and creator's origin is same origin with creator's relevant settings object's top-level origin, then set coop
-@@ -9679,6 +9936,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
+@@ -9679,6 +9943,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
      if (hidden())
          return SkipTransition { };
  
@@ -42738,7 +42874,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
      if (rule && rule->computedNavigation() == ViewTransitionNavigation::Auto)
          return rule->types();
-@@ -11284,21 +11549,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
+@@ -11284,21 +11556,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
  static void updateAndNotifyIntersectionObservers(const Vector<WeakPtr<IntersectionObserver>>& intersectionObservers, const Frame& hostFrame)
  {
      Vector<WeakPtr<IntersectionObserver>> intersectionObserversWithPendingNotifications;
@@ -42793,7 +42929,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -11540,9 +11838,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11540,9 +11845,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      case MediaProducerMediaCaptureKind::Camera:
          return source.deviceType() == CaptureDevice::DeviceType::Camera;
      case MediaProducerMediaCaptureKind::Display: {
@@ -42811,7 +42947,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
          return source.deviceType() == CaptureDevice::DeviceType::SystemAudio;
      case MediaProducerMediaCaptureKind::EveryKind:
          return true;
-@@ -11551,6 +11857,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11551,6 +11864,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      return false;
  }
  
@@ -42831,7 +42967,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  void Document::stopMediaCapture(MediaProducerMediaCaptureKind kind)
  {
      bool didEndCapture = false;
-@@ -12449,6 +12768,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+@@ -12449,6 +12775,16 @@ const Style::ComputedStyle& Document::initialStyle() const
          auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueID::Medium, false, *this);
          auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
@@ -42848,7 +42984,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
  
          FontCascadeDescription fontDescription;
          fontDescription.setComputedLocale(contentLanguage());
-@@ -13000,6 +13329,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+@@ -13000,6 +13336,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
  {
      if (!page() || !noiseInjectionPolicies())
          return std::nullopt;
@@ -42865,7 +43001,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
  }
  
-@@ -13133,6 +13472,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -13133,6 +13479,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -42882,7 +43018,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -13157,7 +13506,7 @@ void Document::performPendingViewTransitions()
+@@ -13157,7 +13513,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -42891,7 +43027,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -13339,7 +13688,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -13339,7 +13695,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  
@@ -166385,7 +166521,7 @@ index d5954f2c38a336d286dc59c40e4a8356743eaa58..c4719f0db609677d8c96558034a59fcf
  
      const SingleThreadWeakRef<Resolver> m_styleResolver;
 diff --git a/Source/WebCore/style/StyleTreeResolver.cpp b/Source/WebCore/style/StyleTreeResolver.cpp
-index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..a3e4e9b7fd992a269e2f25d786d743c018ff179e 100644
+index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..d9bc3da10ed20a435de1f4311152aa1353314946 100644
 --- a/Source/WebCore/style/StyleTreeResolver.cpp
 +++ b/Source/WebCore/style/StyleTreeResolver.cpp
 @@ -76,6 +76,7 @@
@@ -166396,7 +166532,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..a3e4e9b7fd992a269e2f25d786d743c0
  #include "SVGElement.h"
  #include "Text.h"
  #include "TypedElementDescendantIteratorInlines.h"
-@@ -84,6 +85,157 @@
+@@ -84,6 +85,164 @@
  #include "WebAnimationUtilities.h"
  #include <ranges>
  
@@ -166513,14 +166649,21 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..a3e4e9b7fd992a269e2f25d786d743c0
 +                values.append(extractor.propertyValueSerializationInStyle(style, property, CSS::defaultSerializationContext(), CSSValuePool::singleton(), nullptr, Style::ExtractorState::PropertyValueType::Computed), ';');
 +            return values.toString();
 +        };
-+        document->updateStyleIfNeeded();
++        auto placeOf = [](Element& element) {
++            CheckedPtr renderer = element.renderer();
++            if (!renderer)
++                return String { "no box"_s };
++            auto box = renderer->absoluteBoundingBoxRect();
++            return makeString(box.x(), ',', box.y(), ' ', box.width(), 'x', box.height());
++        };
++        document->updateLayout();
 +        HashMap<Ref<Element>, String> targeted;
 +        for (Ref element : descendantsOfType<Element>(*document)) {
 +            if (auto* style = element->existingComputedStyle())
-+                targeted.add(element, valuesOf(element, *style));
++                targeted.add(element, makeString(valuesOf(element, *style), placeOf(element)));
 +        }
 +        document->scheduleFullStyleRebuild();
-+        document->updateStyleIfNeeded();
++        document->updateLayout();
 +        unsigned elements = 0;
 +        unsigned different = 0;
 +        unsigned missing = 0;
@@ -166534,7 +166677,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..a3e4e9b7fd992a269e2f25d786d743c0
 +                ++missing;
 +                continue;
 +            }
-+            auto values = valuesOf(element, *style);
++            auto values = makeString(valuesOf(element, *style), placeOf(element));
 +            if (found->value == values)
 +                continue;
 +            if (++different <= 5) {
@@ -166554,7 +166697,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..a3e4e9b7fd992a269e2f25d786d743c0
  namespace WebCore::Style {
  
  DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(TreeResolverScope);
-@@ -368,6 +520,9 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
+@@ -368,6 +527,9 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
  {
      if (m_didSeePendingStylesheet && !element.renderOrDisplayContentsStyle() && !m_document->isIgnoringPendingStylesheets()) {
          m_document->setHasNodesWithMissingStyle();
@@ -166564,7 +166707,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..a3e4e9b7fd992a269e2f25d786d743c0
          return { };
      }
  
-@@ -1014,6 +1169,10 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
+@@ -1014,6 +1176,10 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
  
          auto animationImpact = styleable.applyKeyframeEffects(*animatedStyle, animatedProperties, previousLastStyleChangeEventStyle.get(), resolutionContext);
  
@@ -166575,7 +166718,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..a3e4e9b7fd992a269e2f25d786d743c0
          if (*resolvedStyle.style == *animatedStyle && animationImpact.isEmpty() && previousLastStyleChangeEventStyle)
              return { WTF::move(resolvedStyle.style), animationImpact };
  
-@@ -1090,7 +1249,8 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
+@@ -1090,7 +1256,8 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
  
      styleable.setHasDisplayAffectedByAnimations(animationsAffectedDisplay);
  
