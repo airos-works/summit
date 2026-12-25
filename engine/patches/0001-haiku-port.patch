@@ -285638,10 +285638,10 @@ index 0000000000000000000000000000000000000000..7bc47af203f541687e38336b73417e31
 +#endif // ENABLE(CONTENT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e66f43f0fa
+index 0000000000000000000000000000000000000000..4b91399dc44c9b6af45e89acf41a02611acf5bef
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/ContextualIdentitiesHaiku.cpp
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,462 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -285653,15 +285653,25 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +#include "WebsiteDataType.h"
 +#include "SummitHaikuTypes.h"
 +#include <algorithm>
++#include <wtf/FileHandle.h>
 +#include <wtf/FileSystem.h>
 +#include <wtf/JSONValues.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/text/MakeString.h>
++#include <wtf/text/StringToIntegerConversion.h>
++
++#if !OS(WINDOWS)
++#include <fcntl.h>
++#include <unistd.h>
++#endif
 +
 +namespace WebKit {
 +
 +static constexpr auto listFileName = "containers.json"_s;
++// The last good list (summit#1056), for when the other one is lost.
++static constexpr auto copyFileName = "containers.json.good"_s;
++static constexpr auto notSaved = "the list of containers could not be saved"_s;
 +static constexpr size_t maximumNameLength = 256;
 +static constexpr size_t maximumIdentities = 1000;
 +
@@ -285760,24 +285770,81 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +
 +ContextualIdentitiesHaiku::~ContextualIdentitiesHaiku() = default;
 +
-+void ContextualIdentitiesHaiku::load()
++static RefPtr<JSON::Object> readList(const String& path, bool& exists)
 +{
-+    String path = FileSystem::pathByAppendingComponent(m_directory, listFileName);
 +    auto data = FileSystem::readEntireFile(path.impl());
++    exists = !!data;
 +    RefPtr value = data ? JSON::Value::parseJSON(String::fromUTF8(data->span())) : nullptr;
 +    RefPtr object = value ? value->asObject() : nullptr;
-+    if (!object) {
-+        // A new profile (or an unreadable list, which is kept aside): Firefox's
-+        // four containers.
-+        if (data)
++    return object && object->getArray("identities"_s) ? object : nullptr;
++}
++
++// Written aside, on the disk before it takes the name, so neither a crash nor
++// a power cut leaves half a list or none.
++static bool writeList(const String& directory, ASCIILiteral name, std::span<const uint8_t> text)
++{
++    String path = FileSystem::pathByAppendingComponent(directory, name);
++    auto temporary = makeString(path, ".new"_s);
++    {
++        auto file = FileSystem::openFile(temporary.impl(), FileSystem::FileOpenMode::Truncate);
++        bool written = !!file;
++        for (auto rest = text; written && !rest.empty();) {
++            auto count = file.write(rest);
++            written = count && *count;
++            if (written)
++                rest = rest.subspan(*count);
++        }
++        if (!written || !file.flush()) {
++            file = { };
++            FileSystem::deleteFile(temporary.impl());
++            return false;
++        }
++    }
++    if (!FileSystem::moveFile(temporary.impl(), path.impl())) {
++        FileSystem::deleteFile(temporary.impl());
++        return false;
++    }
++#if !OS(WINDOWS)
++    if (int folder = ::open(makeUTF8CString(directory).legacyCStringPointer(), O_RDONLY | O_CLOEXEC); folder >= 0) {
++        fsync(folder); // the new name; not every file system knows this
++        ::close(folder);
++    }
++#endif
++    return true;
++}
++
++void ContextualIdentitiesHaiku::load()
++{
++    // A container's data is found by its number: one with data on the disk is
++    // never given out again, whatever the list says.
++    uint32_t firstFree = 1;
++    for (auto& name : FileSystem::listDirectory(m_directory.impl())) {
++        if (auto number = parseInteger<uint32_t>(StringView { name.get() }); number && *number < std::numeric_limits<uint32_t>::max())
++            firstFree = std::max(firstFree, *number + 1);
++    }
++    const String path = FileSystem::pathByAppendingComponent(m_directory, listFileName);
++    const String copyPath = FileSystem::pathByAppendingComponent(m_directory, copyFileName);
++    bool exists = false;
++    bool copyIsCurrent = false;
++    RefPtr object = readList(path, exists);
++    const bool lost = !object;
++    if (lost) {
++        if (exists)
 +            FileSystem::moveFile(path.impl(), makeString(path, ".bad"_s).impl());
++        object = readList(copyPath, exists);
++    } else {
++        // An older version may have changed the list since: it keeps no copy.
++        copyIsCurrent = FileSystem::readEntireFile(path.impl()) == FileSystem::readEntireFile(copyPath.impl());
++    }
++    if (!object) {
++        // A new profile (or no readable list): Firefox's four containers.
 +        m_identities = {
 +            { 1, "Personal"_s, "blue"_s, "fingerprint"_s },
 +            { 2, "Work"_s, "orange"_s, "briefcase"_s },
 +            { 3, "Banking"_s, "green"_s, "dollar"_s },
 +            { 4, "Shopping"_s, "pink"_s, "cart"_s },
 +        };
-+        m_nextIdentifier = 5;
++        m_nextIdentifier = std::max<uint32_t>(5, firstFree);
 +        save();
 +        updateSnapshot();
 +        return;
@@ -285799,6 +285866,7 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +            m_nextIdentifier = std::max<uint32_t>(m_nextIdentifier, identifier + 1);
 +        }
 +    }
++    m_nextIdentifier = std::max(m_nextIdentifier, firstFree);
 +    // The data of containers removed while their pages were open.
 +    bool removedAny = false;
 +    if (RefPtr removed = object->getArray("removed"_s)) {
@@ -285810,7 +285878,7 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +            removedAny = true;
 +        }
 +    }
-+    if (removedAny)
++    if (removedAny || lost || !copyIsCurrent)
 +        save();
 +    updateSnapshot();
 +}
@@ -285835,14 +285903,11 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +    root->setArray("identities"_s, WTF::move(list));
 +    root->setArray("removed"_s, WTF::move(removed));
 +    auto text = makeUTF8CString(root->toJSONString());
-+    String path = FileSystem::pathByAppendingComponent(m_directory, listFileName);
-+    auto temporary = makeString(path, ".new"_s);
-+    // Written aside and renamed, so a crash never leaves half a list.
-+    if (FileSystem::overwriteEntireFile(temporary.impl(), byteCast<uint8_t>(text.span())) != text.length()) {
-+        FileSystem::deleteFile(temporary.impl());
++    if (!writeList(m_directory, listFileName, byteCast<uint8_t>(text.span())))
 +        return false;
-+    }
-+    return FileSystem::moveFile(temporary.impl(), path.impl());
++    // Only now: one of the two is whole at any time.
++    writeList(m_directory, copyFileName, byteCast<uint8_t>(text.span()));
++    return true;
 +}
 +
 +const ContextualIdentitiesHaiku::Identity* ContextualIdentitiesHaiku::identity(uint32_t identifier) const
@@ -285873,7 +285938,10 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +        return std::unexpected("there are too many containers"_s);
 +    Identity identity { m_nextIdentifier++, name, color, icon };
 +    m_identities.append(identity);
-+    save();
++    if (!save()) {
++        m_identities.removeLast();
++        return std::unexpected(notSaved);
++    }
 +    changed(Change::Created, identity);
 +    return identity;
 +}
@@ -285886,6 +285954,7 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +        return std::unexpected(makeString("Invalid contextual identity: firefox-container-"_s, identifier));
 +    if (auto error = invalidMembers(name, color, icon))
 +        return std::unexpected(*error);
++    const auto before = *identity;
 +    if (!name.isNull())
 +        identity->name = name;
 +    if (!color.isNull())
@@ -285893,7 +285962,10 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +    if (!icon.isNull())
 +        identity->icon = icon;
 +    auto result = *identity;
-+    save();
++    if (!save()) {
++        *identity = before;
++        return std::unexpected(notSaved);
++    }
 +    changed(Change::Updated, result);
 +    return result;
 +}
@@ -285914,7 +285986,12 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +    auto removed = m_identities[index];
 +    m_identities.removeAt(index);
 +    m_removed.append(identifier);
-+    save();
++    if (!save()) {
++        // It stays, with its data.
++        m_removed.removeLast();
++        m_identities.insert(index, removed);
++        return std::unexpected(notSaved);
++    }
 +    // The host closes the container's tabs when it hears of the removal;
 +    // their data goes now, and the directory at the next start.
 +    if (auto store = m_stores.take(identifier))
@@ -285946,8 +286023,11 @@ index 0000000000000000000000000000000000000000..c8519fda9637bf068b6251e05decf3e6
 +        return std::unexpected("Invalid position"_s);
 +    size_t at = position == -1 ? rest.size() : static_cast<size_t>(position);
 +    rest.insertVector(at, moved);
-+    m_identities = WTF::move(rest);
-+    save();
++    auto before = std::exchange(m_identities, WTF::move(rest));
++    if (!save()) {
++        m_identities = WTF::move(before);
++        return std::unexpected(notSaved);
++    }
 +    // Firefox reports a move as onUpdated of each moved container.
 +    for (auto& identity : moved)
 +        changed(Change::Updated, identity);
