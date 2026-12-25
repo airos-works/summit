@@ -109,7 +109,7 @@ abstract class ContentBlockerAssets : DefaultTask() {
     val target = output.get().asFile.resolve(folder.get())
     target.deleteRecursively()
     target.mkdirs()
-    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf", "wasm", "pem", "tsv") || file.name == "LICENSE" }?.forEach {
+    source.get().asFile.listFiles { file -> file.extension in setOf("txt", "json", "js", "cnf", "wasm", "pem", "tsv", "bin") || file.name == "LICENSE" }?.forEach {
       it.copyTo(target.resolve(it.name), overwrite = true)
     }
     if (prepared.isPresent) prepared.get().asFile.copyRecursively(target.resolve("Prepared"), overwrite = true)
@@ -160,6 +160,11 @@ val ctAssets = tasks.register<ContentBlockerAssets>("ctAssets") {
   source.set(rootProject.layout.projectDirectory.dir("../resources/ct"))
   folder.set("ct")
 }
+// Sites that ask for https only (resources/hsts), under hsts/ (NetworkProcessService unpacks them).
+val hstsAssets = tasks.register<ContentBlockerAssets>("hstsAssets") {
+  source.set(rootProject.layout.projectDirectory.dir("../resources/hsts"))
+  folder.set("hsts")
+}
 
 androidComponents {
   onVariants { variant ->
@@ -171,6 +176,7 @@ androidComponents {
     variant.sources.assets?.addGeneratedSourceDirectory(bergamotAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(requestOtrAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(ctAssets, ContentBlockerAssets::output)
+    variant.sources.assets?.addGeneratedSourceDirectory(hstsAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(bangsAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(textFragmentAssets, ContentBlockerAssets::output)
     variant.sources.assets?.addGeneratedSourceDirectory(readerAssets, ContentBlockerAssets::output)

@@ -66,6 +66,14 @@ public class NetworkProcessService extends WPEService {
             envStrings.add(anchors.getAbsolutePath());
         }
 
+        // Summit: the list of sites that ask for https only. The engine maps the file.
+        ServiceUtils.installAssets(context, context.getAssets(), "hsts", false);
+        File preload = new File(context.getFilesDir(), "hsts/preload.bin");
+        if (preload.isFile()) {
+            envStrings.add("SUMMIT_HSTS_PRELOAD");
+            envStrings.add(preload.getAbsolutePath());
+        }
+
         // Summit (#461): the network process owns the compiled-script cache; web processes read their site's
         // files through it and send it what they compile (SummitBytecodeCache.cpp in the engine).
         envStrings.add("WEBKIT_HAIKU_BYTECODE_CACHE");
