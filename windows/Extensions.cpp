@@ -241,6 +241,8 @@ struct WinExtensions::Impl {
         });
         rights = std::make_unique<ExtensionAccess>(app, [this](json request, Reply reply) { return call(std::move(request), std::move(reply)); }, root);
         desk = std::make_unique<ExtensionDesk>([this](json request, Reply reply) { return call(std::move(request), std::move(reply)); });
+        // Without this the engine refuses each permissions.request() by itself.
+        call({ { "op", "askPermissions" } });
         if (!catalog.Load(entries, error)) {
             status = wide(error);
             ready = false;
@@ -338,7 +340,7 @@ struct WinExtensions::Impl {
                     // Not from inside the engine's call: an answer goes back to it.
                     onMain([fields, alive = std::weak_ptr(self.alive), &self] { if (!alive.expired()) self.desk->notify(fields); });
                 } else self.refreshActions();
-            } else if (target == "1") {
+            } else if (target == "1" || target == "5") { // 5: what an extension asks the person for
                 // At once: its question may be open, which holds up what comes later.
                 if (what == code("wepc")) return self.rights->cancelled(ExtensionField(fields, "identifier"));
                 // Not from inside the engine's call: tabs and pages come and go.

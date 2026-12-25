@@ -38,7 +38,7 @@ void ExtensionAccess::save() const
 
 void ExtensionAccess::answer(const std::string& request, bool allowed)
 {
-    fCall({ { "op", "respondToPermission" }, { "identifier", request }, { "allowed", allowed } }, {});
+    fCall({ { "op", "respondPermission" }, { "identifier", request }, { "allowed", allowed } }, {});
 }
 
 void ExtensionAccess::ask(const json& fields)
