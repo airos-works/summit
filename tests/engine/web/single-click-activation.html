@@ -1,0 +1,70 @@
+<!doctype html>
+<title>Testing click activation</title>
+<form><button type="submit"></button></form>
+<script>
+try {
+    const form = document.querySelector("form");
+    const outer = form.firstElementChild;
+    let submits = 0, resets = 0, clicks = 0;
+    form.onsubmit = event => { event.preventDefault(); ++submits; };
+    form.onreset = event => { event.preventDefault(); ++resets; };
+    form.onclick = () => { ++clicks; };
+    const label = document.createElement("label");
+    label.innerHTML = '<input type="checkbox"><span>Toggle</span>';
+    outer.appendChild(label);
+    const input = label.firstElementChild;
+    const text = label.lastElementChild;
+    text.click();
+    if (submits || !input.checked || clicks !== 2)
+        throw new Error("Label should toggle only its input and bubble both clicks");
+    text.addEventListener("click", event => event.preventDefault(), { once: true });
+    text.click();
+    if (!input.checked || submits || clicks !== 3)
+        throw new Error("Canceled label click activated a control");
+    const inner = document.createElement("button");
+    inner.type = "button";
+    outer.appendChild(inner);
+    inner.click();
+    if (submits || clicks !== 4)
+        throw new Error("An inner button submitted its ancestor's form");
+    outer.type = "reset";
+    inner.click();
+    if (resets || clicks !== 5)
+        throw new Error("An inner button reset its ancestor's form");
+    const plain = document.createElement("span");
+    outer.appendChild(plain);
+    plain.click();
+    if (resets !== 1 || clicks !== 6)
+        throw new Error("A plain descendant must still activate the button");
+    plain.dispatchEvent(new MouseEvent("click", { bubbles: false }));
+    if (resets !== 1 || clicks !== 6)
+        throw new Error("A non-bubbling click activated the outer button");
+    outer.type = "submit";
+    plain.click();
+    if (submits !== 1 || clicks !== 7)
+        throw new Error("A normal submit should fire once");
+    const hidden = document.createElement("input");
+    hidden.type = "hidden";
+    label.appendChild(hidden);
+    hidden.click();
+    if (input.checked || submits !== 1 || clicks !== 9)
+        throw new Error("A hidden input should still activate its label");
+    const link = document.createElement("a");
+    link.href = "#fallback";
+    document.body.append(link);
+    link.append(inner);
+    inner.click();
+    if (location.hash !== "#fallback")
+        throw new Error("An unhandled button click should follow its link");
+    link.href = "#unexpected";
+    const wrapper = document.createElement("label");
+    link.append(wrapper);
+    wrapper.append(inner);
+    inner.click();
+    if (location.hash !== "#fallback")
+        throw new Error("An intervening label should block the outer link");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

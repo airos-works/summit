@@ -42068,12 +42068,18 @@ index ef1ce33c97f4d93f26e795d10d263d2acdbbf048..e6646410b8a61fc94232b197efb538da
          }
      }
 diff --git a/Source/WebCore/dom/EventDispatcher.cpp b/Source/WebCore/dom/EventDispatcher.cpp
-index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..de59948e1f03ee718766f1ffde4c825563bcbb1b 100644
+index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..0e63e80e3c529fe6d177d12d1f8e5ef7b5e7c110 100644
 --- a/Source/WebCore/dom/EventDispatcher.cpp
 +++ b/Source/WebCore/dom/EventDispatcher.cpp
-@@ -36,6 +36,9 @@
+@@ -35,7 +35,15 @@
+ #include "EventPath.h"
  #include "FrameDestructionObserverInlines.h"
  #include "FrameLoader.h"
++#if USE(SUMMIT)
++#include "HTMLAnchorElement.h"
++#include "HTMLButtonElement.h"
++#include "HTMLLabelElement.h"
++#endif
  #include "HTMLInputElement.h"
 +#if ENABLE(CANVAS_HIT_REGIONS)
 +#include "HTMLCanvasElement.h"
@@ -42081,7 +42087,71 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..de59948e1f03ee718766f1ffde4c8255
  #include "InputEvent.h"
  #include "KeyboardEvent.h"
  #include "LocalFrame.h"
-@@ -213,6 +216,12 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
+@@ -65,6 +73,25 @@ void EventDispatcher::dispatchScopedEvent(Node& node, Event& event)
+     ScopedEventQueue::singleton().enqueueEvent({ event, *target });
+ }
+ 
++#if USE(SUMMIT)
++enum class ClickActivation : uint8_t { Unclaimed, LinkFallback, Claimed };
++
++static ClickActivation clickActivation(Node& node)
++{
++    if (!node.hasActivationBehavior())
++        return ClickActivation::Unclaimed;
++    // Hidden inputs are noninteractive. Clicking one in a label still
++    // activates the label's associated control.
++    if (auto* input = dynamicDowncast<HTMLInputElement>(node))
++        return input->isInputTypeHidden() ? ClickActivation::Unclaimed : ClickActivation::LinkFallback;
++    if (is<HTMLButtonElement>(node))
++        return ClickActivation::LinkFallback;
++    if (auto* label = dynamicDowncast<HTMLLabelElement>(node); label && !label->control())
++        return ClickActivation::LinkFallback;
++    return ClickActivation::Claimed;
++}
++#endif
++
+ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPath& path)
+ {
+     if (path.isEmpty())
+@@ -72,6 +99,15 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
+ 
+     // Non-bubbling events call only one default event handler, the one for the target.
+     Ref rootNode { *path.contextAt(0).node() };
++#if USE(SUMMIT)
++    // A click has one activation target, even when its action does nothing
++    // (e.g. a type=button inside a submit button). Form controls also use
++    // the bubbling DOMActivate dispatched by Node for the original click.
++    // https://dom.spec.whatwg.org/#concept-event-dispatch
++    auto* click = event.type() == eventNames().DOMActivateEvent ? event.underlyingEvent() : &event;
++    bool isClickActivation = click && click->type() == eventNames().clickEvent && is<MouseEvent>(*click);
++    auto activation = isClickActivation && click->bubbles() ? clickActivation(rootNode.get()) : ClickActivation::Claimed;
++#endif
+     rootNode->defaultEventHandler(event);
+ 
+     if (event.defaultHandled() || !event.bubbles() || event.defaultPrevented())
+@@ -83,6 +119,21 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
+         if (eventContext.isWindowContext())
+             continue;
+         Ref currentNode { *eventContext.node() };
++#if USE(SUMMIT)
++        if (isClickActivation) {
++            auto currentActivation = clickActivation(currentNode.get());
++            if (currentActivation != ClickActivation::Unclaimed) {
++                // Preserve link navigation when a nested control left the
++                // click unhandled. A second intervening control blocks it.
++                // https://github.com/whatwg/html/issues/10032
++                bool skip = activation == ClickActivation::Claimed
++                    || (activation == ClickActivation::LinkFallback && !is<HTMLAnchorElement>(currentNode.get()));
++                activation = activation == ClickActivation::Unclaimed ? currentActivation : ClickActivation::Claimed;
++                if (skip)
++                    continue;
++            }
++        }
++#endif
+         currentNode->defaultEventHandler(event);
+         if (event.defaultPrevented() || event.defaultHandled())
+             return;
+@@ -213,6 +264,12 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
      Ref document = node.document();
      RefPtr protectedView { document->view() };
  
