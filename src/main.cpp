@@ -3815,8 +3815,11 @@ private:
                     fresh.insert(made);
                     fTemporaryMade[made] = system_time();
                 } else remap[id] = 0;
-                if (const status_t removed = fWebKitContext->RemoveContainer(id); removed != B_OK)
+                if (const status_t removed = fWebKitContext->RemoveContainer(id); removed != B_OK) {
                     std::fprintf(stderr, "Summit: could not remove temporary container %u: %s\n", unsigned(id), std::strerror(removed));
+                    // The list could not be saved: still a temporary one, for the next start.
+                    if (HasContainer(id)) fresh.insert(id);
+                }
             }
             fShared->RemapSavedContainers(remap);
             fShared->Change([&](summit::Profile& profile) -> uint32 {
@@ -3841,6 +3844,12 @@ private:
             return changed ? summit::SharedProfile::kSettingsChanged : 0;
         });
         summit::Containers::Shared().SetRules(std::move(rules));
+    }
+    bool HasContainer(uint32 container) const
+    {
+        std::vector<BWebKitContainer> engine;
+        if (!fWebKitContext || fWebKitContext->GetContainers(engine) != B_OK) return false;
+        return std::any_of(engine.begin(), engine.end(), [&](const BWebKitContainer& entry) { return entry.identifier == container; });
     }
     // A container that is gone: its rules, the choice of it for new tabs,
     // and its place in the list of temporary ones.
@@ -3952,8 +3961,10 @@ private:
                 summit::McpReplyError(message, "no container was made (name, color and icon are Firefox's)");
                 return;
             }
+            fContainerChangeFailed = false;
             ask(what.c_str(), {"name", "color", "icon"});
-            summit::McpReply(message, {{"ok", true}});
+            if (fContainerChangeFailed) summit::McpReplyError(message, "the containers were not changed (an unknown container, or a full disk)");
+            else summit::McpReply(message, {{"ok", true}});
             return;
         }
         if (what == "temporary") {
@@ -4034,7 +4045,8 @@ private:
         for (const uint32 id : unused) {
             std::fprintf(stderr, "Summit: removing temporary container %u\n", unsigned(id));
             // B_WEBKIT_CONTAINERS_CHANGED follows: ForgetContainer.
-            if (fWebKitContext->RemoveContainer(id) != B_OK) ForgetContainer(id);
+            // On a full disk it stays, with its data, and is tried again.
+            if (fWebKitContext->RemoveContainer(id) != B_OK && !HasContainer(id)) ForgetContainer(id);
         }
         // One made a moment ago that no tab holds yet: looked at again.
         if (waiting) ScheduleTemporaryContainersCheck();
@@ -4056,16 +4068,24 @@ private:
         if (!fWebKitContext) return;
         const std::string action = message.GetString("action", "");
         const uint32 container = message.GetUInt32("container", 0);
+        // The engine changes nothing when it cannot save the list (#1056).
         auto report = [&](status_t status) {
-            if (status != B_OK) std::fprintf(stderr, "Summit: containers: %s failed: %s\n", action.c_str(), std::strerror(status));
+            if (status == B_OK) return true;
+            fContainerChangeFailed = true;
+            std::fprintf(stderr, "Summit: containers: %s failed: %s\n", action.c_str(), std::strerror(status));
+            if (action != "create" && !HasContainer(container)) return false;
+            const std::string text = std::string("Summit could not ") + (action == "create" ? "create" : action == "remove" ? "delete" : "change")
+                + " the container. The disk may be full.";
+            (new BAlert("Containers", text.c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
+            return false;
         };
         if (action == "create") {
             uint32 made = 0;
             report(fWebKitContext->CreateContainer(message.GetString("name", ""), message.GetString("color", "blue"),
                 message.GetString("icon", "circle"), &made));
         } else if (action == "update") {
-            report(fWebKitContext->UpdateContainer(container, message.GetString("name", nullptr), message.GetString("color", nullptr),
-                message.GetString("icon", nullptr)));
+            if (!report(fWebKitContext->UpdateContainer(container, message.GetString("name", nullptr), message.GetString("color", nullptr),
+                message.GetString("icon", nullptr)))) return;
             // A temporary container renamed by the user is kept.
             fTemporaryMade.erase(container);
             std::set<uint32> temporary;
@@ -7458,6 +7478,8 @@ private:
     bool fFirstRunPending = false;
     bool fSafeModeExtensionsOff = false;
 #if SUMMIT_MODERN_WEBKIT
+    // Set by ManageContainers, for the MCP server's answer.
+    bool fContainerChangeFailed = false;
     // Temporary containers (#634): when each was made (one that no tab
     // holds yet is kept a moment), and the check after one lost a holder.
     std::map<uint32, bigtime_t> fTemporaryMade;
