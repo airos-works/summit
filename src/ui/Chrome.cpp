@@ -9,6 +9,7 @@
 #include "core/ExtensionPackage.h"
 #include "core/KeyFocus.h"
 #include "core/Pins.h"
+#include "core/SpaceTheme.h"
 #include "core/TabGroups.h"
 #include <DataIO.h>
 #include <TranslationUtils.h>
@@ -56,6 +57,13 @@ static rgb_color Mix(rgb_color a, rgb_color b, float amount)
 {
     auto channel = [amount](uint8 x, uint8 y) { return uint8(std::lround(x + (y - x) * amount)); };
     return { channel(a.red, b.red), channel(a.green, b.green), channel(a.blue, b.blue), 255 };
+}
+static uint32_t Packed(rgb_color color) { return uint32_t(color.red) << 16 | uint32_t(color.green) << 8 | color.blue; }
+// A title in the strip, faded to `alpha` where that can still be read on its
+// background, and less where it can't (#1252).
+static rgb_color TitleColor(rgb_color text, rgb_color background, double alpha)
+{
+    return Mix(background, text, float(ReadableFade({ Packed(text), alpha }, Packed(background))));
 }
 
 // A container's line under a tab: solid, or dashed for a temporary
@@ -1932,7 +1940,7 @@ void TabStripView::DrawPinRows(const Layout& layout, rgb_color base, rgb_color t
         const float left = icon.x + 22;
         BString title(folder.title.c_str());
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, right - left));
-        SetHighColor(Mix(text, base, 0.25f));
+        SetHighColor(TitleColor(text, base, 0.75));
         SetLowColor(base);
         SetDrawingMode(B_OP_OVER);
         DrawString(title.String(), BPoint(left, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
@@ -2598,8 +2606,14 @@ void TabStripView::DrawHaiku(BRect update)
         BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
-        // An unloaded tab's title is dimmed too (#632).
-        SetHighColor(Mix(selected ? selectedText : Mix(text, base, 0.25f), base, fTabs[i].unloaded ? 0.4f : 0));
+        // An unloaded tab's title is dimmed too (#632), as far as it stays readable.
+        const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
+        const rgb_color row = fVertical ? selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f))
+                : fTabs[i].highlighted ? Mix(base, accent, 0.15f) : base
+            : selected || (inEntry && Raised(i)) ? ThemeColorFor(this, "tab_selected", colors.panel)
+                // BControlLook shades a tab behind the selected one.
+                : tint_color(fTabs[i].highlighted ? Mix(base, accent, 0.45f) : base, base.IsDark() ? 0.95f : 1.12f);
+        SetHighColor(TitleColor(selected ? selectedText : text, row, (selected ? 1 : 0.75) * (fTabs[i].unloaded ? 0.6 : 1)));
         SetLowColor(base);
         SetDrawingMode(B_OP_OVER);
         DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
@@ -2733,7 +2747,9 @@ void TabStripView::DrawSafari(BRect)
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : otherText);
         SetHighColor(selected ? selectedText : otherText);
         if (pinned) continue;
-        if (fTabs[i].unloaded) SetHighColor(Mix(selected ? selectedText : otherText, selected ? selectedTab : strip, 0.4f));
+        if (fTabs[i].unloaded)
+            SetHighColor(TitleColor(selected ? selectedText : otherText, selected ? selectedTab
+                : fTabs[i].highlighted ? Mix(strip, ui_color(B_CONTROL_HIGHLIGHT_COLOR), 0.45f) : strip, 0.6));
         DrawString(text, BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
         SetHighColor(selected ? selectedText : otherText);
         if (!CloseShown(i)) continue;

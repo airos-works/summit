@@ -290,7 +290,7 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   dimmed titles. On KDE: the tab bar (dimmed titles too), the sidebar
   tiles and List All Tabs. On GNOME: the tab bar's icons, the sidebar rows
   (dimmed titles) and tiles; GNOME's List All Tabs menu cannot style its
-  items. On GNOME and KDE a title is dimmed no more than can be read, 4.5:1
+  items. On air/OS, GNOME and KDE a title is dimmed no more than can be read, 4.5:1
   (#1252, `ReadableFade` in `src/core/SpaceTheme.h`); the icon says the rest.
 - A pinned tab whose page counts unread items in its title (`(3) Inbox`,
   `[12] Chat`, `Inbox (5) - Mail`, `3 unread messages`, `• Slack`) shows the
