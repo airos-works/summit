@@ -1,0 +1,338 @@
+diff --git a/Source/WebCore/platform/network/curl/CurlHSTSHaiku.cpp b/Source/WebCore/platform/network/curl/CurlHSTSHaiku.cpp
+--- a/Source/WebCore/platform/network/curl/CurlHSTSHaiku.cpp
++++ b/Source/WebCore/platform/network/curl/CurlHSTSHaiku.cpp
+@@ -3,7 +3,7 @@
+ #include "config.h"
+ #include "CurlHSTSHaiku.h"
+ 
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+ 
+ #include <algorithm>
+ #include <wtf/FileSystem.h>
+@@ -121,6 +121,9 @@ void saveSession(const Session& session)
+ {
+     if (session.file.isEmpty())
+         return;
++#if PLATFORM(WIN)
++    FileSystem::makeAllDirectories(String(FileSystem::parentPath(session.file.impl())).impl());
++#endif
+     StringBuilder text;
+     for (auto& [host, entry] : session.hosts)
+         text.append(host, '\t', static_cast<int64_t>(entry.expiry.secondsSinceEpoch().seconds()), '\t', entry.includeSubdomains ? "1"_s : "0"_s, '\t', static_cast<int64_t>(entry.added.secondsSinceEpoch().seconds()), '\n');
+@@ -288,4 +291,4 @@ void CurlHSTSHaiku::forgetAll(uint64_t sessionKey, WallTime modifiedSince)
+ 
+ } // namespace WebCore
+ 
+-#endif // PLATFORM(HAIKU) && USE(SUMMIT)
++#endif // (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+diff --git a/Source/WebCore/platform/network/curl/CurlHSTSHaiku.h b/Source/WebCore/platform/network/curl/CurlHSTSHaiku.h
+--- a/Source/WebCore/platform/network/curl/CurlHSTSHaiku.h
++++ b/Source/WebCore/platform/network/curl/CurlHSTSHaiku.h
+@@ -2,7 +2,7 @@
+ 
+ #pragma once
+ 
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+ 
+ #include <wtf/Forward.h>
+ #include <wtf/HashSet.h>
+@@ -45,4 +45,4 @@ public:
+ 
+ } // namespace WebCore
+ 
+-#endif // PLATFORM(HAIKU) && USE(SUMMIT)
++#endif // (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
+--- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
++++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
+@@ -2278,7 +2278,7 @@ void NetworkProcess::fetchWebsiteData(PAL::SessionID sessionID, OptionSet<Websit
+         }
+     }
+ 
+-#if PLATFORM(COCOA) || USE(SOUP) || (PLATFORM(HAIKU) && USE(SUMMIT))
++#if PLATFORM(COCOA) || USE(SOUP) || ((PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT))
+     if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
+         callbackAggregator->m_websiteData.hostNamesWithHSTSCache = hostNamesWithHSTSCache(sessionID);
+ #endif
+@@ -2404,7 +2404,7 @@ void NetworkProcess::deleteWebsiteDataImpl(PAL::SessionID sessionID, OptionSet<W
+     RELEASE_LOG(Storage, "NetworkProcess::deleteWebsiteDataImpl starts deleting data modified since %f for session %" PRIu64, modifiedSince.secondsSinceEpoch().value(), sessionID.toUInt64());
+     CheckedPtr session = networkSession(sessionID);
+ 
+-#if PLATFORM(COCOA) || USE(SOUP) || (PLATFORM(HAIKU) && USE(SUMMIT))
++#if PLATFORM(COCOA) || USE(SOUP) || ((PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT))
+     if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
+         clearHSTSCache(sessionID, modifiedSince);
+ #endif
+@@ -2586,7 +2586,7 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+ #endif
+     }
+ 
+-#if PLATFORM(COCOA) || USE(SOUP) || (PLATFORM(HAIKU) && USE(SUMMIT))
++#if PLATFORM(COCOA) || USE(SOUP) || ((PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT))
+     if (websiteDataTypes.contains(WebsiteDataType::HSTSCache))
+         deleteHSTSCacheForHostNames(sessionID, HSTSCacheHostNames);
+ #endif
+diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.h b/Source/WebKit/NetworkProcess/NetworkProcess.h
+--- a/Source/WebKit/NetworkProcess/NetworkProcess.h
++++ b/Source/WebKit/NetworkProcess/NetworkProcess.h
+@@ -255,7 +255,7 @@ public:
+     RetainPtr<CFDataRef> sourceApplicationAuditData() const;
+     std::optional<audit_token_t> sourceApplicationAuditToken() const;
+ #endif
+-#if PLATFORM(COCOA) || USE(SOUP) || (PLATFORM(HAIKU) && USE(SUMMIT))
++#if PLATFORM(COCOA) || USE(SOUP) || ((PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT))
+     HashSet<String> hostNamesWithHSTSCache(PAL::SessionID) const;
+     void deleteHSTSCacheForHostNames(PAL::SessionID, const Vector<String>&);
+     void clearHSTSCache(PAL::SessionID, WallTime modifiedSince);
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
+@@ -45,9 +45,12 @@
+ #if USE(SUMMIT)
+ #include <WebCore/CurlSSLVerifier.h>
+ #endif
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+ #include <WebCore/CurlContext.h>
+ #include <WebCore/CurlHSTSHaiku.h>
++#include <WebCore/RegistrableDomain.h>
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
+ #include <openssl/x509_vfy.h>
+ #endif
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+@@ -132,7 +135,7 @@ NetworkDataTaskCurl::NetworkDataTaskCurl(NetworkSession& session, NetworkDataTas
+     if (m_preconnectOnlyHaiku && (NetworkProcess::singleton().webRequestBlockingPhasesHaiku() & webExtensionWebRequestPhaseBitHaiku(webExtensionWebRequestProxyPhaseHaiku)))
+         return;
+ #endif
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // An http request to an HSTS host (#407) is never sent: resume()
+     // redirects it to https.
+     if (request.url().protocolIs("http"_s) && isHSTSHostHaiku(request.url())) {
+@@ -179,7 +182,7 @@ void NetworkDataTaskCurl::resume()
+         });
+     }
+ #endif
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     else if (m_hstsUpgradeHaiku) {
+         m_hstsUpgradeHaiku = false;
+         RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
+@@ -376,7 +379,7 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+     else
+ #endif
+     handleCookieHeaders(request.resourceRequest(), receivedResponse);
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // Strict-Transport-Security (#407): over https with a certificate Summit
+     // trusts (not one accepted on a warning), from the top-level site, so
+     // that no third party can mark hosts to recognise a browser later.
+@@ -524,14 +527,16 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+         return;
+     }
+ #endif
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // An HSTS host's certificate error cannot be passed (#407): no question,
+     // no accepted exception.
+     if (resourceError.isCertificationVerificationError() && !preconnectOnly && isHSTSHostHaiku(request.resourceRequest().url())) {
++#if PLATFORM(HAIKU)
+         // The page says why when it is Certificate Transparency (#408).
+         if (certificateInfo.verificationError() == X509_V_ERR_NO_VALID_SCTS)
+             resourceError = ResourceError(resourceError.domain(), resourceError.errorCode(), resourceError.failingURL(),
+                 "The site's certificate was not publicly logged as browsers require (Certificate Transparency)"_s);
++#endif
+         if (m_client)
+             m_client->didCompleteWithError(resourceError);
+         return;
+@@ -862,7 +867,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+         if (m_curlRequest)
+             m_curlRequest->cancel();
+ 
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+         // Redirected to http on an HSTS host (#407): to https instead.
+         if (newRequest.url().protocolIs("http"_s) && isHSTSHostHaiku(newRequest.url())) {
+             m_curlRequest = nullptr;
+@@ -990,7 +995,7 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+     });
+ }
+ 
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+ bool NetworkDataTaskCurl::isHSTSHostHaiku(const URL& url) const
+ {
+     return CurlHSTSHaiku::isHSTSHost(m_session->sessionID().toUInt64(), url);
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
+--- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
++++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
+@@ -99,11 +99,13 @@ private:
+ 
+     bool shouldRedirectAsGET(const WebCore::ResourceRequest&, bool crossOrigin);
+     void willPerformHTTPRedirection();
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // HSTS (#407): url, http on an HSTS host, goes to https by a 307.
+     bool isHSTSHostHaiku(const URL&) const;
+     void redirectToHTTPSHaiku(const URL&);
+     bool m_hstsUpgradeHaiku { false };
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
+     // Request-OTR (#345): the cookies of a page's response that asks to be
+     // visited off the record wait for the browser's answer; dropped unless
+     // the page is shown (or downloaded).
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkProcessCurl.cpp
+@@ -34,6 +34,8 @@
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+ #include <WebCore/CurlCertificateTransparencyHaiku.h>
+ #include <WebCore/CurlCloakedTrackersHaiku.h>
++#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+ #include <WebCore/CurlHSTSHaiku.h>
+ #endif
+ #include <WebCore/NotImplemented.h>
+@@ -83,7 +85,7 @@ void NetworkProcess::setNetworkProxySettings(PAL::SessionID sessionID, WebCore::
+ #endif
+ }
+ 
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+ HashSet<String> NetworkProcess::hostNamesWithHSTSCache(PAL::SessionID sessionID) const
+ {
+     return WebCore::CurlHSTSHaiku::knownHosts(sessionID.toUInt64());
+@@ -98,7 +100,9 @@ void NetworkProcess::clearHSTSCache(PAL::SessionID sessionID, WallTime modifiedS
+ {
+     WebCore::CurlHSTSHaiku::forgetAll(sessionID.toUInt64(), modifiedSince);
+ }
++#endif
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
+ void NetworkProcess::setCloakedTrackerHostsHaiku(Vector<String>&& hosts)
+ {
+     WebCore::CloakedTrackersHaiku::setHosts(WTF::move(hosts));
+diff --git a/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/NetworkSessionCurl.cpp
+@@ -34,6 +34,12 @@
+ #include "WebSocketTaskCurl.h"
+ #include <WebCore/CookieJarDB.h>
+ #include <WebCore/CurlContext.h>
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include <WebCore/CurlHSTSHaiku.h>
++#include <array>
++#include <windows.h>
++#include <wtf/FileSystem.h>
++#endif
+ 
+ namespace WebKit {
+ 
+@@ -52,6 +58,19 @@ NetworkSessionCurl::NetworkSessionCurl(const NetworkSessionCreationParameters& p
+ #endif
+         storageSession->setProxySettings(parameters.proxySettings);
+     }
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // HSTS: the hosts beside the profile's cookies, a private or Tor session's
++    // in memory only; the preload list comes with the program.
++    String storeFile;
++    if (!sessionID().isEphemeral() && !parameters.cookiePersistentStorageFile.isEmpty())
++        storeFile = String(FileSystem::pathByAppendingComponent(String(FileSystem::parentPath(parameters.cookiePersistentStorageFile.impl())), "hsts.txt"_s));
++    std::array<wchar_t, 32768> program;
++    auto length = GetModuleFileNameW(nullptr, program.data(), program.size());
++    String preloadFile;
++    if (length && length < program.size())
++        preloadFile = String(FileSystem::pathByAppendingComponent(String(FileSystem::parentPath(String(program.data()).impl())), "hsts-preload.bin"_s));
++    CurlHSTSHaiku::configureSession(sessionID().toUInt64(), storeFile, preloadFile);
++#endif
+ 
+     m_resourceLoadStatisticsDirectory = parameters.resourceLoadStatisticsParameters.directory;
+     m_shouldIncludeLocalhostInResourceLoadStatistics = parameters.resourceLoadStatisticsParameters.shouldIncludeLocalhost ? ShouldIncludeLocalhost::Yes : ShouldIncludeLocalhost::No;
+@@ -60,7 +79,13 @@ NetworkSessionCurl::NetworkSessionCurl(const NetworkSessionCreationParameters& p
+     setTrackingPreventionEnabled(parameters.resourceLoadStatisticsParameters.enabled);
+ }
+ 
+-NetworkSessionCurl::~NetworkSessionCurl() = default;
++NetworkSessionCurl::~NetworkSessionCurl()
++{
++#if PLATFORM(WIN) && USE(SUMMIT)
++    if (sessionID().isEphemeral())
++        CurlHSTSHaiku::forgetAll(sessionID().toUInt64(), -WallTime::infinity());
++#endif
++}
+ 
+ void NetworkSessionCurl::clearAlternativeServices(WallTime)
+ {
+diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
+@@ -34,6 +34,9 @@
+ #if PLATFORM(HAIKU) && USE(SUMMIT)
+ #include <WebCore/CurlSSLVerifier.h>
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include <WebCore/CurlHSTSHaiku.h>
++#endif
+ #include <WebCore/ClientOrigin.h>
+ #include <WebCore/RegistrableDomain.h>
+ #include <WebCore/CookieUtil.h>
+@@ -52,6 +55,17 @@
+ namespace WebKit {
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(WebSocketTask);
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++// ws to an HSTS host goes over TLS, on every connection of the task; CurlStream
++// does it on air/OS.
++static URL streamURL(NetworkSession* session, const URL& url)
++{
++    if (session && url.protocolIs("ws"_s) && WebCore::CurlHSTSHaiku::isHSTSHost(session->sessionID().toUInt64(), url))
++        return WebCore::CurlHSTSHaiku::upgradedURL(url);
++    return url;
++}
++#endif
++
+ Ref<WebSocketTask> WebSocketTask::create(NetworkSocketChannel& channel, WebPageProxyIdentifier webProxyPageID, std::optional<WebCore::FrameIdentifier> frameID, const WebCore::ResourceRequest& request, const String& protocol, const WebCore::ClientOrigin& clientOrigin, WebCore::IsInitiatedByWorker isInitiatedByWorker)
+ {
+     return adoptRef(*new WebSocketTask(channel, webProxyPageID, frameID, request, protocol, clientOrigin, isInitiatedByWorker));
+@@ -80,7 +94,11 @@
+     if (RefPtr settings = networkSettingsHaiku(); settings && settings->sendsGlobalPrivacyControl())
+         m_request.setHTTPHeaderField(WebCore::HTTPHeaderName::SecGPC, "1"_s);
+ #endif
++#if PLATFORM(WIN) && USE(SUMMIT)
++    m_streamID = m_scheduler.createStream(streamURL(CheckedPtr { networkSession() }.get(), request.url()), *this, WebCore::CurlStream::ServerTrustEvaluation::Enable, localhostAlias, streamNetworkHaiku(clientOrigin));
++#else
+     m_streamID = m_scheduler.createStream(request.url(), *this, WebCore::CurlStream::ServerTrustEvaluation::Enable, localhostAlias, streamNetworkHaiku(clientOrigin));
++#endif
+ }
+ 
+ #if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+@@ -127,7 +145,11 @@
+     network.sessionShare = m_sessionShareWin;
+ #endif
+     network.allowedSpace = m_allowedSpaceHaiku;
++#if PLATFORM(WIN) && USE(SUMMIT)
++    m_streamID = m_scheduler.createStream(streamURL(CheckedPtr { networkSession() }.get(), m_request.url()), *this, serverTrustEvaluation, localhostAlias, WTF::move(network));
++#else
+     m_streamID = m_scheduler.createStream(m_request.url(), *this, serverTrustEvaluation, localhostAlias, WTF::move(network));
++#endif
+ }
+ #endif
+ 
+@@ -388,6 +410,14 @@
+         RELEASE_ASSERT(m_state == State::Connecting);
+         destructStream();
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++        // As for pages: the certificate of an HSTS host is no question, and an
++        // exception made before does not count.
++        if (WebCore::CurlHSTSHaiku::isHSTSHost(networkSession()->sessionID().toUInt64(), m_request.url())) {
++            didFail(WTF::move(reason));
++            return;
++        }
++#endif
+         tryServerTrustEvaluation({ m_request.url(), WTF::move(certificateInfo), WebCore::ResourceError(errorCode, m_request.url()) }, WTF::move(reason));
+         return;
+     }

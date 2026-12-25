@@ -86,6 +86,8 @@ def stage(root, dest, commit):
             raise SystemExit(f"Missing WebKit resource directory: {part}")
     shutil.copytree(resources, dest / resources.name)
     shutil.copy2(repo / "resources/ct/logs.cnf", dest)
+    # The network process looks for it beside the program (NetworkSessionCurl.cpp).
+    shutil.copy2(repo / "resources/hsts/preload.bin", dest / "hsts-preload.bin")
     shutil.copytree(repo / "resources/content-blocker", dest / "content-blocker")
     licenses = dest / "Licenses"
     licenses.mkdir()
