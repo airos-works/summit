@@ -3484,6 +3484,27 @@ index 61090e7ad6e29a7157ac6898c48f7a22a2440179..b4b0fce4919edba91db242d95da37229
              fields.year = clampTo<int32_t>(y);
          }
      }
+diff --git a/Source/JavaScriptCore/runtime/TemporalDuration.cpp b/Source/JavaScriptCore/runtime/TemporalDuration.cpp
+index eb166c4b626aba5d3e0c12b6d926032b920ea3a0..f355b817ec9bdeb9b4f0f35e8fdf0b559e2e4cab 100644
+--- a/Source/JavaScriptCore/runtime/TemporalDuration.cpp
++++ b/Source/JavaScriptCore/runtime/TemporalDuration.cpp
+@@ -1092,9 +1092,16 @@ String TemporalDuration::toString(JSGlobalObject* globalObject, JSValue optionsV
+     auto data = toSecondsStringPrecisionRecord(smallestUnit, digits);
+ 
+     // Step 11: If precision.[[Unit]] is ~nanosecond~ and precision.[[Increment]] = 1, return TemporalDurationToString.
++#if USE(SUMMIT)
++    // Explicit nanoseconds and nine fractional digits also preserve the
++    // supplied hours and minutes. Keep the requested trailing zeroes.
++    if (data.unit == TemporalUnit::Nanosecond && data.increment == 1)
++        RELEASE_AND_RETURN(scope, toString(globalObject, m_duration, data.precision));
++#else
+     // Precision::Auto always means increment=1 ns — a no-op for any rounding mode.
+     if (std::get<0>(data.precision) == Precision::Auto)
+         RELEASE_AND_RETURN(scope, toString(globalObject));
++#endif
+ 
+     // Step 12: Let largestUnit be DefaultTemporalLargestUnit(duration).
+     auto largestUnit = TemporalCore::largestSubduration(m_duration);
 diff --git a/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp b/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp
 index 646ee216906a26a7db949ed6cf7c481706af6296..9943692a6618e01b34f2fc41ffdb6c906d1301f1 100644
 --- a/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp
