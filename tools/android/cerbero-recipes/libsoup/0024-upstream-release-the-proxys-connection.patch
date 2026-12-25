@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Safeer <info@safeer.si>
+Date: Mon, 12 Oct 2026 05:35:50 +0000
+Subject: cookie-jar: fix SoupConnection leak when checking for tunnelled
+ CONNECT
+
+allow_cookies_for_request(), added for #502 (CVE-2026-5119), passes the
+result of soup_message_get_connection() straight to
+soup_connection_is_tunnelled(). soup_message_get_connection() returns a
+new reference (g_weak_ref_get), so every CONNECT message that goes
+through the cookie jar leaks one SoupConnection, together with its
+socket stream, TLS connection and buffers.
+
+Any session with a cookie jar and an HTTP proxy is affected: a WebKitGTK
+browser using an HTTP proxy grows its network process by several MiB per
+minute of normal browsing (measured: 25 -> 57 MiB in 9 minutes, while
+without a proxy or without this check it stays flat).
+
+Only look up the connection for CONNECT messages and drop the reference
+after use, as auth_msg_starting() already does. Extend the secure-cookies
+proxy test to check that the tunnel connection is finalized.
+
+(cherry picked from commit b5cbd8c2eb444e95cddb6e266be8e326e7c38db2)
+---
+ libsoup/cookies/soup-cookie-jar.c | 15 +++++++++++--
+ tests/proxy-test.c                | 37 +++++++++++++++++++++++++++++++
+ 2 files changed, 50 insertions(+), 2 deletions(-)
+
+diff --git a/libsoup/cookies/soup-cookie-jar.c b/libsoup/cookies/soup-cookie-jar.c
+index c60ae251..cfb2f3fa 100644
+--- a/libsoup/cookies/soup-cookie-jar.c
++++ b/libsoup/cookies/soup-cookie-jar.c
+@@ -894,8 +894,19 @@ process_set_cookie_header (SoupMessage *msg, gpointer user_data)
+ static gboolean
+ allow_cookies_for_request (SoupMessage *msg)
+ {
+-        /* Do not send cookies to a HTTP proxy for a HTTPS request */
+-        return soup_message_get_method (msg) != SOUP_METHOD_CONNECT || !soup_connection_is_tunnelled (soup_message_get_connection (msg));
++        SoupConnection *conn;
++        gboolean tunnelled;
++
++        if (soup_message_get_method (msg) != SOUP_METHOD_CONNECT)
++                return TRUE;
++
++        /* Do not send cookies to a HTTP proxy for a HTTPS request.
++         * soup_message_get_connection() returns a new reference. */
++        conn = soup_message_get_connection (msg);
++        tunnelled = conn && soup_connection_is_tunnelled (conn);
++        g_clear_object (&conn);
++
++        return !tunnelled;
+ }
+ 
+ static void
+diff --git a/tests/proxy-test.c b/tests/proxy-test.c
+index 7d90c053..b9417c27 100644
+--- a/tests/proxy-test.c
++++ b/tests/proxy-test.c
+@@ -1,6 +1,8 @@
+ /* -*- Mode: C; tab-width: 8; indent-tabs-mode: nil; c-basic-offset: 8 -*- */
+ 
+ #include "test-utils.h"
++#include "soup-connection.h"
++#include "soup-message-private.h"
+ 
+ #include <gio/gio.h>
+ 
+@@ -387,6 +389,31 @@ connect_message_wrote_headers_cb (SoupMessage *msg, guint *counter)
+                 g_assert_nonnull (soup_message_headers_get_one (hdrs, "Cookie"));
+ }
+ 
++typedef struct {
++        SoupConnection *conn;
++        gboolean seen;
++} TunnelConnection;
++
++static void
++connect_message_starting_cb (SoupMessage *msg, TunnelConnection *tunnel)
++{
++        if (soup_message_get_method (msg) != SOUP_METHOD_CONNECT || tunnel->seen)
++                return;
++
++        tunnel->conn = soup_message_get_connection (msg);
++        if (tunnel->conn) {
++                tunnel->seen = TRUE;
++                g_object_add_weak_pointer (G_OBJECT (tunnel->conn), (gpointer *)&tunnel->conn);
++                g_object_unref (tunnel->conn);
++        }
++}
++
++static void
++request_queued_conn_cb (SoupSession *session, SoupMessage *msg, TunnelConnection *tunnel)
++{
++        g_signal_connect (msg, "starting", G_CALLBACK (connect_message_starting_cb), tunnel);
++}
++
+ static void
+ request_queued_cb (SoupSession *session, SoupMessage *msg, guint *counter)
+ {
+@@ -400,12 +427,15 @@ do_proxy_secure_cookies_test (void)
+         SoupMessage *msg;
+         SoupCookieJar *jar;
+         guint counter = 0;
++        TunnelConnection tunnel = { NULL, FALSE };
++        gboolean tunnel_leaked;
+ 
+         SOUP_TEST_SKIP_IF_NO_APACHE;
+         SOUP_TEST_SKIP_IF_NO_TLS;
+ 
+         session = soup_test_session_new ("proxy-resolver", proxy_resolvers[SIMPLE_PROXY], NULL);
+         g_signal_connect (session, "request-queued", G_CALLBACK (request_queued_cb), &counter);
++        g_signal_connect (session, "request-queued", G_CALLBACK (request_queued_conn_cb), &tunnel);
+ 
+         soup_session_add_feature_by_type (session, SOUP_TYPE_COOKIE_JAR);
+         jar = SOUP_COOKIE_JAR (soup_session_get_feature (session, SOUP_TYPE_COOKIE_JAR));
+@@ -415,8 +445,15 @@ do_proxy_secure_cookies_test (void)
+         soup_test_session_send_message (session, msg);
+         soup_test_assert_message_status (msg, SOUP_STATUS_OK);
+         g_assert_cmpuint (counter, ==, 2);
++        g_object_unref (msg);
+ 
++        /* The cookie jar must not leak a reference to the tunnel connection */
++        g_assert_true (tunnel.seen);
+         soup_test_session_abort_unref (session);
++        tunnel_leaked = tunnel.conn != NULL;
++        if (tunnel_leaked)
++                g_object_remove_weak_pointer (G_OBJECT (tunnel.conn), (gpointer *)&tunnel.conn);
++        g_assert_false (tunnel_leaked);
+ }
+ 
+ int
