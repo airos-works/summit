@@ -67,6 +67,7 @@ git -C "$checkout" apply "$repo/engine/windows/site-panel.patch"
 git -C "$checkout" apply "$repo/engine/windows/download-resume.patch"
 git -C "$checkout" apply "$repo/engine/windows/copy-image.patch"
 git -C "$checkout" apply "$repo/engine/windows/download-name.patch"
+git -C "$checkout" apply "$repo/engine/windows/extension-menus.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"
