@@ -2415,6 +2415,24 @@ and the second in KDE. To check cancellation, seek back into the buffered
 range before using the button. Run the offline checks with
 `node tests/YouTubeSeekTests.js`.
 
+## What plays, in the desktop's player
+
+GNOME's message tray and KDE's media player show what a page plays, and their
+buttons reach the page (MPRIS). They get the title, the artist, the album and
+the picture from the page's media session.
+
+The picture is Summit's own copy of what the page has loaded. The page's web
+process, which can write no files, makes a PNG of at most 512 pixels a side
+and sends it to the browser (`linux/common/PlayerPicture.cpp`). The browser
+keeps it in `$XDG_RUNTIME_DIR/summit-player-XXXXXX/`, for the user alone, under
+a random name, one for a tab. The file goes when the page plays something else
+or is left, when its tab closes or its process ends, with Clear Browsing Data
+and when Summit quits. What a Summit that crashed left there goes at the next
+start; the folder of another Summit that still runs stays.
+
+Pages in private windows, Tor windows and off the record visits tell the
+desktop nothing.
+
 ## Picture in Picture
 
 As on air/OS: pages have the engine's `requestPictureInPicture` and

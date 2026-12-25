@@ -9,6 +9,7 @@
 #include "PageDrops.h"
 #include "StartGuard.h"
 #include "PagePinch.h"
+#include "PlayerPicture.h"
 #include "DesktopProxy.h"
 #include "core/HttpSignIn.h"
 #include "Secrets.h"
@@ -2579,6 +2580,7 @@ std::string Browser::open(WPEDisplay* display)
             if (sShared)
                 sShared->offerCrashReport();
         }, nullptr);
+    SweepPlayerPictures();
     // Reading the filter lists and starting leave free memory behind, some 10 MB,
     // which glibc keeps: given back once, when that is over.
     g_timeout_add_seconds_once(5, [](gpointer) {
@@ -3884,6 +3886,7 @@ void Browser::quit()
     }
     saveSession();
     fQuitting = true;
+    DropPlayerPictures();
     // The threads that end here do not wait for the network settings.
     summit::network::SetOwnRequestWay([](CURL*, const std::string&, bool&) { return false; });
     if (fBudgetSource)
@@ -8757,6 +8760,7 @@ void Browser::configurePage(Tab& tab)
         Browser::shared().updateIcon(*tab);
         Browser::shared().changed(*tab, IconChanged);
     }));
+    WatchPlayerPicture(tab.fView);
     connect("notify::is-playing-audio", G_CALLBACK(+[](WebKitWebView* view, GParamSpec*, Tab* tab) {
         const bool played = std::exchange(tab->fPlayingAudio, bool(webkit_web_view_is_playing_audio(view)));
         if (played && !tab->fPlayingAudio)
@@ -9437,6 +9441,7 @@ void Browser::clearSitesSince(int64_t since, int64_t until, bool usedBefore, sum
 
 void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done, std::shared_ptr<Clearing> left)
 {
+    DropPlayerPictures();
     // A time range clears cookies and data by site (#1007): what the history
     // says of the sites, before it goes.
     const bool bySite = choices.cookies && since > 0;
