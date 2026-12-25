@@ -1292,7 +1292,7 @@ index 03a4fef8a5946d35ed87e64d6e94d2c9d9f48fca..248e9745fad814fd6f791c17a40bc10f
  
  const Vector<StackFrame>& Exception::stackForReporting(VM& vm)
 diff --git a/Source/JavaScriptCore/runtime/IntlLocale.cpp b/Source/JavaScriptCore/runtime/IntlLocale.cpp
-index 71c1998a203fee812f945ef6637db181e6c62e9a..e06bca83e156d586b8bb26f7ed86a12a36d09f02 100644
+index 71c1998a203fee812f945ef6637db181e6c62e9a..116fbd60fe0071203b5592ca946bf140a6aa501b 100644
 --- a/Source/JavaScriptCore/runtime/IntlLocale.cpp
 +++ b/Source/JavaScriptCore/runtime/IntlLocale.cpp
 @@ -36,6 +36,10 @@
@@ -1320,7 +1320,41 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..e06bca83e156d586b8bb26f7ed86a12a
      if (result == "true"_s)
          return emptyString();
      return result;
-@@ -896,7 +906,36 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
+@@ -802,7 +812,11 @@ JSArray* IntlLocale::calendars(JSGlobalObject* globalObject)
+     Vector<String, 1> elements;
+ 
+     String preferred = calendar();
++#if USE(SUMMIT)
++    if (!preferred.isNull()) {
++#else
+     if (!preferred.isEmpty()) {
++#endif
+         elements.append(WTF::move(preferred));
+         RELEASE_AND_RETURN(scope, createArrayFromStringVector(globalObject, WTF::move(elements)));
+     }
+@@ -844,7 +858,11 @@ JSArray* IntlLocale::collations(JSGlobalObject* globalObject)
+     Vector<String, 1> elements;
+ 
+     String preferred = collation();
++#if USE(SUMMIT)
++    if (!preferred.isNull()) {
++#else
+     if (!preferred.isEmpty()) {
++#endif
+         elements.append(WTF::move(preferred));
+         RELEASE_AND_RETURN(scope, createArrayFromStringVector(globalObject, WTF::move(elements)));
+     }
+@@ -890,13 +908,46 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
+     Vector<String, 1> elements;
+ 
+     String preferred = hourCycle();
++#if USE(SUMMIT)
++    if (!preferred.isNull()) {
++#else
+     if (!preferred.isEmpty()) {
++#endif
+         elements.append(WTF::move(preferred));
+         RELEASE_AND_RETURN(scope, createArrayFromStringVector(globalObject, WTF::move(elements)));
      }
  
      UErrorCode status = U_ZERO_ERROR;
@@ -1357,7 +1391,19 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..e06bca83e156d586b8bb26f7ed86a12a
      if (U_FAILURE(status)) {
          throwTypeError(globalObject, scope, "invalid locale"_s);
          return nullptr;
-@@ -999,6 +1038,27 @@ JSValue IntlLocale::timeZones(JSGlobalObject* globalObject)
+@@ -944,7 +995,11 @@ JSArray* IntlLocale::numberingSystems(JSGlobalObject* globalObject)
+ 
+     Vector<String, 1> elements;
+     String preferred = numberingSystem();
++#if USE(SUMMIT)
++    if (!preferred.isNull()) {
++#else
+     if (!preferred.isEmpty()) {
++#endif
+         elements.append(WTF::move(preferred));
+         RELEASE_AND_RETURN(scope, createArrayFromStringVector(globalObject, WTF::move(elements)));
+     }
+@@ -999,6 +1054,27 @@ JSValue IntlLocale::timeZones(JSGlobalObject* globalObject)
  JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
  {
      VM& vm = globalObject->vm();
@@ -1385,7 +1431,7 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..e06bca83e156d586b8bb26f7ed86a12a
      auto scope = DECLARE_THROW_SCOPE(vm);
  
      UErrorCode status = U_ZERO_ERROR;
-@@ -1025,6 +1085,7 @@ JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
+@@ -1025,6 +1101,7 @@ JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
          break;
      }
  
@@ -1427,10 +1473,121 @@ index 0000000000000000000000000000000000000000..df9bd5d2cfd16a0352031bdb5f1404f3
 +
 +#endif
 diff --git a/Source/JavaScriptCore/runtime/IntlObject.cpp b/Source/JavaScriptCore/runtime/IntlObject.cpp
-index ae07509e4da189142e58d6aa3c71df0e0fb1d435..2dc7c74708837bfe3b10d278d87f199bd39be2f5 100644
+index ae07509e4da189142e58d6aa3c71df0e0fb1d435..849920b711567b49433356d9ce59508636754e88 100644
 --- a/Source/JavaScriptCore/runtime/IntlObject.cpp
 +++ b/Source/JavaScriptCore/runtime/IntlObject.cpp
-@@ -1607,6 +1607,10 @@ bool isWellFormedCurrencyCode(StringView currency)
+@@ -311,8 +311,46 @@ static Vector<StringView> unicodeExtensionComponents(StringView extension)
+     return subtags;
+ }
+ 
++#if USE(SUMMIT)
++enum class UnicodeKeywordConversion { ToICU, FromICU };
++static Vector<char, 32> convertUnicodeKeywords(Vector<char, 32>&&, UnicodeKeywordConversion, const char* localeID = nullptr);
++
++static ASCIICString localeTagForICU(const ASCIICString& tag)
++{
++    if (!StringView { tag.span() }.containsIgnoringASCIICase("-u-"_s))
++        return tag;
++    auto expanded = convertUnicodeKeywords(Vector<char, 32> { tag.span() }, UnicodeKeywordConversion::ToICU);
++    return ASCIICString { expanded.span() };
++}
++
++// ICU collapses all "yes" values to bare keys. Only the keys for which
++// CLDR maps "yes" to "true" (e.g. kn) should actually lose the value.
++static bool hasLiteralYesValue(const char* localeID, StringView key)
++{
++    ASSERT(key.length() == 2);
++    char unicodeKey[] = { static_cast<char>(key[0]), static_cast<char>(key[1]), '\0' };
++    auto* legacyKey = uloc_toLegacyKey(unicodeKey);
++    if (!legacyKey)
++        return false;
++    char value[4];
++    UErrorCode status = U_ZERO_ERROR;
++    if (uloc_getKeywordValue(localeID, legacyKey, value, sizeof(value), &status) != 3 || U_FAILURE(status))
++        return false;
++    if (!equalLettersIgnoringASCIICase(StringView { std::span { value }.first<3>() }, "yes"_s))
++        return false;
++    auto* mapped = uloc_toUnicodeLocaleType(legacyKey, "yes");
++    return !mapped || strcmp(mapped, "true");
++}
++#endif
++
++#if USE(SUMMIT)
++Vector<char, 32> localeIDBufferForLanguageTagWithNullTerminator(const ASCIICString& input)
++{
++    auto tag = localeTagForICU(input);
++#else
+ Vector<char, 32> localeIDBufferForLanguageTagWithNullTerminator(const ASCIICString& tag)
+ {
++#endif
+     if (!tag.length())
+         return { };
+ 
+@@ -333,12 +371,27 @@ Vector<char, 32> localeIDBufferForLanguageTagWithNullTerminator(const ASCIICStri
+     return buffer;
+ }
+ 
++#if USE(SUMMIT)
++Vector<char, 32> canonicalizeUnicodeExtensionsAfterICULocaleCanonicalization(Vector<char, 32>&& buffer)
++{
++    // This path deals in ICU IDs. Only process Unicode subtags at the
++    // language tag boundary, never inside an ICU private-use keyword.
++    return WTF::move(buffer);
++}
++
++static Vector<char, 32> convertUnicodeKeywords(Vector<char, 32>&& buffer, UnicodeKeywordConversion direction, const char* localeID)
++{
++    StringView locale(buffer.span());
++    size_t extensionIndex = locale.findIgnoringASCIICase("-u-"_s);
++    if (extensionIndex == notFound || locale.findIgnoringASCIICase("-x-"_s) < extensionIndex)
++#else
+ Vector<char, 32> canonicalizeUnicodeExtensionsAfterICULocaleCanonicalization(Vector<char, 32>&& buffer)
+ {
+     StringView locale(buffer.span());
+     ASSERT(locale.is8Bit());
+     size_t extensionIndex = locale.find("-u-"_s);
+     if (extensionIndex == notFound)
++#endif
+         return WTF::move(buffer);
+ 
+     // Since ICU's canonicalization is incomplete, we need to perform some of canonicalization here.
+@@ -381,9 +434,23 @@ Vector<char, 32> canonicalizeUnicodeExtensionsAfterICULocaleCanonicalization(Vec
+         }
+         // [valueIndexStart, valueIndexEnd) is value of this unicode extension. If there is no value, valueIndexStart == valueIndexEnd.
+ 
++#if USE(SUMMIT)
++        // uloc_forLanguageTag represents both a bare key and an explicit
++        // "yes" as =yes. Spell out true on the way in to distinguish them.
++        if (valueIndexStart == valueIndexEnd) {
++            if (direction == UnicodeKeywordConversion::ToICU)
++                result.append("-true"_s.span8());
++            else if (hasLiteralYesValue(localeID, subtag))
++                result.append("-yes"_s.span8());
++        }
++#endif
+         for (unsigned valueIndex = valueIndexStart; valueIndex < valueIndexEnd; ++valueIndex) {
+             auto value = subtags[valueIndex];
++#if USE(SUMMIT)
++            if (direction == UnicodeKeywordConversion::ToICU || value != "true"_s) {
++#else
+             if (value != "true"_s) {
++#endif
+                 result.append('-');
+                 result.append(value.span8());
+             }
+@@ -402,7 +469,11 @@ String languageTagForLocaleID(const char* localeID)
+     if (U_FAILURE(status))
+         return String();
+ 
++#if USE(SUMMIT)
++    return String::fromLatin1(convertUnicodeKeywords(WTF::move(buffer), UnicodeKeywordConversion::FromICU, localeID).span());
++#else
+     return String::fromLatin1(canonicalizeUnicodeExtensionsAfterICULocaleCanonicalization(WTF::move(buffer)).span());
++#endif
+ }
+ 
+ // Ensure we have xx-ZZ whenever we have xx-Yyyy-ZZ.
+@@ -1607,6 +1678,10 @@ bool isWellFormedCurrencyCode(StringView currency)
      return currency.length() == 3 && currency.containsOnly<isASCIIAlpha>();
  }
  
@@ -1441,7 +1598,7 @@ index ae07509e4da189142e58d6aa3c71df0e0fb1d435..2dc7c74708837bfe3b10d278d87f199b
  std::optional<Vector<char, 32>> canonicalizeLocaleIDWithoutNullTerminator(const char* localeID)
  {
      ASSERT(localeID);
-@@ -1620,6 +1624,10 @@ std::optional<Vector<char, 32>> canonicalizeLocaleIDWithoutNullTerminator(const
+@@ -1620,6 +1695,10 @@ std::optional<Vector<char, 32>> canonicalizeLocaleIDWithoutNullTerminator(const
          return std::nullopt;
      return buffer;
  #else
