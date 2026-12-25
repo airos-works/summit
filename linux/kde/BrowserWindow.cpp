@@ -251,6 +251,10 @@ protected:
                     continue; // a pinned tab, in the sidebar's grid
                 if (!rowInfo(i).shown)
                     continue; // only its group's header
+                if (m_dragged && m_dragged->isVisible() && i == currentIndex()) {
+                    placeDraggedButtons();
+                    continue; // over the others (below)
+                }
                 const QRect row = rowRect(i);
                 // Qt normally positions side buttons for rotated labels. Use
                 // the same scrolled, horizontal row for paint and hit testing.
@@ -287,10 +291,59 @@ protected:
             }
         }
     }
+    // Qt shows the tab that is dragged in a widget of its own, with a picture
+    // that its style makes: in the sidebar that has no title (#1261). The row
+    // is drawn there as here.
+    void childEvent(QChildEvent* event) override
+    {
+        QTabBar::childEvent(event);
+        auto* widget = event->type() == QEvent::ChildPolished ? qobject_cast<QWidget*>(event->child()) : nullptr;
+        if (!widget || widget->metaObject() != &QWidget::staticMetaObject)
+            return;
+        for (int i = 0; i < count(); ++i)
+            if (tabButton(i, LeftSide) == widget || tabButton(i, RightSide) == widget)
+                return;
+        m_dragged = widget;
+        widget->installEventFilter(this);
+    }
+    bool eventFilter(QObject* object, QEvent* event) override
+    {
+        const int index = currentIndex();
+        if (object != m_dragged || event->type() != QEvent::Paint || !vertical() || index < 0)
+            return QTabBar::eventFilter(object, event);
+        QPainter painter(m_dragged);
+        painter.translate(-tabRect(index).topLeft());
+        const QScopedValueRollback painting(m_painting, true);
+        QStyleOptionTab option;
+        initStyleOption(&option, index);
+        style()->drawControl(QStyle::CE_TabBarTabShape, &option, &painter, this);
+        drawRow(painter, option, index);
+        return true;
+    }
+    // Its buttons go with it, over it.
+    void placeDraggedButtons()
+    {
+        const int index = currentIndex();
+        const QRect row = rowRect(index).translated(-tabRect(index).topLeft());
+        for (auto side : { LeftSide, RightSide }) {
+            auto* button = tabButton(index, side);
+            if (!button)
+                continue;
+            const QPoint place(side == LeftSide ? row.left() + 4 : row.right() - button->width() - 4, row.center().y() - button->height() / 2);
+            if (button->parentWidget() == m_dragged)
+                button->move(place);
+            else {
+                button->move(m_dragged->pos() + place);
+                button->raise();
+            }
+        }
+    }
     void mousePressEvent(QMouseEvent* event) override
     {
         m_pressed = event->button() == Qt::LeftButton ? tabAt(event->position().toPoint()) : -1;
         m_shown = currentIndex();
+        if (m_pressed >= 0)
+            m_grab = event->position().toPoint().y() - tabRect(m_pressed).top();
         if (pressed)
             pressed(m_pressed);
         QTabBar::mousePressEvent(event);
@@ -309,7 +362,24 @@ protected:
             dragOut(index, m_shown);
             return;
         }
-        QTabBar::mouseMoveEvent(event);
+        if (!vertical() || !(event->buttons() & Qt::LeftButton) || currentIndex() < 0) {
+            QTabBar::mouseMoveEvent(event);
+            return;
+        }
+        // Past the first or the last row, the tab stays there: Qt would leave
+        // it at the row before.
+        const auto top = [this, y = event->position().toPoint().y()] {
+            return std::clamp(y - m_grab, 0, std::max(0, height() - tabRect(currentIndex()).height()));
+        };
+        QMouseEvent inside(event->type(), QPointF(event->position().x(), top() + m_grab), event->globalPosition(), event->button(),
+            event->buttons(), event->modifiers(), event->pointingDevice());
+        QTabBar::mouseMoveEvent(&inside);
+        // Qt places the dragged tab while it paints, which this class does
+        // itself in the sidebar.
+        if (m_dragged && m_dragged->isVisible() && currentIndex() >= 0) {
+            m_dragged->setGeometry(QRect(QPoint(0, top()), tabRect(currentIndex()).size()));
+            placeDraggedButtons();
+        }
     }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
@@ -350,9 +420,10 @@ private:
     }
 
     QPixmap m_frame;
+    QPointer<QWidget> m_dragged;
     bool m_painting = false;
     bool m_compact = false;
-    int m_pressed = -1, m_shown = -1;
+    int m_pressed = -1, m_shown = -1, m_grab = 0;
 };
 
 // The vertical tabs' sidebar's widths (points): collapsed, the expanded
