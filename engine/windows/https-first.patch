@@ -1,0 +1,30 @@
+--- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+@@ -1104,6 +1104,8 @@
+     if (const char* trace = std::getenv("SUMMIT_HTTPS_FIRST_TRACE"); trace && *trace == '1')
+         std::fprintf(stderr, "Summit HTTPS-First: %s upgraded=%d timeout=%.1f\n", makeUTF8CString(m_request.url().string()).data(),
+             m_request.wasSchemeOptimisticallyUpgraded(), m_request.timeoutInterval());
++#endif
++#if PLATFORM(HAIKU) || USE(SUMMIT)
+     // A request with a timeout of its own (fetch with a signal timeout, XHR
+     // timeout, an upgraded navigation) gets it for the handshakes as well.
+     if (m_request.timeoutInterval() > 0)
+@@ -1598,10 +1600,14 @@
+         }
+ #endif
+ #if USE(SUMMIT)
+-        // Set when the connection was ready, a reused one too: from then on the
+-        // server may have got something.
+-        curl_off_t ready = 1;
+-        m_mayHaveSentRequestSummit = curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_PRETRANSFER_TIME_T, &ready) != CURLE_OK || ready;
++        // Whether the server may have got something: a new connection was ready
++        // after its TLS handshake, and on a used one some of the request went
++        // out. Not the pre-transfer time: newer versions of libcurl set it also
++        // when there never was a connection.
++        curl_off_t handshake = 1;
++        long sent = 1;
++        m_mayHaveSentRequestSummit = curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_APPCONNECT_TIME_T, &handshake) != CURLE_OK || handshake
++            || curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_REQUEST_SIZE, &sent) != CURLE_OK || sent;
+ #endif
+         auto type = (result == CURLE_OPERATION_TIMEDOUT && timeoutInterval()) ? ResourceError::Type::Timeout : ResourceError::Type::General;
+         auto resourceError = ResourceError(result, m_request.url(), type);
