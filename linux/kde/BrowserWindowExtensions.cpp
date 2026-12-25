@@ -444,6 +444,19 @@ std::function<void()> BrowserWindow::askExtensionAccess(const std::string& headi
     };
 }
 
+void BrowserWindow::blockingNotice(const std::string& text)
+{
+    if (text.empty()) {
+        m_blockingNotice->hide();
+        return;
+    }
+    const bool changed = m_blockingNotice->isHidden() || m_blockingNotice->text() != qt(text);
+    m_blockingNotice->setText(qt(text));
+    m_blockingNotice->show();
+    if (changed)
+        announce(this, qt(text));
+}
+
 void BrowserWindow::extensionStatus(const std::string& status)
 {
     // With the Extensions dialog open, it says it: the dialog is the active

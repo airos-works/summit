@@ -1195,6 +1195,15 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         m_model->undoClose();
     });
     layout->addWidget(m_notice);
+    m_blockingNotice = new QLabel(central);
+    m_blockingNotice->setTextFormat(Qt::PlainText);
+    m_blockingNotice->setWordWrap(true);
+    m_blockingNotice->setContentsMargins(10, 6, 10, 6);
+    m_blockingNotice->setAutoFillBackground(true);
+    m_blockingNotice->setBackgroundRole(QPalette::ToolTipBase);
+    m_blockingNotice->setForegroundRole(QPalette::ToolTipText);
+    m_blockingNotice->setVisible(false);
+    layout->addWidget(m_blockingNotice);
     // Translation's offer and progress, over the page.
     m_translationBar = new QFrame(central);
     m_translationBar->setFrameShape(QFrame::StyledPanel);

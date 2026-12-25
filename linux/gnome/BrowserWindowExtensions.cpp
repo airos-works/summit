@@ -1,6 +1,7 @@
 // Summit for GNOME: extensions in a browser window (linux/common/Extensions.h):
 // the actions' buttons in the header bar and their popups, adding an
 // extension (from a file or a store page), and the list of extensions.
+#include "Announce.h"
 #include "BrowserWindow.h"
 #include "PrivateDialogs.h"
 
@@ -613,6 +614,22 @@ void BrowserWindow::confirmWithOption(const std::string& title, const std::strin
         gtk_menu_button_popdown(GTK_MENU_BUTTON(fDownloadsButton));
     present();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+void BrowserWindow::blockingNotice(const std::string& text)
+{
+    // Hidden, too: a banner that only slid away is still there for screen readers.
+    if (text.empty()) {
+        adw_banner_set_revealed(ADW_BANNER(fBlockingBanner), FALSE);
+        gtk_widget_set_visible(fBlockingBanner, FALSE);
+        return;
+    }
+    const bool changed = !gtk_widget_get_visible(fBlockingBanner) || text != adw_banner_get_title(ADW_BANNER(fBlockingBanner));
+    adw_banner_set_title(ADW_BANNER(fBlockingBanner), text.c_str());
+    gtk_widget_set_visible(fBlockingBanner, TRUE);
+    adw_banner_set_revealed(ADW_BANNER(fBlockingBanner), TRUE);
+    if (changed)
+        Announce(GTK_ACCESSIBLE(fWindow), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 void BrowserWindow::extensionStatus(const std::string& status)

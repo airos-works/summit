@@ -1,3 +1,4 @@
+#include "core/BlockingRules.h"
 #include "core/ExtensionPackage.h"
 #include "TestPosix.h"
 #include <cstdlib>
@@ -189,6 +190,14 @@ int main(int argc, char** argv)
             && overrides.protocolHandlers[1].url == "https://demo.example/?q=%s", "protocol handlers");
         check(ParseExtensionOverrides(R"json({"chrome_settings_overrides": {"homepage": "javascript:alert(1)"}})json", "moz-extension://1234/").homepage.empty(),
             "a non-web homepage is refused");
+    }
+    {
+        check(MayHaveBlockingRules({ "tabs", "declarativeNetRequest" }) && MayHaveBlockingRules({ "declarativeNetRequestWithHostAccess" }), "may have blocking rules");
+        check(!MayHaveBlockingRules({ }) && !MayHaveBlockingRules({ "tabs", "declarativeNetRequestFeedback", "webRequest" }), "has none");
+        check(BlockingSoonText({ }).empty(), "nothing to say");
+        check(BlockingSoonText({ "Block" }) == "Blocking by Block starts in a moment.", "one extension's rules");
+        check(BlockingSoonText({ "Block", "Other" }) == "Blocking by 2 extensions starts in a moment.", "several extensions' rules");
+        check(BlockingSoonText({ "" }) == "Blocking by an extension starts in a moment.", "one without a name");
     }
     std::cout << checks << " extension package checks passed\n";
 }

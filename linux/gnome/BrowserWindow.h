@@ -66,6 +66,7 @@ public:
     void extensionsChanged() override;
     void extensionActionsChanged() override;
     void extensionStatus(const std::string&) override;
+    void blockingNotice(const std::string&) override;
     void updateAvailable(const std::string& version, const std::string& page) override;
     void showCrashReport(const char* title, const std::string& report, const std::string& form) override;
     void showExtensionPopup(const summit::desktop::Extensions::Popup&) override;
@@ -570,7 +571,7 @@ private:
     GtkWidget* fReplaceWords = nullptr;
     GtkWidget* fReplaceStatus = nullptr;
     GtkWidget* fFindCount = nullptr;
-    GtkWidget* fBanner = nullptr; // permission prompts (AdwBanner)
+    GtkWidget* fBlockingBanner = nullptr; // AdwBanner: blockingNotice()
     summit::desktop::PermissionPrompt* fPrompt = nullptr;
     // The passkey prompt (AdwAlertDialog), its request and what it shows.
     GtkWidget* fPasskeyDialog = nullptr;

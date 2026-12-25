@@ -9,6 +9,7 @@
 #include "common/Browser.h"
 #include "WorldScripts.h"
 #include "core/Address.h"
+#include "core/BlockingRules.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/LogText.h"
 #include "core/OwnConnections.h"
@@ -373,6 +374,8 @@ Extensions::~Extensions()
         g_source_remove(fBlocklistSource);
     if (fUpdateSource)
         g_source_remove(fUpdateSource);
+    if (fRulesSource)
+        g_source_remove(fRulesSource);
     if (fBus) {
         for (guint id : fBusSignals)
             g_dbus_connection_signal_unsubscribe(fBus, id);
@@ -395,22 +398,60 @@ static bool HasKeptRules(const fs::path& storage)
     return false;
 }
 
-bool Extensions::blockingRulesPending(bool inPrivate)
+void Extensions::checkPendingRules()
 {
-    bool pending = false;
-    std::erase_if(fRulesPending, [&](const std::string& identifier) {
-        auto* extension = findInstalled(identifier);
+    std::erase_if(fRulesPending, [&](const auto& rules) {
+        auto* extension = findInstalled(rules.first);
         // Gone, turned off or not loadable.
         if (!extension || !extension->entry.enabled || !extension->error.empty())
             return true;
-        const json answer = call({ { "op", "rulesInForce" }, { "extension", identifier } });
+        const json answer = call({ { "op", "rulesInForce" }, { "extension", rules.first } });
         // An older engine does not know the question.
-        if (answer.value("rulesInForce", false) || answer.contains("error"))
-            return true;
-        pending = pending || !inPrivate || extension->entry.allowPrivateBrowsing;
-        return false;
+        return answer.value("rulesInForce", false) || answer.contains("error");
     });
-    return pending;
+}
+
+bool Extensions::blockingRulesPending(bool inPrivate)
+{
+    checkPendingRules();
+    return std::any_of(fRulesPending.begin(), fRulesPending.end(), [&](const auto& rules) {
+        return !inPrivate || findInstalled(rules.first)->entry.allowPrivateBrowsing;
+    });
+}
+
+// The windows say so as long as an extension that blocks does not block yet:
+// without a list from the last run, compiling one can take minutes (#1213).
+void Extensions::expectRules(const std::string& identifier)
+{
+    fRulesPending.emplace(identifier, g_get_monotonic_time());
+    if (!fRulesSource) {
+        fRulesSource = g_timeout_add(500, [](gpointer data) -> gboolean {
+            auto& self = *static_cast<Extensions*>(data);
+            self.checkPendingRules();
+            self.updateRulesNotice();
+            if (!self.fRulesPending.empty())
+                return G_SOURCE_CONTINUE;
+            self.fRulesSource = 0;
+            return G_SOURCE_REMOVE;
+        }, this);
+    }
+}
+
+void Extensions::updateRulesNotice()
+{
+    std::vector<std::string> all, inPrivate;
+    for (const auto& [identifier, since] : fRulesPending) {
+        auto* extension = findInstalled(identifier);
+        if (!extension || g_get_monotonic_time() - since < summit::kBlockingNoticeAfterMs * 1000)
+            continue;
+        all.push_back(extension->name);
+        if (extension->entry.allowPrivateBrowsing)
+            inPrivate.push_back(extension->name);
+    }
+    for (auto& window : fBrowser.windows()) {
+        if (window->delegate())
+            window->delegate()->blockingNotice(window->isTor() ? std::string() : summit::BlockingSoonText(window->isPrivate() ? inPrivate : all));
+    }
 }
 
 void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, const fs::path& catalog)
@@ -506,8 +547,9 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
             extension.error = "Off in Safe Mode";
         else if (extension.entry.enabled) {
             fStartupQueue.push_back(extension.identifier);
-            if (HasKeptRules(storage / extension.identifier))
-                fRulesPending.push_back(extension.identifier);
+            // Installed before Summit noted permissions: by the list of the last run.
+            if (summit::MayHaveBlockingRules(extension.entry.permissions) || HasKeptRules(storage / extension.identifier))
+                expectRules(extension.identifier);
         } else
             extension.error = "Turned off";
     }
@@ -920,6 +962,8 @@ void Extensions::approve(bool allow)
             }
             rememberActionArea(identifier, area);
             reportExtensionChange("installed", *extension);
+            if (summit::MayHaveBlockingRules(pending.permissions))
+                expectRules(identifier);
             auto* window = fBrowser.focusedWindow();
             if (extension->searchProvider && extension->searchProvider->requestsDefault && window && window->delegate()) {
                 const auto provider = *extension->searchProvider;
@@ -1214,6 +1258,9 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
                 extension->sidebarTitle = Text(reply, "sidebar_title");
                 extension->startupURL = startupURL;
                 if (extension->loaded) rememberActionArea(identifier, area);
+                // Turned on again; a start expects them earlier.
+                if (extension->loaded && summit::MayHaveBlockingRules(extension->entry.permissions))
+                    expectRules(identifier);
                 // A restored session's pages of this extension were made
                 // before it loaded, as web pages: made again as its pages
                 // now, as air/OS creates them once loading ends.
@@ -2601,6 +2648,8 @@ void Extensions::installNextUpdate()
                         extension->startupURL = startupURL;
                         rememberActionArea(found.identifier, area);
                         reportExtensionChange("installed", *extension);
+                        if (summit::MayHaveBlockingRules(permissions))
+                            expectRules(found.identifier);
                     }
                     setStatus(found.name + " was updated to version " + version);
                     // Asking also saves what the update was granted.

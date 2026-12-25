@@ -20,6 +20,7 @@
 #include "VideoDrivers.h"
 #include "WorldScripts.h"
 
+#include "core/BlockingRules.h"
 #include "core/BookmarkIO.h"
 #include "core/BrowserImport.h"
 #include "core/BookmarkQueries.h"
@@ -9692,8 +9693,8 @@ void Browser::removeAllSavedPermissions()
 // the first pages already load (#858). Such a page waits here with its decision
 // not yet made, and then goes through decide-policy as it would have. So does
 // every page while what the last run left over is cleared (#819), and for a
-// second at most a page whose extension blocks with rules kept from the last
-// run, until they work (#1072).
+// few seconds at most a page while an extension's blocking rules do not work
+// yet (#1072, #1213).
 bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* decision, PolicyHandler decide)
 {
     constexpr int64_t kStart = 10000; // a first page later than this does not wait
@@ -9742,9 +9743,11 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
             const bool ready = !browser.fProtections || !browser.fProtections->pagesWaitForLists()
                 || summit::ContentBlockerService::Shared().ListsReady();
             const bool rules = browser.fHeldForExtensions && browser.fExtensions && browser.fExtensions->blockingRulesPending(false);
+            if ((!ready && waited < 2000) || (rules && waited < summit::kRulesWaitMs))
+                return G_SOURCE_CONTINUE;
             // The service says ready on its own thread; the engine takes the
             // lists on this one. So a turn later.
-            if (waited < 2000 && !(ready && (!rules || waited >= 1000) && std::exchange(browser.fListsSeenReady, true)))
+            if (ready && !std::exchange(browser.fListsSeenReady, true))
                 return G_SOURCE_CONTINUE;
             if (rules)
                 std::fprintf(stderr, "Summit: an extension's blocking rules are not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
