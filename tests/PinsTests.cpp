@@ -58,7 +58,7 @@ static Profile SavedByOlder(const Profile& profile)
     auto json = Json(profile);
     json.erase("pins");
     json.erase("pinsJoined");
-    for (auto& window : json["windows"]) window.erase("pinIDs");
+    for (auto& window : json["windows"]) window.erase("pinIDs"), window.erase("onlyPins");
     return Read(json);
 }
 
@@ -278,15 +278,16 @@ static void Fitting()
     CHECK(empty.pinned == 2 && empty.tabs.size() == 2 && empty.pinFolders.size() == 1 && empty.pinFolders[0].title == "Outer \u200C\u203A Inner"
         && empty.pinFolderOf == std::vector<uint32_t>({ 0, 1 }));
 
-    // The same for a window that is open.
+    // The same for a window that is open, where not every pin has a tab.
     const auto placed = PlacePins(pins, spaces);
-    std::vector<std::pair<int64_t, std::string>> have { { 11, empty.pinIDs[1] }, { 12, "gone" }, { 13, empty.pinIDs[1] }, { 14, "" } };
+    std::vector<std::pair<int64_t, std::string>> have { { 11, empty.pinIDs[1] }, { 12, "gone" }, { 13, empty.pinIDs[1] }, { 14, "" }, { 15, outer } };
     auto plan = PlanPins(pins, placed, have);
-    CHECK(plan.gone == std::vector<int64_t>({ 12, 13, 14 }) && plan.missing == std::vector<std::string>({ empty.pinIDs[0] }) && plan.order == empty.pinIDs && !plan.Empty(have));
+    CHECK(plan.gone == std::vector<int64_t>({ 12, 13, 14, 15 }) && plan.order == std::vector<int64_t>({ 11 }) && !plan.same);
     have = { { 1, empty.pinIDs[0] }, { 2, empty.pinIDs[1] } };
-    CHECK(PlanPins(pins, placed, have).Empty(have));
+    CHECK(PlanPins(pins, placed, have).same && PlanPins(pins, placed, {}).same && PlanPins(pins, placed, { have[1] }).same);
     std::swap(have[0], have[1]);
-    CHECK(!PlanPins(pins, placed, have).Empty(have));
+    plan = PlanPins(pins, placed, have);
+    CHECK(!plan.same && plan.gone.empty() && plan.order == std::vector<int64_t>({ 1, 2 }));
 }
 
 // A window saved without the profile's pins, by a version that does not know
@@ -486,11 +487,88 @@ static void LongNames()
         }
 }
 
+// Pins without a tab, and what is saved of them.
+static void Unused()
+{
+    CHECK(NeedsNoTab({ .atPin = true }) && !NeedsNoTab({}) && !NeedsNoTab({ .atPin = true, .onScreen = true }) && !NeedsNoTab({ .atPin = true, .loaded = true }));
+    CHECK(!NeedsNoTab({ .atPin = true, .history = true }) && !NeedsNoTab({ .atPin = true, .ownLook = true }) && !NeedsNoTab({ .atPin = true, .values = true })
+        && !NeedsNoTab({ .atPin = true, .muted = true }));
+    Profile profile;
+    WindowSession window;
+    for (const auto* name : { "plain", "state", "away", "named", "valued", "tiled", "tiled2", "last", "t", "u" }) window.tabs.push_back({ std::string("https://") + name + ".test/", name });
+    window.pinned = 8;
+    for (size_t i = 0; i < window.pinned; ++i) window.pinTargets.push_back(window.tabs[i].url);
+    window.tabs[1].sessionState = "list";
+    window.tabs[2].url = "https://away.test/further";
+    window.tabs[3].tabName = "Mine";
+    window.tabValues = { "", "", "", "", "{}" };
+    WindowSession::Tiling tiling;
+    tiling.lines = { { 5, 6 } };
+    window.tilings = { tiling };
+    window.lastUsed = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
+    window.selected = 9;
+    profile.windows = { window, window };
+    profile.windows[1].tabs[8].url = "https://second.test/";
+    CHECK(LoadPins(profile, {}) && profile.pins.size() == 8 && !LoadPins(profile, {}));
+    const auto& open = profile.windows[0];
+    CHECK(open.tabs.size() == 8 && open.pinned == 6 && open.pinIDs.size() == 6 && open.selected == 7 && open.tabs[7].title == "u");
+    CHECK(open.tabs[0].title == "state" && open.tabs[1].url == "https://away.test/further" && open.pinTargets[1] == "https://away.test/" && open.tabs[2].tabName == "Mine");
+    CHECK(open.tabValues[3] == "{}" && open.tilings[0].lines[0] == std::vector<uint32_t>({ 4, 5 }) && open.lastUsed == std::vector<int64_t>({ 2, 3, 4, 5, 6, 7, 9, 10 }));
+    // The file has them all again, and read gives the same windows.
+    const auto spaces = OrderedSpaces(profile.spaces, profile.spaceContainers);
+    auto file = profile;
+    WindowsForSaving(file.windows, file.pins, spaces, {});
+    CHECK(file.windows.size() == 2 && file.windows[0].tabs.size() == 10 && file.windows[0].pinned == 8 && file.windows[0].selected == 9);
+    auto read = Read(Json(file));
+    CHECK(!LoadPins(read, {}) && read.pins == profile.pins);
+    for (size_t i = 0; i < 2; ++i) CHECK(read.windows[i].tabs == profile.windows[i].tabs && read.windows[i].pinIDs == profile.windows[i].pinIDs && read.windows[i].selected == profile.windows[i].selected);
+    // A window of pins alone keeps the tab that is on the screen.
+    WindowSession only;
+    only.tabs = { { "https://plain.test/", "plain" }, { "https://last.test/", "last" } };
+    only.pinned = 2;
+    only.selected = 1;
+    profile.windows = { only };
+    LoadPins(profile, {});
+    CHECK(profile.windows[0].tabs.size() == 1 && profile.windows[0].tabs[0].title == "last" && profile.windows[0].pinned == 1 && profile.pins.size() == 8);
+}
+
+// More pins than a window of an older version has room for.
+static void MoreThanOlderOpens()
+{
+    Profile profile;
+    AddSpace(profile.spaces, "Work", "", "");
+    WindowSession small, large;
+    for (int i = 0; i < 20; ++i) small.tabs.push_back({ "https://s" + std::to_string(i) + ".test/", "s" });
+    for (int i = 0; i < 450; ++i) large.tabs.push_back({ "https://l" + std::to_string(i) + ".test/", "l" });
+    small.selected = 19;
+    profile.windows = { small, large };
+    LoadPins(profile, {});
+    const auto spaces = OrderedSpaces(profile.spaces, profile.spaceContainers);
+    std::string folder;
+    for (int i = 0; i < 1200; ++i) {
+        const auto space = i % 2 ? spaces[1].id : std::string(kFavorites);
+        if (i % 100 == 1) folder = AddPin(profile.pins, spaces, Folder("f" + std::to_string(i), space));
+        CHECK(!AddPin(profile.pins, spaces, Page("p" + std::to_string(i), space, i % 2 ? folder : "")).empty());
+    }
+    const auto shape = Shape(profile.pins, spaces, kFavorites) + Shape(profile.pins, spaces, spaces[1].id);
+    auto file = profile;
+    WindowsForSaving(file.windows, file.pins, spaces, {});
+    CHECK(file.windows.size() == 4 && !file.windows[0].onlyPins && !file.windows[1].onlyPins && file.windows[2].onlyPins && file.windows[3].onlyPins);
+    for (const auto& window : file.windows) CHECK(window.tabs.size() <= kOlderTabs);
+    CHECK(file.windows[0].tabs.size() == 500 && file.windows[0].selected == 499 && file.windows[1].pinned == 50);
+    // This version does not see the windows made for the others.
+    CHECK(Read(Json(file)).windows.size() == 2);
+    // An older one opens them. All pins and all ordinary tabs are there after it.
+    auto back = SavedByOlder(file);
+    CHECK(back.windows.size() == 4 && LoadPins(back, {}) && Shape(back.pins, spaces, kFavorites) + Shape(back.pins, spaces, spaces[1].id) == shape);
+    const auto ordinary = [](const WindowSession& window) { return window.tabs.size() - window.pinned; };
+    CHECK(ordinary(back.windows[0]) == 20 && ordinary(back.windows[1]) == 450);
+}
+
 static void Gone()
 {
     CHECK(ClosesWithPin({ .atPin = true }) && !ClosesWithPin({}));
-    CHECK(!ClosesWithPin({ .atPin = true, .onScreen = true }) && !ClosesWithPin({ .atPin = true, .playing = true }));
-    CHECK(!ClosesWithPin({ .atPin = true, .recording = true }) && !ClosesWithPin({ .atPin = true, .typed = true }) && !ClosesWithPin({ .atPin = true, .downloading = true }));
+    CHECK(!ClosesWithPin({ .atPin = true, .onScreen = true }) && !ClosesWithPin({ .atPin = true, .loaded = true }));
 }
 
 static void Many()
@@ -531,6 +609,8 @@ int main()
     Reopening();
     ThereAndBack();
     LongNames();
+    Unused();
+    MoreThanOlderOpens();
     Gone();
     Many();
     std::cout << checks << " pin checks passed\n";

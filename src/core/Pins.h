@@ -117,16 +117,45 @@ bool AdoptPins(PinMap&, const std::vector<SpaceEntry>&, WindowSession&, const Co
 // tab then opens as an ordinary one of the window's space, not as a new pin.
 std::string PinOfClosed(const PinMap&, const std::vector<SpaceEntry>&, const ClosedPlace&, const ContainerName&, const std::set<std::string>& open);
 
-// Brings a saved window in line with the profile's pins: its pinned tabs are
-// then the profile's pages, in their order. A tab whose pin is there keeps its
-// page, a pin without a tab gets an unloaded one, and a tab whose pin is gone
-// (removed in another window, or on another device) goes, or becomes an
-// ordinary tab when it was at another address than its pin's.
-void FitPins(WindowSession&, const PinMap&, const std::vector<SpaceEntry>&, const ContainerNumber&);
+// A pin has a tab in a window only once it is used there: 300 of them would
+// take seconds to open and as much memory as pages. Until then a front end
+// draws it from the profile, and makes its tab, not loaded, for a click, a
+// menu or a drag. A tab is given up again where nothing is lost by it.
+struct PinnedTab {
+    bool atPin = false;    // at its pin's own address
+    bool onScreen = false; // selected, or in a tiling
+    bool loaded = false;
+    bool history = false;  // pages to go back to, or a scroll position or form text that is kept
+    bool ownLook = false;  // a name or an icon of the tab's own
+    bool values = false;   // of extensions
+    bool muted = false;    // or a zoom or another setting of the tab alone
+};
+bool NeedsNoTab(const PinnedTab&);
+// Takes the pinned tabs that need none out of a saved window.
+void LeaveUnusedPins(WindowSession&, const PinMap&);
+// Before the first window opens: MakePins(), then every saved window with
+// AdoptPins() and LeaveUnusedPins(). True: the profile is to be saved.
+bool LoadPins(Profile&, const ContainerName&);
+
+// The other way, for the file: a tab for every pin, for older versions. In
+// each window the pinned tabs are then the profile's pages, in their order. A
+// tab whose pin is there keeps its page, a pin without a tab gets one that is
+// not loaded, and a tab whose pin is gone goes, or becomes an ordinary one
+// when it was at another address than its pin's. No more tabs than limit; the
+// tabs that are there come before pins without one.
+void FitPins(WindowSession&, const PinMap&, const std::vector<SpaceEntry>&, const ContainerNumber&, size_t limit = SIZE_MAX);
+// Older versions open 512 tabs in a window and forget the rest, also the
+// ordinary ones, which come last.
+constexpr size_t kOlderTabs = 500;
+// FitPins() for all windows that are saved, just before Profile::Serialize().
+// Pins that no window has room for are in windows of their own
+// (WindowSession::onlyPins): an older version opens those too, so that no pin
+// is lost there, and this one drops them when it reads the file.
+void WindowsForSaving(std::vector<WindowSession>&, const PinMap&, const std::vector<SpaceEntry>&, const ContainerNumber&);
 
 // What versions without the profile's pins read of a window's pins (pinTargets,
-// pinTitles, pinFolders, pinFolderOf), from its pinIDs: to call before a
-// session is saved. Such a version drops Profile::pins, and MakePins() makes
+// pinTitles, pinFolders, pinFolderOf), from its pinIDs (FitPins
+// calls it). Such a version drops Profile::pins, and MakePins() makes
 // them again from these keys. They therefore say what it cannot know, in names
 // of folders that it shows and keeps: "Outer › Inner" is a folder in a
 // folder, and "Work »" or "Work » Outer" is in the space Work, where a pin's
@@ -135,24 +164,22 @@ void FitPins(WindowSession&, const PinMap&, const std::vector<SpaceEntry>&, cons
 // the icon and color of a folder that holds only folders.
 void KeepForOlder(WindowSession&, const PinMap&, const std::vector<SpaceEntry>&, const ContainerNumber&);
 
-// FitPins() for an open window: what to do with its pinned tabs. have: each
-// tab's number and pin, in their order.
+// What to do with an open window's pinned tabs when the pins changed. have:
+// each tab's number and pin, in their order.
 struct PinPlan {
-    std::vector<int64_t> gone;        // tabs whose pin is no more
-    std::vector<std::string> missing; // pins to open an unloaded tab for
-    std::vector<std::string> order;   // the pins of all tabs afterwards
-    bool operator==(const PinPlan&) const = default;
-    bool Empty(const std::vector<std::pair<int64_t, std::string>>& have) const;
+    std::vector<int64_t> gone;  // tabs whose pin is no more
+    std::vector<int64_t> order; // the other tabs as they are afterwards
+    bool same = false;          // nothing to do
 };
 PinPlan PlanPins(const PinMap&, const std::vector<PlacedPin>&, const std::vector<std::pair<int64_t, std::string>>& have);
 // What becomes of a tab whose pin is no more (PinPlan::gone): it closes, or
 // stays as an ordinary tab of the window's space, so that nothing is lost that
-// the user has open: the page on the screen, another page than the pin's own,
-// sound, a recording, text typed in a form, a download.
+// the user has open. A page that is loaded stays: it may play, record, hold
+// typed text or be downloading.
 struct GonePin {
     bool atPin = false;    // at its pin's own address
     bool onScreen = false; // selected, or in a tiling that is shown
-    bool playing = false, recording = false, typed = false, downloading = false;
+    bool loaded = false;
 };
 bool ClosesWithPin(const GonePin&);
 }

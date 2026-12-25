@@ -536,36 +536,15 @@ void KeepForOlder(WindowSession& window, const PinMap& pins, const std::vector<S
     if (window.pinFolders.empty()) window.pinFolderOf.clear();
 }
 
-void FitPins(WindowSession& window, const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ContainerNumber& number)
+namespace {
+constexpr size_t kNew = SIZE_MAX;
+// Makes the window's tabs those named by their old places (kNew: an empty
+// one), with all that goes by a tab's place.
+void Arrange(WindowSession& window, const std::vector<size_t>& from)
 {
-    constexpr size_t kNew = SIZE_MAX;
-    window.pinned = std::min(window.pinned, window.tabs.size());
-    const auto placed = PlacePins(pins, spaces);
-    std::map<std::string, size_t> open;
-    for (size_t i = 0; i < window.pinned && i < window.pinIDs.size(); ++i)
-        if (!window.pinIDs[i].empty()) open.emplace(window.pinIDs[i], i);
-    std::vector<size_t> from;       // each new tab's old place
-    std::vector<const PlacedPin*> pages;
-    std::set<size_t> used;
-    for (const auto& pin : placed) {
-        if (pins.at(pin.id).folder) continue;
-        const auto found = open.find(pin.id);
-        from.push_back(found == open.end() ? kNew : found->second);
-        if (found != open.end()) used.insert(found->second);
-        pages.push_back(&pin);
-    }
-    for (size_t i = 0; i < window.pinned; ++i) {
-        if (used.contains(i)) continue;
-        // Removed elsewhere: a page the user went on to stays open.
-        const bool known = i < window.pinIDs.size() && !window.pinIDs[i].empty();
-        if (!known || window.tabs[i].url != window.PinTarget(i)) from.push_back(i);
-    }
-    for (size_t i = window.pinned; i < window.tabs.size(); ++i) from.push_back(i);
-
     std::map<size_t, size_t> now;
     for (size_t i = 0; i < from.size(); ++i) if (from[i] != kNew) now[from[i]] = i;
-    WindowSession old = std::move(window);
-    window = old;
+    const WindowSession old = window;
     const auto take = [&](const auto& list, const auto& none) {
         auto result = list;
         result.clear();
@@ -580,21 +559,6 @@ void FitPins(WindowSession& window, const PinMap& pins, const std::vector<SpaceE
     window.tabValues = take(old.tabValues, std::string());
     window.containers = take(old.containers, uint32_t(0));
     window.tabSpaces = take(old.tabSpaces, std::string());
-    window.pinned = pages.size();
-    window.pinIDs.clear();
-    for (size_t i = 0; i < pages.size(); ++i) {
-        const auto& pin = pins.at(pages[i]->id);
-        window.pinIDs.push_back(pages[i]->id);
-        if (i < window.tabGroups.size()) window.tabGroups[i] = 0;
-        if (from[i] != kNew) continue;
-        window.tabs[i] = PageRecord { pin.url, pin.pageTitle };
-        if (const auto container = pin.container.empty() || !number ? 0 : number(pin.container)) {
-            window.containers.resize(window.tabs.size());
-            window.containers[i] = container;
-        }
-    }
-    KeepForOlder(window, pins, spaces, number);
-    // Whatever names tabs by their place.
     std::vector<uint32_t> hidden;
     for (const auto place : old.hiddenTabs) if (const auto at = now.find(place); at != now.end()) hidden.push_back(uint32_t(at->second));
     window.hiddenTabs = std::move(hidden);
@@ -618,25 +582,155 @@ void FitPins(WindowSession& window, const PinMap& pins, const std::vector<SpaceE
         window.selected = at->second;
     }
 }
-
-bool PinPlan::Empty(const std::vector<std::pair<int64_t, std::string>>& have) const
+// The place in the window of each pin that has a tab there.
+std::map<std::string, size_t> PinPlaces(const WindowSession& window)
 {
-    return gone.empty() && missing.empty()
-        && std::equal(order.begin(), order.end(), have.begin(), have.end(), [](const std::string& id, const auto& tab) { return id == tab.second; });
+    std::map<std::string, size_t> places;
+    for (size_t i = 0; i < std::min(window.pinned, window.pinIDs.size()); ++i)
+        if (!window.pinIDs[i].empty()) places.emplace(window.pinIDs[i], i);
+    return places;
+}
+}
+
+void FitPins(WindowSession& window, const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ContainerNumber& number, size_t limit)
+{
+    window.pinned = std::min(window.pinned, window.tabs.size());
+    const auto placed = PlacePins(pins, spaces);
+    const auto open = PinPlaces(window);
+    std::set<size_t> used;
+    for (const auto& pin : placed)
+        if (const auto found = open.find(pin.id); found != open.end() && !pins.at(pin.id).folder) used.insert(found->second);
+    std::vector<size_t> others;
+    for (size_t i = 0; i < window.pinned; ++i) {
+        if (used.contains(i)) continue;
+        // Removed elsewhere: a page the user went on to stays open.
+        const bool known = i < window.pinIDs.size() && !window.pinIDs[i].empty();
+        if (!known || window.tabs[i].url != window.PinTarget(i)) others.push_back(i);
+    }
+    for (size_t i = window.pinned; i < window.tabs.size(); ++i) others.push_back(i);
+    // The tabs that are there go before pins without one.
+    size_t room = limit - std::min(limit, others.size() + used.size());
+    std::vector<size_t> from; // each new tab's old place
+    std::vector<const PlacedPin*> pages;
+    for (const auto& pin : placed) {
+        if (pins.at(pin.id).folder) continue;
+        const auto found = open.find(pin.id);
+        if (found == open.end() && !room) continue;
+        if (found == open.end()) --room;
+        from.push_back(found == open.end() ? kNew : found->second);
+        pages.push_back(&pin);
+    }
+    from.insert(from.end(), others.begin(), others.end());
+    Arrange(window, from);
+    window.pinned = pages.size();
+    window.pinIDs.clear();
+    for (size_t i = 0; i < pages.size(); ++i) {
+        const auto& pin = pins.at(pages[i]->id);
+        window.pinIDs.push_back(pages[i]->id);
+        if (i < window.tabGroups.size()) window.tabGroups[i] = 0;
+        if (from[i] != kNew) continue;
+        window.tabs[i] = PageRecord { pin.url, pin.pageTitle };
+        if (const auto container = pin.container.empty() || !number ? 0 : number(pin.container)) {
+            window.containers.resize(window.tabs.size());
+            window.containers[i] = container;
+        }
+    }
+    KeepForOlder(window, pins, spaces, number);
+}
+
+void LeaveUnusedPins(WindowSession& window, const PinMap& pins)
+{
+    window.pinned = std::min(window.pinned, window.tabs.size());
+    window.pinIDs.resize(window.pinned);
+    window.pinTargets.resize(window.pinned);
+    window.pinTitles.resize(window.pinned);
+    if (!window.pinFolderOf.empty()) window.pinFolderOf.resize(window.pinned);
+    std::set<size_t> kept(window.hiddenTabs.begin(), window.hiddenTabs.end());
+    kept.insert(window.selected);
+    for (const auto& tiling : window.tilings) for (const auto& line : tiling.lines) kept.insert(line.begin(), line.end());
+    std::vector<size_t> from;
+    for (size_t i = 0; i < window.tabs.size(); ++i) {
+        const auto pin = i < window.pinned && !kept.contains(i) ? pins.find(window.pinIDs[i]) : pins.end();
+        PinnedTab tab;
+        if (pin != pins.end()) {
+            const auto& page = window.tabs[i];
+            tab.atPin = page.url == pin->second.url;
+            tab.history = !page.sessionState.empty();
+            tab.ownLook = !page.tabName.empty() || !page.tabIcon.empty();
+            tab.values = i < window.tabValues.size() && !window.tabValues[i].empty();
+        }
+        if (pin == pins.end() || !NeedsNoTab(tab)) from.push_back(i);
+    }
+    if (from.size() == window.tabs.size()) return;
+    const auto keep = [&](auto& list) {
+        auto old = std::move(list);
+        list.clear();
+        for (const auto place : from) if (place < old.size()) list.push_back(std::move(old[place]));
+    };
+    const auto pinned = size_t(std::count_if(from.begin(), from.end(), [&](size_t place) { return place < window.pinned; }));
+    keep(window.pinIDs);
+    keep(window.pinTargets);
+    keep(window.pinTitles);
+    keep(window.pinFolderOf);
+    Arrange(window, from);
+    window.pinned = pinned;
+}
+
+bool NeedsNoTab(const PinnedTab& tab)
+{
+    return tab.atPin && !tab.onScreen && !tab.loaded && !tab.history && !tab.ownLook && !tab.values && !tab.muted;
+}
+
+bool LoadPins(Profile& profile, const ContainerName& name)
+{
+    bool changed = MakePins(profile, name);
+    const auto spaces = OrderedSpaces(profile.spaces, profile.spaceContainers);
+    for (auto& window : profile.windows) {
+        changed |= AdoptPins(profile.pins, spaces, window, name, true);
+        LeaveUnusedPins(window, profile.pins);
+    }
+    return changed;
+}
+
+void WindowsForSaving(std::vector<WindowSession>& windows, const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ContainerNumber& number)
+{
+    if (windows.empty()) return;
+    std::set<std::string> left;
+    for (const auto& [id, pin] : pins) if (!pin.folder) left.insert(id);
+    for (auto& window : windows) {
+        FitPins(window, pins, spaces, number, kOlderTabs);
+        for (const auto& id : window.pinIDs) left.erase(id);
+    }
+    std::vector<std::string> order;
+    if (!left.empty()) for (const auto& pin : PlacePins(pins, spaces)) if (left.contains(pin.id)) order.push_back(pin.id);
+    for (size_t at = 0; at < order.size(); at += kOlderTabs) {
+        WindowSession rest;
+        rest.onlyPins = true;
+        for (size_t i = at; i < std::min(order.size(), at + kOlderTabs); ++i) {
+            const auto& pin = pins.at(order[i]);
+            rest.pinIDs.push_back(order[i]);
+            rest.tabs.push_back({ pin.url, pin.pageTitle });
+            rest.containers.push_back(pin.container.empty() || !number ? 0 : number(pin.container));
+        }
+        rest.pinned = rest.tabs.size();
+        KeepForOlder(rest, pins, spaces, number);
+        windows.push_back(std::move(rest));
+    }
 }
 
 PinPlan PlanPins(const PinMap& pins, const std::vector<PlacedPin>& placed, const std::vector<std::pair<int64_t, std::string>>& have)
 {
     PinPlan plan;
-    std::set<std::string> pages, open;
-    for (const auto& pin : placed) if (!pins.at(pin.id).folder) pages.insert(pin.id), plan.order.push_back(pin.id);
-    for (const auto& [tab, id] : have) if (!pages.contains(id) || !open.insert(id).second) plan.gone.push_back(tab);
-    for (const auto& id : plan.order) if (!open.contains(id)) plan.missing.push_back(id);
+    std::map<std::string, int64_t> open;
+    const auto page = [&](const std::string& id) { const auto pin = pins.find(id); return pin != pins.end() && !pin->second.folder; };
+    for (const auto& [tab, id] : have) if (!page(id) || !open.emplace(id, tab).second) plan.gone.push_back(tab);
+    for (const auto& pin : placed) if (const auto tab = open.find(pin.id); tab != open.end()) plan.order.push_back(tab->second);
+    plan.same = plan.gone.empty() && std::equal(plan.order.begin(), plan.order.end(), have.begin(), have.end(), [](int64_t tab, const auto& each) { return tab == each.first; });
     return plan;
 }
 
 bool ClosesWithPin(const GonePin& tab)
 {
-    return tab.atPin && !tab.onScreen && !tab.playing && !tab.recording && !tab.typed && !tab.downloading;
+    return tab.atPin && !tab.onScreen && !tab.loaded;
 }
 }

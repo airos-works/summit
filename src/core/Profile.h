@@ -119,6 +119,9 @@ struct WindowSession {
     // Compact Mode and Focus Mode (#630): the chrome hides until the
     // pointer reaches the window's edge.
     bool compact = false, focus = false;
+    // Not a window: pins that no window had room for, which older versions open
+    // (WindowsForSaving in Pins.h). Dropped when a file with pins is read.
+    bool onlyPins = false;
     bool HasFrame() const { return frame[2] > frame[0] && frame[3] > frame[1]; }
 };
 // A server certificate the user chose to trust for a host although it failed

@@ -758,6 +758,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                         }
                     if (auto space = item.find("space"); space != item.end() && space->is_string()) window.space = space->get<std::string>().substr(0, 32);
                     if (auto compact = item.find("compact"); compact != item.end() && compact->is_boolean()) window.compact = compact->get<bool>();
+                    if (auto only = item.find("onlyPins"); only != item.end() && only->is_boolean()) window.onlyPins = only->get<bool>();
                     if (auto focus = item.find("focus"); focus != item.end() && focus->is_boolean()) window.focus = focus->get<bool>();
                     if (auto tilings = item.find("tilings"); tilings != item.end() && tilings->is_array() && tilings->size() <= 256)
                         for (const auto& entry : *tilings) {
@@ -904,6 +905,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             profile.pins = DecodePins(*pins);
             profile.pinsKept = true;
             profile.pinsJoined = Value(j, "pinsJoined", false);
+            std::erase_if(profile.windows, [](const auto& window) { return window.onlyPins; });
         }
         if (auto compact = j.find("compactMode"); compact != j.end() && compact->is_boolean()) profile.compactMode = compact->get<bool>();
         if (auto bar = j.find("showBookmarksBar"); bar != j.end() && bar->is_boolean()) profile.showBookmarksBar = bar->get<bool>();
@@ -2410,6 +2412,7 @@ std::string Profile::Serialize(uint64_t count) const
                 item["tabSpaces"] = window.tabSpaces;
             if (!window.space.empty()) item["space"] = window.space;
             if (window.compact) item["compact"] = true;
+            if (window.onlyPins) item["onlyPins"] = true;
             if (window.focus) item["focus"] = true;
             if (!window.tilings.empty()) {
                 json tilings = json::array();
