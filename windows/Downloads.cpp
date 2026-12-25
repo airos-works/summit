@@ -1,4 +1,5 @@
 #include "Downloads.h"
+#include "OffTheRecord.h"
 #include "DownloadPanel.h"
 #include "MainThread.h"
 #include "Menu.h"
@@ -278,7 +279,7 @@ std::wstring DownloadList::statusText(const Item& item) const
     return wide(DownloadStatusText(status));
 }
 
-void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> secure, Tab* from)
+void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> secure, Tab* from, std::shared_ptr<OffTheRecordVisit> visit)
 {
     if (!download) return;
     // One that a page or its menu began: it has gone out as it is (over http
@@ -289,6 +290,8 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
     }
     auto& asking = fAsking[download];
     asking = { isPrivate, isTor, std::move(secure) };
+    if (from) visit = from->offTheRecord;
+    if (visit) asking.visit = visit;
     if (from) {
         asking.tab = from->id;
         const auto last = std::exchange(from->downloadInput, from->window.lastInput);
@@ -424,7 +427,8 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
             made->id = fNext++;
             made->isPrivate = asked.mapped().isPrivate;
             made->isTor = asked.mapped().isTor;
-            made->leaves = made->isPrivate && !windowOpen(made->isTor);
+            made->leaves = made->isPrivate && (asked.mapped().visit ? asked.mapped().visit->expired() : !windowOpen(made->isTor));
+            made->visit = asked.mapped().visit;
             made->secure = asked.mapped().secure;
             made->tab = asked.mapped().tab;
             WKRetain(key);
@@ -476,7 +480,7 @@ void DownloadList::started(Item& item)
     for (auto& window : fApp.windows)
         if (!window->closing && GetActiveWindow() == window->hwnd) {
             window->downloadStarted();
-            if (item.ownName && !window->privateMode) sayPlace(*window, item.target().parent_path());
+            if (item.ownName && !item.isPrivate) sayPlace(*window, item.target().parent_path());
             window->announce(L"Downloading " + wide(item.record.filename));
         }
 }
@@ -583,12 +587,12 @@ void DownloadList::retry(uint64_t id)
     begin(id);
 }
 
-bool DownloadList::start(const std::string& url, bool isPrivate)
+bool DownloadList::start(const std::string& url, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& visit)
 {
     auto address = adopt(WKURLCreateWithUTF8CString(url.c_str()));
-    auto download = adopt(WKSummitStartDownload(fApp.context.get(), fApp.dataStore(isPrivate), address.get()));
+    auto download = adopt(WKSummitStartDownload(fApp.context.get(), visit ? visit->store.get() : fApp.dataStore(isPrivate), address.get()));
     if (!download) return false;
-    track(download.get(), isPrivate, false);
+    track(download.get(), isPrivate, false, nullptr, nullptr, visit);
     WKRetain(download.get());
     fAsking[download.get()].handle.reset(download.get());
     return true;
@@ -601,10 +605,13 @@ void DownloadList::begin(uint64_t id)
     auto& item = **found;
     // A Tor window's download goes through tor again or not at all.
     if (item.isTor && !torOpen()) return;
+    // A visit's has its session, or none.
+    const auto visit = item.visit ? item.visit->lock() : nullptr;
+    if (item.visit && !visit) return;
     auto url = adopt(WKURLCreateWithUTF8CString((item.secure ? item.secure->Start(fApp.httpsOnly) : item.record.requestURL).c_str()));
-    auto download = adopt(WKSummitStartDownload(fApp.context.get(), fApp.dataStore(item.isPrivate, item.isTor), url.get()));
+    auto download = adopt(WKSummitStartDownload(fApp.context.get(), visit ? visit->store.get() : fApp.dataStore(item.isPrivate, item.isTor), url.get()));
     if (!download) return;
-    track(download.get(), item.isPrivate, item.isTor, item.secure);
+    track(download.get(), item.isPrivate, item.isTor, item.secure, nullptr, visit);
     fAsking.erase(download.get());
     item.handle = std::move(download);
     item.record.state = State::Active;

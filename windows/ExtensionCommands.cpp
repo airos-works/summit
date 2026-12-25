@@ -163,7 +163,7 @@ Tab* ExtensionCommands::tabNamed(uint64_t page) const
     if (!page) return nullptr;
     for (const auto& window : fApp.windows) {
         if (window->privateMode || window->closing) continue;
-        for (const auto& tab : window->tabs) if (tab->page && WKSummitExtensionsPageIdentifier(tab->page) == page) return tab.get();
+        for (const auto& tab : window->tabs) if (tab->page && !tab->apart() && WKSummitExtensionsPageIdentifier(tab->page) == page) return tab.get();
     }
     return nullptr;
 }
@@ -257,7 +257,7 @@ void ExtensionCommands::run(const json& fields)
         if (pages.empty()) {
             // The one that was shown longest ago.
             for (const auto& window : fApp.windows)
-                if (!window->privateMode) for (const auto& one : window->tabs) if (canUnload(*one) && (!tab || one->turn < tab->turn)) tab = one.get();
+                if (!window->privateMode) for (const auto& one : window->tabs) if (!one->unrecorded() && canUnload(*one) && (!tab || one->turn < tab->turn)) tab = one.get();
         }
         if (!tab || !canUnload(*tab)) return respond(id, "B_NOT_ALLOWED", {}, "The tab cannot be unloaded while it is shown or plays sound.");
         tab->unload();
@@ -472,7 +472,7 @@ void ExtensionCommands::refreshKeys(std::function<void()> done)
 
 bool ExtensionCommands::pressed(Window& window, const MSG& msg)
 {
-    if (fKeys.empty() || window.privateMode) return false;
+    if (fKeys.empty() || window.unrecorded()) return false;
     const auto keys = extensionKeys(msg);
     const auto* found = keys ? FindExtensionShortcut(fKeys, *keys) : nullptr;
     if (!found) return false;

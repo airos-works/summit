@@ -126,6 +126,7 @@ enum Command : unsigned {
     LockPrivate = 333, // PrivateLock.cpp
     AddReading = 337, ShowReading = 338, ShowFeeds = 339, FeedButton = 340, ShowPrivacyReport = 341, RunSetup = 342, // OwnPages.h, FirstRun.cpp
     InstallApp = 343, RemoveApp = 344, // WebApps.cpp
+    OffTheRecordMark = 345, GoOffTheRecord = 346, EndOffTheRecord = 347, // OffTheRecord.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -164,6 +165,7 @@ class Translation;
 struct Application;
 struct Window;
 struct SiteWarning;
+struct OffTheRecordVisit;
 struct Tab {
     Window& window;
     // Unique in the process and the same while the tab is open (answers that come later find it by this).
@@ -315,6 +317,19 @@ struct Tab {
     bool warned(WKNavigationActionRef, WKFramePolicyListenerRef);
     void warn(const SiteWarning&);
     void leaveWarning();
+    // OffTheRecord.cpp (#902): the visit that the tab belongs to. apart: its
+    // page is not of the ordinary session. unrecorded: nothing about it is
+    // written down, not even that its site asks for such visits; whatever
+    // keeps something of a tab asks this.
+    std::shared_ptr<OffTheRecordVisit> offTheRecord;
+    bool apart() const;
+    bool unrecorded() const;
+    bool canGoOffTheRecord() const;
+    void visitOffTheRecord(const std::string& url);
+    void endVisit();
+    void changeSession(std::shared_ptr<OffTheRecordVisit>);
+    void joinVisit(const Tab& opener, const std::string& url, bool itsPage = false);
+    bool leavesVisit(WKNavigationActionRef);
     void noteConnection();
     Connection connection() const;
     void addressChanged();
@@ -735,6 +750,9 @@ struct Window {
     void select(size_t);
     void close(Tab*);
     void navigate(std::string);
+    // Private, or the selected tab is off the record (#902).
+    bool unrecorded() const;
+    void offTheRecordMenu(POINT);
     WindowSession session() const;
     unsigned hit(POINT) const;
     Colors colors() const;
@@ -963,7 +981,18 @@ struct Application {
     Application();
     ~Application();
     WKWebsiteDataStoreRef dataStore(bool privateMode, bool torMode = false);
-    Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false);
+    // store: that of an off-the-record visit, whose pages are as private ones.
+    Owned<WKPageConfigurationRef> configuration(bool privateMode, bool torMode = false, WKWebsiteDataStoreRef store = nullptr);
+    // OffTheRecord.cpp (#902). Hosts: the list's, and those visited normally
+    // until Summit ends.
+    std::set<std::string> offTheRecordHosts, offTheRecordNormally;
+    std::vector<std::weak_ptr<OffTheRecordVisit>> visits;
+    void loadOffTheRecordSites();
+    bool asksForOffTheRecord(const std::string& url) const;
+    std::vector<std::shared_ptr<OffTheRecordVisit>> openVisits() const;
+    // A private window or a visit, not Tor's.
+    bool privateSessionOpen() const;
+    void privateSessionEnded();
     // The window in front is one that stays above others: what opens from it
     // has to as well, or it is behind it.
     bool frontIsAbove() const;
@@ -991,7 +1020,8 @@ struct Application {
     bool openRouted(const std::string& url, const routing::Decision&, Tab* from, bool select);
     std::optional<std::string> rewrittenAddress(const std::string& url) const;
     Window* outsideWindow();
-    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr);
+    // from: whose link it is.
+    Window* openSmall(bool privateMode, const std::string& url = {}, Window* over = nullptr, Tab* from = nullptr);
     void moveToSmall(Tab&);
     void setSiteMuted(const std::string& url, bool);
     std::unique_ptr<PagePictures> pictures; // TabCards.cpp
@@ -1084,7 +1114,7 @@ struct Application {
     // The lists of fraudulent and malicious sites (SiteWarnings.cpp, #901).
     std::unique_ptr<safebrowsing::Updater> siteWarnings;
     void startSiteWarnings();
-    SiteWarning warningFor(const Window&, const std::string& url) const;
+    SiteWarning warningFor(const Tab&, const std::string& url) const;
     bool warned(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
     // HTTPS-Only in ordinary and private windows: Preferences, or the site's
     // own choice (HttpsOnly.cpp).

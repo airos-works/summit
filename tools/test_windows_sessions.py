@@ -22,6 +22,7 @@ KNOWN = {
     'void Application::setTorProxy(': (0, 1, 0),
     'void Application::applyProxy(': (0, 3, 0),
     'void Translation::startPage(': (1, 1, 1),
+    'void Tab::visitOffTheRecord(': (1, 0, 0), # and applyProxy
 }
 OWN = 'WKSummitWebsiteDataStoreUseOwnNetworkProcess('
 REFUSES = 'WKFramePolicyListenerIgnore('

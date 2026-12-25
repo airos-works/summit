@@ -12,5 +12,7 @@ struct SiteWarning {
     safebrowsing::Threat threat = safebrowsing::Threat::None;
     // The filter lists' block, where threat is None.
     ContentBlockerService::PageBlock block;
+    // The site asks for a visit off the record (#902): a question, no warning.
+    bool offTheRecord = false;
 };
 }

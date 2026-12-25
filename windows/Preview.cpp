@@ -108,6 +108,7 @@ bool Window::previewLink(Tab& source, const std::string& link)
     themeDialog(preview.frame, dark);
     preview.tab = std::make_unique<Tab>(*this, PageRecord {});
     preview.tab->opener = source.id;
+    preview.tab->joinVisit(source, url);
     layoutPreview();
     preview.tab->navigate(url);
     ShowWindow(preview.shade, SW_SHOWNA);

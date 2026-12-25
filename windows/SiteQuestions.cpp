@@ -32,10 +32,11 @@ HRESULT CALLBACK dialogEvent(HWND window, UINT event, WPARAM elapsed, LPARAM, LO
 
 // Allow or not, and whether to remember it. No answer when the question was
 // only closed.
-std::pair<std::optional<bool>, bool> ask(HWND parent, const SiteQuestion& question, bool privateMode, bool rememberable)
+std::pair<std::optional<bool>, bool> ask(HWND parent, const SiteQuestion& question, bool privateMode, bool visit, bool rememberable)
 {
     auto content = question.content;
     if (privateMode) content += L"\n\nIn a private window, the answer is forgotten when the window closes.";
+    else if (visit) content += L"\n\nOff the record, the answer is forgotten when the tab leaves the site or closes.";
     const bool box = rememberable && !question.always;
     TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t Allow" } };
     TASKDIALOGCONFIG config { sizeof(config) };
@@ -82,11 +83,11 @@ void next()
         requests.erase(requests.begin() + i);
         const auto& question = request.question;
         const auto windowID = window.id;
-        const bool privateMode = window.privateMode;
+        const bool privateMode = window.privateMode, visit = bool(tab->offTheRecord);
         asking = true;
         askingTab = request.tab;
         askingOrigin = question.origin;
-        const auto [allowed, remember] = ask(window.hwnd, question, privateMode, !privateMode && app->writable);
+        const auto [allowed, remember] = ask(window.hwnd, question, privateMode, visit, !privateMode && !visit && app->writable);
         asking = false;
         askingTab = 0;
         // The question ran the message loop: the tab may be gone, the list another.
@@ -112,11 +113,11 @@ std::optional<bool> siteAnswer(Tab& tab, const std::string& permission, const st
     auto& window = tab.window;
     auto& profile = window.app.profile;
     if (window.tor || window.closing || origin.empty()) return false;
-    // Answers given for a time lapse (#344). A private window uses a saved
-    // "no" but asks again instead of using a saved "yes".
+    // Answers given for a time lapse (#344). A private window and an
+    // off-the-record visit use a saved "no" but ask again instead of using a saved "yes".
     if (!profile.DropExpiredSitePermissions(static_cast<int64_t>(std::time(nullptr))).empty()) window.app.schedule();
     if (auto list = profile.sitePermissions.find(permission); list != profile.sitePermissions.end())
-        if (auto saved = list->second.find(origin); saved != list->second.end() && (!saved->second || !window.privateMode)) return saved->second;
+        if (auto saved = list->second.find(origin); saved != list->second.end() && (!saved->second || !tab.apart())) return saved->second;
     const auto known = key(permission, origin);
     const auto& own = window.privateMode ? window.siteAnswers : tab.siteAnswers;
     if (auto given = own.find(known); given != own.end()) return given->second;

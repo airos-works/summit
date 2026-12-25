@@ -217,7 +217,7 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
         WKUserMediaPermissionRequestAllow(request, microphone ? wkString(audios.front()).get() : nullptr,
             camera ? wkString(videos.front()).get() : nullptr);
     };
-    if (allAllowed && !window.privateMode) {
+    if (allAllowed && !tab.unrecorded()) {
         allow();
         return;
     }
@@ -225,7 +225,7 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
         WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
         return;
     }
-    bool rememberable = !window.privateMode && app.writable;
+    bool rememberable = !tab.unrecorded() && app.writable;
     WKRetain(request);
     auto release = adopt(request);
     auto [allowed, remember] = askCapture(parent, site, camera, microphone, rememberable);

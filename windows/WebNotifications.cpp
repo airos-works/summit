@@ -137,7 +137,7 @@ void clicked(uint64_t id)
     if (!one.tab)
         for (const auto& window : app->windows)
             for (const auto& candidate : window->tabs)
-                if (!tab && !window->privateMode && !window->closing && ProtocolOrigin(candidate->record.url) == one.origin) tab = candidate.get();
+                if (!tab && !candidate->apart() && !window->closing && ProtocolOrigin(candidate->record.url) == one.origin) tab = candidate.get();
     if (tab && !tab->window.closing) {
         auto& window = tab->window;
         if (IsIconic(window.hwnd)) ShowWindow(window.hwnd, SW_RESTORE);
@@ -173,7 +173,7 @@ void show(WKPageRef page, WKNotificationRef notification, const void* info)
     if (page) {
         for (const auto& window : app->windows)
             for (const auto& tab : window->tabs)
-                if (tab->page == page && !window->privateMode) one.tab = tab->id;
+                if (tab->page == page && !tab->apart()) one.tab = tab->id;
         if (!one.tab) return refuse();
     }
     // One with the tag of an earlier one takes its place.
@@ -287,7 +287,7 @@ void Tab::configureSiteQuestions(WKPageUIClientV13& ui)
     ui.decidePolicyForNotificationPermissionRequest = [](WKPageRef, WKSecurityOriginRef from, WKNotificationPermissionRequestRef request, const void* info) {
         auto& tab = *static_cast<Tab*>(const_cast<void*>(info));
         const auto origin = utf8(string(adopt(WKSecurityOriginCopyToString(from)).get()));
-        auto known = tab.window.privateMode ? std::optional(false) : siteAnswer(tab, "notifications", origin);
+        auto known = tab.apart() ? std::optional(false) : siteAnswer(tab, "notifications", origin);
         // No site may ask (#730); those that were allowed were allowed.
         if (!known && tab.window.app.profile.blockNotificationRequests) known = false;
         if (known) return *known ? WKNotificationPermissionRequestAllow(request) : WKNotificationPermissionRequestDeny(request);

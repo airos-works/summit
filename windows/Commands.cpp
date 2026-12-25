@@ -175,10 +175,10 @@ bool Window::available(std::string_view id) const
     const auto* command = commands::Find(id);
     if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
     if (id == "small-window") return canBeSmall();
-    if (id == "install-app") return webApp.empty() && !privateMode && !tab()->record.url.starts_with("file:");
+    if (id == "install-app") return webApp.empty() && !unrecorded() && !tab()->record.url.starts_with("file:");
     if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
     if (id == "lock-private-windows") return std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; });
-    if (id == "add-reading-list") return !privateMode && !tab()->failed && IsReadingListURL(tab()->record.url);
+    if (id == "add-reading-list") return !unrecorded() && !tab()->failed && IsReadingListURL(tab()->record.url);
     if (id == "compact-mode" || id == "focus-mode") return !compact;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
     if (id == "new-tor-circuit") return app.torReady();

@@ -60,13 +60,13 @@ void Tab::load()
     if (const auto at = std::exchange(unloadedAt, 0); at && TabUseNow() - at < 30 * 60) reopened = TabUseNow();
     // Tor windows wait for tor, and pages for their extensions, with the
     // address alone.
-    if (saved.sessionState.empty() || pagesource::is(saved.url) || window.tor || (window.app.extensions && !window.privateMode && window.app.extensions->starting())) {
+    if (saved.sessionState.empty() || pagesource::is(saved.url) || window.tor || (window.app.extensions && !apart() && window.app.extensions->starting())) {
         navigate(saved.url);
         // A warning has its own.
         if (!failed) record.title = saved.title;
         return;
     }
-    if (const auto found = window.app.warningFor(window, saved.url); !found.url.empty()) return warn(found);
+    if (const auto found = window.app.warningFor(*this, saved.url); !found.url.empty()) return warn(found);
     failed = false;
     error.clear();
     loading = true;
@@ -157,6 +157,12 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
         if (goes) item->keepSession();
         StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted };
         if (!goes) entry.record.sessionState.clear();
+        // Undo would bring it back in the ordinary session.
+        if (!privateMode && item->unrecorded()) {
+            auto& kept = entry.record;
+            kept.url = kept.title = kept.sessionState = {};
+            entry.pinTarget.clear();
+        }
         state.tabs.emplace(item->id, std::move(entry));
     }
     return state;
@@ -164,6 +170,12 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
 
 void Window::changing(const char* what, const std::vector<int64_t>& closing)
 {
+    // Undo could only bring back an empty tab for one of an off-the-record
+    // visit. The others are in the list of closed tabs.
+    if (!privateMode && std::ranges::any_of(closing, [this](auto id) { const auto n = indexOf(id); return n < tabs.size() && tabs[n]->unrecorded(); })) {
+        changes.Clear();
+        return;
+    }
     changes.Changed(snapshot(closing), what, int64_t(GetTickCount64()));
 }
 
@@ -204,7 +216,7 @@ void Window::apply(const StripState& state, bool redo)
             present->record.tabName = entry.record.tabName;
             present->record.tabIcon = entry.record.tabIcon;
             present->pinTitle = entry.pinTitle;
-            present->pinTarget = entry.pinTarget;
+            if (privateMode || !present->unrecorded()) present->pinTarget = entry.pinTarget;
             continue;
         }
         if (std::ranges::find(state.gone, id) != state.gone.end()) continue;
@@ -267,7 +279,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         if (index >= tabs.size()) continue;
         auto* target = tabs[index].get();
         if (fullscreenTab == target) toggleFullscreen();
-        if (record && !privateMode && !target->record.url.empty() && target->record.url != "summit:home") {
+        if (record && !target->unrecorded() && !target->record.url.empty() && target->record.url != "summit:home") {
             target->keepSession();
             auto page = target->record;
             page.closedPlace = closedPlace(*target);
@@ -376,8 +388,11 @@ std::vector<HygieneTab> Window::hygieneTabs() const
         const auto* entry = strip.Find(item->id);
         HygieneTab one;
         one.id = item->id;
-        one.url = item->record.url;
-        one.title = utf8(label(*item));
+        // Nor groups named after it, nor counted as another tab's copy.
+        if (privateMode || !item->unrecorded()) {
+            one.url = item->record.url;
+            one.title = utf8(label(*item));
+        }
         one.lastUsed = item->lastUsed;
         one.pinned = entry && entry->pinned;
         one.group = entry ? entry->group : 0;
@@ -566,7 +581,7 @@ void Window::separateFromPin(Tab& target)
     page.tabIcon.clear();
     const auto id = target.id;
     changing("Separate from pin");
-    open(std::move(page), true);
+    open(std::move(page), true, nullptr, target.offTheRecord ? &target : nullptr);
     strip.Move(tab()->id, strip.PinnedCount());
     if (auto* pinned = findTab(id)) unloadPinned(*pinned, true);
     follow();
@@ -576,7 +591,7 @@ void Window::separateFromPin(Tab& target)
 
 void Window::group(Tab& target, int64_t to, int64_t parent)
 {
-    const auto name = to ? std::string() : SuggestGroupName({ { target.id, target.record.url, target.record.title } });
+    const auto name = to || (!privateMode && target.unrecorded()) ? std::string() : SuggestGroupName({ { target.id, target.record.url, target.record.title } });
     changing("Group tab");
     const auto made = strip.AddToGroup({ target.id }, to, name, {}, parent);
     follow();
@@ -671,7 +686,7 @@ void Window::mute(Tab& target, bool on)
 
 // Mute Site (#730): the sites whose sound is off in every tab. A private
 // page's site is never written down.
-bool Window::canMuteSite(const Tab& target) const { return !privateMode && !MuteSiteName(target.record.url).empty(); }
+bool Window::canMuteSite(const Tab& target) const { return !target.unrecorded() && !MuteSiteName(target.record.url).empty(); }
 
 void Window::muteSite(Tab& target)
 {
@@ -690,7 +705,7 @@ void Application::setSiteMuted(const std::string& url, bool on)
     for (const auto& window : windows) {
         if (window->privateMode) continue;
         for (const auto& tab : window->tabs) {
-            if (MuteSiteName(tab->record.url) != site) continue;
+            if (tab->unrecorded() || MuteSiteName(tab->record.url) != site) continue;
             tab->muteSite = site;
             window->mute(*tab, on);
             tab->mutedBySite = on;
@@ -703,7 +718,7 @@ void Application::setSiteMuted(const std::string& url, bool on)
 // until it leaves.
 void Tab::applySiteMute()
 {
-    if (window.privateMode) return;
+    if (unrecorded()) return;
     auto site = MuteSiteName(record.url);
     if (site == muteSite) return;
     muteSite = std::move(site);
@@ -717,7 +732,7 @@ void Tab::applySiteMute()
 // One rule for every address that is copied or sent (#822).
 std::string Window::copied(const std::string& url) const
 {
-    return linkprivacy::CopiedAddress(&linkRules(), url, app.profile.removeTrackingParameters, privateMode);
+    return linkprivacy::CopiedAddress(&linkRules(), url, app.profile.removeTrackingParameters, unrecorded());
 }
 
 void Window::copyAddress(Tab& target)
@@ -775,11 +790,13 @@ void Window::tabMenu(Tab& target, POINT screen)
     }));
     menu.separator();
     menu.add(L"&Reload\tCtrl+R", on([](Tab& t) { t.reload(); }), target.page);
+    if (target.offTheRecord) menu.add(L"End Off-the-Record &Visit", on([](Tab& t) { t.endVisit(); }));
+    else if (!privateMode && webApp.empty()) menu.add(L"Reload Off the Record", on([](Tab& t) { if (t.canGoOffTheRecord()) t.visitOffTheRecord(t.record.url); }), target.canGoOffTheRecord());
     menu.add(L"&Duplicate", on([this](Tab& t) { duplicate(t); }), address);
     menu.add(L"Cop&y address", on([this](Tab& t) { copyAddress(t); }), address);
     if (address && copied(target.record.url) != target.record.url)
         menu.add(L"Copy original address", on([this](Tab& t) { copyText(hwnd, wide(t.record.url)); }));
-    sendMenu(menu, *this, "Send to device", target.record.url, target.record.title);
+    if (!target.unrecorded()) sendMenu(menu, *this, "Send to device", target.record.url, target.record.title);
     menu.add(target.muted ? L"Un&mute tab" : L"&Mute tab", on([this](Tab& t) { mute(t, !t.muted); }));
     if (canMuteSite(target)) menu.add(SiteMuted(profile.mutedSites, target.record.url) ? L"Unmute site" : L"Mute site", on([this](Tab& t) { muteSite(t); }));
     if (canMuteSite(target)) {

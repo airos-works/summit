@@ -25,7 +25,7 @@ ContentBlockerPlatform::Download fetchList(const std::string& url, const std::st
     const std::atomic<bool>& stopping, std::string& error);
 
 namespace {
-constexpr auto kBack = "warning-back", kVisit = "warning-visit";
+constexpr auto kBack = "warning-back", kVisit = "warning-visit", kOffTheRecord = "visit-off-the-record", kNormally = "visit-normally";
 using safebrowsing::Threat;
 }
 
@@ -51,12 +51,14 @@ void Application::startSiteWarnings()
     siteWarnings->Start(path.parent_path() / L"SafeBrowsing", fetchList, [] { onMain([] { refreshPreferences(); }); });
 }
 
-// What has to be asked before the window's tabs may load the address.
-SiteWarning Application::warningFor(const Window& window, const std::string& url) const
+// What has to be asked before the tab may load the address.
+SiteWarning Application::warningFor(const Tab& tab, const std::string& url) const
 {
     SiteWarning found;
-    const auto kind = BrowsingKindOf(window.privateMode, window.tor);
+    const auto kind = BrowsingKindOf(tab.apart(), tab.window.tor);
     ContactFacts facts;
+    if (!tab.apart() && tab.window.webApp.empty())
+        facts.asksForOffTheRecord = [&](const std::string& address) { return found.offTheRecord = asksForOffTheRecord(address); };
     facts.dangerous = [&](const std::string& address) {
         found.threat = siteWarnings ? siteWarnings->Check(address, kind) : Threat::None;
         return found.threat != Threat::None;
@@ -77,7 +79,7 @@ bool Tab::warned(WKNavigationActionRef action, WKFramePolicyListenerRef listener
 {
     const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
     if (!frame) return false;
-    const auto found = window.app.warningFor(window, urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()));
+    const auto found = window.app.warningFor(*this, urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()));
     if (found.url.empty()) return false;
     refuse(action, listener);
     if (!WKFrameInfoGetIsMainFrame(frame.get())) return true; // the page stays
@@ -100,7 +102,7 @@ bool Application::warned(WKPageRef page, WKNavigationActionRef action, WKFramePo
 void Tab::warn(const SiteWarning& found)
 {
     warning = std::make_shared<SiteWarning>(found);
-    if (!window.privateMode && window.app.privacyReport) window.app.privacyReport->dangerousBlocked();
+    if (!unrecorded() && window.app.privacyReport) window.app.privacyReport->dangerousBlocked();
     waitingForExtensions = false;
     if (page) WKPageStopLoading(page);
     if (window.app.signIns) window.app.signIns->ended(id);
@@ -116,7 +118,13 @@ void Tab::warn(const SiteWarning& found)
         text.title = found.block.dangerous ? "Dangerous Website Warning" : "Blocked Page Warning";
         text.explanation = ContentBlockerService::PageBlockExplanation(found.block, host);
         text.advice += std::string(" If you visit it anyway, Summit will not stop this site's pages again")
-            + (window.privateMode || window.tor ? " until your private windows close." : ".");
+            + (apart() ? " until your private windows close." : ".");
+    }
+    if (found.offTheRecord) {
+        text.title = "Visit Off the Record?";
+        text.explanation = host + " asks to be visited off the record: people may need to keep a visit to it from someone with access to this computer.";
+        text.advice = "Off the record, this tab keeps no history, icons or suggestions of the site, and its cookies and site data are forgotten when the tab leaves the site or closes. "
+            "The rest of Summit is not affected.\n\nOff the record is not invisible: your network, employer or internet provider can still see which sites you visit.";
     }
     errorTitle = wide(text.title);
     error = wide(text.explanation) + L"\n\n" + wide(text.advice) + L"\n\n" + wide(DisplayText(found.url, 300));
@@ -148,19 +156,33 @@ std::optional<TranslationNotice> Window::warningNotice() const
 {
     const auto* current = tab();
     if (!current || !current->failed || !current->warning) return std::nullopt;
+    if (current->warning->offTheRecord)
+        return TranslationNotice { "This site asks to be visited off the record.", { { "Visit Off the Record", kOffTheRecord }, { "Visit Normally", kNormally }, { "Go Back", kBack } } };
     return TranslationNotice { "Summit stopped this page before it loaded.", { { "Go Back", kBack }, { "Visit This Site Anyway", kVisit } } };
 }
 
 bool Window::warningCommand(const std::string& command)
 {
-    if ((command != kBack && command != kVisit) || !warningNotice()) return false;
+    if ((command != kBack && command != kVisit && command != kOffTheRecord && command != kNormally) || !warningNotice()) return false;
     auto& current = *tab();
+    if (current.warning->offTheRecord != (command == kOffTheRecord || command == kNormally) && command != kBack) return false;
     if (command == kBack) {
         current.leaveWarning();
         return true;
     }
     const auto found = current.warning;
-    const auto kind = BrowsingKindOf(privateMode, tor);
+    if (command == kOffTheRecord) {
+        current.visitOffTheRecord(std::string(found->url));
+        return true;
+    }
+    if (command == kNormally) {
+        // Not asked again until Summit ends; written down nowhere.
+        app.offTheRecordNormally.insert(LoadFailureHost(found->url));
+        current.warning.reset();
+        current.navigate(found->url, true);
+        return true;
+    }
+    const auto kind = BrowsingKindOf(current.apart(), tor);
     if (found->threat != Threat::None) {
         app.siteWarnings->AllowURL(found->url, kind);
         // The site may send the same address on to https.

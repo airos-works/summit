@@ -108,7 +108,7 @@ private:
                 energy::TaskTab entry;
                 entry.id = std::to_string(tab->id);
                 // A private window's tab is named, never shown.
-                entry.privateWindow = window->privateMode;
+                entry.privateWindow = tab->unrecorded();
                 if (!entry.privateWindow) {
                     entry.title = DisplayText(tab->record.title, 200);
                     entry.url = DisplayText(tab->record.url, 200);

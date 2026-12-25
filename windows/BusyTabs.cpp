@@ -58,7 +58,7 @@ void BusyTabs::check()
             const auto before = seen.find(tab->id);
             info.hiddenSince = present[tab->id] = !info.hidden || before == seen.end() ? now : before->second;
             // Nothing is said about private pages.
-            info.exempt = window->privateMode || (tab->audible && !tab->muted) || tab->captureKinds() || tab->popped
+            info.exempt = tab->unrecorded() || (tab->audible && !tab->muted) || tab->captureKinds() || tab->popped
                 || (app.pip && app.pip->shows(*tab)) || energy::KeepAwake(app.profile.keepAwakeSites, info.url);
             tabs.push_back(std::move(info));
         }

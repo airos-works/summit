@@ -48,7 +48,7 @@ void PrivacyReport::happened(uint64_t page, const char* kindText, const char* ur
     const auto counts = [&] {
         for (const auto& window : app->windows) {
             if (window->privateMode) continue;
-            for (const auto& tab : window->tabs) if (tab->page && WKSummitExtensionsPageIdentifier(tab->page) == page) return true;
+            for (const auto& tab : window->tabs) if (tab->page && !tab->unrecorded() && WKSummitExtensionsPageIdentifier(tab->page) == page) return true;
         }
         return false;
     };

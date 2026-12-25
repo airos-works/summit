@@ -75,7 +75,7 @@ void Window::savePage()
     const auto kind = string(adopt(WKFrameCopyMIMEType(WKPageGetMainFrame(current->page))).get());
     if (kind != L"text/html" && kind != L"application/xhtml+xml") {
         if (tor || !current->overHttps(current->record.url).empty()) current->startFile(current->record.url);
-        else app.downloads->start(current->record.url, privateMode);
+        else app.downloads->start(current->record.url, current->apart(), current->offTheRecord);
         return;
     }
 
@@ -92,8 +92,8 @@ void Window::savePage()
     panel.lpstrDefExt = L"html";
     panel.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
     const auto id = current->id;
-    auto saving = std::make_unique<Saving>(Saving { hwnd, {}, privateMode ? std::wstring(L"about:internet") : wide(current->record.url) });
-    const auto chosen = chooseFiles(panel, Choose::Save, privateMode);
+    auto saving = std::make_unique<Saving>(Saving { hwnd, {}, current->unrecorded() ? std::wstring(L"about:internet") : wide(current->record.url) });
+    const auto chosen = chooseFiles(panel, Choose::Save, current->unrecorded());
     // The dialog ran the message loop: this may be gone.
     auto* saved = chosen.empty() || !Application::shared ? nullptr : tabWithID(id);
     if (!saved || !saved->page || saved->failed) return;

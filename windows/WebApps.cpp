@@ -319,7 +319,7 @@ std::string base64(const std::string& bytes)
 void WebApps::install(Tab& tab)
 {
     const auto& url = tab.record.url;
-    if (tab.window.privateMode || !tab.window.webApp.empty() || !tab.page || tab.failed || !(url.starts_with("https://") || url.starts_with("http://")))
+    if (tab.unrecorded() || !tab.window.webApp.empty() || !tab.page || tab.failed || !(url.starts_with("https://") || url.starts_with("http://")))
         return tab.window.showToast(L"This page can’t be installed as an app.");
     callPage(tab, kPageScript, {}, [](Tab& tab, std::optional<std::string> info) {
         if (Application::shared && Application::shared->webApps) Application::shared->webApps->plan(tab, info.value_or(""));

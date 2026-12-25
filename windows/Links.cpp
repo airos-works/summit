@@ -11,7 +11,7 @@ namespace summit::win {
 Window* Application::switchToOpenTab(const std::string& url, Tab* source, const Window* here)
 {
     const auto mode = ParseSwitchToOpen(profile.tabPreferences.switchToOpen);
-    if (mode == SwitchToOpen::Off || (source && source->window.privateMode)) return nullptr;
+    if (mode == SwitchToOpen::Off || (source && source->unrecorded())) return nullptr;
     auto entry = [](const Tab& tab, bool here) { return LoadedTab { tab.id, tab.record.url, 0, here, tab.lastUsed }; };
     // A link to a place on the page itself stays on it.
     if (source && FindOpenTab({ entry(*source, true) }, url, 0, mode)) return nullptr;
@@ -20,7 +20,7 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
     for (const auto& window : windows) {
         if (window->privateMode || window->closing) continue;
         for (const auto& tab : window->tabs)
-            if (tab.get() != source) open.push_back(entry(*tab, window.get() == here));
+            if (tab.get() != source && !tab->unrecorded()) open.push_back(entry(*tab, window.get() == here));
     }
     const auto id = FindOpenTab(open, url, 0, mode);
     for (const auto& window : windows) {
@@ -106,7 +106,7 @@ bool Application::routeOutside(const std::string& url)
 
 bool Application::routeFollowed(Tab& tab, const std::string& url, bool select)
 {
-    if (tab.window.privateMode || std::ranges::none_of(profile.linkRouting.rules, [](const auto& rule) { return rule.enabled && rule.pages; })) return false;
+    if (tab.unrecorded() || std::ranges::none_of(profile.linkRouting.rules, [](const auto& rule) { return rule.enabled && rule.pages; })) return false;
     const auto address = withoutRedirector(url);
     if (linkprivacy::SameSite(address, tab.record.url)) return false;
     const auto decision = routing::Route(profile.linkRouting, { address, "", false });
@@ -136,8 +136,19 @@ Window* Application::outsideWindow()
 // ---- Small windows (#716) ----
 
 // over: the window that stays in front.
-Window* Application::openSmall(bool privateMode, const std::string& url, Window* over)
+Window* Application::openSmall(bool privateMode, const std::string& url, Window* over, Tab* from)
 {
+    if (from && from->offTheRecord) {
+        // Known before the page loads.
+        const auto id = from->id;
+        auto* window = open(privateMode, nullptr, false, true);
+        from = tabWithID(id);
+        if (!window || !from) return window;
+        window->tab()->joinVisit(*from, url);
+        window->tab()->navigate(url);
+        present(over ? *over : *window);
+        return window;
+    }
     WindowSession session;
     session.tabs.push_back({ url });
     auto* window = open(privateMode, &session, false, true);

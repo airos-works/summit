@@ -193,7 +193,7 @@ void SystemMedia::ask(Tab& tab, const char* command, int64_t value)
 {
     // Only fixed command names and whole numbers enter the script.
     const auto script = std::string("JSON.stringify(") + kSystemMediaControls + "(" + kMediaControls + ",'" + command + "'," + std::to_string(value)
-        + (fPictureOf == tab.id || tab.window.privateMode ? ",false))" : ",true))");
+        + (fPictureOf == tab.id || tab.unrecorded() ? ",false))" : ",true))");
     askWorld(tab, kWorld, script, [visit = tab.visit](Tab& tab, std::optional<std::string> answer) {
         if (!systemMedia || systemMedia->fTab != tab.id || tab.visit != visit || !answer) return;
         const auto data = nlohmann::json::parse(*answer, nullptr, false);
@@ -224,7 +224,7 @@ void SystemMedia::show(const Tab& tab, const nlohmann::json& data)
     now.paused = flag("player") ? flag("paused") : !tab.audible;
     now.play = flag("play");
     now.pause = flag("pause");
-    const bool secret = tab.window.privateMode || tab.window.tor;
+    const bool secret = tab.unrecorded() || tab.window.tor;
     if (secret) now.title = L"Summit is playing"; // and nothing of the page
     else {
         now.title = wide(text("title"));

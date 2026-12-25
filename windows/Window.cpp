@@ -197,11 +197,12 @@ WindowSession Window::session() const
     for (const auto& item : tabs) {
         item->keepSession();
         auto value = item->record;
+        if (item->offTheRecord || (!privateMode && item->unrecorded())) value = {};
         if (value.url.empty()) value.url = "summit:home";
         result.tabs.push_back(std::move(value));
         result.lastUsed.push_back(item->lastUsed);
         if (result.pinTargets.size() < result.pinned) {
-            result.pinTargets.push_back(item->pinTarget);
+            result.pinTargets.push_back(item->unrecorded() && !privateMode ? std::string() : item->pinTarget);
             result.pinTitles.push_back(item->pinTitle);
         }
     }
@@ -264,6 +265,7 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     auto created = std::make_unique<Tab>(*this, std::move(data));
     auto* added = created.get();
     insertTab(std::move(created), opener);
+    if (opener) added->joinVisit(*opener, added->record.url, config);
     if (config) added->create(config);
     if (activate) selectTab(added->id);
     else {
@@ -381,7 +383,7 @@ summit::Address Window::resolve(const std::string& text) const
     const auto terms = address.terms.empty() ? Trim(text) : address.terms;
     // Tor windows search with DuckDuckGo's onion service.
     if (tor) address.url = summit::tor::kTorSearchPrefix + PercentEncode(terms);
-    else if (privateMode) address.url = SearchURL(terms, true);
+    else if (unrecorded()) address.url = SearchURL(terms, true);
     return address;
 }
 
@@ -645,6 +647,15 @@ void Window::command(unsigned id)
     case NextTab: step(1); break;
     case PreviousTab: step(-1); break;
     case DuplicateTab: if (!tab()->record.url.empty()) duplicate(*tab()); break;
+    case OffTheRecordMark:
+        if (const auto place = std::ranges::find(buttons, unsigned(OffTheRecordMark), &Button::id); place != buttons.end()) {
+            POINT point { place->rect.left, place->rect.bottom };
+            ClientToScreen(hwnd, &point);
+            offTheRecordMenu(point);
+        }
+        break;
+    case GoOffTheRecord: if (tab()->canGoOffTheRecord()) tab()->visitOffTheRecord(tab()->record.url); break;
+    case EndOffTheRecord: tab()->endVisit(); break;
     case PinTab: pin(*tab(), !strip.Find(tab()->id)->pinned); break;
     case MuteTab: mute(*tab(), !tab()->muted); break;
     case GroupTab: group(*tab()); break;
@@ -695,7 +706,7 @@ void Window::command(unsigned id)
         if (page) {
             tab()->setZoom(id == ZoomReset ? 1. : NextZoomLevel(tab()->zoom, id == ZoomIn ? 1 : -1));
             auto key = ZoomKey(tab()->record.url);
-            if (!privateMode && !key.empty()) {
+            if (!unrecorded() && !key.empty()) {
                 if (IsDefaultZoom(tab()->zoom)) profile.siteZoom.erase(key);
                 else profile.siteZoom[key] = tab()->zoom;
                 app.schedule();

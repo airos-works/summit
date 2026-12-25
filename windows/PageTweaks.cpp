@@ -53,7 +53,7 @@ bool change(Application& app, const std::string& host, const std::function<void(
         for (const auto& tab : window->tabs) {
             if (!tab->page || PageTweakHost(tab->record.url) != host) continue;
             if (now.textSize != before.textSize) tab->setZoom(tab->zoom);
-            if (!window->privateMode) run(*tab, scripts);
+            if (!tab->unrecorded()) run(*tab, scripts);
         }
     }
     return true;
@@ -77,7 +77,7 @@ std::vector<std::wstring> fontFamilies()
 
 class TweaksPanel final : public PanelDialog {
 public:
-    TweaksPanel(Application& app, Tab& tab) : app(app), tabID(tab.id), host(PageTweakHost(tab.record.url)), kept(!tab.window.privateMode) { }
+    TweaksPanel(Application& app, Tab& tab) : app(app), tabID(tab.id), host(PageTweakHost(tab.record.url)), kept(!tab.unrecorded()) { }
     void toFront() const
     {
         if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);

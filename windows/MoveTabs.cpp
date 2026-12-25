@@ -56,6 +56,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->httpOffer = httpOffer;
     next->typedHttp = typedHttp;
     next->warning = warning;
+    next->offTheRecord = offTheRecord;
     next->progress = progress;
     next->zoom = zoom;
     next->error = error;
@@ -70,7 +71,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     show(false);
     // A frozen page has to be known as one, or nothing would thaw it (#692).
     next->freezer = freezer;
-    if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
+    if (window.app.sync && !apart()) window.app.sync->detach(*this);
     next->view = std::move(view);
     next->page = std::exchange(page, nullptr);
     next->child = std::exchange(child, nullptr);
@@ -103,7 +104,7 @@ Tab* Application::transfer(Tab& tab, Window& to, size_t index, bool merging)
     if (pinned) to.strip.SetPinned(id, true);
     to.tabs.push_back(std::move(created));
     to.follow();
-    if (sync && !to.privateMode && added->page) sync->navigation(*added);
+    if (sync && !added->apart() && added->page) sync->navigation(*added);
     // Extensions know the tab by the same id only when its new window has it
     // before the old one reports its tabs, which it does later, or closes.
     if (extensions && (last || !merging)) extensions->sync(to);

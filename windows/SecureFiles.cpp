@@ -1,4 +1,5 @@
 #include "Downloads.h"
+#include "OffTheRecord.h"
 #include "MainThread.h"
 #include "Menu.h"
 #include <WebKit/WKURL.h>
@@ -16,6 +17,7 @@ bool DownloadList::torOpen() const
 
 bool DownloadList::windowOpen(bool isTor) const
 {
+    if (!isTor && !fApp.openVisits().empty()) return true;
     return std::ranges::any_of(fApp.windows, [isTor](auto& window) { return window->privateMode && window->tor == isTor && !window->closing; });
 }
 
@@ -29,7 +31,7 @@ bool DownloadList::runsInTor() const
 void DownloadList::windowClosed()
 {
     for (auto& item : fItems)
-        if (item->isPrivate && !windowOpen(item->isTor)) item->leaves = true;
+        if (item->isPrivate && (item->visit ? item->visit->expired() : !windowOpen(item->isTor))) item->leaves = true;
     dropEnded();
 }
 

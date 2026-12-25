@@ -295,7 +295,7 @@ void Feeds::loaded(Tab& tab)
 {
     fListed.erase(tab.id);
     // Not for private windows: their feeds would be fetched outside of them.
-    if (!tab.page || tab.failed || tab.readerActive || tab.window.privateMode || !web(tab.record.url)) return;
+    if (!tab.page || tab.failed || tab.readerActive || tab.unrecorded() || !web(tab.record.url)) return;
     askWorld(tab, L"summit-feeds", kProbe, [url = tab.record.url](Tab& tab, std::optional<std::string> text) {
         auto& all = *tab.window.app.feeds;
         const auto answer = json::parse(text.value_or(""), nullptr, false);

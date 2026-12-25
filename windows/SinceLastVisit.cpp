@@ -49,7 +49,7 @@ void WinSinceLastVisit::message(WKScriptMessageRef message, WKCompletionListener
     bool recorded = false;
     for (const auto& window : self.app.windows)
         for (const auto& tab : window->tabs)
-            if (tab->page == page && !window->privateMode) recorded = true;
+            if (tab->page == page && !tab->unrecorded()) recorded = true;
     const auto url = urlString(adopt(WKPageCopyCommittedURL(page)).get());
     // A file of a few kilobytes, read and written here: the completion
     // listener is the UI thread's.
@@ -63,7 +63,7 @@ bool Recorded(Application& app, WKPageRef page)
 {
     for (const auto& window : app.windows)
         for (const auto& tab : window->tabs)
-            if (tab->page == page && !window->privateMode) return true;
+            if (tab->page == page && !tab->unrecorded()) return true;
     return false;
 }
 

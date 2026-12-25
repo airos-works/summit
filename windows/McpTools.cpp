@@ -121,9 +121,9 @@ void addTabTools(mcp::Server& server)
             for (const auto& window : Application::shared->windows) {
                 if (!reachable(*window)) continue;
                 Json tabs = Json::array();
-                for (const auto& tab : window->tabs) tabs.push_back(describe(*tab));
+                for (const auto& tab : window->tabs) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
                 Json entry { { "id", window->id }, { "private", window->privateMode }, { "tor", window->tor }, { "active", window.get() == front }, { "tabs", std::move(tabs) } };
-                if (window->preview.tab) entry["preview"] = { { "url", window->preview.tab->record.url }, { "title", window->preview.tab->record.title } };
+                if (window->preview.tab && reachable(*window->preview.tab)) entry["preview"] = { { "url", window->preview.tab->record.url }, { "title", window->preview.tab->record.title } };
                 windows.push_back(std::move(entry));
             }
             return windows;

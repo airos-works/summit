@@ -3097,3 +3097,14 @@ from three runs of the eight-tab test above, with ten processes per run.
 
 The benefit is a lower charge against the system commit limit. The
 physical working sets barely changed.
+
+## Off-the-record visits (#902)
+
+A site that people may need to hide from someone with access to their computer
+is not shown at once: the tab asks **Visit Off the Record**, **Visit
+Normally** or **Go Back**, before anything is sent to the site. **Reload Off
+the Record** in the tab's and the page's menu does it for any site. The visit
+is one tab, with what it opens on that site, in a session in memory; a mask in
+the address field names the site and ends the visit. Nothing of it reaches
+History, suggestions, the session, closed tabs, Undo, icons, zoom, passwords,
+sync, extensions, or saved answers. docs/off-the-record.md has the rules.

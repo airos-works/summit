@@ -74,7 +74,7 @@ energy::Tab Application::energyTab(const Tab& tab) const
     entry.postPage = tab.postPage;
     entry.editedForm = tab.editedUntil > clockNow();
     // What a private page holds is nowhere else.
-    entry.offTheRecord = window.privateMode;
+    entry.offTheRecord = tab.unrecorded();
     entry.downloading = downloads && std::ranges::any_of(downloads->items(), [&](auto& item) { return item->active() && item->tab == tab.id; });
     return entry;
 }

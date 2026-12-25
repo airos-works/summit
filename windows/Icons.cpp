@@ -204,8 +204,8 @@ void requestIcon(Tab& tab)
 {
     const auto key = FaviconKey(tab.record.url);
     // Tor windows ask for nothing the page did not.
-    if (key.empty() || !tab.page || tab.window.tor || !asked.insert((tab.window.privateMode ? "p:" : "") + key).second) return;
-    auto* request = new Request { tab.id, tab.window.hwnd, key, !tab.window.privateMode };
+    if (key.empty() || !tab.page || tab.window.tor || !asked.insert((tab.unrecorded() ? "p:" : "") + key).second) return;
+    auto* request = new Request { tab.id, tab.window.hwnd, key, !tab.unrecorded() };
     auto arguments = adopt(WKMutableDictionaryCreate());
     WKPageCallAsyncJavaScriptWithoutUserGesture(tab.page, wkString(wide(kScript)).get(), arguments.get(), nullptr, request,
         [](WKTypeRef result, WKErrorRef error, void* data) {
@@ -287,7 +287,7 @@ HBITMAP chosenIcon(const std::string& icon, int side)
 HBITMAP icon(Tab& tab, int side)
 {
     if (!tab.record.tabIcon.empty()) return chosenIcon(tab.record.tabIcon, side);
-    return pageIcon(tab.record.url, side, tab.window.privateMode);
+    return pageIcon(tab.record.url, side, tab.unrecorded());
 }
 
 HBITMAP pageIcon(const std::string& url, int side, bool privateMode)

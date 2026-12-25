@@ -54,10 +54,10 @@ bool decide(Tab& tab, const std::string& site, const std::string& embedded)
     auto& profile = app.profile;
     if (!profile.DropExpiredSitePermissions(static_cast<int64_t>(std::time(nullptr))).empty()) app.schedule();
     if (auto list = profile.sitePermissions.find("storage-access"); list != profile.sitePermissions.end())
-        if (auto saved = list->second.find(pair); saved != list->second.end() && (!saved->second || !window.privateMode)) return saved->second;
+        if (auto saved = list->second.find(pair); saved != list->second.end() && (!saved->second || !tab.unrecorded())) return saved->second;
     if (auto answer = tab.cookieAnswers.find(pair); answer != tab.cookieAnswers.end()) return answer->second;
     if (window.tab() != &tab || !window.hwnd) return false;
-    const auto [allowed, remember] = ask(window.hwnd, wide(DisplayText(site, 80)), wide(DisplayText(embedded, 80)), !window.privateMode && app.writable);
+    const auto [allowed, remember] = ask(window.hwnd, wide(DisplayText(site, 80)), wide(DisplayText(embedded, 80)), !tab.unrecorded() && app.writable);
     if (!allowed) return false;
     if (remember && profile.SetSitePermission("storage-access", pair, *allowed)) app.schedule();
     if (!stillOpen(app, &tab)) return false;

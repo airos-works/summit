@@ -118,7 +118,7 @@ bool Tab::handsOn(WKNavigationActionRef action)
         request.otherFrame = !WKFrameInfoGetIsMainFrame(frame.get()) && request.origin != page;
     }
     request.gesture = WKNavigationActionHasUnconsumedUserGesture(action);
-    request.privateWindow = window.privateMode;
+    request.privateWindow = unrecorded();
     request.shown = window.onScreen(*this) && !window.minimized;
     request.asked = askedProgram;
     window.lastClick = {};

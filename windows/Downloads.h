@@ -26,6 +26,7 @@ public:
         DownloadRecord record;
         bool isPrivate = false, isTor = false;
         int64_t tab = 0; // whose page began it
+        std::optional<std::weak_ptr<OffTheRecordVisit>> visit; // #902
         // Over https first (SecureFiles.cpp): a Tor window's.
         std::shared_ptr<SecureFile> secure;
         // Until its last byte has come: the engine's download, which writes
@@ -53,9 +54,10 @@ public:
     // A download of a page in this window (or one made again). from: the page
     // began it; a second one without a click or key in between waits for the
     // question about multiple files (#436).
-    void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr, Tab* from = nullptr);
+    void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr, Tab* from = nullptr,
+        std::shared_ptr<OffTheRecordVisit> = nullptr); // from's, without it
     // A file nobody has asked for yet, not of a Tor window (startSecure).
-    bool start(const std::string& url, bool isPrivate);
+    bool start(const std::string& url, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
     // A file of a Tor window, over https first (#343).
     bool startSecure(std::shared_ptr<SecureFile>);
     // Newest first.
@@ -123,6 +125,7 @@ private:
         std::string site; // a page's second download by itself: its site
         HWND owner = nullptr;
         int64_t tab = 0;
+        std::optional<std::weak_ptr<OffTheRecordVisit>> visit;
     };
     bool mayFollow(WKDownloadRef); // asks
     // Until Summit ends; private and Tor windows' sites apart.

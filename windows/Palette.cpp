@@ -109,7 +109,7 @@ void Palette::typed()
         SendMessageW(window.address, EM_SETSEL, value.size() + rest.size(), value.size());
         window.filling = false;
     } else fill = {};
-    auto typedHint = wide(site.Active() ? std::string() : site.Hint(utf8(windowText(window.address)), window.privateMode,
+    auto typedHint = wide(site.Active() ? std::string() : site.Hint(utf8(windowText(window.address)), window.unrecorded(),
         [this](std::string_view word) { return window.app.profile.bookmarks.ResolveKeyword(word).has_value(); }));
     if (typedHint != hint) {
         hint = std::move(typedHint);
@@ -155,8 +155,8 @@ void Palette::build(bool complete)
         return;
     }
     auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete);
-    if (!window.privateMode) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete);
-    const auto provider = SuggestionSearchEngine(window.tor, window.privateMode);
+    if (!window.unrecorded()) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete);
+    const auto provider = SuggestionSearchEngine(window.tor, window.unrecorded());
     const bool keyword = profile.bookmarks.ResolveKeyword(trimmed).has_value();
     if (!keyword) {
         AddEmailSite(matches, trimmed, kPages);
@@ -239,7 +239,7 @@ void Palette::build(bool complete)
     }
     // What Tab does with the text, completed as the field will have it.
     const auto whole = fill.Empty() ? trimmed : fill.text;
-    if (const auto offer = site.Hint(whole, window.privateMode, [&](std::string_view word) { return profile.bookmarks.ResolveKeyword(word).has_value(); });
+    if (const auto offer = site.Hint(whole, window.unrecorded(), [&](std::string_view word) { return profile.bookmarks.ResolveKeyword(word).has_value(); });
         !offer.empty()) {
         PaletteRow row;
         row.title = wide(offer);
@@ -260,7 +260,7 @@ void Palette::build(bool complete)
         }
     // Once with another engine.
     if (!window.tor && !keyword)
-        for (const auto& engine : SearchChoices(trimmed, window.privateMode)) {
+        for (const auto& engine : SearchChoices(trimmed, window.unrecorded())) {
             PaletteRow row;
             row.title = wide("Search with " + engine.name);
             row.detail = wide(DisplayText(trimmed, 200));
@@ -426,8 +426,8 @@ void Palette::choose(int index, Where where)
     if (!row.engine.empty()) {
         // The first search row is the provider in use here.
         const auto terms = Trim(row.text);
-        auto url = window.tor ? summit::tor::kTorSearchPrefix + PercentEncode(terms) : SearchOnce(row.engine, terms, window.privateMode);
-        if (url.empty()) url = SearchURL(terms, window.privateMode);
+        auto url = window.tor ? summit::tor::kTorSearchPrefix + PercentEncode(terms) : SearchOnce(row.engine, terms, window.unrecorded());
+        if (url.empty()) url = SearchURL(terms, window.unrecorded());
         open(url, where, false);
         return;
     }
@@ -438,7 +438,7 @@ void Palette::choose(int index, Where where)
 void Palette::run(const std::string& id)
 {
     auto& profile = window.app.profile;
-    if (!window.privateMode) {
+    if (!window.unrecorded()) {
         commands::RecordPick(profile.commandPicks, Trim(text), id, std::time(nullptr));
         window.app.schedule();
     }
@@ -485,7 +485,7 @@ void Palette::open(const std::string& url, Where where, bool typed, const std::s
         const auto id = window.tab()->id;
         window.navigate(url);
         if (auto* tab = window.findTab(id)) tab->typedHttp = http;
-        if (typed && !window.privateMode) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
+        if (typed && !window.unrecorded()) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
         return;
     }
     PageRecord record;
@@ -505,7 +505,7 @@ bool Palette::enterSite()
 
 bool Palette::enterSite(const std::string& typed)
 {
-    if (site.Active() || !site.Enter(typed, window.privateMode,
+    if (site.Active() || !site.Enter(typed, window.unrecorded(),
             [this](std::string_view word) { return window.app.profile.bookmarks.ResolveKeyword(word).has_value(); })) return false;
     hide();
     text.clear();
@@ -564,7 +564,7 @@ void Palette::draw(const DRAWITEMSTRUCT& item)
         if (chosen) painter.fill({ inside.left, inside.top + window.px(8), inside.left + window.px(3), inside.bottom - window.px(8) }, color.accent, window.px(1));
     }
     const int side = window.px(16);
-    HBITMAP picture = row.page() || row.tab ? siteIcon(row.text, side, window.privateMode) : nullptr;
+    HBITMAP picture = row.page() || row.tab ? siteIcon(row.text, side, window.unrecorded()) : nullptr;
     if (picture) painter.icon(picture, side, window.px(14), (height - side) / 2);
     else painter.text({ window.px(8), 0, window.px(36), height }, window.icons, chosen ? color.accent : color.soft, glyph(row.kind));
     int right = width - window.px(14);

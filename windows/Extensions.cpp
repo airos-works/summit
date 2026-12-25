@@ -1007,7 +1007,7 @@ struct WinExtensions::Impl {
     std::string page(const Window& window) const
     {
         auto* active = window.tab();
-        return active && active->page && !window.privateMode ? std::to_string(WKSummitExtensionsPageIdentifier(active->page)) : "0";
+        return active && active->page && !active->unrecorded() ? std::to_string(WKSummitExtensionsPageIdentifier(active->page)) : "0";
     }
 
     Window* find(HWND hwnd)
@@ -1093,12 +1093,12 @@ struct WinExtensions::Impl {
         }
         json pages = json::array();
         for (const auto& tab : window.tabs) {
-            if (tab->page) {
+            if (tab->page && !tab->apart()) {
                 if (auto id = WKSummitExtensionsPageIdentifier(tab->page)) pages.push_back(std::to_string(id));
             }
         }
         for (const auto& tab : window.tabs)
-            if (const auto id = tab->page ? WKSummitExtensionsPageIdentifier(tab->page) : 0) {
+            if (const auto id = tab->page && !tab->apart() ? WKSummitExtensionsPageIdentifier(tab->page) : 0) {
                 const bool on = window.strip.Find(tab->id) && window.strip.Find(tab->id)->pinned;
                 if (on == pinned.contains(id)) continue;
                 on ? void(pinned.insert(id)) : void(pinned.erase(id));
@@ -1139,7 +1139,7 @@ struct WinExtensions::Impl {
     void offer(Tab& tab)
     {
         // Never in the page's own world, where a page could read the secret.
-        if (!ready || tab.window.privateMode || tab.window.closing || !tab.page || tab.failed || !ownWorlds()) return;
+        if (!ready || tab.unrecorded() || tab.window.closing || !tab.page || tab.failed || !ownWorlds()) return;
         const auto show = [&tab](const StoreOffer* offer) {
             tab.storeOffer = offer;
             askWorld(tab, L"summit-store-offer", StoreOfferScript(offer), {});

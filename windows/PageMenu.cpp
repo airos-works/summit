@@ -3,6 +3,7 @@
 #include "DeviceTabs.h"
 #include "ExtensionCommands.h"
 #include "Extensions.h"
+#include "MainThread.h"
 #include "PictureInPicture.h"
 #include "Script.h"
 #include "SinceLastVisit.h"
@@ -85,9 +86,9 @@ void linkItems(Items& items, const std::string& link, const std::string& text)
     const bool inPreview = window.preview.tab.get() == &items.tab;
     if (inPreview) return;
     if (!window.compact) items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
-    if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link); });
-    if (!window.privateMode) items.add(L"Add Link to Reading List", [link, text](Tab& tab) { tab.window.app.readingList->add(tab.window, link, text); });
-    items.send(link, text);
+    if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link, nullptr, &tab); });
+    if (!items.tab.unrecorded()) items.add(L"Add Link to Reading List", [link, text](Tab& tab) { tab.window.app.readingList->add(tab.window, link, text); });
+    if (!items.tab.unrecorded()) items.send(link, text);
     items.add(L"Share Link…", [link, text](Tab& tab) { tab.window.shareLink(link, text); });
     if (!window.compact) items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);
 }
@@ -143,6 +144,16 @@ void Tab::configureMenu()
                     append(changes.list);
                 }
             }
+            // Only the page's own menu has Reload.
+            if (tag == kWKContextMenuItemTagReload && !tab.window.privateMode && tab.window.preview.tab.get() != &tab && (tab.offTheRecord || tab.canGoOffTheRecord())) {
+                WKArrayAppendItem(menu.get(), item);
+                Items visit { tab, {} };
+                if (tab.offTheRecord) visit.add(L"End Off-the-Record Visit", [](Tab& tab) { onMain([id = tab.id] { if (auto* one = tabWithID(id)) one->endVisit(); }); });
+                else visit.add(L"Reload Off the Record", [](Tab& tab) { onMain([id = tab.id] { if (auto* one = tabWithID(id); one && one->canGoOffTheRecord()) one->visitOffTheRecord(one->record.url); }); });
+                append(visit.list);
+                if (i == after) append(link.list);
+                continue;
+            }
             // The engine's Copy Link gives the address as it is (#822).
             if (tag == kWKContextMenuItemTagCopyLinkToClipboard && (address.starts_with("http:") || address.starts_with("https:"))) {
                 Items copies { tab, {} };
@@ -188,7 +199,7 @@ void Tab::configureMenu()
             block.add(L"Block Element…", [at](Tab& tab) { blockElement(tab, at); });
             append(block.list);
         }
-        if (auto* commands = tab.window.app.extensions && !tab.window.privateMode ? tab.window.app.extensions->commands() : nullptr) {
+        if (auto* commands = tab.window.app.extensions && !tab.unrecorded() ? tab.window.app.extensions->commands() : nullptr) {
             // An extension with several items has them in a menu of its name.
             Items more { tab, {} };
             for (const auto& one : commands->menus()) {

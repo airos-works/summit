@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "OffTheRecord.h"
 #include "Bookmarks.h"
 #include "OwnPages.h"
 #include "CrashNotes.h"
@@ -348,6 +349,7 @@ Application::Application()
     watchProxy();
     startBlocker();
     startSiteWarnings();
+    loadOffTheRecordSites();
     // Before WinSync: its content controller carries Since Last Visit's script.
     if (writable) sinceLastVisit = std::make_unique<WinSinceLastVisit>(*this);
     tools = std::make_unique<PageTools>(*this);
@@ -438,10 +440,11 @@ WKWebsiteDataStoreRef Application::dataStore(bool privateMode, bool torMode)
     return privateMode ? privateStore.get() : store.get();
 }
 
-Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool torMode)
+Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool torMode, WKWebsiteDataStoreRef visit)
 {
+    privateMode |= !!visit;
     auto config = adopt(WKPageConfigurationCreate());
-    WKPageConfigurationSetWebsiteDataStore(config.get(), dataStore(privateMode, torMode));
+    WKPageConfigurationSetWebsiteDataStore(config.get(), visit ? visit : dataStore(privateMode, torMode));
     WKPageConfigurationSetContext(config.get(), context.get());
     if (torMode && !torPreferences) {
         // No DNS prefetching: the network process would ask the system's
@@ -546,11 +549,8 @@ void Application::closed(Window* window)
     }
     if (wasPrivate && !wasTor && std::ranges::none_of(windows, [](auto& w) { return w->privateMode && !w->tor; })) {
         privateStore.reset();
-        answersEnd(BrowsingKind::Private);
     }
-    if (wasPrivate && std::ranges::none_of(windows, [](auto& w) { return w->privateMode; }))
-        ContentBlockerService::Shared().SetPrivateSessions(false);
-    if (wasPrivate) downloads->windowClosed();
+    if (wasPrivate) privateSessionEnded();
     if (wasPrivate) watchPrivateWindows();
     if (windows.empty()) closeTaskManager();
     if (windows.empty()) clearAtQuit([this] { downloads->quit(); });

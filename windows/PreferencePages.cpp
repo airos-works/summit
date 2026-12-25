@@ -1,4 +1,5 @@
 #include "PageTools.h"
+#include "OffTheRecord.h"
 #include "Extensions.h"
 #include "ExtensionCommands.h"
 #include "AutoFillLists.h"
@@ -1331,6 +1332,7 @@ void Application::applyTracking()
     // Private and Tor windows: always on, without the normal windows' exceptions.
     for (auto* data : { privateStore.get(), torStore.get() })
         if (data) WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(data, true);
+    for (const auto& visit : openVisits()) WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(visit->store.get(), true);
 }
 
 void Application::applyProxy()
@@ -1347,7 +1349,10 @@ void Application::applyProxy()
     // The engine has one for http and https.
     auto route = network::RouteFor(proxy, {}, "https:");
     if (route.proxy.empty()) route = network::RouteFor(proxy, {}, "http:");
-    for (auto* data : { store.get(), privateStore.get() }) {
+    std::vector<WKWebsiteDataStoreRef> stores { store.get(), privateStore.get() };
+    const auto visits = openVisits();
+    for (const auto& visit : visits) stores.push_back(visit->store.get());
+    for (auto* data : stores) {
         if (!data) continue;
         if (!route.proxy.empty()) {
             auto url = adopt(WKURLCreateWithUTF8CString(route.proxy.c_str()));

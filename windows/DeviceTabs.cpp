@@ -302,7 +302,7 @@ std::vector<sync::SyncedTab> tabsForSync(const Application& app)
     std::vector<sync::SyncedTab> tabs;
     for (const auto& window : app.windows) {
         if (window->privateMode || window->tor || window->closing) continue;
-        for (const auto& tab : window->tabs) tabs.push_back({ tab->record.url, tab->record.title, tab->lastUsed });
+        for (const auto& tab : window->tabs) if (!tab->unrecorded()) tabs.push_back({ tab->record.url, tab->record.title, tab->lastUsed });
     }
     return tabs;
 }

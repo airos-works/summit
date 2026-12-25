@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "SiteWarnings.h"
 #include "Paint.h"
 #include "core/LoadError.h"
 #include <curl/curl.h>
@@ -111,7 +112,7 @@ RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int
     const int side = std::min(px(22), width / 10), room = std::max(1, std::min(width - 2 * side, px(640)));
     // A warning (#901) is red, unless the person chose the colours of Windows.
     HIGHCONTRASTW contrast { sizeof(contrast) };
-    const bool red = shown.warning && !(SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const bool red = shown.warning && !shown.warning->offTheRecord && !(SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && contrast.dwFlags & HCF_HIGHCONTRASTON);
     auto color = given;
     if (red) {
         color.ink = color.soft = color.accent = RGB(255, 255, 255);
@@ -120,7 +121,7 @@ RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int
     const auto detail = shown.errorDetail.empty() ? std::wstring() : L"(" + shown.errorDetail + L")";
     const struct { HFONT face; COLORREF ink; const std::wstring text; int after; } parts[] {
         { largeFont, color.ink, shown.errorTitle, px(14) }, { font, color.soft, shown.error, px(10) }, { smallFont, color.soft, detail, px(10) },
-        { smallFont, color.accent, shown.warning ? L"Checked against lists kept on this computer (Preferences → Privacy)" : L"Press Ctrl+R to try again", 0 } };
+        { smallFont, color.accent, shown.warning && shown.warning->offTheRecord ? L"" : shown.warning ? L"Checked against lists kept on this computer (Preferences → Privacy)" : L"Press Ctrl+R to try again", 0 } };
     constexpr UINT format = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
     auto each = [&](int y, bool paint) {
         for (const auto& part : parts) {

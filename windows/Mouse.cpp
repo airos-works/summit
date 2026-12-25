@@ -169,7 +169,7 @@ void Window::jumpToSelection()
 
 std::wstring Window::searchEngineName() const
 {
-    return tor ? L"DuckDuckGo" : wide(CurrentSearchEngine(privateMode).name);
+    return tor ? L"DuckDuckGo" : wide(CurrentSearchEngine(unrecorded()).name);
 }
 
 // A new tab beside this one, with this window's search engine.
@@ -194,7 +194,7 @@ void Window::searchSelection()
 void Window::searchFor(Tab& from, const std::string& terms)
 {
     PageRecord page;
-    page.url = tor ? summit::tor::kTorSearchPrefix + PercentEncode(terms) : SearchURL(terms, privateMode);
+    page.url = tor ? summit::tor::kTorSearchPrefix + PercentEncode(terms) : SearchURL(terms, unrecorded());
     open(std::move(page), true, nullptr, &from);
 }
 

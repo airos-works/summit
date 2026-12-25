@@ -152,6 +152,19 @@ typed address or redirect opens the destination normally. Summit stops cross-sit
 and asks the user to end the visit first. The page menu starts or ends
 the visit for this tab. The address field identifies the visit.
 
+**Windows** (#902, `windows/OffTheRecord.cpp`) has the list built in, plus
+`request-otr.json` in the profile's folder. The question is one of
+`SiteWarnings.cpp`: asked where a tab loads an address and for each
+navigation, before the site is contacted, in the page's place with its
+buttons in the notice bar. A visit is a `WKWebsiteDataStore` in memory that
+its tabs hold (`Tab::offTheRecord`), with the preferences and page scripts of
+private windows, and the proxy and tracking prevention set before anything
+is sent. `Tab::apart()` says that a tab's page is not of the ordinary
+session, `Tab::unrecorded()` that nothing about the tab may be written down;
+the latter also holds while the question stands. What was answered in
+private (Visit This Site Anyway and the like) ends with the last private
+window and visit. Extensions do not run in a visit, as in private windows.
+
 ### WPE checks (#546, December 2026)
 
 Run `python3 tests/privacy/request-otr.py CERT KEY` with a certificate

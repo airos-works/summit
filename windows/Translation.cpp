@@ -657,7 +657,7 @@ void Translation::menu(Tab& tab, POINT screen)
     }
     menu.separator();
     // Private windows leave no rules behind.
-    const bool kept = !tab.window.privateMode;
+    const bool kept = !tab.unrecorded();
     menu.add(L"&Always translate " + name, run("always"), kept, choices.always.contains(language));
     menu.add(L"&Never translate " + name, run("never"), kept, choices.never.contains(language));
     if (!site.empty()) menu.add(L"Never translate " + PopupMenu::plain(wide(site)), run("never-site"), kept, choices.neverSites.contains(site));
@@ -710,7 +710,7 @@ void Translation::command(Tab& tab, const std::string& command, const std::strin
         else if (TranslationRoute(models(), state.from, state.to).empty())
             fail(tab, "Translation from " + TranslationLanguageName(state.from) + " to " + TranslationLanguageName(state.to) + " is not available.");
         else start(tab);
-    } else if (tab.window.privateMode) return;
+    } else if (tab.unrecorded()) return;
     else if (command == "always") {
         choices.never.erase(language);
         if (flip(choices.always, language) && !state.active) start(tab);

@@ -36,7 +36,7 @@ void Application::setSiteAutoplay(const std::string& url, std::optional<bool> al
     for (const auto& window : windows) {
         if (window->privateMode) continue;
         for (const auto& tab : window->tabs)
-            if (tab->page && ProtocolOrigin(tab->record.url) == origin) WKPageReload(tab->page);
+            if (tab->page && !tab->unrecorded() && ProtocolOrigin(tab->record.url) == origin) WKPageReload(tab->page);
     }
 }
 
@@ -50,8 +50,8 @@ void Application::letNavigationGo(WKPageRef page, WKNavigationActionRef action, 
                 holder = window.get();
                 shown = tab.get();
             }
-    // Private and Tor windows always send Global Privacy Control.
-    const bool control = profile.network.gpc || (holder && holder->privateMode);
+    // Private and Tor windows and off-the-record visits always send Global Privacy Control.
+    const bool control = profile.network.gpc || (shown && shown->apart());
     const auto go = [&](const std::string& answer) {
         if (!control && answer.empty()) return WKSummitUsePolicy(page, action, listener);
         auto policies = adopt(WKWebsitePoliciesCreate());
@@ -65,6 +65,6 @@ void Application::letNavigationGo(WKPageRef page, WKNavigationActionRef action, 
     auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
     const bool main = !frame || WKFrameInfoGetIsMainFrame(frame.get());
     go(AutoplayFor(profile.sitePermissions, main ? requested(action) : shown->record.url, {},
-        holder->privateMode ? SavedAnswers::Refusals : SavedAnswers::All));
+        shown->unrecorded() ? SavedAnswers::Refusals : SavedAnswers::All));
 }
 }

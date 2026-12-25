@@ -59,7 +59,7 @@ const PageTools::Script PageTools::scripts[] = {
 
 PageKind pageKind(const Tab& tab)
 {
-    return tab.window.tor ? PageKind::Tor : tab.window.privateMode ? PageKind::Private : PageKind::Ordinary;
+    return tab.window.tor ? PageKind::Tor : tab.apart() ? PageKind::Private : PageKind::Ordinary;
 }
 
 void setWorldScript(WKUserContentControllerRef controller, const char* world, const char* handler, const std::string& source, WKScriptMessageHandlerCallback callback, const void* context)
@@ -520,7 +520,7 @@ bool PageTools::darkens(const Tab& tab) const
 void PageTools::setDarkens(Tab& tab, bool dark)
 {
     auto& profile = fApp.profile;
-    if (tab.window.privateMode || !darkpages::SetSite(profile.darkPages, profile.darkPageSites, profile.pageTweaks, PageTweakHost(tab.record.url), dark)) return;
+    if (tab.unrecorded() || !darkpages::SetSite(profile.darkPages, profile.darkPageSites, profile.pageTweaks, PageTweakHost(tab.record.url), dark)) return;
     changed();
     fApp.schedule();
 }

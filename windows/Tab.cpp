@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "OffTheRecord.h"
 #include "PageTweaks.h"
 #include "Bookmarks.h"
 #include "OwnPages.h"
@@ -102,7 +103,7 @@ void Tab::release()
     if (window.app.pip) window.app.pip->gone(*this);
     if (window.app.tools) window.app.tools->gone(*this);
     if (window.app.translation) window.app.translation->gone(*this);
-    if (window.app.sync && !window.privateMode) window.app.sync->detach(*this);
+    if (window.app.sync && !apart()) window.app.sync->detach(*this);
     WKPageSetPageStateClient(page, nullptr);
     WKPageSetPageNavigationClient(page, nullptr);
     WKPageSetPageUIClient(page, nullptr);
@@ -124,8 +125,8 @@ void Tab::create(WKPageConfigurationRef popup, const std::string& url)
 {
     if (view) return;
     // Also said for others: the engine keeps a page it was told of for the next one.
-    extensionPage = !popup && window.app.extensions && window.app.extensions->prepare(window.privateMode ? std::string() : url);
-    auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor);
+    extensionPage = !popup && window.app.extensions && window.app.extensions->prepare(apart() ? std::string() : url);
+    auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor, offTheRecord ? offTheRecord->store.get() : nullptr);
     view = adopt(WKViewCreate(window.frameOf(*this), popup ? popup : config.get(),
         window.preview.tab.get() == this ? window.preview.frame : window.hwnd));
     child = WKViewGetWindow(view.get());
@@ -142,7 +143,7 @@ void Tab::create(WKPageConfigurationRef popup, const std::string& url)
 
 void Tab::connect()
 {
-    if (window.app.sync && !window.privateMode) window.app.sync->attach(*this);
+    if (window.app.sync && !apart()) window.app.sync->attach(*this);
     WKViewSetFullScreenCallback(view.get(), [](bool enter, const void* info) {
         auto& tab = from(info);
         return tab.window.pageFullscreen(tab, enter);
@@ -196,6 +197,8 @@ void Tab::connect()
             auto request = adopt(WKNavigationActionCopyRequest(action));
             from(info).refuse(action, listener);
             tab.window.open({ urlString(adopt(WKURLRequestCopyURL(request.get())).get()) }, false, nullptr, &tab);
+        } else if (from(info).leavesVisit(action)) {
+            from(info).refuse(action, listener);
         } else if (from(info).sentOverHttps(action)) {
             WKFramePolicyListenerIgnore(listener); // the https address or a question comes
         } else if (from(info).signsInByAddress(action)) {
@@ -226,7 +229,7 @@ void Tab::connect()
         ContentBlockerService::Shared().PageLoadStarted();
         auto& tab = from(info);
         if (tab.window.fullscreenTab == &tab) tab.window.toggleFullscreen();
-        if (tab.window.app.sync && !tab.window.privateMode) tab.window.app.sync->navigation(tab);
+        if (tab.window.app.sync && !tab.apart()) tab.window.app.sync->navigation(tab);
         if (tab.window.app.signIns) tab.window.app.signIns->started(tab);
         tab.loading = true;
         tab.provisional = GetTickCount64();
@@ -262,16 +265,16 @@ void Tab::connect()
     };
     nav.navigationActionDidBecomeDownload = [](WKPageRef, WKNavigationActionRef, WKDownloadRef download, const void* info) {
         auto& tab = from(info);
-        tab.window.app.downloads->track(download, tab.window.privateMode, tab.window.tor, nullptr, &tab);
+        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, &tab);
     };
     nav.navigationResponseDidBecomeDownload = [](WKPageRef, WKNavigationResponseRef, WKDownloadRef download, const void* info) {
         auto& tab = from(info);
         if (tab.arrivedURL().empty()) tab.showNothing();
-        tab.window.app.downloads->track(download, tab.window.privateMode, tab.window.tor, nullptr, &tab);
+        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, &tab);
     };
     nav.contextMenuDidCreateDownload = [](WKPageRef, WKDownloadRef download, const void* info) {
-        const auto& window = from(info).window;
-        window.app.downloads->track(download, window.privateMode, window.tor);
+        const auto& tab = from(info);
+        tab.window.app.downloads->track(download, tab.apart(), tab.window.tor, nullptr, nullptr, tab.offTheRecord);
     };
     WKPageSetPageNavigationClient(page, &nav.base);
 
@@ -332,7 +335,7 @@ void Tab::connect()
             tab.shownTitleURL = tab.record.url;
         }
         tab.changed();
-        if (tab.window.privateMode) return;
+        if (tab.unrecorded()) return;
         if (tab.window.app.extensions) tab.window.app.extensions->offer(tab);
         if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, tab.arrivedURL(), tab.record.title,
                 int64_t(GetTickCount64())))
@@ -392,7 +395,10 @@ void Tab::navigate(std::string url, bool forPage)
     next.tabIcon = record.tabIcon;
     if (next.url.empty() || next.url == "summit:home") {
         next.url.clear();
-        release();
+        if (offTheRecord) {
+            changeSession(nullptr);
+            window.layout();
+        } else release();
         record = std::move(next);
         loading = failed = false;
         error.clear();
@@ -422,14 +428,20 @@ void Tab::navigate(std::string url, bool forPage)
         httpsSentAt = GetTickCount64();
     }
     takeSignIn(next.url);
-    if (const auto found = window.app.warningFor(window, next.url); !found.url.empty()) {
+    // Another site ends the visit for this tab.
+    if (offTheRecord && !offTheRecord->covers(next.url)) {
+        changeSession(nullptr);
+        window.layout();
+        window.invalidate();
+    }
+    if (const auto found = window.app.warningFor(*this, next.url); !found.url.empty()) {
         record.tabName = next.tabName;
         return warn(found);
     }
     warning.reset();
     const auto target = next.url;
     // An extension's page and a web page need pages made for them.
-    if (page && window.app.extensions && !window.privateMode && window.app.extensions->prepare(target) != extensionPage) release();
+    if (page && window.app.extensions && !apart() && window.app.extensions->prepare(target) != extensionPage) release();
     // The record follows the page that is shown.
     const bool stays = page && (asked.empty() || !arrivedURL().empty());
     if (!stays) record = std::move(next);
@@ -444,7 +456,7 @@ void Tab::navigate(std::string url, bool forPage)
     show(window.onScreen(*this) && !window.minimized);
     // An enabled package may inject at document_start on a restored page.
     // Show the window immediately and wait for its verified context.
-    waitingForExtensions = !window.privateMode && window.app.extensions && window.app.extensions->starting();
+    waitingForExtensions = !apart() && window.app.extensions && window.app.extensions->starting();
     if (waitingForExtensions) return;
     if (pagesource::is(target)) pagesource::show(*this, target);
     else loadURL(page, target);
@@ -764,7 +776,7 @@ void Tab::committed()
     addressChanged();
     noteConnection();
     postPage = std::exchange(posting, false);
-    if (!window.privateMode)
+    if (!unrecorded())
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
     sessionChanged = true;
@@ -799,7 +811,7 @@ void Tab::finished()
     if (!failed && !readerActive) requestIcon(*this);
     probeReader();
     if (window.app.translation) window.app.translation->loaded(*this);
-    if (!failed && !window.privateMode && !readerActive) {
+    if (!failed && !unrecorded() && !readerActive) {
         if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;
         if (auto* commands = window.app.extensions ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);

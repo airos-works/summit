@@ -1,5 +1,6 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "SiteWarnings.h"
 #include "WebsiteColors.h"
 #include "CrashNotes.h"
 #include "core/BookmarkQueries.h"
@@ -192,6 +193,8 @@ void Window::layout()
     addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
     // In place of the field's icon (docs/mcp.md).
     if (!remoteTip.empty()) button(RemoteControl, addressRect.left + px(2), toolbar + px(8), L"", remoteTip.c_str());
+    if (tab() && tab()->offTheRecord)
+        button(OffTheRecordMark, addressRect.left + px(remoteTip.empty() ? 2 : 34), toolbar + px(8), L"", L"This tab is off the record: it keeps no history, and its cookies and site data are forgotten when it leaves the site or closes");
     // Buttons for the page, at the field's end.
     addressEnd = addressRect.right - px(12);
     auto pageButton = [&](unsigned id, const wchar_t* glyph, const wchar_t* help) {
@@ -255,7 +258,7 @@ void Window::layoutAddress()
     if (IsRectEmpty(&addressRect)) return;
     auto dc = GetDC(hwnd);
     const Painter painter { dc };
-    int left = addressRect.left + px(remoteTip.empty() ? 2 : 34), right = addressEnd - (addressEnd < addressRect.right - px(12) ? px(4) : 0);
+    int left = addressRect.left + px((remoteTip.empty() ? 2 : 34) + (tab() && tab()->offTheRecord ? 32 : 0)), right = addressEnd - (addressEnd < addressRect.right - px(12) ? px(4) : 0);
     left = placeConnection(painter, left, right);
     siteRect = hintRect = {};
     if (palette->site.Active()) {
@@ -554,6 +557,38 @@ static void paintFeedSign(HDC dc, RECT place, int side, COLORREF ink)
     DeleteObject(bitmap);
 }
 
+// A masquerade mask, as air/OS draws it (src/ui/Chrome.cpp).
+static void paintMask(HDC dc, RECT place, int side, COLORREF ink)
+{
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB };
+    void* pixels = nullptr;
+    auto bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!bitmap) return;
+    constexpr int kFine = 4;
+    // The right half's edge from the middle, above and below it.
+    constexpr std::array<std::pair<double, double>, 4> upper { { { 0, -2 }, { 3, -4 }, { 9, -5 }, { 9, -5 } } }, lower { { { 0, 2.5 }, { 4, 5.5 }, { 8, 3 }, { 9, -5 } } };
+    const auto edge = [](const auto& line, double at) {
+        for (size_t i = 1; i < line.size(); ++i)
+            if (at <= line[i].first) return line[i - 1].second + (line[i].second - line[i - 1].second) * (at - line[i - 1].first) / std::max(.001, line[i].first - line[i - 1].first);
+        return line.back().second;
+    };
+    auto* out = static_cast<uint32_t*>(pixels);
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x) {
+            int inside = 0;
+            for (int n = 0; n < kFine * kFine; ++n) {
+                const double across = std::abs((x + (n % kFine + .5) / kFine) * 20 / side - 10), down = (y + (n / kFine + .5) / kFine) * 20 / side - 10;
+                const bool eye = std::hypot((across - 4.5) / 2.4, down / 1.6) < 1;
+                inside += across < 9 && down > edge(upper, across) && down < edge(lower, across) && !eye;
+            }
+            const auto part = [&](int value) { return uint32_t(value * inside / (kFine * kFine)); };
+            *out++ = part(255) << 24 | part(GetRValue(ink)) << 16 | part(GetGValue(ink)) << 8 | part(GetBValue(ink));
+        }
+    Painter { dc }.icon(bitmap, side, (place.left + place.right - side) / 2, (place.top + place.bottom - side) / 2);
+    DeleteObject(bitmap);
+}
+
 void Window::paint(HDC target, RECT dirty)
 {
     if (!tab() || IsRectEmpty(&dirty)) return;
@@ -599,7 +634,7 @@ void Window::paint(HDC target, RECT dirty)
             auto words = translation ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
             auto kinds = tab() ? tab()->captureKinds() : 0;
             text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words,
-                translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "proxy-none" ? L"\uE774" : noticeButtons.front().second == "unload" ? L"\uE945" : noticeButtons.front().second == "restart" || noticeButtons.front().second.starts_with("safe-") || noticeButtons.front().second == kCrashReport || warningNotice() ? L"\uE7BA" : noticeButtons.front().second == kRegionalOn ? L"\uE72E" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
+                translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "proxy-none" ? L"\uE774" : noticeButtons.front().second == "unload" ? L"\uE945" : noticeButtons.front().second == "restart" || noticeButtons.front().second.starts_with("safe-") || noticeButtons.front().second == kCrashReport || (warningNotice() && !tab()->warning->offTheRecord) ? L"\uE7BA" : noticeButtons.front().second == kRegionalOn ? L"\uE72E" : warningNotice() ? L"\uE774" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
             LONG end = noticeRect.right - px(48);
             for (const auto& b : buttons) if (b.id == NoticeButton) end = b.rect.left - px(10);
             text({ px(42), noticeRect.top, end, noticeRect.bottom }, smallFont, words,
@@ -611,6 +646,7 @@ void Window::paint(HDC target, RECT dirty)
         }
         paintStrip(painter, color);
         auto inside = addressRect;
+        const bool asksOffTheRecord = tab()->warning && tab()->warning->offTheRecord;
         if (webApp.empty()) {
             fill(addressRect, editing ? accent : strip, 9);
             InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
@@ -626,9 +662,9 @@ void Window::paint(HDC target, RECT dirty)
         if (!webApp.empty()) { }
         else if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
             mix(input, RGB(240, 150, 40), dark ? 34 : 26), px(7));
-        else if (connectionShown == Connection::None) text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
-            tab()->failed ? RGB(216, 98, 58) : soft,
-            tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
+        else if (const int past = tab()->offTheRecord ? px(32) : 0; connectionShown == Connection::None) text({ inside.left + past + px(4), inside.top, inside.left + past + px(33), inside.bottom }, icons,
+            tab()->failed && !asksOffTheRecord ? RGB(216, 98, 58) : soft,
+            asksOffTheRecord ? L"\uE774" : tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
         if (!IsRectEmpty(&siteRect)) {
             fill(siteRect, mix(input, accent, dark ? 35 : 16), 6);
             text(siteRect, smallFont, ink, wide(palette->site.Label()).c_str());
@@ -696,6 +732,11 @@ void Window::paint(HDC target, RECT dirty)
             if (b.id == RemoteControl) {
                 if (hover == b.id) fill(b.rect, over, 6);
                 paintRobot(buffer, b.rect, px(ui::robotSize));
+                continue;
+            }
+            if (b.id == OffTheRecordMark) {
+                if (hover == b.id) fill(b.rect, over, 6);
+                paintMask(buffer, b.rect, px(18), dark ? RGB(197, 171, 255) : RGB(108, 72, 176));
                 continue;
             }
             if (b.id == FeedButton) {
@@ -769,7 +810,7 @@ void Window::stepsMenu(unsigned button)
                     return;
                 }
         });
-        items.icon(pageIcon(record.url, px(16), privateMode));
+        items.icon(pageIcon(record.url, px(16), unrecorded()));
     }
     if (!count) return;
     POINT point { place->rect.left, place->rect.bottom };
@@ -921,17 +962,19 @@ void Window::menu(unsigned kind)
         auto page = submenu(L"Pa&ge");
         const bool web = webPage();
         add(page, ReaderView, tab()->readerActive ? L"Leave &Reader view\tCtrl+Alt+R" : L"&Reader view\tCtrl+Alt+R", web && (tab()->readerAvailable || tab()->readerActive));
-        add(page, ReaderAlways, L"&Always use Reader on this site", web && !privateMode, web && readerAlways());
+        add(page, ReaderAlways, L"&Always use Reader on this site", web && !unrecorded(), web && readerAlways());
+        if (tab()->offTheRecord) add(page, EndOffTheRecord, L"End off-the-record &visit");
+        else if (!privateMode && webApp.empty()) add(page, GoOffTheRecord, L"Reload &off the record", tab()->canGoOffTheRecord());
         if (!tor) add(page, TranslatePage, L"&Translate page", web && !tab()->readerActive);
         if (!tor) add(page, TranslateText, L"Translate te&xt…");
         separator(page);
-        if (!privateMode && syncsTabs(app)) appendSendMenu(page, *this);
+        if (!unrecorded() && syncsTabs(app)) appendSendMenu(page, *this);
         add(page, PopVideo, L"&Picture in Picture\tCtrl+Shift+P", web, tab()->popped);
         if (profile.autoPictureInPicture.enabled) add(page, AutoPicture, L"Automat&ic Picture in Picture on this site", web, app.tools->pictureAllowed(*tab()));
         if (!tor) {
             separator(page);
             add(page, DarkPages, L"&Dark pages", true, profile.darkPages.enabled);
-            if (!privateMode) add(page, DarkPage, L"Dar&k page on this site", web && app.tools->darkPages(*tab()), web && app.tools->darkens(*tab()));
+            if (!unrecorded()) add(page, DarkPage, L"Dar&k page on this site", web && app.tools->darkPages(*tab()), web && app.tools->darkens(*tab()));
             add(page, ShowPageTweaks, L"Page t&weaks…", web && !PageTweakHost(tab()->record.url).empty());
         }
         separator(page);

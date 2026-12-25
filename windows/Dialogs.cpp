@@ -140,7 +140,7 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
     };
     ui.runOpenPanel = [](WKPageRef, WKFrameRef frame, WKOpenPanelParametersRef parameters,
         WKOpenPanelResultListenerRef listener, const void* info) {
-        openPanel(owner(info), static_cast<const Tab*>(info)->window.privateMode, frame ? urlString(adopt(WKFrameCopyURL(frame)).get()) : std::string(), parameters, listener);
+        openPanel(owner(info), static_cast<const Tab*>(info)->unrecorded(), frame ? urlString(adopt(WKFrameCopyURL(frame)).get()) : std::string(), parameters, listener);
     };
 }
 }
