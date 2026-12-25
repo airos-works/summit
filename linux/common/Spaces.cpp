@@ -326,6 +326,11 @@ bool Browser::setSpaceColor(const std::string& id, const std::string& color)
     return editSpace(id, [&](const std::string& key) { return summit::SetSpaceColor(fProfile.spaces, key, color); });
 }
 
+bool Browser::setSpaceTheme(const std::string& id, const summit::SpaceTheme& theme)
+{
+    return editSpace(id, [&](const std::string& key) { return summit::SetSpaceTheme(fProfile.spaces, key, theme); });
+}
+
 bool Browser::setSpaceContainer(const std::string& id, uint32_t container)
 {
     return editSpace(id, [&](const std::string& key) {

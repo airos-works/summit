@@ -1685,6 +1685,7 @@ public:
     const std::vector<summit::SpaceEntry>& spaces() const;
     bool renameSpace(const std::string& id, const std::string& name, const std::string& icon);
     bool setSpaceColor(const std::string& id, const std::string& color);
+    bool setSpaceTheme(const std::string& id, const summit::SpaceTheme&); // without colours: none
     bool setSpaceContainer(const std::string& id, uint32_t container);
     bool moveSpace(const std::string& id, int direction);
     bool removeSpace(const std::string& id);

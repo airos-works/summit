@@ -138,14 +138,29 @@ std::string SequenceShortcut(const QKeySequence&);
 // First-run setup (#647, FirstRun.cpp) over parent.
 void showFirstRun(QWidget* parent, summit::desktop::Window* window, bool first);
 
-// The vertical tabs' sidebar: tinted with the space's colour (#685).
+// The vertical tabs' sidebar: tinted with the space's colour (#685), or with
+// its theme (#1035, SpaceThemes.cpp).
 class TabSidebar final : public QWidget {
 public:
     using QWidget::QWidget;
     QColor tint;
+    void setTheme(const std::optional<summit::SpaceTheme>&);
+    // A faded text's colour: the palette's, or on a theme one that stays as
+    // readable. And when it is another one.
+    QColor fadedText() const;
+    std::function<void()> fadedChanged;
+    // A theme shows: what is grey by itself is in the text's colour then.
+    bool themed() const { return !m_paint.stops.empty(); }
 
 protected:
     void paintEvent(QPaintEvent*) override;
+    bool event(QEvent*) override;
+
+private:
+    void refresh();
+    std::optional<summit::SpaceTheme> m_theme;
+    summit::ThemePaint m_paint;
+    double m_faded = 1;
 };
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -478,6 +493,7 @@ private:
     bool m_tabWidthDragged = false;
     void updatePinnedTiles(); // the grid, made again
     void updatePinnedTile(summit::desktop::Tab&);
+    QIcon standInIcon(const QSize&) const;
     void layoutPinnedTiles();
     bool pinnedTileEvent(QObject*, QEvent*);
     void fillSidebarBookmarks();
@@ -619,6 +635,7 @@ private:
     void spacesMenuOpens();
     void addTabSpaceMenu(QMenu&, const summit::desktop::Tab&);
     void editSpace(const std::string& id, bool fresh, uint64_t moving = 0);
+    void editSpaceTheme(const std::string& id); // SpaceThemes.cpp
     QWidget* m_spaceFoot = nullptr;
     QWidget* m_spaceMarks = nullptr;
     QMenu* m_spacesMenu = nullptr;

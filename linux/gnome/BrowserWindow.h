@@ -413,6 +413,7 @@ private:
     void fillSpacesMenu();
     void fillTabSpaceMenu(const summit::desktop::Tab&);
     void editSpace(const std::string& id, bool fresh, uint64_t moving = 0);
+    void editSpaceTheme(const std::string& id); // SpaceThemes.cpp
     GtkWidget* fParkedView = nullptr; // AdwTabView
     GtkWidget* fSpaceFoot = nullptr;
     GtkWidget* fSpaceMarks = nullptr;

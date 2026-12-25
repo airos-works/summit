@@ -115,7 +115,7 @@ if (SUMMIT_GNOME)
     add_executable(summit-gnome gnome/main.cpp gnome/BrowserWindow.cpp gnome/BrowserWindowDownloads.cpp gnome/PrivateDialogs.cpp gnome/ContainerPreferences.cpp gnome/BrowserWindowExtensions.cpp gnome/BrowserWindowShield.cpp gnome/BrowserWindowTranslate.cpp
     gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp gnome/ExtensionKeys.cpp
     gnome/PictureInPictureWindow.cpp gnome/KeepAbove.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
-    gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
+    gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/SpaceThemes.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
     gnome/PreferencesDialog.cpp gnome/PreferencesSearch.cpp
     gnome/SearchEngines.cpp gnome/FilterLists.cpp gnome/SiteDataPreferences.cpp gnome/LanguagePreferences.cpp
     gnome/DeviceTabs.cpp gnome/ImportWindow.cpp
@@ -163,7 +163,7 @@ if (SUMMIT_KDE)
     kde/Announce.cpp kde/PageAccessible.cpp
     kde/BrowserWindowAgent.cpp kde/FirstRun.cpp kde/Shortcuts.cpp kde/ExtensionKeys.cpp
     kde/PictureInPictureWindow.cpp kde/Preferences.cpp kde/SyncPreferences.cpp kde/BrowserWindowLook.cpp kde/BrowserWindowChrome.cpp kde/TaskManagerWindow.cpp kde/TileArea.cpp kde/PageCanvas.cpp kde/WebViewWidget.cpp kde/WPEDisplayQt.cpp
-    kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
+    kde/BrowserWindowTabs.cpp kde/BrowserWindowSpaces.cpp kde/SpaceThemes.cpp kde/BrowserWindowTabCards.cpp kde/BrowserWindowDrops.cpp kde/StartPreferences.cpp
     kde/PreferencesSearch.cpp
     kde/SearchEngines.cpp kde/FilterLists.cpp kde/SiteDataPreferences.cpp kde/LanguagePreferences.cpp
     kde/DeviceTabs.cpp kde/ImportWindow.cpp

@@ -1,5 +1,6 @@
 // Summit for GNOME: a browser window (BrowserWindow.h).
 #include "BrowserWindow.h"
+#include "SpaceThemes.h"
 #include "KeepAbove.h"
 #include "Announce.h"
 #include "Closer.h"
@@ -1480,7 +1481,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSections), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fTabSections), sections);
     gtk_widget_set_vexpand(fTabSections, TRUE);
-    fTabColumn = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    fTabColumn = NewThemeColumn();
     gtk_widget_add_css_class(fTabColumn, "summit-tab-sidebar");
     gtk_box_append(GTK_BOX(fTabColumn), fSideBar);
     gtk_box_append(GTK_BOX(fTabColumn), fSideAddress);

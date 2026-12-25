@@ -740,6 +740,16 @@ QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
     return QIcon(QPixmap::fromImage(image));
 }
 
+// An icon in one colour.
+QIcon InkedIcon(const QIcon& icon, const QSize& size, double ratio, const QColor& ink)
+{
+    QPixmap inked = icon.pixmap(size, ratio);
+    QPainter painter(&inked);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.fillRect(inked.rect(), ink);
+    return QIcon(inked);
+}
+
 QString permissionQuestion(const PermissionPrompt& prompt)
 {
     if (!prompt.question.empty())
@@ -1198,6 +1208,11 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     // divider and the other tabs, which scroll together.
     m_tabSidebar = new TabSidebar(central);
     m_tabSidebar->setObjectName(QStringLiteral("tabSidebar"));
+    m_tabSidebar->fadedChanged = [this] {
+        if (m_model && m_tabBar)
+            for (const auto& tab : m_model->tabs())
+                updateTab(*tab);
+    };
     m_tabSidebar->hide();
     {
         auto* sidebarLayout = new QVBoxLayout(m_tabSidebar);
@@ -3372,7 +3387,7 @@ void BrowserWindow::updateTab(Tab& tab)
     // An MCP client in control of it (#648): orange tab text.
     const auto control = browser().mcp().control(*m_model, tab);
     m_tabBar->setTabTextColor(index, control ? QColor(0xe6, 0x61, 0x00) : tab.highlighted() ? palette().color(QPalette::Highlight)
-            : faded ? palette().color(QPalette::Disabled, QPalette::WindowText) : QColor());
+            : !faded ? QColor() : m_tabBar->vertical() ? m_tabSidebar->fadedText() : palette().color(QPalette::Disabled, QPalette::WindowText));
     m_tabBar->setAccessibleTabName(index, title);
     // An indicator that stays operable when the title is hidden.
     auto* mute = qobject_cast<QToolButton*>(m_tabBar->tabButton(index, QTabBar::LeftSide));
@@ -3420,7 +3435,7 @@ void BrowserWindow::updateTab(Tab& tab)
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, unread.count != 0);
     // A pinned tab in the row is its icon alone.
     if ((m_tabBar->vertical() || tab.pinned()) && icon.isNull())
-        icon = style()->standardIcon(QStyle::SP_FileIcon);
+        icon = standInIcon(m_tabBar->iconSize());
     m_tabBar->setTabIcon(index, icon);
     // A pinned tab has no close button.
     // Collapsed rows are icons (middle click and the menu close them).
@@ -5099,6 +5114,13 @@ void BrowserWindow::layoutPinnedTiles()
         grid->setColumnStretch(columns, 1);
 }
 
+// The icon of a page without one.
+QIcon BrowserWindow::standInIcon(const QSize& size) const
+{
+    const QIcon icon = style()->standardIcon(QStyle::SP_FileIcon);
+    return m_tabBar->vertical() && m_tabSidebar->themed() ? InkedIcon(icon, size, devicePixelRatioF(), palette().color(QPalette::WindowText)) : icon;
+}
+
 void BrowserWindow::updatePinnedTile(Tab& tab)
 {
     auto it = m_pinnedTiles.find(tab.id());
@@ -5110,7 +5132,7 @@ void BrowserWindow::updatePinnedTile(Tab& tab)
     const auto unread = tab.unread();
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, false);
     if (icon.isNull())
-        icon = style()->standardIcon(QStyle::SP_FileIcon);
+        icon = standInIcon(tile->iconSize());
     tile->setIcon(icon);
     tile->badge = tab.muted() ? style()->standardIcon(QStyle::SP_MediaVolumeMuted)
         : tab.playingAudio() ? style()->standardIcon(QStyle::SP_MediaVolume) : QIcon();

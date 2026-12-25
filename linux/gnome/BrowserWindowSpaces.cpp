@@ -5,6 +5,7 @@
 // (fParkedView): both presentations of the tabs follow by themselves. The
 // sidebar's foot has the spaces' marks. docs/spaces.md.
 #include "BrowserWindow.h"
+#include "SpaceThemes.h"
 
 #include <algorithm>
 #include <cstring>
@@ -66,6 +67,7 @@ void InstallStyle()
         "button.summit-space.active { font-weight: bold; color: @window_fg_color;"
         " background-color: alpha(@window_fg_color, 0.15); box-shadow: inset 0 0 0 2px alpha(@window_fg_color, 0.55); }"
         "button.summit-space.plus { box-shadow: none; }"
+        ".themed button.summit-space.plus { color: @window_fg_color; }"
         "button.summit-space.plus image { -gtk-icon-size: 14px; }";
     for (const auto& color : summit::desktop::kTabGroupColors) {
         char rgb[8];
@@ -74,6 +76,10 @@ void InstallStyle()
         css += "button.summit-space" + name + " { box-shadow: inset 0 0 0 1.3px alpha(" + value + ", 0.65); }"
             + "button.summit-space" + name + ":hover { background-color: alpha(" + value + ", 0.18); }"
             + "button.summit-space.active" + name + " { background-color: alpha(" + value + ", 0.35); box-shadow: inset 0 0 0 2px " + value + "; }"
+            // On a theme its colour alone could be lost, or the letter in it.
+            + ".themed button.summit-space" + name + " { color: @window_fg_color; box-shadow: inset 0 0 0 1.3px alpha(@window_fg_color, 0.8); }"
+            + ".themed button.summit-space.active" + name + " { background-color: mix(@window_bg_color, " + value + ", 0.35);"
+            + " box-shadow: inset 0 0 0 2px " + value + "; }"
             + ".summit-tab-sidebar" + name + " { background-color: alpha(" + value + ", 0.13); }";
     }
     auto* provider = gtk_css_provider_new();
@@ -151,6 +157,9 @@ void BrowserWindow::installSpaceActions()
         const std::string text = g_variant_get_string(choice, nullptr);
         const auto colon = text.find(':');
         browser().setSpaceColor(text.substr(0, colon), text.substr(colon + 1));
+    });
+    add("space-theme", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        static_cast<BrowserWindow*>(self)->editSpaceTheme(g_variant_get_string(id, nullptr));
     });
     add("space-container", true, "", +[](GSimpleAction*, GVariant* choice, gpointer) {
         const std::string text = g_variant_get_string(choice, nullptr);
@@ -243,7 +252,10 @@ void BrowserWindow::fillSpaceFoot()
 {
     const bool on = fModel->spacesOn();
     gtk_widget_set_visible(fSpaceFoot, on);
-    const std::string tint = on ? fModel->activeSpace().space.color : std::string();
+    // Its theme, or a light tint of its colour.
+    const auto theme = on ? fModel->activeSpace().space.theme : std::nullopt;
+    SetColumnTheme(fTabColumn, theme);
+    const std::string tint = on && !theme ? fModel->activeSpace().space.color : std::string();
     for (const auto& color : summit::desktop::kTabGroupColors) {
         const std::string name = std::string("space-") + color.name;
         if (tint == color.name)
@@ -391,8 +403,9 @@ void BrowserWindow::fillSpaceMenu(GMenu* menu, const std::string& id)
     AppendItem(none, "None", "win.space-color", id + ":");
     AppendSection(colors, none);
     AppendSubmenu(section, "Colour", colors);
+    AppendItem(section, "Theme…", "win.space-theme", id);
     // One menu shows at a time: the choices' marks are this space's.
-    g_simple_action_set_state(action("space-color"), g_variant_new_string((id + ":" + entry.space.color).c_str()));
+    g_simple_action_set_state(action("space-color"), g_variant_new_string(entry.space.theme ? "" : (id + ":" + entry.space.color).c_str()));
     // The container its new tabs open in.
     auto* containers = g_menu_new();
     AppendItem(containers, "No Container", "win.space-container", id + ":0");
