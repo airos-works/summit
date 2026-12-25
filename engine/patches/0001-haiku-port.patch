@@ -1279,7 +1279,7 @@ index 03a4fef8a5946d35ed87e64d6e94d2c9d9f48fca..248e9745fad814fd6f791c17a40bc10f
  
  const Vector<StackFrame>& Exception::stackForReporting(VM& vm)
 diff --git a/Source/JavaScriptCore/runtime/IntlLocale.cpp b/Source/JavaScriptCore/runtime/IntlLocale.cpp
-index 71c1998a203fee812f945ef6637db181e6c62e9a..2af56b5728dd38597b000b02212e918983cb9ee7 100644
+index 71c1998a203fee812f945ef6637db181e6c62e9a..463f6c4e847f188c5793b1470f0518cf950037ca 100644
 --- a/Source/JavaScriptCore/runtime/IntlLocale.cpp
 +++ b/Source/JavaScriptCore/runtime/IntlLocale.cpp
 @@ -239,7 +239,13 @@ String IntlLocale::keywordValue(ASCIILiteral key, bool isBoolean) const
@@ -1296,27 +1296,34 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..2af56b5728dd38597b000b02212e9189
      if (result == "true"_s)
          return emptyString();
      return result;
-@@ -896,7 +902,29 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
+@@ -896,7 +902,36 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
      }
  
      UErrorCode status = U_ZERO_ERROR;
 +#if USE(SUMMIT)
 +    // ECMA-402 RegionPreference uses the subdivision before likely subtags.
-+    // Keep other keywords (notably rg) and the original Locale intact.
++    // Keep the explicit region and any rg override ahead of that preference.
 +    ASCIICString regionalID;
++    String subdivisionRegion;
 +    if (region().isEmpty()) {
 +        auto subdivision = keywordValue("sd"_s);
 +        if (subdivision.length() >= 3) {
 +            unsigned prefixLength = isASCIIDigit(subdivision[0]) ? 3 : 2;
 +            auto prefix = StringView { subdivision }.left(prefixLength);
 +            auto suffix = StringView { subdivision }.substring(prefixLength);
-+            if (isUnicodeRegionSubtag(prefix) && suffix.length() >= 1 && suffix.length() <= 4 && suffix.containsOnly<isASCIIAlphanumeric>()) {
-+                LocaleIDBuilder builder;
-+                if (builder.initialize(toString())) {
-+                    builder.overrideLanguageScriptRegionVariants({ }, { }, prefix);
-+                    regionalID = builder.toCanonical();
-+                }
-+            }
++            if (isUnicodeRegionSubtag(prefix) && suffix.length() >= 1 && suffix.length() <= 4 && suffix.containsOnly<isASCIIAlphanumeric>())
++                subdivisionRegion = prefix.toString();
++        }
++    }
++    // Numbering systems do not affect HourCyclesOfLocale. A well-formed
++    // but unsupported nu keyword can prevent ICU opening the date generator.
++    if (!subdivisionRegion.isEmpty() || !numberingSystem().isNull()) {
++        LocaleIDBuilder builder;
++        if (builder.initialize(toString())) {
++            if (!subdivisionRegion.isEmpty())
++                builder.overrideLanguageScriptRegionVariants({ }, { }, subdivisionRegion);
++            builder.setKeywordValue("numbers"_s, ""_s);
++            regionalID = builder.toCanonical();
 +        }
 +    }
 +    auto generator = std::unique_ptr<UDateTimePatternGenerator, ICUDeleter<udatpg_close>>(udatpg_open(regionalID.isNull() ? m_localeID.data() : regionalID.data(), &status));
