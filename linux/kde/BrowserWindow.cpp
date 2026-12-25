@@ -215,10 +215,19 @@ protected:
     QSize tabSizeHint(int index) const override
     {
         if (!vertical()) {
+            const bool empty = tabText(index).isEmpty();
+            // Without their looks one is like the other: measured once, since
+            // Qt asks for all of them again after each new tab.
+            QSize& known = m_manySize[empty][m_smallest];
+            if (many && known.isValid())
+                return known;
             auto size = QTabBar::tabSizeHint(index);
-            if (!tabText(index).isEmpty())
+            if (!empty)
                 size.setWidth(std::clamp(size.width(), 150, 240));
-            return size.expandedTo(QSize(0, fontMetrics().height() + 16));
+            size = size.expandedTo(QSize(0, fontMetrics().height() + 16));
+            if (many)
+                known = size;
+            return size;
         }
         // As wide as the sidebar, which sets the bar's width.
         const Row row = rowInfo(index);
@@ -234,12 +243,16 @@ protected:
     }
     QSize minimumTabSizeHint(int index) const override
     {
+        const QScopedValueRollback smallest(m_smallest, true); // it asks tabSizeHint
         return vertical() ? tabSizeHint(index) : QTabBar::minimumTabSizeHint(index);
     }
     void paintEvent(QPaintEvent* event) override
     {
-        if (std::exchange(many, false))
+        if (std::exchange(many, false)) {
+            for (auto& sizes : m_manySize)
+                sizes[0] = sizes[1] = QSize();
             setIconSize(iconSize()); // lays them out
+        }
         if (!m_frame.isNull()) {
             QPainter painter(this);
             painter.drawPixmap(width() - m_frame.width(), 0, m_frame);
@@ -426,6 +439,10 @@ private:
     QPointer<QWidget> m_dragged;
     bool m_painting = false;
     bool m_compact = false;
+    // While many: a tab with a title and one without, each its usual size and
+    // its smallest.
+    mutable QSize m_manySize[2][2];
+    mutable bool m_smallest = false;
     int m_pressed = -1, m_shown = -1, m_grab = 0;
 };
 
