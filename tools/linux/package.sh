@@ -185,6 +185,8 @@ while [ $i -lt ${#QUEUE[@]} ]; do
 done
 echo "shipped: ${BUNDLED[*]:-none}"
 "$SUMMIT_REPO/tools/linux/check-bundled.py" "$OPT/lib"
+# The engine gives all its programs the path that is right in libexec/wpe-webkit-2.0.
+patchelf --set-rpath '$ORIGIN/../lib' "$OPT/bin/WPEWebDriver"
 
 # The system libraries each package needs.
 system_needs() { # ROOT

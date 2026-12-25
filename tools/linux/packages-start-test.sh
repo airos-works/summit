@@ -19,5 +19,7 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -t "$IMAGE" -f "$H
 exec docker run --rm --init --network none --memory 8g --label "works.airos.summit.user=$(id -un)" \
     -v "$HERE:/summit-tools:ro" -v "$PACKAGES:/packages:ro" --name "summit-packages-$$" "$IMAGE" bash -euc '
         dpkg -i /packages/summit-browser*_amd64.deb >/tmp/dpkg.log 2>&1 || { cat /tmp/dpkg.log; exit 1; }
+        # With our libraries, not with those that this system happens to have.
+        ldd /opt/summit/bin/WPEWebDriver | grep -q " /opt/summit/.*libsoup-3.0" || { echo "WPEWebDriver does not find the libraries of the package"; exit 1; }
         mkdir -p -m 1777 /tmp/.X11-unix
         exec setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/tmp GTK_IM_MODULE=ibus bash /summit-tools/start-test.sh /opt/summit'

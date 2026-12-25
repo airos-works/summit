@@ -2194,6 +2194,13 @@ Shift+Esc), the `task_manager` MCP tool and the unresponsive-page notice
 [task-manager.md](task-manager.md); processes are read from
 `/proc/<pid>/stat` and `statm` (`linux/common/TaskManager.cpp`).
 
+## Picture formats
+
+Beside PNG, JPEG, GIF, WebP and SVG, the engine shows AVIF and JPEG XL
+(`USE_AVIF` and `USE_JPEGXL` in `tools/linux/build-engine.sh`). HEIC and JPEG
+XR are only built for air/OS (`USE_HEIF`, `USE_JPEGXR`): a page's HEIC picture
+stays empty here, as on Windows.
+
 ## Video codecs
 
 Added 23 December 2026. Codecs come from the distribution, and some do not
