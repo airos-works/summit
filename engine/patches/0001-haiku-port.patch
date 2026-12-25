@@ -86,10 +86,10 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..fca1b9617754c9c11c783f747db34882
  endif ()
 diff --git a/Source/JavaScriptCore/PlatformHaiku.cmake b/Source/JavaScriptCore/PlatformHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d3d18801675659f02d850e3f437c384e333b50d
+index 0000000000000000000000000000000000000000..617f8cd0118986853117c04a422f1ea61c1ebc5d
 --- /dev/null
 +++ b/Source/JavaScriptCore/PlatformHaiku.cmake
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,46 @@
 +include(inspector/remote/Socket.cmake)
 +
 +add_definitions(-D_DEFAULT_SOURCE)
@@ -117,6 +117,25 @@ index 0000000000000000000000000000000000000000..6d3d18801675659f02d850e3f437c384
 +list(APPEND JavaScriptCore_LIBRARIES
 +	bsd network
 +)
++
++# libJavaScriptCore binds its own data symbols when it is linked, as libWebKit
++# does (see Source/WebKit/PlatformHaiku.cmake): every process looked up 4,100
++# names at its start that the library defines itself, its type_info objects,
++# vtables and class descriptions (summit#890). No variable is defined in both
++# libraries. debugger() then needs a detour, see haiku/DebuggerCallHaiku.cpp.
++# Only the Clang build does it (summit#776).
++if (USE_SUMMIT AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
++    list(APPEND JavaScriptCore_SOURCES
++        haiku/DebuggerCallHaiku.cpp
++    )
++    list(APPEND JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
++        haiku/DebuggerCallHaiku.h
++    )
++    list(APPEND JavaScriptCore_PRIVATE_INCLUDE_DIRECTORIES
++        "${JAVASCRIPTCORE_DIR}/haiku"
++    )
++    cmake_language(DEFER CALL target_link_options JavaScriptCore PRIVATE -Wl,-Bsymbolic -Wl,--wrap=debugger)
++endif ()
 diff --git a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generate_combined_implementation.py b/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generate_combined_implementation.py
 index e50f05921ee91311d7f76ae53ab298cbb13826cf..47885193482b4787580476fd1b0b721b2d5981f5 100644
 --- a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generate_combined_implementation.py
@@ -900,6 +919,115 @@ index 2ae30190f2b9485a3567fe928a981e6dfa1a6972..23f525bc614bb0e3a8b1c41464275f2a
              StringBuilder builder(OverflowPolicy::RecordOverflow);
  
              unsigned lastIndex = 0;
+diff --git a/Source/JavaScriptCore/haiku/DebuggerCallHaiku.cpp b/Source/JavaScriptCore/haiku/DebuggerCallHaiku.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..909080e7ec1187bbef89de0bb64b90d86b47cfba
+--- /dev/null
++++ b/Source/JavaScriptCore/haiku/DebuggerCallHaiku.cpp
+@@ -0,0 +1,58 @@
++/*
++ * Copyright 2026 The Summit authors. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++#include "config.h"
++
++#include "DebuggerCallHaiku.h"
++
++#if USE(SUMMIT)
++
++#include <atomic>
++
++// With Clang, libJavaScriptCore is linked with -Bsymbolic (summit#890), and Haiku's
++// runtime_loader skips the executable for the undefined symbols of such a
++// library: CRASH() and failed assertions in here would call libroot's
++// debugger() instead of the web process's crash reporter. So the web process
++// hands its own over at the start (as in WebProcessMainHaiku.cpp for
++// libWebKit, summit#304), and the linker sends the calls through here.
++static std::atomic<JSC::DebuggerFunction> processDebugger { nullptr };
++
++extern "C" void __real_debugger(const char*);
++extern "C" __attribute__((visibility("hidden"))) void __wrap_debugger(const char* message)
++{
++    if (auto function = processDebugger.load())
++        return function(message);
++    __real_debugger(message);
++}
++
++namespace JSC {
++
++void setDebuggerFunction(DebuggerFunction function)
++{
++    processDebugger.store(function);
++}
++
++} // namespace JSC
++
++#endif // USE(SUMMIT)
+diff --git a/Source/JavaScriptCore/haiku/DebuggerCallHaiku.h b/Source/JavaScriptCore/haiku/DebuggerCallHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fdd728a822135e9a5c27fbdf14ea19a2751cb61f
+--- /dev/null
++++ b/Source/JavaScriptCore/haiku/DebuggerCallHaiku.h
+@@ -0,0 +1,39 @@
++/*
++ * Copyright 2026 The Summit authors. All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. AND ITS CONTRIBUTORS ``AS IS''
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
++ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL APPLE INC. OR ITS CONTRIBUTORS
++ * BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
++ * THE POSSIBILITY OF SUCH DAMAGE.
++ */
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <JavaScriptCore/JSExportMacros.h>
++
++namespace JSC {
++
++using DebuggerFunction = void (*)(const char*);
++// Called for debugger() inside libJavaScriptCore, instead of libroot's.
++JS_EXPORT_PRIVATE void setDebuggerFunction(DebuggerFunction);
++
++} // namespace JSC
++
++#endif // USE(SUMMIT)
 diff --git a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h b/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
 index cd43cd452fbfd8c23b09508c0eb5e92132ba4986..cd8c5f3e52adfa61d7ab264ca8451d4ec3cbd4b1 100644
 --- a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
@@ -372344,10 +372472,10 @@ index 0000000000000000000000000000000000000000..9f52bedefc14c468a3cc41fa9d6af028
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9448b11896844065b095c52870c1699d004b5f7d
+index 0000000000000000000000000000000000000000..30f8b88175147efc0af29ec177d07087ba798a2c
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/haiku/WebProcessMainHaiku.cpp
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,242 @@
 +/*
 + * Copyright 2014,2019 Haiku, Inc.
 + *
@@ -372394,6 +372522,9 @@ index 0000000000000000000000000000000000000000..9448b11896844065b095c52870c1699d
 +#include <image.h>
 +#include <netdb.h>
 +#if USE(SUMMIT)
++#if COMPILER(CLANG)
++#include <JavaScriptCore/DebuggerCallHaiku.h>
++#endif
 +#include <OS.h>
 +#include <cerrno>
 +#include <grp.h>
@@ -372569,8 +372700,12 @@ index 0000000000000000000000000000000000000000..9448b11896844065b095c52870c1699d
 +        if (image.type != B_APP_IMAGE)
 +            continue;
 +        void* symbol = nullptr;
-+        if (get_image_symbol(image.id, "debugger", B_SYMBOL_TYPE_TEXT, &symbol) == B_OK)
++        if (get_image_symbol(image.id, "debugger", B_SYMBOL_TYPE_TEXT, &symbol) == B_OK) {
 +            webProcessDebugger.store(reinterpret_cast<DebuggerFunction>(symbol));
++#if USE(SUMMIT) && COMPILER(CLANG)
++            JSC::setDebuggerFunction(reinterpret_cast<DebuggerFunction>(symbol));
++#endif
++        }
 +        break;
 +    }
 +
