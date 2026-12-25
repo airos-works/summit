@@ -41,6 +41,7 @@ object KeyboardShortcuts {
     })
     add(Shortcut("Find next", KeyEvent.KEYCODE_G, CTRL) { b -> if (b.findMatches != null) b.findNext(true) })
     add(Shortcut("Find previous", KeyEvent.KEYCODE_G, CTRL or SHIFT) { b -> if (b.findMatches != null) b.findNext(false) })
+    add(Shortcut("Print", KeyEvent.KEYCODE_P, CTRL) { b -> command(b, "print") })
     add(Shortcut("Reload", KeyEvent.KEYCODE_R, CTRL) { b -> b.selected?.let(b::reload) })
     add(Shortcut("Reload", KeyEvent.KEYCODE_F5, 0) { b -> b.selected?.let(b::reload) })
     add(Shortcut("Reload without the cache", KeyEvent.KEYCODE_R, CTRL or SHIFT) { b -> b.selected?.let { b.reload(it, bypassCache = true) } })

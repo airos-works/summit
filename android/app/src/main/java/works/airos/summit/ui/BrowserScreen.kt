@@ -675,6 +675,7 @@ private fun AppBar(browser: Browser, tab: Tab) {
           })
           if (canShare(browser, tab)) entry("Share") { sharePage(context, browser, tab) }
           entry("Find on Page") { browser.startFind() }
+          if (browser.printing.offered(tab)) entry("Print or Save as PDF…") { browser.printing.print(tab) }
           entry("Site Protections") { browser.shieldPanel = true }
           entry("Open in Summit") { browser.newTab(tab.url, container = tab.container) }
         }

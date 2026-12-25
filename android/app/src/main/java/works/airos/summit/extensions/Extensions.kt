@@ -2365,7 +2365,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
       "unfocus" -> refuse("Summit for Android has one window.")
       "hide", "show" -> refuse("Summit for Android cannot hide tabs.")
-      "print", "printPreview", "saveAsPDF" -> refuse("Summit for Android cannot print pages yet.")
+      "print", "printPreview" -> if (views.firstOrNull()?.let { browser.printing.print(it) } == true) ok() else refuse("This page cannot be printed now.")
+      "saveAsPDF" -> refuse("On Android, a page is saved as PDF in the print dialog.")
       "split", "unsplit" -> refuse("Summit for Android has no split view.")
       else -> refuse("tabs.$method is not supported on Android.")
     }

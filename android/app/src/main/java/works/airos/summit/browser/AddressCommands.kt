@@ -60,6 +60,7 @@ class AddressCommands(private val browser: Browser, private val context: Context
     "reload" to { tab -> browser.reload(tab) },
     "reader" to { tab -> browser.reader.toggle(tab) },
     "find" to { _ -> browser.startFind() },
+    "print" to { tab -> browser.printing.print(tab) },
     "add-search-engine" to { tab -> browser.engines.offer(tab) },
     "capture-visible" to { tab -> browser.capture.visible(tab) },
     "capture-page" to { tab -> browser.capture.full(tab) },

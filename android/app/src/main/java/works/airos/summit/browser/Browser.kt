@@ -194,6 +194,7 @@ class Browser private constructor(private val appContext: Context) {
   val forms = FormResends(this)
   private val certificates = Certificates(this)
   val bookmarkFiles by lazy { BookmarkFiles(this, appContext) }
+  val printing by lazy { Printing(this, appContext) }
   val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
   internal val ownPackage: String get() = appContext.packageName
@@ -1682,6 +1683,7 @@ class Browser private constructor(private val appContext: Context) {
     page.enableAutofill(!tab.private && !tab.tor)
     savedDetails.attach(tab, page)
     pageShare.attach(tab)
+    printing.attach()
     if (!tab.private && !tab.tor && !tab.extensionPage) works.airos.summit.core.SignIns.attach(page.engineHandle, deviceSecure())
     else works.airos.summit.core.SignIns.without(page.engineHandle)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }

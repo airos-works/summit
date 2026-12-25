@@ -230,6 +230,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         add(Triple(SummitIcons.Camera, "Capture Visible Page") { browser.capture.visible(tab) })
         add(Triple(SummitIcons.Camera, "Capture Full Page") { browser.capture.full(tab) })
       }
+      if (browser.printing.offered(tab)) add(Triple(SummitIcons.Print, "Print or Save as PDF…") { browser.printing.print(tab) })
       if (web && tab.live && !tab.crashed) add(Triple(SummitIcons.Article, "View Page Source") { browser.viewSource(tab) })
       if (tab.visit != null) add(Triple(SummitIcons.Private, "End Off-the-Record Visit") { browser.leaveVisit(tab) })
       if (!tab.private && !tab.tor && !tab.extensionPage && tab.live && !tab.loading && web) {

@@ -444,6 +444,12 @@ profile format matches the compiler's.
   The rules are the shared ones ([tabs and links](tabs-and-links.md)).
   Typing the name in the address field finds the tab. Undo and Ctrl+Shift+T
   bring the name back; private tabs' names are never saved.
+- **Print or Save as PDF…** (#940, `Printing.kt`) in the page menu under More, Ctrl+P, `window.print()` and
+  `tabs.print()` of extensions open Android's print dialog, which has Save as PDF as one of its printers. The engine lays
+  the page or frame out for the paper chosen there (`webkit_summit_web_view_print_to_pdf`, as on Linux), with margins of
+  half an inch or more where the printer needs it, and without the page's backgrounds. Text stays text. Summit keeps the
+  document in memory only; Android's print service has a copy until the job is done, and calls a private tab's
+  "Private page". A page that goes on asking after the dialog is closed gets it again only after two quiet seconds.
 - **Back and Forward** held (or a mouse's other button, or the keyboard's menu
   key, Shift+F10 or Alt+Down on them, or Alt+Shift+Left and Right anywhere)
   list the pages there, the nearest first
