@@ -47,9 +47,10 @@ double number(const json& fields, const char* name, double fallback)
     return fallback;
 }
 
-// Ids of pages and windows are texts, as large as 64 bits.
+// Ids of pages and windows are texts, as large as 64 bits. A window comes as {"target": id}.
 uint64_t identifier(const json& value)
 {
+    if (value.is_object()) return value.contains("target") ? identifier(value["target"]) : 0;
     if (value.is_number_unsigned()) return value.get<uint64_t>();
     uint64_t result = 0;
     if (value.is_string()) {
@@ -195,6 +196,7 @@ void ExtensionCommands::run(const json& fields)
         if (!window) return respond(id, "B_ERROR", {}, "There is no browser window.");
         auto* made = window->open({ addressOf(ExtensionField(fields, "url")) }, flag(fields, "active", true), nullptr, tabNamed(identifier(fields, "opener_page_identifier")));
         if (!made) return respond(id, "B_ERROR", {}, "The tab could not be opened.");
+        if (!made->page) made->load(); // a tab behind the others: the answer names its page
         if (const int index = int(number(fields, "index", -1)); index >= 0) window->moveBy(*made, index - int(window->indexOf(made->id)));
         fSync();
         return respond(id, "B_OK", { made });
@@ -287,7 +289,10 @@ void ExtensionCommands::window(int command, const json& fields)
             if (made.empty()) {
                 window->tab()->navigate(address);
                 made.push_back(window->tab());
-            } else if (!small) made.push_back(window->open({ address }, false));
+            } else if (!small) {
+                made.push_back(window->open({ address }, false));
+                if (!made.back()->page) made.back()->load();
+            }
         }
         if (made.empty()) made.push_back(window->tab());
         setFrame(*window, fields);
