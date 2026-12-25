@@ -201177,10 +201177,10 @@ index 0000000000000000000000000000000000000000..e5b76e31655a3a7a3f07c4ba7cd992ad
 +#endif // PLATFORM(HAIKU)
 diff --git a/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ed96f4dfd55241c3d7b1bd0fef60151855afe21
+index 0000000000000000000000000000000000000000..a838a2a47f3db8233ec3ec2bbeda3026ed197b9c
 --- /dev/null
 +++ b/Source/WebKit/Shared/haiku/TeamRestrictionsHaiku.cpp
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,734 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -201193,6 +201193,7 @@ index 0000000000000000000000000000000000000000..4ed96f4dfd55241c3d7b1bd0fef60151
 +#include <MediaDefs.h>
 +#include <MediaRoster.h>
 +#include <OS.h>
++#include <algorithm>
 +#include <cerrno>
 +#include <cstdio>
 +#include <cstdlib>
@@ -201875,7 +201876,17 @@ index 0000000000000000000000000000000000000000..4ed96f4dfd55241c3d7b1bd0fef60151
 +            start = end;
 +        }
 +    }
-+    reachAtStart() = restrictionMode() == Mode::Off ? std::vector<std::string> { "/" } : networkProcessWritableFolders(WTF::move(noted));
++    auto reach = restrictionMode() == Mode::Off ? std::vector<std::string> { "/" } : networkProcessWritableFolders(WTF::move(noted));
++    // Private windows and Tor have a network process of their own: what a later
++    // one can write to says nothing about those that run already (summit#954).
++    static bool started = false;
++    if (!std::exchange(started, true)) {
++        reachAtStart() = WTF::move(reach);
++        return;
++    }
++    std::erase_if(reachAtStart(), [&](const std::string& folder) {
++        return std::find(reach.begin(), reach.end(), folder) == reach.end();
++    });
 +}
 +
 +bool networkProcessReachesHaiku(const String& folder)
@@ -207049,10 +207060,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2dd3da629c15e2813892e3742b84c94916938758
+index 0000000000000000000000000000000000000000..0d5fd6668f03b0209162739a44b4abef81eeb84a
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2155 @@
+@@ -0,0 +1,2163 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -208006,7 +208017,7 @@ index 0000000000000000000000000000000000000000..2dd3da629c15e2813892e3742b84c949
 +    return m_context->downloads()->setListener(listener);
 +}
 +
-+status_t BWebKitContext::SetDownloadDirectory(const char* directory)
++status_t BWebKitContext::SetDownloadDirectory(const char* directory, const char* usual)
 +{
 +    if (m_status != B_OK)
 +        return m_status;
@@ -208016,8 +208027,10 @@ index 0000000000000000000000000000000000000000..2dd3da629c15e2813892e3742b84c949
 +    // The restricted network process writes downloads here (summit#523).
 +    if (directory)
 +        WebKit::noteNetworkProcessFolderHaiku(String::fromUTF8(directory));
++    if (usual)
++        WebKit::noteNetworkProcessFolderHaiku(String::fromUTF8(usual));
 +#endif
-+    return m_context->downloads()->setDirectory(directory);
++    return m_context->downloads()->setDirectory(directory, usual);
 +}
 +
 +void BWebKitContext::CancelDownload(uint64 identifier)
@@ -208075,6 +208088,12 @@ index 0000000000000000000000000000000000000000..2dd3da629c15e2813892e3742b84c949
 +    if (!be_app || be_app->Thread() != find_thread(nullptr))
 +        return B_BAD_THREAD_ID;
 +    return m_context->downloads()->setKeepFailedDownloads(keep);
++}
++
++void BWebKitContext::SetAskDownloadDestination(bool ask)
++{
++    if (m_status == B_OK)
++        m_context->downloads()->setAsksForDestination(ask);
 +}
 +
 +status_t BWebKitContext::ResumeDownload(const char* url, const char* path, const char* validator, int64 expectedSize,
@@ -209210,10 +209229,10 @@ index 0000000000000000000000000000000000000000..2dd3da629c15e2813892e3742b84c949
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.h b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..61a7a26cd66cc64202f0b869c0668a23b5105959
+index 0000000000000000000000000000000000000000..14997c83def9e5dd234a8853a787128648ab7907
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.h
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1188 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -209265,6 +209284,8 @@ index 0000000000000000000000000000000000000000..61a7a26cd66cc64202f0b869c0668a23
 +    // are never filtered.
 +    virtual bool FilterNavigation(const BWebKitNavigationFilterRequest&, std::string& url) = 0;
 +};
++// SetDownloadDirectory with a usual folder, SetAskDownloadDestination.
++#define B_WEBKIT_HAS_DOWNLOAD_PLACES 1
 +// A FilterNavigation answer (url set to it, true returned) that drops the
 +// navigation instead: its request is never sent and the page stays as it was,
 +// for a host that loads the address elsewhere (a tab of another container,
@@ -210159,10 +210180,13 @@ index 0000000000000000000000000000000000000000..61a7a26cd66cc64202f0b869c0668a23
 +
 +    // Configure on the application thread before downloads start. The directory
 +    // must already exist, be writable, and have an absolute UTF-8 path. Existing
-+    // files are never overwritten. Both setters return B_BUSY while downloads
-+    // are pending. No directory is chosen implicitly, including in private mode.
++    // files are never overwritten. No directory is chosen implicitly, including
++    // in private mode. The listener cannot change while downloads are pending
++    // (B_BUSY); another directory counts for the downloads that start later.
++    // usual: where a download goes when directory is gone or cannot be written
++    // to by then, as its path shows; without one it fails (summit#954).
 +    status_t SetDownloadListener(const BMessenger&);
-+    status_t SetDownloadDirectory(const char*);
++    status_t SetDownloadDirectory(const char* directory, const char* usual = nullptr);
 +    // Cancellation may be requested from any looper while this context is alive.
 +    // Completion is asynchronous. An engine finish/failure that wins the race
 +    // retains its result; otherwise the terminal result is CANCELLED.
@@ -210177,6 +210201,9 @@ index 0000000000000000000000000000000000000000..61a7a26cd66cc64202f0b869c0668a23
 +    // On (off by default): a failed transfer keeps its partial file too, to be
 +    // resumed. Application thread, while no download is pending.
 +    status_t SetKeepFailedDownloads(bool);
++    // On (off by default): every new download asks where to save it
++    // (B_WEBKIT_DOWNLOAD_DESTINATION), as the user wants for each file. Any thread.
++    void SetAskDownloadDestination(bool);
 +    // Continues a download that was paused, failed or cut off (for example by
 +    // a crash) in its partial file at path, on the application thread. path
 +    // must be in the download directory and not be written by another
@@ -213394,10 +213421,10 @@ index 0000000000000000000000000000000000000000..ae42be9bb1d9de8aaae75aabd70c0307
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..58fc3faf4c61aa28678e41837b711c4529dcfe9c
+index 0000000000000000000000000000000000000000..f5ad0660b7a9a1090d553bd902cd7adece896d6d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,916 @@
+@@ -0,0 +1,921 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -213838,6 +213865,7 @@ index 0000000000000000000000000000000000000000..58fc3faf4c61aa28678e41837b711c45
 +#define B_WEBKIT_HAS_REQUEST_OFF_THE_RECORD 1
 +#define B_WEBKIT_HAS_SESSION_STATE 1
 +#define B_WEBKIT_HAS_FORM_RESEND 1
++#define B_WEBKIT_HAS_COPY_IMAGE 1
 +#define B_WEBKIT_HAS_PAGE_PICTURE 1
 +#define B_WEBKIT_HAS_LINK_ROUTER 1
 +#define B_WEBKIT_HAS_FORCE_PASTE 1
@@ -213979,6 +214007,10 @@ index 0000000000000000000000000000000000000000..58fc3faf4c61aa28678e41837b711c45
 +    // page until the browser quits (IGNORE), or add it to the word list
 +    // (LEARN, see BWebKitSetSpellChecking).
 +    void PerformSpellingCommand(uint32 command, const char* word = nullptr);
++    // Puts the picture of the last context menu ("image_url") on the clipboard,
++    // as the page has it: "image/png" and a BBitmap archive ("image/bitmap").
++    // Nothing is loaded again (summit#954).
++    void CopyMenuImage();
 +    // Silences every sound of the page (its media keep playing).
 +    void SetAudioMuted(bool);
 +    // The page's colours for the host's chrome (Summit #643): state
@@ -214316,10 +214348,10 @@ index 0000000000000000000000000000000000000000..58fc3faf4c61aa28678e41837b711c45
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8802660882f8db382274471344a79ecab31f47da
+index 0000000000000000000000000000000000000000..e137264eb303128024667efe3104238d4e4d11a0
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1830 @@
+@@ -0,0 +1,1840 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -214689,6 +214721,16 @@ index 0000000000000000000000000000000000000000..8802660882f8db382274471344a79eca
 +            if (state->client)
 +                state->client->notifyState();
 +        }
++    });
++}
++
++void BWebKitView::CopyMenuImage()
++{
++    if (m_status != B_OK)
++        return;
++    WTF::RunLoop::mainSingleton().dispatch([state = m_state] {
++        if (auto* page = pageHaiku(state))
++            copyMenuImageHaiku(*page);
 +    });
 +}
 +
@@ -286342,10 +286384,10 @@ index 0000000000000000000000000000000000000000..4bacf045a2c597f0e182667aa572dc93
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd939374534
+index 0000000000000000000000000000000000000000..c2ae6f4b002e0b2baba79e4b24be0f1de8730693
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.cpp
-@@ -0,0 +1,1034 @@
+@@ -0,0 +1,1065 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -286359,6 +286401,7 @@ index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd9
 +#include "DownloadProxy.h"
 +#include "WebPageProxy.h"
 +#if PLATFORM(HAIKU)
++#include "TeamRestrictionsHaiku.h"
 +#include "WebViewPrivate.h"
 +#endif
 +#include "WebKitContext.h"
@@ -286704,16 +286747,25 @@ index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd9
 +    return B_OK;
 +}
 +
-+status_t DownloadRegistryHaiku::setDirectory(const char* directory)
++status_t DownloadRegistryHaiku::setDirectory(const char* directory, const char* usual)
 +{
 +    ASSERT(RunLoop::isMain());
 +    if (m_shuttingDown)
 +        return B_NO_INIT;
-+    if (!m_downloads.empty())
-+        return B_BUSY;
 +    if (!directory || directory[0] != '/' || String::fromUTF8(directory).isNull())
 +        return B_BAD_VALUE;
 +    std::unique_ptr<char, decltype(&std::free)> canonical(realpath(directory, nullptr), &std::free);
++    if (usual && (!canonical || access(canonical.get(), W_OK | X_OK))) {
++        // Not there now, as a drive that is not plugged in: each download looks
++        // again and goes to the usual one until it is.
++        auto status = setDirectory(usual);
++        if (status == B_OK) {
++            m_usualDirectory = std::exchange(m_directory, String::fromUTF8(directory));
++            while (m_directory.length() > 1 && m_directory.endsWith('/'))
++                m_directory = m_directory.left(m_directory.length() - 1);
++        }
++        return status;
++    }
 +    if (!canonical)
 +        return errno == ENOENT ? B_ENTRY_NOT_FOUND : errno == EACCES ? B_PERMISSION_DENIED : B_IO_ERROR;
 +    struct stat info;
@@ -286725,8 +286777,12 @@ index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd9
 +    if (path.isNull())
 +        return B_BAD_VALUE;
 +#if PLATFORM(HAIKU)
-+    PrivateFile::removeLeftovers(path);
++    if (path != m_directory)
++        PrivateFile::removeLeftovers(path);
++    if (usual && String::fromUTF8(usual) != m_usualDirectory && String::fromUTF8(usual) != path)
++        PrivateFile::removeLeftovers(String::fromUTF8(usual));
 +#endif
++    m_usualDirectory = String::fromUTF8(usual ? usual : "");
 +    m_directory = WTF::move(path);
 +    return B_OK;
 +}
@@ -286762,12 +286818,9 @@ index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd9
 +    resume.expectedSize = expectedSize;
 +    if (path.isEmpty())
 +        return B_OK;
-+    // Only a file directly in the download directory, as every destination is.
-+    // Only a file in the download directory or a folder of it (an
-+    // extension's filename can name folders), as every destination is.
-+    String parent = FileSystem::parentPath(path.impl());
-+    bool inside = parent == m_directory || (parent.startsWith(makeString(m_directory, '/')) && !path.contains("/../"_s) && !path.contains("/./"_s));
-+    if (!inside || String { FileSystem::pathFileName(path.impl()) }.isEmpty())
++    // The file may be in a folder that was the download directory before, or in
++    // one that the user chose for it (summit#954).
++    if (!path.startsWith('/') || path.contains("/../"_s) || path.contains("/./"_s) || String { FileSystem::pathFileName(path.impl()) }.isEmpty())
 +        return B_BAD_VALUE;
 +    for (const auto& [identifier, other] : m_downloads) {
 +        if (other->destination == path)
@@ -287070,11 +287123,21 @@ index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd9
 +            });
 +        return;
 +    }
++#if !OS(WINDOWS) // No directory is set there.
++    if (item->destination.isEmpty() && !m_usualDirectory.isEmpty() && m_usualDirectory != m_directory && item->directory.startsWith(m_directory)
++        && access(makeUTF8CString(m_directory).legacyCStringPointer(), W_OK | X_OK)) {
++        // The chosen folder went (a drive that is not there any more): the
++        // usual one. The host sees it by the download's path.
++        item->directory = makeString(m_usualDirectory, StringView(item->directory).substring(m_directory.length()));
++    }
++#endif
 +    if (item->destination.isEmpty() && item->directory != m_directory && !FileSystem::makeAllDirectories(item->directory.impl())) {
 +        completion(AllowOverwrite::No, { });
 +        requestCancel(identifier, B_WEBKIT_DOWNLOAD_FAILED, B_IO_ERROR, "Could not make the download's folder"_s);
 +        return;
 +    }
++    if (m_asksForDestination && item->choice == Destination::Unique)
++        item->choice = Destination::Ask;
 +    if (item->destination.isEmpty() && item->choice != Destination::Unique) {
 +        auto name = String::fromUTF8(sanitizedDownloadFilename(BString(makeUTF8CString(suggested).legacyCStringPointer())).String());
 +        String named = FileSystem::pathByAppendingComponent(item->directory, name);
@@ -287106,9 +287169,19 @@ index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd9
 +void DownloadRegistryHaiku::answerDestination(Entry& item, AllowOverwrite overwrite, CompletionHandler<void(AllowOverwrite, String&&)>&& completion)
 +{
 +#if PLATFORM(HAIKU)
-+    if (item.download->isEphemeralHaiku()) {
++    // One for a folder that the network process cannot write in (made since it
++    // started) is moved there when it is complete too (summit#954).
++    String place = m_directory;
++#if USE(SUMMIT)
++    if (!m_usualDirectory.isEmpty() && (!networkProcessReachesHaiku(place) || !item.directory.startsWith(m_directory)))
++        place = m_usualDirectory;
++    bool outOfReach = !networkProcessReachesHaiku(FileSystem::parentPath(item.destination.impl()));
++#else
++    bool outOfReach = false;
++#endif
++    if (item.download->isEphemeralHaiku() || outOfReach) {
 +        item.overwrites = overwrite == AllowOverwrite::Yes;
-+        item.privateFile = PrivateFile::create(item.destination, m_directory);
++        item.privateFile = PrivateFile::create(item.destination, place);
 +        // Without one (a file system that cannot lock) it is like any other.
 +        if (item.privateFile)
 +            overwrite = AllowOverwrite::No;
@@ -287382,15 +287455,16 @@ index 0000000000000000000000000000000000000000..d876fcc03b7cb988e8d017d11b72bbd9
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.h b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d95972fad1fa772e39062f8ad5ed270e4b10d6f2
+index 0000000000000000000000000000000000000000..c1ae4388c9760b77658584816ec6452a6c472528
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/DownloadRegistryHaiku.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,161 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#include "SummitHaikuTypes.h"
++#include <atomic>
 +#include <memory>
 +#include <unordered_map>
 +#include <wtf/CompletionHandler.h>
@@ -287445,8 +287519,11 @@ index 0000000000000000000000000000000000000000..d95972fad1fa772e39062f8ad5ed270e
 +    Ref<API::DownloadClient> createClient();
 +
 +    status_t setListener(const BMessenger&);
-+    status_t setDirectory(const char*);
++    // usual: where a download goes when directory is gone or cannot be written
++    // to by then; null: it fails.
++    status_t setDirectory(const char*, const char* usual = nullptr);
 +    status_t setKeepFailedDownloads(bool);
++    void setAsksForDestination(bool asks) { m_asksForDestination = asks; }
 +    bool hasPendingDownloads() const;
 +    void cancel(uint64_t);
 +    void cancelAll();
@@ -287526,8 +287603,10 @@ index 0000000000000000000000000000000000000000..d95972fad1fa772e39062f8ad5ed270e
 +    FilenameDeterminer m_filenameDeterminer;
 +    ServerTrust m_serverTrust;
 +    String m_directory;
++    String m_usualDirectory;
 +    bool m_shuttingDown { false };
 +    bool m_keepFailedDownloads { false };
++    std::atomic<bool> m_asksForDestination { false };
 +    std::unordered_map<uint64_t, std::unique_ptr<Entry>> m_downloads;
 +    // Whether another download has the name: a running one, or a private one
 +    // that is paused, whose file is not there under its name.
@@ -295597,10 +295676,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd2d7c00f345300b3fc4a91ed5ce9c7dc7d52e4b
+index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b020000bfe394
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4799 @@
+@@ -0,0 +1,4824 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -300135,6 +300214,14 @@ index 0000000000000000000000000000000000000000..fd2d7c00f345300b3fc4a91ed5ce9c7d
 +    return frames.get();
 +}
 +
++// The frame of each page's last context menu on a picture, for
++// copyMenuImageHaiku(). Main thread only.
++static std::map<uint64_t, FrameInfoData>& imageMenuFramesHaiku()
++{
++    static NeverDestroyed<std::map<uint64_t, FrameInfoData>> frames;
++    return frames.get();
++}
++
 +// The host builds its own native menu from what was clicked; WebKit's
 +// proposed items (and their actions) are not used, except the spelling
 +// guesses.
@@ -300165,6 +300252,13 @@ index 0000000000000000000000000000000000000000..fd2d7c00f345300b3fc4a91ed5ce9c7d
 +                message.AddBool("editable", hit->isContentEditable);
 +                message.AddBool("selected", hit->isSelected);
 +                message.AddBool("downloadable_media", hit->isDownloadableMedia);
++            }
++            if (RefPtr page = this->page()) {
++                const auto& hit = m_context.webHitTestResultData();
++                if (hit && !hit->absoluteImageURL.isEmpty())
++                    imageMenuFramesHaiku().insert_or_assign(page->identifier().toUInt64(), m_frameInfo);
++                else
++                    imageMenuFramesHaiku().erase(page->identifier().toUInt64());
 +            }
 +            // WebCore proposes spelling guesses for a misspelt word under the
 +            // pointer (Ignore and Learn come with them); the host offers them.
@@ -300226,6 +300320,16 @@ index 0000000000000000000000000000000000000000..fd2d7c00f345300b3fc4a91ed5ce9c7d
 +        break;
 +    }
 +    spellingMenuFramesHaiku().erase(frame);
++}
++
++// The picture as the page has it: WebCore puts the pixels on the clipboard
++// (PasteboardHaiku.cpp), nothing is loaded again (summit#954).
++void copyMenuImageHaiku(WebPageProxy& page)
++{
++    ASSERT(RunLoop::isMain());
++    auto frame = imageMenuFramesHaiku().extract(page.identifier().toUInt64());
++    if (frame)
++        page.contextMenuItemSelected(WebContextMenuItemData(ContextMenuItemType::Action, ContextMenuItemTagCopyImageToClipboard, String { }, true, false), frame.mapped());
 +}
 +
 +Ref<WebContextMenuProxy> WebView::createContextMenuProxy(WebPageProxy& page, FrameInfoData&& frame, ContextMenuContextData&& context, const UserData& data)
@@ -301821,10 +301925,10 @@ index 0000000000000000000000000000000000000000..4b94357c6cf700902418e80b7a6b77be
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d13a06657ef0a0ffea81880694987f236baa4540
+index 0000000000000000000000000000000000000000..c7e393f960d2794c6368a48d8f42cf5ec9bdacc5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewStateHaiku.h
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,346 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -302167,6 +302271,8 @@ index 0000000000000000000000000000000000000000..d13a06657ef0a0ffea81880694987f23
 +// Main thread only. BWebKitView::PerformSpellingCommand for page's last
 +// context menu on a misspelt word.
 +void performSpellingCommandHaiku(WebPageProxy&, uint32_t command, const String& word);
++// Main thread only. The picture of the page's last context menu.
++void copyMenuImageHaiku(WebPageProxy&);
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.cpp b/Source/WebKit/UIProcess/haiku/bluetooth/BluetoothSessionHaiku.cpp

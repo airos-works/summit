@@ -997,9 +997,9 @@ index d556b07fbc..b85b4eec69 100644
 +#endif
  #include <utility>
  #include <wtf/FileSystem.h>
-@@ -243,4 +245,8 @@ status_t DownloadRegistryHaiku::setDirectory(const char* directory)
-     if (!m_downloads.empty())
-         return B_BUSY;
+@@ -243,4 +245,8 @@ status_t DownloadRegistryHaiku::setDirectory(const char* directory, const char* usual)
+     if (m_shuttingDown)
+         return B_NO_INIT;
 +#if OS(WINDOWS)
 +    // No extension download target is registered by the Windows shell.
 +    return B_NOT_SUPPORTED;
