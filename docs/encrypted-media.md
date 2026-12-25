@@ -134,8 +134,8 @@ belongs to the tab, closes with its button, and goes with the next page.
 
   Windows shows protected pictures as black in a screenshot, and did so here.
   The same player showed the same video, not encrypted, as it should look, and
-  counted as many pictures for both. Nobody has yet looked at the protected
-  picture on the screen itself.
+  counted as many pictures for both. A person who watched the screen of that
+  Windows 10 PC saw the protected video play at both licence levels.
 
   So Windows does give its PlayReady to a program like Summit, on Windows 10
   under the older names. The frames can't be read back, and Summit's media
