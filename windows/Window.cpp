@@ -579,8 +579,17 @@ void Window::command(unsigned id)
             return;
         }
     switch (id) {
-    case Back: if (tab()->warning) tab()->leaveWarning(); else if (page && WKPageCanGoBack(page)) WKPageGoBack(page); break;
-    case Forward: if (page && WKPageCanGoForward(page)) WKPageGoForward(page); break;
+    case Back: if (tab()->warning) tab()->leaveWarning(); else if (page && WKPageCanGoBack(page)) {
+            tab()->loadStart = LoadStart::Person;
+            WKPageGoBack(page);
+        }
+        break;
+    case Forward:
+        if (page && WKPageCanGoForward(page)) {
+            tab()->loadStart = LoadStart::Person;
+            WKPageGoForward(page);
+        }
+        break;
     case StopLoading: tab()->stop(); break;
     case RefreshFromOrigin:
     case Reload:
@@ -749,7 +758,7 @@ void Window::command(unsigned id)
         profile.contentBlocking = id == BlockOff ? "off" : id == BlockAggressive ? "aggressive" : "standard";
         app.setBlocker();
         app.schedule();
-        if (page) WKPageReload(page);
+        if (page) tab()->reloadByItself();
         break;
     case CloudSync:
         if (!privateMode && app.sync) app.sync->settings(hwnd);
@@ -826,7 +835,7 @@ void Window::command(unsigned id)
             for (auto& window : app.windows)
                 for (auto& item : window->tabs) item->applyUserAgent();
             app.schedule();
-            if (page) WKPageReload(page);
+            if (page) tab()->reloadByItself();
         } else if (id >= SearchProvider && id < AgentProvider) {
             auto engines = SearchEngines();
             if (id - SearchProvider < engines.size() && profile.ChooseSearchEngine(engines[id - SearchProvider].id)) app.schedule();

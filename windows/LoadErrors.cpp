@@ -59,7 +59,7 @@ void CALLBACK lookAtNetwork(HWND, UINT, UINT_PTR, DWORD)
         KillTimer(nullptr, std::exchange(networkTimer, 0));
         for (auto* tab : waiting) {
             tab->offline = false;
-            tab->reload(false);
+            tab->reload(false, LoadStart::Summit);
         }
     }
     networkWasUp = up;

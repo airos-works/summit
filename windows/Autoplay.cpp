@@ -36,7 +36,7 @@ void Application::setSiteAutoplay(const std::string& url, std::optional<bool> al
     for (const auto& window : windows) {
         if (window->privateMode) continue;
         for (const auto& tab : window->tabs)
-            if (tab->page && !tab->unrecorded() && ProtocolOrigin(tab->record.url) == origin) WKPageReload(tab->page);
+            if (tab->page && !tab->unrecorded() && ProtocolOrigin(tab->record.url) == origin) tab->reloadByItself();
     }
 }
 

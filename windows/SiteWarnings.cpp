@@ -12,6 +12,7 @@
 #include "core/Address.h"
 #include "core/BeforeContact.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/FormResend.h"
 #include "core/LoadError.h"
 #include "core/PrivacyStats.h"
 #include <WebKit/WKFrameInfoRef.h>
@@ -25,7 +26,7 @@ ContentBlockerPlatform::Download fetchList(const std::string& url, const std::st
     const std::atomic<bool>& stopping, std::string& error);
 
 namespace {
-constexpr auto kBack = "warning-back", kVisit = "warning-visit", kOffTheRecord = "visit-off-the-record", kNormally = "visit-normally";
+constexpr auto kBack = "warning-back", kSendForm = "send-form", kVisit = "warning-visit", kOffTheRecord = "visit-off-the-record", kNormally = "visit-normally";
 using safebrowsing::Threat;
 }
 
@@ -102,7 +103,9 @@ bool Application::warned(WKPageRef page, WKNavigationActionRef action, WKFramePo
 void Tab::warn(const SiteWarning& found)
 {
     warning = std::make_shared<SiteWarning>(found);
-    if (!unrecorded() && window.app.privacyReport) window.app.privacyReport->dangerousBlocked();
+    // The list with the form, for when the person wants it sent.
+    const auto state = found.form ? record.sessionState : std::string();
+    if (!found.form && !unrecorded() && window.app.privacyReport) window.app.privacyReport->dangerousBlocked();
     waitingForExtensions = false;
     if (page) WKPageStopLoading(page);
     if (window.app.signIns) window.app.signIns->ended(id);
@@ -111,7 +114,8 @@ void Tab::warn(const SiteWarning& found)
     unverified = offline = false;
     httpOffer.clear();
     record.url = found.url;
-    record.sessionState.clear();
+    record.sessionState = state;
+    loadStart = LoadStart::Page;
     const auto host = DisplayText(LoadFailureHost(found.url), 200);
     auto text = safebrowsing::TextFor(found.threat, host);
     if (found.threat == Threat::None) {
@@ -126,8 +130,14 @@ void Tab::warn(const SiteWarning& found)
         text.advice = "Off the record, this tab keeps no history, icons or suggestions of the site, and its cookies and site data are forgotten when the tab leaves the site or closes. "
             "The rest of Summit is not affected.\n\nOff the record is not invisible: your network, employer or internet provider can still see which sites you visit.";
     }
+    if (found.form) {
+        const auto words = FormNotSent(found.url);
+        text.title = words.title;
+        text.explanation = words.text;
+        text.advice.clear();
+    }
     errorTitle = wide(text.title);
-    error = wide(text.explanation) + L"\n\n" + wide(text.advice) + L"\n\n" + wide(DisplayText(found.url, 300));
+    error = wide(text.explanation) + (text.advice.empty() ? L"" : L"\n\n" + wide(text.advice)) + L"\n\n" + wide(DisplayText(found.url, 300));
     errorDetail.clear();
     showFailure();
     changed();
@@ -136,7 +146,17 @@ void Tab::warn(const SiteWarning& found)
 // Back to the page that is there, or to a new tab's.
 void Tab::leaveWarning()
 {
+    const bool form = warning && warning->form;
     warning.reset();
+    if (form && page && WKPageCanGoBack(page)) {
+        failed = false;
+        error.clear();
+        loadStart = LoadStart::Person;
+        show(window.onScreen(*this) && !window.minimized);
+        WKPageGoBack(page);
+        window.noticeChanged(*this);
+        return changed();
+    }
     if (!page || arrivedURL().empty()) {
         navigate("summit:home");
         window.noticeChanged(*this);
@@ -156,6 +176,7 @@ std::optional<TranslationNotice> Window::warningNotice() const
 {
     const auto* current = tab();
     if (!current || !current->failed || !current->warning) return std::nullopt;
+    if (current->warning->form) return TranslationNotice { "Summit does not send a form again by itself.", { { FormNotSent({}).confirm, kSendForm } } };
     if (current->warning->offTheRecord)
         return TranslationNotice { "This site asks to be visited off the record.", { { "Visit Off the Record", kOffTheRecord }, { "Visit Normally", kNormally }, { "Go Back", kBack } } };
     return TranslationNotice { "Summit stopped this page before it loaded.", { { "Go Back", kBack }, { "Visit This Site Anyway", kVisit } } };
@@ -163,7 +184,11 @@ std::optional<TranslationNotice> Window::warningNotice() const
 
 bool Window::warningCommand(const std::string& command)
 {
-    if ((command != kBack && command != kVisit && command != kOffTheRecord && command != kNormally) || !warningNotice()) return false;
+    if (command == kSendForm && warningNotice() && tab()->warning->form) {
+        tab()->resendForm();
+        return true;
+    }
+    if ((command != kBack && command != kVisit && command != kOffTheRecord && command != kNormally) || !warningNotice() || tab()->warning->form) return false;
     auto& current = *tab();
     if (current.warning->offTheRecord != (command == kOffTheRecord || command == kNormally) && command != kBack) return false;
     if (command == kBack) {

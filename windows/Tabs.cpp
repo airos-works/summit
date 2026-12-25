@@ -56,6 +56,7 @@ void Tab::load()
 {
     if (page || record.url.empty() || record.url == "summit:home") return;
     const auto saved = record;
+    const bool again = loadStart == LoadStart::Person;
     // Needed again soon after it went: Memory Saver leaves it for a while.
     if (const auto at = std::exchange(unloadedAt, 0); at && TabUseNow() - at < 30 * 60) reopened = TabUseNow();
     // Tor windows wait for tor, and pages for their extensions, with the
@@ -75,6 +76,8 @@ void Tab::load()
     show(window.onScreen(*this) && !window.minimized);
     auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
     asked = saved.url;
+    // Not by the person, except for the button that sends a form again.
+    loadStart = again ? LoadStart::Person : LoadStart::Summit;
     WKPageRestoreFromSessionState(page, data.get());
     // A state without a page, or from another version of the engine.
     // The engine would refuse a local file that it restores (loadURL).

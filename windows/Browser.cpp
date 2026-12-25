@@ -627,7 +627,7 @@ void Application::newTorCircuits()
     setTorProxy();
     for (auto& window : windows)
         if (window->tor && !window->closing && window->tab() && window->tab()->page)
-            WKPageReload(window->tab()->page);
+            window->tab()->reloadByItself();
 }
 
 // The same for one site; the others keep their circuits.
@@ -646,7 +646,7 @@ void Application::newTorConnection(Tab& tab)
     static int times = 0;
     torSites[site] = ++times;
     setTorProxy();
-    WKPageReload(tab.page);
+    tab.reloadByItself();
 }
 
 static constexpr const wchar_t* settingsKey = L"Software\\airOS\\Summit";

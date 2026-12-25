@@ -221,7 +221,10 @@ private:
                 }
         } else if (id == ReloadTabs) {
             for (auto* tab : tabs) {
-                if (tab->page) WKPageReload(tab->page);
+                if (tab->page) {
+                    tab->loadStart = LoadStart::Person;
+                    WKPageReload(tab->page);
+                }
                 else if (!tab->record.url.empty()) tab->navigate(tab->record.url);
             }
         } else if (id == IDOK && !tabs.empty()) {

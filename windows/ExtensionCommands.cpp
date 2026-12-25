@@ -221,7 +221,7 @@ void ExtensionCommands::run(const json& fields)
         return done();
     case ReloadTab:
         if (!tab) return missing();
-        tab->reload(flag(fields, "bypass_cache"));
+        tab->reload(flag(fields, "bypass_cache"), LoadStart::Page);
         return done();
     case GoBack: case GoForward:
         if (!tab) return missing();

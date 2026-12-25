@@ -341,7 +341,7 @@ void Window::setResponsive(Tab& tab, desktop::ResponsiveState state)
     if (!other || !tab.page) return;
     // As in Safari, the page loads again with the agent it now has.
     tab.applyUserAgent();
-    if (!tab.failed) WKPageReload(tab.page);
+    if (!tab.failed) tab.reloadByItself();
 }
 
 // Before the rows above the page are counted.

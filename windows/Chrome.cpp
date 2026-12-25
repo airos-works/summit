@@ -806,6 +806,7 @@ void Window::stepsMenu(unsigned button)
             const auto list = WKPageGetBackForwardList(tab->page);
             for (int at = -int(WKBackForwardListGetBackListCount(list)); at <= int(WKBackForwardListGetForwardListCount(list)); ++at)
                 if (at && WKBackForwardListGetItemAtIndex(list, at) == wanted.get()) {
+                    tab->loadStart = LoadStart::Person;
                     WKPageGoToBackForwardListItem(tab->page, static_cast<WKBackForwardListItemRef>(wanted.get()));
                     return;
                 }

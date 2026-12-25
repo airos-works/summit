@@ -14,5 +14,7 @@ struct SiteWarning {
     ContentBlockerService::PageBlock block;
     // The site asks for a visit off the record (#902): a question, no warning.
     bool offTheRecord = false;
+    // The page was the answer to a sent form (#912): not sent again by itself.
+    bool form = false;
 };
 }

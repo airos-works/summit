@@ -196,7 +196,7 @@ void addTabTools(mcp::Server& server)
                 } else if (action == "stop") {
                     tab.stop();
                 } else if (tab.failed) load(tab, tab.record.url);
-                else tab.reload(action != "reload");
+                else tab.reload(action != "reload", LoadStart::Page);
                 return Json(tab.id);
             }).get<int64_t>();
             // The load starts on the main thread; then it is waited for.

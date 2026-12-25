@@ -309,6 +309,13 @@ notice says so. No page is loaded in any of these cases, and a restored tab neve
 A virus scanner or a backup can hold `Profile.json` at a start (#817). Summit then shows its latest copy, says so and
 writes nothing. It looks every 30 seconds whether the file can be read again and then offers **Restart Summit**.
 
+## The answer to a sent form (#912)
+
+Back, Forward and Reload to a page that answered a form (POST) ask before the form is sent again, when the answer is not
+kept any more (`windows/FormResend.cpp`; the rules and words are `src/core/FormResend.h`). Cancel is the default, and
+the question ends without an answer when the tab stops, goes elsewhere or is not shown any more. A tab that comes back
+after it was unloaded, or after a restart, never sends its form by itself: it says so, and has a button.
+
 ## After a crash
 
 When Summit itself crashes, it leaves a note in `%LOCALAPPDATA%\Summit\Crashes` (`windows/CrashNotes.cpp`): the exception's

@@ -21,6 +21,7 @@
 #include "WebApps.h"
 #include "core/ChromeReveal.h"
 #include "core/EnergySaver.h"
+#include "core/FormResend.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
 #include "core/Suggest.h"
@@ -191,6 +192,15 @@ struct Tab {
     // Counts up over all tabs with each selection: the order of last use.
     uint64_t turn = 0;
     bool postPage = false, posting = false;
+    // FormResend.cpp (#912): who wants the load that comes, until it is there,
+    // and whether the person did not want a form sent again since.
+    LoadStart loadStart = LoadStart::Page;
+    bool formRefused = false;
+    bool holdsForm(WKNavigationActionRef, WKFramePolicyListenerRef);
+    void dropForm();
+    void resendForm();
+    // Not wanted by the person.
+    void reloadByItself();
     // record.sessionState is older than the page's back list.
     bool sessionChanged = false;
     static int64_t newID();
@@ -334,7 +344,7 @@ struct Tab {
     Connection connection() const;
     void addressChanged();
     // Reload, also of an address whose load ended before the tab had a page.
-    void reload(bool fromOrigin = false);
+    void reload(bool fromOrigin = false, LoadStart = LoadStart::Person);
     // Stop, also of a load the engine does not have yet.
     void stop();
     void stopped();

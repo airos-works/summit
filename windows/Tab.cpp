@@ -94,6 +94,8 @@ void Tab::release()
 {
     if (window.app.signIns) window.app.signIns->closed(id);
     if (window.app.feeds) window.app.feeds->removed(id);
+    dropForm();
+    loadStart = LoadStart::Page;
     dropQuestion();
     asked.clear();
     startsOver = false;
@@ -203,6 +205,8 @@ void Tab::connect()
             WKFramePolicyListenerIgnore(listener); // the https address or a question comes
         } else if (from(info).signsInByAddress(action)) {
             WKFramePolicyListenerIgnore(listener); // the same address comes without them
+        } else if (from(info).holdsForm(action, listener)) {
+            // The person is asked, or it is not sent.
         } else if (from(info).noteMethod(action), from(info).toOpenTab(action)) {
             from(info).refuse(action, listener);
         } else if (!from(info).window.app.holdNavigation(sender, action, listener))
@@ -231,6 +235,7 @@ void Tab::connect()
         if (tab.window.fullscreenTab == &tab) tab.window.toggleFullscreen();
         if (tab.window.app.sync && !tab.apart()) tab.window.app.sync->navigation(tab);
         if (tab.window.app.signIns) tab.window.app.signIns->started(tab);
+        tab.dropForm();
         tab.loading = true;
         tab.provisional = GetTickCount64();
         tab.awaitingTitle.clear();
@@ -657,8 +662,9 @@ std::string Tab::arrivedURL() const
     return window.app.bookmarkPages->address(url(going ? WKPageCopyCommittedURL(page) : WKPageCopyActiveURL(page)));
 }
 
-void Tab::reload(bool fromOrigin)
+void Tab::reload(bool fromOrigin, LoadStart start)
 {
+    if (failed && warning && warning->form) return start == LoadStart::Person ? resendForm() : void();
     // The person's own load goes on from its start; then a page that is not
     // there, or never was, is loaded and not loaded again.
     if (const auto address = AddressToLoad(loading ? asked : std::string(), failed || waitingForExtensions || arrivedURL().empty(), record.url); !address.empty()) {
@@ -670,12 +676,14 @@ void Tab::reload(bool fromOrigin)
     }
     if (!page) return;
     if (pagesource::is(record.url)) return navigate(record.url);
+    loadStart = start;
     if (fromOrigin) WKPageReloadFromOrigin(page);
     else WKPageReload(page);
 }
 
 void Tab::stop()
 {
+    dropForm();
     // Not given to the engine yet: it would not say that it stopped.
     const bool waits = std::exchange(waitingForExtensions, false);
     const bool held = page && window.app.dropNavigations(page);
@@ -742,6 +750,7 @@ void Tab::startOver()
 
 void Tab::stopped()
 {
+    loadStart = LoadStart::Page;
     provisional = 0;
     loading = false;
     if (window.app.signIns) window.app.signIns->ended(id);
@@ -776,6 +785,8 @@ void Tab::committed()
     addressChanged();
     noteConnection();
     postPage = std::exchange(posting, false);
+    loadStart = LoadStart::Page;
+    formRefused = false;
     if (!unrecorded())
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
