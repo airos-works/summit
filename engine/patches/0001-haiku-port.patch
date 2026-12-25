@@ -157891,6 +157891,83 @@ index af1667aaa5ab46c7a3330cd80a4628374227c38c..7acd6f77e66e610ecfec59a148a7dae7
      const RefPtr<const RuleSet> m_quirkStyle;
      const RefPtr<const RuleSet> m_userAgentMediaQueryStyle;
      const RefPtr<const RuleSet> m_dynamicViewTransitionsStyle;
+diff --git a/Source/WebCore/style/MatchedDeclarationsCache.cpp b/Source/WebCore/style/MatchedDeclarationsCache.cpp
+index ad70c92b411bda337baf20fc4f4004cf46943235..c5510171b715d62314e729e820fe4f4ef91988ec 100644
+--- a/Source/WebCore/style/MatchedDeclarationsCache.cpp
++++ b/Source/WebCore/style/MatchedDeclarationsCache.cpp
+@@ -221,7 +221,24 @@ void MatchedDeclarationsCache::remove(unsigned hash)
+ void MatchedDeclarationsCache::invalidate()
+ {
+     m_entries.clear();
++#if USE(SUMMIT)
++    m_customPropertiesSummit.clear();
++#endif
++}
++
++#if USE(SUMMIT)
++void MatchedDeclarationsCache::addCustomPropertiesSummit(CustomPropertiesSummit&& entry)
++{
++    // A few sets serve most of a page; the oldest makes room.
++    constexpr unsigned maximumSize = 64;
++    if (m_customPropertiesSummit.size() < maximumSize) {
++        m_customPropertiesSummit.append(WTF::move(entry));
++        return;
++    }
++    m_customPropertiesSummit[m_nextCustomPropertiesSummit] = WTF::move(entry);
++    m_nextCustomPropertiesSummit = (m_nextCustomPropertiesSummit + 1) % maximumSize;
+ }
++#endif
+ 
+ template<typename Callback>
+ void MatchedDeclarationsCache::removeAllMatching(NOESCAPE const Callback& matches)
+@@ -245,6 +262,10 @@ void MatchedDeclarationsCache::sweep()
+ {
+     Ref protectedThis { *this };
+ 
++#if USE(SUMMIT)
++    m_customPropertiesSummit.clear();
++#endif
++
+     // Look for cache entries containing a style declaration with a single ref and remove them.
+     // This may happen when an element attribute mutation causes it to generate a new inlineStyle()
+     // or presentationalHintStyle(), potentially leaving this cache with the last ref on the old one.
+diff --git a/Source/WebCore/style/MatchedDeclarationsCache.h b/Source/WebCore/style/MatchedDeclarationsCache.h
+index 81f834afccc86f753ecaaa45ff8ec40b90c761f4..3f97b8eddc08db0430fda6bf1ecb7163de2c015c 100644
+--- a/Source/WebCore/style/MatchedDeclarationsCache.h
++++ b/Source/WebCore/style/MatchedDeclarationsCache.h
+@@ -66,6 +66,21 @@ public:
+     void add(const Style::ComputedStyle&, const Style::ComputedStyle& parentStyle, unsigned hash, const MatchResult&, OptionSet<ElementResolutionFlag>);
+     void remove(unsigned hash);
+ 
++#if USE(SUMMIT)
++    // The inherited custom properties a set of declarations gives below one parent. Pages declare hundreds of them
++    // for every element (":root, :where(:root *)", Tailwind's "*, ::before, ::after"), where the values depend on
++    // nothing but the declarations and what the parent has, while the rest of the style differs between the elements.
++    struct CustomPropertiesSummit {
++        unsigned hash;
++        Ref<const Style::CustomPropertyData> inherited;
++        Ref<const Style::CustomPropertyData> nonInherited;
++        Vector<RefPtr<const CSSValue>> values;
++        Ref<const Style::CustomPropertyData> result;
++    };
++    const Vector<CustomPropertiesSummit>& customPropertiesSummit() const LIFETIME_BOUND { return m_customPropertiesSummit; }
++    void addCustomPropertiesSummit(CustomPropertiesSummit&&);
++#endif
++
+     // Every N additions to the matched declaration cache trigger a sweep where entries holding
+     // the last reference to a style declaration are garbage collected.
+     void invalidate();
+@@ -84,6 +99,10 @@ private:
+     HashMap<unsigned, Vector<Entry>, AlreadyHashed> m_entries;
+     Timer m_sweepTimer;
+     unsigned m_additionsSinceLastSweep { 0 };
++#if USE(SUMMIT)
++    Vector<CustomPropertiesSummit> m_customPropertiesSummit;
++    unsigned m_nextCustomPropertiesSummit { 0 };
++#endif
+ };
+ 
+ }
 diff --git a/Source/WebCore/style/PseudoClassChangeInvalidation.cpp b/Source/WebCore/style/PseudoClassChangeInvalidation.cpp
 index b0a43ead150fc3ff553b15dd49fc132e49bf0679..2b5b9a448e31f41e2204dc03d194e50663eb2234 100644
 --- a/Source/WebCore/style/PseudoClassChangeInvalidation.cpp
@@ -158008,10 +158085,27 @@ index 20a688eebfc1f598f87534f48e392e3427e30a86..d7ac527571513563303a7125f67201e5
      CascadeLayerName m_resolvedCascadeLayerName;
      HashMap<CascadeLayerName, RuleSet::CascadeLayerIdentifier> m_cascadeLayerIdentifierMap;
 diff --git a/Source/WebCore/style/StyleAdjuster.cpp b/Source/WebCore/style/StyleAdjuster.cpp
-index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..cc93f67e74b961d760ef07beea78d1f8beacb5b9 100644
+index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..9c074f8b4ec94b75151b4de06a0f518dbe3f6011 100644
 --- a/Source/WebCore/style/StyleAdjuster.cpp
 +++ b/Source/WebCore/style/StyleAdjuster.cpp
-@@ -644,22 +644,6 @@ void Adjuster::adjust(Style::ComputedStyle& style) const
+@@ -511,6 +511,16 @@ bool Adjuster::shouldTreatAutoZIndexAsZero(const Style::ComputedStyle& style)
+         || style.willChange().canCreateStackingContext();
+ }
+ 
++#if USE(SUMMIT)
++void Adjuster::shareInheritedCustomPropertiesSummit(Style::ComputedStyle& style, const CustomPropertyData& properties)
++{
++    if (style.m_inheritedRareData->customProperties.ptr() == &properties)
++        return;
++    // A DataRef copies data with more than one owner before it writes to it, so the cached set stays as it is.
++    style.m_inheritedRareData.access().customProperties = Ref { const_cast<CustomPropertyData&>(properties) };
++}
++#endif
++
+ void Adjuster::adjustFromBuilder(Style::ComputedStyle& style)
+ {
+     // Do some adjustments that don't depend on element or parent style and are safe to cache.
+@@ -644,22 +654,6 @@ void Adjuster::adjust(Style::ComputedStyle& style) const
          if (display.isInternalTableBox() && display != DisplayType::TableCell)
              style.setWritingMode(m_parentStyle->writingMode().computedWritingMode());
  
@@ -158034,7 +158128,7 @@ index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..cc93f67e74b961d760ef07beea78d1f8
          if (display.isDeprecatedFlexibleBox()) {
              // FIXME: Since we don't support block-flow on flexible boxes yet, disallow setting
              // of block-flow to anything other than StyleWritingMode::HorizontalTb.
-@@ -1217,6 +1201,16 @@ void Adjuster::adjustThemeStyle(Style::ComputedStyle& style, const Style::Comput
+@@ -1217,6 +1211,16 @@ void Adjuster::adjustThemeStyle(Style::ComputedStyle& style, const Style::Comput
  
      RenderTheme::singleton().adjustStyle(style, parentStyle, m_element.get());
  
@@ -158051,6 +158145,248 @@ index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..cc93f67e74b961d760ef07beea78d1f8
      if (style.usedAppearance() == StyleAppearance::None || style.usedAppearance() == StyleAppearance::Base)
          return;
  
+diff --git a/Source/WebCore/style/StyleAdjuster.h b/Source/WebCore/style/StyleAdjuster.h
+index c20aaf5628c8b36b7fa8674a96c9ecca2407874f..c19ab9df326556f30a116cbf83d9de2a1f6fe922 100644
+--- a/Source/WebCore/style/StyleAdjuster.h
++++ b/Source/WebCore/style/StyleAdjuster.h
+@@ -44,6 +44,9 @@ enum class PaginationMode : uint8_t;
+ namespace Style {
+ 
+ class ComputedStyle;
++#if USE(SUMMIT)
++class CustomPropertyData;
++#endif
+ class Update;
+ 
+ class Adjuster {
+@@ -65,6 +68,9 @@ public:
+     static bool bodyOverflowPropagatesToViewport(const Style::ComputedStyle& documentElementStyle, const Style::ComputedStyle& bodyStyle);
+     static std::unique_ptr<Style::ComputedStyle> restoreUsedDocumentElementStyleToComputed(const Style::ComputedStyle&);
+     static bool shouldTreatAutoZIndexAsZero(const Style::ComputedStyle&);
++#if USE(SUMMIT)
++    static void shareInheritedCustomPropertiesSummit(Style::ComputedStyle&, const CustomPropertyData&);
++#endif
+ 
+     struct AdjustmentForTextAutosizing {
+         std::optional<float> newFontSize;
+diff --git a/Source/WebCore/style/StyleBuilder.cpp b/Source/WebCore/style/StyleBuilder.cpp
+index 447a164552dd353df127f99fdbcad82a1ac311ba..322234482a83fb0e9778f05ac21a599552011340 100644
+--- a/Source/WebCore/style/StyleBuilder.cpp
++++ b/Source/WebCore/style/StyleBuilder.cpp
+@@ -38,12 +38,14 @@
+ #include "CSSPropertyParserConsumer+Ident.h"
+ #include "CSSRegisteredCustomProperty.h"
+ #include "CSSShorthandSubstitutionValue.h"
++#include "CSSSubstitutionValue.h"
+ #include "CSSValuePair.h"
+ #include "CSSValuePool.h"
+ #include "CSSWideKeyword.h"
+ #include "ComputedStyleDependencies.h"
+ #include "Document.h"
+ #include "HTMLElement.h"
++#include "MatchedDeclarationsCache.h"
+ #include "PaintWorkletGlobalScope.h"
+ #include "Settings.h"
+ #include "StyleAdjuster.h"
+@@ -230,8 +232,124 @@ inline void Builder::applyPropertiesImpl(CSSPropertyID firstProperty, CSSPropert
+     }
+ }
+ 
++#if USE(SUMMIT)
++// In a link the value of the :link rules counts, as for the other properties, and it is the same for a visited and an
++// unvisited link. One from a :visited rule is never used: the page could read from it which links were visited.
++static CSSValue* customPropertyValueSummit(const PropertyCascade::Property& property, const ComputedStyle& style)
++{
++    return property.cssValue[style.insideLink() == InsideLink::NotInside ? SelectorChecker::MatchDefault : SelectorChecker::MatchLink];
++}
++
++// Whether the value depends on nothing but the element's and its parent's custom properties: plain tokens, var() and
++// env() (a changed environment variable clears the cache). The other substitution functions read the element, and
++// revert, revert-layer and revert-rule the rest of the cascade.
++static bool dependsOnCustomPropertiesOnlySummit(const CSSCustomPropertyValue& value)
++{
++    auto isRevert = [](CSSValueID id) {
++        return id == CSSValueID::Revert || id == CSSValueID::RevertLayer || id == CSSValueID::RevertRule;
++    };
++    return WTF::switchOn(value.value(),
++        [&](const Ref<CSSSubstitutionValue>& substitution) {
++            for (auto& token : substitution->data().tokens()) {
++                if (token.type() == IdentToken && isRevert(token.id()))
++                    return false;
++                if (token.type() != FunctionToken)
++                    continue;
++                switch (token.functionId()) {
++                case CSSValueID::Inherit:
++                case CSSValueID::Attr:
++                case CSSValueID::If:
++                case CSSValueID::InternalAutoBase:
++                case CSSValueID::RandomItem:
++                case CSSValueID::Ident:
++                    return false;
++                default:
++                    break;
++                }
++                if (token.value() == "-internal-first-valid"_s || token.value().startsWith("--"_s))
++                    return false;
++            }
++            return true;
++        },
++        [](const Ref<CSSVariableData>&) {
++            return true;
++        },
++        [&](const CSSWideKeyword& keyword) {
++            return !isRevert(toValueID(keyword));
++        }
++    );
++}
++
++auto Builder::takeCustomPropertiesSummit(const MatchedDeclarationsCache& cache) -> std::optional<CustomPropertiesKeySummit>
++{
++    static const bool enabled = [] {
++        auto* value = getenv("SUMMIT_CUSTOM_PROPERTY_CACHE");
++        return !value || strcmp(value, "0");
++    }();
++    // For a few, looking is as long as doing.
++    constexpr unsigned minimumSize = 8;
++    auto& properties = m_cascade.customProperties();
++    if (properties.size() < minimumSize || !enabled)
++        return { };
++    if (m_state->callingContextBuilder() || m_state->m_isBuildingKeyframeStyle || m_state->isBuildingHighlightStyle())
++        return { };
++
++    auto& inherited = m_state->style().inheritedCustomProperties();
++    if (&inherited != &m_state->parentStyle().inheritedCustomProperties())
++        return { };
++    auto& nonInherited = m_state->style().nonInheritedCustomProperties();
++
++    auto& style = m_state->style();
++    Hasher hasher;
++    add(hasher, &inherited, &nonInherited);
++    for (auto& [name, property] : properties)
++        add(hasher, customPropertyValueSummit(property, style));
++    auto hash = hasher.hash();
++
++    auto matches = [&](auto& entry) {
++        if (entry.hash != hash || entry.inherited.ptr() != &inherited || entry.nonInherited.ptr() != &nonInherited || entry.values.size() != properties.size())
++            return false;
++        size_t i = 0;
++        for (auto& [name, property] : properties) {
++            if (entry.values[i++].get() != customPropertyValueSummit(property, style))
++                return false;
++        }
++        return true;
++    };
++    for (auto& entry : cache.customPropertiesSummit()) {
++        if (!matches(entry))
++            continue;
++        Adjuster::shareInheritedCustomPropertiesSummit(m_state->style(), entry.result);
++        m_state->m_allCustomPropertiesAppliedSummit = true;
++        return { };
++    }
++    return CustomPropertiesKeySummit { hash, inherited, nonInherited };
++}
++
++void Builder::rememberCustomPropertiesSummit(MatchedDeclarationsCache& cache, CustomPropertiesKeySummit&& key)
++{
++    auto& properties = m_cascade.customProperties();
++    Vector<RefPtr<const CSSValue>> values;
++    values.reserveInitialCapacity(properties.size());
++    for (auto& [name, property] : properties) {
++        // A registered one is computed: its lengths and colors depend on the element.
++        if (m_state->registeredProperty(name))
++            return;
++        RefPtr value = customPropertyValueSummit(property, m_state->style());
++        if (value && !dependsOnCustomPropertiesOnlySummit(downcast<CSSCustomPropertyValue>(*value)))
++            return;
++        values.append(WTF::move(value));
++    }
++    cache.addCustomPropertiesSummit({ key.hash, WTF::move(key.inherited), WTF::move(key.nonInherited), WTF::move(values), m_state->style().inheritedCustomProperties() });
++}
++#endif
++
+ void Builder::applyCustomProperties()
+ {
++#if USE(SUMMIT)
++    if (m_state->m_allCustomPropertiesAppliedSummit)
++        return;
++#endif
+     for (auto& [name, value] : m_cascade.customProperties()) {
+         if (m_state->m_appliedCustomProperties.contains(name))
+             continue;
+@@ -241,6 +359,10 @@ void Builder::applyCustomProperties()
+ 
+ void Builder::applyCustomProperty(const AtomString& name)
+ {
++#if USE(SUMMIT)
++    if (m_state->m_allCustomPropertiesAppliedSummit)
++        return;
++#endif
+     if (m_state->m_appliedCustomProperties.contains(name))
+         return;
+ 
+@@ -277,10 +399,15 @@ void Builder::applyCustomPropertyFromCallingContext(const AtomString& name)
+ 
+ void Builder::applyCustomPropertyImpl(const AtomString& name, const PropertyCascade::Property& property)
+ {
+-    if (!property.cssValue[SelectorChecker::MatchDefault])
++#if USE(SUMMIT)
++    RefPtr value = customPropertyValueSummit(property, m_state->style());
++#else
++    RefPtr value = property.cssValue[SelectorChecker::MatchDefault];
++#endif
++    if (!value)
+         return;
+ 
+-    Ref customPropertyValue = downcast<CSSCustomPropertyValue>(*property.cssValue[SelectorChecker::MatchDefault]);
++    Ref customPropertyValue = downcast<CSSCustomPropertyValue>(value.releaseNonNull());
+ 
+     // https://drafts.csswg.org/css-values-5/#guarded
+     auto guard = m_state->guardSubstitutionContext({ SubstitutionContext::Type::Property, name });
+@@ -372,7 +499,11 @@ bool Builder::applyRollbackCascadeCustomProperty(const PropertyCascade& rollback
+         return false;
+ 
+     auto& rollbackProperty = iterator->value;
++#if USE(SUMMIT)
++    if (RefPtr value = customPropertyValueSummit(rollbackProperty, m_state->style())) {
++#else
+     if (RefPtr value = rollbackProperty.cssValue[SelectorChecker::MatchDefault]) {
++#endif
+         Ref customPropertyValue = downcast<CSSCustomPropertyValue>(*value);
+ 
+         BuilderStatePropertyScope levelScope(m_state, &rollbackProperty);
+diff --git a/Source/WebCore/style/StyleBuilder.h b/Source/WebCore/style/StyleBuilder.h
+index daaafd797b8b8df2b3e0a4e16a0bf0175ab31913..e51555802fa17551325935bf116b8f54013f70d3 100644
+--- a/Source/WebCore/style/StyleBuilder.h
++++ b/Source/WebCore/style/StyleBuilder.h
+@@ -40,6 +40,10 @@ struct CSSCustomPropertySyntax;
+ namespace Style {
+ 
+ class CustomProperty;
++#if USE(SUMMIT)
++class CustomPropertyData;
++class MatchedDeclarationsCache;
++#endif
+ 
+ class Builder {
+     WTF_MAKE_TZONE_ALLOCATED(Builder);
+@@ -51,6 +55,17 @@ public:
+     void applyTopPriorityProperties();
+     void applyHighPriorityProperties();
+     void applyNonHighPriorityProperties();
++#if USE(SUMMIT)
++    // Before the first property: takes all inherited custom properties from the cache, or returns the key under which
++    // rememberCustomPropertiesSummit() puts them there after the last one. No key: they can't be shared.
++    struct CustomPropertiesKeySummit {
++        unsigned hash;
++        Ref<const CustomPropertyData> inherited;
++        Ref<const CustomPropertyData> nonInherited;
++    };
++    std::optional<CustomPropertiesKeySummit> takeCustomPropertiesSummit(const MatchedDeclarationsCache&);
++    void rememberCustomPropertiesSummit(MatchedDeclarationsCache&, CustomPropertiesKeySummit&&);
++#endif
+     void adjustAfterApplying();
+ 
+     // Inherits the properties that inherit in highlight pseudo-elements from the corresponding
 diff --git a/Source/WebCore/style/StyleBuilderCustom.h b/Source/WebCore/style/StyleBuilderCustom.h
 index a597c9ed2f0a2009e0a919b61f9c2a8fd084045a..fbe608a8841fcf59956c8fb1d9bcd0c79a5b4322 100644
 --- a/Source/WebCore/style/StyleBuilderCustom.h
@@ -158082,6 +158418,35 @@ index a597c9ed2f0a2009e0a919b61f9c2a8fd084045a..fbe608a8841fcf59956c8fb1d9bcd0c7
  
          switch (ident) {
          case CSSValueID::XxSmall:
+diff --git a/Source/WebCore/style/StyleBuilderState.cpp b/Source/WebCore/style/StyleBuilderState.cpp
+index ca75f7324824042483b19872966f358b1e7ddb08..0f05f0d3f2c8a3466001055c1c98bc3694dfbacf 100644
+--- a/Source/WebCore/style/StyleBuilderState.cpp
++++ b/Source/WebCore/style/StyleBuilderState.cpp
+@@ -306,6 +306,10 @@ AtomString BuilderState::customPropertyName() const
+     if (cssPropertyID() != CSSPropertyID::Custom)
+         return nullAtom();
+     RefPtr customPropertyValue = dynamicDowncast<CSSCustomPropertyValue>(m_currentProperty->cssValue[SelectorChecker::MatchDefault]);
++#if USE(SUMMIT)
++    if (!customPropertyValue) // Declared in a :link rule only.
++        customPropertyValue = dynamicDowncast<CSSCustomPropertyValue>(m_currentProperty->cssValue[SelectorChecker::MatchLink]);
++#endif
+     return customPropertyValue ? customPropertyValue->name() : nullAtom();
+ }
+ 
+diff --git a/Source/WebCore/style/StyleBuilderState.h b/Source/WebCore/style/StyleBuilderState.h
+index 80b88bff793b143723b641e675d336a3ab0edb56..b0fc0adf973f7c956e04786c81dd8c77d7a40225 100644
+--- a/Source/WebCore/style/StyleBuilderState.h
++++ b/Source/WebCore/style/StyleBuilderState.h
+@@ -305,6 +305,9 @@ private:
+     CSSToLengthConversionData m_cssToLengthConversionData;
+ 
+     HashSet<AtomString> m_appliedCustomProperties;
++#if USE(SUMMIT)
++    bool m_allCustomPropertiesAppliedSummit { false };
++#endif
+     GuardedSubstitutionContexts m_guardedSubstitutionContexts;
+     WTF::BitSet<cssPropertyIDEnumValueCount> m_inProgressProperties;
+     WTF::BitSet<cssPropertyIDEnumValueCount> m_invalidAtComputedValueTimeProperties;
 diff --git a/Source/WebCore/style/StyleDifference.cpp b/Source/WebCore/style/StyleDifference.cpp
 index 7967199a489d40f292424dd08f89247dbb4dae15..a3e22efc300172505867db3f94f0dc1cc89c9d63 100644
 --- a/Source/WebCore/style/StyleDifference.cpp
@@ -158510,7 +158875,7 @@ index 7649e942d5e0eadfde2bf7fafc45b7f3a600ba84..0b833ff14d6fc482168874dd2e9062f0
          fontDescription.setKeywordSizeFromIdentifier(CSSValueID::Medium);
          int size = fontSizeForKeyword(CSSValueID::Medium, false, document);
 diff --git a/Source/WebCore/style/StyleResolver.cpp b/Source/WebCore/style/StyleResolver.cpp
-index 4437723e3b2c7d7a2103591f9542469747bd3326..6ee29caa9963fbd066cff50f55b9b6a02b2b7c98 100644
+index 4437723e3b2c7d7a2103591f9542469747bd3326..2d54ef4f2f522d759da62773476cd3cd7a2a1d24 100644
 --- a/Source/WebCore/style/StyleResolver.cpp
 +++ b/Source/WebCore/style/StyleResolver.cpp
 @@ -30,6 +30,8 @@
@@ -158551,6 +158916,28 @@ index 4437723e3b2c7d7a2103591f9542469747bd3326..6ee29caa9963fbd066cff50f55b9b6a0
      style->setFontDescription(WTF::move(fontDescription));
  
      return style;
+@@ -835,6 +847,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+     if (builder.state().isBuildingHighlightStyle())
+         builder.applyHighlightInheritance();
+ 
++#if USE(SUMMIT)
++    auto customPropertiesKey = builder.takeCustomPropertiesSummit(matchedDeclarationsCache);
++#endif
++
+     // Top priority properties may affect resolution of high priority ones.
+     builder.applyTopPriorityProperties();
+ 
+@@ -849,6 +865,10 @@ void Resolver::applyMatchedProperties(State& state, const MatchResult& matchResu
+     }
+ 
+     builder.applyNonHighPriorityProperties();
++#if USE(SUMMIT)
++    if (customPropertiesKey)
++        builder.rememberCustomPropertiesSummit(matchedDeclarationsCache, WTF::move(*customPropertiesKey));
++#endif
+     builder.adjustAfterApplying();
+ 
+     setGlobalStateAfterApplyingProperties(builder.state());
 diff --git a/Source/WebCore/style/StyleResolver.h b/Source/WebCore/style/StyleResolver.h
 index a3d55b8e48d0e28a1bf5e01b04feb32019d3e985..44e98c4e9e32e759c07f5eadf4302b7de7cd726c 100644
 --- a/Source/WebCore/style/StyleResolver.h
