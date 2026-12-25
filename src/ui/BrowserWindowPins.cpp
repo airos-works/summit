@@ -293,8 +293,9 @@ void BrowserWindow::PinTab(int64 id, bool pinned, const std::string& space)
     if (pinned) {
         Pin pin;
         pin.url = tab->url;
-        // Not the "Loading…" of a tab just made: TitlePin has its title.
-        if (tab->hasPage || !tab->deferredURL.empty()) pin.pageTitle = tab->title;
+        // Not the "Loading…" of a tab just made, nor what a page that could
+        // not be loaded says: TitlePin has its title.
+        if ((tab->hasPage && tab->loadError.empty()) || !tab->deferredURL.empty()) pin.pageTitle = tab->title;
         pin.space = space.empty() ? ActiveSpace().id : space;
         if (tab->container) pin.container = ContainerNameOf(tab->container);
         std::string made, target;
@@ -357,7 +358,7 @@ void BrowserWindow::PinCurrentPage(int64 id)
 {
     const auto* tab = FindTabByID(id);
     if (!tab || tab->pinID.empty()) return;
-    const std::string pin = tab->pinID, url = tab->url, title = tab->title;
+    const std::string pin = tab->pinID, url = tab->url, title = tab->loadError.empty() ? tab->title : "";
     ChangePins("Use current page as pin", [&](PinMap& pins, const auto&) {
         const auto found = pins.find(pin);
         if (found == pins.end()) return false;
