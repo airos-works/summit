@@ -37567,10 +37567,20 @@ index 619e7cea539d19fe3cff965e8853cf2f73793108..0960bf6bad1e794b6e3b2e84f937a2cb
              if (!context.mustMatchHostPseudoClass)
                  return false;
 diff --git a/Source/WebCore/css/ShorthandSerializer.cpp b/Source/WebCore/css/ShorthandSerializer.cpp
-index 9b01549c50484fac3d6b924b7cd67921bb32e650..fedb8baaf23645468a420b3cc8efaaa919e204cb 100644
+index 9b01549c50484fac3d6b924b7cd67921bb32e650..fd6fb865ef20b32c288dc4011816ffb2281c8ecf 100644
 --- a/Source/WebCore/css/ShorthandSerializer.cpp
 +++ b/Source/WebCore/css/ShorthandSerializer.cpp
-@@ -223,14 +223,35 @@ bool ShorthandSerializer::subsequentLonghandsHaveInitialValues(unsigned startInd
+@@ -167,6 +167,9 @@ private:
+     StylePropertyShorthand m_shorthand;
+     std::array<RefPtr<CSSValue>, maxShorthandLength> m_longhandValues;
+     String m_result;
++#if USE(SUMMIT)
++    bool m_isComputedMask { false };
++#endif
+     bool m_commonSerializationChecksSuppliedResult { false };
+ };
+ 
+@@ -223,14 +226,49 @@ bool ShorthandSerializer::subsequentLonghandsHaveInitialValues(unsigned startInd
      return true;
  }
  
@@ -37600,6 +37610,20 @@ index 9b01549c50484fac3d6b924b7cd67921bb32e650..fedb8baaf23645468a420b3cc8efaaa9
  
      ASSERT(m_shorthand.id() != CSSPropertyID::All);
  
++#if USE(SUMMIT)
++    if (m_shorthand.id() == CSSPropertyID::Mask) {
++        // The mask-border longhands are reset by a declaration, but are not
++        // layer components and cannot appear in a computed mask value.
++        static constexpr std::array layerProperties {
++            CSSPropertyID::MaskImage, CSSPropertyID::WebkitMaskPositionX, CSSPropertyID::WebkitMaskPositionY,
++            CSSPropertyID::MaskSize, CSSPropertyID::MaskRepeat, CSSPropertyID::MaskOrigin,
++            CSSPropertyID::MaskClip, CSSPropertyID::MaskComposite, CSSPropertyID::MaskMode
++        };
++        m_shorthand = StylePropertyShorthand(CSSPropertyID::Mask, std::span { layerProperties });
++        m_isComputedMask = true;
++    }
++
++#endif
 +    bool isGridTemplate = m_shorthand.id() == CSSPropertyID::GridTemplate;
      for (unsigned i = 0; i < length(); ++i) {
 -        auto longhandValue = properties.propertyValue(longhandProperty(i));
@@ -37607,6 +37631,46 @@ index 9b01549c50484fac3d6b924b7cd67921bb32e650..fedb8baaf23645468a420b3cc8efaaa9
          if (!longhandValue) {
              m_result = emptyString();
              return true;
+@@ -807,6 +845,11 @@ String ShorthandSerializer::serializeLayered() const
+     for (Ref value : longhandValues()) {
+         if (auto* valueList = dynamicDowncast<CSSValueList>(value.ptr()))
+             numLayers = std::max(valueList->length(), numLayers);
++#if USE(SUMMIT)
++        // The number of mask images determines the number of used layers.
++        if (m_isComputedMask)
++            break;
++#endif
+     }
+ 
+     StringBuilder result;
+@@ -815,6 +858,16 @@ String ShorthandSerializer::serializeLayered() const
+ 
+         for (unsigned j = 0; j < length(); j++) {
+             Ref value = longhandValue(j);
++#if USE(SUMMIT)
++            if (m_isComputedMask) {
++                // Repeat shorter longhand lists, including singletons, across the image layers.
++                if (RefPtr list = dynamicDowncast<CSSValueList>(value.ptr()); list && list->separator() == CSSValueList::ValueSeparator::Comma && list->length())
++                    layerValues.set(j, protect(list->item(i % list->length())));
++                else
++                    layerValues.set(j, value.ptr());
++                continue;
++            }
++#endif
+             if (RefPtr valueList = dynamicDowncast<CSSValueList>(value.ptr()))
+                 layerValues.set(j, protect(valueList->item(i)));
+             else {
+@@ -867,6 +920,10 @@ String ShorthandSerializer::serializeLayered() const
+                 } else {
+                     // Always serialize positions to at least 2 values.
+                     // https://drafts.csswg.org/css-values-4/#position-serialization
++#if USE(SUMMIT)
++                    if (m_isComputedMask && !layerValues.skip(j))
++                        layerValues.skip(j - 1) = false;
++#endif
+                     if (!layerValues.skip(j - 1))
+                         layerValues.skip(j) = false;
+                 }
 diff --git a/Source/WebCore/css/html.css b/Source/WebCore/css/html.css
 index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..d009f1f3e0e6d9d91c3f1f19e21f8ec13bfb7dc8 100644
 --- a/Source/WebCore/css/html.css
@@ -156258,7 +156322,7 @@ index 940f08feb1ea72d752eb91bc5e1a2b469d5b03d9..b19711639540f6c0d5d96c965a740d02
  {
      // Extension stylesheets may mutate in the middle of a style update when resource loading triggers
 diff --git a/Source/WebCore/style/StyleExtractor.cpp b/Source/WebCore/style/StyleExtractor.cpp
-index 5811332e43cbd110ec592ac4639e5cb5f33dfeca..ed4cb9827fa19d0152aa4912fe9646824b44ca6b 100644
+index 5811332e43cbd110ec592ac4639e5cb5f33dfeca..65b8067d94d67a76787f9595aee44e00368e5773 100644
 --- a/Source/WebCore/style/StyleExtractor.cpp
 +++ b/Source/WebCore/style/StyleExtractor.cpp
 @@ -58,6 +58,13 @@
@@ -156287,6 +156351,16 @@ index 5811332e43cbd110ec592ac4639e5cb5f33dfeca..ed4cb9827fa19d0152aa4912fe964682
  
      auto hasValidStyle = [&] {
          auto shorthand = shorthandForProperty(propertyID);
+@@ -510,6 +522,9 @@ WTF::String Extractor::propertyValueSerialization(CSSPropertyID propertyID, cons
+         case CSSPropertyID::GridArea:
+         case CSSPropertyID::GridColumn:
+         case CSSPropertyID::GridRow:
++#if USE(SUMMIT)
++        case CSSPropertyID::Mask:
++#endif
+         case CSSPropertyID::GridTemplate:
+             return true;
+         default:
 diff --git a/Source/WebCore/style/StyleInvalidator.cpp b/Source/WebCore/style/StyleInvalidator.cpp
 index 655efbe8ea8b73811fb62c6de492322519ff4d34..94dffd022783375bb8f7bd5af581513195074c17 100644
 --- a/Source/WebCore/style/StyleInvalidator.cpp
