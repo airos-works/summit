@@ -254527,10 +254527,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c9eef2de9f44f7a21c49c06f3468c632ddad5b6
+index 0000000000000000000000000000000000000000..c4dd35ff7233bb68f805799fa732e59da516786b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,1139 @@
+@@ -0,0 +1,1147 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -254643,6 +254643,9 @@ index 0000000000000000000000000000000000000000..0c9eef2de9f44f7a21c49c06f3468c63
 +//
 +// This has to go up when the same rules are translated differently (WebExtensionDeclarativeNetRequestRulesHaiku.cpp).
 +constexpr unsigned translationVersion = 1;
++// The same for rules with allowAllRequests alone: lists without them stay as they are. 2: a rule for some sites allowed
++// everything on all sites.
++constexpr unsigned allowAllRequestsVersion = 2;
 +constexpr auto withoutSessionRules = "-0"_s;
 +constexpr auto keptInfoSuffix = ".json"_s;
 +
@@ -254841,6 +254844,11 @@ index 0000000000000000000000000000000000000000..0c9eef2de9f44f7a21c49c06f3468c63
 +            digest.addBytes(asBytes(text.span16()));
 +    };
 +    addNumber(*rules, translationVersion);
++    if (std::ranges::any_of(sources, [](auto& source) { return source.json.contains("allowAllRequests"_s); })) {
++        addNumber(*rules, allowAllRequestsVersion);
++        // Nor is an earlier list of them used until the new one is ready.
++        addNumber(*choices, allowAllRequestsVersion);
++    }
 +    addNumber(*rules, API::ContentRuleListStore::CurrentContentRuleListFileVersion);
 +    addNumber(*rules, reportMatchedRules);
 +    addNumber(*rules, hosts ? hosts->size() : -1);
@@ -260139,10 +260147,10 @@ index 0000000000000000000000000000000000000000..760405acc242fa75609bcba391bfdc1c
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfdaa2824260f606a86a5b426fb4363dce1dedfb
+index 0000000000000000000000000000000000000000..1877137bb436bbce154919f46a8a5a88bb6d1202
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
-@@ -0,0 +1,694 @@
+@@ -0,0 +1,726 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionDeclarativeNetRequestRulesHaiku.h"
@@ -260586,7 +260594,19 @@ index 0000000000000000000000000000000000000000..cfdaa2824260f606a86a5b426fb4363d
 +    Vector<Ref<JSON::Object>> triggers;
 +    if (kind == Kind::AllowAllRequests) {
 +        // Whole documents: stop this extension's later rules for every load
-+        // whose top (main_frame) or frame (sub_frame) URL matches the filter.
++        // whose top (main_frame) or frame (sub_frame) URL matches the filter
++        // and the request domains. A condition that cannot be told from that
++        // URL must never be left out: the rule would allow everything on
++        // other sites too. Then no whole document is allowed.
++        auto has = [&](std::initializer_list<ASCIILiteral> keys) {
++            return std::ranges::any_of(keys, [&](auto key) { return !!condition->getValue(key); });
++        };
++        const bool dependsOnMethod = has({ "requestMethods"_s, "excludedRequestMethods"_s });
++        const bool hasFilter = has({ "urlFilter"_s, "regexFilter"_s });
++        const bool hasDomains = has({ "requestDomains"_s });
++        const bool hasExcludedDomains = has({ "excludedRequestDomains"_s });
++        const bool knownFromURL = !dependsOnMethod && !(hasFilter && hasDomains) // one condition of each type is all a trigger has
++            && !has({ "initiatorDomains"_s, "domains"_s, "excludedInitiatorDomains"_s, "excludedDomains"_s, "domainType"_s });
 +        auto names = condition->getArray("resourceTypes"_s);
 +        if (!names || !names->length())
 +            return makeUnexpected("allowAllRequests needs resourceTypes main_frame and/or sub_frame."_s);
@@ -260596,15 +260616,32 @@ index 0000000000000000000000000000000000000000..cfdaa2824260f606a86a5b426fb4363d
 +                return makeUnexpected("allowAllRequests only applies to main_frame and sub_frame."_s);
 +            Ref documentTrigger = JSON::Object::create();
 +            documentTrigger->setString("url-filter"_s, ".*"_s);
-+            Ref urls = JSON::Array::create();
-+            for (auto& pattern : filter->patterns)
-+                urls->pushString(pattern.impl());
-+            Ref group = JSON::Object::create();
-+            group->setString("type"_s, name == "main_frame"_s ? "if-top-url"_s : "if-frame-url"_s);
-+            group->setArray("urls"_s, WTF::move(urls));
-+            group->setBoolean("case-sensitive"_s, filter->caseSensitive);
++            const bool isTop = name == "main_frame"_s;
 +            Ref documentGroups = JSON::Array::create();
-+            documentGroups->pushObject(WTF::move(group));
++            auto addDocumentGroup = [&](ASCIILiteral type, Ref<JSON::Array>&& urls, bool caseSensitive) {
++                Ref group = JSON::Object::create();
++                group->setString("type"_s, type);
++                group->setArray("urls"_s, WTF::move(urls));
++                group->setBoolean("case-sensitive"_s, caseSensitive);
++                documentGroups->pushObject(WTF::move(group));
++            };
++            if (hasDomains) {
++                auto domains = domainPatterns(*condition, "requestDomains"_s);
++                if (!domains)
++                    return makeUnexpected(domains.error());
++                addDocumentGroup(isTop ? "if-top-url"_s : "if-frame-url"_s, WTF::move(*domains), false);
++            } else {
++                Ref urls = JSON::Array::create();
++                for (auto& pattern : filter->patterns)
++                    urls->pushString(pattern.impl());
++                addDocumentGroup(isTop ? "if-top-url"_s : "if-frame-url"_s, WTF::move(urls), filter->caseSensitive);
++            }
++            if (hasExcludedDomains) {
++                auto domains = domainPatterns(*condition, "excludedRequestDomains"_s);
++                if (!domains)
++                    return makeUnexpected(domains.error());
++                addDocumentGroup(isTop ? "unless-top-url"_s : "unless-frame-url"_s, WTF::move(*domains), false);
++            }
 +            documentTrigger->setArray("url-conditions"_s, WTF::move(documentGroups));
 +            if (name == "sub_frame"_s) {
 +                Ref context = JSON::Array::create();
@@ -260618,9 +260655,11 @@ index 0000000000000000000000000000000000000000..cfdaa2824260f606a86a5b426fb4363d
 +                Ref childDocument = JSON::Array::create();
 +                childDocument->pushString("child-document"_s);
 +                frameTrigger->setArray("resource-type"_s, WTF::move(childDocument));
-+                triggers.append(WTF::move(frameTrigger));
++                if (!dependsOnMethod)
++                    triggers.append(WTF::move(frameTrigger));
 +            }
-+            triggers.append(WTF::move(documentTrigger));
++            if (knownFromURL)
++                triggers.append(WTF::move(documentTrigger));
 +        }
 +    } else if (condition->getValue("requestMethods"_s) || condition->getValue("excludedRequestMethods"_s)) {
 +        // WebCore matches one method per trigger: excludedRequestMethods is
@@ -260827,7 +260866,8 @@ index 0000000000000000000000000000000000000000..cfdaa2824260f606a86a5b426fb4363d
 +                return makeUnexpected("Native DNR translation size limit exceeded."_s);
 +        }
 +    }
-+    result.ruleCount = rules.size();
++    // Rules may match nothing here, and a list needs an entry.
++    result.ruleCount = output->length() ? rules.size() : 0;
 +    result.tabs = copyToVector(tabs);
 +    std::ranges::sort(result.tabs);
 +    result.json = output->toJSONString();
