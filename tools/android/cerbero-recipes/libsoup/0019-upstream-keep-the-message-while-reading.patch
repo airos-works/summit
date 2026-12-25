@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patrick Griffis <pgriffis@igalia.com>
+Date: Fri, 04 Sep 2026 19:34:38 +0000
+Subject: http2: Keep the message alive across io_run_until in run_until_read
+
+io_run_until() took and released its own reference on the SoupMessage,
+implying the message can be destroyed as a side effect of running I/O.
+But soup_client_message_io_http2_run_until_read() kept using the message
+and its SoupHTTP2MessageData after the call with no reference of its own,
+so a server GOAWAY that tore the message down during the run left it
+touching freed memory.
+
+Move the reference up into run_until_read(), which is the frame that
+outlives the I/O run, and re-fetch the message data afterwards since it
+may have been freed. io_run_until() no longer needs its own ref.
+
+Fixes #526
+
+(cherry picked from commit 5ac39654c8d8560a2765ea813ec493cf058521e7)
+---
+ libsoup/http2/soup-client-message-io-http2.c | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index d39f7189..16bce377 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -1958,8 +1958,6 @@ io_run_until (SoupClientMessageIOHTTP2 *io,
+ 		return FALSE;
+ 	}
+ 
+-	g_object_ref (msg);
+-
+ 	while (progress && get_io_data (msg) == io && !data->paused && !data->error && data->state < state)
+                 progress = io_run (data, cancellable, &my_error);
+ 
+@@ -1973,7 +1971,6 @@ io_run_until (SoupClientMessageIOHTTP2 *io,
+ 
+ 	if (data->error) {
+                 g_propagate_error (error, g_steal_pointer (&data->error));
+-		g_object_unref (msg);
+ 		return FALSE;
+         }
+ 
+@@ -1981,13 +1978,11 @@ io_run_until (SoupClientMessageIOHTTP2 *io,
+ 		g_set_error_literal (error, G_IO_ERROR,
+ 				     G_IO_ERROR_CANCELLED,
+ 				     _("Operation was cancelled"));
+-		g_object_unref (msg);
+ 		return FALSE;
+ 	}
+ 
+ 	done = data->state >= state;
+ 
+-	g_object_unref (msg);
+ 	return done;
+ }
+ 
+@@ -1998,13 +1993,20 @@ soup_client_message_io_http2_run_until_read (SoupClientMessageIO  *iface,
+                                              GError              **error)
+ {
+         SoupClientMessageIOHTTP2 *io = (SoupClientMessageIOHTTP2 *)iface;
+-        SoupHTTP2MessageData *data = get_data_for_message (io, msg);
++        SoupHTTP2MessageData *data;
+         GError *my_error = NULL;
+ 
+-        if (io_run_until (io, msg, STATE_READ_DATA, cancellable, &my_error))
++        /* Running I/O may complete or cancel the message */
++        g_object_ref (msg);
++
++        if (io_run_until (io, msg, STATE_READ_DATA, cancellable, &my_error)) {
++                g_object_unref (msg);
+                 return TRUE;
++        }
+ 
+-        if (get_io_data (msg) == io) {
++        /* The message data may have been freed while running I/O */
++        data = get_data_for_message (io, msg);
++        if (data && get_io_data (msg) == io) {
+                 if (soup_http2_message_data_can_be_restarted (data, my_error))
+                         data->item->state = SOUP_MESSAGE_RESTARTING;
+                 else
+@@ -2014,6 +2016,7 @@ soup_client_message_io_http2_run_until_read (SoupClientMessageIO  *iface,
+         }
+ 
+         g_propagate_error (error, my_error);
++        g_object_unref (msg);
+ 
+         return FALSE;
+ }
