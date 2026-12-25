@@ -1,4 +1,5 @@
 #pragma once
+#include "core/TabStrip.h"
 #include <Button.h>
 #include <Message.h>
 #include <Messenger.h>
@@ -564,6 +565,11 @@ private:
     std::vector<TabGroupLabel> fGroups;
     // How far the unpinned tabs are scrolled, in pixels.
     float fScroll = 0;
+    // While fHeldWidth holds: the arrows stay, and the tabs may stay scrolled
+    // this far, with empty room after the last one.
+    HeldTabWidth fHeldWidth;
+    bool fHeldOverflow = false;
+    float fHeldScroll = 0;
     // An arrow held down, or a drag held past an end: -1 left, 1 right.
     int fRepeatDirection = 0;
     bigtime_t fRepeatStarted = 0;

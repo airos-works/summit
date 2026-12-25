@@ -1,5 +1,6 @@
 // The order of a window's tabs, pinned tabs and tab groups (TabStrip.h).
 #include "core/TabStrip.h"
+#include <cmath>
 #include <iostream>
 
 using namespace summit;
@@ -288,6 +289,31 @@ int main()
         loose.Insert(3, 5);
         loose.PutBack(3, place, 2);
         Expect(!loose.Find(3)->group && loose.groups.size() == 1 && loose.Members(loose.groups[0].id).size() == 4, "not into another group");
+    }
+    {
+        // Tabs closed one after the other (#930): 1000 wide, 10 tabs.
+        HeldTabWidth held;
+        held.Counted(10);
+        auto check = [&](double got, double expected, const char* what) {
+            if (std::abs(got - expected) < 0.001) return;
+            std::cerr << "FAIL: " << what << ": " << got << '\n';
+            ++failures;
+        };
+        check(held.Width(100, 0, 10), 100, "nothing held");
+        held.Closing(100);
+        held.Counted(9);
+        check(held.Width(111.1, 0, 9), 100, "a tab in the middle closed");
+        check(held.Width(50, 0, 9), 50, "a narrower window");
+        // The last one, which ended at 900.
+        held.Closing(100, 900);
+        held.Counted(8);
+        check(held.Width(125, 0, 8), 112.5, "the last tab closed");
+        check(held.Width(125, 100, 8), 100, "with a label");
+        held.Counted(9);
+        check(held.Width(111.1, 0, 9), 111.1, "a new tab");
+        held.Closing(100);
+        if (!held.Release() || held.Release()) check(1, 0, "released once");
+        check(held.Width(125, 0, 8), 125, "the pointer left");
     }
     if (!failures) std::cout << "TabStrip tests passed\n";
     return failures != 0;

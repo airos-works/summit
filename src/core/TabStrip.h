@@ -151,4 +151,28 @@ private:
     void Leave(Tab&, size_t index);
 };
 
+// Tabs side by side keep their width while the pointer closes one after the
+// other, so that the next tab's cross comes under it (#930). After the last
+// one of the row the others grow to where it ended, which puts the cross of
+// the new last one there. Released when the pointer leaves the row, and by a
+// new tab.
+class HeldTabWidth {
+public:
+    // A click closes a tab of this width; end: of the last tab, where it ends
+    // from the start of the row (0 for the others).
+    void Closing(double width, double end = 0) { fWidth = width; fEnd = end; }
+    bool Held() const { return fWidth > 0; }
+    // The window's tabs were counted anew.
+    void Counted(size_t tabs);
+    // Whether the width changes with it.
+    bool Release();
+    // For the row's tabs, which share it with labels of the length `labels`;
+    // natural: their width without this.
+    double Width(double natural, double labels, size_t tabs) const;
+
+private:
+    double fWidth = 0, fEnd = 0;
+    size_t fTabs = 0;
+};
+
 } // namespace summit

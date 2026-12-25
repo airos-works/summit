@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 
 namespace summit {
 
@@ -647,6 +648,24 @@ void TabStrip::Load(const WindowSession& session, const std::vector<int64_t>& id
             folder && folder <= folders.size() ? folders[folder - 1].id : 0 });
     }
     Normalize();
+}
+
+void HeldTabWidth::Counted(size_t tabs)
+{
+    if (tabs > fTabs) Release();
+    fTabs = tabs;
+}
+
+bool HeldTabWidth::Release()
+{
+    fEnd = 0;
+    return std::exchange(fWidth, 0) > 0;
+}
+
+double HeldTabWidth::Width(double natural, double labels, size_t tabs) const
+{
+    if (!fWidth || !tabs) return natural;
+    return std::min(natural, fEnd ? std::max(fWidth, (fEnd - labels) / tabs) : fWidth);
 }
 
 } // namespace summit

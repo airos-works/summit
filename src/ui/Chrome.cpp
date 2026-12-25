@@ -1025,6 +1025,7 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
         for (const auto& tab : tabs) if (IndexOf(tab.id) < 0) opened.push_back(tab.id);
     const bool selectionChanged = !fHadTabs || selected != fSelected;
     fTabs = std::move(tabs); fSelected = selected;
+    fHeldWidth.Counted(fTabs.size());
     fGroups = std::move(groups);
     NestTabs();
     fHadTabs = fHadTabs || !fTabs.empty();
@@ -1283,10 +1284,11 @@ TabStripView::Layout TabStripView::ComputeLayout() const
     const float minimum = std::ceil((haiku ? 72 : 80) * scale), maximum = 250 * scale;
     float available = std::max(minimum, right - left);
     layout.width = count ? std::min(maximum, (available - chips) / count) : maximum;
+    const bool overflows = count ? layout.width < minimum : chips > available;
     if (fVertical) {
         layout.width = Height() + 2;
         layout.overflow = place() > right;
-    } else if (count ? layout.width < minimum : chips > available) {
+    } else if (overflows || (fHeldWidth.Held() && fHeldOverflow)) {
         layout.overflow = true;
         layout.scrollLeft = BRect(left, bounds.top, left + arrow - 1, bounds.bottom);
         layout.scrollRight = BRect(right - arrow, bounds.top, right - 1, bounds.bottom);
@@ -1295,7 +1297,10 @@ TabStripView::Layout TabStripView::ComputeLayout() const
         available = std::max(minimum, right - left);
         // As many whole tabs as fit, so that an arrow steps by whole tabs.
         layout.width = available / std::max(1.0f, std::floor(available / minimum));
-    }
+        // Only until the pointer leaves: once they fit, as below.
+        if (const float each = count ? std::min(maximum, (available - chips) / count) : 0; !overflows && each > layout.width)
+            layout.width = float(fHeldWidth.Width(each, chips, count));
+    } else layout.width = std::max(minimum, float(fHeldWidth.Width(layout.width, chips, count)));
     const BRect foot = FootRect(), cards = CardsRect();
     layout.area = fVertical ? BRect(0, left, bounds.right, cards.IsValid() ? cards.top - 1 : foot.IsValid() ? foot.top - 1 : bounds.bottom)
         : BRect(left, bounds.top, left + available - 1, bounds.bottom);
@@ -1412,7 +1417,7 @@ float TabStripView::MaxScroll() const
 {
     const Layout layout = ComputeLayout();
     if (!layout.overflow) return 0;
-    return std::max(0.0f, layout.contentWidth - Span(layout.area));
+    return std::max({0.0f, layout.contentWidth - Span(layout.area), fHeldWidth.Held() ? fHeldScroll : 0.0f});
 }
 void TabStripView::ScrollTo(float offset)
 {
@@ -2714,6 +2719,13 @@ void TabStripView::MouseDown(BPoint point)
         // Pinned tabs have no close box; a middle click unloads and resets
         // them (#632, the window decides).
         const bool close = (!fTabs[i].pinned && CloseRect(i).Contains(point)) || (buttons & B_TERTIARY_MOUSE_BUTTON);
+        if (close && !fVertical && !fTabs[i].pinned) {
+            const Layout layout = ComputeLayout();
+            const bool last = layout.tabLeft[i] + layout.tabWidth[i] >= layout.contentWidth - 1;
+            fHeldWidth.Closing(layout.width, last ? layout.contentWidth - fScroll : 0);
+            fHeldOverflow = layout.overflow;
+            fHeldScroll = last ? fScroll - layout.width : fScroll;
+        }
         BMessage message(close ? kCloseTab : kSelectTab);
         message.AddInt64("id", fTabs[i].id);
         Window()->PostMessage(&message);
@@ -2895,6 +2907,10 @@ void TabStripView::DrawPageDrop(const Layout& layout)
 
 void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
+    if ((transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW) && fHeldWidth.Release()) {
+        fScroll = std::clamp(fScroll, 0.0f, MaxScroll());
+        Invalidate();
+    }
     if (drag) {
         const bool over = transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW;
         const bool pages = drag->HasRef("refs") || drag->HasString("summit:url") || drag->HasData("text/uri-list", B_MIME_TYPE)
