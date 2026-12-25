@@ -42683,7 +42683,7 @@ index ef1ce33c97f4d93f26e795d10d263d2acdbbf048..e6646410b8a61fc94232b197efb538da
          }
      }
 diff --git a/Source/WebCore/dom/EventDispatcher.cpp b/Source/WebCore/dom/EventDispatcher.cpp
-index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..0e63e80e3c529fe6d177d12d1f8e5ef7b5e7c110 100644
+index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab2f60f375 100644
 --- a/Source/WebCore/dom/EventDispatcher.cpp
 +++ b/Source/WebCore/dom/EventDispatcher.cpp
 @@ -35,7 +35,15 @@
@@ -42702,7 +42702,17 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..0e63e80e3c529fe6d177d12d1f8e5ef7
  #include "InputEvent.h"
  #include "KeyboardEvent.h"
  #include "LocalFrame.h"
-@@ -65,6 +73,25 @@ void EventDispatcher::dispatchScopedEvent(Node& node, Event& event)
+@@ -51,6 +59,9 @@
+ #include "TouchEvent.h"
+ #include "page/LocalDOMWindow.h"
+ #include <wtf/Scope.h>
++#if USE(SUMMIT)
++#include <wtf/SetForScope.h>
++#endif
+ #include <wtf/UniqueRef.h>
+ #include <wtf/text/TextStream.h>
+ 
+@@ -65,6 +76,25 @@ void EventDispatcher::dispatchScopedEvent(Node& node, Event& event)
      ScopedEventQueue::singleton().enqueueEvent({ event, *target });
  }
  
@@ -42728,7 +42738,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..0e63e80e3c529fe6d177d12d1f8e5ef7
  static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPath& path)
  {
      if (path.isEmpty())
-@@ -72,6 +99,15 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
+@@ -72,6 +102,15 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
  
      // Non-bubbling events call only one default event handler, the one for the target.
      Ref rootNode { *path.contextAt(0).node() };
@@ -42744,7 +42754,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..0e63e80e3c529fe6d177d12d1f8e5ef7
      rootNode->defaultEventHandler(event);
  
      if (event.defaultHandled() || !event.bubbles() || event.defaultPrevented())
-@@ -83,6 +119,21 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
+@@ -83,6 +122,21 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
          if (eventContext.isWindowContext())
              continue;
          Ref currentNode { *eventContext.node() };
@@ -42766,7 +42776,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..0e63e80e3c529fe6d177d12d1f8e5ef7
          currentNode->defaultEventHandler(event);
          if (event.defaultPrevented() || event.defaultHandled())
              return;
-@@ -213,6 +264,12 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
+@@ -213,6 +267,12 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
      Ref document = node.document();
      RefPtr protectedView { document->view() };
  
@@ -42778,6 +42788,35 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..0e63e80e3c529fe6d177d12d1f8e5ef7
 +#endif
      auto typeInfo = eventNames().typeInfoForEvent(event.type());
      auto listenerCounts = eventListenerCounts(document, event);
+ 
+@@ -305,7 +365,28 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
+         // We should research this, and remove this code if possible.
+         RefPtr finalTarget = event.target();
+         event.setTarget(RefPtr { EventPath::eventTargetRespectingTargetRules(node) });
++#if USE(SUMMIT)
++        // Node dispatches DOMActivate synchronously as the click's default
++        // handler. A listener may already have moved the target. Use the
++        // original click path for activation only, leaving listener delivery
++        // and composedPath() on the DOMActivate event's own path.
++        ASSERT(isMainThread());
++        struct ClickDefaultAction {
++            const Event& click;
++            const EventPath& path;
++        };
++        static const ClickDefaultAction* currentClick;
++        if (typeInfo.type() == EventType::click && is<MouseEvent>(event)) {
++            const ClickDefaultAction action { event, eventPath.get() };
++            SetForScope clickScope { currentClick, &action };
++            callDefaultEventHandlersInBubblingOrder(event, action.path);
++        } else if (currentClick && event.type() == eventNames().DOMActivateEvent && event.underlyingEvent() == &currentClick->click)
++            callDefaultEventHandlersInBubblingOrder(event, currentClick->path);
++        else
++            callDefaultEventHandlersInBubblingOrder(event, eventPath);
++#else
+         callDefaultEventHandlersInBubblingOrder(event, eventPath);
++#endif
+         event.setTarget(WTF::move(finalTarget));
+     }
  
 diff --git a/Source/WebCore/dom/EventInterfaces.in b/Source/WebCore/dom/EventInterfaces.in
 index 5bce1bc1976ccd3d04f9082adda5c1bad7bc0f8e..83d3f5051782b63f7a137e5ff6e59226d54f38c1 100644
