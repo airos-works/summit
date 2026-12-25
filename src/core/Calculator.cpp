@@ -62,6 +62,7 @@ private:
             if (Take("+")) { auto right = Product(); if (!right) return std::nullopt; *value += *right; }
             else if (Take("-") || Take("\xe2\x88\x92")) { auto right = Product(); if (!right) return std::nullopt; *value -= *right; }
             else break;
+            if (!std::isfinite(*value)) return std::nullopt;
             fOperated = true;
         }
         return value;
@@ -69,49 +70,51 @@ private:
 
     std::optional<double> Product()
     {
-        auto value = Power();
+        auto value = Unary();
         while (value) {
             char op = 0;
-            if (Skip(), fText.substr(fPosition, 2) == "**") break; // a power, Power's
             if (Take("*") || Take("\xc3\x97")) op = '*';
             else if (Take("/") || Take("\xc3\xb7")) op = '/';
             else if (Take("%")) op = '%';
             else break;
-            auto right = Power();
+            auto right = Unary();
             if (!right) return std::nullopt;
             if (op == '*') *value *= *right;
             else if (op == '/') { if (*right == 0) return std::nullopt; *value /= *right; }
             else { if (*right == 0) return std::nullopt; *value = std::fmod(*value, *right); }
+            if (!std::isfinite(*value)) return std::nullopt;
             fOperated = true;
         }
         return value;
     }
 
+    // A power binds more tightly than a leading sign. Its exponent may
+    // itself have a sign and a power, as in 2^-2^2 = 2^(-(2^2)).
+    std::optional<double> Unary()
+    {
+        const bool negative = Take("-") || Take("\xe2\x88\x92");
+        if (!negative && !Take("+")) return Power();
+        if (++fDepth > 64) return std::nullopt;
+        auto value = Unary();
+        --fDepth;
+        if (value && negative) *value = -*value;
+        return value;
+    }
+
     std::optional<double> Power()
     {
-        auto base = Unary();
+        auto base = Primary();
         if (!base) return std::nullopt;
         if (Take("^") || Take("**")) {
             if (++fDepth > 64) return std::nullopt;
-            auto exponent = Power(); // right-associative
+            auto exponent = Unary();
             --fDepth;
             if (!exponent) return std::nullopt;
             fOperated = true;
-            return std::pow(*base, *exponent);
+            *base = std::pow(*base, *exponent);
+            if (!std::isfinite(*base)) return std::nullopt;
         }
         return base;
-    }
-
-    std::optional<double> Unary()
-    {
-        if (Take("-") || Take("\xe2\x88\x92")) {
-            if (++fDepth > 64) return std::nullopt;
-            auto value = Unary();
-            --fDepth;
-            return value ? std::optional<double>(-*value) : std::nullopt;
-        }
-        if (Take("+")) return Unary();
-        return Primary();
     }
 
     std::optional<double> Primary()
@@ -202,7 +205,9 @@ private:
             --fDepth;
             if (!argument || !Take(")")) return std::nullopt;
             fOperated = true;
-            return function.function(*argument);
+            const double result = function.function(*argument);
+            if (!std::isfinite(result)) return std::nullopt;
+            return result;
         }
         return std::nullopt;
     }
