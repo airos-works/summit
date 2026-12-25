@@ -1,0 +1,39 @@
+<!doctype html>
+<title>Testing reversed counter styles</title>
+<ol reversed><li>First</li><li>Second</li></ol>
+<script>
+function check(actual, expected) {
+    if (actual !== expected)
+        throw new Error("Got " + actual + ", expected " + expected);
+}
+try {
+    const list = document.querySelector("ol");
+    const reset = () => getComputedStyle(list).counterReset;
+    check(reset(), "reversed(list-item)");
+    list.setAttribute("start", "   -7xyz");
+    check(reset(), "reversed(list-item) -6");
+    list.start = -1;
+    check(reset(), "reversed(list-item) 0");
+    list.reversed = false;
+    check(reset(), "list-item -2");
+    list.reversed = true;
+    check(reset(), "reversed(list-item) 0");
+    list.setAttribute("start", "invalid");
+    check(reset(), "reversed(list-item)");
+    list.style.counterReset = "chapter REVERSED(Section) reversed(item) 0";
+    const expected = "chapter 0 reversed(Section) reversed(item) 0";
+    check(list.style.counterReset, expected);
+    check(reset(), expected);
+    list.start = 10;
+    check(reset(), expected);
+    list.style.counterReset = "";
+    check(reset(), "reversed(list-item) 11");
+    for (const value of ["reversed()", "reversed(none)", "reversed(foo bar)", "reversed(4)", "reversed(a) none", "reversed(a) 1.5"])
+        check(CSS.supports("counter-reset", value), false);
+    for (const property of ["counter-increment", "counter-set"])
+        check(CSS.supports(property, "reversed(chapter) 2"), false);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

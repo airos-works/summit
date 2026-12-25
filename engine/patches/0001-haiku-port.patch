@@ -10333,7 +10333,7 @@ index 42a08f454800d74ae105fa80b756742858002199..50f93b2e5b8a18ce00b3af0eac14ce25
      return true;
  }
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d21ccc2bf 100644
+index 2c48fbc2ad8b1392f8501544f8f03b37db982277..e67f8496e2d5fceccc76d03f304b924b8109041e 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -68,6 +68,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -10540,7 +10540,17 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d
  set(WebCore_IDL_FILES
      ${WebCore_NON_SVG_IDL_FILES}
      ${WebCore_SVG_IDL_FILES}
-@@ -2625,6 +2706,26 @@ if (USE_WOFF2)
+@@ -2411,6 +2492,9 @@ endif ()
+ list(APPEND WebCore_CSS_VALUE_KEYWORDS
+     ${WEBCORE_DIR}/css/SVGCSSValueKeywords.in
+ )
++if (USE_SUMMIT)
++    list(APPEND WebCore_CSS_VALUE_KEYWORDS ${WEBCORE_DIR}/css/SummitCSSValueKeywords.in)
++endif ()
+ 
+ if (ENABLE_WEBGL)
+     list(APPEND WebCore_SOURCES
+@@ -2625,6 +2709,26 @@ if (USE_WOFF2)
      list(APPEND WebCore_LIBRARIES WOFF2::dec)
  endif ()
  
@@ -10567,7 +10577,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d
  if (USE_XDGMIME)
      list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${THIRDPARTY_DIR}/xdgmime/src")
      list(APPEND WebCore_LIBRARIES xdgmime)
-@@ -3081,13 +3182,17 @@ add_custom_command(
+@@ -3081,13 +3185,17 @@ add_custom_command(
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/CSSValueKeywords.cpp)
  
  # Generate code and maps for CSS pseudo class & element selectors.
@@ -10586,7 +10596,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoClassAndCompatibilityElementMap.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoElementMap.cpp)
-@@ -3095,11 +3200,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
+@@ -3095,11 +3203,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.h)
  
  # Generate user agent styles
@@ -10603,7 +10613,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp)
  
-@@ -3120,6 +3229,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
+@@ -3120,6 +3232,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
  endif ()
  
  set(FEATURE_DEFINES_JAVASCRIPT "LANGUAGE_JAVASCRIPT ${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
@@ -10613,7 +10623,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d
  
  set(SETTINGS_TEMPLATES
      ${WEBCORE_DIR}/Scripts/SettingsTemplates/InternalSettingsGenerated.cpp.erb
-@@ -3353,6 +3465,19 @@ endif ()
+@@ -3353,6 +3468,19 @@ endif ()
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -10633,7 +10643,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3383,6 +3508,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3383,6 +3511,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -39736,25 +39746,36 @@ index 9b01549c50484fac3d6b924b7cd67921bb32e650..fd6fb865ef20b32c288dc4011816ffb2
                      if (!layerValues.skip(j - 1))
                          layerValues.skip(j) = false;
                  }
+diff --git a/Source/WebCore/css/SummitCSSValueKeywords.in b/Source/WebCore/css/SummitCSSValueKeywords.in
+new file mode 100644
+index 0000000000000000000000000000000000000000..b92b5c2a4093bc5bfcd614c8581783f9c03ab503
+--- /dev/null
++++ b/Source/WebCore/css/SummitCSSValueKeywords.in
+@@ -0,0 +1,2 @@
++// The counter-reset function from CSS Lists.
++reversed
 diff --git a/Source/WebCore/css/html.css b/Source/WebCore/css/html.css
-index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..da6b30b9992f0b5642bb1172f473e24c2e963f24 100644
+index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..358e06311821d48b04aa89b50c3119cdaa48327b 100644
 --- a/Source/WebCore/css/html.css
 +++ b/Source/WebCore/css/html.css
-@@ -287,6 +287,13 @@ caption {
+@@ -287,6 +287,16 @@ caption {
  
  /* lists */
  
 +#if defined(USE_SUMMIT) && USE_SUMMIT
-+/* Reversed lists still use the renderer's implicit descending counter. */
 +ol:not([reversed]), ul, menu {
 +    counter-reset: list-item;
++}
++
++ol[reversed] {
++    counter-reset: reversed(list-item);
 +}
 +#endif
 +
  ul, menu, dir {
      display: block;
      list-style-type: disc;
-@@ -534,6 +541,7 @@ input::-webkit-datetime-edit-fields-wrapper {
+@@ -534,6 +544,7 @@ input::-webkit-datetime-edit-fields-wrapper {
  
  input::-webkit-datetime-edit-year-field,
  input::-webkit-datetime-edit-month-field,
@@ -39762,7 +39783,7 @@ index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..da6b30b9992f0b5642bb1172f473e24c
  input::-webkit-datetime-edit-day-field,
  input::-webkit-datetime-edit-hour-field,
  input::-webkit-datetime-edit-minute-field,
-@@ -548,6 +556,7 @@ input::-webkit-datetime-edit-meridiem-field {
+@@ -548,6 +559,7 @@ input::-webkit-datetime-edit-meridiem-field {
  
  input::-webkit-datetime-edit-year-field:focus,
  input::-webkit-datetime-edit-month-field:focus,
@@ -39770,7 +39791,7 @@ index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..da6b30b9992f0b5642bb1172f473e24c
  input::-webkit-datetime-edit-day-field:focus,
  input::-webkit-datetime-edit-hour-field:focus,
  input::-webkit-datetime-edit-minute-field:focus,
-@@ -567,6 +576,7 @@ input::-webkit-datetime-edit-meridiem-field:focus {
+@@ -567,6 +579,7 @@ input::-webkit-datetime-edit-meridiem-field:focus {
  
  input[disabled]::-webkit-datetime-edit-year-field,
  input[disabled]::-webkit-datetime-edit-month-field,
@@ -39952,6 +39973,71 @@ index 62ad9b83705b9b26244393888c145f0f4fe61e4d..52a3901f6f35fe3e4297a42599d7d1fc
          return std::nullopt;
      };
  
+diff --git a/Source/WebCore/css/parser/CSSPropertyParserConsumer+Lists.cpp b/Source/WebCore/css/parser/CSSPropertyParserConsumer+Lists.cpp
+index 372268a61beca2d7a073243f0a0cdaa2aa959b2f..4ff65b5618f167f5316cece79f5af3d092a02d03 100644
+--- a/Source/WebCore/css/parser/CSSPropertyParserConsumer+Lists.cpp
++++ b/Source/WebCore/css/parser/CSSPropertyParserConsumer+Lists.cpp
+@@ -38,21 +38,46 @@
+ #include "CSSValueKeywords.h"
+ #include "CSSValueList.h"
+ #include "CSSValuePair.h"
++#if USE(SUMMIT)
++#include "CSSFunctionValue.h"
++#include "CSSPropertyParserConsumer+Primitives.h"
++#endif
+ 
+ namespace WebCore::CSSPropertyParserHelpers {
+ 
++#if USE(SUMMIT)
++static RefPtr<CSSValue> consumeCounter(CSSParserTokenRange& range, CSS::PropertyParserState& state, int defaultValue, bool allowReversed = false)
++#else
+ static RefPtr<CSSValue> consumeCounter(CSSParserTokenRange& range, CSS::PropertyParserState& state, int defaultValue)
++#endif
+ {
+     if (range.peek().id() == CSSValueID::None)
+         return consumeIdent(range);
+ 
+     CSSValueListBuilder list;
+     do {
++#if USE(SUMMIT)
++        bool reversed = allowReversed && range.peek().type() == FunctionToken && range.peek().functionId() == CSSValueID::Reversed;
++        RefPtr<CSSValue> counterName;
++        if (reversed) {
++            auto arguments = consumeFunction(range);
++            auto name = consumeCustomIdentExcluding(arguments, state, { CSSValueID::None });
++            if (!name || !arguments.atEnd())
++                return nullptr;
++            counterName = CSSFunctionValue::create(CSSValueID::Reversed, name.releaseNonNull());
++        } else
++            counterName = consumeCustomIdentExcluding(range, state, { CSSValueID::None });
++#else
+         auto counterName = consumeCustomIdent(range, state);
++#endif
+         if (!counterName)
+             return nullptr;
+         if (auto counterValue = CSSPrimitiveValueResolver<CSS::Integer<>>::consumeAndResolve(range, state))
+             list.append(CSSValuePair::create(counterName.releaseNonNull(), counterValue.releaseNonNull()));
++#if USE(SUMMIT)
++        else if (reversed)
++            list.append(counterName.releaseNonNull()); // An omitted start depends on the boxes in scope.
++#endif
+         else
+             list.append(CSSValuePair::create(counterName.releaseNonNull(), CSSPrimitiveValue::createInteger(defaultValue)));
+     } while (!range.atEnd());
+@@ -64,9 +89,12 @@ RefPtr<CSSValue> consumeCounterReset(CSSParserTokenRange& range, CSS::PropertyPa
+     // <'counter-reset'> = [ <counter-name> <integer>? | <reversed-counter-name> <integer>? ]+ | none
+     // https://drafts.csswg.org/css-lists/#propdef-counter-reset
+ 
++#if USE(SUMMIT)
++    return consumeCounter(range, state, 0, true);
++#else
+     // FIXME: Implement support for `reversed-counter-name`.
+-
+     return consumeCounter(range, state, 0);
++#endif
+ }
+ 
+ RefPtr<CSSValue> consumeCounterIncrement(CSSParserTokenRange& range, CSS::PropertyParserState& state)
 diff --git a/Source/WebCore/css/parser/CSSSelectorParser.cpp b/Source/WebCore/css/parser/CSSSelectorParser.cpp
 index 9a7fdb4dfda434e5e37a948da740164190738005..c89fe943e18845d2e6eb843bbc18d948dd4dd006 100644
 --- a/Source/WebCore/css/parser/CSSSelectorParser.cpp
@@ -44828,7 +44914,7 @@ index d0bcc5f943d0f8e8f8cf9183a065f15861606b0e..bb086c6541804231f937524e32e59e1f
      // tracks
      TextTrack addTextTrack([AtomString] DOMString kind, optional [AtomString] DOMString label = "", optional [AtomString] DOMString language = "");
 diff --git a/Source/WebCore/html/HTMLOListElement.cpp b/Source/WebCore/html/HTMLOListElement.cpp
-index f839897debf4492b99f6ea5caef0e3293cbdb9da..030133179ea9058fee629a9554ab849d08e3b69f 100644
+index f839897debf4492b99f6ea5caef0e3293cbdb9da..47893a1376e23b5bbc3e5a9da439754bc57f7979 100644
 --- a/Source/WebCore/html/HTMLOListElement.cpp
 +++ b/Source/WebCore/html/HTMLOListElement.cpp
 @@ -29,6 +29,9 @@
@@ -44852,23 +44938,25 @@ index f839897debf4492b99f6ea5caef0e3293cbdb9da..030133179ea9058fee629a9554ab849d
      if (name == typeAttr)
          return true;
      return HTMLElement::hasPresentationalHintsForAttribute(name);
-@@ -69,6 +76,15 @@ bool HTMLOListElement::hasPresentationalHintsForAttribute(const QualifiedName& n
+@@ -69,6 +76,17 @@ bool HTMLOListElement::hasPresentationalHintsForAttribute(const QualifiedName& n
  
  void HTMLOListElement::collectPresentationalHintsForAttribute(const QualifiedName& name, const AtomString& value, MutableStyleProperties& style)
  {
 +#if USE(SUMMIT)
 +    // https://html.spec.whatwg.org/multipage/rendering.html#lists
-+    // A forward list increments before displaying the first item.
-+    if (name == startAttr && !isReversed()) {
-+        if (auto start = parseHTMLInteger(value))
-+            addPropertyToPresentationalHintStyle(style, CSSPropertyID::CounterReset, makeString("list-item "_s, saturatingSum<int>(*start, -1)));
++    // The first item increments or decrements before being displayed.
++    if (name == startAttr) {
++        if (auto start = parseHTMLInteger(value)) {
++            auto counter = isReversed() ? "reversed(list-item) "_s : "list-item "_s;
++            addPropertyToPresentationalHintStyle(style, CSSPropertyID::CounterReset, makeString(counter, saturatingSum<int>(*start, isReversed() ? 1 : -1)));
++        }
 +        return;
 +    }
 +#endif
      if (name == typeAttr) {
          if (value == "a"_s)
              addPropertyToPresentationalHintStyle(style, CSSPropertyID::ListStyleType, CSSValueID::LowerAlpha);
-@@ -86,6 +102,11 @@ void HTMLOListElement::collectPresentationalHintsForAttribute(const QualifiedNam
+@@ -86,6 +104,11 @@ void HTMLOListElement::collectPresentationalHintsForAttribute(const QualifiedNam
  
  void HTMLOListElement::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason attributeModificationReason)
  {
@@ -152526,6 +152614,41 @@ index 49cb9ee78b912d2e578daf8d7112567255943b4d..b9fda4281762a8d701bc80c5037d04a3
      static LayoutUnit synthesizedBaseline(const RenderBox&, FontBaseline baselineType, WritingMode writingModeForSynthesis, BoxAxis lineDirection, BaselineSynthesisEdge);
      // How far below its line-over edge a box without baselines of its own has the given baseline.
      // https://drafts.csswg.org/css-inline-3/#baseline-synthesis-box
+diff --git a/Source/WebCore/rendering/CounterNode.cpp b/Source/WebCore/rendering/CounterNode.cpp
+index f1da865cef2555be9f8f817ddc7c8d1eda589c4e..0be87f841fc4d52e398d62c0e7888eb069cff4a0 100644
+--- a/Source/WebCore/rendering/CounterNode.cpp
++++ b/Source/WebCore/rendering/CounterNode.cpp
+@@ -150,6 +150,12 @@ int CounterNode::computeCountInParent() const
+         return m_value;
+ 
+     int increment = actsAsReset() ? 0 : m_value;
++#if USE(SUMMIT)
++    // The active counter may have been reset by a sibling or an intermediate
++    // wrapper, so its direction cannot be inferred from the enclosing <ol>.
++    if (!actsAsReset() && m_type.contains(Type::ImplicitListItem))
++        increment = m_parent->m_type.contains(Type::Reversed) ? -1 : 1;
++#endif
+     // In case the sum overflows we need to ignore the operation instead
+     // of just clamping the result, as per spec resolution.
+     // See https://github.com/w3c/csswg-drafts/issues/9029
+diff --git a/Source/WebCore/rendering/CounterNode.h b/Source/WebCore/rendering/CounterNode.h
+index a66b903223c305c02870b89a992e6d3afda41cb5..b119ad831ec00a3b46fc07dc85bd4083bc1c5506 100644
+--- a/Source/WebCore/rendering/CounterNode.h
++++ b/Source/WebCore/rendering/CounterNode.h
+@@ -43,7 +43,12 @@ class RenderElement;
+ 
+ class CounterNode : public RefCounted<CounterNode>, public CanMakeSingleThreadWeakPtr<CounterNode> {
+ public:
+-    enum class Type : uint8_t { Increment, Reset, Set };
++    enum class Type : uint8_t {
++        Increment, Reset, Set,
++#if USE(SUMMIT)
++        Reversed = 4, ImplicitListItem = 8,
++#endif
++    };
+ 
+     NODELETE static Ref<CounterNode> create(RenderElement&, OptionSet<Type>, int value);
+     ~CounterNode();
 diff --git a/Source/WebCore/rendering/Grid.h b/Source/WebCore/rendering/Grid.h
 index fadb46aadc7a6893a7289f1e56ac459a412e0d87..1cc714e92053130ac05686a0121b07f2cf11bb7e 100644
 --- a/Source/WebCore/rendering/Grid.h
@@ -155227,37 +155350,94 @@ index 7c455ef73785e6581b06cf06217d949f019e1253..5e96b5323ecde287e62b5d53842f06ba
  
      // Choose a decodingMode such that the image does not flicker.
 diff --git a/Source/WebCore/rendering/RenderCounter.cpp b/Source/WebCore/rendering/RenderCounter.cpp
-index 1e3e2739954ad2506656328caa5e38cd69e35e4b..c5df446b030c7a9829eeded4d564c1ed349b01cc 100644
+index 1e3e2739954ad2506656328caa5e38cd69e35e4b..91fa5e2b652e5c52b083bcad66f5883e2449c65a 100644
 --- a/Source/WebCore/rendering/RenderCounter.cpp
 +++ b/Source/WebCore/rendering/RenderCounter.cpp
-@@ -157,6 +157,18 @@ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
-         };
-     }
-     if (RefPtr element = renderer.element()) {
+@@ -147,6 +147,40 @@ static CheckedPtr<RenderElement> nextInPreOrder(const RenderElement& renderer, c
+     return nullptr;
+ }
+ 
 +#if USE(SUMMIT)
-+        // Forward lists get their reset from the cascade. Applying the
-+        // legacy -1 here as well would shift counter(list-item) by one.
-+        if (RefPtr list = dynamicDowncast<HTMLOListElement>(*element); list && list->isReversed()) {
-+            auto start = list->hasExplicitStart() ? list->start() : RenderListItem::startForReversedOrderedList(*list);
-+            return {
-+                .resetValue = saturatingSum<int>(start, 1),
-+                .incrementValue = std::nullopt,
-+                .setValue = std::nullopt
-+            };
++// CSS Lists 3, instantiating counters. Walk boxes, including pseudo-elements,
++// because the counter tree is built lazily and later boxes may have no nodes.
++// A nested reset shadows this counter through the end of its sibling scope.
++int RenderCounter::automaticReversedStart(const RenderElement& root, const AtomString& identifier)
++{
++    int64_t total = 0;
++    int64_t lastStep = 0;
++    auto* boundary = root.shouldApplyStyleContainment() ? &root : root.firstNonAnonymousAncestor();
++    CheckedPtr<const RenderElement> current = &root;
++    while (current) {
++        auto directives = current->style().usedCounterDirectives().map.get(identifier);
++        if (current != &root && directives.resetValue) {
++            auto* scope = current->firstNonAnonymousAncestor();
++            if (!scope || scope == boundary)
++                break;
++            current = WebCore::nextInPreOrder(*scope, boundary, true);
++            continue;
 +        }
++        int implicit = identifier == "list-item"_s && is<RenderListItem>(*current) ? -1 : 0;
++        auto step = -static_cast<int64_t>(directives.incrementValue.value_or(implicit));
++        if (step)
++            lastStep = step;
++        if (directives.setValue) {
++            total += *directives.setValue;
++            break;
++        }
++        total += step;
++        current = WebCore::nextInPreOrder(*current, boundary, current != &root && current->shouldApplyStyleContainment());
++    }
++    return clampTo<int>(total + lastStep);
++}
 +#else
-         if (RefPtr list = dynamicDowncast<HTMLOListElement>(*element)) {
-             auto resetValue = (list->isReversed() && !list->hasExplicitStart()) ? RenderListItem::startForReversedOrderedList(*list) : list->start();
-             return {
-@@ -171,6 +183,7 @@ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
-                 .incrementValue = std::nullopt,
-                 .setValue = std::nullopt
-             };
-+#endif
++
+ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
+ {
+     if (auto* item = dynamicDowncast<RenderListItem>(renderer)) {
+@@ -174,6 +208,7 @@ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
      }
      return { };
  }
-@@ -439,21 +452,26 @@ ASCIILiteral RenderCounter::renderName() const
++#endif
+ 
+ struct CounterPlan {
+     OptionSet<CounterNode::Type> type;
+@@ -197,6 +232,11 @@ static std::optional<CounterPlan> planCounter(RenderElement& renderer, const Ato
+ 
+     auto directives = style->usedCounterDirectives().map.get(identifier);
+ 
++#if USE(SUMMIT)
++    bool implicitListIncrement = identifier == "list-item"_s && is<RenderListItem>(renderer) && !directives.incrementValue;
++    if (implicitListIncrement)
++        directives.incrementValue = directives.resetMode == CounterResetMode::Normal ? 1 : -1;
++#else
+     if (identifier == "list-item"_s) {
+         auto itemDirectives = listItemCounterDirectives(renderer);
+         if (!directives.resetValue)
+@@ -206,8 +246,22 @@ static std::optional<CounterPlan> planCounter(RenderElement& renderer, const Ato
+         if (!directives.setValue)
+             directives.setValue = itemDirectives.setValue;
+     }
++#endif
++
++#if USE(SUMMIT)
++    if (directives.resetMode == CounterResetMode::ReversedAutomatic && !directives.setValue) {
++        protect(renderer.view())->didUseAutomaticReversedCounter();
++        directives.resetValue = RenderCounter::automaticReversedStart(renderer, identifier);
++    }
++#endif
+ 
+     OptionSet<CounterNode::Type> type;
++#if USE(SUMMIT)
++    if (implicitListIncrement)
++        type.add(CounterNode::Type::ImplicitListItem);
++    if (directives.resetMode != CounterResetMode::Normal)
++        type.add(CounterNode::Type::Reversed);
++#endif
+ 
+     if (directives.setValue)
+         type.add(CounterNode::Type::Set);
+@@ -439,21 +493,26 @@ ASCIILiteral RenderCounter::renderName() const
  
  String RenderCounter::originalText() const
  {
@@ -155291,7 +155471,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..c5df446b030c7a9829eeded4d564c1ed
              counterNode = parent;
          }
      }
-@@ -461,6 +479,14 @@ String RenderCounter::originalText() const
+@@ -461,6 +520,14 @@ String RenderCounter::originalText() const
      return text;
  }
  
@@ -155306,11 +155486,33 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..c5df446b030c7a9829eeded4d564c1ed
  void RenderCounter::updateCounter()
  {
      if (!m_counterNode) {
+@@ -534,6 +601,13 @@ void RenderCounter::rendererStyleChanged(RenderElement& renderer, const Style::C
+     if (oldStyle.usedCounterDirectives().map.isEmpty() && newStyle.usedCounterDirectives().map.isEmpty())
+         return;
+ 
++#if USE(SUMMIT)
++    if (oldStyle.usedCounterDirectives() != newStyle.usedCounterDirectives()) {
++        protect(renderer.view())->invalidateAutomaticReversedCounters();
++        if (RefPtr element = renderer.element(); element && isHTMLListElement(*element))
++            RenderListItem::updateItemValuesForList(*element);
++    }
++#endif
+     rendererStyleChangedSlowCase(renderer, &oldStyle, newStyle);
+ }
+ 
 diff --git a/Source/WebCore/rendering/RenderCounter.h b/Source/WebCore/rendering/RenderCounter.h
-index c6ea11e962ba89f910d0b5109a180574cac0c4eb..d342d74b634195a487fcd2cabe8694885562859f 100644
+index c6ea11e962ba89f910d0b5109a180574cac0c4eb..176440f6460d0e10ca5971d80756f91f72867163 100644
 --- a/Source/WebCore/rendering/RenderCounter.h
 +++ b/Source/WebCore/rendering/RenderCounter.h
-@@ -43,6 +43,10 @@ public:
+@@ -38,11 +38,18 @@ public:
+     virtual ~RenderCounter();
+ 
+     static void createCounterNodes(RenderElement&);
++#if USE(SUMMIT)
++    static int automaticReversedStart(const RenderElement&, const AtomString&);
++#endif
+     static void destroyCounterNodes(RenderElement&);
+     static void destroyCounterNode(RenderElement&, const AtomString& identifier);
      static void rendererStyleChanged(RenderElement&, const Style::ComputedStyle& oldStyle, const Style::ComputedStyle& newStyle);
  
      void updateCounter();
@@ -155321,7 +155523,7 @@ index c6ea11e962ba89f910d0b5109a180574cac0c4eb..d342d74b634195a487fcd2cabe869488
      bool canBeSelectionLeaf() const final { return false; }
  
  private:
-@@ -53,6 +57,7 @@ private:
+@@ -53,6 +60,7 @@ private:
      String originalText() const override;
  
      Ref<CSSRegisteredCounterStyle> counterStyle() const;
@@ -157343,7 +157545,7 @@ index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..734dadb01bfc7617e0aa58247a0ba169
              if (clampedScrollOffset != scrollOffset)
                  scrollToOffset(clampedScrollOffset);
 diff --git a/Source/WebCore/rendering/RenderListItem.cpp b/Source/WebCore/rendering/RenderListItem.cpp
-index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479acb12a8e 100644
+index ae0799ebee2b35618609589c291343c66cdc017e..38e2b23917acfb20af6bbcabcc48a0d9aff1abf7 100644
 --- a/Source/WebCore/rendering/RenderListItem.cpp
 +++ b/Source/WebCore/rendering/RenderListItem.cpp
 @@ -31,6 +31,9 @@
@@ -157356,7 +157558,17 @@ index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479
  #include "HTMLOListElement.h"
  #include "HTMLUListElement.h"
  #include "InlineIteratorBoxInlines.h"
-@@ -62,6 +65,9 @@
+@@ -43,6 +46,9 @@
+ #include "RenderBoxInlines.h"
+ #include "RenderBoxModelObjectInlines.h"
+ #include "RenderChildIterator.h"
++#if USE(SUMMIT)
++#include "RenderCounter.h"
++#endif
+ #include "RenderDescendantIterator.h"
+ #include "RenderElementStyleInlines.h"
+ #include "RenderImage.h"
+@@ -62,6 +68,9 @@
  #include "StyleListStyleType.h"
  #include "TextUtil.h"
  #include "UnicodeBidi.h"
@@ -157366,7 +157578,7 @@ index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479
  #include <wtf/ScopedLambda.h>
  #include <wtf/StackStats.h>
  #include <wtf/StdLibExtras.h>
-@@ -226,7 +232,11 @@ UniqueRef<Style::ComputedStyle> RenderListItem::computeMarkerStyle() const
+@@ -226,7 +235,11 @@ UniqueRef<Style::ComputedStyle> RenderListItem::computeMarkerStyle() const
  
  bool isHTMLListElement(const Node& node)
  {
@@ -157378,7 +157590,40 @@ index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479
  }
  
  // Returns the enclosing list with respect to the DOM order.
-@@ -370,9 +380,13 @@ void RenderListItem::updateValueNow() const
+@@ -322,6 +335,13 @@ static CheckedPtr<RenderListItem> previousListItem(const Element& list, const Re
+ 
+ void RenderListItem::updateItemValuesForOrderedList(const HTMLOListElement& list)
+ {
++#if USE(SUMMIT)
++    updateItemValuesForList(list);
++}
++
++void RenderListItem::updateItemValuesForList(const Element& list)
++{
++#endif
+     for (CheckedPtr listItem = firstListItem(list); listItem; listItem = nextListItem(list, *listItem))
+         listItem->updateValueAndMarkerContent();
+ }
+@@ -350,7 +370,9 @@ int RenderListItem::startForReversedOrderedList(const HTMLOListElement& list)
+ void RenderListItem::updateValueNow() const
+ {
+     RefPtr list = enclosingList(*this);
++#if !USE(SUMMIT)
+     RefPtr orderedList = dynamicDowncast<HTMLOListElement>(list);
++#endif
+ 
+     // The start item is either the closest item before this one in the list that already has a value,
+     // or the first item in the list if none have before this have values yet.
+@@ -365,14 +387,22 @@ void RenderListItem::updateValueNow() const
+         }
+     }
+ 
++#if USE(SUMMIT)
++    int defaultIncrement = isInReversedOrderedList() ? -1 : 1;
++#else
+     int defaultIncrement = orderedList && orderedList->isReversed() ? -1 : 1;
++#endif
+     auto valueForItem = [&](int previousValue, CounterDirectives& directives) {
          if (directives.setValue)
              return *directives.setValue;
          int increment = directives.incrementValue.value_or(defaultIncrement);
@@ -157392,7 +157637,7 @@ index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479
      };
  
      auto& startValue = startItem->m_value;
-@@ -381,12 +395,21 @@ void RenderListItem::updateValueNow() const
+@@ -381,12 +411,21 @@ void RenderListItem::updateValueNow() const
          // FIXME: This can be a lot more simple when lists use presentational hints.
          if (list && list->renderer()) {
              auto listDirectives = list->renderer()->style().usedCounterDirectives().map.get("list-item"_s);
@@ -157400,8 +157645,8 @@ index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479
 +            // Counters on the enclosing list are reset, incremented, then
 +            // set, before the first list item adds its own increment.
 +            int reset = listDirectives.resetValue.value_or(0);
-+            if (!listDirectives.resetValue && orderedList && orderedList->isReversed())
-+                reset = saturatingSum<int>(orderedList->hasExplicitStart() ? orderedList->start() : startForReversedOrderedList(*orderedList), 1);
++            if (listDirectives.resetMode == CounterResetMode::ReversedAutomatic)
++                reset = RenderCounter::automaticReversedStart(*list->renderer(), "list-item"_s);
 +            startValue = listDirectives.setValue.value_or(saturatingSum<int>(reset, listDirectives.incrementValue.value_or(0)));
 +#else
              if (listDirectives.resetValue)
@@ -157414,6 +157659,64 @@ index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479
          }
          auto directives = startItem->style().usedCounterDirectives().map.get("list-item"_s);
          startValue = valueForItem(startValue.value_or(0), directives);
+@@ -763,6 +802,14 @@ void RenderListItem::usedCounterDirectivesChanged()
+     RefPtr list = enclosingList(*this);
+     if (!list)
+         return;
++#if USE(SUMMIT)
++    // Increments and sets contribute to the initial value, so changing one
++    // item can affect the markers before it as well as those that follow.
++    if (list->renderer() && list->renderer()->style().usedCounterDirectives().map.get("list-item"_s).resetMode == CounterResetMode::ReversedAutomatic) {
++        updateItemValuesForList(*list);
++        return;
++    }
++#endif
+     CheckedPtr item = this;
+     while ((item = nextListItem(*list, *item)))
+         item->updateValueAndMarkerContent();
+@@ -777,8 +824,14 @@ Vector<CheckedRef<RenderListItem>> RenderListItem::updateListMarkerNumbers()
+     bool isInReversedOrderedList = false;
+     if (auto* orderedList = dynamicDowncast<HTMLOListElement>(*list)) {
+         orderedList->itemCountChanged();
++#if !USE(SUMMIT)
+         isInReversedOrderedList = orderedList->isReversed();
++#endif
+     }
++#if USE(SUMMIT)
++    if (list->renderer())
++        isInReversedOrderedList = list->renderer()->style().usedCounterDirectives().map.get("list-item"_s).resetMode == CounterResetMode::ReversedAutomatic;
++#endif
+ 
+     // If an item has been marked for update before, we know that all following items have, too.
+     // This gives us the opportunity to stop and avoid marking the same nodes again.
+@@ -794,8 +847,13 @@ Vector<CheckedRef<RenderListItem>> RenderListItem::updateListMarkerNumbers()
+ 
+ bool RenderListItem::isInReversedOrderedList() const
+ {
++#if USE(SUMMIT)
++    RefPtr list = enclosingList(*this);
++    return list && list->renderer() && list->renderer()->style().usedCounterDirectives().map.get("list-item"_s).resetMode != CounterResetMode::Normal;
++#else
+     RefPtr list = dynamicDowncast<HTMLOListElement>(enclosingList(*this));
+     return list && list->isReversed();
++#endif
+ }
+ 
+ void RenderListItem::placeOutsideMarker(RenderBlockFlow& marker)
+diff --git a/Source/WebCore/rendering/RenderListItem.h b/Source/WebCore/rendering/RenderListItem.h
+index c3a11c42e06e06b7e4614fa1b058e9c24b446163..958ff9e0488735e81abab363c52709ba02cd4043 100644
+--- a/Source/WebCore/rendering/RenderListItem.h
++++ b/Source/WebCore/rendering/RenderListItem.h
+@@ -63,6 +63,9 @@ public:
+     Vector<CheckedRef<RenderListItem>> updateListMarkerNumbers();
+ 
+     static void updateItemValuesForOrderedList(const HTMLOListElement&);
++#if USE(SUMMIT)
++    static void updateItemValuesForList(const Element&);
++#endif
+     static unsigned itemCountForOrderedList(const HTMLOListElement&);
+     static int startForReversedOrderedList(const HTMLOListElement&);
+ 
 diff --git a/Source/WebCore/rendering/RenderObject.cpp b/Source/WebCore/rendering/RenderObject.cpp
 index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59afb0f4a874 100644
 --- a/Source/WebCore/rendering/RenderObject.cpp
@@ -157733,6 +158036,40 @@ index 44dd6a3b5158f4fc2355b53159c0f673b9338793..c50ab78ab3eb50fa4bdacbac857ee333
      else
          frameView().repaintContentRectangle(enclosingRect);
  }
+diff --git a/Source/WebCore/rendering/RenderView.h b/Source/WebCore/rendering/RenderView.h
+index 15f7346b62886845954df02f70f2c1356a3f98af..2ef57c49b67ca4ed2575b59ce3febf2fd40aa734 100644
+--- a/Source/WebCore/rendering/RenderView.h
++++ b/Source/WebCore/rendering/RenderView.h
+@@ -174,6 +174,19 @@ public:
+ 
+     bool hasCounterTreeNeedingUpdate() const { return m_hasCounterTreeNeedingUpdate; }
+     void setHasCounterTreeNeedingUpdate(bool hasCounterTreeNeedingUpdate) { m_hasCounterTreeNeedingUpdate = hasCounterTreeNeedingUpdate; }
++#if USE(SUMMIT)
++    // A later counter operation can change earlier generated text when
++    // computing a reversed counter's start. Coalesce changes until layout.
++    void didUseAutomaticReversedCounter() { m_hasAutomaticReversedCounter = true; }
++    bool hasAutomaticReversedCounter() const { return m_hasAutomaticReversedCounter; }
++    void invalidateAutomaticReversedCounters()
++    {
++        if (m_hasAutomaticReversedCounter) {
++            m_hasCounterTreeNeedingUpdate = true;
++            m_hasAutomaticReversedCounter = false;
++        }
++    }
++#endif
+ 
+     void incrementRendersWithOutline() { ++m_renderersWithOutlineCount; }
+     void decrementRendersWithOutline() { ASSERT(m_renderersWithOutlineCount > 0); --m_renderersWithOutlineCount; }
+@@ -291,6 +304,9 @@ private:
+     SingleThreadWeakHashSet<RenderCounter> m_countersNeedingUpdate;
+     SingleThreadWeakHashSet<RenderElement> m_renderersNeedingCounterNodes;
+     bool m_hasCounterTreeNeedingUpdate { false };
++#if USE(SUMMIT)
++    bool m_hasAutomaticReversedCounter { false };
++#endif
+     unsigned m_renderersWithOutlineCount { 0 };
+     unsigned m_renderersWithPixelMovingFilterCount { 0 };
+     unsigned m_renderersWithCounterNodesCount { 0 };
 diff --git a/Source/WebCore/rendering/RenderViewTransitionCapture.cpp b/Source/WebCore/rendering/RenderViewTransitionCapture.cpp
 index 9f06bbfcad615bf760fc37ac41424f09339420b4..161d2ad31c0351863640c6460c03c0521c92bf27 100644
 --- a/Source/WebCore/rendering/RenderViewTransitionCapture.cpp
@@ -158867,6 +159204,28 @@ index 1b7ad6dd41346812f8815ca13d4dfbc04826355a..4868777cca2d290c6d2479011149e53f
      }
  
      if (glyphRotation) {
+diff --git a/Source/WebCore/rendering/style/CounterDirectives.h b/Source/WebCore/rendering/style/CounterDirectives.h
+index 52412e86da944a8d3a757b0a77ddd776ec3aa6f5..57db6ba624dde0443e3fb41efd8793000c262863 100644
+--- a/Source/WebCore/rendering/style/CounterDirectives.h
++++ b/Source/WebCore/rendering/style/CounterDirectives.h
+@@ -25,10 +25,17 @@
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT)
++enum class CounterResetMode : uint8_t { Normal, Reversed, ReversedAutomatic };
++#endif
++
+ struct CounterDirectives {
+     std::optional<int> resetValue;
+     std::optional<int> incrementValue;
+     std::optional<int> setValue;
++#if USE(SUMMIT)
++    CounterResetMode resetMode { CounterResetMode::Normal };
++#endif
+ 
+     constexpr bool operator==(const CounterDirectives&) const = default;
+ };
 diff --git a/Source/WebCore/rendering/style/UsedStyle.cpp b/Source/WebCore/rendering/style/UsedStyle.cpp
 index 2520da0f8312090e65f81691424ba0834442deb7..77caed77d33ea155c218c6e7ea9dcc6a552e0df6 100644
 --- a/Source/WebCore/rendering/style/UsedStyle.cpp
@@ -158947,7 +159306,7 @@ index 54ac95fdb3eab49073afbcb4e17dd56158baa0e1..3b9d5d67abf60c8d514e09de8a8d55bf
      auto renderingOptions(renderer.settings().showDebugBorders() ? std::make_optional(FilterRenderingOption::ShowDebugOverlay) : std::nullopt);
  
 diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp b/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
-index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..2b1842799aeb4ddbfe25af155f1efa61eabc15ec 100644
+index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..fdabce96718a8f65b92e003be1db0b4d7d4120f9 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
 +++ b/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
 @@ -87,6 +87,11 @@
@@ -158962,7 +159321,34 @@ index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..2b1842799aeb4ddbfe25af155f1efa61
  namespace WebCore {
  
  RenderTreeBuilder* RenderTreeBuilder::s_current;
-@@ -1124,15 +1129,76 @@ void RenderTreeBuilder::attachToRenderGrid(RenderGrid& parent, RenderPtr<RenderO
+@@ -520,6 +525,12 @@ void RenderTreeBuilder::attachToRenderElementInternal(RenderElement& parent, Ren
+                 addListItemNeedingMarkerUpdate(listItem);
+         }
+         // Skip this until a renderer has counter nodes, as the first counter placed creates them for every renderer before it.
++#if USE(SUMMIT)
++        if (parent.view().hasAutomaticReversedCounter()) {
++            if (CheckedPtr renderer = dynamicDowncast<RenderElement>(*newChild); renderer && (is<RenderListItem>(*renderer) || !renderer->style().usedCounterDirectives().map.isEmpty()))
++                protect(parent.view())->invalidateAutomaticReversedCounters();
++        }
++#endif
+         if (CheckedPtr renderer = dynamicDowncast<RenderElement>(*newChild); renderer && parent.view().hasRenderersWithCounterNodes() && !renderer->style().usedCounterDirectives().map.isEmpty())
+             protect(parent.view())->addRendererNeedingCounterNodes(*renderer);
+     }
+@@ -1084,6 +1095,13 @@ RenderPtr<RenderObject> RenderTreeBuilder::detachFromRenderElement(RenderElement
+     if (child.everHadLayout())
+         resetRendererStateOnDetach(parent, child, willBeDestroyed);
+ 
++#if USE(SUMMIT)
++    if (parent.view().hasAutomaticReversedCounter()) {
++        if (CheckedPtr renderer = dynamicDowncast<RenderElement>(child); renderer && (is<RenderListItem>(*renderer) || !renderer->style().usedCounterDirectives().map.isEmpty()))
++            protect(parent.view())->invalidateAutomaticReversedCounters();
++    }
++#endif
++
+     if (CheckedPtr listItemRenderer = dynamicDowncast<RenderListItem>(child); listItemRenderer && child.everHadLayout() && m_internalMovesType == IsInternalMove::No) {
+         for (auto& listItem : listItemRenderer->updateListMarkerNumbers())
+             addListItemNeedingMarkerUpdate(listItem);
+@@ -1124,15 +1142,76 @@ void RenderTreeBuilder::attachToRenderGrid(RenderGrid& parent, RenderPtr<RenderO
      blockBuilder().attach(parent, WTF::move(child), beforeChild);
  }
  
@@ -160960,6 +161346,31 @@ index 84ca5c66d939e9de6156ec0c4c3e884932401d15..f50301f53bfc1da28d917efe9129e29a
  inline void ComputedStyleBase::setTransformStyleForcedToFlat(bool b)
  {
      SET_NESTED(m_nonInheritedData, rareData, transformStyleForcedToFlat, static_cast<unsigned>(b));
+diff --git a/Source/WebCore/style/computed/StyleComputedStyleBase.cpp b/Source/WebCore/style/computed/StyleComputedStyleBase.cpp
+index 54f4541cb253866627c779a6c13824c26c9e4cc2..151383716d9cd719509eeb32f2e7fef312eb1aee 100644
+--- a/Source/WebCore/style/computed/StyleComputedStyleBase.cpp
++++ b/Source/WebCore/style/computed/StyleComputedStyleBase.cpp
+@@ -401,12 +401,19 @@ void ComputedStyleBase::updateUsedCounterResetDirectives()
+ {
+     auto& map = m_nonInheritedData.access().rareData.access().usedCounterDirectives.map;
+ 
+-    for (auto& keyValue : map)
++    for (auto& keyValue : map) {
+         keyValue.value.resetValue = std::nullopt;
++#if USE(SUMMIT)
++        keyValue.value.resetMode = CounterResetMode::Normal;
++#endif
++    }
+ 
+     for (auto& counterResetValue : m_nonInheritedData->rareData->counterReset) {
+         auto& directives = map.add(counterResetValue.name.value, CounterDirectives { }).iterator->value;
+         directives.resetValue = counterResetValue.value.value;
++#if USE(SUMMIT)
++        directives.resetMode = counterResetValue.mode;
++#endif
+     }
+ }
+ 
 diff --git a/Source/WebCore/style/computed/StyleComputedStyleBase.h b/Source/WebCore/style/computed/StyleComputedStyleBase.h
 index 71d3d2faaa1c5de688411f473a44f28142f7024c..54aca87847560229478895f43bd47c9df53c1fa8 100644
 --- a/Source/WebCore/style/computed/StyleComputedStyleBase.h
@@ -161627,6 +162038,106 @@ index 4d75dc28fab79e511cdf06762940096ae5fc679f..2bcfb542d0ba1ed6ae576c7ded719cb9
  }
  
  RefPtr<ImageBuffer> Image::createPatternBufferImpl(GraphicsContext& context, const ImageDrawDescriptor& descriptor, const FloatSize& size, const ScopedLambda<PatternBufferPaint>& paint)
+diff --git a/Source/WebCore/style/values/lists/StyleCounterReset.cpp b/Source/WebCore/style/values/lists/StyleCounterReset.cpp
+index 84d9eb90f2c8b70b21a7906a719bc21d09a32ae4..89aa27ad270820e85bd67e93a94d6612b1ebb40f 100644
+--- a/Source/WebCore/style/values/lists/StyleCounterReset.cpp
++++ b/Source/WebCore/style/values/lists/StyleCounterReset.cpp
+@@ -30,6 +30,12 @@
+ #include "StyleBuilderChecking.h"
+ #include "StylePrimitiveNumericTypes+CSSValueConversion.h"
+ #include "StyleValueTypes+CSSValueConversion.h"
++#if USE(SUMMIT)
++#include "CSSFunctionValue.h"
++#include "CSSValuePair.h"
++#include "StylePrimitiveNumericTypes+CSSValueCreation.h"
++#include "StylePrimitiveNumericTypes+Serialization.h"
++#endif
+ 
+ namespace WebCore::Style {
+ 
+@@ -39,6 +45,17 @@ using namespace CSS::Literals;
+ 
+ auto CSSValueConversion<CounterResetValue>::operator()(BuilderState& state, const CSSValue& value) -> CounterResetValue
+ {
++#if USE(SUMMIT)
++    auto* namedValue = dynamicDowncast<CSSValuePair>(value);
++    if (auto* function = dynamicDowncast<CSSFunctionValue>(namedValue ? namedValue->first() : value); function && function->name() == CSSValueID::Reversed) {
++        ASSERT(function->size() == 1);
++        return {
++            toStyleFromCSSValue<CustomIdent>(state, *protect(function->item(0))),
++            namedValue ? toStyleFromCSSValue<Integer<>>(state, namedValue->second()) : 0_css_integer,
++            namedValue ? CounterResetMode::Reversed : CounterResetMode::ReversedAutomatic,
++        };
++    }
++#endif
+     auto pair = requiredPairDowncast<CSSCustomIdentValue, CSSPrimitiveValue>(state, value);
+     if (!pair)
+         return { CustomIdent { emptyAtom() }, 1_css_integer };
+@@ -49,4 +66,29 @@ auto CSSValueConversion<CounterResetValue>::operator()(BuilderState& state, cons
+     };
+ }
+ 
++#if USE(SUMMIT)
++auto CSSValueCreation<CounterResetValue>::operator()(CSSValuePool& pool, const ComputedStyle& style, const CounterResetValue& value) -> Ref<CSSValue>
++{
++    Ref<CSSValue> name = createCSSValue(pool, style, value.name);
++    if (value.mode != CounterResetMode::Normal)
++        name = CSSFunctionValue::create(CSSValueID::Reversed, WTF::move(name));
++    if (value.mode == CounterResetMode::ReversedAutomatic)
++        return name;
++    return CSSValuePair::create(WTF::move(name), createCSSValue(pool, style, value.value));
++}
++
++void Serialize<CounterResetValue>::operator()(StringBuilder& builder, const CSS::SerializationContext& context, const ComputedStyle& style, const CounterResetValue& value)
++{
++    if (value.mode != CounterResetMode::Normal)
++        builder.append("reversed("_s);
++    serializationForCSS(builder, context, style, value.name);
++    if (value.mode != CounterResetMode::Normal)
++        builder.append(')');
++    if (value.mode != CounterResetMode::ReversedAutomatic) {
++        builder.append(' ');
++        serializationForCSS(builder, context, style, value.value);
++    }
++}
++#endif
++
+ } // namespace WebCore::Style
+diff --git a/Source/WebCore/style/values/lists/StyleCounterReset.h b/Source/WebCore/style/values/lists/StyleCounterReset.h
+index ac26889164fb6562969e5e11407e443fcdac53e8..e7cc26f1b99fa2c572abd066c3875e52a2a09613 100644
+--- a/Source/WebCore/style/values/lists/StyleCounterReset.h
++++ b/Source/WebCore/style/values/lists/StyleCounterReset.h
+@@ -27,6 +27,9 @@
+ 
+ #include <WebCore/StyleCustomIdent.h>
+ #include <WebCore/StylePrimitiveNumericTypes.h>
++#if USE(SUMMIT)
++#include <WebCore/CounterDirectives.h>
++#endif
+ 
+ namespace WebCore::Style {
+ 
+@@ -37,6 +40,9 @@ namespace WebCore::Style {
+ struct CounterResetValue {
+     CustomIdent name;
+     Integer<> value;
++#if USE(SUMMIT)
++    CounterResetMode mode { CounterResetMode::Normal };
++#endif
+ 
+     bool operator==(const CounterResetValue&) const = default;
+ };
+@@ -59,6 +65,10 @@ struct CounterReset : ListOrNone<CounterResetList> {
+ // MARK: - Conversion
+ 
+ template<> struct CSSValueConversion<CounterResetValue> { auto operator()(BuilderState&, const CSSValue&) -> CounterResetValue; };
++#if USE(SUMMIT)
++template<> struct CSSValueCreation<CounterResetValue> { Ref<CSSValue> operator()(CSSValuePool&, const Style::ComputedStyle&, const CounterResetValue&); };
++template<> struct Serialize<CounterResetValue> { void operator()(StringBuilder&, const CSS::SerializationContext&, const Style::ComputedStyle&, const CounterResetValue&); };
++#endif
+ 
+ } // namespace WebCore::Style
+ 
 diff --git a/Source/WebCore/style/values/will-change/StyleWillChange.cpp b/Source/WebCore/style/values/will-change/StyleWillChange.cpp
 index 6102cb5a5bd70900978c50be32f2f8c41f5da65e..4aef5a73909092359a90bfeb83f07cd7dc6d5181 100644
 --- a/Source/WebCore/style/values/will-change/StyleWillChange.cpp
