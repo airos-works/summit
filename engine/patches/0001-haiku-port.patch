@@ -42557,7 +42557,7 @@ index 9a478d95a3c6cf3e528f91b47fdfca8084829343..ecb858f6bf4ebfc85e26011c2ec874a3
  }
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.cpp b/Source/WebCore/html/HTMLMediaElement.cpp
-index c52a643487ad2b056576b4a0a37f4f0b1a06581c..e74b77764f4df698c02da06151df1151e2eefc0e 100644
+index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6c846e848 100644
 --- a/Source/WebCore/html/HTMLMediaElement.cpp
 +++ b/Source/WebCore/html/HTMLMediaElement.cpp
 @@ -26,6 +26,9 @@
@@ -42781,7 +42781,7 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..e74b77764f4df698c02da06151df1151
      case ReasonForSuspension::JavaScriptDebuggerPaused:
      case ReasonForSuspension::WillDeferLoading:
          // Do nothing, we don't pause media playback in these cases.
-@@ -7645,9 +7751,24 @@ bool HTMLMediaElement::elementIsHidden() const
+@@ -7645,11 +7751,33 @@ bool HTMLMediaElement::elementIsHidden() const
      if (m_videoFullscreenMode != VideoFullscreenModeNone)
          return false;
  
@@ -42805,8 +42805,17 @@ index c52a643487ad2b056576b4a0a37f4f0b1a06581c..e74b77764f4df698c02da06151df1151
 +
  void HTMLMediaElement::visibilityStateChanged()
  {
++#if USE(SUMMIT) && USE(GSTREAMER)
++    // An element that a canvas draws does not count as hidden below. Its player
++    // has to know all the same that the page is.
++    if (RefPtr player = m_player; player && player->isVisibleForCanvas())
++        player->setPageIsVisible(!protect(document())->hidden());
++#endif
++
      bool elementIsHidden = this->elementIsHidden();
-@@ -9240,7 +9361,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
+     if (elementIsHidden == m_elementIsHidden)
+         return;
+@@ -9240,7 +9368,7 @@ static inline bool isRemoteMediaStreamVideoTrack(const Ref<MediaStreamTrack>& it
  
  HTMLMediaElement::SleepType HTMLMediaElement::shouldDisableSleep() const
  {
@@ -75853,7 +75862,7 @@ index 67cc8ebd6fc78636f97f3d5d526e8e659dc4270f..8f24dce3df24351e169ee9ba400a8e78
      }
  #endif
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30ff54972d1 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..7a167182693e8939b5aba183ea85c54110c75b6e 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -75893,28 +75902,30 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/MathExtras.h>
  #include <wtf/MediaTime.h>
-@@ -178,6 +190,9 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
+@@ -178,6 +190,10 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
      , m_maxTimeLoadedAtLastDidLoadingProgress(MediaTime::zeroTime())
      , m_drawTimer(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::DrawTimer"_s, this, &MediaPlayerPrivateGStreamer::repaint)
      , m_eosTimerHandler(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::EOSTimer"_s, this, &MediaPlayerPrivateGStreamer::eosTimerFired)
 +#if USE(SUMMIT)
 +    , m_deepSuspendTimer(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::DeepSuspendTimer"_s, this, &MediaPlayerPrivateGStreamer::deepSuspendTimerFired)
++    , m_pictureReadTimerSummit(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::PictureReadTimer"_s, this, &MediaPlayerPrivateGStreamer::pictureReadTimerFiredSummit)
 +#endif
  #if !RELEASE_LOG_DISABLED
      , m_logger(player.mediaPlayerLogger())
      , m_logIdentifier(player.mediaPlayerLogIdentifier())
-@@ -241,6 +256,10 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
+@@ -241,6 +257,11 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
      if (m_eosTimerHandler.isActive())
          m_eosTimerHandler.stop();
  
 +#if USE(SUMMIT)
 +    m_deepSuspendTimer.stop();
++    m_pictureReadTimerSummit.stop();
 +#endif
 +
      if (m_videoSink) {
          GRefPtr<GstPad> videoSinkPad = adoptGRef(gst_element_get_static_pad(m_videoSink.get(), "sink"));
          g_signal_handlers_disconnect_matched(videoSinkPad.get(), G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
-@@ -336,6 +355,11 @@ private:
+@@ -336,6 +357,11 @@ private:
  
  void MediaPlayerPrivateGStreamer::registerMediaEngine(MediaEngineRegistrar registrar)
  {
@@ -75926,7 +75937,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      static std::once_flag onceFlag;
      std::call_once(onceFlag, [] {
          GST_DEBUG_CATEGORY_INIT(webkit_media_player_debug, "webkitmediaplayer", 0, "WebKit media player");
-@@ -354,8 +378,67 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
+@@ -354,8 +380,67 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
  #endif
  }
  
@@ -75994,7 +76005,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      URL url { urlString.impl() };
      if (url.protocolIsAbout()) {
          loadingFailed(MediaPlayer::NetworkState::FormatError, MediaPlayer::ReadyState::HaveNothing, true);
-@@ -419,6 +502,10 @@ void MediaPlayerPrivateGStreamer::load(const String& urlString)
+@@ -419,6 +504,10 @@ void MediaPlayerPrivateGStreamer::load(const String& urlString)
      m_isSeeking = false;
      m_isSeekPending = false;
      m_seekTarget = { };
@@ -76005,7 +76016,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      resetDataFlowSuspension();
  
  #if ENABLE(ENCRYPTED_MEDIA)
-@@ -454,6 +541,12 @@ void MediaPlayerPrivateGStreamer::load(MediaStreamPrivate& stream)
+@@ -454,6 +543,12 @@ void MediaPlayerPrivateGStreamer::load(MediaStreamPrivate& stream)
  
  void MediaPlayerPrivateGStreamer::cancelLoad()
  {
@@ -76018,7 +76029,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      GST_DEBUG_OBJECT(pipeline(), "cancelLoad() requested");
      if (m_networkState < MediaPlayer::NetworkState::Loading || m_networkState == MediaPlayer::NetworkState::Loaded)
          return;
-@@ -491,8 +584,19 @@ void MediaPlayerPrivateGStreamer::play()
+@@ -491,8 +586,19 @@ void MediaPlayerPrivateGStreamer::play()
  {
      GST_DEBUG_OBJECT(pipeline(), "Processing playback request");
      m_isPausedByClient = false;
@@ -76038,7 +76049,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          if (m_startTime.isInvalid())
              m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
      }
-@@ -545,6 +649,11 @@ void MediaPlayerPrivateGStreamer::pause()
+@@ -545,6 +651,11 @@ void MediaPlayerPrivateGStreamer::pause()
  
      GST_DEBUG_OBJECT(pipeline(), "Pausing");
      auto result = changePipelineState(GST_STATE_PAUSED);
@@ -76050,7 +76061,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      if (result == ChangePipelineStateResult::Ok) {
          GST_INFO_OBJECT(pipeline(), "Pause");
  #if ENABLE(MEDIA_TELEMETRY)
-@@ -570,6 +679,11 @@ bool MediaPlayerPrivateGStreamer::paused() const
+@@ -570,6 +681,11 @@ bool MediaPlayerPrivateGStreamer::paused() const
          return true;
      }
  
@@ -76062,7 +76073,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      if (m_playbackRatePausedState == PlaybackRatePausedState::RatePaused
          || m_playbackRatePausedState == PlaybackRatePausedState::ShouldMoveToPlaying
          || m_playbackRatePausedState == PlaybackRatePausedState::BufferingPaused) {
-@@ -699,13 +813,56 @@ bool MediaPlayerPrivateGStreamer::doSeek(const SeekTarget& target, float rate, b
+@@ -699,13 +815,56 @@ bool MediaPlayerPrivateGStreamer::doSeek(const SeekTarget& target, float rate, b
  
      GST_DEBUG_OBJECT(pipeline(), "[Seek] Performing actual seek to %" GST_TIMEP_FORMAT " (endTime: %" GST_TIMEP_FORMAT ") at rate %f", &seekStart, &seekStop, rate);
  
@@ -76119,7 +76130,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  }
  
  void MediaPlayerPrivateGStreamer::primeInitialSegmentSeek()
-@@ -942,6 +1099,9 @@ bool MediaPlayerPrivateGStreamer::prepareSeek(const SeekTarget& target, IsResumi
+@@ -942,6 +1101,9 @@ bool MediaPlayerPrivateGStreamer::prepareSeek(const SeekTarget& target, IsResumi
      // m_isSeeking set (and m_seekTarget) to complete the seek promise.
      m_isSeeking = true;
      m_seekTarget = target;
@@ -76129,7 +76140,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  
      // When resuming from a data flow suspension, the sinks lost their preroll in the flush, so the state change is ASYNC.
      // The pipeline had prerolled before being suspended and can be seeked right away. Waiting for a new preroll instead
-@@ -1024,6 +1184,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
+@@ -1024,6 +1186,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
      if (isMediaStreamPlayer()) {
          if (m_pausedTime)
              return *m_pausedTime;
@@ -76140,7 +76151,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  
          return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
      }
-@@ -1400,6 +1564,10 @@ MediaPlayerPrivateGStreamer::ChangePipelineStateResult MediaPlayerPrivateGStream
+@@ -1400,6 +1566,10 @@ MediaPlayerPrivateGStreamer::ChangePipelineStateResult MediaPlayerPrivateGStream
      }
  
      m_isPipelinePlaying = newState == GST_STATE_PLAYING;
@@ -76151,7 +76162,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  
      auto& quirksManager = GStreamerQuirksManager::singleton();
      auto eosState = quirksManager.eosMediaPlayerState();
-@@ -1849,6 +2017,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
+@@ -1849,6 +2019,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
  #if ENABLE(WEB_AUDIO)
      GstElement* audioSinkBin = gst_bin_new("audio-sink");
      ensureAudioSourceProvider();
@@ -76161,7 +76172,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      m_audioSourceProvider->configureAudioBin(audioSinkBin, audioSink);
      return audioSinkBin;
  #else
-@@ -2475,6 +2646,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2475,6 +2648,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
              attemptNextLocation = true;
          } else if (err->domain == GST_RESOURCE_ERROR)
              error = MediaPlayer::NetworkState::NetworkError;
@@ -76174,7 +76185,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  
          if (attemptNextLocation)
              issueError = !loadNextLocation();
-@@ -2577,6 +2754,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2577,6 +2756,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          if (!messageSourceIsPlaybin || m_isDelayingLoad)
              break;
  
@@ -76187,7 +76198,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          GST_DEBUG_OBJECT(pipeline(), "Changed state from %s to %s", gst_state_get_name(currentState), gst_state_get_name(newState));
  
          if (!m_isLegacyPlaybin && currentState == GST_STATE_PAUSED && newState == GST_STATE_PLAYING)
-@@ -2682,6 +2865,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2682,6 +2867,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          } else if (gst_structure_has_name(structure, "GstCacheDownloadComplete")) {
              GST_INFO_OBJECT(pipeline(), "Stream is fully downloaded, stopping monitoring downloading progress.");
              m_fillTimer.stop();
@@ -76197,7 +76208,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
              m_bufferingPercentage = 100;
              updateStates();
          } else if (gst_structure_has_name(structure, "webkit-web-src-has-eos")) {
-@@ -2780,6 +2966,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
+@@ -2780,6 +2968,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
      m_wasBuffering = m_isBuffering;
      m_previousBufferingPercentage = m_bufferingPercentage;
  
@@ -76216,7 +76227,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  #ifndef GST_DISABLE_GST_DEBUG
      auto modeString = GMallocString::unsafeAdoptFromUTF8(g_enum_to_string(GST_TYPE_BUFFERING_MODE, mode));
      GST_DEBUG_OBJECT(pipeline(), "[Buffering] mode: %s, status: %f%%", modeString.utf8(), percentage);
-@@ -3009,6 +3207,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
+@@ -3009,6 +3209,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
          return TRUE;
      }), this);
  
@@ -76243,7 +76254,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
      if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
          return;
-@@ -3054,7 +3272,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+@@ -3054,7 +3274,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
      // mode. Some demuxers (matroskademux) don't work as well in push mode.
      if (startsWith(name.span(), "urisourcebin"_s) && !m_isLegacyPlaybin && m_preload == MediaPlayer::Preload::Auto) {
          m_urisourceBin = element;
@@ -76259,7 +76270,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
              g_object_set(element, "ring-buffer-max-size", static_cast<guint64>(2 * MB), nullptr);
          else if (!isMediaSource() && !isMediaStreamPlayer())
              g_object_set(element, "download", TRUE, nullptr);
-@@ -3219,6 +3444,10 @@ void MediaPlayerPrivateGStreamer::finishSeek()
+@@ -3219,6 +3446,10 @@ void MediaPlayerPrivateGStreamer::finishSeek()
      if (auto seekPromise = std::exchange(m_seekPromise, std::nullopt))
          seekPromise->resolve(m_seekTarget.time);
  
@@ -76270,7 +76281,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      // Complete a data flow suspension that was deferred because of this seek.
      suspendDataFlowIfNeeded();
  }
-@@ -3307,6 +3536,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3307,6 +3538,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -76288,7 +76299,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
              } else if (!isMediaStreamPlayer() && !m_isLegacyPlaybin && m_readyState < MediaPlayer::ReadyState::HaveFutureData) {
                  // playbin3 download buffering support is not as flexible as in playbin2, so we
                  // need to manually dispatch ready/network state changes sequentially here.
-@@ -3328,6 +3568,10 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3328,6 +3570,10 @@ void MediaPlayerPrivateGStreamer::updateStates()
          }
  
          bool shouldPauseForBuffering = false;
@@ -76299,7 +76310,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          // Sync states where needed.
          if (m_currentState == GST_STATE_PAUSED) {
              if (!m_areVolumeAndMuteInitialized) {
-@@ -3336,8 +3580,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3336,8 +3582,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -76318,7 +76329,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3346,6 +3599,13 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3346,6 +3601,13 @@ void MediaPlayerPrivateGStreamer::updateStates()
              m_isPaused = false;
  
              shouldPauseForBuffering = (!m_wasBuffering && m_isBuffering && !m_isLiveStream.value_or(false));
@@ -76332,7 +76343,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
              if (!m_playbackRate) {
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Pausing stream because of zero playback rate.");
                  m_playbackRatePausedState = PlaybackRatePausedState::RatePaused;
-@@ -3385,6 +3645,9 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3385,6 +3647,9 @@ void MediaPlayerPrivateGStreamer::updateStates()
          // Emitting this notification in more cases triggers unwanted code paths
          // and test timeouts.
          if (stateReallyChanged && (m_oldState != m_currentState) && (m_oldState == GST_STATE_PAUSED && m_currentState == GST_STATE_PLAYING) && !shouldPauseForBuffering
@@ -76342,7 +76353,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
              && !m_isSeeking) {
              GST_INFO_OBJECT(pipeline(), "Playback state changed from %s to %s. Notifying the media player client", gst_state_get_name(m_oldState), gst_state_get_name(m_currentState));
              shouldUpdatePlaybackState = true;
-@@ -3628,6 +3891,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
+@@ -3628,6 +3893,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
  
  void MediaPlayerPrivateGStreamer::didEnd()
  {
@@ -76355,7 +76366,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      RefPtr player = m_player.get();
      if (!player) [[unlikely]]
          return;
-@@ -3667,6 +3936,10 @@ void MediaPlayerPrivateGStreamer::didEnd()
+@@ -3667,6 +3938,10 @@ void MediaPlayerPrivateGStreamer::didEnd()
          auto& quirksManager = GStreamerQuirksManager::singleton();
          auto eosState = quirksManager.eosMediaPlayerState();
          GST_DEBUG_OBJECT(pipeline(), "Setting EOS state to %s", gst_state_get_name(eosState));
@@ -76366,7 +76377,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          changePipelineState(eosState);
  
          m_didDownloadFinish = false;
-@@ -3780,7 +4053,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3780,7 +4055,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -76391,7 +76402,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -3846,8 +4136,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+@@ -3846,8 +4138,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
      hasNativeAudio &= additionalFlags;
  
      if (!m_isUsingFallbackVideoSink) {
@@ -76409,7 +76420,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4048,6 +4347,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
+@@ -4048,6 +4349,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
  void MediaPlayerPrivateGStreamer::configureVideoDecoder(GstElement* decoder)
  {
      auto name = GMallocString::unsafeAdoptFromUTF8(gst_element_get_name(decoder));
@@ -76431,7 +76442,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      if (startsWith(name.span(), "v4l2"_s))
          m_videoDecoderPlatform = GstVideoDecoderPlatform::Video4Linux;
      else if (startsWith(name.span(), "imxvpudec"_s))
-@@ -4160,6 +4474,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
+@@ -4160,6 +4476,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
  void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&& proxy)
  {
      m_contentsBufferProxy = WTF::move(proxy);
@@ -76447,7 +76458,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      // Push any pending frame if needed.
      if (isHolePunchRenderingEnabled())
          pushNextHolePunchBuffer(IsInitialBuffer::Yes);
-@@ -4167,6 +4490,42 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
+@@ -4167,6 +4492,42 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
          pushTextureToCompositor(IsDuplicateSample::Yes, IsInitialBuffer::Yes);
  }
  
@@ -76490,7 +76501,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayerPrivateGStreamer::platformLayerBufferProxy() const
  {
      return m_contentsBufferProxy;
-@@ -4424,7 +4783,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+@@ -4424,7 +4785,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
          auto* caps = gst_sample_get_caps(sample.get());
          if (caps && (!m_videoInfo || !m_sample || caps != gst_sample_get_caps(m_sample.get())))
              m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(caps));
@@ -76511,7 +76522,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      }
  
      if (shouldTriggerResize) {
-@@ -4505,8 +4877,16 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
+@@ -4505,8 +4879,16 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
  void MediaPlayerPrivateGStreamer::flushCurrentBuffer()
  {
      Locker sampleLocker { m_sampleMutex };
@@ -76529,7 +76540,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          // Allocate a new copy of the sample which has to be released. The copy is necessary so that
          // the video dimensions can still be fetched and also for canvas rendering. The release is
          // necessary because the sample might have been allocated by a hardware decoder and memory
-@@ -4555,6 +4935,28 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4555,6 +4937,50 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -76553,22 +76564,44 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
 +    m_isGatheringVideoFrameMetadata = false;
 +    managePlayerSuspend();
 +}
++
++// A video that is not in the document, or not on screen, can be the source of a
++// canvas or of a texture. It goes on while the page reads its picture, and some
++// seconds longer, so that a page that reads it now and then does not stop it.
++void MediaPlayerPrivateGStreamer::pictureWasReadSummit()
++{
++    ASSERT(isMainThread());
++    // Not in a tab in the background: the video stays paused there, as before.
++    if (isMediaStreamPlayer() || m_isVisibleInViewport || !m_isPageShownSummit)
++        return;
++    m_pictureReadTimerSummit.startOneShot(5_s);
++    if (m_isPictureReadSummit)
++        return;
++    m_isPictureReadSummit = true;
++    managePlayerSuspend();
++}
++
++void MediaPlayerPrivateGStreamer::pictureReadTimerFiredSummit()
++{
++    m_isPictureReadSummit = false;
++    managePlayerSuspend();
++}
 +#endif
 +
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4572,6 +4974,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4572,6 +4998,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
 +#if USE(SUMMIT)
-+    shouldBeSuspended &= !m_isGatheringVideoFrameMetadata;
++    shouldBeSuspended &= !m_isGatheringVideoFrameMetadata && !m_isPictureReadSummit;
 +#endif
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4580,6 +4985,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4580,6 +5009,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -76592,7 +76625,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4597,6 +5019,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4597,6 +5043,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -76602,7 +76635,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4610,6 +5035,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4610,6 +5059,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
@@ -76630,7 +76663,18 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  void MediaPlayerPrivateGStreamer::setPresentationSize(const IntSize& size)
  {
      m_size = size;
-@@ -4628,6 +5074,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4620,6 +5090,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+     if (context.paintingDisabled())
+         return;
+ 
++#if USE(SUMMIT)
++    pictureWasReadSummit();
++#endif
++
+     if (!m_pageIsVisible || isSuspended())
+         return;
+ 
+@@ -4628,6 +5102,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
      // state change.
      GRefPtr<GstSample> sample;
      std::optional<VideoFrameGStreamer::Info> videoInfo;
@@ -76641,7 +76685,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      {
          Locker sampleLocker { m_sampleMutex };
          if (!GST_IS_SAMPLE(m_sample.get()))
-@@ -4635,6 +5085,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4635,6 +5113,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
  
          sample = m_sample;
          videoInfo = m_videoInfo;
@@ -76652,7 +76696,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      }
  
      if (!GST_IS_BUFFER(gst_sample_get_buffer(sample.get()))) {
-@@ -4648,9 +5102,92 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4648,9 +5130,92 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
          return;
  
      Ref frame = VideoFrameGStreamer::create(WTF::move(sample), { IntSize(*presentationSize), WTF::move(videoInfo) });
@@ -76745,7 +76789,18 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
  {
      return ColorSpace::SRGB();
-@@ -4671,7 +5208,11 @@ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
+@@ -4658,6 +5223,10 @@ ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
+ 
+ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
+ {
++#if USE(SUMMIT)
++    pictureWasReadSummit();
++#endif
++
+     Locker sampleLocker { m_sampleMutex };
+ 
+     if (!GST_IS_SAMPLE(m_sample.get()))
+@@ -4671,7 +5240,11 @@ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
      GRefPtr<GstSample> convertedSample;
      if (contentHint == VideoFrameContentHint::WebRTC) {
          auto colorSpace = frame->nativeColorSpace();
@@ -76757,7 +76812,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      } else
          convertedSample = frame->downloadSample(GST_VIDEO_FORMAT_BGRA);
  
-@@ -4687,6 +5228,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
+@@ -4687,6 +5260,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
      if (m_videoSourceOrientation == orientation)
          return false;
  
@@ -76770,7 +76825,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      m_videoSourceOrientation = orientation;
      return true;
  }
-@@ -4725,8 +5272,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
+@@ -4725,8 +5304,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
          return nullptr;
      }
  
@@ -76790,7 +76845,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
      webKitGLVideoSinkSetMediaPlayerPrivate(WEBKIT_GL_VIDEO_SINK(sink), this);
  
      return sink;
-@@ -5379,6 +5937,9 @@ void MediaPlayerPrivateGStreamer::suspendDataFlowIfNeeded()
+@@ -5379,6 +5969,9 @@ void MediaPlayerPrivateGStreamer::suspendDataFlowIfNeeded()
          return;
  
      m_isDataFlowSuspensionPending = false;
@@ -76801,12 +76856,27 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e5764a57a32d5b53f32a00a63a36d30f
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a5168124931780 100644
+index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05cab82734e1 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-@@ -162,6 +162,10 @@ public:
+@@ -160,8 +160,25 @@ public:
+     void setMuted(bool) final;
+     MediaPlayer::NetworkState networkState() const final;
      MediaPlayer::ReadyState readyState() const final;
++#if USE(SUMMIT)
++    void setPageIsVisible(bool visible) final
++    {
++        m_isPageShownSummit = visible;
++        m_pageIsVisible = visible || m_isVisibleForCanvasSummit;
++    }
++    void setVisibleForCanvas(bool visible) final
++    {
++        m_isVisibleForCanvasSummit = visible;
++        m_pageIsVisible = visible || m_isPageShownSummit;
++    }
++#else
      void setPageIsVisible(bool visible) final { m_pageIsVisible = visible; }
++#endif
      void setViewportVisibility(ViewportVisibility) final;
 +#if USE(SUMMIT)
 +    void startVideoFrameMetadataGathering() final;
@@ -76815,7 +76885,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
      void setPresentationSize(const IntSize&) final;
      MediaTime duration() const override;
      MediaTime currentTime() const override;
-@@ -194,6 +198,11 @@ public:
+@@ -194,6 +211,11 @@ public:
      NODELETE PlatformLayer* platformLayer() override { return nullptr; }
      bool supportsAcceleratedRendering() const override { return true; }
      void setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&&) override;
@@ -76827,7 +76897,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
      RefPtr<CoordinatedPlatformLayerBufferProxy> platformLayerBufferProxy() const override;
  #endif
  
-@@ -227,6 +236,11 @@ public:
+@@ -227,6 +249,11 @@ public:
      void triggerRepaint(GRefPtr<GstSample>&&);
  #if USE(GSTREAMER_GL)
      void flushCurrentBuffer();
@@ -76839,7 +76909,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
  #endif
  
      void handleTextSample(GRefPtr<GstSample>&&, TrackID streamId);
-@@ -414,6 +428,10 @@ protected:
+@@ -414,6 +441,10 @@ protected:
      bool m_canFallBackToLastFinishedSeekPosition { false };
      bool m_isChangingRate { false };
      bool m_didDownloadFinish { false };
@@ -76850,7 +76920,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
      bool m_didErrorOccur { false };
      mutable bool m_isEndReached { false };
      mutable std::optional<bool> m_isLiveStream;
-@@ -465,6 +483,12 @@ protected:
+@@ -465,6 +496,12 @@ protected:
      bool m_isReportingLoopWrap { false };
      bool m_isInitialPrimingSeekPending { false };
      SeekTarget m_seekTarget;
@@ -76863,7 +76933,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
      GRefPtr<GstElement> m_source { nullptr };
      bool m_areVolumeAndMuteInitialized { false };
  
-@@ -486,6 +510,22 @@ protected:
+@@ -486,6 +523,22 @@ protected:
  
      mutable Lock m_sampleMutex;
      GRefPtr<GstSample> m_sample WTF_GUARDED_BY_LOCK(m_sampleMutex);
@@ -76886,7 +76956,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
  
      mutable IntSize m_videoSizeFromCaps;
      mutable FloatSize m_videoSize;
-@@ -608,7 +648,13 @@ private:
+@@ -608,7 +661,13 @@ private:
      void processTableOfContents(GstMessage*);
      void processTableOfContentsEntry(GstTocEntry*);
  
@@ -76900,7 +76970,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
      bool didPassCORSAccessCheck() const override;
      bool canSaveMediaData() const override;
  
-@@ -670,6 +716,13 @@ private:
+@@ -670,6 +729,21 @@ private:
      Lock m_drawLock;
      RunLoop::Timer m_drawTimer WTF_GUARDED_BY_LOCK(m_drawLock);
      RunLoop::Timer m_eosTimerHandler;
@@ -76910,11 +76980,19 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
 +    // away (managePlayerSuspend).
 +    void deepSuspendTimerFired();
 +    RunLoop::Timer m_deepSuspendTimer;
++    // The page draws the picture itself, into a canvas or a texture (managePlayerSuspend).
++    void pictureWasReadSummit();
++    void pictureReadTimerFiredSummit();
++    RunLoop::Timer m_pictureReadTimerSummit;
++    bool m_isPictureReadSummit { false };
++    // Unlike m_pageIsVisible not set by a canvas that draws the video.
++    bool m_isPageShownSummit { false };
++    bool m_isVisibleForCanvasSummit { false };
 +#endif
  #if USE(COORDINATED_GRAPHICS)
      RefPtr<CoordinatedPlatformLayerBufferProxy> m_contentsBufferProxy;
  #endif
-@@ -695,6 +748,9 @@ private:
+@@ -695,6 +769,9 @@ private:
      bool m_isMuted { false };
  
      bool m_isVisibleInViewport { true };
@@ -76924,7 +77002,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
-@@ -753,6 +809,11 @@ private:
+@@ -753,6 +830,11 @@ private:
      // Specific to MediaStream playback.
      MediaTime m_startTime;
      std::optional<MediaTime> m_pausedTime;
@@ -76936,7 +77014,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..5ae1b376beb2b72b5c3377ad95a51681
  
      void setupCodecProbe(GstElement*);
      Lock m_decoderConfigurationLock;
-@@ -786,6 +847,9 @@ private:
+@@ -786,6 +868,9 @@ private:
      // Whether the client paused this player (pause()) or never started it, as opposed to playback paused
      // for buffering or a zero rate. m_isPaused doesn't track this in this class (see its FIXME).
      bool m_isPausedByClient { true };
