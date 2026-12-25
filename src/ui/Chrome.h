@@ -100,6 +100,8 @@ public:
     void MouseDown(BPoint where) override;
     void MouseUp(BPoint where) override;
     void MessageReceived(BMessage* message) override;
+    // None after a press until the pointer has left: it would cover the menu that opened.
+    bool GetToolTipAt(BPoint where, BToolTip** tip) override { return !fPressed && BButton::GetToolTipAt(where, tip); }
 private:
     void ShowMenu();
     void UpdateIconBitmap(rgb_color ink);
@@ -111,6 +113,7 @@ private:
     Icon fBitmapIcon = Icon::More;
     Icon fIcon;
     bool fHover = false;
+    bool fPressed = false;
     bool fAlert = false;
 };
 // The page's zoom, shown in the toolbar while it is not 100%; clicking it

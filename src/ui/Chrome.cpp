@@ -149,6 +149,8 @@ BSize ToolButton::PreferredSize() { return ToolButtonSize(); }
 static constexpr uint32 kToolButtonHeld = 'tbhd';
 void ToolButton::MouseDown(BPoint where)
 {
+    fPressed = true;
+    HideToolTip();
     fHoldTimer.reset();
     if (fMenuMessage.what && IsEnabled()) {
         int32 buttons = 0;
@@ -196,6 +198,7 @@ void ToolButton::ShowMenu()
 void ToolButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
     const bool hover = transit == B_ENTERED_VIEW || transit == B_INSIDE_VIEW;
+    if (!hover) fPressed = false;
     if (hover != fHover) { fHover = hover; Invalidate(); }
     BButton::MouseMoved(where, transit, drag);
 }
