@@ -605,7 +605,7 @@ std::set<std::string> SharedProfile::HostsVisitedSince(int64_t since) const
         bool visited = page.visited >= since;
         for (int64_t time : page.earlier) visited = visited || time >= since;
         if (!visited) continue;
-        const auto host = FaviconKey(page.url);
+        const auto host = FaviconHost(page.url);
         if (!host.empty()) hosts.insert(host);
     }
     return hosts;

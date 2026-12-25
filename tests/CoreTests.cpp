@@ -924,6 +924,14 @@ int main()
     CHECK(FaviconKey("https://WWW.Example.com:8443/a?b") == "www.example.com");
     CHECK(FaviconKey("http://user@[::1]:80/") == "___1_");
     CHECK(FaviconKey("file:///boot/home").empty() && FaviconKey("summit:history").empty());
+    CHECK(FaviconKey("https://docs.google.com/document/d/abc/edit?tab=t.0") == "document.docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com/spreadsheets/u/0/") == "spreadsheets.docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com/a/example.com/presentation/d/x") == "presentation.docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com") == "docs.google.com" && FaviconKey("https://docs.google.com/a") == "docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com/?x=/document") == "docs.google.com");
+    CHECK(FaviconKey("https://docs.google.com?x=/document/") == "docs.google.com");
+    CHECK(FaviconKey("https://example.com/document/d") == "example.com");
+    CHECK(FaviconHost("https://docs.google.com/document/d/abc") == "docs.google.com");
     CHECK(Base64("") == "" && Base64("f") == "Zg==" && Base64("fo") == "Zm8=" && Base64("foobar") == "Zm9vYmFy");
     {
         // A 2x2 32-bit icon (bottom-up rows) and a 1-bit one, both in one .ico.

@@ -147,7 +147,7 @@ public:
             }
             return "<span class=\"icon i" + std::to_string(found->second) + "\"></span>";
         }
-        auto host = FaviconKey(url);
+        auto host = FaviconHost(url);
         if (host.rfind("www.", 0) == 0) host.erase(0, 4);
         char letter = '*';
         for (char c : host) if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { letter = c; break; }

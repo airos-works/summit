@@ -47,7 +47,11 @@ Image ScaleImage(const Image& image, int size);
 // An uncompressed (stored-deflate) RGBA PNG; small icons need nothing better.
 std::string EncodePNG(const Image& image);
 std::string Base64(std::string_view data);
-// The lowercase host of an http(s) URL, the key icons are cached under, or
-// empty. The result only contains [a-z0-9.-_] so it is also a file name.
+// The lowercase host of an http(s) URL, or empty. The result only contains
+// [a-z0-9.-_] so it is also a file name.
+std::string FaviconHost(std::string_view url);
+// What a page's icon is cached under: its host, and for the programs of
+// docs.google.com, which have different icons, a name of their own below it
+// (document.docs.google.com). The site of the name is always the page's.
 std::string FaviconKey(std::string_view url);
 }

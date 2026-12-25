@@ -373,7 +373,7 @@ std::string Base64(std::string_view data)
     return out;
 }
 
-std::string FaviconKey(std::string_view url)
+std::string FaviconHost(std::string_view url)
 {
     size_t start;
     if (url.rfind("https://", 0) == 0) start = 8;
@@ -392,5 +392,30 @@ std::string FaviconKey(std::string_view url)
     }
     if (key.size() > 253 || key.find_first_not_of("._") == std::string::npos) return { };
     return key;
+}
+
+std::string FaviconKey(std::string_view url)
+{
+    const auto host = FaviconHost(url);
+    if (host != "docs.google.com") return host;
+    // Several programs under one host, each with an icon of its own. The
+    // path of a company's account starts with /a/DOMAIN/.
+    auto path = url.substr(url.find("://") + 3);
+    path = path.substr(0, path.find_first_of("?#"));
+    path.remove_prefix(std::min(path.find('/'), path.size()));
+    auto next = [&path] {
+        path.remove_prefix(std::min(path.find_first_not_of('/'), path.size()));
+        const auto part = path.substr(0, path.find('/'));
+        path.remove_prefix(part.size());
+        return part;
+    };
+    auto program = next();
+    if (program == "a") {
+        next();
+        program = next();
+    }
+    for (std::string_view known : { "document", "spreadsheets", "presentation", "forms", "drawings" })
+        if (program == known) return std::string(known) + '.' + host;
+    return host;
 }
 }
