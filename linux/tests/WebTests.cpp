@@ -1,10 +1,12 @@
 // Run tests/engine/web against the same WPE WebKit as the Linux browser.
 #include <wpe/webkit.h>
 #include <wpe/headless/wpe-headless.h>
+#include <libsoup/soup.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -87,8 +89,55 @@ struct Page {
         return image;
     }
 
+    std::string RunHTTP(const fs::path& path)
+    {
+        g_autofree char* source = nullptr;
+        g_autoptr(GError) error = nullptr;
+        if (!g_file_get_contents(path.c_str(), &source, nullptr, &error))
+            return error->message;
+
+        // Each test gets its own loopback origin. Only the test page and
+        // specific test endpoints are served, with no filesystem routing.
+        g_autoptr(SoupServer) server = soup_server_new(nullptr, nullptr);
+        soup_server_add_handler(server, nullptr, [](SoupServer*, SoupServerMessage* message,
+            const char* path, GHashTable*, gpointer data) {
+            const char* body = nullptr;
+            const char* type = "text/html; charset=utf-8";
+            if (g_str_equal(path, "/"))
+                body = static_cast<const char*>(data);
+            else if (g_str_equal(path, "/echo-header")) {
+                type = "application/octet-stream";
+                body = soup_message_headers_get_one(soup_server_message_get_request_headers(message), "X-Summit-Test");
+            } else if (g_str_has_prefix(path, "/status/")) {
+                for (int status : { 200, 204, 205, 304 }) {
+                    if ("/status/" + std::to_string(status) == path) {
+                        soup_server_message_set_status(message, status, nullptr);
+                        return;
+                    }
+                }
+            }
+            if (!body) {
+                soup_server_message_set_status(message, SOUP_STATUS_NOT_FOUND, nullptr);
+                return;
+            }
+            soup_server_message_set_status(message, SOUP_STATUS_OK, nullptr);
+            soup_server_message_set_response(message, type, SOUP_MEMORY_COPY, body, std::strlen(body));
+        }, source, nullptr);
+        if (!soup_server_listen_local(server, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &error))
+            return error->message;
+        GSList* addresses = soup_server_get_uris(server);
+        g_autofree char* uri = g_uri_to_string(static_cast<GUri*>(addresses->data));
+        g_slist_free_full(addresses, [](gpointer data) { g_uri_unref(static_cast<GUri*>(data)); });
+        Load(uri);
+        auto result = CheckTitle();
+        soup_server_disconnect(server);
+        return result;
+    }
+
     std::string Run(const fs::path& path)
     {
+        if (path.filename().string().ends_with(".http.html"))
+            return RunHTTP(path);
         g_autofree char* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
         if (!uri)
             return "Invalid path";

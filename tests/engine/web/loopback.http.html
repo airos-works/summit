@@ -1,0 +1,18 @@
+<!doctype html>
+<title>Testing the loopback HTTP fixture</title>
+<script>
+(async () => {
+    if (location.hostname !== "127.0.0.1" || !location.port)
+        throw new Error("Expected a loopback server on an ephemeral port");
+    const echo = await fetch("/echo-header", { headers: { "X-Summit-Test": "sent" } });
+    if (await echo.text() !== "sent")
+        throw new Error("Missing echoed header value");
+    for (const [path, expected] of [["/status/200", 200], ["/status/304", 304],
+        ["/status/401", 404], ["/echo-header", 404], ["/README.md", 404]]) {
+        const response = await fetch(path);
+        if (response.status !== expected)
+            throw new Error(path + " returned " + response.status);
+    }
+    document.title = "PASS";
+})().catch(error => { document.title = "FAIL " + error.message; });
+</script>

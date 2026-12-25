@@ -12,6 +12,11 @@ The runner opens a fresh view for each case in this directory.
 * An HTML page sets its title to `PASS` when it finishes. Set the title to
   `FAIL` followed by a space and an explanation to report an error immediately.
   A page that never reports a result times out after ten seconds.
+* For HTTP tests, name the page `name.http.html`. It runs at the root of a
+  private loopback server inside the offline container. A request to
+  `/echo-header` returns the bytes of the `X-Summit-Test` request header.
+  The paths `/status/200`, `/status/204`, `/status/205` and `/status/304`
+  return the indicated status with no payload.
 * For a rendering comparison, place `name-ref.html` beside `name.html`.
   The visible pixels must match exactly when each file finishes loading.
   Use self-contained, static pages for these tests.
