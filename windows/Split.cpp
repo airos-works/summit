@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DialogLook.h"
 #include "Menu.h"
 #include <windowsx.h>
 #include <set>
@@ -27,7 +28,7 @@ LRESULT CALLBACK dropProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
         SetBkMode(dc, TRANSPARENT);
         auto font = CreateFontW(-MulDiv(16, GetDpiForWindow(hwnd), 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
         auto old = SelectObject(dc, font);
-        paint.text(client, font, RGB(255, 255, 255), L"Drop to split");
+        paint.text(client, font, inkOn(accent), L"Drop to split");
         SelectObject(dc, old);
         DeleteObject(font);
         EndPaint(hwnd, &ps);
@@ -416,7 +417,7 @@ void Window::dragOverPage(POINT point)
             0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (!dropPanel) return;
         SetLayeredWindowAttributes(dropPanel, 0, kDropAlpha, LWA_ALPHA);
-        SetWindowLongPtrW(dropPanel, GWLP_USERDATA, LONG_PTR(dark ? RGB(24, 110, 104) : colors().accent));
+        SetWindowLongPtrW(dropPanel, GWLP_USERDATA, LONG_PTR(colors().accent));
     }
     MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&panel), 2);
     SetWindowPos(dropPanel, HWND_TOP, panel.left, panel.top, panel.right - panel.left, panel.bottom - panel.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);

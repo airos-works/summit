@@ -520,7 +520,7 @@ LRESULT LiveList::draw(NMTVCUSTOMDRAW& drawing)
         paint.text({ area.left + px(2), area.top, area.left + px(20), area.bottom }, window.tinyIcons, color.soft, line->collapsed ? L"\uE76C" : L"\uE70D");
         paint.text({ area.left + px(22), area.top, area.right - px(4), area.bottom }, window.smallFont, color.ink, line->text.c_str(), DT_LEFT);
     } else if (line->kind == Line::Row) {
-        const auto shade = line->state == live::Row::State::Open ? (window.dark ? RGB(87, 171, 90) : RGB(26, 127, 55))
+        const auto shade = window.highContrast ? color.ink : line->state == live::Row::State::Open ? (window.dark ? RGB(87, 171, 90) : RGB(26, 127, 55))
             : line->state == live::Row::State::Merged ? (window.dark ? RGB(167, 139, 250) : RGB(130, 80, 223))
             : line->state == live::Row::State::Closed ? (window.dark ? RGB(229, 83, 75) : RGB(207, 34, 46)) : color.soft;
         // A draft is a ring: not by colour alone.

@@ -1,4 +1,5 @@
 #include "Preferences.h"
+#include "DialogLook.h"
 #include "Browser.h"
 #include "Menu.h"
 #include "core/Commands.h"
@@ -61,6 +62,7 @@ private:
 
     Application& app;
     UINT dpi = 96;
+    Appearance look;
     bool dark = false, filling = false, searching = false, building = false;
     HFONT font = nullptr, bold = nullptr, little = nullptr, strong = nullptr, title = nullptr, icons = nullptr;
     HBRUSH backBrush = nullptr, cardBrush = nullptr, fieldBrush = nullptr;
@@ -134,9 +136,15 @@ HWND PreferencesWindow::find(size_t row, int part) const
 
 void PreferencesWindow::theme()
 {
-    dark = darkMode();
+    look = appearance();
+    dark = look.dark;
     color = dark ? decltype(color) { RGB(28, 32, 37), RGB(22, 26, 31), RGB(41, 46, 53), RGB(27, 31, 36), RGB(58, 65, 73), RGB(233, 240, 242), RGB(164, 178, 186), RGB(113, 207, 193), RGB(52, 59, 67) }
                  : decltype(color) { RGB(243, 246, 247), RGB(231, 237, 240), RGB(255, 255, 255), RGB(255, 255, 255), RGB(221, 229, 232), RGB(25, 40, 44), RGB(84, 101, 108), RGB(26, 111, 107), RGB(216, 226, 230) };
+    color.accent = accentOn(color.card, color.accent);
+    if (look.highContrast) {
+        const auto window = GetSysColor(COLOR_WINDOW), text = GetSysColor(COLOR_WINDOWTEXT);
+        color = { window, window, window, window, text, text, text, GetSysColor(COLOR_HIGHLIGHT), mix(window, text, 25) };
+    }
     BOOL value = dark;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value));
     for (HGDIOBJ old : { HGDIOBJ(font), HGDIOBJ(bold), HGDIOBJ(little), HGDIOBJ(strong), HGDIOBJ(title), HGDIOBJ(icons), HGDIOBJ(backBrush), HGDIOBJ(cardBrush), HGDIOBJ(fieldBrush) })
@@ -1088,8 +1096,8 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
         InvalidateRect(hwnd, nullptr, TRUE);
         return 0;
     }
-    case WM_SETTINGCHANGE: case WM_THEMECHANGED:
-        if (panel && !pages.empty() && dark != darkMode()) {
+    case WM_SETTINGCHANGE: case WM_THEMECHANGED: case WM_SYSCOLORCHANGE:
+        if (panel && !pages.empty() && !(look == appearance())) {
             theme();
             build();
             InvalidateRect(hwnd, nullptr, TRUE);

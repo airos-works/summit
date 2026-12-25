@@ -802,6 +802,9 @@ struct Window {
     unsigned hit(POINT) const;
     Colors colors() const;
     Colors barColors() const; // of the toolbar and the selected tab
+    // theme() reads it; in high contrast the window has the system's colours.
+    bool highContrast = false;
+    COLORREF accentShown = 0;
 
     // Tabs.cpp
     size_t indexOf(int64_t id) const; // tabs.size() when missing

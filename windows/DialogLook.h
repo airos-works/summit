@@ -6,6 +6,21 @@
 
 namespace summit::win {
 
+// What the person chose in Windows for colours. In high contrast everything is
+// drawn in the system's own.
+struct Appearance {
+    bool dark = false, highContrast = false;
+    COLORREF accent = CLR_INVALID; // none known
+    // Of high contrast.
+    COLORREF window = 0, text = 0, selected = 0;
+    bool operator==(const Appearance&) const = default;
+};
+Appearance appearance();
+// The person's accent colour, moved as far as needed to be read on `back`.
+COLORREF accentOn(COLORREF back, COLORREF otherwise);
+// Black or white, for text on a colour.
+COLORREF inkOn(COLORREF);
+
 // For a dialog made from Prompt.rc: light or dark as Windows' apps are, also
 // when that changes while it is open. Call it in WM_INITDIALOG, and again after
 // controls were added.

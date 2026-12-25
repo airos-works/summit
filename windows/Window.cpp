@@ -1109,6 +1109,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w == SPI_SETWORKAREA) fitWindow(hwnd, fullscreen);
         [[fallthrough]];
     case WM_THEMECHANGED:
+    case WM_SYSCOLORCHANGE:
         if (address) {
             theme();
             layout();
@@ -1269,8 +1270,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         return TRUE;
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX:
-        SetTextColor(reinterpret_cast<HDC>(w), dark ? RGB(239, 244, 250) : RGB(26, 38, 52));
-        SetBkColor(reinterpret_cast<HDC>(w), dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
+        SetTextColor(reinterpret_cast<HDC>(w), highContrast ? colors().ink : dark ? RGB(239, 244, 250) : RGB(26, 38, 52));
+        SetBkColor(reinterpret_cast<HDC>(w), colors().input);
         return reinterpret_cast<LRESULT>(field);
     case WM_COMMAND:
         if (reinterpret_cast<HWND>(l) == address) {

@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "SiteWarnings.h"
 #include "WebsiteColors.h"
+#include "DialogLook.h"
 #include "CrashNotes.h"
 #include "core/BookmarkQueries.h"
 #include "FilterLists.h"
@@ -47,7 +48,10 @@ void Window::controls()
 
 void Window::theme()
 {
-    dark = privateMode || darkMode();
+    const auto look = appearance();
+    highContrast = look.highContrast;
+    dark = !highContrast && (privateMode || look.dark);
+    accentShown = accentOn(dark ? RGB(40, 46, 52) : RGB(242, 246, 247), dark ? RGB(113, 207, 193) : RGB(26, 111, 107));
     BOOL value = dark;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value));
     auto make = [&](int height, int weight, const wchar_t* name) {
@@ -65,7 +69,7 @@ void Window::theme()
     icons = make(16, FW_NORMAL, L"Segoe MDL2 Assets");
     tinyFont = make(10, FW_SEMIBOLD, L"Segoe UI");
     tinyIcons = make(12, FW_NORMAL, L"Segoe MDL2 Assets");
-    field = CreateSolidBrush(dark ? RGB(31, 35, 42) : RGB(255, 255, 255));
+    field = CreateSolidBrush(colors().input);
     palette->theme();
     if (liveList) liveList->restyle();
     if (replacing) replacing->restyle();
@@ -411,17 +415,26 @@ Colors Window::colors() const
     color.input = dark ? RGB(31, 35, 42) : RGB(255, 255, 255);
     color.strip = dark ? RGB(22, 33, 40) : RGB(220, 230, 234);
     color.over = dark ? RGB(60, 74, 80) : RGB(213, 225, 231);
-    color.accent = dark ? RGB(113, 207, 193) : RGB(26, 111, 107);
+    color.accent = accentShown;
     color.page = dark ? RGB(23, 29, 34) : RGB(251, 252, 251);
     if (privateMode) { color.strip = RGB(41, 32, 62); color.bar = RGB(57, 47, 77); color.accent = RGB(197, 171, 255); }
     if (tor) { color.strip = RGB(36, 16, 52); color.bar = RGB(60, 28, 86); color.accent = RGB(214, 160, 255); }
     if (!dark) color.over = RGB(204, 218, 225);
+    if (highContrast) {
+        // Private and Tor windows too: their names are in the title.
+        color.bar = color.input = color.strip = color.page = GetSysColor(COLOR_WINDOW);
+        color.ink = color.soft = GetSysColor(COLOR_WINDOWTEXT);
+        color.faint = GetSysColor(COLOR_GRAYTEXT);
+        color.accent = GetSysColor(COLOR_HIGHLIGHT);
+        color.over = mix(color.bar, color.ink, 25);
+    }
     return color;
 }
 
 Colors Window::barColors() const
 {
     const auto usual = colors();
+    if (highContrast) return usual;
     const auto* shown = tab();
     return shown && shown->siteColor && shown->page && !shown->failed && app.profile.useWebsiteColors && !privateMode ? websitecolors::on(*shown->siteColor, usual) : usual;
 }
@@ -639,8 +652,9 @@ void Window::paint(HDC target, RECT dirty)
         if (!IsRectEmpty(&noticeRect)) {
             auto message = notice();
             const bool translation = !noticeButtons.empty();
-            fill(noticeRect, translation ? mix(bar, accent, 14) : dark ? RGB(66, 54, 24) : RGB(255, 243, 205));
-            auto words = translation ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
+            const bool plain = translation || highContrast;
+            fill(noticeRect, highContrast ? bar : translation ? mix(bar, accent, 14) : dark ? RGB(66, 54, 24) : RGB(255, 243, 205));
+            auto words = plain ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
             auto kinds = tab() ? tab()->captureKinds() : 0;
             text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words,
                 translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "proxy-none" ? L"\uE774" : noticeButtons.front().second == "unload" ? L"\uE945" : noticeButtons.front().second == "restart" || noticeButtons.front().second.starts_with("safe-") || noticeButtons.front().second == kCrashReport || (warningNotice() && !tab()->warning->offTheRecord) || certificateNotice() ? L"\uE7BA" : noticeButtons.front().second == kRegionalOn ? L"\uE72E" : warningNotice() ? L"\uE774" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
@@ -657,7 +671,7 @@ void Window::paint(HDC target, RECT dirty)
         auto inside = addressRect;
         const bool asksOffTheRecord = tab()->warning && tab()->warning->offTheRecord;
         if (webApp.empty()) {
-            fill(addressRect, editing ? accent : strip, 9);
+            fill(addressRect, editing ? accent : highContrast ? ink : strip, 9);
             InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
             fill(inside, input, 8);
         } else {
@@ -672,7 +686,7 @@ void Window::paint(HDC target, RECT dirty)
         else if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
             mix(input, RGB(240, 150, 40), dark ? 34 : 26), px(7));
         else if (const int past = tab()->offTheRecord ? px(32) : 0; connectionShown == Connection::None) text({ inside.left + past + px(4), inside.top, inside.left + past + px(33), inside.bottom }, icons,
-            tab()->failed && !asksOffTheRecord ? RGB(216, 98, 58) : soft,
+            tab()->failed && !asksOffTheRecord && !highContrast ? RGB(216, 98, 58) : soft,
             asksOffTheRecord ? L"\uE774" : tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
         if (!IsRectEmpty(&siteRect)) {
             fill(siteRect, mix(input, accent, dark ? 35 : 16), 6);
@@ -718,7 +732,7 @@ void Window::paint(HDC target, RECT dirty)
                 // The first is what the notice is about.
                 const bool main = b.id == NoticeButton && noticeButtons.size() > 1;
                 fill(b.rect, main ? hover == b.id ? mix(accent, ink, 20) : accent : mix(strip, ink, hover == b.id ? 22 : 12), 5);
-                text(b.rect, smallFont, main ? dark ? RGB(16, 24, 26) : RGB(255, 255, 255) : ink, b.help);
+                text(b.rect, smallFont, main ? inkOn(accent) : ink, b.help);
                 continue;
             }
             if (b.id == SiteInfo) {
@@ -745,7 +759,7 @@ void Window::paint(HDC target, RECT dirty)
             }
             if (b.id == OffTheRecordMark) {
                 if (hover == b.id) fill(b.rect, over, 6);
-                paintMask(buffer, b.rect, px(18), dark ? RGB(197, 171, 255) : RGB(108, 72, 176));
+                paintMask(buffer, b.rect, px(18), highContrast ? ink : dark ? RGB(197, 171, 255) : RGB(108, 72, 176));
                 continue;
             }
             if (b.id == FeedButton) {
@@ -755,7 +769,7 @@ void Window::paint(HDC target, RECT dirty)
             }
             if (b.id == ToastAction) {
                 fill(b.rect, hover == b.id ? mix(accent, ink, 20) : accent, 5);
-                text(b.rect, smallFont, dark ? RGB(16, 24, 26) : RGB(255, 255, 255), toastButton.c_str());
+                text(b.rect, smallFont, inkOn(accent), toastButton.c_str());
                 continue;
             }
             if (hover == b.id && b.enabled) fill(b.rect, over, 6);

@@ -111,8 +111,7 @@ RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int
 {
     const int side = std::min(px(22), width / 10), room = std::max(1, std::min(width - 2 * side, px(640)));
     // A warning (#901) is red, unless the person chose the colours of Windows.
-    HIGHCONTRASTW contrast { sizeof(contrast) };
-    const bool red = shown.warning && !shown.warning->offTheRecord && !(SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const bool red = shown.warning && !shown.warning->offTheRecord && !highContrast;
     auto color = given;
     if (red) {
         color.ink = color.soft = color.accent = RGB(255, 255, 255);

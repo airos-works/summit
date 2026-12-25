@@ -2,6 +2,7 @@
 #include "Browser.h"
 #include "Menu.h"
 #include "PanelDialog.h"
+#include "core/ReadableColor.h"
 #include <commctrl.h>
 
 namespace summit::win {
@@ -21,9 +22,7 @@ LRESULT CALLBACK lookProc(HWND dialog, UINT message, WPARAM w, LPARAM l, UINT_PT
         if (!dark && !wrong) break;
         const auto brush = dark ? dialogColor(message, w, l, true) : DefSubclassProc(dialog, message, w, l);
         // High contrast has its own colours.
-        HIGHCONTRASTW contrast { sizeof(contrast) };
-        const bool high = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
-        if (wrong && !high) SetTextColor(reinterpret_cast<HDC>(w), dark ? RGB(255, 138, 118) : RGB(153, 25, 25));
+        if (wrong && !appearance().highContrast) SetTextColor(reinterpret_cast<HDC>(w), dark ? RGB(255, 138, 118) : RGB(153, 25, 25));
         return brush;
     }
     case WM_NOTIFY: {
@@ -376,6 +375,36 @@ private:
     ULONGLONG started = 0;
 };
 }
+
+Appearance appearance()
+{
+    Appearance now;
+    now.dark = darkMode();
+    HIGHCONTRASTW contrast { sizeof(contrast) };
+    now.highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    // Settings, Personalization, Colors: 0xAABBGGRR, a COLORREF with alpha.
+    DWORD accent = 0, size = sizeof(accent);
+    if (!RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor", RRF_RT_REG_DWORD, nullptr, &accent, &size)) now.accent = accent & 0xffffff;
+    if (now.highContrast) {
+        now.window = GetSysColor(COLOR_WINDOW);
+        now.text = GetSysColor(COLOR_WINDOWTEXT);
+        now.selected = GetSysColor(COLOR_HIGHLIGHT);
+    }
+    return now;
+}
+
+namespace {
+// A COLORREF has its red last.
+uint32_t swapped(uint32_t color) { return (color & 255) << 16 | (color & 0xff00) | (color >> 16 & 255); }
+}
+
+COLORREF accentOn(COLORREF back, COLORREF otherwise)
+{
+    const auto chosen = appearance().accent;
+    return chosen == CLR_INVALID ? otherwise : COLORREF(swapped(ReadableOn(swapped(chosen), swapped(back))));
+}
+
+COLORREF inkOn(COLORREF back) { return COLORREF(swapped(TextOn(swapped(back)))); }
 
 void followTheme(HWND dialog)
 {

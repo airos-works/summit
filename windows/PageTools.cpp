@@ -353,8 +353,7 @@ void paintSearchButton(HWND button, HDC dc, const Window& window)
     const auto state = GetWindowLongPtrW(button, GWLP_USERDATA);
     const Painter painter { dc };
     SetBkMode(dc, TRANSPARENT);
-    HIGHCONTRASTW contrast { sizeof(contrast) };
-    const bool high = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const bool high = window.highContrast;
     painter.fill(area, high ? GetSysColor(COLOR_BTNTEXT) : mix(colors.bar, colors.ink, 28));
     InflateRect(&area, -window.px(1), -window.px(1));
     painter.fill(area, high ? GetSysColor(state ? COLOR_HIGHLIGHT : COLOR_BTNFACE) : state ? colors.over : colors.input);

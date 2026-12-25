@@ -75,7 +75,7 @@ void Window::paintConnection(const Painter& painter, const Colors& color, const 
 {
     const bool faulty = connectionShown == Connection::Faulty;
     if (hover == button.id) painter.fill(button.rect, color.over, px(6));
-    const auto ink = faulty ? dark ? RGB(255, 138, 118) : RGB(178, 48, 32) : color.soft;
+    const auto ink = faulty && !highContrast ? dark ? RGB(255, 138, 118) : RGB(178, 48, 32) : color.soft;
     auto rect = button.rect;
     rect.right = rect.left + px(28);
     painter.text(rect, icons, ink, faulty ? L"\uE7BA" : connectionShown == Connection::NotSecure ? L"\uE785" : L"\uE72E");

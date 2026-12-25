@@ -384,7 +384,7 @@ void DownloadPanel::paintRow(const Painter& painter, const RECT& area, const Dow
             : state == State::Paused ? std::max(0., DownloadFraction(item.record.received, item.record.expected)) : DownloadFraction(item.record.received, item.record.expected),
         mix(color.bar, color.ink, 18), state == State::Paused ? color.soft : color.accent);
     const int below = y + px(running ? 32 : 21);
-    painter.text({ text, below, right, below + px(18) }, fWindow.smallFont, state == State::Failed ? fWindow.dark ? RGB(255, 150, 120) : RGB(180, 60, 24) : color.soft,
+    painter.text({ text, below, right, below + px(18) }, fWindow.smallFont, state == State::Failed && !fWindow.highContrast ? fWindow.dark ? RGB(255, 150, 120) : RGB(180, 60, 24) : color.soft,
         list().statusText(item).c_str(), DT_LEFT);
 }
 
