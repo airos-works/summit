@@ -8510,6 +8510,9 @@ void Browser::configurePage(Tab& tab)
             // The page that shows from now on.
             tab->fCommitted = true;
             tab->fNetworkAnswers.clear();
+            // WebKit withdraws only the question of the page itself.
+            if (const auto question = std::exchange(tab->fPageQuestion, nullptr))
+                webkit_authentication_request_cancel(question.get());
             tab->fHttpsOnlyRounds.Reset();
             {
                 const bool entered = tab->entering();
@@ -8889,7 +8892,10 @@ void Browser::configurePage(Tab& tab)
         g_signal_connect(request, "cancelled", G_CALLBACK(+[](WebKitAuthenticationRequest* request, gpointer) {
             g_object_set_data(G_OBJECT(request), kWithdrawn, GINT_TO_POINTER(1));
         }), nullptr);
-        return delegate && delegate->authenticate(*tab, request);
+        if (!delegate || !delegate->authenticate(*tab, request))
+            return FALSE;
+        tab->fPageQuestion = tab->fCommitted ? std::shared_ptr<WebKitAuthenticationRequest>(WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)), g_object_unref) : nullptr;
+        return TRUE;
     }));
     connect("context-menu", G_CALLBACK(+[](WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hit, Tab* tab) -> gboolean {
         auto* delegate = tab->window().delegate();

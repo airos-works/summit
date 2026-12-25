@@ -403,6 +403,9 @@ private:
     // What the person answered about the local network without "Remember", by
     // permission: it holds for the page that asked.
     std::map<std::string, bool> fNetworkAnswers;
+    // The sign-in question of a part of the page that shows (a picture, a
+    // frame): it goes with the page.
+    std::shared_ptr<WebKitAuthenticationRequest> fPageQuestion;
     // A proxy's question that was answered while a page loaded, until the
     // proxy has let a page through (#1002): the page's host, and whether
     // another load started since.
