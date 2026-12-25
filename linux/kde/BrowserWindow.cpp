@@ -76,6 +76,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPaintEvent>
+#include <QScrollBar>
 #include <QStyle>
 #include <QPen>
 #include <QPixmap>
@@ -1213,6 +1214,14 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         // (setWidget turns it on: the space's tint is under the tabs, #685.)
         sections->setAutoFillBackground(false);
         sidebarLayout->addWidget(m_tabScroll, 1);
+        // Tabs that no longer fit bring a scroll bar, which takes its width
+        // from them. (Not from within the layout that finds it out.)
+        connect(m_tabScroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this, shown = false](int, int last) mutable {
+            if (shown == (last > 0))
+                return;
+            shown = last > 0;
+            QTimer::singleShot(0, this, [this] { tabScrollBarChanged(); });
+        });
         // The media and call cards (#646) at its foot.
         m_mediaCards = new QWidget(m_tabSidebar);
         auto* cardsLayout = new QVBoxLayout(m_mediaCards);
@@ -4830,9 +4839,24 @@ void BrowserWindow::updateTabLayout()
 int BrowserWindow::tabSidebarWidth() const
 {
     if (browser().profile().verticalTabsCollapsed)
-        return kCollapsedTabWidth;
+        return kCollapsedTabWidth + tabScrollBarWidth();
     // All of the toolbar's buttons that show, with the address field there.
     return m_addressAside ? std::max(m_expandedTabWidth, m_toolbar->sizeHint().width() + m_menuButton->sizeHint().width() + 8) : m_expandedTabWidth;
+}
+
+int BrowserWindow::tabScrollBarWidth() const
+{
+    const auto* bar = m_tabScroll->verticalScrollBar();
+    return m_tabBar->vertical() && bar->maximum() > 0 && !bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar) ? bar->sizeHint().width() : 0;
+}
+
+void BrowserWindow::tabScrollBarChanged()
+{
+    if (!m_model || !m_tabBar->vertical())
+        return;
+    // Collapsed, the sidebar is wider by it, as the icons need all of theirs.
+    setTabSidebarWidth(tabSidebarWidth());
+    layoutPinnedTiles();
 }
 
 void BrowserWindow::setTabSidebarWidth(int width)
@@ -4844,7 +4868,7 @@ void BrowserWindow::setTabSidebarWidth(int width)
     fillSpaceFoot();
     // Icon-only bookmarks keep their grid cells as wide as the column.
     if (m_sidebarBookmarks->viewMode() == QListView::IconMode)
-        m_sidebarBookmarks->setGridSize(QSize(width - 12, 30));
+        m_sidebarBookmarks->setGridSize(QSize(width - tabScrollBarWidth() - 12, 30));
 }
 
 void BrowserWindow::tabEdgeDragged(int width)
@@ -4959,7 +4983,7 @@ void BrowserWindow::layoutPinnedTiles()
         return;
     // As many tiles in a row as fit (one when collapsed), in the tabs' order.
     const QMargins margins = grid->contentsMargins();
-    const int room = m_tabSidebar->minimumWidth() - margins.left() - margins.right();
+    const int room = m_tabSidebar->minimumWidth() - tabScrollBarWidth() - margins.left() - margins.right();
     const int columns = browser().profile().verticalTabsCollapsed ? 1 : std::max(1, (room + grid->spacing()) / (40 + grid->spacing()));
     int at = 0;
     for (const auto& tab : m_model->tabs()) {
@@ -5112,7 +5136,7 @@ void BrowserWindow::fillSidebarBookmarks()
     if (!shown)
         return;
     const bool compact = browser().profile().verticalTabsCollapsed;
-    const int width = m_tabSidebar->minimumWidth() - 12;
+    const int width = m_tabSidebar->minimumWidth() - tabScrollBarWidth() - 12;
     m_sidebarBookmarks->setViewMode(compact ? QListView::IconMode : QListView::ListMode);
     m_sidebarBookmarks->setMovement(QListView::Static);
     m_sidebarBookmarks->setFlow(QListView::TopToBottom);

@@ -461,6 +461,8 @@ private:
     QAction* m_insecure = nullptr; // the field's open padlock there
     void updateInsecure();
     int tabSidebarWidth() const;
+    int tabScrollBarWidth() const; // what the sidebar's takes, 0 without one
+    void tabScrollBarChanged();
     QScrollArea* m_tabScroll = nullptr;
     QVBoxLayout* m_tabSections = nullptr;
     QWidget* m_pinnedGrid = nullptr;
