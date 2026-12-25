@@ -290,13 +290,19 @@ void Sanitize(Profile::ShortcutSettings& settings)
     }
     for (auto it = settings.policies.begin(); it != settings.policies.end();)
         it = !IsEditable(it->first) || !ParsePolicy(it->second) ? settings.policies.erase(it) : std::next(it);
-    // Two commands with the same keys (a hand-edited profile): the first keeps them.
+    // Two commands with the same keys: those the user chose win over a default
+    // (a newer Summit's may be the same); of two chosen ones (a hand-edited
+    // profile) the first keeps them.
     std::vector<std::string> seen;
-    for (const auto* command : Editable()) {
-        const std::string keys = ShortcutFor(settings, command->id);
-        if (keys.empty()) continue;
-        if (std::find(seen.begin(), seen.end(), keys) != seen.end()) SetKeys(settings, command->id, "");
-        else seen.push_back(keys);
+    const auto chosen = settings.keys;
+    for (const bool custom : { true, false }) {
+        for (const auto* command : Editable()) {
+            if (chosen.contains(std::string(command->id)) != custom) continue;
+            const std::string keys = ShortcutFor(settings, command->id);
+            if (keys.empty()) continue;
+            if (std::find(seen.begin(), seen.end(), keys) != seen.end()) SetKeys(settings, command->id, "");
+            else seen.push_back(keys);
+        }
     }
 }
 

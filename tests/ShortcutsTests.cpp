@@ -130,6 +130,30 @@ int main()
         Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "", "and its default is free");
     }
 
+    // Keys a person chose win over a default with the same keys, wherever the
+    // commands stand in the list (a newer Summit may give the keys to another).
+    {
+        Profile::ShortcutSettings chosen;
+        chosen.keys = { { "vertical-tabs", "Mod+Shift+Option+C" } };
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "vertical-tabs"), "Mod+Shift+Option+C", "chosen keys stay");
+        Equal(sc::ShortcutFor(chosen, "copy-markdown"), "", "the default gives way");
+        // Free today; a command that comes later in the list may get them.
+        chosen.keys = { { "preferences", "Mod+Option+PageDown" } };
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "preferences"), "Mod+Option+PageDown", "Preferences keeps its chosen keys");
+        // Two commands whose keys were swapped keep them.
+        chosen.keys = { { "new-tab", "Mod+L" }, { "focus-address", "Mod+T" } };
+        const auto swapped = chosen;
+        sc::Sanitize(chosen);
+        Expect(chosen == swapped, "swapped keys stay");
+        // Two chosen ones with the same keys: the first keeps them.
+        chosen.keys = { { "new-tab", "Mod+Shift+K" }, { "focus-address", "Mod+Shift+K" } };
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "new-tab"), "Mod+Shift+K", "the first of two chosen ones");
+        Equal(sc::ShortcutFor(chosen, "focus-address"), "", "the second of two chosen ones");
+    }
+
     // The profile keeps them, and drops what makes no sense.
     const auto dir = std::filesystem::temp_directory_path() / ("summit-shortcuts-" + std::to_string(getpid()));
     std::filesystem::create_directories(dir);
