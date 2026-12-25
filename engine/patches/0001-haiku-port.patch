@@ -427,6 +427,30 @@ index e79d456a533696531ad1cdb38efffafdee5422e1..7c751929d090caaa7ac55df8d179cb47
  }
  
  JSC_DEFINE_JIT_OPERATION(operationStringFromCharCode, JSCell*, (JSGlobalObject* globalObject, int32_t op1))
+diff --git a/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp b/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
+index 2ae30190f2b9485a3567fe928a981e6dfa1a6972..5373eb6f9f682ba0090bc311cbc187cd66fdba8c 100644
+--- a/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
++++ b/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
+@@ -42,6 +42,9 @@
+ #include "NumberPrototype.h"
+ #include "RegExpCache.h"
+ #include "RegExpObject.h"
++#if USE(SUMMIT)
++#include "RegExpObjectInlines.h"
++#endif
+ #include "StringPrototypeInlines.h"
+ #include "WasmCallingConvention.h"
+ #include "WebAssemblyFunction.h"
+@@ -1078,6 +1081,9 @@ private:
+ 
+                 MatchResult result;
+                 Vector<int> ovector(regExp->offsetVectorSize());
++#if USE(SUMMIT)
++                lastIndex = regExpMatchStart(regExp, string, lastIndex);
++#endif
+                 // We have to call the kind of match function that the main thread would have called.
+                 // Otherwise, we might not have the desired Yarr code compiled, and the match will fail.
+                 if (m_node->op() == RegExpExec || m_node->op() == RegExpExecNonGlobalOrSticky) {
 diff --git a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h b/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
 index cd43cd452fbfd8c23b09508c0eb5e92132ba4986..cd8c5f3e52adfa61d7ab264ca8451d4ec3cbd4b1 100644
 --- a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
@@ -3360,6 +3384,41 @@ index bfefa7833bf21c93a326bffeee12dbbe383c0baf..0cc95786d238e85ee680e85f615f6e37
      return JSValue::encode(result);
  }
  
+diff --git a/Source/JavaScriptCore/runtime/RegExpObjectInlines.h b/Source/JavaScriptCore/runtime/RegExpObjectInlines.h
+index b8cefa20acde6fc24e769279de84f834ee4980d2..cd17702cc643facce97a8a93c72f5ac3d3d30fee 100644
+--- a/Source/JavaScriptCore/runtime/RegExpObjectInlines.h
++++ b/Source/JavaScriptCore/runtime/RegExpObjectInlines.h
+@@ -185,6 +185,18 @@ inline Structure* RegExpObject::createStructure(VM& vm, JSGlobalObject* globalOb
+     return Structure::create(vm, globalObject, prototype, TypeInfo(RegExpObjectType, StructureFlags), info());
+ }
+ 
++#if USE(SUMMIT)
++// RegExpBuiltinExec uses the character containing this UTF-16 index.
++// Keep the actual lastIndex property intact until the match finishes.
++ALWAYS_INLINE unsigned regExpMatchStart(RegExp* regExp, StringView input, unsigned lastIndex)
++{
++    if (lastIndex && lastIndex < input.length() && !input.is8Bit() && regExp->eitherUnicode()
++        && U16_IS_TRAIL(input[lastIndex]) && U16_IS_LEAD(input[lastIndex - 1]))
++        return lastIndex - 1;
++    return lastIndex;
++}
++#endif
++
+ ALWAYS_INLINE unsigned getRegExpObjectLastIndexAsUnsigned(JSGlobalObject* globalObject, RegExpObject* regExpObject, StringView input)
+ {
+     VM& vm = globalObject->vm();
+@@ -202,7 +214,11 @@ ALWAYS_INLINE unsigned getRegExpObjectLastIndexAsUnsigned(JSGlobalObject* global
+             return UINT_MAX;
+         lastIndex = (doubleLastIndex < 0) ? 0 : static_cast<unsigned>(doubleLastIndex);
+     }
++#if USE(SUMMIT)
++    return regExpMatchStart(regExpObject->regExp(), input, lastIndex);
++#else
+     return lastIndex;
++#endif
+ }
+ 
+ ALWAYS_INLINE JSValue RegExpObject::execInline(JSGlobalObject* globalObject, JSString* string)
 diff --git a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp b/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
 index 61090e7ad6e29a7157ac6898c48f7a22a2440179..b4b0fce4919edba91db242d95da372294f0dff9a 100644
 --- a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
