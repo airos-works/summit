@@ -227,7 +227,8 @@ void BrowserWindow::syncStrip()
             adw_tab_view_set_selected_page(view, page);
     fSyncingStrip = false;
     syncTabSelection();
-    revealSelectedTab();
+    if (const auto& space = fModel->activeSpace().id; std::exchange(fRevealedSpace, space) != space)
+        revealSelectedTab();
 }
 
 void BrowserWindow::spacesChanged()

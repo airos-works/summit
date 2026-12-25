@@ -154,6 +154,8 @@ public:
     // Whether it is a file from the downloads list, which the person chose. Any
     // other drag out of Summit may be a page's.
     static bool dragsDownload(GdkDrop*);
+    // A tab's row or tile is dragged (0: no more), for the pins (#1030).
+    static void tabDragged(uint64_t tab);
 
 private:
     BrowserWindow() = default;
@@ -202,12 +204,72 @@ private:
     void showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, bool focus);
     void groupPanelLeft();
     void closeGroupPanel(bool ending = false);
-    void openFromPanel(uint64_t tab);
+    struct PanelLine {
+        uint64_t id = 0;
+        std::string pin, text, detail, url;
+        GIcon* icon = nullptr;
+        AdwTabPage* page = nullptr;
+        bool shown = false;
+    };
+    void showPanel(GtkWidget* anchor, int64_t id, const std::string& name, const std::vector<PanelLine>&, bool folder, bool focus);
+    void openFromPanel(GtkWidget* row);
     std::shared_ptr<GroupPanel> fGroupPanel;
     std::map<uint64_t, summit::desktop::Window::SidebarRow> fSidebarRows; // empty: no groups
     std::string fPinTiles; // the folders as the grid shows them
     guint fSidebarRowsSoon = 0;
     bool fUpdatingSidebar = false;
+    // The profile's pins (#1030, BrowserWindowPins.cpp): the space's, in one
+    // list with the tabs, and the favorites' tiles. Null without them.
+    using PinRow = summit::desktop::Window::PinRow;
+    using PinCommand = summit::desktop::Window::PinCommand;
+    using PinMenuItem = summit::desktop::Window::PinMenuItem;
+    GListStore *fPinItems = nullptr, *fFavoriteItems = nullptr;
+    std::vector<PinRow> fPinRows, fFavorites;
+    std::map<std::string, GtkWidget*> fPinWidgets;
+    std::vector<PinMenuItem> fPinCommands; // of the menu that is open
+    guint fPinsSoon = 0, fPinHover = 0, fPinScroll = 0, fKeepSoon = 0;
+    bool fPinsNarrow = false; // their rows are icons alone
+    bool fKeepFocus = false; // the arrow keys go through the sidebar's rows
+    double fPinScrollStep = 0;
+    graphene_point_t fDragPoint {}; // in the sections
+    std::string fFocusPin; // gets the keyboard at its new place
+    int fPlaceFrames = 0;
+    GtkWidget* fPinMarked = nullptr;
+    const char* fPinMark = nullptr;
+    void installPins();
+    void endPins();
+    GListModel* sidebarModel(GListModel* tabs);
+    void pinsChanged() override;
+    void updatePinsSoon();
+    void updatePin(const summit::desktop::Tab&);
+    void pinIconChanged(const std::string& url);
+    GtkWidget* pinWidget(const std::string& id, bool tile);
+    void fillPin(GtkWidget*);
+    const PinRow* pinRowOf(const std::string& id) const;
+    bool bindPin(GtkListItem*);
+    void unbindPin(GtkListItem*);
+    void forgetPin(GtkWidget*);
+    bool bindFavorites();
+    bool selectPin(gpointer item);
+    GtkWidget* pinOfPage(AdwTabPage*) const;
+    bool isPinOfPage(gpointer item, AdwTabPage*) const;
+    void openPin(GtkWidget*);
+    void closePin(const std::string& id);
+    void showPinMenu(GtkWidget*, double x, double y);
+    void fillPinItems(GMenu*, const std::vector<PinMenuItem>&);
+    void runPinItem(size_t index);
+    bool pinKey(guint key, GdkModifierType);
+    void attachPinControls(GtkWidget*, bool folder);
+    void acceptPinDrops(GtkWidget* list);
+    static GType pinDragType();
+    summit::desktop::Tab* draggedPinTab();
+    std::optional<PinCommand> pinDropAt(GtkWidget* list, double x, double y, GtkWidget** marked, const char** mark);
+    void markPinDrop(GtkWidget*, const char* mark);
+    void scrollForDrag(GtkWidget* list, double x, double y);
+    void keepPinsPlace(const std::string& focused);
+    void showPinPanel(GtkWidget* anchor, const std::string& folder);
+    void askText(const std::string& title, const std::string& about, const std::string& label, const std::string& value, bool icon,
+        std::function<void(BrowserWindow&, const std::string&)> done);
     // Edit Pin… (#632): the pin's name and address.
     void editPin(uint64_t tab);
     // Tab names and icons, Tidy Tabs and Undo Tab Change (#712, #723, #724;
@@ -260,6 +322,7 @@ private:
     // the half of a tile it would take; a drop tiles it there once the tab
     // view has the dragged page back. Whether the drag is this window's tab.
     bool showTileDrop(GtkDropTarget*, double x, double y);
+    summit::desktop::Tab* draggedToPage(const GValue*);
     void applyTileDrop();
     // Tabs dragged between windows, as on air/OS: a page another window's
     // tab bar gave this one, and a tab of another window dragged over this
@@ -490,6 +553,7 @@ private:
     void followTabList();
     bool fTabListSoon = false, fRevealAgain = false;
     int fTabListTries = 0, fRevealTries = 0;
+    std::string fRevealedSpace; // the sidebar scrolled to its tab
     std::vector<double> tabListHeights() const;
     void showTabListAround(guint row, const std::vector<double>& ends);
     GtkWidget* fTabBar = nullptr;
@@ -673,6 +737,15 @@ GdkTexture* ContainerDot(const std::string& code, bool ring = false);
 // The menu, middle click and drag of a widget that stands for a tab (its
 // "page" data).
 void AttachTabControls(GtkWidget*, AdwTabView*);
+// A tab's menu, and any other, at a place of a widget.
+void PopUpTabMenu(GtkWidget*, AdwTabView*, AdwTabPage*, double x, double y);
+void PopUpMenu(GtkWidget*, GMenu*, double x, double y);
+// A tab's icon, grey and faded, or with the mark of something unread.
+GdkTexture* IconTexture(const summit::desktop::Icon&);
+GdkTexture* TabIconTexture(const summit::desktop::Icon&, bool faded, bool unread);
+summit::desktop::Icon DrawTabIcon(const std::string& text);
+// The entry for an icon and the choices below it.
+GtkWidget* IconChoice(GtkWidget* entry);
 // The GTK action of a command of the registry (core/Commands.h), "" for
 // none: "win.new-tab" for "new-tab".
 std::string_view CommandAction(std::string_view id);

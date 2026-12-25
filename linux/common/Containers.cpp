@@ -262,8 +262,10 @@ void Browser::reopenInContainer(Tab& tab, int64_t choice)
         return;
     // Chosen by the user: a website rule does not move its first page away.
     opened->fRouted = true;
-    if (pinned) {
-        setPinned(*opened, true, pinTarget);
+    if (pinned && window.pinsOn() && !pinID.empty())
+        window.pinToContainer(tab, *opened);
+    else if (pinned) {
+        markPinned(*opened, true, pinTarget);
         opened->fPinID = pinID;
     }
     StripChange quiet(window, {});
@@ -782,7 +784,7 @@ void Browser::showSafeModeNotice(Window& window)
                 return;
             // The windows of the last session, beside the Safe Mode one; the
             // session is the windows open from now on.
-            const auto windows = browser.fProfile.windows;
+            const auto windows = browser.openableSession();
             browser.fKeepSavedSession = false;
             if (browser.sessionWindowsOpener)
                 browser.sessionWindowsOpener(windows);

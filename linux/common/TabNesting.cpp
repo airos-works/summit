@@ -297,7 +297,7 @@ void Window::pinFoldersChanged()
 
 int64_t Window::putInFolder(Tab& tab, int64_t id)
 {
-    if (!tab.fPinned || &tab.window() != this || (id && !pinFolder(id)))
+    if (!tab.fPinned || pinsOn() || &tab.window() != this || (id && !pinFolder(id)))
         return 0;
     if (id && tab.fPinFolder == id)
         return id;
@@ -360,7 +360,8 @@ void Window::sessionPinFolders(summit::WindowSession& session) const
 
 void Window::restorePinFolders(const summit::WindowSession& session)
 {
-    if (session.pinFolders.empty())
+    // (Those of the profile's pins are pins themselves, #1030.)
+    if (session.pinFolders.empty() || pinsOn())
         return;
     std::vector<int64_t> ids;
     for (const auto& saved : session.pinFolders) {
@@ -408,8 +409,17 @@ void Window::restorePlace(Tab& tab, const summit::ClosedPlace& place, size_t ind
             followTabToSpace(tab);
         stripChanged();
     }
+    if (place.pinned && pinsOn()) {
+        // Its pin's tab again (#1030); an ordinary one when the pin is gone.
+        if (const auto pin = pinOfClosed(place); !pin.empty()) {
+            fBrowser->markPinned(tab, true, place.pinTarget);
+            tab.fPinID = pin;
+            refreshPins();
+        }
+        return;
+    }
     if (place.pinned) {
-        fBrowser->setPinned(tab, true, place.pinTarget);
+        fBrowser->markPinned(tab, true, place.pinTarget);
         tab.fPinTitle = place.pinTitle;
         move(tab, index);
         if (place.pinFolder) {

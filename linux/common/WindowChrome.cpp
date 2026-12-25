@@ -172,7 +172,7 @@ void Window::timeChrome()
 // notice says so (one for tabs opened together).
 void Window::noticeBackgroundTab(const Tab& tab)
 {
-    if (!fReveal.hides() || fReveal.tabsShown() || !fSelected || fClosing || summit::IsExtensionPageURL(tab.url()))
+    if (fRestoring || !fReveal.hides() || fReveal.tabsShown() || !fSelected || fClosing || summit::IsExtensionPageURL(tab.url()))
         return;
     fOpenedBehind.push_back(tab.id());
     if (fOpenedBehind.size() > 1)

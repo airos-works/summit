@@ -6,6 +6,7 @@
 #include "common/ReplaceSession.h"
 
 #include <QComboBox>
+#include <QDeadlineTimer>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -22,6 +23,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
+class QTabBar;
 class QMenu;
 class QScrollArea;
 class QVBoxLayout;
@@ -284,6 +286,15 @@ public:
     bool hasFolderTiles() const;
     void groupHovered(bool over, GroupButton* anchor = nullptr);
     void showGroupPanel(GroupButton* anchor, bool focus);
+    // A panel that lists tabs, or pins (#1030), beside the sidebar.
+    struct PanelLine {
+        uint64_t tab = 0;
+        std::string pin;
+        QString text, url;
+        QIcon icon;
+        bool shown = false;
+    };
+    void showPanel(QToolButton* anchor, const QString& title, const std::vector<PanelLine>&, bool focus);
     void closeGroupPanel();
     struct GroupWidgets;
     GroupWidgets* m_groups = nullptr;
@@ -318,6 +329,7 @@ public:
     void addTabUndoMenu(QMenu&);
     void askTabName(uint64_t tab);
     void askTabIcon(uint64_t tab);
+    std::optional<std::string> askIcon(const QString& title, const std::string& now, const QString& none, const QString& useOwn);
     void tidyTabs();
     void undoTabs(bool redo);
     bool draggingTab() const override;
@@ -503,6 +515,39 @@ private:
     int m_expandedTabWidth = 220;
     bool m_tabWidthDragged = false;
     void updatePinnedTiles(); // the grid, made again
+    // The profile's pins (#1030, BrowserWindowPins.cpp): favorites in the grid,
+    // the space's in a tree above the tabs. Null without them.
+    struct PinWidgets;
+    struct PinWidgetsDeleter {
+        void operator()(PinWidgets*) const;
+    };
+    std::unique_ptr<PinWidgets, PinWidgetsDeleter> m_pins;
+    bool m_keepFocus = false; // the keyboard goes through the sidebar's rows
+    QTabBar* tabStrip() const;
+    void installPins(QWidget* sections);
+    bool pinsShown() const;
+    bool isPinTree(const QObject* viewport) const;
+    void pinsChanged() override;
+    void updatePinsSoon();
+    void updatePin(const summit::desktop::Tab&);
+    void pinIconChanged(const std::string& url);
+    const summit::desktop::Window::PinRow* pinRowOf(const std::string& id) const;
+    void fillPin(const summit::desktop::Window::PinRow&);
+    void makeFavoriteTiles();
+    std::vector<QToolButton*> favoriteTiles() const;
+    void revealPin(const std::string& id);
+    bool stepTabRow(bool down, bool fromPins);
+    void openPin(const std::string& id);
+    void closePin(const std::string& id);
+    void showPinMenu(const std::string& id, const QPoint& global);
+    void fillPinMenu(QMenu*, const std::vector<summit::desktop::Window::PinMenuItem>&);
+    void runPinItem(const summit::desktop::Window::PinMenuItem&);
+    void showPinPanel(QToolButton* anchor, const std::string& folder);
+    bool pinTileEvent(QObject*, QEvent*);
+    bool pinDropEvent(QObject*, QEvent*);
+    summit::desktop::Tab* draggedPinTab(const QMimeData*);
+    std::optional<summit::desktop::Window::PinCommand> pinDropAt(QWidget* over, QPoint point, const std::string& pin, const summit::desktop::Tab*, bool show);
+    void markPinDrop(const QRect& line, const std::string& into);
     void updatePinnedTile(summit::desktop::Tab&);
     QIcon standInIcon(const QSize&, bool faded) const;
     void layoutPinnedTiles();
@@ -537,7 +582,9 @@ private:
     // login form, and their menu.
     void updatePasswords();
     void showPasswordMenu();
-    void updateTabLayout();
+    void updateTabLayout(bool reveal = true);
+    std::string m_revealedSpace; // the sidebar scrolled to its tab
+    QDeadlineTimer m_revealing; // the rows may still get their places
     void updateTab(summit::desktop::Tab&);
     std::string updateSuggestions(const QString& text, bool complete);
     void acceptSuggestion();
@@ -824,6 +871,11 @@ private:
 
 // The extensions' items of a context menu, added to menu.
 void addExtensionMenus(QMenu* menu, const std::vector<summit::desktop::Extensions::ExtensionMenu>&);
+
+// A tab's icon; one in a single colour; a chosen icon (an emoji or letters).
+QIcon TabIcon(const summit::desktop::Icon&, bool faded, bool unread);
+QIcon InkedIcon(const QIcon&, const QSize&, double ratio, const QColor& ink, double opacity);
+summit::desktop::Icon DrawTabIcon(const std::string&);
 
 // A chosen or dropped file's path as it is on the disk, also when its name is not UTF-8 (#803).
 std::string LocalPath(const QUrl&);

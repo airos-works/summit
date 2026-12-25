@@ -153,7 +153,7 @@ void BrowserWindow::installSpaces()
 bool BrowserWindow::spaceSwipeEvent(QObject* object, QEvent* event)
 {
     if (event->type() != QEvent::Wheel || !m_tabScroll || !m_sidebarBookmarks || !m_model
-        || (object != m_tabSidebar && object != m_tabScroll->viewport() && object != m_sidebarBookmarks->viewport()))
+        || (object != m_tabSidebar && object != m_tabScroll->viewport() && object != m_sidebarBookmarks->viewport() && !isPinTree(object)))
         return false;
     auto* wheel = static_cast<QWheelEvent*>(event);
     if (wheel->phase() == Qt::ScrollBegin || wheel->phase() == Qt::ScrollEnd)
@@ -176,7 +176,8 @@ void BrowserWindow::spacesChanged()
     showStripTabs();
     updateSidebarRows();
     updatePinnedTiles();
-    revealSelectedTab();
+    if (const auto& space = m_model->activeSpace().id; std::exchange(m_revealedSpace, space) != space)
+        revealSelectedTab();
     fillSpacesMenu();
     fillSpaceFoot();
     liveFoldersChanged();

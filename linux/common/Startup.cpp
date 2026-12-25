@@ -85,6 +85,7 @@ void Browser::showRestored(Window& window, Tab& shown)
 {
     window.fRestoring = false;
     window.select(shown);
+    window.fitPinTabs();
     // Selected before: its page, and those tiled with it.
     for (const auto& tab : window.tabs())
         if (window.onScreen(*tab))
@@ -103,6 +104,7 @@ void Browser::selectRestored(Window& window, size_t selected)
         openStartPages(window, pages, 0, false);
         return;
     }
+    window.refreshPins();
     // None loads until it is selected: a blank tab shows, the one of the
     // last start if it is still there, or the first of the pages to open.
     if (!pages.empty()) {

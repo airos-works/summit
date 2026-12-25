@@ -482,6 +482,7 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
     }
     // A tab of another space (Switch to Tab, Ctrl+Tab, an extension's
     // tabs.update): its space first (#685).
+    const std::string space = fSpace;
     followTabToSpace(tab);
     if (fSelected != &tab) {
         if (fDelegate)
@@ -558,6 +559,8 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         if (changed)
             fBrowser->tabsChanged();
     }
+    if (fSpace != space)
+        fitPinTabs();
 }
 
 void Window::close(Tab& tab, bool clearHighlightsOnActiveClose)
@@ -578,6 +581,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
     bool removed = false, grouped = false, tiled = false, temporary = false;
     std::optional<size_t> selectedIndex;
     uint64_t neighbour = 0, successor = 0, opener = 0;
+    std::string pin;
     uint64_t batch = 0; // Closed together: one close of the 25 kept (#818).
     for (uint64_t id : ids) {
         auto position = std::find_if(fTabs.rbegin(), fTabs.rend(), [id](const auto& tab) { return tab->id() == id; });
@@ -588,7 +592,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         // A whole closing window already has a single sessions record; the
         // clean-up's tabs go to Recently Cleaned (#633).
         uint64_t closedSession = 0;
-        if (!tab.unrecorded() && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
+        if (!tab.unrecorded() && !fForgetClosed && !fClosing && !fCleaning && !fBrowser->fQuitting && !tab.fUrl.empty()) {
             // Reopened in its container (#634).
             const auto before = fBrowser->fProfile.lastClosedSessionID;
             auto page = fBrowser->closedPage(tab);
@@ -623,6 +627,7 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         if (fSelected == &tab) {
             fSelected = nullptr;
             selectedIndex = index;
+            pin = tab.fPinID;
             neighbour = tile ? tile->id() : 0;
             successor = tab.fSuccessor;
             // With "return to the opener" on (#633), only when the user did
@@ -646,7 +651,13 @@ void Window::closeTabs(const std::vector<uint64_t>& ids, bool clearHighlightsOnA
         if (id == fPreviewSource)
             closePreview();
     }
-    if (selectedIndex && !fTabs.empty()) {
+    // The window's pins stay (#1030): one of them shows when its last ordinary
+    // tab closed, and the window does not close with that.
+    Tab* pinned = selectedIndex && !find(neighbour) && !find(successor) ? pinAfterClose(pin) : nullptr;
+    if (pinned) {
+        fSelected = nullptr;
+        fBrowser->showRestored(*this, *pinned);
+    } else if (selectedIndex && !fTabs.empty()) {
         Tab* next = neighbour ? find(neighbour) : nullptr;
         if (!next && successor)
             next = find(successor);
@@ -877,7 +888,10 @@ void Window::unloadPinned(Tab& tab, bool reset)
     if (&tab == fSelected) {
         const auto strip = stripTabs();
         const size_t index = std::find(strip.begin(), strip.end(), &tab) - strip.begin();
-        if (strip.size() < 2)
+        Tab* pin = pinAfterClose(tab.fPinID);
+        if (pin && pin != &tab)
+            fBrowser->showRestored(*this, *pin);
+        else if (strip.size() < 2)
             newTab({}, true, nullptr, 0, spaceContainer());
         else
             select(*strip[index + 1 < strip.size() ? index + 1 : index - 1]);
@@ -908,6 +922,10 @@ void Window::editPin(Tab& tab, const std::string& title, const std::string& addr
 {
     if (!tab.fPinned || tab.fOtr)
         return;
+    const std::string typed = summit::Trim(title);
+    const std::string own = typed == tab.fTitle || typed == summit::ParseUnreadTitle(tab.fTitle).title ? std::string() : typed;
+    if (changePin(tab, "Edit Pin", WebActionURL(address), &own, {}))
+        return;
     if (auto url = WebActionURL(address); !url.empty()) {
         // An unloaded pin waiting at its old page waits at the new one.
         if (tab.unloaded() && tab.fUrl == tab.fPinTarget && tab.fUrl != url) {
@@ -920,8 +938,7 @@ void Window::editPin(Tab& tab, const std::string& title, const std::string& addr
         tab.fPinTarget = url;
     }
     // The page's own title is no name of its own (as on air/OS).
-    const std::string name = summit::Trim(title);
-    tab.fPinTitle = name == tab.fTitle || name == summit::ParseUnreadTitle(tab.fTitle).title ? std::string() : name;
+    tab.fPinTitle = own;
     if (fDelegate)
         fDelegate->tabChanged(tab, TitleChanged | AddressChanged);
     fBrowser->tabsChanged();
@@ -1265,7 +1282,9 @@ int64_t Window::groupTabs(const std::vector<Tab*>& tabs, int64_t groupId, const 
     fGroupsBusy = true;
     // Pinned tabs are unpinned first, as in Chrome.
     for (Tab* tab : moving)
-        if (tab->fPinned)
+        if (tab->fPinned && !tab->fPinID.empty() && pinsOn())
+            leavePin(*tab, false); // the pin stays, without this tab
+        else if (tab->fPinned)
             fBrowser->setPinned(*tab, false);
     // Where they go among the other tabs.
     std::vector<Tab*> rest;
@@ -1858,10 +1877,18 @@ std::vector<OpenTab> Window::suggestibleTabs() const
         std::string label = "Tab " + std::to_string(position);
         if (auto* container = fBrowser->findContainer(tab->container())) label += " · " + container->name;
         if (auto* parent = group(tab->group()); parent && !parent->title.empty()) label += " · " + parent->title;
-        // Found by its own name (#712) and by the page's title.
-        result.push_back({static_cast<int64_t>(tab->id()), tab->url(), tab->name().empty() ? tab->title()
-                : tab->title().empty() ? tab->name() : tab->name() + " — " + tab->title(), std::move(label)});
+        // Found by its own name (#712), or its pin's, and by the page's title.
+        const auto name = tab->name().empty() && tab->fPinned && pinsOn() && tab->displayTitle() != tab->title() ? tab->displayTitle() : tab->name();
+        result.push_back({static_cast<int64_t>(tab->id()), tab->url(), name.empty() ? tab->title()
+                : tab->title().empty() ? name : name + " — " + tab->title(), std::move(label)});
     }
+    // The pins that no tab here has yet (#1030).
+    if (fSelected && !fSelected->offTheRecord() && pinsOn())
+        for (const auto& listed : listedTabs(false))
+            if (!listed.tab) {
+                const auto* container = fBrowser->findContainer(listed.container);
+                result.push_back({ static_cast<int64_t>(listed.id), listed.url, listed.title, container ? "Pinned · " + container->name : "Pinned" });
+            }
     return result;
 }
 
@@ -1886,7 +1913,8 @@ void Window::acceptSuggestion(std::string text, uint64_t tabID, std::string engi
 {
     if (tabID) {
         if (!HasOpenTab(suggestibleTabs(), tabID)) return;
-        auto* tab = find(tabID);
+        auto* tab = listedTab(tabID);
+        if (!tab) return;
         if (auto* parent = group(tab->group()); parent && parent->collapsed)
             updateGroup(parent->id, {}, {}, false);
         select(*tab);
@@ -1943,6 +1971,7 @@ void Window::updatePin(Tab& tab)
 {
     const auto url = WebActionURL(tab.url());
     if (!tab.fPinned || tab.fOtr || url.empty()) return;
+    if (changePin(tab, "Use Current Page as Pin", url, nullptr, tab.fTitle)) return;
     tab.fPinTarget = url;
     fBrowser->saveSoon();
 }
@@ -2552,6 +2581,7 @@ std::string Browser::open(WPEDisplay* display)
     // again (#634). Before the session's windows.
     loadClosedContainers();
     prepareTemporaryContainers();
+    loadPins();
     // Sites that were to be forgotten when their tabs closed (#952).
     fSiteForgetting = std::make_unique<SiteForgetting>(*this, fProfileWritable ? fConfigDir / "sites-to-forget.json" : std::filesystem::path());
     // What the last run was to clear when it quit (#328, #819).
@@ -3685,7 +3715,7 @@ std::vector<summit::WindowSession> Browser::savedSession() const
 {
     if (!fProfile.restoreSession)
         return {};
-    return fProfile.windows;
+    return openableSession();
 }
 
 void Browser::saveSession()
@@ -3709,8 +3739,11 @@ void Browser::saveSession()
         for (auto& tab : window->tabs()) {
             summit::PageRecord page;
             // An off-the-record tab (#345) is kept as a new tab: its site is recorded nowhere.
-            page.url = tab->fOtr ? homeUrl() : tab->restorableURL();
-            page.title = tab->fOtr ? std::string() : tab->title();
+            // One of the profile's pins is kept as that, at the pin's own page.
+            const auto pin = tab->fOtr && window->pinsOn() ? fProfile.pins.find(tab->fPinID) : fProfile.pins.end();
+            const bool own = pin != fProfile.pins.end();
+            page.url = own ? pin->second.url : tab->fOtr ? homeUrl() : tab->restorableURL();
+            page.title = own ? pin->second.pageTitle : tab->fOtr ? std::string() : tab->title();
             // Back, Forward and the place on the page (#627).
             page.sessionState = tab->sessionState();
             // The tab's own name and icon (#712).
@@ -3725,9 +3758,10 @@ void Browser::saveSession()
                 session.selected = session.tabs.size() - 1;
             if (tab->fPinned) {
                 ++session.pinned;
-                session.pinTargets.push_back(tab->fOtr ? "" : tab->fPinTarget);
-                session.pinTitles.push_back(tab->fOtr ? "" : tab->fPinTitle);
-                session.pinIDs.push_back(tab->fOtr ? "" : tab->fPinID);
+                const bool unknown = tab->fOtr && !own;
+                session.pinTargets.push_back(unknown ? "" : tab->fPinTarget);
+                session.pinTitles.push_back(unknown ? "" : tab->fPinTitle);
+                session.pinIDs.push_back(unknown ? "" : tab->fPinID);
             }
         }
         session.tilings = window->sessionTilings();
@@ -3738,9 +3772,13 @@ void Browser::saveSession()
         session.sidebar = fExtensions ? fExtensions->sessionSidebar(*window) : std::string();
         window->sessionGroups(session.groups, session.tabGroups);
         window->sessionPinFolders(session);
+        for (const auto& folder : window->fClosedPins)
+            if (fProfile.pins.contains(folder) || !window->pinsOn())
+                session.closedPins.push_back(folder);
         windows.push_back(std::move(session));
     }
     fProfile.windows = std::move(windows);
+    fitPinsForSaving();
     fSessionTaken = true;
     saveProfile();
 }
@@ -3786,11 +3824,13 @@ void Browser::serviceSync()
     }
     const auto changes = fSync->Process(fProfile, fWriter, fProfilePath);
     if (changes & sync::Preferences) {
+        placePins();
         fProfile.ApplySearchSettings();
         applySettings();
         applyCrossSiteCookies();
         resolveContainerRules();
         refreshSpaces();
+        pinsChanged();
     }
     if (changes & (sync::Bookmarks | sync::Preferences)) bookmarksEdited();
     else if (changes & sync::History) updateFamiliarHosts();
@@ -4018,7 +4058,7 @@ void Browser::closeWindow(Window& window)
         std::vector<summit::PageRecord> pages;
         std::vector<uint32_t> containers;
         for (auto& tab : window.tabs()) {
-            if (!tab->unrecorded()) {
+            if (!tab->unrecorded() && !window.needsNoTab(*tab)) {
                 pages.push_back(closedPage(*tab));
                 auto place = window.closedPlace(*tab);
                 place.selected = tab.get() == window.selected();
@@ -5603,7 +5643,17 @@ void Browser::discard(Tab& tab, bool anyway)
     tabsChanged();
 }
 
-void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restoredTarget)
+void Browser::setPinned(Tab& tab, bool pinned)
+{
+    if (tab.fPinned == pinned)
+        return;
+    if (tab.window().pinsOn())
+        tab.window().pinTab(tab, pinned);
+    else
+        markPinned(tab, pinned, WebActionURL(tab.url()));
+}
+
+void Browser::markPinned(Tab& tab, bool pinned, const std::string& target)
 {
     if (tab.fPinned == pinned)
         return;
@@ -5612,7 +5662,7 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
     // To the end of the pinned tabs, or to the start of the others.
     size_t others = std::count_if(window.fTabs.begin(), window.fTabs.end(), [](auto& other) { return other->fPinned; });
     tab.fPinned = pinned;
-    tab.fPinTarget = pinned && !tab.fOtr ? restoredTarget.value_or(WebActionURL(tab.url())) : "";
+    tab.fPinTarget = pinned && !tab.fOtr ? target : "";
     tab.fPinTitle.clear();
     tab.fPinID.clear();
     // Pinned tabs are the spaces' together; unpinned, in the window's (#685).
@@ -5641,7 +5691,7 @@ void Browser::restoreTab(Tab& tab, const summit::WindowSession& saved, size_t in
 {
     StripChange quiet(tab.window(), {});
     if (index < saved.pinned) {
-        setPinned(tab, true, saved.PinTarget(index));
+        markPinned(tab, true, saved.PinTarget(index));
         tab.fPinTitle = saved.PinTitle(index);
         if (index < saved.pinIDs.size())
             tab.fPinID = saved.pinIDs[index];
@@ -5717,7 +5767,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     // A new window shows the tab's space; one with tabs takes it into its own.
     const bool fresh = target.fTabs.empty();
     if (fresh && source.spacesOn())
-        target.fSpace = source.spaceOf(tab).id;
+        target.fSpace = tab.fSpace == summit::kFavorites ? source.activeSpace().id : source.spaceOf(tab).id;
     tab.fWindow = &target;
     tab.fSpace = target.activeSpace().id;
     tab.fHighlighted = false;
@@ -5726,6 +5776,14 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     // between two of the target's grouped tabs, into theirs.
     const bool wasGrouped = tab.fGroup || tab.fPinFolder;
     tab.fGroup = tab.fPinFolder = 0;
+    // The same pin's tab there (#1030), if it has none; else an ordinary one.
+    if (tab.fPinned && !tab.fOtr && (source.pinsOn() || target.pinsOn())
+        && (!target.pinsOn() || !fProfile.pins.contains(tab.fPinID) || target.tabOfPin(tab.fPinID))) {
+        tab.fPinned = false;
+        tab.fPinID.clear();
+        tab.fPinTarget.clear();
+        tab.fPinTitle.clear();
+    }
     if (wasGrouped)
         source.normalizeGroups();
     size_t pinned = std::count_if(target.fTabs.begin(), target.fTabs.end(), [](auto& other) { return other->fPinned; });
@@ -5741,6 +5799,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
     }
     if (!target.fGroups.empty())
         target.normalizeGroups();
+    target.refreshPins();
     // The only tab of a new window is the one it shows.
     if (fresh) {
         target.select(tab);
@@ -6445,6 +6504,7 @@ void Browser::setVerticalTabs(bool vertical)
         window->updateChrome();
         if (window->fDelegate)
             window->fDelegate->windowChromeChanged();
+        window->fitPinTabs();
     }
 }
 
@@ -8994,6 +9054,8 @@ void Browser::configurePage(Tab& tab)
                 }
                 browser.fExtensions->historyVisited(uri);
             }
+            if (showed)
+                tab->window().titlePin(*tab);
             browser.fExtensions->readerPageChanged(*tab, true);
             if (showed)
                 browser.fExtensions->updateStoreOffer(*tab);
@@ -9047,6 +9109,8 @@ void Browser::configurePage(Tab& tab)
             }
         }
         Browser::shared().typedTitled(*tab);
+        if (!tab->fLoading)
+            tab->window().titlePin(*tab);
         Browser::shared().changed(*tab, TitleChanged);
         Browser::shared().saveSoon();
         // The store card names the extension after the page's title.

@@ -127,8 +127,9 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
     colour, the theme is lost. And a colour changed away and back in an older
     version between two syncs leaves the theme, as nothing shows that it was
     gone.
-- **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}`; the shared part,
-  no front end shows them yet): favourites, which every space shows, and pinned
+- **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}`; not public yet:
+  only a start with `SUMMIT_PINS=1` has them, on air/OS, GNOME and KDE):
+  favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).
   `Profile::pins` keeps them by id. A window has a tab only for the pins that
   were used in it, and `WindowSession::pinIDs` says which; it draws the others

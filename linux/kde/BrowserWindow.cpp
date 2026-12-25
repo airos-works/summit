@@ -4,6 +4,7 @@
 #include "PrivateDialogs.h"
 #include "ui/RemoteControlIcon.h"
 #include "NavigationIcon.h"
+#include "PinnedTile.h"
 #include "TileArea.h"
 #include "core/CrashReport.h"
 #include "core/LogText.h"
@@ -232,6 +233,10 @@ public:
         QResizeEvent same(size(), size());
         resizeEvent(&same);
     }
+    // A tab can also be dragged out over the first row, where the pins are; and
+    // Up and Down go through the rows (#1030). False: not here.
+    std::function<bool()> outAbove;
+    std::function<bool(bool down)> step;
     Row rowInfo(int index) const { return vertical() && rowOf ? rowOf(index) : Row(); }
     QRect rowRect(int index) const
     {
@@ -453,6 +458,8 @@ protected:
     {
         m_pressed = event->button() == Qt::LeftButton ? tabAt(event->position().toPoint()) : -1;
         m_shown = currentIndex();
+        m_pressedData = tabData(m_pressed);
+        m_shownData = tabData(m_shown);
         if (m_pressed >= 0)
             m_grab = event->position().toPoint().y() - tabRect(m_pressed).top();
         if (pressed)
@@ -464,13 +471,16 @@ protected:
         const int across = vertical() ? event->position().toPoint().x() : event->position().toPoint().y();
         const int extent = vertical() ? width() : height();
         const int slop = QApplication::startDragDistance() * 2;
-        if (m_pressed >= 0 && (event->buttons() & Qt::LeftButton) && dragOut && (across > extent + slop || across < -slop)) {
-            const int index = m_pressed;
+        const bool above = vertical() && event->position().toPoint().y() < -slop && outAbove && outAbove();
+        if (m_pressed >= 0 && (event->buttons() & Qt::LeftButton) && dragOut && (across > extent + slop || across < -slop || above)) {
             m_pressed = -1;
             QMouseEvent release(QEvent::MouseButtonRelease, event->position(), event->globalPosition(), Qt::LeftButton,
                 Qt::NoButton, event->modifiers());
             QTabBar::mouseReleaseEvent(&release);
-            dragOut(index, m_shown);
+            // (The drag may have moved it along the strip first.)
+            const int index = indexOfData(m_pressedData);
+            if (index >= 0)
+                dragOut(index, m_shown < 0 ? -1 : indexOfData(m_shownData));
             return;
         }
         if (!vertical() || !(event->buttons() & Qt::LeftButton) || currentIndex() < 0) {
@@ -492,6 +502,12 @@ protected:
             placeDraggedButtons();
         }
     }
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        const bool down = event->key() == Qt::Key_Down;
+        if ((!down && event->key() != Qt::Key_Up) || (event->modifiers() & ~Qt::KeypadModifier) || !step || !step(down))
+            QTabBar::keyPressEvent(event);
+    }
     void mouseReleaseEvent(QMouseEvent* event) override
     {
         m_pressed = -1;
@@ -505,6 +521,13 @@ protected:
         QTabBar::mouseReleaseEvent(event);
     }
 private:
+    int indexOfData(const QVariant& data) const
+    {
+        for (int i = 0; i < count(); ++i)
+            if (tabData(i) == data)
+                return i;
+        return -1;
+    }
     // A row's icon and title, side by side at its left: the style's own label
     // is centred, which hides the groups' indent, and in the tab's whole
     // height, the headers above it included.
@@ -542,6 +565,7 @@ private:
     mutable QSize m_manySize[2][2];
     mutable bool m_smallest = false;
     int m_pressed = -1, m_shown = -1, m_grab = 0;
+    QVariant m_pressedData, m_shownData;
 };
 
 // The vertical tabs' sidebar's widths (points): collapsed, the expanded
@@ -599,74 +623,6 @@ private:
     BrowserWindow* m_window;
     QWidget* m_sidebar;
     bool m_dragging = false;
-};
-
-// A pinned tab in the sidebar's grid: its site's icon on a
-// rounded tile, highlighted while selected (checked), its audio state as a
-// badge (which mutes or unmutes it).
-class PinnedTile final : public QToolButton {
-public:
-    explicit PinnedTile(QWidget* parent)
-        : QToolButton(parent)
-    {
-        setCheckable(true);
-        setAutoRaise(true);
-        setAttribute(Qt::WA_Hover);
-        setFixedSize(40, 34);
-        setIconSize(QSize(16, 16));
-        setAcceptDrops(true);
-    }
-    QIcon badge;
-    std::function<void()> badgeClicked;
-    // A pinned tab's unread count (#632): the badge's text ("" a dot), or
-    // none; shown at the top left.
-    std::optional<QString> unread;
-protected:
-    QRect badgeRect() const { return QRect(width() - 15, 1, 14, 14); }
-    void paintEvent(QPaintEvent*) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const QColor highlight = palette().color(QPalette::Highlight);
-        QColor fill = palette().color(QPalette::WindowText);
-        fill.setAlphaF(isDown() ? 0.18 : underMouse() ? 0.12 : 0.07);
-        if (isChecked()) {
-            fill = highlight;
-            fill.setAlphaF(0.28);
-        }
-        QColor border = highlight;
-        border.setAlphaF(hasFocus() ? 1.0 : 0.7);
-        painter.setPen(isChecked() || hasFocus() ? QPen(border, 1) : Qt::NoPen);
-        painter.setBrush(fill);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
-        const QSize size = iconSize();
-        icon().paint(&painter, QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size));
-        if (!badge.isNull())
-            badge.paint(&painter, badgeRect().adjusted(1, 1, -1, -1));
-        if (unread) {
-            QFont font = painter.font();
-            font.setPixelSize(9);
-            font.setBold(true);
-            painter.setFont(font);
-            const int width = unread->isEmpty() ? 8 : std::max(14, QFontMetrics(font).horizontalAdvance(*unread) + 6);
-            const QRectF pill = unread->isEmpty() ? QRectF(3, 3, 8, 8) : QRectF(1, 1, width, 14);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(0xe0, 0x1b, 0x24));
-            painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2);
-            if (!unread->isEmpty()) {
-                painter.setPen(Qt::white);
-                painter.drawText(pill, Qt::AlignCenter, *unread);
-            }
-        }
-    }
-    void mousePressEvent(QMouseEvent* event) override
-    {
-        if (event->button() == Qt::LeftButton && !badge.isNull() && badgeClicked && badgeRect().contains(event->position().toPoint())) {
-            badgeClicked();
-            return;
-        }
-        QToolButton::mousePressEvent(event);
-    }
 };
 
 // The sidebar header's toggle: the theme's sidebar icon, else one drawn in
@@ -826,6 +782,8 @@ QIcon iconFor(const summit::desktop::Icon& icon)
     return QIcon(QPixmap::fromImage(image.copy()));
 }
 
+} // namespace
+
 // A tab's icon (#632): faded (grey, half opacity) while the tab has no page,
 // with a red dot at its top right while a pinned tab has unread items.
 QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
@@ -871,6 +829,8 @@ QIcon InkedIcon(const QIcon& icon, const QSize& size, double ratio, const QColor
     painter.fillRect(inked.rect(), QColor::fromRgbF(0, 0, 0, opacity));
     return QIcon(inked);
 }
+
+namespace {
 
 // The background of the tabs across the top: "tabStrip" in the style sheet.
 QColor StripBackground(const QPalette& palette)
@@ -1461,6 +1421,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         });
         bookmarksBox->hide();
         m_tabSections->addWidget(bookmarksBox);
+        installPins(sections);
         m_sidebarDivider = new QFrame(sections);
         m_sidebarDivider->setFrameShape(QFrame::HLine);
         m_sidebarDivider->setFrameShadow(QFrame::Sunken);
@@ -1476,7 +1437,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         sidebarLayout->addWidget(m_tabScroll, 1);
         // Tabs that no longer fit bring a scroll bar, which takes its width
         // from them. (Not from within the layout that finds it out.)
+        connect(m_tabScroll->verticalScrollBar(), &QScrollBar::actionTriggered, this, [this] { m_revealing = QDeadlineTimer(); });
         connect(m_tabScroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this, shown = false](int, int last) mutable {
+            if (!m_revealing.hasExpired())
+                revealSelectedTab();
             if (shown == (last > 0))
                 return;
             shown = last > 0;
@@ -1684,6 +1648,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     installTabCards(m_tabBar);
     installDrops(m_tabBar);
     installGroups(m_tabBar);
+    if (m_pins) { // before the others: a pin dragged over the rows
+        m_tabBar->setAcceptDrops(true);
+        m_tabBar->installEventFilter(this);
+    }
     m_tabBar->rowOf = [this](int index) {
         return ThemeTabBar::Row { tabHeaders(index), tabIndent(index), m_sidebarRows.empty() || tabRowShown(m_tabBar->tabData(index).toULongLong()) };
     };
@@ -1711,6 +1679,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         const auto* group = tab ? m_model->group(tab->group()) : nullptr;
         return group ? QColor(QRgb(summit::desktop::TabGroupRGB(group->color))) : QColor();
     };
+    m_tabBar->outAbove = [this] { return pinsShown(); };
+    m_tabBar->step = [this](bool down) { return stepTabRow(down, false); };
     m_tabBar->dragOut = [this](int index, int shown) {
         Tab* tab = tabAt(index);
         if (!tab)
@@ -1721,9 +1691,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         Tab* other = shown != index ? tabAt(shown) : nullptr;
         if (!other)
             other = tabAt(index + 1) ? tabAt(index + 1) : tabAt(index - 1);
-        if (!other)
+        if (!other && !m_model->pinsOn())
             return;
-        m_model->select(*other);
+        if (other)
+            m_model->select(*other);
         const uint64_t id = tab->id();
         auto* drag = new QDrag(m_tabBar);
         auto* data = new QMimeData;
@@ -1829,7 +1800,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             std::swap(from, to);
         if (auto* tab = tabAt(to)) {
             m_updatingTabs = true;
-            m_model->move(*tab, to);
+            m_model->moveByUser(*tab, to);
             m_updatingTabs = false;
         }
     });
@@ -3643,6 +3614,7 @@ void BrowserWindow::updateTab(Tab& tab)
         close->setVisible(!tab.pinned() && !m_tabBar->compact() && m_tabBar->isTabVisible(index) && tabRowShown(tab.id()));
     updatePinnedTile(tab);
     updateFolderTileOf(tab);
+    updatePin(tab);
 }
 
 // ---------------------------------------------------------------- address field
@@ -3883,6 +3855,8 @@ bool BrowserWindow::tileDropEvent(QEvent* event)
     case QEvent::Drop: {
         auto* drag = static_cast<QDropEvent*>(event);
         Tab* tab = draggedTab(drag->mimeData());
+        if (!tab)
+            tab = draggedPinTab(drag->mimeData());
         if (!tab) {
             m_tileDrop->setVisible(false);
             return false;
@@ -3969,7 +3943,7 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
         m_model->closePreview();
         return true;
     }
-    if (pinnedTileEvent(object, event))
+    if (pinnedTileEvent(object, event) || pinTileEvent(object, event) || pinDropEvent(object, event))
         return true;
     if (spaceSwipeEvent(object, event))
         return true;
@@ -4529,6 +4503,7 @@ void BrowserWindow::tabRemoving(Tab& tab)
     }
     m_updatingTabs = false;
     updateSidebarRowsSoon();
+    updatePinsSoon();
     if (m_pinnedTiles.count(tab.id())) {
         m_pinnedTiles[tab.id()]->hide();
         m_pinnedTiles[tab.id()]->deleteLater();
@@ -4553,6 +4528,9 @@ void BrowserWindow::tabSelected(Tab& tab)
     m_updatingTabs = false;
     for (auto& [id, tile] : m_pinnedTiles)
         tile->setChecked(id == tab.id());
+    // (Now: the row of a pin in a closed folder shows while its tab does.)
+    if (m_pins)
+        pinsChanged();
     updateSidebarRowsSoon();
     revealSelectedTab();
     if (auto* box = container(tab))
@@ -4570,7 +4548,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     if (browser().profile().useWebsiteColors)
         websiteColorChanged();
     mediaCardsChanged();
-    if (!tab.url().empty() && tab.url() != "about:blank") {
+    if (!m_keepFocus && !tab.url().empty() && tab.url() != "about:blank") {
         if (auto* page = pageWidget(tab))
             page->setFocus();
     }
@@ -4648,7 +4626,7 @@ void BrowserWindow::pageCreated(Tab& tab)
         if (auto* pressed = m_model->find(id); pressed && pressed->loading()) // #821
             browser().stop(*pressed);
     });
-    if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !m_address->hasFocus())
+    if (!m_keepFocus && &tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !m_address->hasFocus())
         page->setFocus();
 }
 
@@ -4664,6 +4642,10 @@ void BrowserWindow::tabMoved(Tab& tab, size_t index)
     if (from < 0 || from == static_cast<int>(index))
         return;
     m_updatingTabs = true;
+    // A new pin's tab is no row: with it, the bar is too short for a moment,
+    // and Qt scrolls to the selected tab for good.
+    if (m_tabBar->vertical() && tab.pinned() && from != m_tabBar->currentIndex())
+        m_tabBar->setTabVisible(from, false);
     m_tabBar->moveTab(from, static_cast<int>(index));
     m_updatingTabs = false;
     if (tab.pinned())
@@ -5094,7 +5076,8 @@ void BrowserWindow::showStripTabs()
     m_tabBar->updateGeometry();
 }
 
-void BrowserWindow::updateTabLayout()
+// reveal: the sidebar scrolls to the selected tab.
+void BrowserWindow::updateTabLayout(bool reveal)
 {
     const bool vertical = browser().profile().verticalTabs;
     const bool compact = vertical && browser().profile().verticalTabsCollapsed;
@@ -5153,7 +5136,8 @@ void BrowserWindow::updateTabLayout()
     updatePinnedTiles();
     fillSpaceFoot();
     fillSidebarBookmarks();
-    revealSelectedTab();
+    if (reveal)
+        revealSelectedTab();
     // Cards in the expanded sidebar, else the toolbar's button (#646).
     mediaCardsChanged();
     // Live folders, and what is due now that they show (#737).
@@ -5231,6 +5215,9 @@ void BrowserWindow::revealSelectedTab()
 {
     // The selected tab's row, scrolled into the sidebar's view.
     const Tab* tab = m_model ? m_model->selected() : nullptr;
+    m_revealing.setRemainingTime(1000);
+    if (tab && tab->pinned())
+        revealPin(tab->pinID());
     if (!tab || tab->pinned() || !m_tabBar->vertical())
         return;
     const uint64_t id = tab->id();
@@ -5256,12 +5243,16 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
             });
         return;
     }
-    updateTabLayout();
+    updateTabLayout(!m_pins || &tab == m_model->selected()); // (a pin that is moved stays in view)
     updateTab(tab);
 }
 
+QTabBar* BrowserWindow::tabStrip() const { return m_tabBar; }
+
 void BrowserWindow::updatePinnedTiles()
 {
+    if (m_pins) // the profile's (BrowserWindowPins.cpp)
+        return pinsChanged();
     for (auto& entry : m_pinnedTiles) {
         entry.second->hide();
         entry.second->deleteLater();
@@ -5302,7 +5293,8 @@ void BrowserWindow::layoutPinnedTiles()
         delete item;
     for (int column = 0; column < grid->columnCount(); ++column)
         grid->setColumnStretch(column, 0);
-    const bool any = !m_pinnedTiles.empty() || hasFolderTiles();
+    const auto favorites = favoriteTiles();
+    const bool any = !m_pinnedTiles.empty() || hasFolderTiles() || !favorites.empty();
     m_pinnedGrid->setVisible(any && m_tabBar->vertical());
     if (!any)
         return;
@@ -5311,14 +5303,18 @@ void BrowserWindow::layoutPinnedTiles()
     const int room = m_tabSidebar->minimumWidth() - tabScrollBarWidth() - margins.left() - margins.right();
     const int columns = browser().profile().verticalTabsCollapsed ? 1 : std::max(1, (room + grid->spacing()) / (40 + grid->spacing()));
     int at = 0;
-    for (const auto& tab : m_model->tabs()) {
-        auto it = m_pinnedTiles.find(tab->id());
-        auto* tile = it == m_pinnedTiles.end() ? folderTileAt(*tab) : it->second;
+    const auto add = [&](QToolButton* tile) {
         if (!tile)
-            continue;
+            return;
         grid->addWidget(tile, at / columns, at % columns, columns == 1 ? Qt::AlignHCenter : Qt::Alignment());
         tile->show();
         ++at;
+    };
+    for (auto* tile : favorites)
+        add(tile);
+    for (const auto& tab : m_model->tabs()) {
+        auto it = m_pinnedTiles.find(tab->id());
+        add(it == m_pinnedTiles.end() ? folderTileAt(*tab) : it->second);
     }
     if (columns > 1)
         grid->setColumnStretch(columns, 1);
@@ -5420,7 +5416,7 @@ bool BrowserWindow::pinnedTileEvent(QObject* object, QEvent* event)
             if (!moved || !target)
                 return;
             if (const int index = indexOf(*target); index >= 0 && moved != target)
-                m_model->move(*moved, static_cast<size_t>(index));
+                m_model->moveByUser(*moved, static_cast<size_t>(index));
             m_model->select(*moved);
         });
         return true;
@@ -5436,23 +5432,26 @@ void BrowserWindow::fillAllTabsMenu(QMenu* menu)
     // selected one checked.
     auto* group = new QActionGroup(menu);
     bool pinned = true;
-    for (const auto& tab : m_model->tabs()) {
-        if (pinned && !tab->pinned() && !menu->isEmpty())
+    for (const auto& listed : m_model->listedTabs(false)) {
+        const Tab* tab = listed.tab; // null: a pin that is not used here yet
+        if (pinned && !listed.pinned && !menu->isEmpty())
             menu->addSeparator();
-        pinned = tab->pinned();
-        QString title = qt(tab->displayTitle());
+        pinned = listed.pinned;
+        QString title = qt(listed.title);
         if (title.size() > 60)
             title = title.left(57) + QStringLiteral("…");
-        const uint64_t id = tab->id();
+        const uint64_t id = listed.id;
         auto* item = menu->addAction(title.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, id] {
-            if (auto* tab = m_model->find(id))
+            if (auto* tab = m_model->listedTab(id))
                 m_model->select(*tab);
         });
         // Unloaded tabs faded (#632).
-        if (QIcon icon = TabIcon(tab->icon(), tab->unloaded() && tab.get() != m_model->selected(), tab->unread().count != 0); !icon.isNull())
+        const auto site = browser().siteIcon(listed.url);
+        if (QIcon icon = tab ? TabIcon(tab->icon(), tab->unloaded() && tab != m_model->selected(), tab->unread().count != 0)
+                : site ? TabIcon(*site, true, false) : QIcon(); !icon.isNull())
             item->setIcon(icon);
         item->setCheckable(true);
-        item->setChecked(tab.get() == m_model->selected());
+        item->setChecked(tab && tab == m_model->selected());
         group->addAction(item);
     }
 }
@@ -6717,6 +6716,7 @@ void BrowserWindow::siteIconChanged(const std::string& url, const summit::deskto
     auto [row, end] = m_sidebarBookmarkIcons.equal_range(url);
     for (; row != end; ++row)
         row->second->setIcon(pixmap);
+    pinIconChanged(url);
 }
 
 void BrowserWindow::updateBookmarksBar()

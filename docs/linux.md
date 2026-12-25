@@ -1719,6 +1719,33 @@ one found. GNOME draws a header as part of its first tab's row, since the list h
 one row for each page of the tab view (`linux/gnome/BrowserWindowGroups.cpp`); KDE
 puts it above the row in the tab bar (`linux/kde/BrowserWindowGroups.cpp`).
 
+## Pins of the profile (#1030)
+
+Not public yet: only a start with `SUMMIT_PINS=1` has them, and it changes the
+profile for good, so use one for tests. What they are is in
+[spaces.md](spaces.md). In the sidebar the favourites are the tiles. Below them
+are the pinned tabs of the space as a tree with folders, then a line and the
+ordinary tabs. Everything scrolls together, and Up and Down go from the last pin
+to the first tab and back. In a folder's row Left and Right close and open it.
+Return opens a pin.
+
+- A pin gets its tab when it is used. Until then `Window::pinRows()` and
+  `favorites()` say what to draw, and `Window::listedTabs()` has it for List All
+  Tabs, the tab numbers, the address field's suggestions and MCP. Across the top
+  every pin on show has a tab, as the strip has nothing else to draw.
+- `linux/common/Pins.cpp` applies core's rules to the windows, `PinMenus.cpp`
+  has the menus and what their items do. Whether a tab may become or change a pin
+  is decided by `Window::mayPin` alone.
+- GNOME (`linux/gnome/BrowserWindowPins.cpp`): the pins are items of the same
+  `GtkListView` as the tabs, in a section of their own, whose header draws the
+  line. That list makes widgets for 200 rows around its anchor;
+  `followTabList()` moves the anchor while the sidebar scrolls.
+- KDE (`linux/kde/BrowserWindowPins.cpp`): a `QTreeWidget` of its full height
+  above the tab bar, which paints its rows as the tab bar does.
+- Dragging: nothing moves before the drop. A line or a frame shows the place
+  that `summit::PinDropAt` gives, a closed folder opens after a moment, and the
+  sidebar scrolls while the pointer is held at its end.
+
 ## Keyboard shortcuts (#642)
 
 Added 18 December 2026. Preferences › Shortcuts, as air/OS's

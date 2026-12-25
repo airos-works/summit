@@ -47,7 +47,8 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
     std::stable_sort(tabs.begin(), tabs.end(), [this](const auto& a, const auto& b) {
         const auto* first = find(static_cast<uint64_t>(a.id));
         const auto* second = find(static_cast<uint64_t>(b.id));
-        return first && second && first->fSelectionOrder > second->fSelectionOrder;
+        // (A pin without a tab comes after them.)
+        return first && (!second || first->fSelectionOrder > second->fSelectionOrder);
     });
     summit::AddOpenTabs(matches, tabs, typed, kRows);
     if (profile.openTabFirst)

@@ -39,8 +39,6 @@ constexpr int kIndent = 12;
 constexpr guint kPanelDelay = 450, kPanelLeave = 300;
 constexpr const char* kHeaders = "summit-headers"; // a row's box of headers
 
-Browser& browser() { return Browser::shared(); }
-
 std::string Escaped(const std::string& label)
 {
     std::string text;
@@ -82,26 +80,6 @@ void SetId(gpointer object, int64_t id, const char* name = "summit-id")
     g_object_set_data_full(G_OBJECT(object), name, g_strdup(std::to_string(id).c_str()), g_free);
 }
 
-// A menu at a place of a widget, gone once closed (after its item has run).
-void PopUp(GtkWidget* widget, GMenu* model, double x, double y)
-{
-    auto* menu = gtk_popover_menu_new_from_model(G_MENU_MODEL(model));
-    g_object_unref(model);
-    gtk_widget_set_parent(menu, widget);
-    const GdkRectangle point { int(x), int(y), 1, 1 };
-    gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
-    g_signal_connect(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, gpointer) {
-        g_object_ref(gtk_widget_get_parent(menu));
-        g_idle_add_once([](gpointer data) {
-            auto* menu = GTK_WIDGET(data);
-            auto* parent = gtk_widget_get_parent(menu);
-            gtk_widget_unparent(menu);
-            g_object_unref(parent);
-        }, menu);
-    }), nullptr);
-    gtk_popover_popup(GTK_POPOVER(menu));
-}
-
 void Style()
 {
     static bool styled = false;
@@ -125,6 +103,26 @@ void Style()
 
 
 } // namespace
+
+// A menu at a place of a widget, gone once closed (after its item has run).
+void PopUpMenu(GtkWidget* widget, GMenu* model, double x, double y)
+{
+    auto* menu = gtk_popover_menu_new_from_model(G_MENU_MODEL(model));
+    g_object_unref(model);
+    gtk_widget_set_parent(menu, widget);
+    const GdkRectangle point { int(x), int(y), 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
+    g_signal_connect(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, gpointer) {
+        g_object_ref(gtk_widget_get_parent(menu));
+        g_idle_add_once([](gpointer data) {
+            auto* menu = GTK_WIDGET(data);
+            auto* parent = gtk_widget_get_parent(menu);
+            gtk_widget_unparent(menu);
+            g_object_unref(parent);
+        }, menu);
+    }), nullptr);
+    gtk_popover_popup(GTK_POPOVER(menu));
+}
 
 // ---------------------------------------------------------------- the rows
 
@@ -200,7 +198,7 @@ GtkWidget* BrowserWindow::groupHeader(int64_t id)
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
         self->closeGroupPanel();
         if (auto* menu = self->groupMenu(IdOf(header)))
-            PopUp(header, menu, x, y);
+            PopUpMenu(header, menu, x, y);
     }), this);
     gtk_widget_add_controller(header, GTK_EVENT_CONTROLLER(click));
     // The Menu key and Shift+F10, and the panel with Down.
@@ -213,7 +211,7 @@ GtkWidget* BrowserWindow::groupHeader(int64_t id)
             return FALSE;
         if (key == GDK_KEY_Menu || (key == GDK_KEY_F10 && (state & GDK_SHIFT_MASK))) {
             if (auto* menu = self->groupMenu(id))
-                PopUp(header, menu, 8, gtk_widget_get_height(header));
+                PopUpMenu(header, menu, 8, gtk_widget_get_height(header));
             return TRUE;
         }
         // As a tree's rows: Right opens, Left closes.
@@ -424,6 +422,13 @@ void BrowserWindow::fillTabGroupMenu(const Tab& tab)
 {
     g_menu_remove_all(fGroupMenu);
     g_menu_remove_all(fGroupSection);
+    if (fModel->pinsOn()) {
+        // The profile's pins (#1030): where this one can go.
+        fPinCommands.clear();
+        fillPinItems(fGroupSection, fModel->pinMenu(tab));
+        if (tab.pinned())
+            return;
+    }
     if (tab.pinned()) {
         // Pinned tabs are in no group but may be in a folder.
         auto* folders = g_menu_new();
@@ -491,6 +496,7 @@ void BrowserWindow::installGroupActions()
         if (auto* tab = self->menuTab())
             self->fModel->takeFromFolder(*tab);
     });
+    add("pin-do", true, [](BrowserWindow* self, const std::string& index) { self->runPinItem(static_cast<size_t>(number(index))); });
     add("folder-name", true, [](BrowserWindow* self, const std::string& id) { self->nameFolder(number(id)); });
     add("folder-remove", true, [](BrowserWindow* self, const std::string& id) { self->fModel->removePinFolder(number(id)); });
 }
@@ -581,7 +587,7 @@ GtkWidget* BrowserWindow::folderTile(AdwTabPage* page)
         auto* menu = g_menu_new();
         Append(menu, "Name Folder…", "win.folder-name", target);
         Append(menu, "Remove Folder", "win.folder-remove", target);
-        PopUp(tile, menu, x, y);
+        PopUpMenu(tile, menu, x, y);
     }), this);
     gtk_widget_add_controller(tile, GTK_EVENT_CONTROLLER(click));
     watchPanelAnchor(tile, true);
@@ -703,6 +709,17 @@ void BrowserWindow::showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, b
     const auto* pins = folder ? fModel->pinFolder(id) : nullptr;
     if (!group && !pins)
         return;
+    std::vector<PanelLine> lines;
+    for (Tab* tab : folder ? fModel->tabsInFolder(id) : fModel->tabsInGroup(id)) {
+        auto* page = pageForTab(*tab);
+        lines.push_back({ .id = tab->id(), .text = TitleOf(*tab), .url = tab->url(), .icon = page ? adw_tab_page_get_icon(page) : nullptr,
+            .page = page, .shown = tab == selectedTab() });
+    }
+    showPanel(anchor, id, folder ? TitleOf(*pins) : TitleOf(*group), lines, folder, focus);
+}
+
+void BrowserWindow::showPanel(GtkWidget* anchor, int64_t id, const std::string& name, const std::vector<PanelLine>& lines, bool folder, bool focus)
+{
     closeGroupPanel();
     fGroupPanel = std::make_shared<GroupPanel>();
     auto* panel = fGroupPanel.get();
@@ -710,7 +727,6 @@ void BrowserWindow::showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, b
     panel->folder = folder;
     panel->hovered = true;
     g_set_weak_pointer(&panel->anchor, anchor);
-    const std::string name = folder ? TitleOf(*pins) : TitleOf(*group);
 
     panel->popover = gtk_popover_new();
     gtk_widget_add_css_class(panel->popover, "summit-group-panel");
@@ -732,32 +748,38 @@ void BrowserWindow::showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, b
     auto* none = gtk_label_new("No tabs found");
     gtk_widget_add_css_class(none, "dim-label");
     gtk_list_box_set_placeholder(GTK_LIST_BOX(panel->list), none);
-    for (Tab* tab : folder ? fModel->tabsInFolder(id) : fModel->tabsInGroup(id)) {
+    for (const auto& entry : lines) {
         auto* line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         auto* icon = gtk_image_new();
-        auto* page = pageForTab(*tab);
-        auto* own = page ? adw_tab_page_get_icon(page) : nullptr;
-        gtk_image_set_from_gicon(GTK_IMAGE(icon), own ? own : adw_tab_view_get_default_icon(ADW_TAB_VIEW(fTabView)));
-        const std::string text = TitleOf(*tab);
-        auto* label = gtk_label_new(text.c_str());
+        gtk_image_set_from_gicon(GTK_IMAGE(icon), entry.icon ? entry.icon : adw_tab_view_get_default_icon(ADW_TAB_VIEW(fTabView)));
+        auto* label = gtk_label_new(entry.text.c_str());
         gtk_label_set_xalign(GTK_LABEL(label), 0);
         gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
         gtk_widget_set_hexpand(label, TRUE);
-        if (tab == selectedTab())
+        if (entry.shown)
             gtk_widget_add_css_class(label, "heading");
         gtk_box_append(GTK_BOX(line), icon);
         gtk_box_append(GTK_BOX(line), label);
+        if (!entry.detail.empty()) {
+            auto* detail = gtk_label_new(entry.detail.c_str());
+            gtk_label_set_ellipsize(GTK_LABEL(detail), PANGO_ELLIPSIZE_END);
+            gtk_label_set_max_width_chars(GTK_LABEL(detail), 12);
+            gtk_widget_add_css_class(detail, "dim-label");
+            gtk_box_append(GTK_BOX(line), detail);
+        }
         auto* row = gtk_list_box_row_new();
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), line);
-        gtk_widget_set_tooltip_text(row, text.c_str());
-        SetId(row, static_cast<int64_t>(tab->id()));
-        g_autofree char* folded = g_utf8_casefold((text + "\n" + tab->url()).c_str(), -1);
+        gtk_widget_set_tooltip_text(row, entry.text.c_str());
+        SetId(row, static_cast<int64_t>(entry.id));
+        g_object_set_data_full(G_OBJECT(row), "summit-pin", entry.pin.empty() ? nullptr : g_strdup(entry.pin.c_str()), g_free);
+        g_autofree char* folded = g_utf8_casefold((entry.text + "\n" + entry.detail + "\n" + entry.url).c_str(), -1);
         g_object_set_data_full(G_OBJECT(row), "summit-text", g_strdup(folded), g_free);
         // A pin in a folder has no tile: its menu is here.
-        if (page) {
-            g_object_set_data_full(G_OBJECT(row), "page", g_object_ref(page), g_object_unref);
+        if (entry.page) {
+            g_object_set_data_full(G_OBJECT(row), "page", g_object_ref(entry.page), g_object_unref);
             AttachTabControls(row, ADW_TAB_VIEW(fTabView));
-        }
+        } else if (!entry.pin.empty())
+            attachPinControls(row, false);
         gtk_list_box_append(GTK_LIST_BOX(panel->list), row);
     }
     gtk_list_box_set_filter_func(GTK_LIST_BOX(panel->list), +[](GtkListBoxRow* row, gpointer filter) -> gboolean {
@@ -781,12 +803,12 @@ void BrowserWindow::showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, b
         gtk_list_box_invalidate_filter(GTK_LIST_BOX(self->fGroupPanel->list));
         for (auto* row = gtk_widget_get_first_child(self->fGroupPanel->list); row; row = gtk_widget_get_next_sibling(row))
             if (GTK_IS_LIST_BOX_ROW(row) && gtk_widget_get_child_visible(row)) {
-                self->openFromPanel(static_cast<uint64_t>(IdOf(row)));
+                self->openFromPanel(GTK_WIDGET(row));
                 return;
             }
     }), this);
     g_signal_connect(panel->list, "row-activated", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, BrowserWindow* self) {
-        self->openFromPanel(static_cast<uint64_t>(IdOf(row)));
+        self->openFromPanel(GTK_WIDGET(row));
     }), this);
     auto* motion = gtk_event_controller_motion_new();
     g_signal_connect(motion, "enter", G_CALLBACK(+[](GtkEventControllerMotion*, double, double, BrowserWindow* self) {
@@ -815,16 +837,22 @@ void BrowserWindow::showGroupPanel(GtkWidget* anchor, int64_t id, bool folder, b
         gtk_widget_grab_focus(panel->filter);
 }
 
-void BrowserWindow::openFromPanel(uint64_t id)
+void BrowserWindow::openFromPanel(GtkWidget* row)
 {
+    const auto id = static_cast<uint64_t>(IdOf(row));
+    const auto* text = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-pin"));
+    const std::string pin = text ? text : "";
     closeGroupPanel();
-    if (auto* tab = fModel->find(id))
+    if (!pin.empty())
+        fModel->showPin(pin);
+    else if (auto* tab = fModel->find(id))
         fModel->select(*tab);
 }
 
 void BrowserWindow::endGroups()
 {
     closeGroupPanel(true);
+    endPins();
     if (const guint source = std::exchange(fSidebarRowsSoon, 0))
         g_source_remove(source);
     // The filters ask this object, which is gone before the lists are.

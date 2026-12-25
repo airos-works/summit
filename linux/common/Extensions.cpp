@@ -3255,7 +3255,7 @@ void Extensions::browserCommand(const json& fields)
             respond("B_OK");
             return;
         }
-        tab->window().move(*tab, index < 0 ? tab->window().tabs().size() - 1 : static_cast<size_t>(index));
+        tab->window().moveByUser(*tab, index < 0 ? tab->window().tabs().size() - 1 : static_cast<size_t>(index));
         syncTabs();
         respond("B_OK");
         return;

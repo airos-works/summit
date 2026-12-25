@@ -73,6 +73,8 @@ Browser& browser()
 // bar moves it rather than adding its page again.
 int64_t sDraggedBookmark = 0;
 
+} // namespace
+
 GdkTexture* IconTexture(const summit::desktop::Icon& icon)
 {
     if (icon.empty())
@@ -136,8 +138,6 @@ GdkTexture* TabIconTexture(const summit::desktop::Icon& given, bool faded, bool 
 // A container's mark (#528): a dot of its colour ("#rrggbb"), the tab's
 // indicator, as Firefox marks a container's tabs with its colour; a
 // temporary container's (#634) is a ring.
-} // namespace
-
 GdkTexture* ContainerDot(const std::string& code, bool ring)
 {
     constexpr int size = 32;
@@ -385,6 +385,29 @@ constexpr int kSideSuggestions = 440;
 
 } // namespace
 
+// The strip's menu for a tab, at a place of the widget that shows it.
+void PopUpTabMenu(GtkWidget* row, AdwTabView* view, AdwTabPage* page, double x, double y)
+{
+    g_signal_emit_by_name(view, "setup-menu", page);
+    auto* menu = gtk_popover_menu_new_from_model(adw_tab_view_get_menu_model(view));
+    gtk_widget_set_parent(menu, row);
+    GdkRectangle point { int(x), int(y), 1, 1 };
+    gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
+    g_signal_connect_object(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, AdwTabView* view) {
+        g_signal_emit_by_name(view, "setup-menu", nullptr);
+        // After its item (if one was chosen) has run, which may have
+        // closed or moved the tab: the row stays until then.
+        g_object_ref(gtk_widget_get_parent(menu));
+        g_idle_add_once([](gpointer data) {
+            auto* menu = GTK_WIDGET(data);
+            auto* row = gtk_widget_get_parent(menu);
+            gtk_widget_unparent(menu);
+            g_object_unref(row);
+        }, menu);
+    }), view, G_CONNECT_DEFAULT);
+    gtk_popover_popup(GTK_POPOVER(menu));
+}
+
 // The secondary-button menu, middle click, drag and drop of a vertical tab
 // row or a pinned tab's tile (its "page" data), as the tab bar has them.
 void AttachTabControls(GtkWidget* widget, AdwTabView* view)
@@ -402,24 +425,7 @@ void AttachTabControls(GtkWidget* widget, AdwTabView* view)
         if (button != GDK_BUTTON_SECONDARY)
             return;
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-        g_signal_emit_by_name(view, "setup-menu", page);
-        auto* menu = gtk_popover_menu_new_from_model(adw_tab_view_get_menu_model(view));
-        gtk_widget_set_parent(menu, row);
-        GdkRectangle point { int(x), int(y), 1, 1 };
-        gtk_popover_set_pointing_to(GTK_POPOVER(menu), &point);
-        g_signal_connect_object(menu, "closed", G_CALLBACK(+[](GtkWidget* menu, AdwTabView* view) {
-            g_signal_emit_by_name(view, "setup-menu", nullptr);
-            // After its item (if one was chosen) has run, which may have
-            // closed or moved the tab: the row stays until then.
-            g_object_ref(gtk_widget_get_parent(menu));
-            g_idle_add_once([](gpointer data) {
-                auto* menu = GTK_WIDGET(data);
-                auto* row = gtk_widget_get_parent(menu);
-                gtk_widget_unparent(menu);
-                g_object_unref(row);
-            }, menu);
-        }), view, G_CONNECT_DEFAULT);
-        gtk_popover_popup(GTK_POPOVER(menu));
+        PopUpTabMenu(row, view, page, x, y);
     })), view);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
 
@@ -428,6 +434,11 @@ void AttachTabControls(GtkWidget* widget, AdwTabView* view)
     auto* content = gdk_content_provider_new_typed(ADW_TYPE_TAB_PAGE, g_object_get_data(G_OBJECT(widget), "page"));
     gtk_drag_source_set_content(drag, content);
     g_object_unref(content);
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(+[](GtkDragSource* source, GdkDrag*, gpointer) {
+        auto* page = ADW_TAB_PAGE(g_object_get_data(G_OBJECT(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(source))), "page"));
+        BrowserWindow::tabDragged(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(adw_tab_page_get_child(page)), kTabIdKey)));
+    }), nullptr);
+    g_signal_connect(drag, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer) { BrowserWindow::tabDragged(0); }), nullptr);
     gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(drag));
     auto* drop = gtk_drop_target_new(ADW_TYPE_TAB_PAGE, GDK_ACTION_MOVE);
     g_signal_connect(drop, "drop", G_CALLBACK(+[](GtkDropTarget* target, const GValue* value, double, double, AdwTabView* view) -> gboolean {
@@ -1130,7 +1141,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
             g_object_unref(provider);
         }
-        auto* drop = gtk_drop_target_new(ADW_TYPE_TAB_PAGE, GDK_ACTION_MOVE);
+        auto* drop = gtk_drop_target_new(G_TYPE_INVALID, GDK_ACTION_MOVE);
+        GType types[] = { ADW_TYPE_TAB_PAGE, pinDragType() };
+        gtk_drop_target_set_gtypes(drop, types, 2);
         gtk_drop_target_set_preload(drop, TRUE);
         gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drop), GTK_PHASE_CAPTURE);
         auto motion = +[](GtkDropTarget* target, double x, double y, BrowserWindow* self) -> GdkDragAction {
@@ -1148,11 +1161,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             gtk_widget_set_visible(self->fTileDropPanel, FALSE);
             if (self->foreignDraggedTab(value))
                 return self->dropForeignTab(value);
-            Tab* tab = G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) ? self->tabForPage(ADW_TAB_PAGE(g_value_get_object(value))) : nullptr;
+            Tab* tab = self->draggedToPage(value);
             if (!tab)
                 return FALSE;
             // The tab bar's drag ends here: no new window.
-            self->fPageAreaDrop = true;
+            if (G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE))
+                self->fPageAreaDrop = true;
             // Dropped where it cannot tile: the page goes back to its place.
             if (auto drop = self->fModel->tileDropAt(*tab, static_cast<float>(x), static_cast<float>(y))) {
                 self->fTileDropTab = tab->id();
@@ -1477,16 +1491,19 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     // pinned, in a selection kept in step with the view's).
     auto* factory = gtk_signal_list_item_factory_new();
     g_signal_connect(factory, "bind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer data) {
-        auto* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
         auto* self = static_cast<BrowserWindow*>(data);
+        if (self->bindPin(item))
+            return;
+        auto* page = ADW_TAB_PAGE(gtk_list_item_get_item(item));
         auto* row = self->sidebarRow(page, VerticalTab(ADW_TAB_VIEW(self->fTabView), page, item,
             G_OBJECT(g_action_map_lookup_action(G_ACTION_MAP(self->fWindow), "collapse-tabs"))));
         gtk_list_item_set_child(item, row);
         self->fillSidebarRow(row);
     }), this);
-    g_signal_connect(factory, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, gpointer) {
+    g_signal_connect(factory, "unbind", G_CALLBACK(+[](GtkListItemFactory*, GtkListItem* item, BrowserWindow* self) {
+        self->unbindPin(item);
         gtk_list_item_set_child(item, nullptr);
-    }), nullptr);
+    }), this);
     fTabList = gtk_list_view_new(nullptr, factory);
     gtk_widget_add_css_class(fTabList, "navigation-sidebar");
     auto* sections = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1752,7 +1769,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(fTabView, "page-reordered", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, int position, BrowserWindow* self) {
         // The strip's places are those of its tabs alone (#685).
         if (auto* tab = self->fSyncingStrip ? nullptr : self->tabForPage(page); tab && self->stripPosition(*tab) != position)
-            self->fModel->move(*tab, self->fModel->indexForStrip(position, tab));
+            self->fModel->moveByUser(*tab, self->fModel->indexForStrip(position, tab));
     }), this);
     g_signal_connect(fTabView, "indicator-activated", G_CALLBACK(+[](AdwTabView*, AdwTabPage* page, BrowserWindow* self) {
         if (auto* tab = self->tabForPage(page))
@@ -2875,7 +2892,7 @@ void BrowserWindow::installActions()
         auto* show = g_simple_action_new_stateful("show-tab", G_VARIANT_TYPE_STRING, g_variant_new_string(""));
         g_signal_connect(show, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, BrowserWindow* self) {
             const auto id = std::strtoull(g_variant_get_string(parameter, nullptr), nullptr, 10);
-            if (Tab* tab = self->fModel->find(id))
+            if (Tab* tab = self->fModel->listedTab(id))
                 self->fModel->select(*tab);
         }), this);
         g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(show));
@@ -3648,10 +3665,19 @@ void BrowserWindow::pageAttached(AdwTabPage* page, int position)
     }, new Back { ADW_TAB_PAGE(g_object_ref(page)), fModel->id(), source->fModel->id(), static_cast<int>(index.value_or(0)) });
 }
 
+// What is dragged over the page: a tab of this window, or a pin's, which has
+// one from then on.
+Tab* BrowserWindow::draggedToPage(const GValue* value)
+{
+    if (value && G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE))
+        return tabForPage(ADW_TAB_PAGE(g_value_get_object(value)));
+    return value && G_VALUE_HOLDS(value, pinDragType()) ? draggedPinTab() : nullptr;
+}
+
 bool BrowserWindow::showTileDrop(GtkDropTarget* target, double x, double y)
 {
     const GValue* value = gtk_drop_target_get_value(target);
-    Tab* tab = value && G_VALUE_HOLDS(value, ADW_TYPE_TAB_PAGE) ? tabForPage(ADW_TAB_PAGE(g_value_get_object(value))) : nullptr;
+    Tab* tab = draggedToPage(value);
     auto drop = tab ? fModel->tileDropAt(*tab, static_cast<float>(x), static_cast<float>(y)) : std::nullopt;
     if (!drop) {
         gtk_widget_set_visible(fTileDropPanel, FALSE);
@@ -4201,6 +4227,7 @@ void BrowserWindow::updateTabPage(Tab& tab)
         g_object_unref(dot);
     } else
         adw_tab_page_set_indicator_icon(page, nullptr);
+    updatePin(tab);
 }
 
 // ---------------------------------------------------------------- address field
@@ -4664,6 +4691,8 @@ void BrowserWindow::tabRemoving(Tab& tab)
 {
     tabCardRemoved(tab);
     updateSidebarRowsSoon();
+    if (tab.pinned())
+        updatePinsSoon();
     // Moved to another window by its tab bar: the page is gone from here.
     if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
         tab.interfaceData = nullptr;
@@ -4709,7 +4738,7 @@ void BrowserWindow::tabSelected(Tab& tab)
     mediaCardsChanged();
     updateSidebarRowsSoon();
     // The page takes the keyboard, unless the address field should.
-    if (tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
+    if (!fKeepFocus && tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
         if (auto* widget = webWidget(tab))
             gtk_widget_grab_focus(widget);
     }
@@ -4803,7 +4832,7 @@ void BrowserWindow::pageCreated(Tab& tab)
         responsiveChanged(tab);
     if (fModel->tilingOf(tab))
         applyTiling();
-    if (&tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !addressHasFocus())
+    if (!fKeepFocus && &tab == selectedTab() && !tab.url().empty() && tab.url() != "about:blank" && !addressHasFocus())
         gtk_widget_grab_focus(widget);
 }
 
@@ -4851,6 +4880,8 @@ void BrowserWindow::tabPinnedChanged(Tab& tab)
 // The view's pinned pages as the grid's tiles, a folder of them as one.
 void BrowserWindow::bindPinnedTiles()
 {
+    if (bindFavorites())
+        return;
     auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
     auto* pinned = gtk_filter_list_model_new(G_LIST_MODEL(pages), GTK_FILTER(g_object_ref(fPinnedFilter)));
     gtk_flow_box_bind_model(GTK_FLOW_BOX(fPinnedGrid), G_LIST_MODEL(pinned), +[](gpointer page, gpointer data) -> GtkWidget* {
@@ -4896,7 +4927,7 @@ void BrowserWindow::followTabList()
     const double height = bounds.size.height, middle = std::clamp(gtk_adjustment_get_value(adjustment) + page / 2 - bounds.origin.y, 0.0, height);
     const double last = std::min(middle + page, height);
     double covered = std::max(middle - page, 0.0);
-    constexpr double kGap = 24; // between two rows
+    constexpr double kGap = 24; // between two rows, the pins' line among them
     for (GtkWidget* row = gtk_widget_get_first_child(fTabList); row; row = gtk_widget_get_next_sibling(row))
         if (graphene_rect_t place; gtk_widget_compute_bounds(row, fTabList, &place) && place.origin.y <= covered + kGap)
             covered = std::max<double>(covered, place.origin.y + place.size.height);
@@ -4949,14 +4980,15 @@ void BrowserWindow::revealSelectedTab()
     // The selected tab's row, scrolled into the sidebar's view (the list
     // does not scroll itself: the sections scroll together).
     auto* page = adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView));
-    if (!page || !gtk_widget_get_visible(fTabSidebar) || adw_tab_page_get_pinned(page))
+    if (!page || !gtk_widget_get_visible(fTabSidebar) || (adw_tab_page_get_pinned(page) && !fPinItems))
         return;
     const bool again = std::exchange(fRevealAgain, false);
+    auto* pin = pinOfPage(page);
     for (GtkWidget* item = gtk_widget_get_first_child(fTabList); item; item = gtk_widget_get_next_sibling(item)) {
         GtkWidget* row = gtk_widget_get_first_child(item);
-        if (row)
+        if (row && !(pin && row == pin))
             row = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-tab-part"));
-        if (!row || g_object_get_data(G_OBJECT(row), "page") != page)
+        if (!row || (row != pin && g_object_get_data(G_OBJECT(row), "page") != page))
             continue;
         graphene_rect_t bounds;
         if (!gtk_widget_compute_bounds(item, gtk_widget_get_parent(fTabList), &bounds))
@@ -5010,8 +5042,9 @@ void BrowserWindow::syncTabSelection()
     const guint count = g_list_model_get_n_items(G_LIST_MODEL(fTabSelection));
     for (guint i = 0; page && i < count; ++i) {
         auto* item = g_list_model_get_item(G_LIST_MODEL(fTabSelection), i);
+        const bool found = item == page || isPinOfPage(item, page);
         g_object_unref(item);
-        if (item == page) {
+        if (found) {
             position = i;
             break;
         }
@@ -5073,9 +5106,9 @@ void BrowserWindow::fillAllTabsMenu()
     auto* menu = g_menu_new();
     auto* pinned = g_menu_new();
     auto* others = g_menu_new();
-    for (const auto& tab : fModel->tabs()) {
-        g_autofree char* label = g_utf8_substring(tab->displayTitle().c_str(), 0, 60);
-        AppendItem(tab->pinned() ? pinned : others, label, "win.show-tab", std::to_string(tab->id()));
+    for (const auto& tab : fModel->listedTabs(false)) {
+        g_autofree char* label = g_utf8_substring(tab.title.c_str(), 0, 60);
+        AppendItem(tab.pinned ? pinned : others, label, "win.show-tab", std::to_string(tab.id));
     }
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(pinned));
     g_menu_append_section(menu, nullptr, G_MENU_MODEL(others));
@@ -5134,6 +5167,8 @@ void BrowserWindow::updateTabLayout()
     adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     gtk_widget_set_visible(fTabSidebar, shown && vertical && fModel->chromeShown().side);
     refocusAddress();
+    if (std::exchange(fPinsNarrow, collapsed) != collapsed && vertical && fTabSelection)
+        pinsChanged();
     if (vertical != !!fTabSelection) {
         if (vertical) {
             // The view's pages: the pinned ones as the grid's tiles, the
@@ -5141,14 +5176,17 @@ void BrowserWindow::updateTabLayout()
             bindPinnedTiles();
             auto* pages = adw_tab_view_get_pages(ADW_TAB_VIEW(fTabView));
             auto* unpinned = gtk_filter_list_model_new(G_LIST_MODEL(pages), GTK_FILTER(g_object_ref(fUnpinnedFilter)));
-            auto* selection = gtk_single_selection_new(G_LIST_MODEL(unpinned));
+            auto* selection = gtk_single_selection_new(sidebarModel(G_LIST_MODEL(unpinned)));
             gtk_single_selection_set_autoselect(selection, FALSE);
             gtk_single_selection_set_can_unselect(selection, TRUE);
             fTabSelection = GTK_SELECTION_MODEL(selection);
             g_signal_connect(selection, "notify::selected-item", G_CALLBACK(+[](GtkSingleSelection* selection, GParamSpec*, BrowserWindow* self) {
                 if (self->fSyncingTabSelection)
                     return;
-                auto* page = ADW_TAB_PAGE(gtk_single_selection_get_selected_item(selection));
+                auto* item = gtk_single_selection_get_selected_item(selection);
+                if (self->selectPin(item))
+                    return;
+                auto* page = ADW_TAB_PAGE(item);
                 if (page && page != adw_tab_view_get_selected_page(ADW_TAB_VIEW(self->fTabView)))
                     adw_tab_view_set_selected_page(ADW_TAB_VIEW(self->fTabView), page);
                 else if (!page)
@@ -5164,6 +5202,7 @@ void BrowserWindow::updateTabLayout()
             syncTabSelection();
             gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), fTabSelection);
             followTabListSoon();
+            pinsChanged();
         } else {
             closeGroupPanel();
             fSidebarRows.clear();
@@ -6773,6 +6812,7 @@ void BrowserWindow::fillMainMenus()
 
 void BrowserWindow::siteIconChanged(const std::string& url, const summit::desktop::Icon& icon)
 {
+    pinIconChanged(url);
     auto [first, last] = fBookmarkImages.equal_range(url);
     if (first == last)
         return;

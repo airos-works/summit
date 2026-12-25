@@ -95,6 +95,12 @@ size_t Browser::mergeWindows(Window& into)
                 source = window.get();
         if (!source)
             continue;
+        // Not the tabs that only stand for a pin, which this window has too (#1030).
+        std::vector<uint64_t> unused;
+        for (const auto& tab : source->fTabs)
+            if (source->needsNoTab(*tab))
+                unused.push_back(tab->id());
+        source->dropTabs(unused);
         const auto groups = source->fGroups;
         const auto folders = source->fPinFolders;
         struct Place {
@@ -119,7 +125,8 @@ size_t Browser::mergeWindows(Window& into)
                 continue;
             ++moved;
             // Each stays in its space (#685).
-            tab->fSpace = space;
+            if (space != summit::kFavorites)
+                tab->fSpace = space;
             // Their folders of pins and their groups come along, whole, with
             // the groups around these.
             auto entryOf = [](const auto& list, int64_t id) { return std::find_if(list.begin(), list.end(), [id](const auto& entry) { return entry.id == id; }); };

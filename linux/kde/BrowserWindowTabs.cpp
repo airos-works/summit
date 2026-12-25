@@ -258,15 +258,24 @@ void BrowserWindow::askTabName(uint64_t id)
 
 void BrowserWindow::askTabIcon(uint64_t id)
 {
-    Tab* tab = m_model->find(id);
+    const Tab* tab = m_model->find(id);
     if (!tab)
         return;
+    const auto icon = askIcon(QStringLiteral("Change Tab Icon"), tab->chosenIcon(), QStringLiteral("The site's icon"), QStringLiteral("Site's Icon"));
+    if (Tab* tab = icon && m_model ? m_model->find(id) : nullptr)
+        m_model->setTabIcon(*tab, *icon);
+}
+
+// An emoji or letters for a tab or a folder; empty for its own icon, which
+// none and useOwn name. Nothing: cancelled.
+std::optional<std::string> BrowserWindow::askIcon(const QString& title, const std::string& now, const QString& none, const QString& useOwn)
+{
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Change Tab Icon"));
+    dialog.setWindowTitle(title);
     auto* layout = new QVBoxLayout(&dialog);
     auto* label = new QLabel(QStringLiteral("An &emoji, or one or two letters:"));
-    auto* field = new QLineEdit(qt(tab->chosenIcon()));
-    field->setPlaceholderText(QStringLiteral("The site's icon"));
+    auto* field = new QLineEdit(qt(now));
+    field->setPlaceholderText(none);
     label->setBuddy(field);
     layout->addWidget(label);
     layout->addWidget(field);
@@ -290,8 +299,8 @@ void BrowserWindow::askTabIcon(uint64_t id)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto* change = buttons->addButton(QStringLiteral("Change"), QDialogButtonBox::AcceptRole);
     buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
-    if (!tab->chosenIcon().empty())
-        connect(buttons->addButton(QStringLiteral("Site's Icon"), QDialogButtonBox::ResetRole), &QPushButton::clicked, &dialog, [&dialog, field] {
+    if (!now.empty())
+        connect(buttons->addButton(useOwn, QDialogButtonBox::ResetRole), &QPushButton::clicked, &dialog, [&dialog, field] {
             field->clear();
             dialog.accept();
         });
@@ -301,10 +310,9 @@ void BrowserWindow::askTabIcon(uint64_t id)
     change->setDefault(true);
     field->setFocus();
     field->selectAll();
-    if (dialog.exec() != QDialog::Accepted || !m_model)
-        return;
-    if (Tab* tab = m_model->find(id))
-        m_model->setTabIcon(*tab, field->text().toStdString());
+    if (dialog.exec() != QDialog::Accepted)
+        return std::nullopt;
+    return field->text().toStdString();
 }
 
 } // namespace summit::kde

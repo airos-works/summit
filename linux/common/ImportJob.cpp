@@ -310,8 +310,13 @@ void ImportJob::openWindows()
                     window->move(*made[i], i);
             }
         for (size_t i = 0; i < made.size(); ++i)
-            if (from.tabs[i].pinned)
-                browser.setPinned(*made[i], true);
+            if (from.tabs[i].pinned) {
+                // In every space, as in the other browser.
+                if (window->pinsOn())
+                    window->pinTab(*made[i], true, summit::kFavorites);
+                else
+                    browser.setPinned(*made[i], true);
+            }
         opened += made.size();
         fReport.window = window->id();
         if (window->delegate())

@@ -253,7 +253,8 @@ Tab& ResolveTab(Browser& browser, const std::string& id)
     for (const auto& window : browser.windows()) {
         if (windowId && window->id() != windowId)
             continue;
-        if (Tab* tab = window->find(tabId)) {
+        // (A pin without a tab in the window gets it, #1030.)
+        if (Tab* tab = windowId || window.get() == FrontWindow(browser) ? window->listedTab(tabId) : window->find(tabId)) {
             if (window->isPrivate() && !gPrivateAllowed)
                 throw ToolError("That tab is in a private window, which the tools do not reach (Preferences › Developer).");
             return Acted(*tab);
@@ -1169,8 +1170,17 @@ void McpService::registerTools()
                     if (window->isPrivate() && !gPrivateAllowed)
                         continue;
                     Json tabs = Json::array();
-                    for (const auto& tab : window->tabs())
-                        tabs.push_back(TabJson(*window, *tab));
+                    for (const auto& listed : window->listedTabs(false)) {
+                        if (listed.tab) {
+                            tabs.push_back(TabJson(*window, *listed.tab));
+                            continue;
+                        }
+                        // A pinned tab not used in this window yet: the tools
+                        // take its id as any other.
+                        tabs.push_back({ { "id", std::to_string(window->id()) + "." + std::to_string(listed.id) }, { "url", listed.url },
+                            { "title", listed.title }, { "display_title", listed.title }, { "selected", false }, { "loading", false },
+                            { "pinned", true }, { "container", listed.container }, { "has_page", false }, { "space", listed.space } });
+                    }
                     Json entry = { { "id", window->id() }, { "private", window->isPrivate() }, { "web_app", window->webApp() },
                         { "active", window->delegate() && window->delegate()->windowIsActive() }, { "tabs", tabs },
                         { "can_undo_close", window->canUndoClose() } };

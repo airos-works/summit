@@ -282,20 +282,11 @@ void BrowserWindow::askTabName(uint64_t id)
     PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
-void BrowserWindow::askTabIcon(uint64_t id)
+GtkWidget* IconChoice(GtkWidget* entry)
 {
-    Tab* tab = fModel->find(id);
-    if (!tab)
-        return;
-    auto* dialog = adw_alert_dialog_new("Change Tab Icon", "An emoji, or one or two letters.");
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    auto* entry = gtk_entry_new();
-    gtk_editable_set_text(GTK_EDITABLE(entry), tab->chosenIcon().c_str());
     // GTK's own emoji chooser has all of them.
     g_object_set(entry, "show-emoji-icon", TRUE, nullptr);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "The site's icon");
-    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
-    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Tab icon", -1);
     auto* grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 4);
@@ -314,6 +305,21 @@ void BrowserWindow::askTabIcon(uint64_t id)
     }
     gtk_box_append(GTK_BOX(box), entry);
     gtk_box_append(GTK_BOX(box), grid);
+    return box;
+}
+
+void BrowserWindow::askTabIcon(uint64_t id)
+{
+    Tab* tab = fModel->find(id);
+    if (!tab)
+        return;
+    auto* dialog = adw_alert_dialog_new("Change Tab Icon", "An emoji, or one or two letters.");
+    auto* entry = gtk_entry_new();
+    gtk_editable_set_text(GTK_EDITABLE(entry), tab->chosenIcon().c_str());
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "The site's icon");
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Tab icon", -1);
+    auto* box = IconChoice(entry);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", nullptr);
     if (!tab->chosenIcon().empty())

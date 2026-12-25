@@ -223,7 +223,7 @@ struct BrowserWindow::GroupWidgets final : QObject {
     QFrame* panel = nullptr;
     QLineEdit* filter = nullptr;
     QListWidget* list = nullptr;
-    QPointer<GroupButton> anchor;
+    QPointer<QToolButton> anchor;
 
     // A group dropped on a tab goes to its place; a press outside the panel
     // closes it.
@@ -299,7 +299,7 @@ void BrowserWindow::installGroups(QTabBar* bar)
     bar->installEventFilter(m_groups);
     connect(&m_groups->open, &QTimer::timeout, this, [this] {
         if (m_groups->anchor && isActiveWindow() && m_model)
-            showGroupPanel(m_groups->anchor, false);
+            showGroupPanel(static_cast<GroupButton*>(m_groups->anchor.data()), false); // (the timer is theirs)
     });
     connect(&m_groups->leave, &QTimer::timeout, this, [this] {
         // Not while the filter is being used.
@@ -549,6 +549,11 @@ void BrowserWindow::fillGroupMenu(QMenu* menu, int64_t id)
 void BrowserWindow::addTabGroupMenus(QMenu& menu, const Tab& tab)
 {
     const uint64_t id = tab.id();
+    if (m_model->pinsOn()) {
+        fillPinMenu(&menu, m_model->pinMenu(tab));
+        if (tab.pinned())
+            return;
+    }
     if (tab.pinned()) {
         auto* folders = menu.addMenu(QStringLiteral("Move to Folder"));
         folders->addAction(QStringLiteral("New Folder"), this, [this, id] {
@@ -765,8 +770,23 @@ void BrowserWindow::closeGroupPanel()
 void BrowserWindow::showGroupPanel(GroupButton* anchor, bool focus)
 {
     const int64_t id = anchor->id;
-    const auto tabs = anchor->folder ? m_model->tabsInFolder(id) : m_model->tabsInGroup(id);
-    if (tabs.empty())
+    std::vector<PanelLine> lines;
+    for (Tab* tab : anchor->folder ? m_model->tabsInFolder(id) : m_model->tabsInGroup(id)) {
+        const std::string name = tab->displayTitle();
+        PanelLine line;
+        line.tab = tab->id();
+        line.text = qt(name.empty() ? summit::ShortAddress(tab->url()) : name);
+        line.url = qt(tab->url());
+        line.icon = m_groups->bar->tabIcon(indexOf(*tab));
+        line.shown = tab == m_model->selected();
+        lines.push_back(std::move(line));
+    }
+    showPanel(anchor, anchor->title, lines, focus);
+}
+
+void BrowserWindow::showPanel(QToolButton* anchor, const QString& name, const std::vector<PanelLine>& lines, bool focus)
+{
+    if (lines.empty())
         return;
     closeTabCard(false);
     closeGroupPanel();
@@ -775,7 +795,7 @@ void BrowserWindow::showGroupPanel(GroupButton* anchor, bool focus)
     m_groups->panel = panel;
     panel->setObjectName(QStringLiteral("groupPanel"));
     panel->setStyleSheet(QStringLiteral("QFrame#groupPanel { background: palette(window); border: 1px solid palette(mid); border-radius: 9px; }"));
-    panel->setAccessibleName(anchor->title);
+    panel->setAccessibleName(name);
     auto* layout = new QVBoxLayout(panel);
     layout->setContentsMargins(8, 8, 8, 8);
     auto* title = new QLabel(panel);
@@ -783,7 +803,7 @@ void BrowserWindow::showGroupPanel(GroupButton* anchor, bool focus)
     QFont bold = title->font();
     bold.setBold(true);
     title->setFont(bold);
-    title->setText(QFontMetrics(bold).elidedText(anchor->title, Qt::ElideRight, 250));
+    title->setText(QFontMetrics(bold).elidedText(name, Qt::ElideRight, 250));
     layout->addWidget(title);
     auto* filter = m_groups->filter = new QLineEdit(panel);
     filter->setPlaceholderText(QStringLiteral("Filter tabs"));
@@ -798,14 +818,13 @@ void BrowserWindow::showGroupPanel(GroupButton* anchor, bool focus)
     list->setUniformItemSizes(true);
     list->setFixedWidth(260);
     list->setContextMenuPolicy(Qt::CustomContextMenu);
-    for (Tab* tab : tabs) {
-        const std::string name = tab->displayTitle();
-        const QString text = qt(name.empty() ? summit::ShortAddress(tab->url()) : name);
-        auto* item = new QListWidgetItem(m_groups->bar->tabIcon(indexOf(*tab)), text.simplified(), list);
-        item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(tab->id()));
-        item->setData(Qt::UserRole + 1, text + QLatin1Char('\n') + qt(tab->url()));
-        item->setToolTip(text.toHtmlEscaped());
-        if (tab == m_model->selected()) {
+    for (const auto& line : lines) {
+        auto* item = new QListWidgetItem(line.icon, line.text.simplified(), list);
+        item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(line.tab));
+        item->setData(Qt::UserRole + 1, line.text + QLatin1Char('\n') + line.url);
+        item->setData(Qt::UserRole + 2, qt(line.pin));
+        item->setToolTip(line.text.toHtmlEscaped());
+        if (line.shown) {
             item->setFont(bold);
             list->setCurrentItem(item);
         }
@@ -813,7 +832,7 @@ void BrowserWindow::showGroupPanel(GroupButton* anchor, bool focus)
     if (!list->currentItem())
         list->setCurrentRow(0);
     const int row = std::max(24, list->sizeHintForRow(0));
-    list->setFixedHeight(std::min<int>(tabs.size(), 12) * row + 4);
+    list->setFixedHeight(std::min<int>(int(lines.size()), 12) * row + 4);
     layout->addWidget(list);
     connect(filter, &QLineEdit::textChanged, list, [list](const QString& text) {
         QListWidgetItem* first = nullptr;
@@ -828,9 +847,11 @@ void BrowserWindow::showGroupPanel(GroupButton* anchor, bool focus)
     // After the click, which is on something the panel holds.
     auto open = [this](QListWidgetItem* item) {
         if (item && !item->isHidden())
-            QTimer::singleShot(0, this, [this, id = item->data(Qt::UserRole).toULongLong()] {
+            QTimer::singleShot(0, this, [this, id = item->data(Qt::UserRole).toULongLong(), pin = item->data(Qt::UserRole + 2).toString()] {
                 closeGroupPanel();
-                if (auto* tab = m_model->find(id))
+                if (!pin.isEmpty())
+                    m_model->showPin(pin.toStdString());
+                else if (auto* tab = m_model->find(id))
                     m_model->select(*tab);
             });
     };
@@ -841,10 +862,13 @@ void BrowserWindow::showGroupPanel(GroupButton* anchor, bool focus)
     connect(list, &QWidget::customContextMenuRequested, this, [this, list](const QPoint& point) {
         auto* item = list->itemAt(point);
         const uint64_t id = item ? item->data(Qt::UserRole).toULongLong() : 0;
+        const QString pin = item ? item->data(Qt::UserRole + 2).toString() : QString();
         const QPoint global = list->viewport()->mapToGlobal(point);
-        QTimer::singleShot(0, this, [this, id, global] {
+        QTimer::singleShot(0, this, [this, id, pin, global] {
             closeGroupPanel();
-            if (auto* tab = m_model->find(id))
+            if (Tab* tab = pin.isEmpty() ? nullptr : m_model->usePin(pin.toStdString()))
+                showTabMenu(tab, global);
+            else if (auto* tab = m_model->find(id))
                 showTabMenu(tab, global);
         });
     });
