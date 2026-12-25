@@ -28,6 +28,7 @@ void configureWebKitCookieManagerAcceptPolicyCallbackHolderJNIMappings();
 void configureWebKitDownloadJNIMappings();
 void configureWebKitNetworkSessionJNIMappings();
 void configureWebKitNetworkSessionITPSummaryCallbackHolderJNIMappings();
+void configureWebKitNetworkSessionSiteUsesCallbackHolderJNIMappings();
 void configureWebKitSettingsJNIMappings();
 void configureWebKitWebContextJNIMappings();
 void configureWebKitWebViewJNIMappings();

@@ -28,6 +28,7 @@ void configureJNIMappings()
     configureWebKitDownloadJNIMappings();
     configureWebKitNetworkSessionJNIMappings();
     configureWebKitNetworkSessionITPSummaryCallbackHolderJNIMappings();
+    configureWebKitNetworkSessionSiteUsesCallbackHolderJNIMappings();
     configureWebKitSettingsJNIMappings();
     configureWebKitWebContextJNIMappings();
     configureWebKitWebViewJNIMappings();

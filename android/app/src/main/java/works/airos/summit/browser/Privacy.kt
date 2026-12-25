@@ -31,6 +31,8 @@ object PrivacyNative {
   @JvmStatic external fun settings(): String
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
   @JvmStatic external fun forgetHistorySince(since: Long): Int
+  @JvmStatic external fun siteUses(): String
+  @JvmStatic external fun sitesToClear(uses: String, found: String, since: Long, usedBefore: Boolean): String
   @JvmStatic external fun forgetSite(url: String): String
   @JvmStatic external fun scrubBackups(profileJson: String, kind: String, argument: String)
   @JvmStatic external fun scrubWhenSaved(profileJson: String)
@@ -117,7 +119,9 @@ class Privacy private constructor(private val appContext: Context, private val b
   }
 
   /** What Clear Browsing Data and the quit clearing remove. */
-  data class Choices(val history: Boolean, val cookies: Boolean, val cache: Boolean, val downloads: Boolean) {
+  data class Choices(val history: Boolean, val cookies: Boolean, val cache: Boolean, val downloads: Boolean,
+    /** For a time range: the cookies and data of sites used before it too. */
+    val usedBefore: Boolean = false) {
     val empty: Boolean get() = !history && !cookies && !cache && !downloads
   }
 
@@ -184,12 +188,15 @@ class Privacy private constructor(private val appContext: Context, private val b
    * Clear Browsing Data (#529): what changed in the last [seconds] (0: all time). History takes the recently closed
    * tabs of that time with it, and for all time tracking prevention's records of the sites visited (as air/OS's
    * clearing of history). The pages' icons go whole with any range, as on Linux: the engine keeps each page's address
-   * beside its icon and no time. The cache and the downloads list go whole too. done: on the main thread once the
-   * engine finished.
+   * beside its icon and no time. The cache and the downloads list go whole too. Cookies and website data of a time range
+   * go by site (#1007): a site first used within it loses all of it, one used before keeps all. done: on the main thread
+   * once the engine finished.
    */
   fun clearBrowsingData(seconds: Long, choices: Choices, done: () -> Unit = {}) {
     val sinceMillis = if (seconds > 0) System.currentTimeMillis() - seconds * 1000 else 0
     val since = sinceMillis / 1000
+    // What the history says of the sites, before it goes.
+    val uses = if (choices.cookies && since > 0) PrivacyNative.siteUses() else null
     if (choices.history) {
       PrivacyNative.forgetHistorySince(since)
       browser.clearTabLists()
@@ -202,26 +209,61 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
     if (choices.downloads) browser.downloads.clearFinished()
     // Since Last Visit's pages are site data, as the cookies are.
-    if (choices.cookies) SinceLastVisit.forgetSiteData(since = since)
+    if (choices.cookies && uses == null) SinceLastVisit.forgetSiteData()
     val pending = AtomicInteger(1)
     val finished = { if (pending.decrementAndGet() == 0) done() }
-    val kinds = listOf(dataTypes(choices.cookies, false) to sinceMillis, dataTypes(false, choices.cache) to 0L)
-      .filter { it.first.isNotEmpty() }
+    val kinds = listOf(dataTypes(choices.cookies && uses == null, false), dataTypes(false, choices.cache)).filter { it.isNotEmpty() }
+    if (uses != null) {
+      pending.incrementAndGet()
+      clearSitesSince(since, choices.usedBefore, uses, finished)
+    }
     for (context in browser.persistentContexts()) {
       if (choices.history) context.clearFavicons()
       if (choices.history && since == 0L) {
         pending.incrementAndGet()
         context.clearTrackingPreventionData { finished() }
       }
-      for ((types, from) in kinds) {
+      for (types in kinds) {
         pending.incrementAndGet()
-        context.clearWebsiteData(types, from) { cleared ->
+        context.clearWebsiteData(types) { cleared ->
           if (!cleared) Log.w(TAG, "clearing website data did not finish")
           finished()
         }
       }
     }
     finished()
+  }
+
+  /** One decision for the ordinary tabs' data and every container's. */
+  private fun clearSitesSince(since: Long, usedBefore: Boolean, uses: String, done: () -> Unit) {
+    val types = dataTypes(cookies = true, cache = false)
+    val sessions = browser.persistentContexts()
+    val found = JSONArray()
+    val pending = AtomicInteger(sessions.size)
+    var whole = true
+    for (context in sessions) context.getSiteUses(types) { list, complete ->
+      whole = whole && complete
+      for (use in list) found.put(JSONArray().put(use.key).put(use.value))
+      if (pending.decrementAndGet() != 0) return@getSiteUses
+      // Without the cookies' dates a site used before may look new.
+      if (!whole) {
+        Log.w(TAG, "the sites' data could not be read: nothing of it is cleared")
+        return@getSiteUses done()
+      }
+      val sites = JSONArray(PrivacyNative.sitesToClear(uses, found.toString(), since, usedBefore)).let { all -> List(all.length()) { all.getString(it) } }
+      SummitCore.save()
+      if (sites.isEmpty()) return@getSiteUses done()
+      SinceLastVisit.forgetSiteData(sites)
+      val urls = sites.map { "https://$it/" }
+      val clearing = AtomicInteger(sessions.size)
+      for (session in sessions) {
+        for (url in urls) session.forgetSignInsOfSite(url)
+        session.clearWebsiteDataForSites(urls, types) { cleared ->
+          if (!cleared) Log.w(TAG, "clearing sites' data did not finish")
+          if (clearing.decrementAndGet() == 0) done()
+        }
+      }
+    }
   }
 
   /** One page of the history. */

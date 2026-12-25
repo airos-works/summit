@@ -98,6 +98,8 @@ fun HistoryAndDataSettings(browser: Browser) {
 private val QUIT_KINDS = listOf("history" to "Browsing history", "cookies" to "Cookies and website data",
   "cache" to "Cached pages and images", "downloads" to "The downloads list")
 
+private const val USED_BEFORE = "Also for sites you already used before"
+
 /**
  * Clear Browsing Data (#529): a time range, as air/OS's Preferences and Linux's dialog offer, and what to clear. Private
  * tabs keep nothing to clear.
@@ -110,6 +112,7 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
   var cookies by remember { mutableStateOf(!historyOnly) }
   var cache by remember { mutableStateOf(!historyOnly) }
   var downloads by remember { mutableStateOf(false) }
+  var usedBefore by remember { mutableStateOf(false) }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Clear Browsing Data") },
@@ -122,23 +125,28 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
             Text(label)
           }
         }
-        for ((label, value, set) in listOf<Triple<String, Boolean, (Boolean) -> Unit>>(
+        val range = seconds > 0
+        for ((label, value, set) in listOfNotNull<Triple<String, Boolean, (Boolean) -> Unit>>(
           Triple("Browsing history", history) { history = it },
           Triple("Cookies and website data (signs you out of sites)", cookies) { cookies = it },
+          // Only a time range spares them.
+          if (range && cookies) Triple(USED_BEFORE, usedBefore) { usedBefore = it } else null,
           Triple("Cached pages and images", cache) { cache = it },
           Triple("The downloads list", downloads) { downloads = it },
         )) {
-          Row(Modifier.fillMaxWidth().clickable { set(!value) }, verticalAlignment = Alignment.CenterVertically) {
+          Row(Modifier.fillMaxWidth().clickable { set(!value) }.padding(start = if (label == USED_BEFORE) 24.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = value, onCheckedChange = null, modifier = Modifier.padding(4.dp))
             Text(label)
           }
         }
-        Text("Cached pages and images are always removed entirely.", style = MaterialTheme.typography.bodySmall,
+        Text((if (range) "For a time range, sites you already used before stay signed in and keep their data, as do sites you keep signed in. " else "") +
+          "Cached pages and images are always removed entirely.", style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
       }
     },
     confirmButton = {
-      val choices = Privacy.Choices(history, cookies, cache, downloads)
+      val choices = Privacy.Choices(history, cookies, cache, downloads, usedBefore)
       TextButton(enabled = !choices.empty, onClick = {
         privacy.clearBrowsingData(seconds, choices)
         browser.saveSession()

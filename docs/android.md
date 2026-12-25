@@ -864,10 +864,13 @@ profile format matches the compiler's.
   icon database keeps each page's address beside its icon and no time, so it is
   emptied whole with any range, *Forget This Site…* and a page removed from the
   history, as on Linux; the icons come back with their pages. The cache goes
-  whole too. A time range removes cookies set or
-  replaced in that period, including third-party cookies (#541). Reading a
-  cookie leaves its date alone. Older profiles have undated cookies, which
-  a time range keeps and clearing all time removes. Rebuild the dependencies
+  whole too. Cookies and website data of a time range go by site (#1007,
+  `core/SiteForgetting.h`): a site first used within it loses all of them with
+  its sign-ins and permissions, one used before keeps all, as does one kept
+  signed in; *Also for sites you already used before* clears those too. When a
+  site was first used comes from the history and from the dates of its cookies.
+  Reading a cookie leaves its date alone (#541). Older profiles have undated
+  cookies, whose sites count as used before. Rebuild the dependencies
   for libsoup patch 0006 before rebuilding the engine. It stores the last
   write in the previously unused `moz_cookies.lastAccessed` column in Unix
   microseconds. The shield's *Forget This Site…*

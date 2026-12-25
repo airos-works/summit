@@ -22,9 +22,12 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 
 /**
  * WebKitNetworkSession is an owning JNI proxy for a native WebKitNetworkSession instance.
@@ -82,6 +85,41 @@ public final class WebKitNetworkSession {
     public void forgetSiteSignIns(@NonNull String site) {
         if (mNativePtr != 0 && !site.isEmpty())
             nativeForgetSiteSignIns(mNativePtr, site);
+    }
+
+    /** What tells when sites were used: by host or site, the seconds since the epoch. */
+    @FunctionalInterface
+    public interface SiteUsesCallback {
+        /**
+         * For each cookie its host and when it was written (0: not known), and for each site with other data its name
+         * and -1. complete: false if WebKit could not tell all of them.
+         */
+        void onResult(@NonNull List<Map.Entry<String, Long>> uses, boolean complete);
+    }
+
+    static final class SiteUsesCallbackHolder {
+        private final SiteUsesCallback callback;
+        private final List<Map.Entry<String, Long>> uses = new ArrayList<>();
+
+        SiteUsesCallbackHolder(@NonNull SiteUsesCallback callback) { this.callback = callback; }
+
+        @Keep
+        void addUse(@NonNull String host, long seconds) {
+            uses.add(new AbstractMap.SimpleImmutableEntry<>(host, seconds));
+        }
+
+        @Keep
+        void commitResult(boolean complete) {
+            MainLooperDispatcher.postLater(() -> callback.onResult(uses, complete));
+        }
+    }
+
+    /** Gives the uses of sites that their data of the given types tells, on the main thread. */
+    public void getSiteUses(@NonNull EnumSet<WebKitWebsiteDataManager.WebsiteDataType> types, @NonNull SiteUsesCallback callback) {
+        if (mNativePtr == 0)
+            MainLooperDispatcher.postLater(() -> callback.onResult(Collections.emptyList(), false));
+        else
+            nativeGetSiteUses(mNativePtr, WebKitWebsiteDataManager.flagsOf(types), new SiteUsesCallbackHolder(callback));
     }
 
     /** A site that WebKit's tracking prevention saw in pages of other sites, with those sites. */
@@ -191,6 +229,7 @@ public final class WebKitNetworkSession {
     private native void nativeSetITPEnabled(long nativePtr, boolean enabled);
     private native boolean nativeIsITPEnabled(long nativePtr);
     private native boolean nativeIsEphemeral(long nativePtr);
+    private native void nativeGetSiteUses(long nativePtr, int types, @NonNull SiteUsesCallbackHolder callbackHolder);
     private native void nativeForgetSiteSignIns(long nativePtr, @NonNull String site);
     private native void nativeGetITPSummary(long nativePtr, @NonNull ITPSummaryCallbackHolder callbackHolder);
     private static native @NonNull String nativeGetRegistrableDomain(@NonNull String host);

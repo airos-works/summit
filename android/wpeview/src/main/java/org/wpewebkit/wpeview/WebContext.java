@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -335,6 +336,39 @@ public class WebContext {
             throw new IllegalArgumentException("Not an http or https address: " + url);
         websiteDataManager.removeForSite(WebsiteDataType.toWebKit(types), getWebsiteDataSite(url),
                                          whileAlive(callback));
+    }
+
+    /**
+     * {@link #clearWebsiteDataForSite} for the sites of several addresses at once. Those that WebKit keeps no data
+     * under are left out.
+     */
+    public void clearWebsiteDataForSites(@NonNull Iterable<String> urls, @NonNull Set<WebsiteDataType> types,
+                                         @Nullable WPECallback<Boolean> callback) {
+        checkUsable();
+        StringBuilder sites = new StringBuilder();
+        for (String url : urls) {
+            String site = getWebsiteDataSite(url);
+            if (!site.isEmpty())
+                sites.append(sites.length() == 0 ? "" : "\n").append(site);
+        }
+        websiteDataManager.removeForSite(WebsiteDataType.toWebKit(types), sites.toString(), whileAlive(callback));
+    }
+
+    /** What the data of the given {@code types} tells of when sites were used: see {@link SiteUsesCallback}. */
+    public void getSiteUses(@NonNull Set<WebsiteDataType> types, @NonNull SiteUsesCallback callback) {
+        checkUsable();
+        networkSession.getSiteUses(WebsiteDataType.toWebKit(types), callback::onResult);
+    }
+
+    /** Gets what {@link #getSiteUses} found. */
+    @FunctionalInterface
+    public interface SiteUsesCallback {
+        /**
+         * {@code uses} has, for each cookie, its host and when it was written, in seconds since the epoch (0: not
+         * known), and for each site with other data its name and -1. {@code complete} is false if WebKit could not
+         * tell all of them.
+         */
+        void onResult(@NonNull List<Map.Entry<String, Long>> uses, boolean complete);
     }
 
     /**

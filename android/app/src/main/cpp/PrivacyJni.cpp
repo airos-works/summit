@@ -212,6 +212,59 @@ SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since)
     return static_cast<jint>(before - gProfile.history.size());
 }
 
+// Clearing the cookies and data of a time range goes by site (#1007,
+// core/SiteForgetting). When the sites were used, as the history says it: taken
+// before that is cleared. JSON, for sitesToClear alone.
+SUMMIT_PRIVACY_JNI(jstring, siteUses)(JNIEnv* env, jclass)
+{
+    json uses = json::object();
+    std::lock_guard lock(gLock);
+    for (const auto& [site, use] : summit::forgetting::UsesOf(gProfile.history))
+        uses[site] = { use.first, use.last, use.unknown };
+    return ToJava(env, uses.dump());
+}
+
+// found: what the engine's data adds, [[host or site, seconds since 1970, 0 for
+// a cookie without a date, -1 for other data]]. Returns the sites to clear. What
+// a site first used within the range was allowed goes here.
+SUMMIT_PRIVACY_JNI(jstring, sitesToClear)(JNIEnv* env, jclass, jstring usesJson, jstring foundJson, jlong since, jboolean usedBefore)
+{
+    summit::forgetting::SiteUses uses;
+    const auto known = json::parse(ToString(env, usesJson), nullptr, false);
+    if (known.is_object()) {
+        for (const auto& [site, use] : known.items())
+            uses[site] = { use.at(0).get<int64_t>(), use.at(1).get<int64_t>(), use.at(2).get<bool>() };
+    }
+    const auto found = json::parse(ToString(env, foundJson), nullptr, false);
+    if (found.is_array()) {
+        for (const auto& item : found) {
+            auto& use = uses[summit::RegistrableDomain(item.at(0).get<std::string>())];
+            if (const auto time = item.at(1).get<int64_t>(); time >= 0)
+                use.At(time);
+        }
+    }
+    std::lock_guard lock(gLock);
+    std::set<std::string> kept;
+    for (const auto& [site, shields] : gProfile.siteShields) {
+        if (shields.keepSignedIn)
+            kept.insert(site);
+    }
+    const auto first = summit::forgetting::SitesToClearSince(uses, since, false, kept);
+    for (auto& [permission, origins] : gProfile.sitePermissions) {
+        std::erase_if(origins, [&](const auto& entry) {
+            // "storage-access" names two sites: "top embedded".
+            const auto space = entry.first.find(' ');
+            for (const auto& origin : { entry.first.substr(0, space), space == std::string::npos ? std::string() : entry.first.substr(space + 1) }) {
+                if (!origin.empty() && std::binary_search(first.begin(), first.end(), summit::RegistrableDomain(origin)))
+                    return true;
+            }
+            return false;
+        });
+    }
+    std::erase_if(gProfile.sitePermissions, [](const auto& entry) { return entry.second.empty(); });
+    return ToJava(env, json(usedBefore ? summit::forgetting::SitesToClearSince(uses, since, true, kept) : first).dump());
+}
+
 // Forget This Site (#529, #328 on air/OS): the site of url's history and
 // every other record the profile keeps about it (choices, permissions, zoom,
 // ...), its bounce record and its http pages allowed. Returns the site (""
