@@ -127,7 +127,8 @@ std::pair<bool, bool> askCapture(HWND parent, int64_t tab, const std::string& or
     TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t allow" } };
     TASKDIALOGCONFIG config { sizeof(config) };
     config.hwndParent = parent;
-    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | (rememberable ? TDF_VERIFICATION_FLAG_CHECKED : 0);
+    // Not ticked (#485): one click must not give a site a device for ever.
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     config.pszWindowTitle = L"Summit";
     config.pszMainIcon = TD_INFORMATION_ICON;
     config.pszMainInstruction = instruction.c_str();
