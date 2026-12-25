@@ -14,6 +14,7 @@
 
 #include "core/DownloadHistory.h"
 #include "core/ExtensionCatalog.h"
+#include "core/ExtensionPopup.h"
 #include "core/ExtensionShortcut.h"
 
 #include <nlohmann/json.hpp>
@@ -94,7 +95,9 @@ public:
         std::string extension, context, title;
         WebKitWebView* view = nullptr; // owned
         Window* window = nullptr;
-        int narrowedFrom = 0, narrowedTo = 0, tooNarrow = 0; // its widths, see measurePopup
+        extensionpopup::Fitting fit;
+        std::string asked { }; // the size its page last asked for, see followPopup
+        unsigned question = 0;
     };
 
     explicit Extensions(Browser&);
@@ -335,7 +338,7 @@ private:
     // permissions.request() (#1055): a question over the window in use.
     void askPermissions(const nlohmann::json& fields);
     void dismissPermissionQuestion();
-    void measurePopup();
+    void followPopup();
     void showNotification(const nlohmann::json& fields);
     void notificationAction(uint32_t id, const std::string& action);
     void notificationClosed(uint32_t id, uint32_t reason);

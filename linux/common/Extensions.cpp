@@ -2155,20 +2155,12 @@ void Extensions::showPopup(const json& fields)
                     webkit.messageHandlers.summitPopup.postMessage('escape');
             }, 0);
         }, true);
-        // The page's own size: told once it has kept still for a moment.
-        if (top === self) addEventListener('DOMContentLoaded', () => {
-            let timer = 0;
-            const sizes = new ResizeObserver(() => {
-                clearTimeout(timer);
-                timer = setTimeout(() => webkit.messageHandlers.summitPopup.postMessage('size'), 100);
-            });
-            sizes.observe(document.documentElement);
-            if (document.body)
-                sizes.observe(document.body);
-        }, { once: true });)", nullptr, true, +[](WebKitUserContentManager* manager, const std::string& text) {
-            if (text == "size") {
+        // The page can be measured, though its pictures may take longer.
+        if (top === self)
+            addEventListener('DOMContentLoaded', () => webkit.messageHandlers.summitPopup.postMessage('ready'), { once: true });)", nullptr, true, +[](WebKitUserContentManager* manager, const std::string& text) {
+            if (text == "ready") {
                 if (sInstance && sInstance->fPopup && webkit_web_view_get_user_content_manager(sInstance->fPopup->view) == manager)
-                    sInstance->measurePopup();
+                    sInstance->followPopup();
                 return;
             }
             // Not from inside the message of the page that goes with it.
@@ -2199,72 +2191,42 @@ void Extensions::showPopup(const json& fields)
     // The popup takes its page's size, as in other browsers (at most 800 by
     // 600): measured when it has loaded, and again as scripts fill or change it.
     g_signal_connect(view, "load-changed", G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, Extensions* self) {
-        if (event != WEBKIT_LOAD_FINISHED)
-            return;
-        self->measurePopup();
-        for (guint delay : { 200u, 600u, 1500u }) {
-            g_timeout_add_once(delay, [](gpointer view) {
-                if (sInstance && sInstance->fPopup && sInstance->fPopup->view == view)
-                    sInstance->measurePopup();
-            }, self->fPopup ? self->fPopup->view : nullptr);
-        }
+        if (event == WEBKIT_LOAD_FINISHED)
+            self->followPopup();
     }), this);
     webkit_web_view_load_uri(view, url.c_str());
     fPopup = std::make_unique<Popup>(Popup { extension, context, Text(fields, "title"), view, window });
     window->delegate()->showExtensionPopup(*fPopup);
 }
 
-void Extensions::measurePopup()
+// Answers when the page asks for another size than the last one, however late.
+void Extensions::followPopup()
 {
     if (!fPopup)
         return;
-    static constexpr const char* script = R"((() => {
-        const body = document.body;
-        if (!body)
-            return null;
-        const root = document.documentElement, style = getComputedStyle(body), outer = getComputedStyle(root);
-        const box = body.getBoundingClientRect();
-        const sum = (style, names) => names.reduce((all, name) => all + (parseFloat(style[name]) || 0), 0);
-        const own = box.width + sum(style, ['marginLeft', 'marginRight'])
-            + sum(outer, ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']);
-        // scrollWidth is never less than the popup's width. Where the page names its own
-        // width it counts only when something sticks out, so the popup can become narrower.
-        const named = [root, body].some(element => element.computedStyleMap().get('width')?.unit === 'px');
-        const inside = named && style.overflowX === 'visible' ? body.scrollWidth + sum(style, ['marginLeft', 'marginRight']) : 0;
-        const wide = named && root.scrollWidth <= root.clientWidth ? inside : root.scrollWidth;
-        return [Math.ceil(Math.max(wide, own)),
-            Math.ceil(box.height + sum(style, ['marginTop', 'marginBottom'])), innerWidth];
-    })())";
-    webkit_web_view_evaluate_javascript(fPopup->view, script, -1, nullptr, nullptr, nullptr, [](GObject* object, GAsyncResult* result, gpointer) {
-        auto* view = WEBKIT_WEB_VIEW(object);
-        JSCValue* value = webkit_web_view_evaluate_javascript_finish(view, result, nullptr);
-        if (!value)
-            return;
-        char* text = jsc_value_is_array(value) ? jsc_value_to_json(value, 0) : nullptr;
-        g_object_unref(value);
-        json size = json::parse(text ? text : "null", nullptr, false);
-        g_free(text);
-        if (!sInstance || !sInstance->fPopup || sInstance->fPopup->view != view || !size.is_array() || size.size() != 3
-            || !size[0].is_number() || !size[1].is_number() || !size[2].is_number())
-            return;
-        int width = std::clamp(size[0].get<int>(), 120, 800);
-        int height = std::clamp(size[1].get<int>(), 40, 600);
-        auto& popup = *sInstance->fPopup;
-        // Narrower, but never by turns: not to a width that proved too small, and
-        // not again by the same share, as a width in parts of the popup's (50vw) asks.
-        if (const int now = size[2].get<int>(); width < now) {
-            const bool share = popup.narrowedTo == now && std::abs(width * popup.narrowedFrom - now * now) <= popup.narrowedFrom;
-            if (width <= popup.tooNarrow || share)
-                width = std::clamp(now, 120, 800);
-            else {
-                popup.narrowedFrom = now;
-                popup.narrowedTo = width;
-            }
-        } else if (width > now && popup.narrowedTo == now)
-            popup.tooNarrow = now;
-        if (popup.window && popup.window->delegate())
-            popup.window->delegate()->resizeExtensionPopup(popup, width, height);
-    }, nullptr);
+    GVariantBuilder arguments;
+    g_variant_builder_init(&arguments, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&arguments, "{sv}", "last", g_variant_new_string(fPopup->asked.c_str()));
+    webkit_web_view_call_async_javascript_function(fPopup->view, extensionpopup::kFollowSize.c_str(), -1, g_variant_builder_end(&arguments),
+        nullptr, nullptr, nullptr, [](GObject* object, GAsyncResult* result, gpointer question) {
+            auto* view = WEBKIT_WEB_VIEW(object);
+            g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(view, result, nullptr);
+            if (!value || !jsc_value_is_string(value) || !sInstance || !sInstance->fPopup || sInstance->fPopup->view != view
+                || sInstance->fPopup->question != GPOINTER_TO_UINT(question))
+                return;
+            g_autofree char* text = jsc_value_to_string(value);
+            const json size = json::parse(text, nullptr, false);
+            if (!size.is_array() || size.size() != 5
+                || !std::all_of(size.begin(), size.end(), [](const auto& each) { return each.is_number_integer() && each >= 0 && each < 1000000; }))
+                return;
+            auto& popup = *sInstance->fPopup;
+            popup.asked = text;
+            const auto next = popup.fit.next(size[0].get<int>(), size[1].get<int>(), size[2].get<int>(), size[3].get<int>(), size[4].get<int>(),
+                g_get_monotonic_time() / 1000);
+            if (popup.window && popup.window->delegate())
+                popup.window->delegate()->resizeExtensionPopup(popup, next.width, next.height);
+            sInstance->followPopup();
+        }, GUINT_TO_POINTER(++fPopup->question));
 }
 
 void Extensions::closePopup()

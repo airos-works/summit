@@ -52,7 +52,8 @@ private:
 
 // The body of an async function with the parameter `last`: answers with
 // what Fitting::next takes, without the clock, as text, once the page asks for something
-// else than `last` and has kept still for a moment.
+// else than `last` and has kept still for a moment. An empty `last` is the
+// first question: answered at once, if the page has a body yet.
 inline const std::string kFollowSize = R"(
 const root = document.documentElement, limit = )" + std::to_string(kMaxHeight) + R"(;
 const measure = () => {
@@ -73,6 +74,13 @@ const measure = () => {
     const beside = innerWidth - root.clientWidth, bar = height <= limit ? beside : 0;
     return JSON.stringify([Math.ceil(Math.max(wide, own)) + (named ? 0 : bar), height, root.clientWidth + bar, beside, innerHeight - root.clientHeight]);
 };
+// The first answer doesn't wait: some pages choose their height by the popup's, once, as they start.
+// It only makes the popup larger; whether it gets smaller is for the page at rest.
+const first = last ? '' : measure();
+if (first) {
+    const [width, height, now, ...bars] = JSON.parse(first);
+    return JSON.stringify([Math.max(width, now), Math.max(height, innerHeight), now, ...bars]);
+}
 return await new Promise(done => {
     let timer = 0;
     const sizes = new ResizeObserver(() => {
