@@ -766,12 +766,12 @@ public final class WebPage {
     }
 
     /**
-     * Copies the picture that the last {@link WebPageChromeClient#onContextMenu} was for, as the page shows it: it is
-     * not loaded again. Returns false if there is none.
+     * Runs a command for what the last {@link WebPageChromeClient#onContextMenu} was for. Returns false if that menu
+     * does not have it ({@link WPEContextMenu#has}).
      */
-    public boolean copyContextImage() {
+    public boolean runContextCommand(@NonNull WPEContextMenu.Command command) {
         checkThread();
-        return webKitWebView.copyContextImage();
+        return webKitWebView.contextCommand(command.ordinal());
     }
 
     /**
@@ -1542,10 +1542,10 @@ public final class WebPage {
 
         @Override
         public void onContextMenu(@NonNull String linkUrl, @NonNull String linkText, @NonNull String imageUrl,
-                                  @NonNull String mediaUrl, boolean editable, boolean selection) {
+                                  @NonNull String mediaUrl, boolean editable, boolean selection, int commands) {
             if (!destroyed)
                 chromeClient.onContextMenu(WebPage.this,
-                                           new WPEContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable, selection));
+                                           new WPEContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable, selection, commands));
         }
     }
 

@@ -1836,9 +1836,10 @@ class Browser private constructor(private val appContext: Context) {
         }
         // Extensions' items (menus / contextMenus) for what was pressed, as air/OS's context menu has them.
         val extensionMenus = extensions.contextMenuItems()
-        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || extensionMenus.isNotEmpty()) {
-          // A long press on a link's text selected it too (TextSelection): the menu is for the link.
-          if (textSelection?.tab === tab) textSelection?.end()
+        if (menu.linkUrl.isNotEmpty() || menu.imageUrl.isNotEmpty() || menu.mediaUrl.isNotEmpty() || menu.isEditable || extensionMenus.isNotEmpty()) {
+          // A long press on a link's text selected it too (TextSelection): the menu is for the link. A field's own
+          // selection stays: the menu's Copy and Paste are for it.
+          if (textSelection?.tab === tab) textSelection?.end(clearPage = !menu.isEditable)
           contextMenu = ContextMenu(tab, menu, extensionMenus)
         } else
           extensions.contextMenuClosed()
@@ -2552,7 +2553,7 @@ class Browser private constructor(private val appContext: Context) {
     handler.postDelayed(refreshTextSelection, TEXT_SELECTION_SETTLE_MS)
   }
 
-  /** A long press on a link, an image or a video (WebPageChromeClient.onContextMenu), shown by the interface. */
+  /** A long press on a link, an image, a video or a field (WebPageChromeClient.onContextMenu), shown by the interface. */
   class ContextMenu(val tab: Tab, val menu: org.wpewebkit.wpeview.WPEContextMenu,
     val extensionMenus: List<works.airos.summit.extensions.Extensions.ExtensionMenu> = emptyList())
 

@@ -327,3 +327,25 @@ independently certified: VNC and BScreen captures omitted both Summit's preview
 and a standalone control application's solid magenta drag bitmap. The native
 session, bounded BGRA bitmap transport and functional drop checks above were
 verified; this capture limitation is not a visual acceptance claim.
+
+## Android (#1184, #1207, #1208)
+
+WPE asks its display for the clipboard. `WPEClipboardAndroid.cpp` answers for Android, with `WPEClipboard.java` as its
+Java side; an app that embeds WPEView adds what it needs through `WPEClipboard.Host` (in Summit `Clips.kt`).
+
+- **What a page copies** (`navigator.clipboard`, `execCommand("copy")`, a `copy` handler, Ctrl+C) goes to Android's
+  clipboard as text, HTML with its text, or a PNG picture. A picture, and text of more than 400,000 characters, is
+  given as an address that Summit serves from memory (`SharedFiles.kt`), as one Android transaction holds a megabyte:
+  it is there until the next copy, or until Summit ends.
+- **From a private or a Tor tab** the clip is marked as sensitive (`EXTRA_IS_SENSITIVE`), also when Summit's own
+  commands copy, so Android's preview does not show it.
+- **What another app copied** is read when the person pastes, or when they allow a page to read it. Before that Summit
+  asks Android only which kinds of content there are, which needs no reading. A picture in a format that WebKit does not
+  take from the clipboard, such as WebP, arrives as PNG. The address of a file on the device is not given to a page.
+- **A page that reads by itself** (`readText()`, `read()`, after a tap) gets what the same site copied. For anything
+  else Summit asks "SITE wants to read the clipboard", every time.
+- **In a text field** a long press offers Cut, Copy, Paste and Select all, as far as they can be used there. A password
+  field has no Cut and Copy.
+- **With a hardware keyboard** a page is told the letter pressed with Ctrl as the layout has it, so Ctrl+A is the key
+  that types A. On a layout without Latin letters it is the letter that Android has for the key: Ctrl+V pastes there too.
+- **Copy image** in a picture's menu copies the picture as the page shows it, without loading it again.

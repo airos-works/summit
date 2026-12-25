@@ -25,21 +25,38 @@ import androidx.annotation.NonNull;
  * there.
  */
 public final class WPEContextMenu {
+    /** What {@link WebPage#runContextCommand} can do. Native code has them in this order. */
+    public enum Command {
+        CUT,
+        COPY,
+        PASTE,
+        /** The picture as the page shows it: it is not loaded again. */
+        COPY_IMAGE,
+        SELECT_ALL
+    }
+
     private final String linkUrl;
     private final String linkText;
     private final String imageUrl;
     private final String mediaUrl;
     private final boolean editable;
     private final boolean selection;
+    private final int commands;
 
     WPEContextMenu(@NonNull String linkUrl, @NonNull String linkText, @NonNull String imageUrl, @NonNull String mediaUrl,
-                   boolean editable, boolean selection) {
+                   boolean editable, boolean selection, int commands) {
         this.linkUrl = linkUrl;
         this.linkText = linkText;
         this.imageUrl = imageUrl;
         this.mediaUrl = mediaUrl;
         this.editable = editable;
         this.selection = selection;
+        this.commands = commands;
+    }
+
+    /** Whether the command can be used there. */
+    public boolean has(@NonNull Command command) {
+        return (commands & 1 << command.ordinal()) != 0;
     }
 
     /** The address of the link, or an empty string. */

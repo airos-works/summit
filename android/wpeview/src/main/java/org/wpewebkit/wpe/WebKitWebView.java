@@ -233,8 +233,8 @@ public final class WebKitWebView {
     /** Empties the back/forward list but for the page shown. Returns false if the engine cannot. */
     public boolean clearBackForwardList() { return mNativePtr != 0 && nativeClearBackForwardList(mNativePtr); }
 
-    /** Copies the picture of the last context menu as the page shows it. Returns false without one. */
-    public boolean copyContextImage() { return mNativePtr != 0 && nativeCopyContextImage(mNativePtr); }
+    /** A command of the last context menu, by its bit. Returns false if the menu does not have it. */
+    public boolean contextCommand(int command) { return mNativePtr != 0 && nativeContextCommand(mNativePtr, command); }
 
     public @Nullable byte[] saveState() { return mNativePtr != 0 ? nativeSaveState(mNativePtr) : null; }
 
@@ -591,10 +591,11 @@ public final class WebKitWebView {
         void onPageIconsChanged();
         /**
          * The page's context menu, for what is under it (empty strings for what is not): a link and its text, an
-         * image, a video or audio element, an editable field, a selection. The page did not prevent it.
+         * image, a video or audio element, an editable field, a selection, and what {@link #contextCommand} can
+         * do there (a bit for each). The page did not prevent it.
          */
         default void onContextMenu(@NonNull String linkUrl, @NonNull String linkText, @NonNull String imageUrl,
-                                   @NonNull String mediaUrl, boolean editable, boolean selection) {}
+                                   @NonNull String mediaUrl, boolean editable, boolean selection, int commands) {}
     }
 
     private @Nullable Listener listener;
@@ -1030,11 +1031,11 @@ public final class WebKitWebView {
 
     @Keep
     private void onContextMenu(String linkUrl, String linkText, String imageUrl, String mediaUrl, boolean editable,
-                               boolean selection) {
+                               boolean selection, int commands) {
         Listener currentListener = listener;
         if (currentListener != null)
             MainLooperDispatcher.post(() -> currentListener.onContextMenu(linkUrl, linkText, imageUrl, mediaUrl, editable,
-                                                                          selection));
+                                                                          selection, commands));
     }
 
     @Keep
@@ -1201,7 +1202,7 @@ public final class WebKitWebView {
     private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);
     private native void nativeTerminateWebProcess(long nativePtr);
     private native boolean nativeClearBackForwardList(long nativePtr);
-    private native boolean nativeCopyContextImage(long nativePtr);
+    private native boolean nativeContextCommand(long nativePtr, int command);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
     private native void nativeAnswerFormResend(long nativePtr, long decision, boolean send);

@@ -110,6 +110,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import works.airos.summit.browser.AddressNative
+import org.wpewebkit.wpeview.WPEContextMenu
 import works.airos.summit.browser.Browser
 import kotlinx.coroutines.flow.first
 import works.airos.summit.browser.Tab
@@ -1371,7 +1372,7 @@ fun SheetAction(label: String, destructive: Boolean = false, onClick: () -> Unit
 }
 
 /**
- * A long press on a link, an image or a video: what to do with it. Links open in a new tab behind this one (a private
+ * A long press on a link, an image, a video or a field: what to do with it. Links open in a new tab behind this one (a private
  * tab's in a private tab), as in Safari and Chrome for Android.
  */
 @Composable
@@ -1402,6 +1403,9 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     context.startActivity(Intent.createChooser(send, null))
   }
   val actions = buildList<Pair<String, () -> Unit>> {
+    if (menu.isEditable) for ((command, label) in listOf(WPEContextMenu.Command.CUT to "Cut", WPEContextMenu.Command.COPY to "Copy",
+        WPEContextMenu.Command.PASTE to "Paste", WPEContextMenu.Command.SELECT_ALL to "Select all"))
+      if (menu.has(command)) add(label to { tab.page?.runContextCommand(command); Unit })
     if (menu.linkUrl.isNotEmpty()) {
       val url = menu.linkUrl
       // Another app's link (#815) is no page: it has no tab of its own, and nothing to download.
@@ -1424,7 +1428,7 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     if (menu.imageUrl.isNotEmpty()) {
       val url = menu.imageUrl
       add("Open image in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
-      add("Copy image" to { tab.page?.copyContextImage(); Unit })
+      if (menu.has(WPEContextMenu.Command.COPY_IMAGE)) add("Copy image" to { tab.page?.runContextCommand(WPEContextMenu.Command.COPY_IMAGE); Unit })
       add("Copy image address" to { copy("Image", url) })
       add("Share image" to { share(url) })
       add("Download image" to { browser.downloadFromPage(tab, url) })

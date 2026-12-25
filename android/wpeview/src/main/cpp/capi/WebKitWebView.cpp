@@ -24,6 +24,7 @@
 #include "WebKitImageBitmap.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -132,6 +133,12 @@ static void cancelAppDownload(WebKitDownload* download)
     webkit_download_cancel(download);
 }
 
+// In the order of WPEContextMenu.Command.
+constexpr std::array<WebKitContextMenuAction, 4> contextCommands = {WEBKIT_CONTEXT_MENU_ACTION_CUT, WEBKIT_CONTEXT_MENU_ACTION_COPY,
+    WEBKIT_CONTEXT_MENU_ACTION_PASTE, WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD};
+// Select All follows them: WPE's menus have no item for it.
+constexpr jint selectAllCommand = contextCommands.size();
+
 struct WebKitWebViewBridge {
     WebKitWebViewBridge(WebKitWebView* webView, JNIEnv* env, jobject javaWebView)
         : m_webView(webView)
@@ -143,7 +150,7 @@ struct WebKitWebViewBridge {
     ~WebKitWebViewBridge()
     {
         g_object_set_qdata(G_OBJECT(m_webView), webViewBridgeQuark(), nullptr);
-        g_clear_object(&m_copyImageItem);
+        clearContextCommands();
         if (webkit_summit_web_view_set_accessibility_handler)
             webkit_summit_web_view_set_accessibility_handler(m_webView, nullptr, nullptr);
         if (webkit_summit_web_view_set_scroll_handler)
@@ -338,8 +345,14 @@ struct WebKitWebViewBridge {
     // The icons of the page shown, or null while it has none. WebKit keeps the icons of a page until the next page that
     // loads icons has its own, so the bridge keeps those of the page shown itself (clearPageIcons, startPageIcons).
     WebKitImageList* m_pageIcons {nullptr};
-    // The engine's own Copy Image of the last context menu, or null.
-    WebKitContextMenuItem* m_copyImageItem = nullptr;
+    void clearContextCommands()
+    {
+        for (auto& item : m_contextItems)
+            g_clear_object(&item);
+    }
+
+    // The engine's own items of the last context menu, in the order of contextCommands, or null.
+    std::array<WebKitContextMenuItem*, contextCommands.size()> m_contextItems {};
     // The search of the icon database for the icons of the page that committed last, while it runs.
     GCancellable* m_storedPageIconsSearch {nullptr};
     // The icons of the pages that the view showed last, by their address, the newest first, at most
@@ -462,7 +475,7 @@ public:
         , m_onShowNotification(getMethod<void(jlong, jstring, jstring, jstring, jstring)>("onShowNotification"))
         , m_onNotificationClosed(getMethod<void(jlong)>("onNotificationClosed"))
         , m_onPageIconsChanged(getMethod<void()>("onPageIconsChanged"))
-        , m_onContextMenu(getMethod<void(jstring, jstring, jstring, jstring, jboolean, jboolean)>("onContextMenu"))
+        , m_onContextMenu(getMethod<void(jstring, jstring, jstring, jstring, jboolean, jboolean, jint)>("onContextMenu"))
         , m_onAccessibilityTree(getMethod<void(jstring)>("onAccessibilityTree"))
         , m_onAccessibilityChanged(getMethod<void(jlong, jstring, jboolean, jstring, jboolean)>("onAccessibilityChanged"))
         , m_onPageScroll(getMethod<void(jint, jint)>("onPageScroll"))
@@ -521,7 +534,7 @@ public:
             JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
             JNI::NativeMethod<jboolean(jlong)>("nativeClearBackForwardList", nativeClearBackForwardList),
-            JNI::NativeMethod<jboolean(jlong)>("nativeCopyContextImage", nativeCopyContextImage),
+            JNI::NativeMethod<jboolean(jlong, jint)>("nativeContextCommand", nativeContextCommand),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
             JNI::NativeMethod<void(jlong, jlong, jboolean)>("nativeAnswerFormResend", nativeAnswerFormResend),
@@ -586,7 +599,7 @@ public:
     const JNI::Method<void(jlong, jstring, jstring, jstring, jstring)> m_onShowNotification;
     const JNI::Method<void(jlong)> m_onNotificationClosed;
     const JNI::Method<void()> m_onPageIconsChanged;
-    const JNI::Method<void(jstring, jstring, jstring, jstring, jboolean, jboolean)> m_onContextMenu;
+    const JNI::Method<void(jstring, jstring, jstring, jstring, jboolean, jboolean, jint)> m_onContextMenu;
     const JNI::Method<void(jstring)> m_onAccessibilityTree;
     const JNI::Method<void(jlong, jstring, jboolean, jstring, jboolean)> m_onAccessibilityChanged;
     const JNI::Method<void(jint, jint)> m_onPageScroll;
@@ -726,7 +739,7 @@ private:
     static void answerScriptMessage(WebKitWebViewBridge* bridge, jlong replyId, const char* value);
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
     static jboolean nativeClearBackForwardList(JNIEnv*, jobject, jlong nativePtr);
-    static jboolean nativeCopyContextImage(JNIEnv*, jobject, jlong nativePtr);
+    static jboolean nativeContextCommand(JNIEnv*, jobject, jlong nativePtr, jint command);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
     static void nativeAnswerFormResend(JNIEnv*, jobject, jlong nativePtr, jlong decision, jboolean send);
@@ -1147,13 +1160,22 @@ void JNIWebKitWebViewCache::onStoredPageIconsReady(GObject* object, GAsyncResult
 gboolean JNIWebKitWebViewCache::onContextMenu(
     WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge)
 {
-    // For nativeCopyContextImage.
-    g_clear_object(&bridge->m_copyImageItem);
+    // For nativeContextCommand.
+    bridge->clearContextCommands();
+    jint commands = 0;
     for (GList* item = webkit_context_menu_get_items(menu); item; item = item->next) {
         auto* menuItem = WEBKIT_CONTEXT_MENU_ITEM(item->data);
-        if (webkit_context_menu_item_get_stock_action(menuItem) == WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD)
-            bridge->m_copyImageItem = WEBKIT_CONTEXT_MENU_ITEM(g_object_ref(menuItem));
+        auto* action = webkit_context_menu_item_get_gaction(menuItem);
+        const auto* command = std::find(contextCommands.begin(), contextCommands.end(),
+            webkit_context_menu_item_get_stock_action(menuItem));
+        if (command == contextCommands.end() || !action || !g_action_get_enabled(action))
+            continue;
+        const auto index = command - contextCommands.begin();
+        g_set_object(&bridge->m_contextItems[index], menuItem);
+        commands |= 1 << index;
     }
+    if (webkit_hit_test_result_context_is_editable(hitTest))
+        commands |= 1 << selectAllCommand;
     auto text = [](const char* value) { return JNI::String(value ? value : ""); };
     bool isLink = webkit_hit_test_result_context_is_link(hitTest);
     auto jLink = text(isLink ? webkit_hit_test_result_get_link_uri(hitTest) : nullptr);
@@ -1168,7 +1190,7 @@ gboolean JNIWebKitWebViewCache::onContextMenu(
     if (!getJNIWebKitWebViewCache().m_onContextMenu.invoke(bridge->m_javaRef.get(), jLink, jLabel,
                                                           jImage, jMedia,
                                                           static_cast<jboolean>(!!webkit_hit_test_result_context_is_editable(hitTest)),
-                                                          static_cast<jboolean>(!!webkit_hit_test_result_context_is_selection(hitTest))))
+                                                          static_cast<jboolean>(!!webkit_hit_test_result_context_is_selection(hitTest)), commands))
         Logging::logError("cannot deliver WebKitWebView onContextMenu callback");
     return TRUE;
 }
@@ -3106,10 +3128,16 @@ jboolean JNIWebKitWebViewCache::nativeClearBackForwardList(JNIEnv*, jobject, jlo
     return JNI_TRUE;
 }
 
-// The picture of the last context menu, as the page shows it.
-jboolean JNIWebKitWebViewCache::nativeCopyContextImage(JNIEnv*, jobject, jlong nativePtr)
+// One of the last context menu's commands, for what the menu was for.
+jboolean JNIWebKitWebViewCache::nativeContextCommand(JNIEnv*, jobject, jlong nativePtr, jint command)
 {
-    auto* item = JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_copyImageItem;
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    if (command == selectAllCommand) {
+        webkit_web_view_execute_editing_command(bridge->m_webView, WEBKIT_EDITING_COMMAND_SELECT_ALL);
+        return JNI_TRUE;
+    }
+    auto& items = bridge->m_contextItems;
+    auto* item = command >= 0 && static_cast<size_t>(command) < items.size() ? items[command] : nullptr;
     auto* action = item ? webkit_context_menu_item_get_gaction(item) : nullptr;
     if (!action)
         return JNI_FALSE;
