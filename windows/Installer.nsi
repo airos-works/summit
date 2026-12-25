@@ -111,11 +111,17 @@ Section "Summit"
     ; Check the actual program and its imports before switching Version.
     ; Windows can then reuse the mapped engine pages on the first launch.
     DetailPrint "Checking the new browser and its libraries..."
-    ExecWait '"$OUTDIR\Summit.exe" --check-runtime' $0
-    ${If} ${Errors}
-    ${OrIf} $0 != 0
+    ; Without Windows' own box about a missing DLL: nobody may be there to
+    ; close it, and setup says itself what is wrong. ExecWait would give the
+    ; program Windows' default for that; nsExec passes ours on.
+    System::Call 'kernel32::SetErrorMode(i 0x8003) i.r1'
+    nsExec::Exec '"$OUTDIR\Summit.exe" --check-runtime'
+    Pop $0 ; the exit code, or "error"
+    ${If} $0 != 0
         !insertmacro Stop 14 "Summit could not load its browser engine. Run Setup again to repair this copy."
     ${EndIf}
+    System::Call 'kernel32::SetErrorMode(i r1)'
+    ClearErrors
     ; A new profile starts with the default filter lists compiled. They are
     ; in the package (#802); a build that could not fetch them compiles them
     ; here once (#599), a minute or longer.
