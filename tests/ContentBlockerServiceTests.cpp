@@ -22,6 +22,12 @@
 //     a profile whose compiled lists an update left in the old folder starts
 //     with copies of STATE's; the user's own filters, added list and choices
 //     are kept, and compiled right after.
+//   summit_content_blocker_service_tests RESOURCES STATE too-large|refused|ends|after-end
+//     lists that need more memory than there is (#1000), in a profile beside
+//     STATE with an added list: the device's limit leaves that list out; an
+//     engine that refuses it gets the others; the process ends during the
+//     compile, and the next start does not try the same lists again, until
+//     the list is turned off and on.
 // RESOURCES is resources/content-blocker; STATE a directory the test owns.
 
 #include "core/ContentBlockerService.h"
@@ -63,6 +69,7 @@ struct Record {
     std::atomic<size_t> announced = 0;
     bool holdCompile = false, holdLookUp = false;
     bool ownFilter = false, addedList = false;
+    bool refuseAdded = false, endAtAdded = false;
     bool defer = false, stallRead = false, reading = false, downloading = false, timedOut = false;
 };
 
@@ -90,14 +97,22 @@ public:
             }
             std::error_code code;
             const auto size = fs::file_size(sourcePath, code);
+            bool added = false, refused = false;
             {
                 std::ifstream in(sourcePath, std::ios::binary);
                 std::stringstream text;
                 text << in.rdbuf();
                 std::lock_guard lock(record.lock);
                 if (text.view().find("zqownfilter") != std::string_view::npos) record.ownFilter = true;
-                if (text.view().find("zqaddedlist") != std::string_view::npos) record.addedList = true;
+                added = text.view().find("zqaddedlist") != std::string_view::npos;
+                if (added && record.endAtAdded) std::_Exit(0); // As when the system ends Summit.
+                refused = added && record.refuseAdded;
+                if (added && !refused) record.addedList = true;
                 record.changed.notify_all();
+            }
+            if (refused) {
+                ContentBlockerService::Shared().EngineAnswered(request, "too large", 0, 0);
+                return;
             }
             std::ofstream(fs::path(store) / ("ContentRuleList-" + identifier)) << size;
             ContentBlockerService::Shared().EngineAnswered(request, code ? "no source" : "", code ? 0 : int64_t(size), 0.01);
@@ -180,6 +195,8 @@ public:
         std::lock_guard lock(fRecord.lock);
         ++fRecord.leftoverChecks;
     }
+    uint64_t LargestListText() const override { return fLargest; }
+    uint64_t fLargest = 0;
     fs::path fPrepared;
     std::string fStore = "Store";
     bool fLink = false;
@@ -204,10 +221,15 @@ private:
     Record& fRecord;
 };
 
+// A group compiled again takes the other of its two names, "summit-b-hiding"
+// after "summit-hiding" (#1000): the same list.
 bool Has(const std::vector<std::string>& lists, const std::string& prefix)
 {
-    for (const auto& list : lists)
-        if (list.rfind(prefix, 0) == 0) return true;
+    for (const auto& list : lists) {
+        if (list.starts_with(prefix)) return true;
+        const size_t other = list.find("-b-");
+        if (other != std::string::npos && (list.substr(0, other) + list.substr(other + 2)).starts_with(prefix)) return true;
+    }
     return false;
 }
 
@@ -215,7 +237,7 @@ bool Has(const std::vector<std::string>& lists, const std::string& prefix)
 // cookie notices last): every default group's lists are in use.
 bool Complete(const std::vector<std::string>& lists)
 {
-    return Has(lists, "summit-network-") && Has(lists, "summit-hiding") && Has(lists, "summit-cname-network-")
+    return (Has(lists, "summit-network-") || Has(lists, "summit-b-network-")) && (Has(lists, "summit-hiding") || Has(lists, "summit-b-hiding")) && Has(lists, "summit-cname-network-")
         && Has(lists, "summit-cookies-network-") && Has(lists, "summit-cookies-hiding") && Has(lists, "summit-annoyances-network-");
 }
 
@@ -616,12 +638,88 @@ void CheckUpdated(Record& record, FakePlatform& platform, const fs::path& state)
     Expect(read(profile / "Store" / "ContentRuleList-summit-network-1") == "old" && read(profile / "Compiled" / "ContentRuleList-summit-network-1") != "old", "updated: the old folder not used");
     Expect(!record.timedOut, "updated: no wait timed out");
 }
+
+// Lists that need more memory than there is (#1000).
+void CheckLimits(Record& record, FakePlatform& platform, const fs::path& profile, const std::string& phase)
+{
+    if (phase != "after-end") {
+        fs::remove_all(profile);
+        fs::create_directories(profile / "Lists");
+        std::ofstream(profile / "settings.json") << R"({"choices":{"summit-embeds":true},"custom":[{"name":"custom-1","title":"Added","url":"","enabled":true,"file":true}]})";
+        std::ofstream list(profile / "Lists" / "custom-1.txt");
+        list << "! Title: Added\n";
+        for (int i = 0; i < 2000; ++i) list << "/zqaddedlist-banner" << i << ".js\n";
+    }
+    auto& service = ContentBlockerService::Shared();
+    auto leftOut = [&] {
+        for (const auto& state : service.Lists())
+            if (state.list.name == "custom-1") return state.leftOut;
+        return std::string("no such list");
+    };
+    auto othersLeftOut = [&] {
+        size_t count = 0;
+        for (const auto& state : service.Lists()) count += state.list.name != "custom-1" && !state.leftOut.empty();
+        return count;
+    };
+    // The store holds the lists in use and nothing else.
+    auto storeIs = [&](std::vector<std::string> lists) {
+        std::vector<std::string> files;
+        for (const auto& entry : fs::directory_iterator(profile / "Store")) files.push_back(entry.path().filename().string().substr(std::string("ContentRuleList-").size()));
+        std::sort(files.begin(), files.end());
+        std::sort(lists.begin(), lists.end());
+        return files == lists;
+    };
+    auto idle = [&] {
+        for (int i = 0; i < 600 && !service.CurrentStatus().activity.empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    };
+    platform.fLargest = phase == "too-large" ? 1 : 0;
+    record.refuseAdded = phase == "refused";
+    record.endAtAdded = phase == "ends";
+    service.Start(profile, contentblocker::Level::Standard);
+    std::vector<std::string> lists;
+    Expect(WaitForActive(record, true, 0, std::chrono::seconds(300), lists), phase + ": the other lists are in use");
+    if (phase == "ends") {
+        Expect(false, "ends: the process ended before");
+        return;
+    }
+    idle();
+    Expect(!record.addedList, phase + ": the list that is left out is not compiled");
+    Expect(leftOut().find(phase == "too-large" ? "memory" : "could not be prepared") != std::string::npos, phase + ": the reason is told: " + leftOut());
+    Expect(!othersLeftOut(), phase + ": no list that is on from the start is left out");
+    Expect(service.CurrentStatus().active && service.CurrentStatus().networkRules > 10000, phase + ": status");
+    Expect(storeIs(lists), phase + ": only the lists in use are in the store");
+    if (phase == "after-end") {
+        // Turned off and on: the user asks for another try.
+        const size_t compiled = record.compiled.size(), before = record.active.size();
+        service.SetListEnabled("custom-1", false);
+        idle();
+        Expect(record.compiled.size() == compiled, "after-end: turning it off compiles nothing");
+        service.SetListEnabled("custom-1", true);
+        {
+            std::unique_lock lock(record.lock);
+            Expect(record.changed.wait_for(lock, std::chrono::seconds(120), [&] { return record.addedList && record.active.size() > before && Complete(record.active.back()); }), "after-end: turned on again, it is compiled");
+        }
+        idle();
+        Expect(leftOut().empty(), "after-end: and in use: " + leftOut());
+        std::lock_guard lock(record.lock);
+        lists = record.active.back();
+        Expect(Complete(lists) && std::any_of(lists.begin(), lists.end(), [](const auto& list) { return list == "summit-b-hiding"; }), "after-end: under new names");
+        Expect(storeIs(lists), "after-end: the old ones are gone");
+    }
+    service.Stop();
+    std::ifstream saved(profile / "settings.json");
+    std::stringstream text;
+    text << saved.rdbuf();
+    Expect(text.view().find("\"attempt\":") == std::string_view::npos, phase + ": no attempt left after an end in order");
+    std::printf("%s: %s\n", phase.c_str(), failures ? "failed" : "ok");
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 4) {
-        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race|prepared|damaged|updated\n";
+        std::cerr << "usage: " << argv[0] << " RESOURCES STATE first|second|start-off|race|prepared|damaged|updated|too-large|refused|ends|after-end\n";
         return 2;
     }
     const fs::path resources = argv[1], state = argv[2];
@@ -644,6 +742,10 @@ int main(int argc, char** argv)
         CheckFinishPrepared(state.string() + "-finish");
         CheckLinkPrepared(record);
         CheckPrepared(record, fake, state);
+        return failures ? 1 : 0;
+    }
+    if (phase == "too-large" || phase == "refused" || phase == "ends" || phase == "after-end") {
+        CheckLimits(record, fake, state.string() + (phase == "after-end" ? "-ends" : "-" + phase), phase);
         return failures ? 1 : 0;
     }
     if (phase == "damaged") {

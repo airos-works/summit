@@ -76,6 +76,7 @@ std::string RulesText(const ListState& state)
 
 std::string UpdatedText(const ListState& state)
 {
+    if (!state.leftOut.empty()) return "Not in use";
     if (!state.error.empty()) return "Failed: " + state.error;
     if (state.source == "built-in") return "Built into Summit";
     if (state.source == "file") return state.updated ? "From a file, " + When(state.updated) : "From a file";
@@ -97,6 +98,7 @@ std::string Details(const ListState& state)
 
 std::string Origin(const ListState& state)
 {
+    if (!state.leftOut.empty()) return state.leftOut;
     if (!state.error.empty()) {
         // One that never arrived has no copy to go on with.
         const bool copy = state.source == "built-in" || state.source == "file" || state.source == "downloaded";

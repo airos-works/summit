@@ -103,6 +103,7 @@ constexpr Category kCategoryOrder[] = { Category::Ads, Category::Privacy, Catego
 // What the Updated column says about a list.
 std::string UpdatedText(const ListState& state)
 {
+    if (!state.leftOut.empty()) return "Not in use";
     if (!state.error.empty()) return "Failed: " + state.error;
     if (state.source == "built-in") return "Built into Summit";
     if (state.source == "file") return state.updated ? "From a file, " + When(state.updated) : "From a file";
@@ -535,7 +536,9 @@ void FilterListsWindow::ShowSelected()
             for (const auto& language : list.languages) languages += (languages.empty() ? "" : ", ") + language;
             details += " · for " + languages;
         }
-        if (!state->error.empty())
+        if (!state->leftOut.empty())
+            more = state->leftOut;
+        else if (!state->error.empty())
             more = "The last update failed (" + state->error + "); the copy from before is in use.";
         else if (state->source == "file")
             more = "Added from a file.";

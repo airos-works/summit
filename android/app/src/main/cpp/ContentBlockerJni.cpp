@@ -18,6 +18,7 @@
 #include <curl/curl.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <malloc.h>
 #include <nlohmann/json.hpp>
 #include <unistd.h>
 
@@ -190,6 +191,14 @@ int Progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 
 class PlatformAndroid final : public summit::ContentBlockerPlatform {
 public:
+    PlatformAndroid(uint64_t memory = 0, bool mayHaveFailed = true) : fMemory(memory), fMayHaveFailed(mayHaveFailed) { }
+    bool MayHaveFailed() const override { return fMayHaveFailed; }
+    // Preparing the lists takes about 9 times the size of their text (#1000:
+    // 650 MB for 74 MB, every list on). A quarter of the device's memory may
+    // go into it.
+    uint64_t LargestListText() const override { return fMemory / 4 / 9; }
+    // Android's allocator keeps what was freed for a while, or for good.
+    void ReturnFreeMemory() override { mallopt(M_PURGE, 0); }
     bool Supported() const override { return engine().complete(); }
     void Compile(const std::string& store, const std::string& identifier, const std::string& sourcePath, uint64_t request) override
     {
@@ -321,6 +330,9 @@ private:
     {
         summit::ContentBlockerService::Shared().EngineAnswered(request, error ? error : "", size, seconds);
     }
+
+    const uint64_t fMemory;
+    const bool fMayHaveFailed;
 };
 
 // What the lists did on a page, on the main thread (where the engine runs).
@@ -368,7 +380,7 @@ json ListJson(const summit::ContentBlockerService::ListState& state)
 {
     return { { "name", state.list.name }, { "title", state.list.title }, { "category", summit::contentblocker::CategoryName(state.list.category) },
         { "enabled", state.enabled }, { "source", state.source }, { "updated", state.updated }, { "version", state.version },
-        { "homepage", state.homepage }, { "licence", state.list.licence }, { "rules", state.rules }, { "error", state.error },
+        { "homepage", state.homepage }, { "licence", state.list.licence }, { "rules", state.rules }, { "error", state.error }, { "leftOut", state.leftOut },
         { "custom", state.list.category == summit::contentblocker::Category::Custom },
         { "url", state.list.urls.empty() ? std::string() : state.list.urls.front() } };
 }
@@ -401,7 +413,8 @@ extern summit::Profile gProfile;
 
 // Once the engine is loaded: reads what was compiled before, applies it and
 // starts the updater thread. languages: the system's, comma-separated.
-SUMMIT_BLOCKER_JNI(jboolean, start)(JNIEnv* env, jclass type, jobject assets, jstring directory, jstring level, jstring languages)
+SUMMIT_BLOCKER_JNI(jboolean, start)(JNIEnv* env, jclass type, jobject assets, jstring directory, jstring level, jstring languages,
+    jlong memory, jboolean mayHaveFailed)
 {
     env->GetJavaVM(&gVM);
     if (!gNativeClass) {
@@ -424,7 +437,7 @@ SUMMIT_BLOCKER_JNI(jboolean, start)(JNIEnv* env, jclass type, jobject assets, js
         }
     }
     auto& service = summit::ContentBlockerService::Shared();
-    service.SetPlatform(std::make_unique<PlatformAndroid>());
+    service.SetPlatform(std::make_unique<PlatformAndroid>(memory > 0 ? uint64_t(memory) : 0, mayHaveFailed));
     if (!engine().complete())
         return false;
     engine().setEventHandler(OnEngineEvent, nullptr);

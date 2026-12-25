@@ -683,6 +683,31 @@ the blocker is off for the site, the `-aggressive` ones at Standard, the
 cookie notice and annoyance groups where the user shows them. Extensions'
 lists are left alone.
 
+### Lists that need too much memory (#1000)
+
+Preparing the lists takes memory, about 9 times the size of their text in the
+browser's process: 650 MB more at the peak for all 74 MB of the catalogue
+(Android emulator with 4 GB, 25 December 2026). The lists are converted once
+and the parts then compiled one after the other; the peak comes with the
+hiding rules.
+
+- **What the device can give**: `ContentBlockerPlatform::LargestListText` says
+  how much text a group's lists may have together. On Android it follows from
+  the device's memory, of which a quarter may go into it; the other platforms
+  have no limit. The lists that are on from the start are always in; then come
+  the user's own, then the others in the catalogue's order, as long as they fit.
+- **What was tried before**: `settings.json` holds an `attempt` while a group is
+  prepared. If the next start finds it, Summit ended meanwhile: two thirds of
+  that text are then the limit (`textLimits`). Lists that are on from the start
+  get one more try (`triedKeys`), after that none until one of them changes
+  (`failedKeys`). An end that Android puts down to the person or an update does
+  not count. The same limits follow when the engine refuses a list.
+- **What stays**: a group's new lists have other names than those in use
+  (`summit-network-1`, then `summit-b-network-1`, then the first again), which go
+  only when all the new ones are complete.
+- **What the user sees**: Filter Lists says "Not in use" and why beside each list
+  that is left out. Turning such a list off and on tries again.
+
 ### Lists compiled ahead (#599, #747)
 
 Compiling the default lists took 24 to 30 s on the server below, and a new

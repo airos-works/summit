@@ -1,5 +1,6 @@
 package works.airos.summit.browser
 
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.util.Log
 import org.json.JSONArray
@@ -10,7 +11,8 @@ import java.util.Locale
 
 /** libsummit's ContentBlockerJni.cpp: the shared ContentBlockerService (src/core) on the WPE engine. */
 object ContentBlockerNative {
-  @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String): Boolean
+  @JvmStatic external fun start(assets: android.content.res.AssetManager, directory: String, level: String, languages: String,
+    memory: Long, mayHaveFailed: Boolean): Boolean
   @JvmStatic external fun setLevel(level: String)
   @JvmStatic external fun applyWebFonts()
   @JvmStatic external fun setSessionSitePolicy(session: Long, policy: String, site: String, value: Int)
@@ -102,13 +104,29 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
     val languages = android.os.LocaleList.getDefault().let { list ->
       (0 until list.size()).joinToString(",") { list[it].toLanguageTag().replace('-', '_') }
     }.ifEmpty { Locale.getDefault().toLanguageTag() }
-    if (!ContentBlockerNative.start(context.assets, directory.absolutePath, level(), languages)) {
+    if (!ContentBlockerNative.start(context.assets, directory.absolutePath, level(), languages, browser.deviceMemory, mayHaveFailed())) {
       Log.w(TAG, "content blocker: not started")
       return
     }
     running = true
     ContentBlockerNative.applyWebFonts()
     privateSessionsChanged()
+  }
+
+  /**
+   * Whether Summit may have ended because of what it did itself (#1000): preparing the filter lists can take more memory
+   * than there is. False when Android says that the person or an update ended it.
+   */
+  private fun mayHaveFailed(): Boolean {
+    val activities = context.getSystemService(android.app.ActivityManager::class.java)
+    val last = runCatching { activities.getHistoricalProcessExitReasons(null, 0, 0) }.getOrNull()
+      ?.firstOrNull { it.processName == context.packageName } ?: return true
+    return when (last.reason) {
+      ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED, ApplicationExitInfo.REASON_EXIT_SELF,
+      ApplicationExitInfo.REASON_PACKAGE_UPDATED, ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+      ApplicationExitInfo.REASON_PERMISSION_CHANGE -> false
+      else -> true
+    }
   }
 
   fun canPick() = running && level() != "off"
@@ -305,13 +323,13 @@ class ContentBlocker(private val context: Context, private val browser: Browser)
   // ----------------------------------------------------------------- settings
 
   data class ListState(val name: String, val title: String, val category: String, val enabled: Boolean, val rules: Int,
-    val updated: Long, val version: String, val error: String, val custom: Boolean, val source: String)
+    val updated: Long, val version: String, val error: String, val leftOut: String, val custom: Boolean, val source: String)
 
   fun lists(): List<ListState> {
     val array = JSONArray(ContentBlockerNative.lists())
     return (0 until array.length()).map { array.getJSONObject(it) }.map {
       ListState(it.getString("name"), it.optString("title"), it.optString("category"), it.optBoolean("enabled"), it.optInt("rules"),
-        it.optLong("updated"), it.optString("version"), it.optString("error"), it.optBoolean("custom"), it.optString("source"))
+        it.optLong("updated"), it.optString("version"), it.optString("error"), it.optString("leftOut"), it.optBoolean("custom"), it.optString("source"))
     }
   }
 

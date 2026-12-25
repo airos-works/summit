@@ -76,6 +76,15 @@ public:
     // with every list on, and that is free again: gives it back to the system
     // where the C library keeps it (#979). The service's thread.
     virtual void ReturnFreeMemory() { }
+    // How many bytes of lists' text this device can prepare at one time (one
+    // group's lists, #1000). Lists that do not fit are left out; the ones
+    // that are on from the start and the user's own filters never are.
+    // 0: no limit.
+    virtual uint64_t LargestListText() const { return 0; }
+    // Whether the last run may have ended because of what it did itself (out
+    // of memory, a crash). False when the system knows another reason, such
+    // as the user closing Summit.
+    virtual bool MayHaveFailed() const { return true; }
     // Removes what an earlier compile cut short left outside the store (the
     // service's thread, once, some time after the start).
     virtual void RemoveLeftovers() { }
@@ -172,6 +181,8 @@ public:
         size_t rules = 0;
         // Why the last download failed (the last good copy stays in use).
         std::string error;
+        // Why an enabled list is not in use (#1000); empty when it is.
+        std::string leftOut;
     };
     std::vector<ListState> Lists() const;
     // Turns a catalogue list or an added one on or off; the lists are
@@ -361,6 +372,12 @@ private:
     // The text of a list: the downloaded copy, else the built-in one.
     std::string ListText(const contentblocker::FilterList&) const;
     std::vector<contentblocker::FilterList> EnabledLists() const;
+    // Without those that are left out. fMutex held.
+    std::vector<contentblocker::FilterList> UsedLists() const;
+    // The most bytes of lists' text to prepare for a group: the platform's
+    // limit, or a lower one after an attempt that ended Summit; 0: no limit.
+    // fMutex held.
+    uint64_t LargestText(const std::string& prefix) const;
     const contentblocker::Resources& Resources();
     // Waits for the engine's answer to request; false when it failed.
     bool WaitForEngine(std::unique_lock<std::mutex>&, uint64_t request, std::string& error, int64_t* size = nullptr, double* seconds = nullptr);
@@ -372,6 +389,9 @@ private:
     void Apply();
     void LoadSettings();
     void SaveSettings();
+    // Forgets what was learnt when one of these is turned on again: the user
+    // asks for another try. fMutex held.
+    void TryAgain(const std::string& name);
 
     std::unique_ptr<ContentBlockerPlatform> fPlatform;
     std::filesystem::path fDirectory;
@@ -398,6 +418,27 @@ private:
     };
     std::map<uint64_t, Answer> fAnswers;
     std::map<std::string, Compiled> fCompiled;
+    // Preparing the lists can need more memory than there is, and the system
+    // then ends Summit (#970, #1000). The group being prepared is therefore
+    // saved before; found at a start, it is what must not be tried again.
+    struct Attempt {
+        std::string group, key;
+        uint64_t bytes = 0;
+        bool optional = false; // with lists that could be left out
+    };
+    std::optional<Attempt> fAttempt;
+    // The group whose preparation the last run did not end: its new lists may
+    // be there in part.
+    std::string fBrokenOff;
+    // By group: bytes of text not to reach again, and the key of lists that
+    // could not be prepared though there was nothing to leave out.
+    std::map<std::string, uint64_t> fTextLimits;
+    std::map<std::string, std::string> fFailedKeys;
+    // Lists that are on from the start get a second try: Summit may have been
+    // ended for another reason.
+    std::map<std::string, std::string> fTriedKeys;
+    enum class LeftOut { Device, Attempt };
+    std::map<std::string, LeftOut> fLeftOut;
     // A new profile's prepared lists that are still to be compared with their
     // hashes.
     struct Prepared {

@@ -49,6 +49,9 @@ int main()
     CHECK(UpdatedText(state) == "Failed: 404" && Origin(state) == "The last update failed (404); nothing of this list is in use yet.");
     state.source = "downloaded";
     CHECK(Origin(state).ends_with("the copy from before is in use."));
+    state.leftOut = "Not in use: too large.";
+    CHECK(UpdatedText(state) == "Not in use" && Origin(state) == state.leftOut);
+    state.leftOut.clear();
     state.error.clear();
     state.enabled = false;
     CHECK(RulesText(state).empty() && !CanUpdate(state));

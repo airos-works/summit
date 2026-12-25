@@ -573,6 +573,7 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
                 when (list.source) { "built-in" -> "built in"; "none" -> "not downloaded yet"; else -> null },
               ).joinToString(" · ")
               if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (list.leftOut.isNotEmpty()) Text(list.leftOut, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
               if (list.error.isNotEmpty()) Text(list.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             if (list.custom) TextButton(onClick = {
