@@ -43955,10 +43955,40 @@ index 8b0fec171c3e083767d5d01ac981b70ac5ee7269..d807bcecd550b13715ae5abdf695e54e
      WEBCORE_EXPORT std::optional<double> getContextEffectiveDynamicRangeLimitValue() const;
  
 diff --git a/Source/WebCore/html/HTMLElement.cpp b/Source/WebCore/html/HTMLElement.cpp
-index a036357a98ad571982b5c17742ee12c93e8bf257..cc3b2eea7c54a4b9521ee7e6ce8daef6566280f2 100644
+index a036357a98ad571982b5c17742ee12c93e8bf257..d4bb2468823f80d77371e9934f57022691d8f449 100644
 --- a/Source/WebCore/html/HTMLElement.cpp
 +++ b/Source/WebCore/html/HTMLElement.cpp
-@@ -1373,7 +1373,8 @@ ExceptionOr<void> HTMLElement::hidePopoverInternal(FocusPreviousElement focusPre
+@@ -64,6 +64,9 @@
+ #include "HTMLDocument.h"
+ #include "HTMLElementFactory.h"
+ #include "HTMLFieldSetElement.h"
++#if USE(SUMMIT)
++#include "HTMLFormControlElement.h"
++#endif
+ #include "HTMLFormElement.h"
+ #include "HTMLHeadingElement.h"
+ #include "HTMLImageElement.h"
+@@ -1021,7 +1024,18 @@ AutocapitalizeType HTMLElement::autocapitalizeType() const
+ 
+ #endif
+ 
+-#if ENABLE(AUTOCORRECT)
++#if USE(SUMMIT) && !ENABLE(AUTOCORRECT)
++// Expose the HTML setting even when the platform has no autocorrection
++// service. Reuse the native form rules without adding a virtual method.
++bool HTMLElement::autocorrect() const
++{
++    if (auto* control = dynamicDowncast<HTMLFormControlElement>(*this))
++        return control->shouldAutocorrect();
++    return shouldAutocorrect();
++}
++#endif
++
++#if ENABLE(AUTOCORRECT) || USE(SUMMIT)
+ 
+ bool HTMLElement::shouldAutocorrect() const
+ {
+@@ -1373,7 +1387,8 @@ ExceptionOr<void> HTMLElement::hidePopoverInternal(FocusPreviousElement focusPre
      ASSERT(popoverData());
  
      PopoverData::ScopedStartShowingOrHiding showOrHidingPopoverScope(*this);
@@ -43968,11 +43998,36 @@ index a036357a98ad571982b5c17742ee12c93e8bf257..cc3b2eea7c54a4b9521ee7e6ce8daef6
          fireEvents = FireEvents::No;
  
      Ref document = this->document();
+diff --git a/Source/WebCore/html/HTMLElement.h b/Source/WebCore/html/HTMLElement.h
+index 45765d8d92a6bde2bd76e394f2493c36e3bc08e8..7bbcc4e2b71078de0f11ebd4c40ac5db6f9df283 100644
+--- a/Source/WebCore/html/HTMLElement.h
++++ b/Source/WebCore/html/HTMLElement.h
+@@ -131,6 +131,10 @@ public:
+     bool autocorrect() const { return shouldAutocorrect(); }
+     WEBCORE_EXPORT virtual bool shouldAutocorrect() const;
+     WEBCORE_EXPORT void setAutocorrect(bool);
++#elif USE(SUMMIT)
++    bool autocorrect() const;
++    bool shouldAutocorrect() const;
++    void setAutocorrect(bool);
+ #endif
+ 
+     WEBCORE_EXPORT InputMode canonicalInputMode() const;
 diff --git a/Source/WebCore/html/HTMLElement.idl b/Source/WebCore/html/HTMLElement.idl
-index c4b6ebb573d805f8fc541c7fae0070f2efb696d4..ce998332121903ed41a7cc481c3b64cfe5806eeb 100644
+index c4b6ebb573d805f8fc541c7fae0070f2efb696d4..6329b4e3ef29611de2227551db8b48a04dc1465e 100644
 --- a/Source/WebCore/html/HTMLElement.idl
 +++ b/Source/WebCore/html/HTMLElement.idl
-@@ -74,7 +74,11 @@
+@@ -68,13 +68,21 @@
+     // Non-standard: IE extension. May get added to the specification (https://github.com/whatwg/html/issues/668).
+     [CEReactions=Needed] attribute [LegacyNullToEmptyString] DOMString outerText;
+ 
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    [CEReactions=Needed] attribute boolean autocorrect;
++#else
+     // Non-standard: iOS extension.
+     [Conditional=AUTOCORRECT, CEReactions=Needed] attribute boolean autocorrect;
++#endif
+ 
      // Non-standard: We are the only browser to support this now that Blink dropped it (http://crbug.com/688943).
      [CEReactions=Needed, Reflect] attribute DOMString webkitdropzone;
  
@@ -43984,6 +44039,32 @@ index c4b6ebb573d805f8fc541c7fae0070f2efb696d4..ce998332121903ed41a7cc481c3b64cf
  };
  
  // https://html.spec.whatwg.org/multipage/dom.html#showpopoveroptions
+diff --git a/Source/WebCore/html/HTMLFormControlElement.cpp b/Source/WebCore/html/HTMLFormControlElement.cpp
+index 7203ea1f8b8600f71260427f63396d496064f426..dd6bc294094896fa8ec52bc1368f99bdc47e3792 100644
+--- a/Source/WebCore/html/HTMLFormControlElement.cpp
++++ b/Source/WebCore/html/HTMLFormControlElement.cpp
+@@ -227,7 +227,7 @@ void HTMLFormControlElement::dispatchBlurEvent(RefPtr<Element>&& newFocusedEleme
+     hideVisibleValidationMessage();
+ }
+ 
+-#if ENABLE(AUTOCORRECT)
++#if ENABLE(AUTOCORRECT) || USE(SUMMIT)
+ 
+ bool HTMLFormControlElement::shouldAutocorrect() const
+ {
+diff --git a/Source/WebCore/html/HTMLFormControlElement.h b/Source/WebCore/html/HTMLFormControlElement.h
+index 8c85f26e1cce8d955277030423344ba787c3eb6b..c84309f829ef365e074542aa3a7a804d8e1da4bc 100644
+--- a/Source/WebCore/html/HTMLFormControlElement.h
++++ b/Source/WebCore/html/HTMLFormControlElement.h
+@@ -82,6 +82,8 @@ public:
+ 
+ #if ENABLE(AUTOCORRECT)
+     WEBCORE_EXPORT bool shouldAutocorrect() const final;
++#elif USE(SUMMIT)
++    bool shouldAutocorrect() const;
+ #endif
+ 
+ #if ENABLE(AUTOCAPITALIZE)
 diff --git a/Source/WebCore/html/HTMLImageElement.cpp b/Source/WebCore/html/HTMLImageElement.cpp
 index d11226bb7e94ec095b94e2d76cdf5e8b6c1d6bd7..9e7b609855f9764c7ae24a3260f21feb2ee81b21 100644
 --- a/Source/WebCore/html/HTMLImageElement.cpp
