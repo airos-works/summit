@@ -1308,6 +1308,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             return 0;
         }
         auto id = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        if (!(w & MK_LBUTTON)) heldButton = 0; // let go outside the window
         if (id != heldButton) KillTimer(hwnd, holdTimer);
         if (id != hover) {
             hover = id;
@@ -1315,7 +1316,6 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd };
             TrackMouseEvent(&tracking);
         }
-        if (hover) SetCursor(LoadCursorW(nullptr, IDC_HAND));
         return 0;
     }
     case WM_MOUSELEAVE:
@@ -1332,6 +1332,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         barMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         heldButton = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+        InvalidateRect(hwnd, &tabRow, FALSE);
         if (heldButton == Back || heldButton == Forward) SetTimer(hwnd, holdTimer, 500, nullptr);
         return 0;
     case WM_LBUTTONUP:
@@ -1357,6 +1358,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         auto id = hit(point);
         // The list of pages was shown for this press.
+        InvalidateRect(hwnd, &tabRow, FALSE);
         if (const auto held = std::exchange(heldButton, 0); msg == WM_LBUTTONUP && (id == Back || id == Forward) && held != id) return 0;
         if (msg == WM_LBUTTONUP && id) command(commandOf(id));
         else if (id == ReaderView) {

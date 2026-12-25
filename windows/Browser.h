@@ -1287,6 +1287,7 @@ unsigned commandNumber(std::string_view id);
 std::string_view commandName(unsigned command);
 std::wstring shortcutLabel(std::string_view keys);
 std::wstring shortcutFor(std::string_view id);
+std::wstring tryAgainWith(const wchar_t* words); // "Press Ctrl+R ", with the person's keys
 // The keys of a WM_KEYDOWN as core/Shortcuts.h writes them, or "".
 std::string pressedKeys(const MSG&);
 void copyText(HWND owner, const std::wstring&);

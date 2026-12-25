@@ -878,6 +878,16 @@ PreferencePage lastVisit(Application& app)
     return page;
 }
 
+// The tips of the toolbar's buttons name the keys.
+void keysChanged(Application& app)
+{
+    app.schedule();
+    for (auto& window : app.windows) {
+        window->layout();
+        window->invalidate();
+    }
+}
+
 PreferencePage shortcutsPage(Application& app)
 {
     PreferencePage page { "shortcuts", L"Shortcuts", L"\uE765" };
@@ -905,11 +915,11 @@ PreferencePage shortcutsPage(Application& app)
                 if (result.ok) break;
                 showMessage(owner(), wide(result.error).c_str(), L"Preferences", MB_ICONWARNING);
             }
-            app.schedule();
+            keysChanged(app);
         }, true },
-        { L"Remove keys", [&app, ids](int item) { shortcuts::Assign(app.profile.shortcuts, ids[size_t(item)], ""); app.schedule(); }, true },
-        { L"Reset", [&app, ids](int item) { shortcuts::Reset(app.profile.shortcuts, ids[size_t(item)]); app.schedule(); }, true },
-        { L"Reset All", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); app.schedule(); } } }));
+        { L"Remove keys", [&app, ids](int item) { shortcuts::Assign(app.profile.shortcuts, ids[size_t(item)], ""); keysChanged(app); }, true },
+        { L"Reset", [&app, ids](int item) { shortcuts::Reset(app.profile.shortcuts, ids[size_t(item)]); keysChanged(app); }, true },
+        { L"Reset All", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); keysChanged(app); } } }));
     if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && !commands->keys().empty()) {
         // As they are now: the list may change while a dialog is open.
         const auto keys = commands->keys();

@@ -3,6 +3,7 @@
 #include "ExtensionAccess.h"
 #include "ExtensionDesk.h"
 #include "DialogLook.h"
+#include "MenuLook.h"
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
@@ -1361,12 +1362,10 @@ struct WinExtensions::Impl {
             AppendMenuW(menu, MF_STRING | (enabled ? 0 : MF_GRAYED), i + 1, list[i].label.c_str());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, list.size() + 1, (L"&Manage extensions…\t" + shortcutFor("extensions")).c_str());
+        AppendMenuW(menu, MF_STRING, list.size() + 1, keyed(L"&Manage extensions…", "extensions").c_str());
         AppendMenuW(menu, MF_STRING, list.size() + 2, L"&Chrome Web Store");
         AppendMenuW(menu, MF_STRING, list.size() + 3, L"&Firefox Add-ons");
-        POINT point { window.tabRow.right - window.px(85), window.px(82) };
-        ClientToScreen(owner, &point);
-        size_t choice = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON, point.x, point.y, owner, nullptr);
+        const size_t choice = trackAtButton(window, menu, ExtensionMenu);
         DestroyMenu(menu);
         if (!choice || !find(owner)) return;
         if (choice == list.size() + 1) return manage(window);

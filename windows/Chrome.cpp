@@ -3,6 +3,7 @@
 #include "SiteWarnings.h"
 #include "WebsiteColors.h"
 #include "DialogLook.h"
+#include "MenuLook.h"
 #include "CrashNotes.h"
 #include "core/BookmarkQueries.h"
 #include "FilterLists.h"
@@ -29,6 +30,7 @@
 #include <WebKit/WKBackForwardListRef.h>
 
 namespace summit::win {
+static std::wstring startHints();
 void Window::controls()
 {
     auto create = [this](LPCWSTR type, DWORD style, unsigned id) {
@@ -140,7 +142,7 @@ void Window::layout()
         layoutStrip();
         liveLine = lists ? RECT { sideRect.left + px(10), foot - lists + px(4), sideRect.right - px(10), foot - lists + px(5) } : RECT {};
         if (liveList) liveList->place(lists ? RECT { sideRect.left, foot - lists + px(9), sideRect.right - 1, foot } : RECT {});
-        button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", L"New tab (Ctrl+T)");
+        button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", tipFor(L"New tab", "new-tab"));
         if (narrow) button(SidebarCollapse, (column - px(32)) / 2, foot + px(39), L"\uE76C", L"Show tab titles");
         else {
             button(TabList, column - px(76), foot + px(5), L"\uE70D", L"All tabs");
@@ -153,7 +155,7 @@ void Window::layout()
     } else {
         stripRect = { px(9), top + px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), top + px(38) };
         layoutStrip();
-        button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), top + px(4), L"\uE710", L"New tab (Ctrl+T)");
+        button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), top + px(4), L"\uE710", tipFor(L"New tab", "new-tab"));
         button(TabList, width - px(40), top + px(4), L"\uE70D", L"All tabs");
     }
     if (tor) {
@@ -168,11 +170,11 @@ void Window::layout()
     }
     button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
     button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
-    button(Reload, px(77), toolbar + px(8), L"\uE72C", L"Reload or stop (Ctrl+R)");
+    button(Reload, px(77), toolbar + px(8), L"\uE72C", tipFor(L"Reload or stop", "reload"));
     if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", webApp.empty() ? L"Open in main window" : L"Open this page in Summit");
     else {
         button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
-        button(Star, width - px(79), toolbar + px(8), L"\uE734", L"Bookmark this page (Ctrl+D)");
+        button(Star, width - px(79), toolbar + px(8), L"\uE734", tipFor(L"Bookmark this page", "bookmark"));
     }
     bool extensions = !privateMode && !compact && app.extensions;
     if (extensions)
@@ -186,7 +188,7 @@ void Window::layout()
     }
     // Once there is a download (DownloadPanel.cpp).
     if (!app.downloads->items().empty()) {
-        button(Downloads, width - right - px(30), toolbar + px(8), L"\uE896", L"Downloads (Ctrl+J)");
+        button(Downloads, width - right - px(30), toolbar + px(8), L"\uE896", tipFor(L"Downloads", "downloads"));
         right += px(38);
     }
     // In a narrow window the address goes first; the menu has it too.
@@ -207,7 +209,7 @@ void Window::layout()
     };
     if (!agentTip.empty()) pageButton(StopAgent, L"\uE71A", agentTip.c_str());
     if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
-        pageButton(ReaderView, L"\uE736", tab()->readerActive ? L"Leave Reader view (Ctrl+Alt+R)" : L"Reader view (Ctrl+Alt+R)");
+        pageButton(ReaderView, L"\uE736", tab()->readerActive ? tipFor(L"Leave Reader view", "reader") : tipFor(L"Reader view", "reader"));
     feedsText = tab() && app.feeds ? app.feeds->button(*tab()) : std::wstring();
     if (!feedsText.empty()) pageButton(FeedButton, L"", feedsText.c_str());
     if (tab() && app.translation && app.translation->offered(*tab()))
@@ -494,7 +496,7 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
         SetTextColor(buffer, soft);
         DrawTextW(buffer, detail.c_str(), -1, &lines, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS);
         if (state.phase == "failed")
-            text({ 0, y + px(116), width, y + px(146) }, smallFont, accent, L"Press Ctrl+R to try again, or choose other bridges from the Tor button");
+            text({ 0, y + px(116), width, y + px(146) }, smallFont, accent, tryAgainWith(L"to try again, or choose other bridges from the Tor button").c_str());
         RECT limits { px(40), y + px(156), width - px(40), y + px(232) };
         SelectObject(buffer, smallFont);
         SetTextColor(buffer, soft);
@@ -517,9 +519,18 @@ void Window::paintStart(HDC buffer, const Colors& color, Tab& shown, RECT area, 
             : L"Search with " + searchEngineName() + L" or enter an address above.";
         text({ px(16), y + px(57), width - px(16), y + px(87) }, font, soft, hint.c_str());
         text({ 0, y + px(122), width, y + px(153) }, smallFont, accent,
-            L"Ctrl+L    Address bar          Ctrl+T    New tab          Ctrl+B    Bookmarks");
+            startHints().c_str());
     }
     SetViewportOrgEx(buffer, -origin.x, -origin.y, nullptr);
+}
+
+// The start page's line of keys, as the person has them.
+static std::wstring startHints()
+{
+    std::wstring hints;
+    for (const auto& [command, words] : { std::pair { "focus-address", L"Address bar" }, { "new-tab", L"New tab" }, { "show-bookmarks", L"Bookmarks" } })
+        if (const auto keys = shortcutFor(command); !keys.empty()) hints += (hints.empty() ? L"" : L"          ") + keys + L"    " + words;
+    return hints;
 }
 
 // The field while a debugging client uses Summit: diagonal stripes and a robot.
@@ -772,7 +783,7 @@ void Window::paint(HDC target, RECT dirty)
                 text(b.rect, smallFont, inkOn(accent), toastButton.c_str());
                 continue;
             }
-            if (hover == b.id && b.enabled) fill(b.rect, over, 6);
+            if (hover == b.id && b.enabled) fill(b.rect, heldButton == b.id ? mix(over, ink, 14) : over, 6);
             if (b.id == Downloads) {
                 paintDownloads(painter, color, b);
                 continue;
@@ -854,7 +865,7 @@ void Window::menu(unsigned kind)
         return value;
     };
     auto add = [](HMENU menu, unsigned id, const wchar_t* name, bool enabled = true, bool checked = false) {
-        AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0) | (enabled ? 0 : MF_GRAYED), id, name);
+        AppendMenuW(menu, MF_STRING | (checked ? MF_CHECKED : 0) | (enabled ? 0 : MF_GRAYED), id, itemText(id, name).c_str());
     };
     auto submenu = [&](const wchar_t* name) {
         auto menu = CreatePopupMenu();
@@ -1046,10 +1057,7 @@ void Window::menu(unsigned kind)
         if (!webApp.empty()) add(root, RemoveApp, (L"Remove “" + wide(webAppName) + L"”…").c_str());
         add(root, Exit, L"Close window\tAlt+F4");
     }
-    POINT point { tabRow.right - px(10), fullscreen ? px(10) : px(compact ? 44 : kind == TabList || kind == TorMenu ? 38 : 82) };
-    ClientToScreen(hwnd, &point);
-    auto choice = TrackPopupMenuEx(root, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_RIGHTBUTTON,
-        point.x, point.y, hwnd, nullptr);
+    const auto choice = trackAtButton(*this, root, kind);
     DestroyMenu(root);
     if (choice) command(choice);
     menuURLs.clear();

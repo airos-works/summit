@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "MenuLook.h"
 #include "Bookmarks.h"
 #include "SiteWarnings.h"
 #include "DeviceTabs.h"
@@ -818,7 +819,7 @@ void Window::tabMenu(Tab& target, POINT screen)
         follow();
     }));
     menu.separator();
-    menu.add(L"&Reload\tCtrl+R", on([](Tab& t) { t.reload(); }), target.page);
+    menu.add(keyed(L"&Reload", "reload"), on([](Tab& t) { t.reload(); }), target.page);
     if (target.offTheRecord) menu.add(L"End Off-the-Record &Visit", on([](Tab& t) { t.endVisit(); }));
     else if (!privateMode && webApp.empty()) menu.add(L"Reload Off the Record", on([](Tab& t) { if (t.canGoOffTheRecord()) t.visitOffTheRecord(t.record.url); }), target.canGoOffTheRecord());
     menu.add(L"&Duplicate", on([this](Tab& t) { duplicate(t); }), address);
@@ -895,7 +896,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     }), target.page && !onScreen(target));
     menu.add(L"Unload o&ther tabs", on([this](Tab& t) { unloadOthers(t); }), tabs.size() > 1);
     menu.separator();
-    menu.add(L"&Close tab\tCtrl+W", on([this](Tab& t) { closeByUser(&t); }));
+    menu.add(keyed(L"&Close tab", "close-tab"), on([this](Tab& t) { closeByUser(&t); }));
     // Pinned tabs stay.
     std::vector<int64_t> others, left, right;
     for (size_t i = 0; i < strip.tabs.size(); ++i) {
@@ -908,7 +909,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     menu.add(vertical() ? L"Close tabs a&bove" : L"Close tabs to the &left", [this, left] { closeTogether(left, {}); }, !left.empty());
     menu.add(vertical() ? L"Close tabs be&low" : L"Close tabs to the ri&ght", [this, right] { closeTogether(right, {}); }, !right.empty());
     menu.add(L"Close duplicate tabs", [this] { closeDuplicates(); }, tabs.size() > 1);
-    menu.add(L"Re&open closed tab\tCtrl+Shift+T", [this] { command(UndoClose); }, !privateMode && !profile.closedSessions.empty());
+    menu.add(keyed(L"Re&open closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !privateMode && !profile.closedSessions.empty());
     if (changes.CanUndo()) menu.add(L"Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z", [this] { undoTabs(false); });
     if (changes.CanRedo()) menu.add(L"Redo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z", [this] { undoTabs(true); });
     menu.show(hwnd, screen);
@@ -995,8 +996,8 @@ void Window::stripMenu(POINT screen)
 {
     dismiss();
     PopupMenu menu;
-    menu.add(L"New &tab\tCtrl+T", [this] { command(NewTab); });
-    menu.add(L"&Reopen closed tab\tCtrl+Shift+T", [this] { command(UndoClose); }, !privateMode && !app.profile.closedSessions.empty());
+    menu.add(keyed(L"New &tab", "new-tab"), [this] { command(NewTab); });
+    menu.add(keyed(L"&Reopen closed tab", "reopen-closed-tab"), [this] { command(UndoClose); }, !privateMode && !app.profile.closedSessions.empty());
     menu.add(changes.CanUndo() ? L"&Undo: " + wide(changes.UndoName()) + L"\tCtrl+Z" : std::wstring(L"&Undo tab change"), [this] { undoTabs(false); }, changes.CanUndo());
     menu.add(changes.CanRedo() ? L"R&edo: " + wide(changes.RedoName()) + L"\tCtrl+Shift+Z" : std::wstring(L"R&edo tab change"), [this] { undoTabs(true); }, changes.CanRedo());
     menu.separator();

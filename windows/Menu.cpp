@@ -1,4 +1,5 @@
 #include "Menu.h"
+#include "MenuLook.h"
 #include "Browser.h"
 #include <algorithm>
 #include <commctrl.h>
@@ -50,6 +51,7 @@ std::wstring PopupMenu::plain(std::wstring text, size_t limit)
 
 bool PopupMenu::show(HWND owner, POINT point, UINT flags)
 {
+    tidyMenu(fMenu);
     const auto choice = TrackPopupMenuEx(fMenu, flags | TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, owner, nullptr);
     if (choice <= 0 || size_t(choice) > fActions->size()) return false;
     // The action may end the object that owns this menu.

@@ -106,6 +106,12 @@ std::wstring Tab::failureText() const
     return text;
 }
 
+std::wstring tryAgainWith(const wchar_t* words)
+{
+    const auto keys = shortcutFor("reload");
+    return keys.empty() ? L"Press Reload " + std::wstring(words) : L"Press " + keys + L" " + words;
+}
+
 // From x 0 to width, in the middle of the page. Returns what it takes.
 RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int top, int bottom, int width)
 {
@@ -120,7 +126,8 @@ RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int
     const auto detail = shown.errorDetail.empty() ? std::wstring() : L"(" + shown.errorDetail + L")";
     const struct { HFONT face; COLORREF ink; const std::wstring text; int after; } parts[] {
         { largeFont, color.ink, shown.errorTitle, px(14) }, { font, color.soft, shown.error, px(10) }, { smallFont, color.soft, detail, px(10) },
-        { smallFont, color.accent, shown.warning && shown.warning->offTheRecord ? L"" : shown.warning ? L"Checked against lists kept on this computer (Preferences → Privacy)" : L"Press Ctrl+R to try again", 0 } };
+        { smallFont, color.accent, shown.warning && shown.warning->offTheRecord ? std::wstring() : shown.warning ? std::wstring(L"Checked against lists kept on this computer (Settings → Privacy)")
+            : tryAgainWith(L"to try again"), 0 } };
     constexpr UINT format = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
     auto each = [&](int y, bool paint) {
         for (const auto& part : parts) {
