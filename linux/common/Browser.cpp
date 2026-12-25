@@ -4243,18 +4243,22 @@ static void LeanSettings(WebKitSettings* settings, bool lean)
 // One of the engine's features, by its name; false: this engine has none.
 static bool setPageFeature(WebKitSettings* settings, const char* name, bool on)
 {
-    bool found = false;
-    WebKitFeatureList* features = webkit_settings_get_all_features();
-    for (guint i = 0; i < webkit_feature_list_get_length(features) && !found; ++i) {
-        WebKitFeature* feature = webkit_feature_list_get(features, i);
-        if (g_strcmp0(webkit_feature_get_identifier(feature), name))
-            continue;
-        found = true;
-        if (settings)
-            webkit_settings_set_feature_enabled(settings, feature, on);
+    // Kept: the engine makes its list of hundreds anew each time, and this is
+    // asked several times for each page made (hundreds at once: ensurePlaceholder).
+    static std::map<std::string, WebKitFeature*> known;
+    const auto [found, first] = known.try_emplace(name, nullptr);
+    if (first) {
+        WebKitFeatureList* features = webkit_settings_get_all_features();
+        for (gsize i = 0; i < webkit_feature_list_get_length(features) && !found->second; ++i) {
+            WebKitFeature* feature = webkit_feature_list_get(features, i);
+            if (!g_strcmp0(webkit_feature_get_identifier(feature), name))
+                found->second = webkit_feature_ref(feature);
+        }
+        webkit_feature_list_unref(features);
     }
-    webkit_feature_list_unref(features);
-    return found;
+    if (found->second && settings)
+        webkit_settings_set_feature_enabled(settings, found->second, on);
+    return found->second;
 }
 
 constexpr const char* kAutoscrollFeature = "MiddleClickAutoscrollSummit";
