@@ -13,6 +13,12 @@ object SummitCore {
     System.loadLibrary("summit")
   }
 
+  /** [text] (UTF-8) in the encoding a bookmark keyword asks for, null when it has none of the name or a character is missing in it. */
+  @JvmStatic fun inCharset(text: ByteArray, charset: ByteArray): ByteArray? = runCatching {
+    val encoded = java.nio.charset.Charset.forName(String(charset)).newEncoder().encode(java.nio.CharBuffer.wrap(String(text)))
+    ByteArray(encoded.remaining()).also { encoded.get(it) }
+  }.getOrNull()
+
   @JvmStatic external fun browserProfiles(directory: String, add: ByteArray): String
   @JvmStatic external fun beginDeletingProfile(directory: String, id: String): String
   @JvmStatic external fun eraseProfile(directory: String, id: String, folders: Array<String>, keysGone: Boolean): Boolean

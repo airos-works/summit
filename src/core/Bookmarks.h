@@ -190,4 +190,9 @@ private:
     size_t fSeparators = 0;
     int64_t fNextID = kOtherBookmarksFolder + 1;
 };
+#ifdef __ANDROID__
+// Text (UTF-8) in the encoding a bookmark keyword asks for, or nothing when it
+// cannot be written in it. Set by the app before the profile opens.
+extern std::optional<std::string> (*gCharsetConverter)(const std::string& text, const std::string& charset);
+#endif
 }

@@ -222,6 +222,48 @@ static void TellSavingTrouble(JNIEnv* env)
     });
 }
 
+// The encodings of bookmark keywords (#760): SummitCore.inCharset. Only the app's own calls ask, on threads Java knows.
+static void ConvertCharsetsWithJava(JNIEnv* env)
+{
+    static JavaVM* vm = nullptr;
+    static jclass core = nullptr;
+    static jmethodID convert = nullptr;
+    if (vm)
+        return;
+    jclass found = env->FindClass("works/airos/summit/core/SummitCore");
+    convert = found ? env->GetStaticMethodID(found, "inCharset", "([B[B)[B") : nullptr;
+    if (!convert) {
+        env->ExceptionClear();
+        return;
+    }
+    core = static_cast<jclass>(env->NewGlobalRef(found));
+    env->GetJavaVM(&vm);
+    summit::gCharsetConverter = [](const std::string& text, const std::string& charset) -> std::optional<std::string> {
+        JNIEnv* env = nullptr;
+        if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
+            return std::nullopt;
+        const auto bytes = [env](const std::string& value) {
+            jbyteArray array = env->NewByteArray(static_cast<jsize>(value.size()));
+            if (array)
+                env->SetByteArrayRegion(array, 0, static_cast<jsize>(value.size()), reinterpret_cast<const jbyte*>(value.data()));
+            return array;
+        };
+        std::optional<std::string> result;
+        jbyteArray input = bytes(text), name = input ? bytes(charset) : nullptr;
+        jbyteArray output = name ? static_cast<jbyteArray>(env->CallStaticObjectMethod(core, convert, input, name)) : nullptr;
+        if (env->ExceptionCheck())
+            env->ExceptionClear();
+        else if (output) {
+            result.emplace(static_cast<size_t>(env->GetArrayLength(output)), '\0');
+            env->GetByteArrayRegion(output, 0, static_cast<jsize>(result->size()), reinterpret_cast<jbyte*>(result->data()));
+        }
+        for (jobject local : { input, name, output })
+            if (local)
+                env->DeleteLocalRef(local);
+        return result;
+    };
+}
+
 // Opens (or restores from its backups) <dir>/profile.json. Returns JSON
 // {"error": "...", "restoredFrom": "...", "writable": bool}.
 SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper)
@@ -232,6 +274,7 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     std::filesystem::create_directories(dir, ignored);
     gProfileWriter.Flush();
     TellSavingTrouble(env);
+    ConvertCharsetsWithJava(env);
     gProfilePath = dir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
