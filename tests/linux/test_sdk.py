@@ -137,6 +137,35 @@ class LinuxSDK(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'Incomplete'):
             sdk.check_files(self.runner, sdk.ARCHES)
 
+    def test_engine_cleanup(self):
+        # Model containers left under the same user and build directory.
+        docker = self.base / 'docker'
+        docker.write_text(r'''#!/bin/bash
+case "$1" in
+    run) printf '%s\n' "$@" ;;
+    ps) printf '%s\n' local other-run other-attempt ours ;;
+    inspect)
+        case "$4" in
+            local) echo 'SUMMIT_LINUX_JOBS=4' ;;
+            other-run) echo 'SUMMIT_LINUX_CI_ATTEMPT=1123-2' ;;
+            other-attempt) echo 'SUMMIT_LINUX_CI_ATTEMPT=123-20' ;;
+            ours) echo 'SUMMIT_LINUX_CI_ATTEMPT=123-2' ;;
+        esac ;;
+    stop) echo "$2" ;;
+esac
+''')
+        docker.chmod(0o755)
+        env = dict(os.environ, PATH=f"{self.base}:{os.environ['PATH']}",
+                   SUMMIT_LINUX_ROOT=str(self.runner), SUMMIT_BUILD_LOCK='', SUMMIT_LINUX_CI_ATTEMPT='123-2')
+        args = subprocess.check_output([ROOT / 'tools/linux/run.sh', 'true'], env=env, text=True).splitlines()
+        self.assertIn(('-e', 'SUMMIT_LINUX_CI_ATTEMPT'), zip(args, args[1:]))
+        command = [ROOT / 'tools/linux/ci-stop-engine.sh']
+        self.assertEqual(subprocess.check_output(command, env=env, text=True), 'ours\n')
+        del env['SUMMIT_LINUX_CI_ATTEMPT']
+        result = subprocess.run(command, env=env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b'')
+
     def test_app_only(self):
         # Trace the real driver with stand-ins for the expensive commands.
         repo = self.base / 'repo'

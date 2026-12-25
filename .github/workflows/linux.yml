@@ -86,15 +86,22 @@ jobs:
       SUMMIT_LINUX_ROOT: /data3/airos/summit-linux-ci
       SUMMIT_LINUX_JOBS: '32'
       SUMMIT_LINUX_MEMORY: '56g'
+      SUMMIT_LINUX_CI_ATTEMPT: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Build WebKit and archive the installed libraries and headers
+        id: build
         run: |
           read -r -a args <<< "$ARCHITECTURES"
           tools/linux/ci-engine.sh "${args[@]}"
           tools/linux/ci-sdk.py pack "${args[@]}" --output "$RUNNER_TEMP/sdk.tar"
+      # A killed Docker client can leave WebKit running with the server's lock.
+      - name: Stop any remaining engine container from this attempt
+        if: (failure() || cancelled()) && steps.build.outcome != 'skipped'
+        timeout-minutes: 1
+        run: tools/linux/ci-stop-engine.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: upload
         with:

@@ -3421,6 +3421,13 @@ dispatch is a build check and leaves the last complete release intact.
 | `packages` | GitHub Ubuntu | Restore that SDK in a fresh directory, compile GNOME, KDE and the sync helper, run the startup checks and upload the unsigned packages for seven days. A skipped `engine` job is expected on a hit. |
 | `publish` | `airos-summit` | After a successful full build of main, download that attempt's packages, sign them locally, publish the repositories and update the README and download page. |
 
+If the engine step fails or is cancelled, [ci-stop-engine.sh](../tools/linux/ci-stop-engine.sh)
+checks the runner's containers that mount the CI tree. It stops only those
+with `SUMMIT_LINUX_CI_ATTEMPT=RUN_ID-ATTEMPT` for this job. A surviving
+container can hold the WebKit lock after GitHub has marked a job cancelled.
+If the runner itself goes offline, report the run and attempt to the server
+operator. Other jobs use the same account and lock, so leave both alone.
+
 The hosted job caches the Docker build image by recipe and a bounded
 ccache directory separately. Either cache can be cold without triggering
 an engine build. Use `summit-linux-packages-ATTEMPT` for testing as soon as the packages job
