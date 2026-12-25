@@ -203244,7 +203244,7 @@ index 5e7b52b44030885ad32837caabb908dd942fa7ad..5db9d8aae0c7bd13ab09c096a999d156
      static std::error_code parseRuleList(const WTF::String&, WebCore::ContentExtensions::CSSSelectorsAllowed);
  
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bdcde8720c 100644
+index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc9899b617 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 @@ -34,6 +34,11 @@
@@ -203259,7 +203259,17 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
  #include "WebCompiledContentRuleList.h"
  #include <WebCore/ContentExtensionCompiler.h>
  #include <WebCore/ContentExtensionError.h>
-@@ -50,6 +55,7 @@
+@@ -42,6 +47,9 @@
+ #include <WebCore/QualifiedName.h>
+ #include <WebCore/SharedBuffer.h>
+ #include <WebCore/SharedMemory.h>
++#if USE(SUMMIT)
++#include <pal/crypto/CryptoDigest.h>
++#endif
+ #include <string>
+ #include <wtf/CompletionHandler.h>
+ #include <wtf/CrossThreadCopier.h>
+@@ -50,6 +58,7 @@
  #include <wtf/HashMap.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/RunLoop.h>
@@ -203267,7 +203277,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
  #include <wtf/StdLibExtras.h>
  #include <wtf/WeakRandom.h>
  #include <wtf/WorkQueue.h>
-@@ -57,6 +63,13 @@
+@@ -57,6 +66,13 @@
  #include <wtf/persistence/PersistentEncoder.h>
  #include <wtf/text/MakeString.h>
  
@@ -203281,7 +203291,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
  namespace API {
  using namespace WebKit::NetworkCache;
  using namespace FileSystem;
-@@ -258,6 +271,12 @@ static std::optional<ContentRuleListMetaData> decodeContentRuleListMetaData(cons
+@@ -258,6 +274,12 @@ static std::optional<ContentRuleListMetaData> decodeContentRuleListMetaData(cons
  struct MappedData {
      ContentRuleListMetaData metaData;
      WebKit::NetworkCache::Data data;
@@ -203294,7 +203304,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
  };
  
  static bool validateContentRuleListActionsMatchingEverything(const WTF::String& path, const WebKit::NetworkCache::Data& fileData, const ContentRuleListMetaData& metaData)
-@@ -295,6 +314,24 @@ static std::optional<MappedData> openAndMapContentRuleList(const WTF::String& pa
+@@ -295,6 +317,24 @@ static std::optional<MappedData> openAndMapContentRuleList(const WTF::String& pa
      return {{ WTF::move(*metaData), { WTF::move(fileData) }}};
  }
  
@@ -203319,7 +203329,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
  static bool writeDataToFile(const WebKit::NetworkCache::Data& fileData, FileHandle& fileHandle)
  {
      bool success = true;
-@@ -337,7 +374,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -337,7 +377,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
              writeToFile(sourceJSON.is8Bit());
              m_sourceWritten += sizeof(bool);
              if (sourceJSON.is8Bit()) {
@@ -203328,7 +203338,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
                  m_sourceWritten += sourceJSON.length();
              } else {
                  writeToFile(WebKit::NetworkCache::Data(asBytes(sourceJSON.span16())));
-@@ -431,6 +468,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -431,6 +471,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -203343,7 +203353,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
      std::array<uint8_t, currentVersionFileHeaderSize> invalidHeader;
      invalidHeader.fill(0xFF);
  
-@@ -462,6 +507,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -462,6 +510,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -203352,7 +203362,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
      if (!FileSystem::makeSafeToUseMemoryMapForPath(finalFilePath.impl())) {
          RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List compiling failed: makeSafeToUseMemoryMapForPath failed.");
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
-@@ -476,16 +523,37 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -476,16 +526,37 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
      return {{ WTF::move(metaData), WTF::move(mappedData) }};
  }
  
@@ -203390,7 +203400,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
      const size_t urlFiltersOffset = actionsOffset + data.metaData.actionsSize;
      const size_t topURLFiltersOffset = urlFiltersOffset + data.metaData.urlFiltersBytecodeSize;
      const size_t frameURLFiltersOffset = topURLFiltersOffset + data.metaData.topURLFiltersBytecodeSize;
-@@ -502,12 +570,118 @@ static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, Mappe
+@@ -502,12 +573,118 @@ static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, Mappe
          frameURLFiltersOffset,
          data.metaData.frameURLFiltersBytecodeSize
      );
@@ -203509,7 +203519,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
  static WTF::String getContentRuleListSourceFromMappedFile(const MappedData& mappedData)
  {
      ASSERT(!RunLoop::isMain());
-@@ -580,7 +754,15 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+@@ -580,7 +757,15 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
          bool actionsMatchingEverythingValid = validateContentRuleListActionsMatchingEverything(identifier, contentRuleList->data,  contentRuleList->metaData);
  
          if (versionMismatch || fileSizeMismatch || !actionsMatchingEverythingValid) {
@@ -203526,7 +203536,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
                  RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath).isolatedCopy(), sourceFromOldVersion = WTF::move(sourceFromOldVersion).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), cssSelectorsAllowed, completionHandler = WTF::move(completionHandler)] mutable {
                      protectedThis->compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(sourceFromOldVersion), cssSelectorsAllowed, WTF::move(completionHandler));
                  });
-@@ -593,8 +775,8 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+@@ -593,12 +778,63 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
              return;
          }
  
@@ -203537,7 +203547,62 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
          });
      });
  }
-@@ -622,17 +804,113 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
+ 
++#if USE(SUMMIT)
++static WTF::String compiledPartDigest(const MappedData& list)
++{
++    auto& metaData = list.metaData;
++    auto file = list.data.span();
++    // Each size by itself first: their sum may overflow in a damaged header.
++    for (auto size : { metaData.sourceSize, metaData.actionsSize, metaData.urlFiltersBytecodeSize, metaData.topURLFiltersBytecodeSize, metaData.frameURLFiltersBytecodeSize }) {
++        if (size > file.size())
++            return { };
++    }
++    if (metaData.version != ContentRuleListStore::CurrentContentRuleListFileVersion || metaData.fileSize() != file.size())
++        return { };
++    auto digest = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
++    // The source is only read to compile the list again.
++    digest->addBytes(file.first(headerSize(metaData.version)));
++    digest->addBytes(file.subspan(headerSize(metaData.version) + metaData.sourceSize));
++    return digest->toHexString();
++}
++
++WTF::String ContentRuleListStore::compiledPartDigestSummit(const WTF::String& filePath)
++{
++    ASSERT(!RunLoop::isMain());
++    auto list = openAndMapContentRuleList(filePath);
++    return list ? compiledPartDigest(*list) : WTF::String();
++}
++
++void ContentRuleListStore::lookupKeptContentRuleListFileSummit(WTF::String&& filePath, WTF::String&& identifier, WTF::String&& digest, CompletionHandler<void(RefPtr<API::ContentRuleList>)>&& completionHandler)
++{
++    ASSERT(RunLoop::isMain());
++    // Not behind what is being compiled.
++    static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("Summit kept content rule lists"_s, WorkQueue::QOS::UserInitiated));
++    queue.get()->dispatch([filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), digest = WTF::move(digest).isolatedCopy(), completionHandler = WTF::move(completionHandler)]() mutable {
++        auto list = openAndMapContentRuleList(filePath);
++        if (list && (digest.isEmpty() || compiledPartDigest(*list) != digest || !validateContentRuleListActionsMatchingEverything(identifier, list->data, list->metaData)))
++            list = std::nullopt;
++        RunLoop::mainSingleton().dispatch([filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), list = WTF::move(list), completionHandler = WTF::move(completionHandler)]() mutable {
++            if (!list)
++                return completionHandler(nullptr);
++            finishExtension(WTF::move(identifier), filePath, WTF::move(*list), [completionHandler = WTF::move(completionHandler)](RefPtr<API::ContentRuleList> list, std::error_code) mutable {
++                completionHandler(WTF::move(list));
++            });
++        });
++    });
++}
++
++void ContentRuleListStore::dispatchSummit(Function<void()>&& function)
++{
++    m_workQueue->dispatch(WTF::move(function));
++}
++#endif
++
+ void ContentRuleListStore::getAvailableContentRuleListIdentifiers(CompletionHandler<void(WTF::Vector<WTF::String>&&)> completionHandler)
+ {
+     ASSERT(RunLoop::isMain());
+@@ -622,17 +858,113 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
      compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::Yes, WTF::move(completionHandler));
  }
  
@@ -203651,7 +203716,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
      }
  
      m_workQueue->dispatch([protectedThis = Ref { *this }, filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), json = WTF::move(json).isolatedCopy(), parsedRules = crossThreadCopy(WTF::move(parsedRules).value()), storePath = m_storePath.isolatedCopy(), completionHandler = WTF::move(completionHandler), cssSelectorsAllowed] () mutable {
-@@ -657,9 +935,8 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
+@@ -657,9 +989,8 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
              return;
          }
  
@@ -203663,6 +203728,27 @@ index 7041da0725473afb0f2d30179e9c4df399961872..925d66838005496e50ddbe3779d265bd
          });
      });
  }
+diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.h b/Source/WebKit/UIProcess/API/APIContentRuleListStore.h
+index 6900bc853a831945f20d679385f534bbdf1e1367..898fe793ba88c7047e7c43c0f1d350b7619dd1f7 100644
+--- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.h
++++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.h
+@@ -69,6 +69,16 @@ public:
+     void lookupContentRuleListFile(WTF::String&& filePath, WTF::String&& identifier, WebCore::ContentExtensions::CSSSelectorsAllowed, CompletionHandler<void(RefPtr<API::ContentRuleList>, std::error_code)>);
+     void removeContentRuleListFile(WTF::String&& filePath, CompletionHandler<void(std::error_code)>);
+ 
++#if USE(SUMMIT)
++    // A list that was compiled in an earlier run and is to be used as it is: what compiledPartDigestSummit() said of the
++    // file then has to be right for it now. Otherwise the handler gets no list; nothing is compiled.
++    void lookupKeptContentRuleListFileSummit(WTF::String&& filePath, WTF::String&& identifier, WTF::String&& digest, CompletionHandler<void(RefPtr<API::ContentRuleList>)>&&);
++    // Null for a file that is no whole list of this version. Takes a moment; not on the main thread.
++    static WTF::String compiledPartDigestSummit(const WTF::String& filePath);
++    // After the compilations and removals asked for before it, on their queue.
++    void dispatchSummit(Function<void()>&&);
++#endif
++
+     void getAvailableContentRuleListIdentifiers(CompletionHandler<void(WTF::Vector<WTF::String>&&)>);
+ 
+     // For testing only.
 diff --git a/Source/WebKit/UIProcess/API/APIContentWorld.cpp b/Source/WebKit/UIProcess/API/APIContentWorld.cpp
 index 1b5007fb56993d802f22a94ec9b72e598238a516..636f41c75096a173ac26cb7786c66ccfabd19cf3 100644
 --- a/Source/WebKit/UIProcess/API/APIContentWorld.cpp
@@ -218480,7 +218566,7 @@ index f9cf3ee767a00aeca76c4cb02f486b070e4576af..7314afcd0dd83b12b80ac2a5420237e5
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp
-index 31d2532db6d358442cd79e83239f7708ea7ad6e4..a604481cf50a4190dd0c9c03bbdca51064981390 100644
+index 31d2532db6d358442cd79e83239f7708ea7ad6e4..630677b2603c9ec22f8d5076771762cdf5c545ff 100644
 --- a/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/API/WebExtensionContextAPIDeclarativeNetRequest.cpp
 @@ -29,14 +29,55 @@
@@ -218600,7 +218686,7 @@ index 31d2532db6d358442cd79e83239f7708ea7ad6e4..a604481cf50a4190dd0c9c03bbdca510
 -    const auto ruleIDsToDeleteVector = WTF::move(ruleIDsToDeleteVectorMoveIn);
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +    if (RefPtr owner = privateSplitOwner()) {
-+        owner->declarativeNetRequestUpdateDynamicRules(WTF::move(rulesToAddJSON), WTF::move(ruleIDsToDeleteVector), WTF::move(completionHandler));
++        owner->declarativeNetRequestUpdateDynamicRules(WTF::move(rulesToAddJSON), WTF::move(ruleIDsToDeleteVector), trackBackgroundTaskHaiku(WTF::move(completionHandler)));
 +        return;
 +    }
 +#endif
@@ -218682,7 +218768,7 @@ index 31d2532db6d358442cd79e83239f7708ea7ad6e4..a604481cf50a4190dd0c9c03bbdca510
 -    const auto ruleIDsToDeleteVector = WTF::move(ruleIDsToDeleteVectorMoveIn);
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +    if (RefPtr owner = privateSplitOwner()) {
-+        owner->declarativeNetRequestUpdateSessionRules(WTF::move(rulesToAddJSON), WTF::move(ruleIDsToDeleteVector), WTF::move(completionHandler));
++        owner->declarativeNetRequestUpdateSessionRules(WTF::move(rulesToAddJSON), WTF::move(ruleIDsToDeleteVector), trackBackgroundTaskHaiku(WTF::move(completionHandler)));
 +        return;
 +    }
 +#endif
@@ -239406,7 +239492,7 @@ index 0000000000000000000000000000000000000000..b79cbfbf206d2281813491e540edc996
 +
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..699daf3cbe4a61d866e922832cbf18e6c6544344
+index 0000000000000000000000000000000000000000..edae0977ecaaef7f0e74ea04db463968083a773d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIDeclarativeNetRequestHaiku.cpp
 @@ -0,0 +1,630 @@
@@ -239469,7 +239555,7 @@ index 0000000000000000000000000000000000000000..699daf3cbe4a61d866e922832cbf18e6
 +{
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +    if (RefPtr owner = privateSplitOwner()) {
-+        owner->declarativeNetRequestUpdateEnabledRulesets(rulesetIdentifiersToEnable, rulesetIdentifiersToDisable, WTF::move(completionHandler));
++        owner->declarativeNetRequestUpdateEnabledRulesets(rulesetIdentifiersToEnable, rulesetIdentifiersToDisable, trackBackgroundTaskHaiku(WTF::move(completionHandler)));
 +        return;
 +    }
 +#endif
@@ -250537,10 +250623,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c245d0ab15b
+index 0000000000000000000000000000000000000000..4d6e40e1b93577214f69a5780fff50574e1b99ed
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,620 @@
+@@ -0,0 +1,1123 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -250558,6 +250644,10 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +#include "WebExtensionUtilities.h"
 +#include <algorithm>
 +#include <cmath>
++#include <pal/crypto/CryptoDigest.h>
++#include <wtf/FileHandle.h>
++#include <wtf/FileSystem.h>
++#include <wtf/HexNumber.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/text/StringBuilder.h>
 +#include <wtf/RunLoop.h>
@@ -250641,23 +250731,344 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +    return patterns;
 +}
 +
-+void translateRules(Vector<RulesetSource>&& input, bool reportMatchedRules, std::optional<Vector<String>>&& hostAccessPatterns, CompletionHandler<void(Translation&&)>&& completion)
++// Compiled lists are kept between starts (#1072): uBlock Origin Lite's take minutes to compile, and until then it
++// blocks nothing. A list is one file, "...data.<UUID>", and "...data.<key>.json" beside it says which it is and what
++// else the translation gave. The key is a digest of everything that is compiled, so a list that no longer fits has
++// another key and is never found. Session rules are gone at a start: the list without them (the key ends in "-0") is
++// kept beside the last one with them.
++//
++// This has to go up when the same rules are translated differently (WebExtensionDeclarativeNetRequestRulesHaiku.cpp).
++constexpr unsigned translationVersion = 1;
++constexpr auto withoutSessionRules = "-0"_s;
++constexpr auto keptInfoSuffix = ".json"_s;
++
++struct KeptList {
++    String file;
++    String digest;
++    // Which rules were chosen when it was made (RulesKeys::choices).
++    String choices;
++    size_t staticRuleCount { 0 };
++    HashSet<double> session, dynamic;
++    // As hostAccessRequestPatterns().
++    std::optional<Vector<String>> hosts;
++    double time { 0 };
++    KeptList isolatedCopy() &&
++    {
++        file = WTF::move(file).isolatedCopy();
++        digest = WTF::move(digest).isolatedCopy();
++        choices = WTF::move(choices).isolatedCopy();
++        if (hosts)
++            hosts = crossThreadCopy(WTF::move(*hosts));
++        return WTF::move(*this);
++    }
++};
++// The list without the session's rules, compiled for the next start.
++struct SpareList {
++    String rulesKey;
++    String json;
++    KeptList list;
++};
++struct Prepared {
++    Translation translation { makeUnexpected(nullString()) };
++    // The rules without the session's, and with them. The second is empty for a list that is not to be kept (rules for
++    // named tabs: their numbers are this run's).
++    String rulesKey, key, choices;
++    // The list was compiled before: there is no translation then.
++    std::optional<KeptList> kept;
++    // When no list without the session's rules is kept yet.
++    std::optional<SpareList> spare;
++    std::optional<Vector<String>> hosts;
++};
++
++String keptInfoPath(const String& basePath, StringView key)
++{
++    return makeString(basePath, '.', key, keptInfoSuffix);
++}
++
++std::optional<KeptList> readKeptList(const String& basePath, const String& infoPath)
++{
++    auto bytes = FileSystem::readEntireFile(infoPath.impl());
++    RefPtr value = bytes ? JSON::Value::parseJSON(String::fromUTF8(bytes->span())) : nullptr;
++    RefPtr info = value ? value->asObject() : nullptr;
++    if (!info)
++        return std::nullopt;
++    KeptList list;
++    // Only ever a file beside this one.
++    String name = info->getString("file"_s);
++    if (name.contains('/') || name.contains('\\') || !name.startsWith(makeString(String(FileSystem::pathFileName(basePath.impl())), '.')))
++        return std::nullopt;
++    list.file = FileSystem::pathByAppendingComponent(String(FileSystem::parentPath(basePath.impl())), name);
++    list.digest = info->getString("digest"_s);
++    list.choices = info->getString("choices"_s);
++    auto count = info->getDouble("staticRules"_s);
++    list.time = info->getDouble("time"_s).value_or(0);
++    if (list.digest.isEmpty() || !count || *count < 0)
++        return std::nullopt;
++    list.staticRuleCount = static_cast<size_t>(*count);
++    auto numbers = [&](ASCIILiteral key, HashSet<double>& result) {
++        RefPtr array = info->getArray(key);
++        if (!array)
++            return false;
++        for (Ref item : *array) {
++            auto number = item->asDouble();
++            // What a hash set of numbers cannot hold.
++            if (!number || !HashSet<double>::isValidValue(*number))
++                return false;
++            result.add(*number);
++        }
++        return true;
++    };
++    if (!numbers("session"_s, list.session) || !numbers("dynamic"_s, list.dynamic))
++        return std::nullopt;
++    if (info->getValue("hosts"_s)) {
++        RefPtr array = info->getArray("hosts"_s);
++        if (!array)
++            return std::nullopt;
++        list.hosts = Vector<String> { };
++        for (Ref item : *array)
++            list.hosts->append(String(item->asString()));
++    }
++    return list;
++}
++
++// Every list with its rules' key. Not on the main thread, as all of the three below.
++Vector<std::pair<String, KeptList>> keptLists(const String& basePath)
++{
++    Vector<std::pair<String, KeptList>> lists;
++    auto prefix = makeString(String(FileSystem::pathFileName(basePath.impl())), '.');
++    for (auto& entry : FileSystem::listDirectory(FileSystem::parentPath(basePath.impl()).get())) {
++        String name { entry.get() };
++        if (!name.startsWith(prefix) || !name.endsWith(keptInfoSuffix))
++            continue;
++        auto key = name.substring(prefix.length(), name.length() - prefix.length() - keptInfoSuffix.length());
++        if (auto list = readKeptList(basePath, keptInfoPath(basePath, key)))
++            lists.append({ WTF::move(key), WTF::move(*list) });
++    }
++    return lists;
++}
++
++void keepList(const String& basePath, const String& key, const KeptList& list)
++{
++    auto digest = API::ContentRuleListStore::compiledPartDigestSummit(list.file);
++    if (digest.isNull())
++        return;
++    auto numbers = [](const HashSet<double>& identifiers) {
++        Ref array = JSON::Array::create();
++        for (auto identifier : identifiers)
++            array->pushDouble(identifier);
++        return array;
++    };
++    Ref info = JSON::Object::create();
++    info->setString("file"_s, FileSystem::pathFileName(list.file.impl()));
++    info->setString("digest"_s, digest.impl());
++    info->setString("choices"_s, list.choices.impl());
++    info->setDouble("staticRules"_s, list.staticRuleCount);
++    info->setDouble("time"_s, WallTime::now().secondsSinceEpoch().value());
++    info->setArray("session"_s, numbers(list.session));
++    info->setArray("dynamic"_s, numbers(list.dynamic));
++    if (list.hosts) {
++        Ref hosts = JSON::Array::create();
++        for (auto& host : *list.hosts)
++            hosts->pushString(host.impl());
++        info->setArray("hosts"_s, WTF::move(hosts));
++    }
++    auto json = makeUTF8CString(String(info->toJSONString()));
++    // A file that is cut short, or whose list is, only costs another compilation.
++    auto path = keptInfoPath(basePath, key);
++    auto temporary = makeString(path, ".new"_s);
++    if (FileSystem::overwriteEntireFile(temporary.impl(), byteCast<uint8_t>(json.span())) != json.length() || !FileSystem::moveFile(temporary.impl(), path.impl()))
++        FileSystem::deleteFile(temporary.impl());
++}
++
++// Removes what no list of these rules needs, also what earlier runs left behind. On the store's queue: nothing is
++// being compiled for this extension then. inUse: files of lists that are not kept.
++void removeOtherLists(const String& basePath, const String& key, const Vector<String>& inUse)
++{
++    HashSet<String> needed;
++    auto need = [&](const String& infoKey, const KeptList& list) {
++        needed.add(String(FileSystem::pathFileName(keptInfoPath(basePath, infoKey).impl())));
++        needed.add(String(FileSystem::pathFileName(list.file.impl())));
++    };
++    auto session = key.reverseFind('-');
++    auto rules = session == notFound ? String() : key.left(session);
++    std::optional<std::pair<String, KeptList>> newestWithSession;
++    for (auto& [other, list] : keptLists(basePath)) {
++        if (rules.isEmpty() || !other.startsWith(makeString(rules, '-')))
++            continue;
++        if (other == key || other.endsWith(withoutSessionRules))
++            need(other, list);
++        else if (key.endsWith(withoutSessionRules) && (!newestWithSession || newestWithSession->second.time < list.time))
++            newestWithSession = { other, list };
++    }
++    if (newestWithSession)
++        need(newestWithSession->first, newestWithSession->second);
++    for (auto& path : inUse)
++        needed.add(String(FileSystem::pathFileName(path.impl())));
++    auto directory = String(FileSystem::parentPath(basePath.impl()));
++    auto prefix = String(FileSystem::pathFileName(basePath.impl()));
++    for (auto& entry : FileSystem::listDirectory(directory.impl())) {
++        String name { entry.get() };
++        // The second: what a compilation that was cut off has written (compiledToFile()).
++        if ((name.startsWith(prefix) || name.startsWith("ContentRuleList"_s)) && !needed.contains(name))
++            FileSystem::deleteFile(String(FileSystem::pathByAppendingComponent(directory, name)).impl());
++    }
++}
++
++struct RulesKeys {
++    // Everything a list is made of, without the session's rules; those by themselves ("-0": none).
++    String rules;
++    String session { withoutSessionRules };
++    // Only what the person or the extension chooses: the rulesets that are on, the rules in them that are off, and the
++    // dynamic rules. An update of the extension leaves it as it is.
++    String choices;
++};
++
++RulesKeys keysOfRules(const Vector<RulesetSource>& sources, bool reportMatchedRules, const std::optional<Vector<String>>& hosts)
++{
++    using Digest = PAL::Crypto::CryptoDigest;
++    auto rules = Digest::create(Digest::Algorithm::SHA_256), choices = Digest::create(Digest::Algorithm::SHA_256);
++    auto addNumber = [](Digest& digest, double number) { digest.addBytes(asByteSpan(number)); };
++    auto addText = [&](Digest& digest, const String& text) {
++        addNumber(digest, text.length());
++        addNumber(digest, text.is8Bit());
++        if (text.is8Bit())
++            digest.addBytes(asBytes(text.span8()));
++        else
++            digest.addBytes(asBytes(text.span16()));
++    };
++    addNumber(*rules, translationVersion);
++    addNumber(*rules, API::ContentRuleListStore::CurrentContentRuleListFileVersion);
++    addNumber(*rules, reportMatchedRules);
++    addNumber(*rules, hosts ? hosts->size() : -1);
++    if (hosts) {
++        for (auto& host : *hosts)
++            addText(*rules, host);
++    }
++    RulesKeys keys;
++    for (auto& source : sources) {
++        if (source.identifier == sessionRulesetID) {
++            if (source.json == "[]"_s)
++                continue;
++            auto digest = Digest::create(Digest::Algorithm::SHA_256);
++            digest->addBytes(byteCast<uint8_t>(makeUTF8CString(source.json).span()));
++            keys.session = makeString('-', digest->toHexString().left(32));
++            continue;
++        }
++        addText(*rules, source.json);
++        if (source.identifier == dynamicRulesetID)
++            addText(*choices, source.json);
++        auto disabled = copyToVector(source.disabledRuleIDs);
++        std::ranges::sort(disabled);
++        for (auto* digest : { rules.get(), choices.get() }) {
++            addText(*digest, source.identifier);
++            addNumber(*digest, disabled.size());
++            for (auto identifier : disabled)
++                addNumber(*digest, identifier);
++        }
++    }
++    keys.rules = rules->toHexString().left(32);
++    keys.choices = choices->toHexString().left(32);
++    return keys;
++}
++
++// Kept lists that turned out to be damaged in this run, by their info files. On the main thread.
++HashSet<String>& damagedLists()
++{
++    static NeverDestroyed<HashSet<String>> lists;
++    return lists;
++}
++
++// The rules (as Prepared::rulesKey) of each extension's last load, by its basePath. On the main thread.
++HashMap<String, String>& rulesOfLastLoad()
++{
++    static NeverDestroyed<HashMap<String, String>> rules;
++    return rules;
++}
++
++// Lists that are being compiled to be kept, by their info files. On the main thread.
++HashSet<String>& listsUnderWay()
++{
++    static NeverDestroyed<HashSet<String>> lists;
++    return lists;
++}
++
++// On the main thread. The extension may load its rules again meanwhile (with other session rules), or be switched off.
++void compileSpareList(String&& basePath, String&& identifier, SpareList&& spare)
++{
++    auto key = makeString(spare.rulesKey, withoutSessionRules);
++    if (!listsUnderWay().add(keptInfoPath(basePath, key)).isNewEntry)
++        return;
++    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = WTF::move(basePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), key = WTF::move(key).isolatedCopy(), json = WTF::move(spare.json).isolatedCopy(), list = WTF::move(spare.list).isolatedCopy()]() mutable {
++        bool there = FileSystem::fileExists(keptInfoPath(basePath, key).impl());
++        RunLoop::mainSingleton().dispatch([there, basePath = WTF::move(basePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), key = WTF::move(key).isolatedCopy(), json = WTF::move(json).isolatedCopy(), list = WTF::move(list).isolatedCopy()]() mutable {
++            auto infoPath = keptInfoPath(basePath, key);
++            auto wanted = [](const String& basePath, const String& key) {
++                return makeString(rulesOfLastLoad().get(basePath), withoutSessionRules) == key;
++            };
++            if ((there && !damagedLists().contains(infoPath)) || !wanted(basePath, key)) {
++                listsUnderWay().remove(infoPath);
++                return;
++            }
++            list.file = makeString(basePath, '.', WTF::UUID::createVersion4().toString());
++            auto file = list.file.isolatedCopy();
++            API::ContentRuleListStore::defaultStoreSingleton().compileContentRuleListFile(WTF::move(file), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::No,
++                [wanted, infoPath = WTF::move(infoPath), basePath = WTF::move(basePath), key = WTF::move(key), list = WTF::move(list)](RefPtr<API::ContentRuleList> rules, std::error_code error) mutable {
++                    listsUnderWay().remove(infoPath);
++                    if (error || !rules || !wanted(basePath, key)) {
++                        discardRuleFile(list.file);
++                        return;
++                    }
++                    damagedLists().remove(infoPath);
++                    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = WTF::move(basePath).isolatedCopy(), key = WTF::move(key).isolatedCopy(), list = WTF::move(list).isolatedCopy()] {
++                        keepList(basePath, key, list);
++                    });
++                });
++        });
++    });
++}
++
++// basePath: where lists are kept. beforeHandler, when no rules are in force yet: gets the last list there was, if this one has
++// to be compiled, and may never be called.
++void prepareRules(Vector<RulesetSource>&& input, bool reportMatchedRules, std::optional<Vector<String>>&& hostAccessPatterns, String&& basePath, String&& identifier, Function<void(KeptList&&)>&& beforeHandler, CompletionHandler<void(Prepared&&)>&& completion)
 +{
 +    static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("WebKit DNR translation"_s));
 +    Vector<RulesetSource> sources;
 +    for (auto& source : input)
 +        sources.append({ source.identifier.isolatedCopy(), source.json.isolatedCopy(), WTF::move(source.disabledRuleIDs) });
-+    // The completion owns engine references on main. Move it through this
-+    // worker without invoking or copying it, and destroy it only on main.
++    // The completion and beforeHandler own engine references on main. Move them through
++    // this worker without invoking or copying them, and destroy them only on main.
 +    if (hostAccessPatterns) {
 +        for (auto& pattern : *hostAccessPatterns)
 +            pattern = pattern.isolatedCopy();
 +    }
-+    queue.get()->dispatch([sources = WTF::move(sources), reportMatchedRules, hostAccessPatterns = WTF::move(hostAccessPatterns), completion = WTF::move(completion)]() mutable {
++    // In an order of its own: the permissions are in a hash map.
++    if (hostAccessPatterns)
++        std::ranges::sort(*hostAccessPatterns, WTF::codePointCompareLessThan);
++    HashSet<String> damaged;
++    for (auto& path : damagedLists())
++        damaged.add(path.isolatedCopy());
++    queue.get()->dispatch([sources = WTF::move(sources), reportMatchedRules, hostAccessPatterns = WTF::move(hostAccessPatterns), basePath = WTF::move(basePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), beforeHandler = WTF::move(beforeHandler), damaged = WTF::move(damaged), completion = WTF::move(completion)]() mutable {
++        Prepared prepared;
++        auto reply = [&] {
++            if (hostAccessPatterns)
++                prepared.hosts = crossThreadCopy(*hostAccessPatterns);
++            RunLoop::mainSingleton().dispatch([beforeHandler = WTF::move(beforeHandler), completion = WTF::move(completion), prepared = WTF::move(prepared)]() mutable {
++                completion(WTF::move(prepared));
++            });
++        };
++        auto usable = [&](const KeptList& list) {
++            // Never more than the extension may do now.
++            if (!hostAccessPatterns)
++                return true;
++            return list.hosts && std::ranges::all_of(*list.hosts, [&](auto& host) { return hostAccessPatterns->contains(host); });
++        };
++        bool withSession = true;
 +        auto translate = [&](std::optional<double> tab) -> Translation {
 +            Vector<WebExtensionDeclarativeNetRequestRulesetHaiku> rulesets;
 +            size_t length = 0;
 +            for (auto& source : sources) {
++                if (!withSession && source.identifier == sessionRulesetID)
++                    continue;
 +                if (source.json.length() > maximumSourceLength - length)
 +                    return makeUnexpected("DNR ruleset source size limit exceeded."_s);
 +                length += source.json.length();
@@ -250670,6 +251081,63 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +            }
 +            return translateDeclarativeNetRequestRulesHaiku(rulesets, { }, reportMatchedRules, hostAccessPatterns, tab);
 +        };
++        auto makeSpare = [&](const RulesKeys& keys) -> std::optional<SpareList> {
++            withSession = false;
++            auto translation = translate(std::nullopt);
++            withSession = true;
++            if (!translation || !translation->ruleCount)
++                return std::nullopt;
++            SpareList spare { keys.rules.isolatedCopy(), WTF::move(translation->json).isolatedCopy(), { } };
++            spare.list.choices = keys.choices.isolatedCopy();
++            spare.list.dynamic = translation->identifiers.take(String(dynamicRulesetID));
++            for (auto& entry : translation->identifiers)
++                spare.list.staticRuleCount += entry.value.size();
++            if (hostAccessPatterns)
++                spare.list.hosts = crossThreadCopy(*hostAccessPatterns);
++            return spare;
++        };
++        RulesKeys keys;
++        bool needsSpare = false;
++        if (!basePath.isEmpty()) {
++            keys = keysOfRules(sources, reportMatchedRules, hostAccessPatterns);
++            auto spareInfoPath = keptInfoPath(basePath, makeString(keys.rules, withoutSessionRules));
++            needsSpare = keys.session != withoutSessionRules && (damaged.contains(spareInfoPath) || !FileSystem::fileExists(spareInfoPath.impl()));
++            // Copies: the reply takes them to the main thread while these are still here.
++            prepared.rulesKey = keys.rules.isolatedCopy();
++            prepared.key = makeString(keys.rules, keys.session);
++            prepared.choices = keys.choices.isolatedCopy();
++            auto infoPath = keptInfoPath(basePath, prepared.key);
++            if (!damaged.contains(infoPath)) {
++                if (auto list = readKeptList(basePath, infoPath)) {
++                    prepared.kept = WTF::move(*list).isolatedCopy();
++                    reply();
++                    if (!needsSpare)
++                        return;
++                    // The extension has set the same session rules as last time before the list for the next start was ready.
++                    if (auto spare = makeSpare(keys)) {
++                        RunLoop::mainSingleton().dispatch([basePath = WTF::move(basePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), spare = WTF::move(*spare)]() mutable {
++                            compileSpareList(WTF::move(basePath), WTF::move(identifier), WTF::move(spare));
++                        });
++                    }
++                    return;
++                }
++            }
++            if (beforeHandler) {
++                std::optional<KeptList> before;
++                // Only one without session rules: those of the last run have ended with it. And only one with the same
++                // choices: a site where the person switched a blocker off must not be blocked again.
++                for (auto& [key, list] : keptLists(basePath)) {
++                    if (key.endsWith(withoutSessionRules) && list.choices == keys.choices && usable(list) && !damaged.contains(keptInfoPath(basePath, key)) && (!before || before->time < list.time))
++                        before = WTF::move(list).isolatedCopy();
++                }
++                // Now: it takes a while to translate the rules, too.
++                if (before) {
++                    RunLoop::mainSingleton().dispatch([beforeHandler = WTF::move(beforeHandler), before = WTF::move(*before)]() mutable {
++                        beforeHandler(WTF::move(before));
++                    });
++                }
++            }
++        }
 +        auto result = translate(std::nullopt);
 +        // A list for each tab session rules name, with the rules that apply there.
 +        for (size_t index = 0; result && index < result->tabs.size(); ++index) {
@@ -250694,12 +251162,47 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +            for (auto& entry : result->identifiers)
 +                value.identifiers.add(entry.key.isolatedCopy(), WTF::move(entry.value));
 +            isolated = WTF::move(value);
++            // A list for named tabs is this run's only.
++            if (!result->tabs.isEmpty())
++                prepared.key = { };
 +        }
-+        RunLoop::mainSingleton().dispatch([completion = WTF::move(completion), result = WTF::move(isolated)]() mutable {
-+            completion(WTF::move(result));
-+        });
++        if (isolated && needsSpare)
++            prepared.spare = makeSpare(keys);
++        prepared.translation = WTF::move(isolated);
++        reply();
 +    });
 +}
++// Loads of an extension's rules that wait for an answer. One that a newer load overtakes has not failed: its rules are
++// in the newer one, too, which answers for both. (As a failure it would take the change back that it was made for, and
++// extensions change dynamic and session rules at the same time.) On the main thread.
++struct RuleLoads {
++    uint64_t newest { 0 };
++    Vector<CompletionHandler<void(bool)>> waiting;
++};
++HashMap<WebExtensionContextIdentifier, RuleLoads>& ruleLoads()
++{
++    static NeverDestroyed<HashMap<WebExtensionContextIdentifier, RuleLoads>> loads;
++    return loads;
++}
++
++CompletionHandler<void(bool)> answerWithNewestLoad(WebExtensionContextIdentifier identifier, CompletionHandler<void(bool)>&& completion)
++{
++    static uint64_t lastLoad;
++    auto load = ++lastLoad;
++    auto& loads = ruleLoads().add(identifier, RuleLoads { }).iterator->value;
++    loads.newest = load;
++    loads.waiting.append(WTF::move(completion));
++    return [identifier, load](bool success) {
++        auto loads = ruleLoads().find(identifier);
++        if (loads == ruleLoads().end() || loads->value.newest != load)
++            return;
++        auto waiting = std::exchange(loads->value.waiting, { });
++        ruleLoads().remove(loads);
++        for (auto& completion : waiting)
++            completion(success);
++    };
++}
++
 +using TabRuleLists = std::pair<HashMap<double, RefPtr<API::ContentRuleList>>, Vector<String>>;
 +
 +struct TabRulesCompilation {
@@ -250749,7 +251252,7 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +{
 +#if USE(SUMMIT) && USE(SUMMIT_EXTENSIONS)
 +    if (RefPtr owner = privateSplitOwner()) {
-+        owner->declarativeNetRequestStaticRulesHaiku(WTF::move(method), WTF::move(argumentsJSON), WTF::move(completionHandler));
++        owner->declarativeNetRequestStaticRulesHaiku(WTF::move(method), WTF::move(argumentsJSON), trackBackgroundTaskHaiku(WTF::move(completionHandler)));
 +        return;
 +    }
 +#endif
@@ -250937,9 +251440,15 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +#if USE(SUMMIT)
 +    refreshPrivateSplitRules();
 +#endif
-+    discardRuleFile(std::exchange(m_nativeDNRRuleFile, { }));
++    // The list stays for the next load, unless this storage is the run's only.
++    m_nativeDNRRuleFile = { };
 +    for (auto& file : std::exchange(m_nativeDNRTabRuleFiles, { }))
 +        discardRuleFile(file);
++    if (auto& basePath = m_declarativeNetRequestContentRuleListFilePath; !storageIsPersistent() && !basePath.isEmpty()) {
++        API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath.isolatedCopy()] {
++            removeOtherLists(basePath, { }, { });
++        });
++    }
 +}
 +
 +bool WebExtensionContext::nativeDeclarativeNetRequestAllowed()
@@ -250962,6 +251471,9 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +        completion(false);
 +        return;
 +    }
++    // Compiling can take longer than a background may be idle. It isn't idle: it waits for the answer, and what it
++    // does after that would be lost.
++    completion = trackBackgroundTaskHaiku(WTF::move(completion));
 +#if USE(SUMMIT)
 +    if (RefPtr owner = privateSplitOwner()) {
 +        if (m_declarativeNetRequestReportsMatchesHaiku && !owner->m_declarativeNetRequestReportsMatchesHaiku) {
@@ -250974,6 +251486,7 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +        return;
 +    }
 +#endif
++    completion = answerWithNewestLoad(identifier(), WTF::move(completion));
 +    RELEASE_ASSERT(++m_nativeDNRLoadGeneration);
 +    auto generation = m_nativeDNRLoadGeneration;
 +    auto loadIdentifier = privilegedIdentifier();
@@ -251035,8 +251548,71 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +        std::optional<Vector<String>> hostAccessPatterns;
 +        if (!hasPermission(WebExtensionPermission::declarativeNetRequest()))
 +            hostAccessPatterns = hostAccessRequestPatterns(*this);
-+        translateRules(WTF::move(*sources), reportMatchedRules, WTF::move(hostAccessPatterns), [this, protectedThis = Ref { *this }, current, fail, regexIDs, completion = WTF::move(completion)](Translation&& translation) mutable {
++        auto basePath = declarativeNetRequestContentRuleListFilePath();
++        auto install = [this](RefPtr<API::ContentRuleList>&& rules, const String& file, TabRuleLists&& tabLists, size_t staticRuleCount) {
++            m_nativeDNRRuleFile = file;
++            m_nativeDNRTabRuleFiles = WTF::move(tabLists.second);
++            m_nativeDNRRules = WTF::move(rules);
++            m_nativeDNRTabRules = WTF::move(tabLists.first);
++            m_nativeDNRStaticRuleCount = staticRuleCount;
++            // addDeclarativeNetRequestRules() also tells the network
++            // processes this list's order and hosts (#366): without that
++            // they apply none of its header actions, and only a controller
++            // added after the rules compiled used to send them (#367).
++            for (Ref controller : userContentControllers())
++                addDeclarativeNetRequestRules(controller);
++#if USE(SUMMIT)
++            refreshPrivateSplitRules();
++#endif
++        };
++        Function<void(KeptList&&)> beforeHandler;
++        if (!m_nativeDNRRules && m_nativeDNRTabRules.isEmpty()) {
++            beforeHandler = [this, protectedThis = Ref { *this }, current](KeptList&& list) {
++                if (!current())
++                    return;
++                API::ContentRuleListStore::defaultStoreSingleton().lookupKeptContentRuleListFileSummit(WTF::move(list.file), uniqueIdentifier().isolatedCopy(), WTF::move(list.digest),
++                    [this, protectedThis = Ref { *this }, current](RefPtr<API::ContentRuleList> rules) {
++                        // The new one may have been quicker.
++                        if (!rules || !current() || m_nativeDNRRules || !m_nativeDNRTabRules.isEmpty() || !m_nativeDNRRuleFile.isEmpty())
++                            return;
++                        m_nativeDNRRules = WTF::move(rules);
++                        for (Ref controller : userContentControllers())
++                            addDeclarativeNetRequestRules(controller);
++#if USE(SUMMIT)
++                        refreshPrivateSplitRules();
++#endif
++                    });
++            };
++        }
++        prepareRules(WTF::move(*sources), reportMatchedRules, WTF::move(hostAccessPatterns), String(basePath), String(uniqueIdentifier()), WTF::move(beforeHandler), [this, protectedThis = Ref { *this }, current, fail, regexIDs, basePath, install, completion = WTF::move(completion)](Prepared&& prepared) mutable {
 +            if (!current()) { completion(false); return; }
++            if (!basePath.isEmpty())
++                rulesOfLastLoad().set(basePath, prepared.rulesKey);
++            if (prepared.kept) {
++                auto file = prepared.kept->file;
++                auto digest = prepared.kept->digest;
++                API::ContentRuleListStore::defaultStoreSingleton().lookupKeptContentRuleListFileSummit(WTF::move(file), uniqueIdentifier().isolatedCopy(), WTF::move(digest),
++                    [this, protectedThis = Ref { *this }, current, regexIDs, basePath, install, key = WTF::move(prepared.key), list = WTF::move(*prepared.kept), completion = WTF::move(completion)](RefPtr<API::ContentRuleList> rules) mutable {
++                        if (!current()) { completion(false); return; }
++                        if (!rules) {
++                            // Damaged: compiled again. Known as such for this run, should the file not go away.
++                            damagedLists().add(keptInfoPath(basePath, key));
++                            loadDeclarativeNetRequestRules(WTF::move(completion));
++                            return;
++                        }
++                        install(WTF::move(rules), list.file, { }, list.staticRuleCount);
++                        m_sessionRulesIDs = WTF::move(list.session);
++                        m_dynamicRulesIDs = WTF::move(list.dynamic);
++                        m_sessionRegexRulesIDsHaiku = WTF::move(regexIDs->session);
++                        m_dynamicRegexRulesIDsHaiku = WTF::move(regexIDs->dynamic);
++                        API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = WTF::move(basePath).isolatedCopy(), key = WTF::move(key).isolatedCopy()] {
++                            removeOtherLists(basePath, key, { });
++                        });
++                        completion(true);
++                    });
++                return;
++            }
++            auto translation = WTF::move(prepared.translation);
 +            if (!translation) { fail(translation.error()); completion(false); return; }
 +            auto sessionIDs = translation->identifiers.take(String(sessionRulesetID));
 +            auto dynamicIDs = translation->identifiers.take(String(dynamicRulesetID));
@@ -251057,22 +251633,33 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +#if USE(SUMMIT)
 +                refreshPrivateSplitRules();
 +#endif
-+                auto oldFile = std::exchange(m_nativeDNRRuleFile, { });
-+                if (oldFile.isEmpty()) { completion(true); return; }
-+                API::ContentRuleListStore::defaultStoreSingleton().removeContentRuleListFile(WTF::move(oldFile),
-+                    [protectedThis = Ref { *this }, current, completion = WTF::move(completion)](std::error_code error) mutable {
-+                        completion(current() && !error);
++                if (!basePath.isEmpty()) {
++                    API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath.isolatedCopy()] {
++                        removeOtherLists(basePath, { }, { });
 +                    });
++                }
++                m_nativeDNRRuleFile = { };
++                completion(true);
 +                return;
 +            }
-+            auto basePath = declarativeNetRequestContentRuleListFilePath();
 +            if (basePath.isEmpty()) { fail("DNR rule cache directory is unavailable."_s); completion(false); return; }
 +            // Every compilation owns a unique path. A stale completion can
 +            // neither overwrite nor delete a newer load's compiled rule file.
 +            // Then each tab session rules name gets its own copy of the rules.
-+            auto finish = [this, protectedThis = Ref { *this }, current, fail, staticRuleCount, sessionIDs = WTF::move(sessionIDs), dynamicIDs = WTF::move(dynamicIDs), regexIDs, completion = WTF::move(completion)](RefPtr<API::ContentRuleList> rules, String path, std::optional<TabRuleLists>&& tabLists) mutable {
++            if (!prepared.key.isEmpty())
++                listsUnderWay().add(keptInfoPath(basePath, prepared.key));
++            auto finish = [this, protectedThis = Ref { *this }, current, fail, install, basePath, staticRuleCount, choices = WTF::move(prepared.choices), key = WTF::move(prepared.key), rulesKey = WTF::move(prepared.rulesKey), hosts = WTF::move(prepared.hosts), spare = WTF::move(prepared.spare), sessionIDs = WTF::move(sessionIDs), dynamicIDs = WTF::move(dynamicIDs), regexIDs, completion = WTF::move(completion)](RefPtr<API::ContentRuleList> rules, String path, std::optional<TabRuleLists>&& tabLists) mutable {
++                if (!key.isEmpty())
++                    listsUnderWay().remove(keptInfoPath(basePath, key));
 +                if (!current() || !tabLists) {
-+                    discardRuleFile(path);
++                    // A newer load, but of the same rules with other session rules (uBlock Origin Lite sets its own
++                    // right after each start): the list took long to compile and will be wanted.
++                    if (rules && tabLists && !key.isEmpty() && rulesOfLastLoad().get(basePath) == rulesKey) {
++                        API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath.isolatedCopy(), key = WTF::move(key).isolatedCopy(), list = KeptList { path, { }, WTF::move(choices), staticRuleCount, WTF::move(sessionIDs), WTF::move(dynamicIDs), WTF::move(hosts) }.isolatedCopy()] {
++                            keepList(basePath, key, list);
++                        });
++                    } else
++                        discardRuleFile(path);
 +                    if (tabLists) {
 +                        for (auto& file : tabLists->second)
 +                            discardRuleFile(file);
@@ -251082,32 +251669,33 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +                    completion(false);
 +                    return;
 +                }
-+                auto oldFile = std::exchange(m_nativeDNRRuleFile, path);
-+                auto oldTabFiles = std::exchange(m_nativeDNRTabRuleFiles, WTF::move(tabLists->second));
-+                m_nativeDNRRules = WTF::move(rules);
-+                m_nativeDNRTabRules = WTF::move(tabLists->first);
++                Vector<String> inUse = tabLists->second;
++                if (!path.isEmpty())
++                    inUse.append(path);
++                damagedLists().remove(keptInfoPath(basePath, key));
++                KeptList list { path, { }, WTF::move(choices), staticRuleCount, sessionIDs, dynamicIDs, WTF::move(hosts) };
++                install(WTF::move(rules), path, WTF::move(*tabLists), staticRuleCount);
 +                m_sessionRulesIDs = WTF::move(sessionIDs);
 +                m_dynamicRulesIDs = WTF::move(dynamicIDs);
 +                m_sessionRegexRulesIDsHaiku = WTF::move(regexIDs->session);
 +                m_dynamicRegexRulesIDsHaiku = WTF::move(regexIDs->dynamic);
-+                m_nativeDNRStaticRuleCount = staticRuleCount;
-+                // addDeclarativeNetRequestRules() also tells the network
-+                // processes this list's order and hosts (#366): without that
-+                // they apply none of its header actions, and only a controller
-+                // added after the rules compiled used to send them (#367).
-+                for (Ref controller : userContentControllers())
-+                    addDeclarativeNetRequestRules(controller);
-+#if USE(SUMMIT)
-+                refreshPrivateSplitRules();
-+#endif
-+                discardRuleFile(WTF::move(oldFile));
-+                for (auto& file : oldTabFiles)
-+                    discardRuleFile(file);
++                API::ContentRuleListStore::defaultStoreSingleton().dispatchSummit([basePath = basePath.isolatedCopy(), key = WTF::move(key).isolatedCopy(), rulesKey = rulesKey.isolatedCopy(), list = WTF::move(list).isolatedCopy(), inUse = crossThreadCopy(WTF::move(inUse))] {
++                    if (!key.isEmpty())
++                        keepList(basePath, key, list);
++                    // With a key that no list has, the one without session rules stays.
++                    removeOtherLists(basePath, key.isEmpty() ? makeString(rulesKey, "-tabs"_s) : key, inUse);
++                });
 +                completion(true);
++                if (spare)
++                    compileSpareList(WTF::move(basePath), uniqueIdentifier().isolatedCopy(), WTF::move(*spare));
 +            };
-+            auto compileTabs = [basePath, identifier = uniqueIdentifier(), tabRules = WTF::move(translation->tabRules), finish = WTF::move(finish)](RefPtr<API::ContentRuleList> rules, String path, bool failed) mutable {
++            auto compileTabs = [current, basePath, identifier = uniqueIdentifier(), tabRules = WTF::move(translation->tabRules), finish = WTF::move(finish)](RefPtr<API::ContentRuleList> rules, String path, bool failed) mutable {
 +                if (failed) {
 +                    finish(nullptr, WTF::move(path), std::nullopt);
++                    return;
++                }
++                if (!current()) {
++                    finish(WTF::move(rules), WTF::move(path), TabRuleLists { });
 +                    return;
 +                }
 +                auto state = std::make_shared<TabRulesCompilation>();
@@ -251127,8 +251715,9 @@ index 0000000000000000000000000000000000000000..bf92907b8bc80dd826a38ce1dd135c24
 +            String path = makeString(basePath, '.', WTF::UUID::createVersion4().toString());
 +            API::ContentRuleListStore::defaultStoreSingleton().compileContentRuleListFile(String(path), uniqueIdentifier().isolatedCopy(), WTF::move(translation->json),
 +                WebCore::ContentExtensions::CSSSelectorsAllowed::No,
-+                [current, path, compileTabs = WTF::move(compileTabs)](RefPtr<API::ContentRuleList> rules, std::error_code error) mutable {
-+                    bool failed = !current() || error || !rules;
++                [path, compileTabs = WTF::move(compileTabs)](RefPtr<API::ContentRuleList> rules, std::error_code error) mutable {
++                    // Not in the call: rules is moved away there.
++                    bool failed = error || !rules;
 +                    compileTabs(WTF::move(rules), path, failed);
 +                });
 +        });
@@ -251993,10 +252582,10 @@ index 0000000000000000000000000000000000000000..71cfd8c1e74bcec7635ec5f99190deea
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ebf3e82206f229f2f68a8d119f995859ee72789
+index 0000000000000000000000000000000000000000..1a15e1bdbf843c128afbb2f4d63f6841f5b49c52
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextPermissionsHaiku.cpp
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,320 @@
 +/*
 + * Copyright (C) 2022-2025 Apple Inc. All rights reserved.
 + *
@@ -252024,6 +252613,7 @@ index 0000000000000000000000000000000000000000..8ebf3e82206f229f2f68a8d119f99585
 +
 +#include "config.h"
 +#include "WebExtensionContext.h"
++#include "APIContentRuleList.h"
 +
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +
@@ -252101,9 +252691,22 @@ index 0000000000000000000000000000000000000000..8ebf3e82206f229f2f68a8d119f99585
 +    bool hostAccessRules = !matchPatterns.isEmpty() && hasPermission(WebExtensionPermission::declarativeNetRequestWithHostAccess())
 +        && !hasPermission(WebExtensionPermission::declarativeNetRequest());
 +    if (isLoaded() && (hostAccessRules || permissions.contains(WebExtensionPermission::declarativeNetRequest()) || permissions.contains(WebExtensionPermission::declarativeNetRequestWithHostAccess()))) {
-+        if (nativeDeclarativeNetRequestAllowed())
++        if (nativeDeclarativeNetRequestAllowed()) {
++            // A list limited to hosts goes at once when there may be fewer of them now, not when the new one is
++            // compiled: that can take minutes (#1072). So does one that had no such limit until now.
++            bool fewerHosts = notification == PermissionNotification::GrantedPermissionMatchPatternsWereRemoved || notification == PermissionNotification::PermissionMatchPatternsWereDenied;
++            bool limitedNow = notification == PermissionNotification::GrantedPermissionsWereRemoved || notification == PermissionNotification::PermissionsWereDenied;
++            if (!hasPermission(WebExtensionPermission::declarativeNetRequest()) && (fewerHosts || limitedNow)) {
++                removeDeclarativeNetRequestRules();
++                m_nativeDNRRules = nullptr;
++                m_nativeDNRTabRules.clear();
++                m_nativeDNRRuleFile = { };
++#if USE(SUMMIT)
++                refreshPrivateSplitRules();
++#endif
++            }
 +            loadDeclarativeNetRequestRules([](bool) { });
-+        else
++        } else
 +            clearNativeDeclarativeNetRequestRules();
 +    }
 +    RefPtr handler = m_nativePermissionChangeHandler;
