@@ -152,6 +152,7 @@ int main()
         };
         ClosedPlace pin { true, "https://pin.example/", "Mail", ClosedPlace::Folder { "Tools", "", "blue" }, {}, 3, "home" };
         ClosedPlace inner { false, "", "", {}, { { "Outer", "red" }, { "", "green" } }, 0, "0a1b2c3d4e5f" };
+        inner.selected = true;
         uint64_t together = 0;
         placed.RecordClosedSession({ at("https://p.example/now", pin) }, false, 0, &together);
         placed.RecordClosedSession({ at("https://g.example/", inner) }, false, 5, &together);
@@ -160,6 +161,10 @@ int main()
         placed.RecordClosedSession({ at("https://w1.example/", pin), at("https://w2.example/", inner), { "https://w3.example/", "" } }, true, 0);
         // As a window that can be opened.
         {
+            ClosedPlace shown;
+            shown.selected = true;
+            CHECK(ReopenedWindow({ { "https://1.example/", "" }, at("https://2.example/", shown), { "https://3.example/", "" } }).selected == 1);
+            CHECK(ReopenedWindow({ { "https://1.example/", "" } }).selected == 0);
             ClosedPlace outer { false, "", "", {}, { { "Outer", "red" } }, 0 }, other { false, "", "", {}, { { "Other", "red" }, { "", "green" } }, 0 };
             const auto window = ReopenedWindow({ at("https://1.example/", pin), at("https://2.example/", { true, "https://2.example/", "", {}, {}, 0 }), at("https://3.example/", pin),
                 at("https://4.example/", outer), at("https://5.example/", inner), at("https://6.example/", inner), at("https://7.example/", other), { "https://8.example/", "" },
@@ -218,7 +223,7 @@ int main()
         // A damaged place costs only the place.
         auto damaged = nlohmann::json::parse(std::ifstream(path));
         auto& broken = damaged.at("closedSessions")[1].at("tabs")[0];
-        broken["pinned"] = "yes"; broken["groups"] = { 1, nullptr }; broken["container"] = -4; broken["pinFolder"] = { 1 }; broken["space"] = 12;
+        broken["pinned"] = "yes"; broken["groups"] = { 1, nullptr }; broken["container"] = -4; broken["pinFolder"] = { 1 }; broken["selected"] = 1; broken["space"] = 12;
         std::ofstream(path) << damaged;
         again = Profile::Load(path, error);
         CHECK(error.empty() && again.closedSessions.size() == 7 && again.closedSessions[3].tabs.front().url == "https://alone.example/" && !place(3, 0));

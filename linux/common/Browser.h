@@ -2105,6 +2105,8 @@ public:
     std::vector<std::string> takeStartPages();
     void openStartPages(Window&, const std::vector<std::string>& pages, size_t from, bool select);
     void selectRestored(Window&, size_t selected);
+    // Its tabs are there: this one shows, and only what is on screen loads.
+    void showRestored(Window&, Tab& shown);
     // Before closing (#729, Closing.cpp): false when there is nothing to
     // ask; then: the person goes on (close again, which asks no more).
     bool askBeforeClosing(Window&, std::function<void()> then);

@@ -81,6 +81,16 @@ void Browser::openStartPages(Window& window, const std::vector<std::string>& pag
         window.select(*first);
 }
 
+void Browser::showRestored(Window& window, Tab& shown)
+{
+    window.fRestoring = false;
+    window.select(shown);
+    // Selected before: its page, and those tiled with it.
+    for (const auto& tab : window.tabs())
+        if (window.onScreen(*tab))
+            ensurePage(*tab);
+}
+
 void Browser::selectRestored(Window& window, size_t selected)
 {
     window.fRestoring = false;
@@ -89,11 +99,7 @@ void Browser::selectRestored(Window& window, size_t selected)
     const auto pages = takeStartPages();
     if (!fProfile.startUnloaded) {
         Tab& shown = selected < window.tabs().size() ? *window.tabs()[selected] : *window.tabs().front();
-        window.select(shown);
-        // Selected before: its page, and those tiled with it.
-        for (const auto& tab : window.tabs())
-            if (window.onScreen(*tab))
-                ensurePage(*tab);
+        showRestored(window, shown);
         openStartPages(window, pages, 0, false);
         return;
     }

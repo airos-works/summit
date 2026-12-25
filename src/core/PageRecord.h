@@ -33,6 +33,8 @@ struct ClosedPlace {
     // with spaces opens it in that one if it is still there (HasSpace), else
     // in the space on show.
     std::string space {};
+    // In a closed window: the tab it showed.
+    bool selected = false;
     bool operator==(const ClosedPlace&) const = default;
 };
 // A page in history, a tab or a bookmark (Profile).

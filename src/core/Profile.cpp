@@ -295,6 +295,7 @@ static void EncodePlace(json& item, const ClosedPlace& place)
     for (const auto& group : place.groups) item["groups"].push_back({{"title", group.title}, {"color", group.color}});
     if (place.container) item["container"] = place.container;
     if (!place.space.empty()) item["space"] = place.space;
+    if (place.selected) item["selected"] = true;
 }
 
 static std::shared_ptr<const ClosedPlace> DecodePlace(const json& item)
@@ -317,6 +318,7 @@ static std::shared_ptr<const ClosedPlace> DecodePlace(const json& item)
     if (auto container = item.find("container"); container != item.end() && container->is_number_unsigned()
         && container->get<uint64_t>() <= UINT32_MAX) place.container = container->get<uint32_t>();
     place.space = text(item, "space");
+    if (auto selected = item.find("selected"); selected != item.end() && selected->is_boolean()) place.selected = selected->get<bool>();
     return CheckedPlace(std::move(place));
 }
 
@@ -2956,6 +2958,7 @@ WindowSession ReopenedWindow(std::vector<PageRecord> tabs)
         const ClosedPlace place = tabs[i].closedPlace ? *tabs[i].closedPlace : ClosedPlace {};
         session.containers.push_back(place.container);
         session.tabSpaces.push_back(place.space);
+        if (place.selected) session.selected = i;
         // Pinned tabs come first, as everywhere.
         if (place.pinned && session.pinned == i) {
             ++session.pinned;

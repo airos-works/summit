@@ -4017,7 +4017,9 @@ void Browser::closeWindow(Window& window)
         for (auto& tab : window.tabs()) {
             if (!tab->unrecorded()) {
                 pages.push_back(closedPage(*tab));
-                pages.back().closedPlace = std::make_shared<const summit::ClosedPlace>(window.closedPlace(*tab));
+                auto place = window.closedPlace(*tab);
+                place.selected = tab.get() == window.selected();
+                pages.back().closedPlace = std::make_shared<const summit::ClosedPlace>(std::move(place));
                 containers.push_back(tab->fContainer);
             }
         }
@@ -5689,13 +5691,21 @@ std::vector<Tab*> Browser::reopen(const ClosedSession& session, Window* window)
         if (!made)
             return { };
         std::vector<Tab*> tabs;
+        size_t selected = 0;
+        // As a session's window at the start: the tab it showed loads, the
+        // others when they are selected (#1246).
+        made->beginRestoring();
         for (auto& page : session.tabs) {
+            if (page.closedPlace && page.closedPlace->selected)
+                selected = tabs.size();
             // In its container again (#634), unless that is gone.
-            tabs.push_back(&openTab(*made, page.url, tabs.empty(), 0, closedContainer(page.closedWindowTabID), page.sessionState));
+            tabs.push_back(&made->newTab(page.url, false, nullptr, 0, closedContainer(page.closedWindowTabID), page.title, page.sessionState));
             restoreName(*tabs.back(), page);
             if (page.closedPlace)
                 made->restorePlace(*tabs.back(), *page.closedPlace, tabs.size() - 1);
         }
+        if (!tabs.empty())
+            showRestored(*made, *tabs[selected]);
         return tabs;
     }
     if (window)
