@@ -176,7 +176,7 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
         }) { Text("Translate") }
         TextButton(onClick = {
           if (browser.speech.speaking) browser.speech.stop()
-          else browser.speech.read(geometry.text, offline = tab.private || tab.tor || tab.visit != null) {
+          else browser.speech.read(geometry.text, geometry.language, offline = tab.private || tab.tor || tab.visit != null) {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
           }
         }) { Text(if (browser.speech.speaking) "Stop reading" else "Read aloud") }

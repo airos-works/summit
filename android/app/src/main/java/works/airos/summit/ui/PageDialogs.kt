@@ -44,12 +44,24 @@ import works.airos.summit.browser.Browser
 import works.airos.summit.browser.FormResends
 import works.airos.summit.browser.HomeScreen
 import works.airos.summit.browser.PageTranslation
+import works.airos.summit.browser.Speech
 import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
 private fun copy(context: android.content.Context, label: String, text: String) {
   context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
 }
+
+/** Text whose language no voice of the device speaks (#1125). */
+@Composable
+internal fun MissingVoiceDialog(speech: Speech, missing: Speech.Missing) = AlertDialog(
+  onDismissRequest = { speech.answer(missing, false) },
+  title = { Text("No ${missing.language} voice") },
+  text = { Text((if (missing.offline) "This device has no ${missing.language} voice that works without the internet, and Summit sends no text of private tabs to a voice service."
+    else "This device has no voice for ${missing.language}.") + " You can add one in Android\u2019s settings.") },
+  confirmButton = { TextButton(onClick = { speech.openSettings(missing) }) { Text("Voice Settings") } },
+  dismissButton = { TextButton(onClick = { speech.answer(missing, true) }) { Text("Read Anyway") } },
+)
 
 /** A form that would be sent again (#912). Enter on a keyboard means Cancel too. */
 @Composable
@@ -72,6 +84,7 @@ internal fun FormResendDialog(browser: Browser, question: FormResends.Question) 
 internal fun PageDialogs(browser: Browser) {
   val tab = browser.selected
   val hidden = tab == null || (tab.private && browser.privateLocked)
+  browser.speech.missing?.let { MissingVoiceDialog(browser.speech, it) }
   browser.source?.let { source ->
     if (source.tab !== tab || hidden) LaunchedEffect(source) { browser.source = null }
     else SourceScreen(source) { browser.source = null }

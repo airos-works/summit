@@ -25,6 +25,8 @@ class TextSelection internal constructor(
   /** Where the selection is: its text, the bottom corners of its start and end, and its bounds. */
   class Geometry(json: JSONObject) {
     val text: String = json.optString("text")
+    /** What the page says of its language there, or "". */
+    val language: String = json.optString("language")
     val startX = json.optDouble("startX").toFloat()
     val startY = json.optDouble("startY").toFloat()
     val startHeight = json.optDouble("startHeight").toFloat()

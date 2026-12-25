@@ -453,8 +453,12 @@ profile format matches the compiler's.
   nowhere.
 - **Selected text** (#951) can be translated, on the device and with the
   language files of pages (`PageTranslation.translateSelected`, not in Tor
-  tabs), and read aloud with the voice of Android's settings. Private and Tor
-  tabs use only a voice that needs no connection.
+  tabs), and read aloud (`Speech.kt`). The voice speaks the language that the
+  page gives the text (`lang`), else the one that is detected (#1125);
+  Android's own choice of voice stays where it speaks that language. A
+  language without a voice is asked about once, with the way to Android's
+  voice settings. Private and Tor tabs use only a voice that needs no
+  connection.
 - **Bookmarks and folders** (#941, `BookmarkEdit.kt`, `BookmarkViews.kt`).
   The star, or Ctrl+D, keeps a page in Other Bookmarks; on a page that is
   kept it opens the bookmark: name, address, folder, Delete. The Library
