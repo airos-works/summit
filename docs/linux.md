@@ -742,7 +742,7 @@ certificate exceptions and bounce tracking protection.
     The browser reads the list again on each change (`wxct`); a removed
     container's tabs close and its data goes. Test: `kit/ui/steps/ctx.txt`
     (fixture `www/ctx.zip`).
-- **Copy Clean Link** (menu › Print, Save and Share on GNOME, Edit on KDE) copies the
+- **Copy Clean Link** (Ctrl+Shift+Alt+L; menu › Print, Save and Share on GNOME, Edit on KDE) copies the
   address without its tracking parameters. Every other copy is clean too
   while Remove tracking parameters is on; a link's or the page's context menu
   then has Copy Original Link or Copy Original Address where they differ, and
@@ -3019,7 +3019,8 @@ windows; the others do not. `SUMMIT_EXTENSIONS_DEBUG=1` with
   Command, and Alt for Control. A key Summit itself uses is not given to an
   extension, nor one the user chose for a command of Summit. The keys of a
   command that only Tor windows have are free for extensions, which do not run
-  there: Bitwarden opens with Ctrl+Shift+U.
+  there: Bitwarden opens with Ctrl+Shift+U. Ctrl+Shift+L is free too, for
+  filling a login (#1045): Copy Clean Link has Ctrl+Shift+Alt+L.
 - *Preferences › Shortcuts › Extension Shortcuts* (#952) lists the running
   extensions' commands with their keys, and gives a command other keys, none,
   or its own again (`common/ExtensionKeys.cpp`, `gnome|kde/ExtensionKeys.cpp`;

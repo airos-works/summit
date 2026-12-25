@@ -2028,7 +2028,8 @@ void BrowserWindow::buildMenus()
         QGuiApplication::clipboard()->setText(qt(address));
         showStatus(QStringLiteral("Copied the page’s address"), 4000);
     }, "edit-copy");
-    add(edit, QStringLiteral("Copy &Clean Link"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L) }, [this] {
+    // Not Ctrl+Shift+L: Bitwarden fills a login with it (#1045).
+    add(edit, QStringLiteral("Copy &Clean Link"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::ALT | Qt::Key_L) }, [this] {
         // The page's address without its tracking parameters (#324).
         if (auto* tab = selectedTab(); tab && !tab->url().empty())
             QGuiApplication::clipboard()->setText(qt(browser().protections().cleanForSharing(tab->url())));

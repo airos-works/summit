@@ -434,7 +434,8 @@ void Startup(GApplication* application, gpointer)
         { "win.fullscreen", { "F11" } },
         // As air/OS's and Firefox's.
         { "win.aid-caret-browsing", { "F7" } },
-        { "win.copy-clean-link", { "<Control><Shift>l" } },
+        // Not Ctrl+Shift+L: Bitwarden fills a login with it (#1045).
+        { "win.copy-clean-link", { "<Control><Shift><Alt>l" } },
         // Zen's keys (#644); nothing else here has Ctrl+Shift+C.
         { "win.copy-address", { "<Control><Shift>c" } },
         { "win.copy-markdown", { "<Control><Shift><Alt>c" } },

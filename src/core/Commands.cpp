@@ -70,7 +70,7 @@ const std::vector<Command> kCommands {
     {"show-reading-list", "Show Reading List", "reading list, read later", "", 0},
     {"feeds", "Show Feeds", "rss, atom, news feeds", "", 0},
     {"privacy-report", "Privacy Report", "trackers blocked, privacy statistics", "", 0},
-    {"copy-clean-link", "Copy Clean Link", "copy link without tracking", "Mod+Shift+L", kPage},
+    {"copy-clean-link", "Copy Clean Link", "copy link without tracking", "Mod+Shift+Option+L", kPage},
     // Mod+Shift+C on Linux; Mod+Option+C on air/OS, where Mod+Shift+C
     // selects an element in the page (#644).
     {"copy-address", "Copy Address", "copy url, copy link", "Mod+Shift+C", kPage},

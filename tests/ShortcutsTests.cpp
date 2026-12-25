@@ -151,6 +151,32 @@ int main()
         Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "", "and its default is free");
     }
 
+    // Copy Clean Link's keys changed (#1045): the old ones are free for a
+    // password manager, and what a person chose for it stays.
+    {
+        Profile::ShortcutSettings chosen;
+        Equal(sc::ShortcutFor(chosen, "copy-clean-link"), "Mod+Shift+Option+L", "Copy Clean Link default");
+        Equal(sc::CommandWith(chosen, "Mod+Shift+L"), "", "Mod+Shift+L is free");
+        for (const char* keys : { "Mod+Shift+K", "Mod+Shift+L", "" }) {
+            chosen.keys = { { "copy-clean-link", keys } };
+            sc::Sanitize(chosen);
+            Equal(sc::ShortcutFor(chosen, "copy-clean-link"), keys, "its chosen keys stay");
+        }
+        // Windows gives it none: then nobody has the shared default's keys,
+        // and they can be chosen, for it or another command.
+        chosen.keys.clear();
+        sc::SetFrontEndDefaults({ { "copy-clean-link", "" } });
+        Equal(sc::ShortcutFor(chosen, "copy-clean-link"), "", "no keys on Windows");
+        Equal(sc::CommandWith(chosen, "Mod+Shift+Option+L"), "", "the shared default is not taken there");
+        auto given = sc::Assign(chosen, "reload", "Mod+Shift+Option+L");
+        Expect(given.ok && given.takenFrom.empty(), "free for another command");
+        given = sc::Assign(chosen, "copy-clean-link", "Mod+Shift+Option+L");
+        Expect(given.ok && given.takenFrom == "reload", "and for itself");
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "copy-clean-link"), "Mod+Shift+Option+L", "chosen keys stay on Windows");
+        sc::SetFrontEndDefaults({});
+    }
+
     // Keys a person chose win over a default with the same keys, wherever the
     // commands stand in the list (a newer Summit may give the keys to another).
     {
