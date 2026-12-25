@@ -42419,6 +42419,24 @@ index 35d81009bf62c1d59a79e1cf40bbc74de75f3707..14ab16df9b07aa4122242b37f95cd7f3
      ElementDescendantIterator<Element> it { rootNode, ElementTraversal::lastWithin(rootNode) };
      while (it && !collection.elementMatches(protect(*it)))
          --it;
+diff --git a/Source/WebCore/html/DirectoryFileListCreator.cpp b/Source/WebCore/html/DirectoryFileListCreator.cpp
+index 76e1036678a1ccc7aa38153567c1dce7a7a8a018..395d43622f2ec3ad7aa850363f0dc25af1d6c8fc 100644
+--- a/Source/WebCore/html/DirectoryFileListCreator.cpp
++++ b/Source/WebCore/html/DirectoryFileListCreator.cpp
+@@ -70,6 +70,13 @@ static Vector<FileInformation> gatherFileInformation(const Vector<FileChooserFil
+     ASSERT(!isMainThread());
+     Vector<FileInformation> files;
+     for (auto& info : paths) {
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++        // This process does not see the folder; the browser went through it (#887).
++        if (!info.relativePath.isNull()) {
++            files.append(FileInformation { info.path, info.relativePath, { } });
++            continue;
++        }
++#endif
+         if (FileSystem::fileType(info.path.impl()) == FileSystem::FileType::Directory)
+             appendDirectoryFiles(info.path, FileSystem::pathFileName(info.path.impl()), files);
+         else
 diff --git a/Source/WebCore/html/FormListedElement.cpp b/Source/WebCore/html/FormListedElement.cpp
 index 3cd2e00b6dbee7e243be2ac9dd4cef804f5ad3c7..9a279812210839d3064e3fdacaadc63d29794dee 100644
 --- a/Source/WebCore/html/FormListedElement.cpp
@@ -57128,6 +57146,61 @@ index 23ff6624e90cdeb63395a8b4c8ea14082244f680..b5e2804a537ee13fff9efb2dd6857d92
  #else
  using PlatformDragImage = void*;
  #endif
+diff --git a/Source/WebCore/platform/FileChooser.cpp b/Source/WebCore/platform/FileChooser.cpp
+index 3c90da6d407e6cbfc6a6656f3c983416da8875d7..fddef51cf03f7d43d91ea382d650e41e6db863b9 100644
+--- a/Source/WebCore/platform/FileChooser.cpp
++++ b/Source/WebCore/platform/FileChooser.cpp
+@@ -69,6 +69,19 @@ void FileChooser::chooseFiles(const Vector<String>& filenames, const Vector<Stri
+     m_client->filesChosen(WTF::move(files));
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++void FileChooser::chooseFolderSummit(const Vector<String>& paths, const Vector<String>& relativePaths)
++{
++    if (!m_client || !m_settings.allowsDirectories || paths.size() != relativePaths.size())
++        return;
++
++    Vector<FileChooserFileInfo> files(paths.size(), [&](size_t i) {
++        return FileChooserFileInfo { paths[i], { }, { }, relativePaths[i] };
++    });
++    m_client->filesChosen(WTF::move(files));
++}
++#endif
++
+ void FileChooser::cancelFileChoosing()
+ {
+     if (!m_client)
+diff --git a/Source/WebCore/platform/FileChooser.h b/Source/WebCore/platform/FileChooser.h
+index 1f20c00cf64683b7ece2d36dc4e786a6ce88525d..590a3b392876116b013797c97f80627ac0c2ea24 100644
+--- a/Source/WebCore/platform/FileChooser.h
++++ b/Source/WebCore/platform/FileChooser.h
+@@ -48,12 +48,14 @@ enum class MediaCaptureType : uint8_t {
+ };
+ 
+ struct FileChooserFileInfo {
+-    FileChooserFileInfo isolatedCopy() const & { return { path.isolatedCopy(), replacementPath.isolatedCopy(), displayName.isolatedCopy() }; }
+-    FileChooserFileInfo isolatedCopy() && { return { WTF::move(path).isolatedCopy(), WTF::move(replacementPath).isolatedCopy(), WTF::move(displayName).isolatedCopy() }; }
++    FileChooserFileInfo isolatedCopy() const & { return { path.isolatedCopy(), replacementPath.isolatedCopy(), displayName.isolatedCopy(), relativePath.isolatedCopy() }; }
++    FileChooserFileInfo isolatedCopy() && { return { WTF::move(path).isolatedCopy(), WTF::move(replacementPath).isolatedCopy(), WTF::move(displayName).isolatedCopy(), WTF::move(relativePath).isolatedCopy() }; }
+ 
+     String path;
+     String replacementPath;
+     String displayName;
++    // Summit: of a file in a chosen folder that the browser went through itself (#887).
++    String relativePath { };
+ };
+ 
+ struct FileChooserSettings {
+@@ -87,6 +89,9 @@ public:
+     WEBCORE_EXPORT void chooseFile(const String& path);
+     WEBCORE_EXPORT void chooseFiles(const Vector<String>& paths, const Vector<String>& replacementPaths = { });
+     WEBCORE_EXPORT void cancelFileChoosing();
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    WEBCORE_EXPORT void chooseFolderSummit(const Vector<String>& paths, const Vector<String>& relativePaths);
++#endif
+ 
+ #if PLATFORM(IOS_FAMILY)
+     // FIXME: This function is almost identical to FileChooser::chooseFiles(). We should merge this in and remove this one.
 diff --git a/Source/WebCore/platform/FileStream.cpp b/Source/WebCore/platform/FileStream.cpp
 index c6a41f59921b20b6f590a8ffc78f1d1a9b41c0f8..b26352f57a4052d833d11b607aa6ddbfacf4d8af 100644
 --- a/Source/WebCore/platform/FileStream.cpp
@@ -202681,10 +202754,18 @@ index 532620cf18e3c9df549d19ad76c6d7d69ebaced1..39f282aa1c7e0d6eb8cac3f64dd92951
  void webkitDownloadSetResponse(WebKitDownload*, WebKitURIResponse*);
  void webkitDownloadNotifyProgress(WebKitDownload*, guint64 bytesReceived);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
-index 7d509824dcf55e53b9aa07761d3891940876e190..6ae5df4e2e627d7a5735af6f0db0aaf11543b0c0 100644
+index 7d509824dcf55e53b9aa07761d3891940876e190..1cd48baa41f63a73d08ffcaee818833f2a7556c1 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
-@@ -33,6 +33,9 @@
+@@ -24,6 +24,7 @@
+ #include "APIOpenPanelParameters.h"
+ #include "APIString.h"
+ #include "WebKitFileChooserRequestPrivate.h"
++#include "WebFrameProxy.h"
+ #include "WebOpenPanelResultListenerProxy.h"
+ #include <glib/gi18n-lib.h>
+ #include <wtf/FileSystem.h>
+@@ -33,6 +34,9 @@
  #include <wtf/glib/GSpanExtras.h>
  #include <wtf/glib/WTFGType.h>
  #include <wtf/text/CString.h>
@@ -202694,7 +202775,68 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..6ae5df4e2e627d7a5735af6f0db0aaf1
  
  using namespace WebKit;
  using namespace WebCore;
-@@ -317,13 +320,33 @@ void webkit_file_chooser_request_select_files(WebKitFileChooserRequest* request,
+@@ -300,6 +304,60 @@ gboolean webkit_file_chooser_request_get_select_multiple(WebKitFileChooserReques
+     return request->priv->parameters->allowMultipleFiles();
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++static String shownPathSummit(const char* filePath, HashMap<String, UTF8CString>& namesOnDisk)
++{
++    auto path = String::fromUTF8(filePath);
++    if (!path.isNull())
++        return path;
++    // A name that is not UTF-8. The page gets it with replacement characters, in a folder of its own that is
++    // not on the disk: two such names can look the same.
++    static uint64_t lastFolder;
++    auto shown = String::fromUTF8ReplacingInvalidSequences(byteCast<char8_t>(unsafeSpan(filePath)));
++    path = makeString("/not-utf-8/"_s, ++lastFolder, '/', StringView { shown }.substring(shown.reverseFind('/') + 1));
++    namesOnDisk.add(path, UTF8CString::unsafeFromUTF8(filePath));
++    return path;
++}
++
++// #887: whether the page asks for a whole folder, and its answer. The browser goes through the folder, as the page's
++// process does not see it. files: the paths of the files inside it, without links. The page gets the folder's name and
++// those paths, not where the folder is.
++extern "C" WEBKIT_API gboolean webkit_summit_file_chooser_request_wants_folder(WebKitFileChooserRequest* request)
++{
++    g_return_val_if_fail(WEBKIT_IS_FILE_CHOOSER_REQUEST(request), FALSE);
++    return request->priv->parameters->allowDirectories();
++}
++
++// The address of the frame that asks: it gets the files, which the page around it need not.
++extern "C" WEBKIT_API char* webkit_summit_file_chooser_request_dup_address(WebKitFileChooserRequest* request)
++{
++    g_return_val_if_fail(WEBKIT_IS_FILE_CHOOSER_REQUEST(request), nullptr);
++    RefPtr frame = WebFrameProxy::webFrame(request->priv->listener->frameID());
++    return frame ? gStrdup(makeUTF8CString(frame->url().string())) : nullptr;
++}
++
++extern "C" WEBKIT_API void webkit_summit_file_chooser_request_select_folder(WebKitFileChooserRequest* request, const char* folder, const char* const* files)
++{
++    g_return_if_fail(WEBKIT_IS_FILE_CHOOSER_REQUEST(request));
++    g_return_if_fail(folder && g_path_is_absolute(folder));
++    g_return_if_fail(files);
++
++    g_autofree char* name = g_path_get_basename(folder);
++    HashMap<String, UTF8CString> namesOnDisk;
++    Vector<String> chosenFiles;
++    Vector<String> relativePaths;
++    for (const auto* file : span(files)) {
++        g_autofree char* path = g_build_filename(folder, file, nullptr);
++        g_autofree char* relative = g_strcmp0(name, "/") ? g_build_filename(name, file, nullptr) : g_strdup(file);
++        chosenFiles.append(shownPathSummit(path, namesOnDisk));
++        relativePaths.append(String::fromUTF8ReplacingInvalidSequences(byteCast<char8_t>(unsafeSpan(relative))));
++    }
++    request->priv->listener->setNamesOnDiskSummit(WTF::move(namesOnDisk));
++    request->priv->listener->chooseFolderSummit(chosenFiles, relativePaths);
++    request->priv->handledRequest = true;
++}
++#endif
++
+ /**
+  * webkit_file_chooser_request_select_files:
+  * @request: a #WebKitFileChooserRequest
+@@ -317,13 +375,24 @@ void webkit_file_chooser_request_select_files(WebKitFileChooserRequest* request,
      GRefPtr<GPtrArray> selectedFiles = adoptGRef(g_ptr_array_new_with_free_func(g_free));
      Vector<String> chosenFiles;
  
@@ -202703,16 +202845,7 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..6ae5df4e2e627d7a5735af6f0db0aaf1
 +    // percent signs of the paths it gives.
 +    HashMap<String, UTF8CString> namesOnDisk;
 +    for (const auto* filePath : span(files)) {
-+        auto path = String::fromUTF8(filePath);
-+        if (path.isNull()) {
-+            // A name that is not UTF-8. The page gets it with replacement characters, in a folder of its own that is
-+            // not on the disk: two such names can look the same.
-+            static uint64_t lastFolder;
-+            auto shown = String::fromUTF8ReplacingInvalidSequences(byteCast<char8_t>(unsafeSpan(filePath)));
-+            path = makeString("/not-utf-8/"_s, ++lastFolder, '/', StringView { shown }.substring(shown.reverseFind('/') + 1));
-+            namesOnDisk.add(path, UTF8CString::unsafeFromUTF8(filePath));
-+        }
-+        chosenFiles.append(WTF::move(path));
++        chosenFiles.append(shownPathSummit(filePath, namesOnDisk));
 +#else
      for (const auto* filePath : span(files)) {
          chosenFiles.append(decodeURLEscapeSequences(String::fromUTF8(filePath)));
@@ -275026,7 +275159,7 @@ index f44c759288a69f8e265c7debe1c4f2bee4fb0cd6..3a5f103d7521844dbec86a055d936d05
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
-index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..c14e4dfb345a6073e8db870ffe03faf37321affd 100644
+index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..2f679a39625c26456782c979117d218523193a4f 100644
 --- a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.cpp
 @@ -28,8 +28,10 @@
@@ -275040,7 +275173,7 @@ index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..c14e4dfb345a6073e8db870ffe03faf3
  #include <wtf/URL.h>
  #include <wtf/Vector.h>
  
-@@ -55,6 +57,17 @@ void WebOpenPanelResultListenerProxy::chooseFiles(const Vector<WTF::String>& fil
+@@ -55,10 +57,34 @@ void WebOpenPanelResultListenerProxy::chooseFiles(const Vector<WTF::String>& fil
  
  void WebOpenPanelResultListenerProxy::chooseFiles(const Vector<String>& filenames, const Vector<String>& allowedMIMETypes)
  {
@@ -275058,8 +275191,25 @@ index 0470ef64c9b1d8e6a9ddf4bf4e38ef7e5c04ee54..c14e4dfb345a6073e8db870ffe03faf3
      if (RefPtr page = m_page)
          page->didChooseFilesForOpenPanel(filenames, allowedMIMETypes);
  }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++void WebOpenPanelResultListenerProxy::chooseFolderSummit(const Vector<String>& files, const Vector<String>& relativePaths)
++{
++    RefPtr page = m_page;
++    if (!page || !m_process)
++        return;
++    protect(protect(page->websiteDataStore())->networkProcess())->handOverChosenFilesSummit(m_process->coreProcessIdentifier(), files, m_namesOnDiskSummit, [protectedThis = Ref { *this }, files, relativePaths] {
++        if (RefPtr page = protectedThis->m_page; page && protectedThis->m_process)
++            page->didChooseFolderForOpenPanelSummit(files, relativePaths);
++    });
++}
++#endif
++
+ void WebOpenPanelResultListenerProxy::cancel()
+ {
+     if (RefPtr page = m_page)
 diff --git a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
-index dd07c602672a525dd49b891791c3d61d21ff11b8..2be5e068500eab7c01f7bb72798df54930e5fcb0 100644
+index dd07c602672a525dd49b891791c3d61d21ff11b8..9ff2545cbc9b7019a73118150850e1ea61ced900 100644
 --- a/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
 +++ b/Source/WebKit/UIProcess/WebOpenPanelResultListenerProxy.h
 @@ -28,9 +28,12 @@
@@ -275075,7 +275225,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..2be5e068500eab7c01f7bb72798df549
  
  namespace API {
  class Array;
-@@ -56,6 +59,10 @@ public:
+@@ -56,6 +59,13 @@ public:
  #endif
      void chooseFiles(const Vector<String>& filenames, const Vector<String>& allowedMIMETypes = { });
      void cancel();
@@ -275083,10 +275233,13 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..2be5e068500eab7c01f7bb72798df549
 +    // Before chooseFiles(): the names on disk of paths that stand for a file whose name is not UTF-8.
 +    void setNamesOnDiskSummit(HashMap<String, UTF8CString>&& names) { m_namesOnDiskSummit = WTF::move(names); }
 +#endif
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    void chooseFolderSummit(const Vector<String>& files, const Vector<String>& relativePaths);
++#endif
  
      void invalidate();
  
-@@ -68,6 +75,9 @@ private:
+@@ -68,6 +78,9 @@ private:
      RefPtr<WebPageProxy> m_page;
      WeakPtr<WebProcessProxy> m_process;
      const WebCore::FrameIdentifier m_frameID;
@@ -275097,7 +275250,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..2be5e068500eab7c01f7bb72798df549
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c61506f2da 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..2dc13918f546192af62845edbfe0221decad0060 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -275796,14 +275949,14 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
 +    RefPtr pageClient = this->pageClient();
 +    if (!pageClient)
 +        return;
-+
+ 
+-        auto queuedEvents = touchEventQueue.takeFirst();
 +    if (!connection) {
 +        discardQueuedTouchEvents();
 +        didFinishProcessingAllPendingTouchEvents();
 +        return;
 +    }
- 
--        auto queuedEvents = touchEventQueue.takeFirst();
++
 +#if USE(SUMMIT)
 +    // The event stays at the head of the queue until the frame it belongs to answers.
 +    if (remoteFrameID && sendTouchEventToRemoteFrameHaiku(*connection, sourceFrameID, sentEvent, *remoteFrameID, remoteFramePoints))
@@ -275811,12 +275964,12 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
 +    if (touchEventQueue.isEmpty() || touchEventQueue.first().forwardedEvent.ptr() != sentEvent.ptr())
 +        return;
 +#endif
- 
--        MESSAGE_CHECK_BASE(eventType == queuedEvents.forwardedEvent->type(), connection);
++
 +    auto queuedEvents = touchEventQueue.takeFirst();
 +
 +    MESSAGE_CHECK_BASE(eventType == queuedEvents.forwardedEvent->type(), connection);
-+
+ 
+-        MESSAGE_CHECK_BASE(eventType == queuedEvents.forwardedEvent->type(), connection);
 +    if (!queuedEvents.forwardedEvent->canPreventNativeGestures())
 +        handled = false;
  
@@ -275832,15 +275985,21 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
 +            resetRemoteTouchHaiku();
 +    }
 +#endif
-+
+ 
+-        internals().touchActions = touchActions;
 +    doneWithTouchEvents(*pageClient, queuedEvents, handled);
-+
+ 
+-        doneWithTouchEvents(*pageClient, queuedEvents, handled);
 +    if (!internals().touchEventQueue.isEmpty())
 +        processNextQueuedTouchEvent();
 +    else
 +        didFinishProcessingAllPendingTouchEvents();
 +}
-+
+ 
+-        if (!internals().touchEventQueue.isEmpty())
+-            processNextQueuedTouchEvent();
+-        else
+-            didFinishProcessingAllPendingTouchEvents();
 +#if USE(SUMMIT)
 +void WebPageProxy::resetRemoteTouchHaiku()
 +{
@@ -275848,8 +276007,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
 +    internals().remoteTouchIsLateHaiku = false;
 +    internals().remoteTouchWasPreventedHaiku = false;
 +}
- 
--        internals().touchActions = touchActions;
++
 +// The page's process found that the touch belongs to a frame of another process. All it gets to say is which frame of its
 +// own, and where in it the fingers are: the event is the pending one, in this process' own copy.
 +bool WebPageProxy::sendTouchEventToRemoteFrameHaiku(IPC::Connection& connection, std::optional<FrameIdentifier> sourceFrameID, NativeWebTouchEvent& pendingEvent, FrameIdentifier targetFrameID, const Vector<DoublePoint>& points)
@@ -275858,18 +276016,13 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
 +    MESSAGE_CHECK_WITH_RETURN_VALUE_BASE(std::ranges::all_of(points, [](auto& point) { return std::isfinite(point.x()) && std::isfinite(point.y()); }), connection, false);
 +    if (!frameForRemoteUserInputEventRedispatch(&connection, sourceFrameID, targetFrameID))
 +        return false;
- 
--        doneWithTouchEvents(*pageClient, queuedEvents, handled);
++
 +    if (startsTouchSequence(pendingEvent)) {
 +        internals().touchIsInRemoteFrameHaiku = true;
 +        internals().touchActions = WebCore::TouchAction::Auto;
 +        limitWaitForTouchAnswerHaiku(pendingEvent);
 +    }
- 
--        if (!internals().touchEventQueue.isEmpty())
--            processNextQueuedTouchEvent();
--        else
--            didFinishProcessingAllPendingTouchEvents();
++
 +    Ref event = pendingEvent.copy();
 +    event->setTouchPointPositionsHaiku(points);
 +    Ref process = processContainingFrame(targetFrameID);
@@ -276709,7 +276862,41 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  bool WebPageProxy::handleContextMenuSettingOrPanelAction(const WebContextMenuItemData& item)
  {
      switch (item.action()) {
-@@ -17214,6 +18004,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -17127,6 +17917,33 @@ void WebPageProxy::didChooseFilesForOpenPanel(const Vector<String>& fileURLs, co
+     protect(protect(websiteDataStore())->networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::AllowFilesAccessFromWebProcess(process->coreProcessIdentifier(), fileURLs), WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++void WebPageProxy::didChooseFolderForOpenPanelSummit(const Vector<String>& files, const Vector<String>& relativePaths)
++{
++    if (!hasRunningProcess())
++        return;
++
++    RefPtr openPanelResultListener = std::exchange(m_openPanelResultListener, nullptr);
++    if (!openPanelResultListener)
++        return;
++    RefPtr process = openPanelResultListener->process();
++    if (!process)
++        return;
++
++    protect(protect(websiteDataStore())->networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::AllowFilesAccessFromWebProcess(process->coreProcessIdentifier(), files), [weakThis = WeakPtr { *this }, openPanelResultListener = WTF::move(openPanelResultListener), files, relativePaths] {
++        RefPtr protectedThis = weakThis.get();
++        if (!protectedThis)
++            return;
++        if (RefPtr process = openPanelResultListener->process()) {
++            for (auto& file : files)
++                process->addPreviouslyApprovedFileURL(URL::fileURLWithFileSystemPath(file));
++            process->send(Messages::WebPage::DidChooseFolderForOpenPanelSummit(files, relativePaths), protectedThis->webPageIDInProcess(*process));
++        }
++        openPanelResultListener->invalidate();
++    });
++}
++#endif
++
+ void WebPageProxy::didCancelForOpenPanel()
+ {
+     if (!hasRunningProcess())
+@@ -17214,6 +18031,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -276736,7 +276923,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -18326,8 +19136,28 @@ void WebPageProxy::stopAllURLSchemeTasks(WebProcessProxy* process, std::optional
+@@ -18326,8 +19163,28 @@ void WebPageProxy::stopAllURLSchemeTasks(WebProcessProxy* process, std::optional
          handler->stopAllTasksForPage(*this, process, webPageID);
  }
  
@@ -276765,7 +276952,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
      m_mainFrame = nullptr;
      m_focusedFrame = nullptr;
  #if ENABLE(WRITING_TOOLS)
-@@ -18470,6 +19300,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18470,6 +19327,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -276776,7 +276963,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -18496,7 +19330,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18496,7 +19357,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -276785,7 +276972,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -18551,6 +19385,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -18551,6 +19412,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -276799,7 +276986,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -18965,9 +19806,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -18965,9 +19833,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -276812,7 +276999,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -19509,6 +20350,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -19509,6 +20377,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -276829,7 +277016,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19613,6 +20464,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+@@ -19613,6 +20491,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
  
      activateMediaStreamCaptureInPage();
  
@@ -276844,7 +277031,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  #if ENABLE(GPU_PROCESS)
      Ref preferences = m_preferences;
      if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
-@@ -19651,6 +20510,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -19651,6 +20537,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -276903,7 +277090,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -19662,6 +20573,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -19662,6 +20600,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -276915,7 +277102,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -23095,7 +24011,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -23095,7 +24038,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -276929,7 +277116,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  }
  #endif
  
-@@ -23185,11 +24107,22 @@ void WebPageProxy::completeTextManipulation(const Vector<TextManipulationItem>&
+@@ -23185,11 +24134,22 @@ void WebPageProxy::completeTextManipulation(const Vector<TextManipulationItem>&
  
  void WebPageProxy::setCORSDisablingPatterns(Vector<String>&& patterns)
  {
@@ -276952,7 +277139,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  }
  
  // We send patterns directly to the NetworkProcess rather than going through the WebContent process so that a
-@@ -24297,6 +25230,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -24297,6 +25257,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -276967,7 +277154,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  #endif
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
-@@ -25113,6 +26054,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
+@@ -25113,6 +26081,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
          return completionHandler(false);
      }
  
@@ -276996,7 +277183,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..f80db146a3ab812e72ad14ffa352f1c6
  
      RefPtr entry = item->backForwardCacheEntry();
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
-index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180fa3a3b8c 100644
+index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..29d5b02639d1fc942491b166658b209f29b29d07 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.h
 +++ b/Source/WebKit/UIProcess/WebPageProxy.h
 @@ -64,6 +64,10 @@
@@ -277152,7 +277339,18 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
      void contextMenuItemSelected(const WebContextMenuItemData&, const FrameInfoData&);
      void handleContextMenuKeyEvent();
  #endif
-@@ -2272,6 +2362,9 @@ public:
+@@ -2182,6 +2272,10 @@ public:
+     void didChooseFilesForOpenPanelWithDisplayStringAndIcon(const Vector<String>&, const String& displayString, const API::Data* iconData);
+ #endif
+     void didChooseFilesForOpenPanel(const Vector<String>& fileURLs, const Vector<String>& allowedMIMETypes);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    // The files of a chosen folder, with their paths inside it for the page (#887).
++    void didChooseFolderForOpenPanelSummit(const Vector<String>& files, const Vector<String>& relativePaths);
++#endif
+     void didCancelForOpenPanel();
+ 
+     WebPageCreationParameters creationParameters(WebProcessProxy&, DrawingAreaProxy&, WebCore::FrameIdentifier mainFrameIdentifier, std::optional<RemotePageParameters>&&, bool isProcessSwap = false);
+@@ -2272,6 +2366,9 @@ public:
      bool mayStartMediaWhenInWindow() const { return m_mayStartMediaWhenInWindow; }
      void setMediaCaptureEnabled(bool);
      bool mediaCaptureEnabled() const { return m_mediaCaptureEnabled; }
@@ -277162,7 +277360,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind);
      void stopMediaCapture(WebCore::MediaProducerMediaCaptureKind, CompletionHandler<void()>&&);
  
-@@ -2385,6 +2478,9 @@ public:
+@@ -2385,6 +2482,9 @@ public:
      void unwrapCryptoKey(WebCore::WrappedCryptoKey&&, CompletionHandler<void(std::optional<Vector<uint8_t>>&&)>&&);
  
      // These paint the document of the main frame, or of the frame given as the root, with its subframes. The rect is in the contents coordinates of that frame's view.
@@ -277172,7 +277370,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
      void takeSnapshotLegacy(const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
      void takeSnapshotLegacy(std::optional<WebCore::FrameIdentifier> rootFrameID, const WebCore::IntRect&, const WebCore::IntSize& bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<WebCore::ShareableBitmapHandle>&&)>&&);
  #if PLATFORM(COCOA)
-@@ -3689,6 +3785,11 @@ private:
+@@ -3689,6 +3789,11 @@ private:
  
  #if ENABLE(MEDIA_STREAM)
      UserMediaPermissionRequestManagerProxy& userMediaPermissionRequestManager() LIFETIME_BOUND;
@@ -277184,7 +277382,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
      void requestUserMediaPermissionForFrame(IPC::Connection&, WebCore::UserMediaRequestIdentifier, FrameInfoData&&, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginIdentifier, WebCore::MediaStreamRequest&&);
      void enumerateMediaDevicesForFrame(IPC::Connection&, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& userMediaDocumentOriginData, IPC::Untrusted<WebCore::SecurityOriginData>&& topLevelDocumentOriginData, CompletionHandler<void(const Vector<WebCore::CaptureDeviceWithCapabilities>&, WebCore::MediaDeviceHashSalts&&)>&&);
      void beginMonitoringCaptureDevices();
-@@ -3831,6 +3932,10 @@ private:
+@@ -3831,6 +3936,10 @@ private:
  
      // Spelling and grammar.
      void checkSpellingOfString(const String& text, CompletionHandler<void(int32_t misspellingLocation, int32_t misspellingLength)>&&);
@@ -277195,7 +277393,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
      void checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&&);
      void spellingUIIsShowing(CompletionHandler<void(bool)>&&);
      void updateSpellingUIWithMisspelledWord(const String& misspelledWord);
-@@ -3954,6 +4059,14 @@ private:
+@@ -3954,6 +4063,14 @@ private:
  #if ENABLE(COORDINATED_TOUCH_EVENTS)
      void processNextQueuedTouchEvent();
      void discardQueuedTouchEvents();
@@ -277210,7 +277408,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
  #endif
  #if ENABLE(TOUCH_EVENTS)
      void touchEventHandlingCompleted(IPC::Connection*, std::optional<WebEventType>, bool handled);
-@@ -4368,6 +4481,13 @@ private:
+@@ -4368,6 +4485,13 @@ private:
      Ref<WebProcessProxy> m_legacyMainFrameProcess;
      const Ref<WebPageGroup> m_pageGroup;
      Ref<WebPreferences> m_preferences;
@@ -277224,7 +277422,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
  
      const Ref<WebUserContentControllerProxy> m_userContentController;
  
-@@ -4581,6 +4701,10 @@ private:
+@@ -4581,6 +4705,10 @@ private:
  
      // Whether WebPageProxy::close() has been called on this page.
      bool m_isClosed { false };
@@ -277235,7 +277433,7 @@ index f9af47b7641e1b5dceedfe0ba32623e5d58dea7a..3fbd3363c3c7b12c616cd0f04abcf180
  
      // Whether it can run modal child web pages.
      bool m_canRunModal { false };
-@@ -4834,6 +4958,10 @@ private:
+@@ -4834,6 +4962,10 @@ private:
      RefPtr<WebDeviceOrientationUpdateProviderProxy> m_webDeviceOrientationUpdateProviderProxy;
  #endif
  
@@ -351583,8 +351781,40 @@ index b7411c6e56ce7f9eddc0fc4fdd7b22d4729a38c1..305dd0ef4ce337311208fb23fb812c06
  }
  
  bool WebCookieJar::isEligibleForCache(WebFrame& frame, const URL& firstPartyForCookies, const URL& resourceURL) const
+diff --git a/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.cpp b/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.cpp
+index 31dd3f5f36804476dd9d25c800d92d091dcc58cb..0a02c3e3de48fd0c3e3b3be3a55a8da037ceda5c 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.cpp
+@@ -49,6 +49,13 @@ void WebOpenPanelResultListener::didChooseFiles(const Vector<String>& files, con
+     m_fileChooser->chooseFiles(files, replacementFiles);
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++void WebOpenPanelResultListener::didChooseFolderSummit(const Vector<String>& files, const Vector<String>& relativePaths)
++{
++    m_fileChooser->chooseFolderSummit(files, relativePaths);
++}
++#endif
++
+ void WebOpenPanelResultListener::didCancelFileChoosing()
+ {
+     m_fileChooser->cancelFileChoosing();
+diff --git a/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.h b/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.h
+index 45fd38bbcb1135e72e04b0ab0352fad62bf91939..369a6a0d7b682c5c860a430cd64bf8944926dd09 100644
+--- a/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.h
++++ b/Source/WebKit/WebProcess/WebPage/WebOpenPanelResultListener.h
+@@ -46,6 +46,9 @@ public:
+     WebCore::FileChooser& fileChooser() const { return m_fileChooser; }
+     void didChooseFiles(const Vector<String>& files, const Vector<String>& replacementFiles);
+     void didCancelFileChoosing();
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    void didChooseFolderSummit(const Vector<String>& files, const Vector<String>& relativePaths);
++#endif
+ #if PLATFORM(IOS_FAMILY)
+     void didChooseFilesWithDisplayStringAndIcon(const Vector<String>&, const String& displayString, WebCore::Icon*);
+ #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e2493d204 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..a05b5379cca7e85988f4daf4e885fdb427e6907b 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -352356,7 +352586,22 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
      }
      }
-@@ -7116,6 +7530,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -7090,6 +7504,14 @@ void WebPage::didChooseFilesForOpenPanel(const Vector<String>& files, const Vect
+         activeOpenPanelResultListener->didChooseFiles(files, replacementFiles);
+ }
+ 
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++void WebPage::didChooseFolderForOpenPanelSummit(const Vector<String>& files, const Vector<String>& relativePaths)
++{
++    if (RefPtr activeOpenPanelResultListener = std::exchange(m_activeOpenPanelResultListener, nullptr))
++        activeOpenPanelResultListener->didChooseFolderSummit(files, relativePaths);
++}
++#endif
++
+ void WebPage::didCancelForOpenPanel()
+ {
+     if (RefPtr activeOpenPanelResultListener = std::exchange(m_activeOpenPanelResultListener, nullptr))
+@@ -7116,6 +7538,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -352397,7 +352642,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -7910,8 +8358,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+@@ -7910,8 +8366,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
  {
  #if ENABLE(GPU_PROCESS)
      // Painting remote frames supported only for snapshot purposes.
@@ -352411,7 +352656,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
      // A frame can be painted more than once, as one straddling a page break is when printing. Each
      // placeholder draws the frame where it was painted, under the clip it was painted with, so the
      // frame records once, covering every part that was painted, at the largest scale it was painted at.
-@@ -8458,6 +8910,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -8458,6 +8918,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -352425,7 +352670,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9519,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9527,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -352438,7 +352683,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9542,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9550,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -352452,7 +352697,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9612,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9620,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -352468,7 +352713,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9889,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9897,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -352477,7 +352722,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10159,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10167,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -352496,7 +352741,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..969e7db4c962d80c4620c66d456c866b55c7c877 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90ff0100af6 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -352716,7 +352961,17 @@ index d303785b6c6536e462531495bfb9783b6d69877f..969e7db4c962d80c4620c66d456c866b
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2806,6 +2934,15 @@ private:
+@@ -2793,6 +2921,9 @@ private:
+ #endif
+ 
+     void didChooseFilesForOpenPanel(const Vector<String>& files, const Vector<String>& replacementFiles);
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    void didChooseFolderForOpenPanelSummit(const Vector<String>& files, const Vector<String>& relativePaths);
++#endif
+     void didCancelForOpenPanel();
+ 
+ #if PLATFORM(IOS_FAMILY)
+@@ -2806,6 +2937,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -352732,7 +352987,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..969e7db4c962d80c4620c66d456c866b
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3119,6 +3256,10 @@ private:
+@@ -3119,6 +3259,10 @@ private:
      WTF::Function<void()> m_selectionChangedHandler;
  
      bool m_useFixedLayout { false };
@@ -352743,7 +352998,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..969e7db4c962d80c4620c66d456c866b
      bool m_isInRedo { false };
      bool m_isClosed { false };
      bool m_tabToLinks { false };
-@@ -3188,6 +3329,10 @@ private:
+@@ -3188,6 +3332,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -352754,7 +353009,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..969e7db4c962d80c4620c66d456c866b
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3409,31 @@ private:
+@@ -3264,8 +3412,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -352789,7 +353044,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..969e7db4c962d80c4620c66d456c866b
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 519835784c5e7a430f8db02f176af9fbe34c6475..983c98f04d21f3c91e76bc7733dc6ac686eb9c9f 100644
+index 519835784c5e7a430f8db02f176af9fbe34c6475..3a57be819e3fb54624c48b502864104994213a99 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -68,7 +68,7 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -352822,7 +353077,17 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..983c98f04d21f3c91e76bc7733dc6ac6
  #endif
  #if !PLATFORM(GTK) && !PLATFORM(WPE) && ENABLE(DRAG_SUPPORT)
      PerformDragControllerAction(std::optional<WebCore::FrameIdentifier> frameID, enum:uint8_t WebKit::DragControllerAction action, WebCore::DragData dragData) -> (enum:uint8_t std::optional<WebCore::DragOperation> dragOperation, enum:uint8_t WebCore::DragHandlingMethod dragHandlingMethod, bool mouseIsOverFileInput, unsigned numberOfItemsToBeAccepted, WebCore::IntRect insertionRect, WebCore::IntRect editableElementRect, struct std::optional<WebCore::RemoteUserInputEventData> remoteUserInputEventData)
-@@ -530,6 +535,15 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -502,6 +507,9 @@ messages -> WebPage WantsAsyncDispatchMessage {
+     DidChooseFilesForOpenPanelWithDisplayStringAndIcon(Vector<String> fileURLs, String displayString, std::span<const uint8_t> iconData)
+ #endif
+     DidChooseFilesForOpenPanel(Vector<String> fileURLs, Vector<String> replacementURLs)
++#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
++    DidChooseFolderForOpenPanelSummit(Vector<String> files, Vector<String> relativePaths)
++#endif
+     DidCancelForOpenPanel()
+ #if ENABLE(SANDBOX_EXTENSIONS)
+     ExtendSandboxForFilesFromOpenPanel(Vector<WebKit::SandboxExtensionHandle> sandboxExtensions)
+@@ -530,6 +538,15 @@ messages -> WebPage WantsAsyncDispatchMessage {
  
  #if ENABLE(MEDIA_STREAM)
      # MediaSteam
@@ -352838,7 +353103,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..983c98f04d21f3c91e76bc7733dc6ac6
      UserMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice audioDevice, WebCore::CaptureDevice videoDevice, struct WebCore::MediaDeviceHashSalts mediaDeviceIdentifierHashSalts, Vector<WebKit::SandboxExtensionHandle> sandboxExtensionHandles) -> ()
      UserMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier userMediaID, uint64_t reason, String messsage, enum:uint8_t WebCore::MediaConstraintType invalidConstraint)
      CaptureDevicesChanged()
-@@ -581,6 +595,39 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -581,6 +598,39 @@ messages -> WebPage WantsAsyncDispatchMessage {
  #endif
      DrawToPDF(std::optional<WebCore::FloatRect> rect, bool allowTransparentBackground) -> (RefPtr<WebCore::SharedBuffer> data)
  #endif
@@ -352878,7 +353143,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..983c98f04d21f3c91e76bc7733dc6ac6
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -666,6 +713,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -666,6 +716,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
