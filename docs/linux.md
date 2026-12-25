@@ -3560,6 +3560,10 @@ match the system's cannot show (#926).
 The .deb packages get the test as well, installed on Ubuntu 26.04 with the GTK
 and Qt they meet there and IBus's input method for GNOME
 (`tools/linux/packages-start-test.sh`, `Dockerfile.packages`).
+In both, the interfaces start through the packages' launcher and must show a
+JPEG XL picture and play an HLS film (`start-test-film.ts`). The picture needs
+the libjxl that the engine was built for, the film the launcher's settings: a
+`summit-gnome` or `summit-kde` started directly plays no HLS.
 The test also opens and closes twelve tabs and fails when their web processes
 stay: on GNOME nothing of a closed tab may keep the page's widget, which holds
 the page (GTK's input methods for Wayland and IBus did, #972: they are connected only

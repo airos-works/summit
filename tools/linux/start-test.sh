@@ -14,6 +14,9 @@
 # in a page and in its frames, but not where it has no permission (#1070), let
 # the processes of closed tabs go, and end by itself when asked. An AppImage
 # must also record picture and sound: it carries GStreamer's plugins (#1129).
+# Installed packages and AppImages must show a JPEG XL picture and play an HLS
+# film (start-test-film.ts): the one needs the library the engine was built for,
+# the other the settings of the launcher, which starts them here as on a desktop.
 # The limits are long: a busy build server took 17 seconds. A crash ends the wait.
 # GNOME draws with GTK's broadway, from an AppImage on X11. KDE needs an X
 # server: Qt 6.4's offscreen platform cannot show the pages' OpenGL widget. The
@@ -41,7 +44,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = ('<!DOCTYPE html><title>Extension</title>' + body).encode()
         if self.path.endswith('-record'):
             with open(sys.argv[1] + '/record.html', 'rb') as page: body = page.read()
-        self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Content-Length', str(len(body)))
+        if self.path.endswith('-media'):
+            with open(sys.argv[1] + '/media.html', 'rb') as page: body = page.read()
+        kind = 'text/html'
+        if self.path == '/film.m3u8':
+            kind, body = 'application/vnd.apple.mpegurl', b'#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nfilm.ts\n#EXT-X-ENDLIST\n'
+        if self.path == '/film.ts':
+            kind = 'video/mp2t'
+            with open(sys.argv[2], 'rb') as film: body = film.read()
+        self.send_response(200); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body)))
         self.end_headers(); self.wfile.write(body)
     def log_message(self, *arguments): pass
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -73,6 +84,31 @@ canvas.onclick = async () => {
         say(video.videoWidth === 320 && video.audioTracks.length === 1 ? 'right' : `${video.videoWidth} wide, ${video.audioTracks.length} sounds`);
     } catch (error) { say(String(error)); }
 };
+</script>
+P
+# Shows a picture of 64x48 in one green as JPEG XL, plays a film in another as
+# HLS, and tells the server.
+cat > "$WORK/media.html" <<'P'
+<!DOCTYPE html><title>Media</title><canvas id=canvas width=64 height=48></canvas><video id=video muted></video><script>
+const say = text => fetch(location.pathname + 'said?' + encodeURIComponent(text));
+const within = (promise, seconds, what) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(what + ' after ' + seconds + ' s'), seconds * 1000))]);
+const color = shown => { const draw = canvas.getContext('2d', { willReadFrequently: true }); draw.drawImage(shown, 0, 0, 64, 48); return [...draw.getImageData(32, 24, 1, 1).data].slice(0, 3); };
+const green = seen => seen[1] > 120 && seen[0] < 60 && seen[2] < 110;
+(async () => {
+    let what = 'JPEG XL';
+    try {
+        const picture = new Image;
+        picture.src = 'data:image/jxl;base64,/wrLQEBxIQgCAQBYAEsYixUA1B9jMP4vEAEAn/ztF6Dg3R8=';
+        await within(picture.decode(), 60, 'no picture');
+        if (picture.width !== 64 || !green(color(picture))) throw `${picture.width} wide, ${color(picture)}`;
+        what = 'HLS';
+        const plays = new Promise((yes, no) => { video.ontimeupdate = () => video.currentTime > 1 && yes(); video.onerror = () => no(`error ${video.error.code} ${video.error.message}`); });
+        video.src = '/film.m3u8';
+        await Promise.race([video.play().then(() => plays), within(plays, 60, 'does not play')]);
+        if (video.videoWidth !== 64 || !green(color(video))) throw `${video.videoWidth} wide, ${color(video)}`;
+        say('right');
+    } catch (error) { say(`${what}: ${error}`); }
+})();
 </script>
 P
 # Opens tabs of one site through Summit's tool server and closes them. Of one
@@ -112,6 +148,14 @@ if os.environ.get('SUMMIT_START_TEST_RECORDS'):
     if not wait(told, 150): sys.exit('the recording page did not answer')
     if urllib.parse.unquote(told()[0]) != 'right': sys.exit(f'a recording of picture and sound: {urllib.parse.unquote(told()[0])}')
     print('picture and sound were recorded and played')
+    for tab in tabs():
+        if tab not in first: call('tab_control', tab=tab, action='close')
+if os.environ.get('SUMMIT_START_TEST_MEDIA'):
+    call('open_tab', url=f'{site}/{shell}-media')
+    told = lambda: [line.strip().split('-mediasaid?')[1] for line in open(work + '/asked') if f'/{shell}-mediasaid?' in line]
+    if not wait(told, 150): sys.exit('the page with a JPEG XL picture and an HLS film did not answer: its process may have ended')
+    if urllib.parse.unquote(told()[0]) != 'right': sys.exit(f'a JPEG XL picture and an HLS film: {urllib.parse.unquote(told()[0])}')
+    print('a JPEG XL picture showed and an HLS film played')
     for tab in tabs():
         if tab not in first: call('tab_control', tab=tab, action='close')
 # The extension answers with the addresses its script saw (extension.py).
@@ -159,8 +203,9 @@ entry = {'identifier': 'start-test', 'name': 'Start test', 'version': '1', 'fing
     'allow_private_browsing': False, 'excludes_private_browsing': False, 'installation_order': 1, 'permissions': manifest['permissions'], 'origins': hosts}
 with open(catalog + '/catalog.json', 'w') as file: json.dump({'format': 1, 'extensions': [entry]}, file)
 P
-python3 -I "$WORK/server.py" "$WORK" & SERVER=$!
-for _ in $(seq 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
+python3 -I "$WORK/server.py" "$WORK" "$(dirname "$(realpath "$0")")/start-test-film.ts" & SERVER=$!
+# Python took more than 5 seconds to start on a busy build server.
+for _ in $(seq 600); do [ -s "$WORK/port" ] && break; sleep 0.1; done
 PORT="$(cat "$WORK/port")"
 
 export LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GSETTINGS_BACKEND=memory
@@ -185,9 +230,10 @@ for shell in gnome kde; do
 {"version": 1, "bookmarks": [], "history": [], "tabs": [], "mcp": {"enabled": true, "port": 7791, "network": false, "askClients": false, "token": "start-test"}, "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
 J
     python3 -I "$WORK/extension.py" "$XDG_DATA_HOME/summit/extensions/catalog" $shell $HOST "$PORT"
-    program="${INSTALLED:+$INSTALLED/bin/}"
-    program="${program:-$SUMMIT_APP_BUILD/}summit-$shell"
-    [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_RECORDS=1; }
+    program="$SUMMIT_APP_BUILD/summit-$shell"
+    # Through the launcher, as the packages' desktop file does it.
+    [ -z "$INSTALLED" ] || { program="$INSTALLED/bin/summit"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_MEDIA=1; }
+    [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_RECORDS=1 SUMMIT_START_TEST_MEDIA=1; }
     if [ $shell = gnome ] && [ -z "$APPIMAGE" ]; then
         export GDK_BACKEND=broadway BROADWAY_DISPLAY=:7
         gtk4-broadwayd :7 >"$WORK/broadway.log" 2>&1 & DISPLAY_PID=$!
@@ -217,7 +263,7 @@ J
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
-        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
+        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }${SUMMIT_START_TEST_MEDIA:+$(grep "^a JPEG XL" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
         tail -40 "$WORK/$shell.log"
