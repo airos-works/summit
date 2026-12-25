@@ -596,7 +596,7 @@ void BrowserWindow::ShowMobilePanel(int32 panel)
             ui.syncBody->MakeFocus();
             break;
         default:
-            if (auto* tab = ActiveTab(); tab && fMobile) tab->view->MakeFocus();
+            if (auto* tab = ActiveTab(); tab && fMobile) FocusShown(*tab);
             break;
     }
 }
@@ -1263,7 +1263,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             HideSuggestions();
             if (auto* tab = ActiveTab()) {
                 fAddress->SetText(DisplayURL(tab->ShownURL()).c_str());
-                tab->view->MakeFocus();
+                FocusShown(*tab);
             }
             RefreshMobileEditing();
             return true;

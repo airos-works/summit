@@ -93,7 +93,7 @@ void BrowserWindow::SetResponsiveDesign(Tab& tab, bool active)
     }
     if (&tab == ActiveTab()) {
         ShowResponsiveDesign();
-        tab.view->MakeFocus();
+        FocusShown(tab);
     }
 }
 

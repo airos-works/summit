@@ -570,7 +570,8 @@ std::string BrowserWindow::McpRequest(const std::string& text)
             event.AddInt32("_view_token", _get_object_token_(view));
             PostMessage(&event, view);
         } else if (kind == "text" || kind == "key") {
-            view->MakeFocus(true);
+            // Its keys reach the page below; the user's go to what is shown.
+            if (TabCard(*tab) == view) view->MakeFocus(true);
             auto key = [&](const std::string& bytes, int32 code, char raw) {
                 for (uint32 what : { uint32(B_KEY_DOWN), uint32(B_KEY_UP) }) {
                     BMessage event(what);

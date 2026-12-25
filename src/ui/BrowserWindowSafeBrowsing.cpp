@@ -4,6 +4,7 @@
 // that could not be loaded is by its error page, with Go Back and Visit This
 // Site Anyway (which allows the address until Summit quits).
 #include "BrowserWindow.h"
+#include "PageCover.h"
 #include "PrivacyStatsService.h"
 #include "core/LinkPrivacy.h"
 #include "core/Address.h"
@@ -128,7 +129,7 @@ WarningText Describe(const std::string& reason, const std::string& url, bool unr
 }
 
 // What the page area of a tab shows instead of a listed page.
-class SafetyWarningView : public BView {
+class SafetyWarningView : public BView, public PageCover {
 public:
     SafetyWarningView(int64 tab, const WarningText& text, const std::string& address)
         : BView("safety-warning", B_WILL_DRAW)
@@ -193,7 +194,7 @@ public:
         };
         measure(this);
     }
-    void FocusButton() { fBack->MakeFocus(); }
+    void FocusButton() override { fBack->MakeFocus(); }
     bool HasFocus(BView* focus) const
     {
         for (; focus; focus = focus->Parent()) if (focus == this) return true;
@@ -431,7 +432,7 @@ void BrowserWindow::RemoveSafetyWarning(Tab& tab, bool focus)
     if (tab.id == fSelected) {
         ShowCard(tab.crashView ? tab.crashView : tab.errorView ? tab.errorView
             : tab.unloadedView ? tab.unloadedView : tab.view);
-        if (focus || view->HasFocus(CurrentFocus())) tab.view->MakeFocus();
+        if (focus || view->HasFocus(CurrentFocus())) FocusShown(tab);
     }
     tab.safetyView = nullptr;
     tab.safetyURL.clear();

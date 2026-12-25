@@ -4,6 +4,7 @@
 // pop-ups (#73), app links from redirects (#64), Picture in Picture (#74),
 // spelling (#66), saved passwords (#67) and printing (#65).
 #include "BrowserWindow.h"
+#include "PageCover.h"
 #include "CloseQuestionWindow.h"
 #include "core/SiteDefaults.h"
 #include "core/ContentBlockerService.h"
@@ -109,7 +110,7 @@ const char* CrashTitle(const std::string& reason)
 }
 
 // The page area of a tab whose web process ended.
-class CrashView : public BView {
+class CrashView : public BView, public PageCover {
 public:
     // With a saved report (reportPath), the page asks whether to send it.
     CrashView(int64 tab, const std::string& title, const std::string& url, const std::string& reason, const std::string& reportPath)
@@ -183,6 +184,10 @@ public:
         // The buttons talk to the browser window, not to this view.
         for (const char* name : { "reload", "report", "show-report", "dont-send", "send-report" })
             if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(Window());
+    }
+    void FocusButton() override
+    {
+        if (auto* button = dynamic_cast<BButton*>(FindView("reload"))) button->MakeFocus();
     }
 private:
     // A new GitHub issue with the versions filled in; the site only as its
@@ -784,12 +789,17 @@ void BrowserWindow::ShowCrashView(Tab& tab)
     tab.crashView = new CrashView(tab.id, CrashTitle(tab.exitReason), DisplayURL(tab.url), tab.exitReason, tab.crashReport.path);
     fCards->AddView(tab.crashView);
     if (TabOnScreen(tab.id)) ShowCard(tab.crashView);
+    // The keys that went to the page go to what is shown now.
+    if (tab.id == fSelected && (!CurrentFocus() || CurrentFocus() == tab.view)) FocusShown(tab);
 }
 
 void BrowserWindow::RemoveCrashView(Tab& tab)
 {
     if (!tab.crashView) return;
+    bool focused = false;
+    for (auto* focus = CurrentFocus(); focus && !focused; focus = focus->Parent()) focused = focus == tab.crashView;
     if (TabOnScreen(tab.id)) ShowCard(tab.view);
+    if (focused && tab.id == fSelected) FocusShown(tab);
     tab.crashView->RemoveSelf();
     delete std::exchange(tab.crashView, nullptr);
 }

@@ -1936,6 +1936,7 @@ private:
     // no other place); FocusPage gives it to the page.
     bool FocusNextPane(bool back);
     void FocusPage();
+    void FocusShown(Tab& tab);
     // A tab chosen or closed from the strip with the keyboard, which stays there.
     bool StripKeepsFocus() const;
     bigtime_t fStripFocusUntil = 0;

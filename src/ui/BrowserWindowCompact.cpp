@@ -8,6 +8,7 @@
 // over anything in the page's place. The page is laid out again on each
 // reveal, as when the bookmarks bar is shown.
 #include "BrowserWindow.h"
+#include "PageCover.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "AddressSuggestions.h"
 #include "Chrome.h"
@@ -195,13 +196,16 @@ bool BrowserWindow::StripKeepsFocus() const
 
 void BrowserWindow::FocusPage()
 {
-    auto* tab = ActiveTab();
-    if (!tab || !tab->view) return;
-    tab->view->MakeFocus();
-    // Its buttons, where one of Summit's own pages stands before it.
-    if (tab->errorView) ShowLoadErrorView(*tab);
-    ShowUnloadedPage(*tab);
-    ShowSafetyWarningCard(*tab);
+    if (auto* tab = ActiveTab()) FocusShown(*tab);
+}
+
+// The focus to what the tab shows: its page or, where one of Summit's own
+// pages stands in its place, that one's button. Hiding a view leaves it the
+// focus, so a page that is covered would still get the keys.
+void BrowserWindow::FocusShown(Tab& tab)
+{
+    if (auto* cover = dynamic_cast<PageCover*>(TabCard(tab))) cover->FocusButton();
+    else if (tab.view) tab.view->MakeFocus();
 }
 
 bool BrowserWindow::FocusNextPane(bool back)

@@ -289,7 +289,7 @@ bool BrowserWindow::EnterOmnibox(int32 row, uint32 modifiers)
     if (auto* tab = ActiveTab()) {
         fAddressShown = DisplayURL(tab->ShownURL());
         fAddress->SetText(fAddressShown.c_str());
-        if (tab->view) tab->view->MakeFocus();
+        FocusShown(*tab);
     }
     return true;
 }

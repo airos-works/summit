@@ -53,7 +53,7 @@ void BrowserWindow::StartElementPicker(Tab& tab, BPoint where)
     BMessage tick(kElementPickerTick);
     fPickerTimer = std::make_unique<BMessageRunner>(BMessenger(this), &tick, kPickerPoll);
     // The picker's keys (Esc, Enter, the arrows) go to the page.
-    tab.view->MakeFocus(true);
+    FocusShown(tab);
     fStatus->SetText(kPickerHint);
 }
 

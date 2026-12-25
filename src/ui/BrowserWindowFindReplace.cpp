@@ -235,7 +235,7 @@ void BrowserWindow::FindReplaceCommand(BMessage& message)
         bar.queued.reset();
         bar.view->Hide();
         auto* tab = ActiveTab();
-        if (tab && tab->view) tab->view->MakeFocus();
+        if (tab) FocusShown(*tab);
         // The field has the focus back, its last match selected.
         if (tab && tab->id == bar.tab) ReplaceStep(Action::End);
         bar.waiting = false;

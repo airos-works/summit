@@ -165,7 +165,8 @@ BView* BrowserWindow::TabCard(const Tab& tab)
 {
     // ShowCard's choice while that card is still the tab's; else what
     // SelectTab would show.
-    if (tab.card && (tab.card == tab.view || tab.card == tab.crashView || tab.card == tab.errorView || tab.card == tab.safetyView))
+    if (tab.card && (tab.card == tab.view || tab.card == tab.crashView || tab.card == tab.errorView || tab.card == tab.safetyView
+        || tab.card == tab.unloadedView))
         return tab.card;
     if (tab.safetyView) return tab.safetyView;
     if (tab.errorView) return tab.errorView;

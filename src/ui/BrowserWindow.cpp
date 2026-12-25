@@ -2775,7 +2775,7 @@ void BrowserWindow::ShowLinkPreview(Tab&& page, int64 source)
     fPreviewBar->Show();
     fAddress->SetText(DisplayURL(preview.url).c_str());
     ShowCard(preview.view);
-    preview.view->MakeFocus();
+    FocusShown(preview);
     ShowTabStatus(preview);
     RefreshNoticeBar();
     RefreshChrome();
@@ -3320,7 +3320,7 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     tab.nextTransition = 0;
     if (PrepareTabNavigation(tab)) LoadIn(tab, url);
     if (auto* active = ActiveTab()) ShowCard(TabCard(*active));
-    if (focused || (tab.id == fSelected && !StripKeepsFocus())) webView->MakeFocus();
+    if (focused || (tab.id == fSelected && !StripKeepsFocus())) FocusShown(tab);
     SyncBrowserWindow();
     RefreshChrome();
     return true;
@@ -3736,16 +3736,17 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         ProbeTranslation(fTabs[i]);
 #endif
 #if SUMMIT_MODERN_WEBKIT
-        if (!StripKeepsFocus())
-#endif
-            fTabs[i].view->MakeFocus();
-        fAddressOfPage = DisplayURL(fTabs[i].ShownURL());
-        fAddress->SetText(fAddressOfPage.c_str());
-#if SUMMIT_MODERN_WEBKIT
+        // What stands in the page's place comes first: the focus goes to
+        // what is shown.
         if (fTabs[i].errorView) ShowLoadErrorView(fTabs[i]);
         ShowUnloadedPage(fTabs[i]);
         ShowSafetyWarningCard(fTabs[i]);
+        if (!StripKeepsFocus()) FocusShown(fTabs[i]);
+#else
+        fTabs[i].view->MakeFocus();
 #endif
+        fAddressOfPage = DisplayURL(fTabs[i].ShownURL());
+        fAddress->SetText(fAddressOfPage.c_str());
         RefreshInternalPage(fTabs[i]);
 #if SUMMIT_MODERN_WEBKIT
         // The dock shows this tab's tools, if they are docked.
@@ -3893,8 +3894,11 @@ void BrowserWindow::RestoreCloseFocus(const CloseFocusState& state)
     SelectTab(state.selected, true, state.highlighted);
     fAddress->SetText(state.address.c_str());
     BLooper* looper = nullptr;
-    if (auto* focus = dynamic_cast<BView*>(state.focus.Target(&looper)); focus && looper == this)
-        focus->MakeFocus();
+    if (auto* focus = dynamic_cast<BView*>(state.focus.Target(&looper)); focus && looper == this) {
+        auto* tab = ActiveTab();
+        if (tab && focus == tab->view) FocusShown(*tab);
+        else focus->MakeFocus();
+    }
     // BTextControl selects all text when its editor regains focus.
     fAddress->TextView()->Select(state.selectionStart, state.selectionEnd);
 }
@@ -4269,7 +4273,7 @@ void BrowserWindow::RunBookmarklet(const std::string& url)
     fAddressTyped.clear();
     fAddressShown = DisplayURL(tab->ShownURL());
     fAddress->SetText(fAddressShown.c_str());
-    tab->view->MakeFocus(true);
+    FocusShown(*tab);
     tab->view->RunBookmarklet(url.c_str(), BMessenger(this), kBookmarkletQuery, tab->loadGeneration);
     fStatus->SetText("Running bookmarklet…");
 #else
@@ -4566,7 +4570,7 @@ bool BrowserWindow::ChooseAddressAction(int32 index)
         if (std::exchange(fEntryInNewTab, false)) MakeTabForEntry(url);
 #endif
         Navigate(url, true);
-        if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+        if (auto* tab = ActiveTab()) FocusShown(*tab);
     } else fStatus->SetText("Search engine no longer available");
     return true;
 }
@@ -4846,7 +4850,7 @@ bool BrowserWindow::AddressKey(char key)
 #if SUMMIT_MODERN_WEBKIT
             // With the chrome hidden (#630) the page has the keys again,
             // and the toolbar goes.
-            if (ChromeHides() && tab->view) tab->view->MakeFocus();
+            if (ChromeHides()) FocusShown(*tab);
 #endif
             return true;
         }
@@ -8322,7 +8326,7 @@ bool BrowserWindow::SetPageFullScreen(int64 tab, bool enter, bool byExtension)
         auto* active = ActiveTab();
         fFullScreenKeySeen = false;
         ShowFullScreenNotice(" is now full screen. Press Esc to exit.");
-        if (active) active->view->MakeFocus();
+        if (active) FocusShown(*active);
         // The page alone: the tiles beside it go (#336).
         ApplyTiling();
     } else if (fFullScreenTab == tab) {
@@ -8702,7 +8706,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             // As in other browsers, the page takes the focus once an address
             // is entered, so the field follows the page again.
             if (typed && fAddress->TextView()->IsFocus())
-                if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+                if (auto* tab = ActiveTab()) FocusShown(*tab);
             break;
         }
         case kPasteAndGo: {
@@ -8726,7 +8730,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fAddress->TextView()->Select(text.size(), text.size());
             if (auto url = WebActionURL(text); !url.empty()) {
                 Navigate(url, true);
-                if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+                if (auto* tab = ActiveTab()) FocusShown(*tab);
             }
             break;
         }
@@ -8826,7 +8830,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #if SUMMIT_MODERN_WEBKIT
             fNavigatingTyped = false;
 #endif
-            if (auto* tab = ActiveTab()) tab->view->MakeFocus();
+            if (auto* tab = ActiveTab()) FocusShown(*tab);
             break;
         }
         case kNewTab: {
@@ -8879,7 +8883,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (!signIn && (!fMobile || !message->HasString("url"))) {
                 fAddress->MakeFocus();
                 fAddress->TextView()->SelectAll();
-            } else if (auto* opened = ActiveTab()) opened->view->MakeFocus();
+            } else if (auto* opened = ActiveTab()) FocusShown(*opened);
             if (fMobile) RefreshMobileEditing();
             break;
         }
@@ -10146,7 +10150,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 tab->view->HideFindUI();
                 fStatus->SetText(tab->loading ? "Loading…" : "Ready");
 #endif
-                tab->view->MakeFocus();
+                FocusShown(*tab);
             }
             break;
         case kFindNext: case kFindPrevious:

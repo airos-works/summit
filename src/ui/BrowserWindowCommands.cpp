@@ -455,7 +455,7 @@ bool BrowserWindow::RunCommand(const std::string& id, const std::string& typed)
     if (auto* tab = ActiveTab()) {
         fAddressShown = DisplayURL(tab->ShownURL());
         fAddress->SetText(fAddressShown.c_str());
-        if (tab->view) tab->view->MakeFocus(true);
+        FocusShown(*tab);
     }
     return PerformCommand(id);
 }

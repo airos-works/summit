@@ -4,6 +4,7 @@
 // that failed for want of a network loads again by itself when it is back.
 // Also the media document that takes a load over (#95).
 #include "BrowserWindow.h"
+#include "PageCover.h"
 #include "AppNetwork.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
@@ -99,7 +100,7 @@ BStringView* TextLine(const char* name, const std::string& text, uint32 truncati
 }
 
 // What the page area of a tab shows instead of a page that failed to load.
-class LoadErrorView : public BView {
+class LoadErrorView : public BView, public PageCover {
 public:
     // torURL: an onion site's address, which the page offers to open in a Tor window (#331).
     // httpURL: HTTPS-Only's page (#343) offers to go on to it over http.
@@ -219,7 +220,7 @@ public:
         fRetry->SetEnabled(!loading);
         if (fWithout) fWithout->SetEnabled(!loading);
     }
-    void FocusButton() { (fTorButton && !fSafeFirst ? fTorButton : fRetry)->MakeFocus(); }
+    void FocusButton() override { (fTorButton && !fSafeFirst ? fTorButton : fRetry)->MakeFocus(); }
     bool HasFocus(BView* focus) const
     {
         for (; focus; focus = focus->Parent()) if (focus == this) return true;
@@ -402,7 +403,7 @@ void BrowserWindow::RemoveLoadErrorView(Tab& tab, bool focus)
     if (tab.id != fSelected && TabOnScreen(tab.id)) ShowCard(tab.crashView ? tab.crashView : tab.view);
     if (tab.id == fSelected) {
         ShowCard(tab.crashView ? tab.crashView : tab.view);
-        if (focus || view->HasFocus(CurrentFocus())) tab.view->MakeFocus();
+        if (focus || view->HasFocus(CurrentFocus())) FocusShown(tab);
         ShowPageAddress(tab.url);
     }
     tab.errorView = nullptr;

@@ -78,7 +78,7 @@ void BrowserWindow::CaptureCommand(uint32 what)
     if (what == kCaptureArea) {
         fStatus->SetText(pagecapture::kAreaHint);
         Activate();
-        tab->view->MakeFocus();
+        FocusShown(*tab);
         CaptureStep(Capture::Step::Picking, pagecapture::kAreaStartScript);
     } else if (what == kCapturePage) {
         const BRect view = tab->view->Bounds();
