@@ -483,6 +483,14 @@ record says more):
   its regular page had saved in `storage.local`. The private page reported
   that service workers were unavailable. On each platform the Chrome
   spanning fixture opened its package page only in the regular window.
+- **Website data and tracking prevention.** Clearing cookies and website data
+  leaves an extension's service worker running, and what the extension keeps in
+  IndexedDB, cache storage and `localStorage` (#1259). Tracking prevention
+  leaves them alone too (#1299). It removes the storage of sites without a
+  user's touch, for the first time five seconds after a start, and knows sites
+  only by name: before, it took an extension's identifier for such a site, so
+  every Manifest V3 extension lost its worker and its storage at every start.
+  A private session keeps nothing.
 - Firefox Manifest V2 packages can register user scripts after the user enables
   **Allow user scripts** and grants access to the matching sites. Closing the
   registering document releases its scripts. See [user scripts](webextensions-userscripts.md).
@@ -726,5 +734,9 @@ and the [reading light test](windows.md#testing-extensions).
   `tests/fixtures/extensions/api-surface` into a running Summit over MCP and
   reports what each context (service worker, extension page, offscreen
   document, content script) actually sees, per port.
+- A fresh profile hides faults of tracking prevention: it removes nothing until
+  the profile's oldest touch or key press in a page is more than an hour old.
+  To check that extensions keep running, use a profile that old, and look
+  whether the extension's worker still answers 20 seconds after a start.
 - The focused fixtures in `tests/fixtures/extensions/` are installed with the
   MCP `install_extension` tool ([mcp.md](mcp.md)).
