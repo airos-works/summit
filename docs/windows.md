@@ -201,8 +201,14 @@ the strip is `src/core/TabStrip`.
   the strip's empty part, lists them, makes new ones and goes to the next (Ctrl+Alt+PgDn) or the one before
   (Ctrl+Alt+PgUp). **Current space** renames, colors, orders and deletes the one on show; its tabs then go to the first
   space and stay open. **Move tab to space** is in a tab's menu. The strip has the tabs of the space on show; the
-  others stay open behind it. Private and small windows have no spaces. Still missing here: the marks and the swipe in
-  the vertical tabs, a container for a space's new tabs, and spaces in link rules, live folders and the MCP server.
+  others stay open behind it. Private and small windows have no spaces.
+  **New space…** is also in the Tabs menu and in Settings → Tabs.
+  The foot of the vertical tabs has a mark for each space (its icon or first letter) and a **+** for another one; the
+  **New tab** button below it has its name. A click shows the space, a right click opens its menu, and where there
+  isn't room for all of them **All spaces** lists them. Showing icons only, there is one mark, which opens the list.
+  The space's color tints the sidebar, except in high contrast. A sideways swipe or a tilted wheel over the sidebar
+  goes to the next space. Still missing here: a container for a space's new tabs, a space's theme, and spaces in link
+  rules, live folders and the MCP server.
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
 * **Mute site** in a tab's menu turns a site's sound off in every tab; Settings → Sites has the list, and the

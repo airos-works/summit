@@ -1047,6 +1047,7 @@ void Window::stripMenu(POINT screen)
     if (spacesOn()) {
         auto spaces = menu.sub(L"Spa&ces");
         spacesMenu(spaces);
+        menu.add(L"&New space…", [this] { command(NewSpace); }, app.spaces().size() < kMaxSpaces);
     }
     menu.add(L"&Vertical tabs", [this] { command(VerticalTabs); }, true, app.profile.verticalTabs);
     if (vertical()) menu.add(L"&Icons only", [this] { command(SidebarCollapse); }, true, app.profile.verticalTabsCollapsed);

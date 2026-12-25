@@ -234,7 +234,7 @@ int main(int argc, char** argv)
     }
     // Windows names its rows by the index's ids; Preferences goes to them by that.
     {
-        const std::set<std::string> parts{"check-now", "mcp-status", "proxy-script", "proxy-server", "run-setup", "sync-settings", "translation-never", "translation-never-sites"};
+        const std::set<std::string> parts{"check-now", "mcp-status", "proxy-script", "proxy-server", "run-setup", "spaces", "sync-settings", "translation-never", "translation-never-sites"};
         const auto rowsSource = Sources(root / "windows", {"PreferencePages"});
         std::set<std::string> made;
         const std::regex row(R"re(\b(?:toggle|choice|text|action|list|names|rules|quits|minutes|option)\((?:app, )?"([a-z0-9-]+)", L"([^"]+)")re");

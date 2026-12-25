@@ -456,6 +456,16 @@ PreferencePage tabs(Application& app)
         layoutWindows(app);
         app.schedule();
     };
+    std::wstring spaces;
+    if (app.spaces().size() > 1)
+        for (const auto& entry : app.spaces()) spaces += (spaces.empty() ? L" You have: " : L", ") + wide(DisplayText(entry.space.name, 60));
+    rows.push_back(action("spaces", L"Spaces", L"Named sets of tabs, such as Work and Home. A window shows one at a time; their marks are at the foot of the vertical tabs." + (spaces.empty() ? spaces : spaces + L"."),
+        { { L"New space…", [&app](int) {
+            auto* window = ordinary(app);
+            SetForegroundWindow(window->hwnd);
+            window->command(NewSpace);
+        } } }));
+    rows.back().words = L"workspaces, sets of tabs, tab groups, profiles, new space";
     rows.push_back(toggle(app, "show-bookmarks-bar", L"Show the bookmarks bar under the toolbar", profile.showBookmarksBar, L"The folder Bookmarks Bar, once there is something in it."));
     rows.push_back(toggle(app, "website-colors", L"Use website colours for the toolbar and the selected tab", profile.useWebsiteColors, L"The page’s theme colour, else its background. Not in private windows.", &Application::applyPageTools));
     rows.back().words = L"favorites bar, bookmark toolbar";

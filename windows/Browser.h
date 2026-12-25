@@ -38,6 +38,7 @@
 #include <WebKit/WKView.h>
 #include <algorithm>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -125,7 +126,7 @@ enum Command : unsigned {
     SiteInfo = 317, // Connection.cpp
     SavePage = 318, // SavePage.cpp
     ViewSource = 327, // PageSource.cpp
-    NextSpace = 348, PreviousSpace = 349, // Spaces.cpp
+    NewSpace = 390, NextSpace = 391, PreviousSpace = 392, // Spaces.cpp
     CopyHighlightLink = 328, ReadAloud = 329, // SmallCommands.cpp
     ShowTasks = 330, // TaskManager.cpp
     ShowPageTweaks = 334, // PageTweaks.cpp
@@ -143,6 +144,7 @@ enum Command : unsigned {
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
+    SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
     CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, // RecentlyCleaned.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
@@ -487,7 +489,7 @@ struct Window {
     const int64_t id = Tab::newID();
     HWND hwnd = nullptr, address = nullptr, find = nullptr, tip = nullptr;
     UINT dpi = 96;
-    HFONT font = nullptr, smallFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
+    HFONT font = nullptr, smallFont = nullptr, boldFont = nullptr, largeFont = nullptr, icons = nullptr, tinyFont = nullptr, tinyIcons = nullptr;
     HBRUSH field = nullptr;
     bool dark = false, editing = false, finding = false, fullscreen = false;
     bool fillingFind = false; // its text comes from the page: no search yet
@@ -886,6 +888,16 @@ struct Window {
     void joinSpace(Tab&, const Tab& anchor);
     void selectSpace(const std::string& id);
     void switchSpace(int by);
+    // SpaceFoot.cpp
+    int spaceFoot() const; // the height of the marks' row
+    void layoutSpaces(RECT, bool narrow, const std::function<void(Button)>& place);
+    void paintSpace(const Painter&, const Colors&, const Button&);
+    Colors sideColors() const;
+    void spaceButton(unsigned id);
+    bool spaceContextMenu(POINT client, bool keyboard);
+    bool swipeSpaces(int delta, POINT screen);
+    std::list<std::wstring> spaceTexts;
+    COLORREF listShade = CLR_INVALID; // the tint the live folders have
     // SpaceMenus.cpp
     void moveTabToSpace(Tab&, const std::string& id);
     void newSpace(int64_t moving = 0);

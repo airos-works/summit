@@ -390,6 +390,7 @@ private:
         if (fKind == Message) return fKey == 1 ? window.notice() : fKey == 2 ? window.toast : window.tab()->failed ? window.tab()->failureText() : std::wstring();
         if (const auto* button = this->button(window)) {
             std::wstring help = button->help;
+            if (button->id >= SpaceButton && button->id < MoreSpaces) return help;
             if (button->id >= BarEntry && button->id < BarEntryEnd) return help.substr(0, help.find(L'\n'));
             if (const auto at = help.rfind(L" ("); at != help.npos && help.ends_with(L')')) help.resize(at);
             return help;

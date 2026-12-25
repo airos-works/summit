@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "Preferences.h"
 #include "core/Pins.h"
 #include <algorithm>
 #include <tuple>
@@ -179,5 +180,6 @@ void Application::refreshSpaces()
         window->space = SpaceAfterChange(now, window->space);
         window->follow();
     }
+    if (!same) refreshPreferences();
 }
 }

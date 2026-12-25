@@ -5,7 +5,7 @@ Spaces are named sets of tabs in a window, as in Arc and Zen: "Work",
 its own tabs, a colour that tints the tab sidebar, an icon, and optionally a
 container its new tabs open in. Pinned tabs are shared between spaces.
 
-Front ends: air/OS, GNOME and KDE (#685).
+Front ends: air/OS, GNOME and KDE (#685), Windows (#1033).
 
 ## What the user sees
 
@@ -13,7 +13,8 @@ Front ends: air/OS, GNOME and KDE (#685).
   sidebar shows a round mark per space (its icon, or its name's first
   letter) and a **+** that makes a new one. The window's space is drawn
   filled; a click on another mark switches to it, and a secondary click
-  opens the space's menu. Collapsed, the sidebar shows the window's space
+  opens the space's menu. On Windows the marks are square with round corners,
+  like its tabs. Collapsed, the sidebar shows the window's space
   alone: a click lists every space and New Space. The space's colour tints
   the sidebar.
 - **View › Spaces** lists the spaces (choose one to switch), **Next Space**
@@ -25,8 +26,7 @@ Front ends: air/OS, GNOME and KDE (#685).
   across the top too, where there is no foot. Typing "next space" in the
   address field offers the two as well.
   Windows has all this as **Spaces** in the Summit menu and in the menu of the
-  tab strip's empty part, with Ctrl+Alt+Page Down and Page Up; its sidebar has
-  no marks, tint or swipe yet (#1033).
+  tab strip's empty part, with Ctrl+Alt+Page Down and Page Up.
 - **A sideways swipe** (two fingers on a touchpad, a tilted wheel) over the
   sidebar goes to the next or previous space, one space per swipe.
 - **The space menu**: Rename… (name and icon: an emoji or a letter or two),
@@ -169,7 +169,8 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   view. A tab moved to a new window opens there in its space.
 - Windows: `windows/Spaces.cpp` (#1033). `Window::inStrip` says what the strip
   shows, and everything that goes by the strip asks it; the menus are in
-  `windows/SpaceMenus.cpp`; `Window::follow` keeps
+  `windows/SpaceMenus.cpp`, the marks, the tint and the swipe in
+  `windows/SpaceFoot.cpp`; `Window::follow` keeps
   a group and a split view in one space and shows the selected tab's.
   `Application::refreshSpaces` follows a change of the list. A pinned tab that
   belongs to a pin of the profile shows where that pin is (`PlacePins`), any

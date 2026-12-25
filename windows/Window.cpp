@@ -96,7 +96,7 @@ Window::Window(Application& owner, bool priv, bool torMode, bool compact)
 
 Window::~Window()
 {
-    for (HGDIOBJ item : { HGDIOBJ(font), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
+    for (HGDIOBJ item : { HGDIOBJ(font), HGDIOBJ(smallFont), HGDIOBJ(boldFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
         if (item) DeleteObject(item);
     for (auto icon : { appIcon, appSmallIcon }) if (icon) DestroyIcon(icon);
 }
@@ -728,6 +728,7 @@ void Window::command(unsigned id)
         break;
     case NextTab: step(1); break;
     case PreviousTab: step(-1); break;
+    case NewSpace: newSpace(); break;
     case NextSpace: switchSpace(1); break;
     case PreviousSpace: switchSpace(-1); break;
     case DuplicateTab: if (!tab()->record.url.empty()) duplicate(*tab()); break;
@@ -892,6 +893,10 @@ void Window::command(unsigned id)
             if (id - ExtensionPanel < panels.size()) app.extensions->sidebars().toggle(*this, panels[id - ExtensionPanel].extension);
             break;
         }
+        if (id >= SpaceButton && id <= AddSpaceButton) {
+            spaceButton(id);
+            break;
+        }
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
@@ -966,6 +971,8 @@ bool Window::handle(MSG& msg)
     if (cycleKey(msg) || mouseKey(msg)) return true;
     if (previewKey(msg)) return true;
     if (preview.frame && GetAncestor(msg.hwnd, GA_ROOT) == preview.frame && msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
+    if (msg.message == WM_MOUSEHWHEEL && swipeSpaces(GET_WHEEL_DELTA_WPARAM(msg.wParam), { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) }))
+        return true;
     if (msg.message == WM_MOUSEWHEEL && scrollStrip(GET_WHEEL_DELTA_WPARAM(msg.wParam), { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) }))
         return true;
     if (msg.message == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL)) {
@@ -1309,7 +1316,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             }
             return 0;
         }
-        if (focusKey && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd && barContextMenu({}, true)) return 0;
+        if (focusKey && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd && (barContextMenu({}, true) || spaceContextMenu({}, true))) return 0;
         if ((focusKey == Back || focusKey == Forward) && !focusInStrip && reinterpret_cast<HWND>(w) == hwnd) {
             stepsMenu(unsigned(focusKey));
             return 0;
@@ -1390,6 +1397,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (id != hover) {
             hover = id;
             InvalidateRect(hwnd, &tabRow, FALSE);
+            if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);
             TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd };
             TrackMouseEvent(&tracking);
         }
@@ -1420,7 +1428,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (msg == WM_LBUTTONUP && splitMouse(msg, point)) return 0;
         if (barMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
-        if (msg == WM_RBUTTONUP && barContextMenu(point, false)) return 0;
+        if (msg == WM_RBUTTONUP && (barContextMenu(point, false) || spaceContextMenu(point, false))) return 0;
         // A pane without a page has no window of its own.
         if (const auto* shown = shownTiling(); shown && PtInRect(&pageRect, point))
             for (auto id : shown->Tabs())

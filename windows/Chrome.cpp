@@ -66,9 +66,10 @@ void Window::theme()
     font = make(15, FW_NORMAL, L"Segoe UI");
     for (auto control : { address, find, palette->list })
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
-    for (HGDIOBJ item : { HGDIOBJ(old), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
+    for (HGDIOBJ item : { HGDIOBJ(old), HGDIOBJ(smallFont), HGDIOBJ(boldFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
         if (item) DeleteObject(item);
     smallFont = make(13, FW_NORMAL, L"Segoe UI");
+    boldFont = make(13, FW_BOLD, L"Segoe UI");
     largeFont = make(36, FW_SEMIBOLD, L"Segoe UI");
     icons = make(16, FW_NORMAL, iconFace());
     tinyFont = make(10, FW_SEMIBOLD, L"Segoe UI");
@@ -140,13 +141,24 @@ void Window::layout()
     // Tor windows show tor's state beside the tabs (#609).
     if (side && column) {
         const bool narrow = app.profile.verticalTabsCollapsed;
-        const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42));
-        const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, foot - sideRect.top - px(4)) : 0;
-        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, foot - lists };
+        const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42)), marks = spaceFoot(), upper = std::max<int>(sideRect.top, foot - marks);
+        const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, upper - sideRect.top - px(4)) : 0;
+        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, upper - lists };
         layoutStrip();
-        liveLine = lists ? RECT { sideRect.left + px(10), foot - lists + px(4), sideRect.right - px(10), foot - lists + px(5) } : RECT {};
-        if (liveList) liveList->place(lists ? RECT { sideRect.left, foot - lists + px(9), sideRect.right - 1, foot } : RECT {});
+        liveLine = lists ? RECT { sideRect.left + px(10), upper - lists + px(4), sideRect.right - px(10), upper - lists + px(5) } : RECT {};
+        if (const auto shade = sideColors().strip; liveList && shade != std::exchange(listShade, shade)) liveList->restyle();
+        if (liveList) liveList->place(lists ? RECT { sideRect.left, upper - lists + px(9), sideRect.right - 1, upper } : RECT {});
+        layoutSpaces(marks ? RECT { sideRect.left, upper, sideRect.right - 1, foot } : RECT {}, narrow, [&](Button mark) {
+            tool.uId = mark.id;
+            tool.rect = mark.rect;
+            tool.lpszText = const_cast<wchar_t*>(mark.help);
+            buttons.push_back(mark);
+            SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+        });
         button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", tipFor(L"New tab", "new-tab"));
+        // Beside the marks' "+" it says what it adds.
+        if (!narrow) buttons.back().rect.right = tool.rect.right = std::max<int>(px(40), column - px(80));
+        if (!narrow) SendMessageW(tip, TTM_NEWTOOLRECTW, 0, reinterpret_cast<LPARAM>(&tool));
         if (narrow) button(SidebarCollapse, (column - px(32)) / 2, foot + px(39), L"\uE76C", L"Show tab titles");
         else {
             button(TabList, column - px(76), foot + px(5), L"\uE70D", L"All tabs");
@@ -682,7 +694,7 @@ void Window::paint(HDC target, RECT dirty)
             fill(toastRect, mix(bar, accent, 14));
             text({ px(14), toastRect.top, toastRect.right - px(140), toastRect.bottom }, smallFont, ink, toast.c_str(), DT_LEFT);
         }
-        paintStrip(painter, color);
+        paintStrip(painter, vertical() ? sideColors() : color);
         auto inside = addressRect;
         const bool asksOffTheRecord = tab()->warning && tab()->warning->offTheRecord;
         if (webApp.empty()) {
@@ -722,7 +734,7 @@ void Window::paint(HDC target, RECT dirty)
             return r.top >= row.top - px(4) && r.bottom <= row.bottom + px(4) && !IntersectRect(&both, &r, &addressRect);
         };
         for (auto& b : buttons) {
-            const auto color = onBar(b.rect) ? own : colors();
+            const auto color = onBar(b.rect) ? own : !IsRectEmpty(&sideRect) && b.rect.right <= sideRect.right && b.rect.top >= sideRect.top ? sideColors() : colors();
             const auto [ink, soft, faint, bar, input, strip, over, accent, page_] = color;
             auto* glyph = b.glyph;
             bool selected = false;
@@ -767,6 +779,10 @@ void Window::paint(HDC target, RECT dirty)
                 paintBookmark(painter, color, b);
                 continue;
             }
+            if (b.id >= SpaceButton && b.id < MoreSpaces) {
+                paintSpace(painter, color, b);
+                continue;
+            }
             if (b.id == RemoteControl) {
                 if (hover == b.id) fill(b.rect, over, 6);
                 paintRobot(buffer, b.rect, px(ui::robotSize));
@@ -790,6 +806,12 @@ void Window::paint(HDC target, RECT dirty)
             if (hover == b.id && b.enabled) fill(b.rect, heldButton == b.id ? mix(over, ink, 14) : over, 6);
             if (b.id == Downloads) {
                 paintDownloads(painter, color, b);
+                continue;
+            }
+            if (b.id == NewTab && b.rect.right - b.rect.left > px(40)) {
+                const int past = b.rect.left + px(32);
+                text({ b.rect.left, b.rect.top, past, b.rect.bottom }, icons, ink, glyph);
+                text({ past + px(2), b.rect.top, b.rect.right - px(4), b.rect.bottom }, smallFont, ink, L"New tab", DT_LEFT);
                 continue;
             }
             text(b.rect, icons, !b.enabled ? faint :
@@ -965,6 +987,7 @@ void Window::menu(unsigned kind)
             separator(tabMenu);
             add(tabMenu, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
             add(tabMenu, SidebarCollapse, L"Tab &icons only", profile.verticalTabs, profile.verticalTabsCollapsed);
+            if (spacesOn()) add(tabMenu, NewSpace, L"N&ew space…", app.spaces().size() < kMaxSpaces);
             if (!privateMode) add(tabMenu, NewLiveFolder, L"New &live folder…");
             const auto hours = CloseUnusedHours(profile.tabPreferences.closeUnusedHours);
             auto unused = CreatePopupMenu();

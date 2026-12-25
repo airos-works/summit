@@ -292,7 +292,7 @@ void LiveList::restyle()
 {
     if (!tree) return;
     setWindowTheme(tree, window.dark ? L"DarkMode_Explorer" : L"Explorer");
-    const auto color = window.colors();
+    const auto color = window.sideColors();
     TreeView_SetBkColor(tree, color.strip);
     TreeView_SetTextColor(tree, color.ink);
     SendMessageW(tree, WM_SETFONT, reinterpret_cast<WPARAM>(window.smallFont), FALSE);
@@ -504,7 +504,7 @@ LRESULT LiveList::draw(NMTVCUSTOMDRAW& drawing)
     if (drawing.nmcd.dwDrawStage != CDDS_ITEMPREPAINT || !line) return CDRF_DODEFAULT;
     // It also asks for rows out of view.
     if (IsRectEmpty(&drawing.nmcd.rc)) return CDRF_SKIPDEFAULT;
-    const auto color = window.colors();
+    const auto color = window.sideColors();
     const Painter paint { drawing.nmcd.hdc };
     SetBkMode(paint.dc, TRANSPARENT);
     const auto px = [this](int n) { return window.px(n); };
