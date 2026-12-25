@@ -9,6 +9,7 @@
 #include "core/LinkPrivacy.h"
 #include "core/EngineCookies.h"
 #include "core/Profile.h"
+#include "core/Wording.h"
 #include "TestPosix.h"
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -661,7 +662,7 @@ static void SearchEngineTests(const fs::path& work)
     found = firefox(file(R"({"defaultEngineId":"ecosia"})"));
     CHECK(found.engine && found.engine->address == "https://www.ecosia.org/search?q=%s");
     found = firefox(file(R"({"defaultEngineId":"wikipedia-de"})"));
-    CHECK(!found.engine && found.note == "Firefox searches with “Wikipedia (de)”, which Summit does not know. It can be added in Preferences.");
+    CHECK(!found.engine && found.note == "Firefox searches with “Wikipedia (de)”, which Summit does not know. It can be added in " SUMMIT_SETTINGS ".");
     found = firefox(file(R"({"current":"Google"})"));
     CHECK(found.engine && found.engine->id == "google");
     CHECK(!firefox(file(R"({"defaultEngineId":"77"})")).engine && !firefox(file(R"({"defaultEngineId":"none"})")).engine && !firefox(file("7")).engine);

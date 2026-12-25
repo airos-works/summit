@@ -2,6 +2,7 @@
 // "press again" and what a profile keeps.
 #include "core/Profile.h"
 #include "core/Shortcuts.h"
+#include "core/Wording.h"
 #include "TestPosix.h"
 #include <filesystem>
 #include <nlohmann/json.hpp>
@@ -60,7 +61,7 @@ int main()
     Equal(sc::CommandWith(settings, "Mod+T"), "", "Mod+T is free now");
 
     // A conflict takes the keys from the other command.
-    Equal(sc::ConflictText(settings, "new-tab", "Mod+L"), "Saving removes it from Focus Address.", "conflict text");
+    Equal(sc::ConflictText(settings, "new-tab", "Mod+L"), "Saving removes it from " + PlatformCase("Focus Address") + ".", "conflict text");
     Equal(sc::ConflictText(settings, "new-tab", "Mod+Shift+K"), "", "own keys are no conflict");
     result = sc::Assign(settings, "new-tab", "Mod+L");
     Expect(result.ok, "assign taken keys");

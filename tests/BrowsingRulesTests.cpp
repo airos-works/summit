@@ -7,6 +7,7 @@
 #include "core/MemorySaver.h"
 #include "core/MouseGestures.h"
 #include "core/SiteDefaults.h"
+#include "core/Wording.h"
 #include <iostream>
 
 using namespace summit;
@@ -131,15 +132,15 @@ int main()
     ClosingState state;
     state.tabs = 3;
     Expect(AskBeforeClosing(Closing::Window, state, profile).has_value(), "window");
-    Expect(AskBeforeClosing(Closing::Window, state, profile)->text == "Reopen Closed Tab brings it back.", "without Reopen Closed Window");
+    Expect(AskBeforeClosing(Closing::Window, state, profile)->text == PlatformCase("Reopen Closed Tab") + " brings it back.", "without Reopen Closed Window");
     state.reopensWindows = true;
-    Expect(AskBeforeClosing(Closing::Window, state, profile)->text.starts_with("Reopen Closed Window "), "with Reopen Closed Window");
-    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == "Reopen Closed Tab brings them back.", "a group without undo");
+    Expect(AskBeforeClosing(Closing::Window, state, profile)->text.starts_with(PlatformCase("Reopen Closed Window") + " "), "with Reopen Closed Window");
+    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == PlatformCase("Reopen Closed Tab") + " brings them back.", "a group without undo");
     state.privateWindow = true;
     Expect(AskBeforeClosing(Closing::Group, state, profile)->text == "Private tabs can't be reopened.", "a private group that takes its window along");
     state.privateWindow = false;
     state.undoesTabs = true;
-    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == "Undo Tab Change brings it back.", "a group with undo");
+    Expect(AskBeforeClosing(Closing::Group, state, profile)->text == PlatformCase("Undo Tab Change") + " brings it back.", "a group with undo");
     state.lastWindow = true;
     Expect(!AskBeforeClosing(Closing::Window, state, profile), "the last window comes back");
     state.privateWindow = true;

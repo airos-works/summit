@@ -5,6 +5,7 @@
 #include "core/FilterListText.h"
 #include "core/OwnConnections.h"
 #include "core/SettingsIndex.h"
+#include "core/Wording.h"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -255,6 +256,13 @@ int main(int argc, char** argv)
     }
     Expect(First("live folders", si::kAirOS) == "own-connection-live-folders", "live folders: " + First("live folders", si::kAirOS));
 
+    // air/OS writes names in sentence case (Wording.h): both ways find the row.
+    for (const auto platform : kPlatforms) {
+        for (const auto* typed : {"energy saver", "Energy saver", "Energy Saver"})
+            Expect(First(typed, platform) == "energy-saver", std::string(typed) + ": " + First(typed, platform));
+        for (const auto* typed : {"memory saver", "Memory saver", "Memory Saver"})
+            Expect(First(typed, platform) == "memory-saver", std::string(typed) + ": " + First(typed, platform));
+    }
     for (const auto platform : {si::kAirOS, si::kGNOME, si::kKDE}) {
         Expect(First("adblock", platform) == "content-blocking", "adblock: " + First("adblock", platform));
         Expect(First("restore", platform) == "restore-session", "restore: " + First("restore", platform));
@@ -279,7 +287,7 @@ int main(int argc, char** argv)
     const auto* passwords = si::Find("save-passwords");
     Expect(si::SectionOn(*passwords, si::kAirOS) == "browsing" && si::SectionOn(*passwords, si::kKDE) == "autofill",
         "the page a platform has it on");
-    Expect(si::SectionName("data") == "History and Data" && si::SectionName("sites") == "Site Permissions"
+    Expect(si::SectionName("data") == PlatformCase("History and Data") && si::SectionName("sites") == PlatformCase("Site Permissions")
         && si::SectionName("privacy") == "Privacy" && si::SectionName("nothing").empty(), "section names");
     Expect(si::RowMatch("&Import\u2026", "Import") == 2 && si::RowMatch("Search engine:", "Search engine") == 2, "row text");
     Expect(si::RowMatch("Search engines", "Search engine") == 1 && si::RowMatch("Port", "Import") == 0
