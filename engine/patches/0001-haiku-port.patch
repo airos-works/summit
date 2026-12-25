@@ -396,7 +396,7 @@ index 0f3ccc5ecb612f71de0a377d8a15bc4800134cae..b3674ce571a927d396c0176e73006f9e
          RegisterID* emitLoadNewTargetFromArrowFunctionLexicalEnvironment();
  
 diff --git a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
-index e03a5048b56d27e03d404721f0d5ad218ff8d19a..3df348e74c984f59897bb97f54e29e5f1dad4f9c 100644
+index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d22563183f 100644
 --- a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
 +++ b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
 @@ -5638,7 +5638,11 @@ void FunctionNode::emitBytecode(BytecodeGenerator& generator, RegisterID*)
@@ -411,6 +411,199 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..3df348e74c984f59897bb97f54e29e5f
              else
                  r0 = generator.emitLoad(nullptr, jsUndefined());
              generator.emitProfileType(r0, ProfileTypeBytecodeFunctionReturnStatement); // Do not emit expression info for this profile because it's not in the user's source code.
+@@ -5953,6 +5957,43 @@ static void assignDefaultValueIfUndefined(BytecodeGenerator& generator, Register
+     generator.emitLabel(isNotUndefined.get());
+ }
+ 
++#if USE(SUMMIT)
++// Resolve a non-local name after evaluation of the key, but before GetV,
++// IteratorStepValue or copying rest properties. A getter or default value
++// can change which environment owns the name (for example under "with").
++static RegisterID* resolveDestructuringBinding(BytecodeGenerator& generator, DestructuringPatternNode* pattern, RegisterID* destination = nullptr)
++{
++    if (!pattern)
++        return nullptr;
++
++    UniquedStringImpl* name = nullptr;
++    if (pattern->isBindingNode())
++        name = static_cast<BindingNode*>(pattern)->boundProperty();
++    else if (pattern->isAssignmentElementNode()) {
++        auto* target = static_cast<AssignmentElementNode*>(pattern)->assignmentTarget();
++        if (target->isResolveNode())
++            name = static_cast<const ResolveNode*>(target)->ident();
++    }
++
++    if (!name)
++        return nullptr;
++    auto variable = generator.variable(name);
++    if (variable.offset().kind() != VarKind::Invalid)
++        return nullptr;
++    return generator.emitResolveScope(destination, variable);
++}
++
++static void bindResolvedTarget(BytecodeGenerator& generator, DestructuringPatternNode* pattern, RegisterID* value, RegisterID* scope)
++{
++    if (pattern->isBindingNode())
++        static_cast<BindingNode*>(pattern)->bindValueWithScope(generator, value, scope);
++    else {
++        ASSERT(pattern->isAssignmentElementNode());
++        static_cast<AssignmentElementNode*>(pattern)->bindValueWithScope(generator, value, scope);
++    }
++}
++#endif
++
+ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs) const
+ {
+     if (!generator.vm().isSafeToRecurse()) [[unlikely]] {
+@@ -5998,6 +6039,9 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+             const auto& target = this->m_targetPatterns[i];
+ 
+             std::optional<BaseAndPropertyName> targetBaseAndPropertyName;
++#if USE(SUMMIT)
++            RefPtr<RegisterID> bindingScope = resolveDestructuringBinding(generator, target.pattern);
++#endif
+             if (target.pattern && target.pattern->isAssignmentElementNode())
+                 targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator);
+ 
+@@ -6033,6 +6077,10 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+ 
+                     if (targetBaseAndPropertyName)
+                         static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), value.get());
++#if USE(SUMMIT)
++                    else if (bindingScope)
++                        bindResolvedTarget(generator, target.pattern, value.get(), bindingScope.get());
++#endif
+                     else
+                         target.pattern->bindValue(generator, value.get());
+                 }
+@@ -6074,6 +6122,10 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+                 generator.emitLabel(iterationDone.get());
+                 if (targetBaseAndPropertyName)
+                     static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), array.get());
++#if USE(SUMMIT)
++                else if (bindingScope)
++                    bindResolvedTarget(generator, target.pattern, array.get(), bindingScope.get());
++#endif
+                 else
+                     target.pattern->bindValue(generator, array.get());
+                 break;
+@@ -6227,7 +6279,14 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+                     temp = generator.newTemporary();
+ 
+                 std::optional<BaseAndPropertyName> targetBaseAndPropertyName;
++#if USE(SUMMIT)
++                RefPtr<RegisterID> bindingScope;
++#endif
+                 if (!target.propertyExpression) {
++#if USE(SUMMIT)
++                    if (!directBinding)
++                        bindingScope = resolveDestructuringBinding(generator, target.pattern);
++#endif
+                     if (target.pattern->isAssignmentElementNode())
+                         targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator);
+                     std::optional<uint32_t> optionalIndex = parseIndex(PropertyName(target.propertyName));
+@@ -6252,6 +6311,10 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+                     }
+                     if (m_containsRestElement)
+                         indexInArguments++;
++#if USE(SUMMIT)
++                    if (!directBinding)
++                        bindingScope = resolveDestructuringBinding(generator, target.pattern);
++#endif
+                     if (target.pattern->isAssignmentElementNode())
+                         targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator);
+                     generator.emitGetByVal(temp.get(), rhs, propertyName.get());
+@@ -6265,12 +6328,21 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+                     finishDirectBindingAssignment();
+                 } else if (targetBaseAndPropertyName)
+                     static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), temp.get());
++#if USE(SUMMIT)
++                else if (bindingScope)
++                    bindResolvedTarget(generator, target.pattern, temp.get(), bindingScope.get());
++#endif
+                 else
+                     target.pattern->bindValue(generator, temp.get());
+             } else {
+                 ASSERT(target.bindingType == BindingType::RestElement);
+                 ASSERT(i == m_targetPatterns.size() - 1);
+ 
++#if USE(SUMMIT)
++                // The copyDataProperties call clobbers temporaries allocated
++                // after its arguments. Reuse the reserved target base.
++                RefPtr<RegisterID> bindingScope = resolveDestructuringBinding(generator, target.pattern, restElementBase.get());
++#endif
+                 std::optional<BaseAndPropertyName> targetBaseAndPropertyName;
+                 if (target.pattern->isAssignmentElementNode())
+                     targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator, restElementBase.get(), restElementPropertyName.get());
+@@ -6288,6 +6360,10 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+ 
+                 if (targetBaseAndPropertyName)
+                     static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), newObject.get());
++#if USE(SUMMIT)
++                else if (bindingScope)
++                    bindResolvedTarget(generator, target.pattern, newObject.get(), bindingScope.get());
++#endif
+                 else
+                     target.pattern->bindValue(generator, newObject.get());
+             }
+@@ -6344,7 +6420,16 @@ void BindingNode::finishDirectBindingAssignment(BytecodeGenerator& generator) co
+         generator.liftTDZCheckIfPossible(var);
+ }
+ 
++#if USE(SUMMIT)
+ void BindingNode::bindValue(BytecodeGenerator& generator, RegisterID* value) const
++{
++    bindValueWithScope(generator, value, nullptr);
++}
++
++void BindingNode::bindValueWithScope(BytecodeGenerator& generator, RegisterID* value, RegisterID* resolvedScope) const
++#else
++void BindingNode::bindValue(BytecodeGenerator& generator, RegisterID* value) const
++#endif
+ {
+     Variable var = generator.variable(m_boundProperty);
+     bool isReadOnly = var.isReadOnly() && m_bindingContext != AssignmentContext::ConstDeclarationStatement && !isUsingOrAwaitUsingAssignmentContext(m_bindingContext);
+@@ -6365,7 +6450,11 @@ void BindingNode::bindValue(BytecodeGenerator& generator, RegisterID* value) con
+     }
+     if (generator.ecmaMode().isStrict())
+         generator.emitExpressionInfo(divotEnd(), divotStart(), divotEnd());
++#if USE(SUMMIT)
++    RefPtr<RegisterID> scope = resolvedScope ? resolvedScope : generator.emitResolveScope(nullptr, var);
++#else
+     RefPtr<RegisterID> scope = generator.emitResolveScope(nullptr, var);
++#endif
+     generator.emitExpressionInfo(divotEnd(), divotStart(), divotEnd());
+     if (m_bindingContext == AssignmentContext::AssignmentExpression)
+         generator.emitTDZCheckIfNecessary(var, nullptr, scope.get());
+@@ -6481,7 +6570,16 @@ void AssignmentElementNode::collectBoundIdentifiers(Vector<UniquedStringImpl*, 8
+ {
+ }
+ 
++#if USE(SUMMIT)
++void AssignmentElementNode::bindValue(BytecodeGenerator& generator, RegisterID* value) const
++{
++    bindValueWithScope(generator, value, nullptr);
++}
++
++void AssignmentElementNode::bindValueWithScope(BytecodeGenerator& generator, RegisterID* value, RegisterID* resolvedScope) const
++#else
+ void AssignmentElementNode::bindValue(BytecodeGenerator& generator, RegisterID* value) const
++#endif
+ {
+     if (m_assignmentTarget->isResolveNode()) {
+         ResolveNode* lhs = static_cast<ResolveNode*>(m_assignmentTarget);
+@@ -6500,7 +6598,11 @@ void AssignmentElementNode::bindValue(BytecodeGenerator& generator, RegisterID*
+         }
+         if (generator.ecmaMode().isStrict())
+             generator.emitExpressionInfo(divotEnd(), divotStart(), divotEnd());
++#if USE(SUMMIT)
++        RefPtr<RegisterID> scope = resolvedScope ? resolvedScope : generator.emitResolveScope(nullptr, var);
++#else
+         RefPtr<RegisterID> scope = generator.emitResolveScope(nullptr, var);
++#endif
+         generator.emitTDZCheckIfNecessary(var, nullptr, scope.get());
+         if (isReadOnly) {
+             bool threwException = generator.emitReadOnlyExceptionIfNeeded(var);
 diff --git a/Source/JavaScriptCore/dfg/DFGOperations.cpp b/Source/JavaScriptCore/dfg/DFGOperations.cpp
 index e79d456a533696531ad1cdb38efffafdee5422e1..f4c562de31e0005141b7d8fae7e5b1d6df1de78f 100644
 --- a/Source/JavaScriptCore/dfg/DFGOperations.cpp
@@ -930,6 +1123,30 @@ index a76e46945e448ba6414b2a53211169c55b02e81d..948eb22272b65629a48f3bffb55ef126
  
              $asm.puts "adrp #{operands[1].arm64Operand(:quad)}, :got:#{operands[0].asmLabel}"
              $asm.putStr("#if CPU(ADDRESS32)")
+diff --git a/Source/JavaScriptCore/parser/Nodes.h b/Source/JavaScriptCore/parser/Nodes.h
+index db9c3d4c380dd668d131d912120c6b9b802c8a66..0d1124d0219d793a59b7f63d546beed264200ac5 100644
+--- a/Source/JavaScriptCore/parser/Nodes.h
++++ b/Source/JavaScriptCore/parser/Nodes.h
+@@ -2570,6 +2570,9 @@ namespace JSC {
+         bool bindValueCanThrow(BytecodeGenerator&) const final;
+         RegisterID* writableDirectBindingIfPossible(BytecodeGenerator&) const final;
+         void finishDirectBindingAssignment(BytecodeGenerator&) const;
++#if USE(SUMMIT)
++        void bindValueWithScope(BytecodeGenerator&, RegisterID* value, RegisterID* scope) const;
++#endif
+ 
+     private:
+         void collectBoundIdentifiers(Vector<UniquedStringImpl*, 8>&) const final;
+@@ -2612,6 +2615,9 @@ namespace JSC {
+         bool bindValueCanThrow(BytecodeGenerator&) const final;
+         RegisterID* writableDirectBindingIfPossible(BytecodeGenerator&) const final;
+         void finishDirectBindingAssignment(BytecodeGenerator&) const;
++#if USE(SUMMIT)
++        void bindValueWithScope(BytecodeGenerator&, RegisterID* value, RegisterID* scope) const;
++#endif
+ 
+         std::optional<BaseAndPropertyName> emitNodesForDestructuring(BytecodeGenerator&, RefPtr<RegisterID> base = nullptr, RefPtr<RegisterID> propertyName = nullptr) const;
+         void bindValueWithEmittedNodes(BytecodeGenerator&, BaseAndPropertyName, RegisterID*) const;
 diff --git a/Source/JavaScriptCore/runtime/ArrayBuffer.cpp b/Source/JavaScriptCore/runtime/ArrayBuffer.cpp
 index b3578feccdc8bc8b97c624d9799d5f8d4e38fd5c..c3e54dd5114cfc7a0cb462a6e91f87043c17e7ba 100644
 --- a/Source/JavaScriptCore/runtime/ArrayBuffer.cpp
