@@ -3008,6 +3008,72 @@ index 047d6a94369e498098bf6547ff29498fb4606e22..4544ed845044e28264486cc0c2fbf1e3
      return fmod(x, y);
  }
  
+diff --git a/Source/JavaScriptCore/runtime/ParseInt.h b/Source/JavaScriptCore/runtime/ParseInt.h
+index 156e8daae0088e423653f2bd229183091f39ec93..d41a2d1d58009daa01d3c6ae60a384e07aca1f14 100644
+--- a/Source/JavaScriptCore/runtime/ParseInt.h
++++ b/Source/JavaScriptCore/runtime/ParseInt.h
+@@ -30,6 +30,10 @@
+ #include <JavaScriptCore/Lexer.h>
+ #include <JavaScriptCore/SourceCharacters.h>
+ #include <wtf/dtoa.h>
++#if USE(SUMMIT)
++#include <bit>
++#include <cmath>
++#endif
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ 
+@@ -56,6 +60,41 @@ ALWAYS_INLINE static int parseDigit(unsigned short c, int radix)
+     return digit;
+ }
+ 
++#if USE(SUMMIT)
++// The scanner has validated every digit. For bases 2, 4, 8, 16 and 32, keep
++// a full significand and at least one guard bit. Only the position of the
++// remaining digits and whether any are nonzero affect the rounded value.
++template<typename CharacterType>
++static double parseIntOverflow(std::span<CharacterType> digits, int radix)
++{
++    ASSERT(radix >= 2 && radix <= 32 && std::has_single_bit(static_cast<unsigned>(radix)));
++    constexpr unsigned precision = std::numeric_limits<double>::digits;
++    unsigned width = std::countr_zero(static_cast<unsigned>(radix));
++    uint64_t prefix = 0;
++    unsigned exponent = 0;
++    bool sticky = false;
++    for (auto character : digits) {
++        if (prefix < (1ULL << precision))
++            prefix = (prefix << width) | static_cast<unsigned>(parseDigit(character, radix));
++        else {
++            exponent += width;
++            if (exponent >= std::numeric_limits<double>::max_exponent)
++                return std::numeric_limits<double>::infinity();
++            sticky |= character != '0';
++        }
++    }
++    unsigned length = std::bit_width(prefix);
++    if (length <= precision)
++        return static_cast<double>(prefix);
++    unsigned shift = length - precision;
++    uint64_t remainder = prefix & ((1ULL << shift) - 1);
++    uint64_t halfway = 1ULL << (shift - 1);
++    prefix >>= shift;
++    if (remainder > halfway || (remainder == halfway && (sticky || (prefix & 1))))
++        ++prefix;
++    return std::ldexp(static_cast<double>(prefix), static_cast<int>(exponent + shift));
++}
++#else
+ static double parseIntOverflow(std::span<const Latin1Character> s, int radix)
+ {
+     double number = 0.0;
+@@ -100,6 +139,8 @@ static double parseIntOverflow(std::span<const char16_t> s, int radix)
+     return number;
+ }
+ 
++#endif
++
+ template<typename CharacterType>
+ ALWAYS_INLINE static bool isStrWhiteSpace(CharacterType c)
+ {
 diff --git a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp b/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
 index 61090e7ad6e29a7157ac6898c48f7a22a2440179..b4b0fce4919edba91db242d95da372294f0dff9a 100644
 --- a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
