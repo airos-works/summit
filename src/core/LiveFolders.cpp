@@ -42,6 +42,45 @@ bool HostName(std::string_view host)
 
 std::string Host(const Folder& folder) { return folder.service == Service::GitHub ? "github.com" : folder.host.empty() ? "gitlab.com" : folder.host; }
 
+struct QueryFlags {
+    bool choosesState = false;
+    bool needsSignIn = false;
+};
+
+// Only inspect qualifiers that affect our defaults. Leave the search text
+// and the meaning of grouped expressions to GitHub.
+QueryFlags GitHubFlags(std::string query)
+{
+    for (auto& c : query)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    QueryFlags flags;
+    bool quoted = false;
+    for (size_t start = 0, i = 0; i <= query.size(); ++i) {
+        if (i < query.size()) {
+            if (quoted && query[i] == '\\' && i + 1 < query.size()) { ++i; continue; }
+            if (query[i] == '"') quoted = !quoted;
+            if (quoted || std::string_view(" \t\r\n()").find(query[i]) == std::string_view::npos) continue;
+        }
+        auto token = std::string_view(query).substr(start, i - start);
+        start = i + 1;
+        if (token.starts_with('-')) token.remove_prefix(1);
+        const auto colon = token.find(':');
+        if (colon == std::string_view::npos) continue;
+        const auto key = token.substr(0, colon);
+        auto value = token.substr(colon + 1);
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+            value = value.substr(1, value.size() - 2);
+        if (value.empty()) continue;
+        if (key == "state" || key == "closed" || key == "merged" || key == "reason"
+            || (key == "is" && (value == "open" || value == "closed" || value == "merged" || value == "unmerged")))
+            flags.choosesState = true;
+        if (value == "@me" && (key == "author" || key == "assignee" || key == "mentions" || key == "commenter"
+            || key == "involves" || key == "reviewed-by" || key == "review-requested" || key == "user-review-requested"))
+            flags.needsSignIn = true;
+    }
+    return flags;
+}
+
 std::string Search(const Folder& folder)
 {
     const std::string kind = folder.kind == Kind::Pulls ? "is:pr " : "is:issue ";
@@ -51,8 +90,7 @@ std::string Search(const Folder& folder)
     case List::Assigned: return kind + "is:open archived:false assignee:@me";
     case List::Query: break;
     }
-    // "is:closed" or "is:merged" in the query is the person's choice.
-    return kind + (folder.query.find("is:") == std::string::npos && folder.query.find("state:") == std::string::npos ? "is:open " : "") + folder.query;
+    return kind + (GitHubFlags(folder.query).choosesState ? "" : "is:open ") + folder.query;
 }
 
 // GitHub's titles come with the matches marked up: tags go, entities are read.
@@ -119,7 +157,7 @@ bool ReadGitHub(const Folder& folder, State& state, const json& answer)
     }
     if (!found || !(*found)["results"].is_array()) return false;
     const auto* signedIn = At(*found, { "logged_in" });
-    if (folder.list != List::Query || folder.query.find("@me") != std::string::npos)
+    if (folder.list != List::Query || GitHubFlags(folder.query).needsSignIn)
         if (signedIn && signedIn->is_boolean() && !signedIn->get<bool>()) { state.status = State::Status::SignedOut; return true; }
     std::vector<Row> rows;
     for (const auto& item : (*found)["results"]) {

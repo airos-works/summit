@@ -38,6 +38,18 @@ int main()
 {
     const auto mine = Make(Service::GitHub, Kind::Pulls, List::Mine);
     Expect(RequestURL(mine) == "https://github.com/search?type=pullrequests&s=updated&o=desc&q=is%3Apr%20is%3Aopen%20archived%3Afalse%20author%3A%40me", RequestURL(mine));
+    const auto defaultsToOpen = [](const std::string& query) {
+        const auto folder = Make(Service::GitHub, Kind::Pulls, List::Query, query);
+        const auto request = RequestURL(folder);
+        Expect(PageURL(folder) == request, "page and refresh agree on " + query);
+        return request.find("q=is%3Apr%20is%3Aopen%20") != std::string::npos;
+    };
+    for (const auto* query : { "repo:a/b is:pr", "is:locked", "label:\"is:closed\"", "\"state:closed\"",
+             "this:word", "is:closedown", "label:\"a \\\" is:merged\"", "(is:pr OR is:issue)" })
+        Expect(defaultsToOpen(query), "still open for " + std::string(query));
+    for (const auto* query : { "is:closed", "is:merged repo:a/b", "state:CLOSED", "STATE:closed", "-is:open",
+             "is:unmerged", "(is:closed OR is:merged)", "is:\"closed\"", "merged:>2026-01-01", "closed:2026-01-01" })
+        Expect(!defaultsToOpen(query), "preserve state in " + std::string(query));
     Expect(RequestURL(Make(Service::GitHub, Kind::Issues, List::Query, "repo:a/b is:closed & x")) == "https://github.com/search?type=issues&s=updated&o=desc&q=is%3Aissue%20repo%3Aa%2Fb%20is%3Aclosed%20%26%20x", "a query cannot add parameters");
     const auto lab = Make(Service::GitLab, Kind::Pulls, List::Query, "https://Git.example.com/group/sub/name/", "https://git.example.com/");
     Expect(lab.host == "git.example.com", "server name");
@@ -67,6 +79,14 @@ int main()
     State open;
     Read(Make(Service::GitHub, Kind::Pulls, List::Query, "repo:example/browser"), open, 200, GitHubAnswer(false, kRow, 1), 1);
     Expect(open.status == State::Status::Listed && open.rows.size() == 1, "a public query needs no sign-in");
+    for (const auto* query : { "\"someone@me.example\"", "label:@me", "\"author:@me\"", "mentions:@member" }) {
+        Read(Make(Service::GitHub, Kind::Pulls, List::Query, query), open, 200, GitHubAnswer(false, kRow, 1), 1);
+        Expect(open.status == State::Status::Listed && open.rows.size() == 1, "public text " + std::string(query));
+    }
+    for (const auto* query : { "author:@me", "(-assignee:@me OR mentions:@me)", "review-requested:@me", "involves:@me" }) {
+        Read(Make(Service::GitHub, Kind::Pulls, List::Query, query), open, 200, GitHubAnswer(false, kRow, 1), 1);
+        Expect(open.status == State::Status::SignedOut && open.rows.empty(), "personal query " + std::string(query));
+    }
     Read(mine, open, 200, GitHubAnswer(true, "", 0), 2);
     Expect(open.status == State::Status::Listed && Message(mine, open) == "Nothing here.", "empty");
     Read(mine, open, 429, "", 3);

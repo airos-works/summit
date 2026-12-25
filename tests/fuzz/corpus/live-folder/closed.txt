@@ -1,0 +1,1 @@
+repo:example/browser (is:closed OR is:merged) -author:@me

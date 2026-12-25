@@ -139,6 +139,10 @@ void Updates(std::string_view input)
 
 void LiveFolder(std::string_view input)
 {
+    live::Folder query;
+    query.list = live::List::Query;
+    query.query = input.substr(0, 256);
+    live::RequestURL(query);
     for (auto service : { live::Service::GitHub, live::Service::GitLab }) {
         live::Folder folder;
         folder.service = service;
