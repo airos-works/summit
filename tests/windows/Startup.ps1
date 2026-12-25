@@ -58,9 +58,9 @@ for ($i = 1; $i -le $Samples; ++$i) {
             if ($tab -eq 1) { $launched = $start }
             if ($RestoredTabs) {
                 [IO.File]::WriteAllText($profilePath, $seed.Replace('LAUNCH_TIME', [string]$start), $encoding)
-                Start-Process -FilePath $Launcher
+                Start-Process -FilePath $Launcher -ArgumentList '--no-first-run'
             } else {
-                Start-Process -FilePath $Launcher -ArgumentList ('"' + $url + $start + '"')
+                Start-Process -FilePath $Launcher -ArgumentList ('--no-first-run "' + $url + $start + '"')
             }
         } finally {
             $env:SUMMIT_STARTUP_TRACE = $previous
@@ -169,7 +169,7 @@ for ($i = 1; $i -le $Samples; ++$i) {
     }
     [pscustomobject]$row
     $window.Refresh()
-    if (!$window.MainWindowTitle.StartsWith($title) -or !$window.CloseMainWindow() -or !$window.WaitForExit(12000)) {
+    if (!$window.MainWindowTitle.StartsWith($title) -or !$window.CloseMainWindow() -or !$window.WaitForExit(30000)) {
         throw "Unable to close the test window for $title."
     }
     Start-Sleep -Milliseconds 1200

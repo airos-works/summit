@@ -97,7 +97,7 @@ function Get-Sample([int]$root, [int]$seconds) {
     }
 }
 
-$common = if ($edge) { @("--user-data-dir=`"$ProfileDirectory`"", '--no-first-run', '--no-default-browser-check') } else { @() }
+[string[]]$common = if ($edge) { @("--user-data-dir=`"$ProfileDirectory`"", '--no-first-run', '--no-default-browser-check') } else { @('--no-first-run') }
 if (!('TabMemoryWindow' -as [type])) {
     Add-Type 'using System; using System.Runtime.InteropServices; public static class TabMemoryWindow {
         [DllImport("user32")] public static extern bool ShowWindow(IntPtr window, int how);
