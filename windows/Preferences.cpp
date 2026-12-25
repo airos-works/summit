@@ -337,6 +337,8 @@ void PreferencesWindow::place()
     bool open = false;
     auto close = [&] { if (open) cards.back().bottom = y; open = false; };
     const int line = textHeight(font, L"Ag", 1000);
+    // A combo box's arrow and the space around its text.
+    const int arrow = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(hwnd)) + px(18);
     auto buttons = [&](size_t i, int from, int top) {
         // Left to right, on more lines when they do not fit.
         int x = from, yy = top;
@@ -382,18 +384,27 @@ void PreferencesWindow::place()
             break;
         }
         case Kind::Choice: case Kind::Text: {
-            const int text = beside ? full - side - px(18) : full;
+            // A choice shows its longest entry whole; the text keeps some room.
+            int fieldWide = side;
+            if (row.kind == Kind::Choice && beside) {
+                auto dc = GetDC(panel);
+                for (const auto& choice : row.choices) fieldWide = std::max(fieldWide, Painter { dc }.width(font, choice) + arrow);
+                ReleaseDC(panel, dc);
+            }
+            const bool next = beside && fieldWide <= full - px(198);
+            if (!next) fieldWide = full;
+            const int text = next ? full - fieldWide - px(18) : full;
             const int h = textHeight(font, row.title, text), d = detail ? textHeight(row.wrong ? strong : little, row.detail, text) + px(3) : 0;
-            const int tall = row.kind == Kind::Choice ? px(28) : px(28);
-            const int block = beside ? std::max(h + d, tall) : h + d;
-            const int from = y + (beside && h + d < tall ? (tall - h - d) / 2 : 0);
+            const int tall = px(28);
+            const int block = next ? std::max(h + d, tall) : h + d;
+            const int from = y + (next && h + d < tall ? (tall - h - d) / 2 : 0);
             move(find(i, Label), left, from, text, h);
             if (detail) move(detail, left, from + h + px(3), text, d - px(3));
             const auto field = find(i, Field);
-            const int fieldTop = beside ? y + (block - tall) / 2 : y + block + px(6);
+            const int fieldTop = next ? y + (block - tall) / 2 : y + block + px(6);
             // A combo box's height includes its list.
-            move(field, beside ? right - side : left, fieldTop, side, row.kind == Kind::Choice ? tall + px(260) : tall);
-            y = beside ? y + block : fieldTop + tall;
+            move(field, next ? right - fieldWide : left, fieldTop, fieldWide, row.kind == Kind::Choice ? tall + px(260) : tall);
+            y = next ? y + block : fieldTop + tall;
             break;
         }
         case Kind::Action: {
