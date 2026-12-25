@@ -583,6 +583,8 @@ private:
     void updatePasswords();
     void showPasswordMenu();
     void updateTabLayout(bool reveal = true);
+    void updateTabLayoutSoon();
+    void addCloseButton(int index, uint64_t tab);
     std::string m_revealedSpace; // the sidebar scrolled to its tab
     QDeadlineTimer m_revealing; // the rows may still get their places
     void updateTab(summit::desktop::Tab&);

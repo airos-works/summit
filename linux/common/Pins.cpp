@@ -62,6 +62,9 @@ void Browser::loadPins()
     fPinsShown = fProfile.pins;
     if (changed)
         saveProfile();
+    // When the first window is there.
+    if (!fPlacedPins.empty())
+        g_idle_add_once([](gpointer) { Browser::shared().loadSiteIcons(); }, nullptr);
 }
 
 void Browser::placePins()
@@ -83,6 +86,7 @@ void Browser::pinsChanged()
     fPinsShown = fProfile.pins;
     for (auto& window : fWindows)
         window->refreshPins();
+    loadSiteIcons();
     tabsChanged();
     saveSoon();
 }
@@ -126,6 +130,23 @@ void Window::leavePin(Tab& tab, bool remember)
     tab.fLostPin = remember ? pin : std::string();
 }
 
+void Window::morePinsSoon()
+{
+    if (!std::exchange(fMorePinsDue, true))
+        g_timeout_add_full(G_PRIORITY_LOW, 60, [](gpointer id) -> gboolean {
+            for (const auto& window : Browser::shared().windows())
+                if (window->fId == GPOINTER_TO_SIZE(id)) {
+                    window->fMorePinsDue = false;
+                    window->fMorePinsNow = true;
+                    if (!window->fTabs.empty())
+                        window->refreshPins();
+                    window->fMorePinsNow = false;
+                    break;
+                }
+            return G_SOURCE_REMOVE;
+        }, GSIZE_TO_POINTER(fId), nullptr);
+}
+
 // The window's pinned tabs as the profile's pins are now.
 void Window::refreshPins()
 {
@@ -149,11 +170,20 @@ void Window::refreshPins()
         i = SIZE_MAX; // it moved
     }
     // The strip across the top has a tab for every pin on show. (The sidebar
-    // draws those without one.)
+    // draws those without one.) A wide window's worth of them now, the others
+    // a few at a time: the page does not wait for hundreds.
+    size_t more = fMorePinsNow ? 40 : std::exchange(fPinTabsMade, true) && fMorePinsDue ? 0 : 60;
     if (!fBrowser->profile().verticalTabs)
-        for (const auto& row : fBrowser->fPlacedPins)
-            if (row.space == summit::kFavorites || row.space == activeSpace().id)
+        for (const auto& row : fBrowser->fPlacedPins) {
+            if ((row.space != summit::kFavorites && row.space != activeSpace().id) || tabOfPin(row.id))
+                continue;
+            if (more--) {
                 makePinTab(row.id);
+                continue;
+            }
+            morePinsSoon();
+            break;
+        }
     // A pin's tab that went off the record stays the pin's.
     std::vector<std::pair<int64_t, std::string>> have;
     for (const auto& tab : fTabs)
@@ -267,6 +297,16 @@ Tab* Window::usePin(const std::string& id)
     return tab;
 }
 
+std::unique_ptr<Tab> Window::unloadedTab(const std::string& url, const std::string& title, uint32_t container)
+{
+    auto tab = std::unique_ptr<Tab>(new Tab(*this, fBrowser->fNextTabId++, fPrivate));
+    tab->fUrl = url;
+    tab->fTitle = title;
+    tab->fContainer = !fPrivate && fBrowser->findContainer(container) ? container : 0;
+    fBrowser->startSiteMute(*tab);
+    return tab;
+}
+
 Tab* Window::makePinTab(const std::string& id)
 {
     if (Tab* tab = tabOfPin(id))
@@ -275,14 +315,23 @@ Tab* Window::makePinTab(const std::string& id)
     const auto found = pins.find(id);
     if (!pinsOn() || fClosing || found == pins.end() || found->second.folder)
         return nullptr;
-    const summit::Pin pin = found->second;
+    const summit::Pin& pin = found->second;
     StripChange quiet(*this, {});
+    // Pinned before it is in the window: the strip across the top makes one
+    // for each pin, and each change of a tab costs there.
+    auto made = unloadedTab(pin.url, pin.pageTitle.empty() ? summit::PinLabel(pin) : pin.pageTitle, fBrowser->containerNumber(pin.container));
+    if (const auto icon = fBrowser->siteIcon(pin.url))
+        made->fIcon = *icon;
+    made->fPinned = true;
+    made->fPinID = id;
+    made->fPinTarget = pin.url;
+    made->fPinTitle = pin.title;
+    const auto* place = fBrowser->placeOfPin(id);
+    made->fSpace = place ? place->space : std::string(summit::kFavorites);
+    const size_t pinned = std::count_if(fTabs.begin(), fTabs.end(), [](const auto& tab) { return tab->fPinned; });
     // (The only tab of a window is selected and would load.)
     const bool restoring = std::exchange(fRestoring, true);
-    Tab& tab = newTab(pin.url, false, nullptr, 0, fBrowser->containerNumber(pin.container),
-        pin.pageTitle.empty() ? summit::PinLabel(pin) : pin.pageTitle);
-    fBrowser->markPinned(tab, true, pin.url);
-    tab.fPinID = id;
+    Tab& tab = fBrowser->insertTab(*this, std::move(made), pinned, false);
     fRestoring = restoring;
     return &tab;
 }
@@ -306,11 +355,10 @@ Tab* Window::pinAfterClose(const std::string& closed)
     for (const auto& tab : fTabs)
         if (!tab->fPinned && inSpace(*tab, activeSpace().id))
             return nullptr;
-    const auto& pins = fBrowser->profile().pins;
     std::vector<std::string> shown, used;
     std::vector<const Tab*> open;
     for (const auto& placed : fBrowser->fPlacedPins) {
-        if ((placed.space != summit::kFavorites && placed.space != activeSpace().id) || pins.at(placed.id).folder)
+        if ((placed.space != summit::kFavorites && placed.space != activeSpace().id) || placed.pin.folder)
             continue;
         shown.push_back(placed.id);
         if (const Tab* tab = tabOfPin(placed.id))
@@ -327,13 +375,12 @@ Tab* Window::pinAfterClose(const std::string& closed)
 
 std::vector<Window::PinRow> Window::pinRowsOf(const std::string& space, const std::set<std::string>& closed, const std::string& selected) const
 {
-    const auto& pins = fBrowser->profile().pins;
     // How many pages each folder has, with those of the folders in it, and
     // whether one has something unread.
     std::map<std::string, size_t> pages;
     std::set<std::string> unread;
     for (const auto& placed : fBrowser->fPlacedPins) {
-        if (placed.space != space || pins.at(placed.id).folder)
+        if (placed.space != space || placed.pin.folder)
             continue;
         const Tab* tab = tabOfPin(placed.id);
         for (const auto* place = &placed; place && !place->parent.empty(); place = fBrowser->placeOfPin(place->parent)) {
@@ -344,7 +391,7 @@ std::vector<Window::PinRow> Window::pinRowsOf(const std::string& space, const st
     }
     std::vector<PinRow> rows;
     for (const auto& placed : summit::PinRows(fBrowser->fPlacedPins, space, closed, selected)) {
-        const auto& pin = pins.at(placed.id);
+        const auto& pin = placed.pin;
         PinRow row;
         row.id = placed.id;
         row.parent = placed.parent;
@@ -419,7 +466,7 @@ std::vector<Window::ListedTab> Window::listedTabs(bool here) const
     std::set<const Tab*> listed;
     if (pinsOn())
         for (const auto& placed : fBrowser->fPlacedPins) {
-            const auto& pin = fBrowser->profile().pins.at(placed.id);
+            const auto& pin = placed.pin;
             if (pin.folder || (here && placed.space != summit::kFavorites && placed.space != activeSpace().id))
                 continue;
             if (Tab* tab = tabOfPin(placed.id)) {

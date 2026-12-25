@@ -1732,7 +1732,10 @@ Return opens a pin.
 - A pin gets its tab when it is used. Until then `Window::pinRows()` and
   `favorites()` say what to draw, and `Window::listedTabs()` has it for List All
   Tabs, the tab numbers, the address field's suggestions and MCP. Across the top
-  every pin on show has a tab, as the strip has nothing else to draw.
+  every pin on show has a tab, as the strip has nothing else to draw: 60 at
+  once, then 40 at a time (`Window::morePinsSoon`), so that hundreds of pins
+  don't hold up the first page. Pins that are not loaded show their site's icon
+  from the engine's store (`Browser::loadSiteIcons`).
 - `linux/common/Pins.cpp` applies core's rules to the windows, `PinMenus.cpp`
   has the menus and what their items do. Whether a tab may become or change a pin
   is decided by `Window::mayPin` alone.

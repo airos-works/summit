@@ -30,7 +30,7 @@ void Window::addPinPlaces(std::vector<PinMenuItem>& menu, const std::string& pin
     const auto spaces = fBrowser->spaces();
     const auto* place = fBrowser->placeOfPin(pin);
     const std::string space = place ? place->space : activeSpace().id;
-    const bool page = place && !pins.at(pin).folder;
+    const bool page = place && !place->pin.folder;
     const auto command = [&](Command::Do what, const std::string& into = {}) { return Command { .what = what, .pin = pin, .tab = tab, .into = into }; };
     Item where { .label = page ? "Move Pin" : "Move to Folder" };
     const auto steps = [&](std::vector<PinMenuItem>& into) {
@@ -49,7 +49,7 @@ void Window::addPinPlaces(std::vector<PinMenuItem>& menu, const std::string& pin
     where.items.push_back({ .label = page ? "To a New Folder…" : "New Folder…", .command = command(Command::Do::FolderAround), .ask = Item::Ask::Name });
     bool separated = false;
     for (const auto& each : fBrowser->fPlacedPins) {
-        if (each.space != space || !pins.at(each.id).folder || (place && (place->parent == each.id || !summit::CanMovePin(pins, spaces, pin, space, each.id))))
+        if (each.space != space || !each.pin.folder || (place && (place->parent == each.id || !summit::CanMovePin(pins, spaces, pin, space, each.id))))
             continue;
         if (!std::exchange(separated, true))
             where.items.push_back(Separator());
@@ -80,17 +80,16 @@ std::vector<Window::PinMenuItem> Window::pinFolderMenu(const std::string& id) co
 {
     std::vector<PinMenuItem> menu;
     const auto* place = pinsOn() ? fBrowser->placeOfPin(id) : nullptr;
-    const auto& pins = fBrowser->profile().pins;
-    if (!place || !pins.at(id).folder)
+    if (!place || !place->pin.folder)
         return menu;
     const auto command = [&](Command::Do what) { return Command { .what = what, .pin = id }; };
     if (place->space != summit::kFavorites)
         menu.push_back({ .label = fClosedPins.contains(id) ? "Expand" : "Collapse", .command = command(Command::Do::Toggle) });
     menu.push_back({ .label = "New Folder Inside…", .command = command(Command::Do::FolderInside), .enabled = place->depth + 1 < summit::kMaxPinDepth, .ask = Item::Ask::Name });
     menu.push_back({ .label = "Name Folder…", .command = command(Command::Do::Name), .ask = Item::Ask::Name, .value = pinFolderTitle(id) });
-    menu.push_back({ .label = "Change Folder Icon…", .command = command(Command::Do::Icon), .ask = Item::Ask::Icon, .value = pins.at(id).icon });
+    menu.push_back({ .label = "Change Folder Icon…", .command = command(Command::Do::Icon), .ask = Item::Ask::Icon, .value = place->pin.icon });
     Item colors { .label = "Color" };
-    const auto now = pins.at(id).color;
+    const auto now = place->pin.color;
     const auto color = [&](const char* label, const char* name) {
         auto set = command(Command::Do::Color);
         set.text = name;

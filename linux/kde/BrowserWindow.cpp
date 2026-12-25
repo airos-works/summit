@@ -791,6 +791,14 @@ QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
     // A site without an icon still shows its unread mark: the dot alone.
     if (icon.empty() && !unread)
         return {};
+    // The same icon again is the same QIcon: the tab bar then has nothing to
+    // lay out, and hundreds of pinned tabs are drawn from few of them.
+    static QHash<size_t, QIcon> made;
+    const size_t key = qHashMulti(0, qHashBits(icon.pixels.data(), icon.pixels.size()), icon.width, icon.height, icon.stride, faded, unread);
+    if (const auto found = made.constFind(key); found != made.constEnd())
+        return *found;
+    if (made.size() >= 512)
+        made.clear();
     QImage image = icon.empty() ? QImage(32, 32, QImage::Format_ARGB32_Premultiplied)
         : QImage(icon.pixels.data(), icon.width, icon.height, icon.stride, QImage::Format_ARGB32_Premultiplied).copy();
     if (icon.empty())
@@ -813,7 +821,7 @@ QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
         const double radius = std::max(image.width(), image.height()) * 0.22;
         painter.drawEllipse(QPointF(image.width() - radius - 0.5, radius + 0.5), radius, radius);
     }
-    return QIcon(QPixmap::fromImage(image));
+    return *made.insert(key, QIcon(QPixmap::fromImage(image)));
 }
 
 // An icon in one colour (its own without `ink`), and faded.
@@ -3557,8 +3565,12 @@ void BrowserWindow::updateTab(Tab& tab)
     const auto unread = tab.unread();
     // An MCP client in control of it (#648): orange tab text.
     const auto control = browser().mcp().control(*m_model, tab);
-    m_tabBar->setTabTextColor(index, control ? QColor(0xe6, 0x61, 0x00) : tab.highlighted() ? palette().color(QPalette::Highlight)
-            : !faded ? QColor() : m_tabBar->vertical() ? m_tabSidebar->fadedText() : FadedText(palette(), StripBackground(palette())));
+    const QColor ink = control ? QColor(0xe6, 0x61, 0x00) : tab.highlighted() ? palette().color(QPalette::Highlight)
+        : !faded ? QColor() : m_tabBar->vertical() ? m_tabSidebar->fadedText() : FadedText(palette(), StripBackground(palette()));
+    // (Qt lays out every tab for it. Those of a saved window have it from
+    // updateTabLayout, once.)
+    if (!m_model->restoring() && m_tabBar->tabTextColor(index) != ink)
+        m_tabBar->setTabTextColor(index, ink);
     m_tabBar->setAccessibleTabName(index, title);
     // An indicator that stays operable when the title is hidden.
     auto* mute = qobject_cast<QToolButton*>(m_tabBar->tabButton(index, QTabBar::LeftSide));
@@ -3607,9 +3619,13 @@ void BrowserWindow::updateTab(Tab& tab)
     // A pinned tab in the row is its icon alone.
     if ((m_tabBar->vertical() || tab.pinned()) && icon.isNull())
         icon = standInIcon(m_tabBar->iconSize(), faded);
-    m_tabBar->setTabIcon(index, icon);
-    // A pinned tab has no close button.
+    // Only a change, as its text.
+    if (m_tabBar->tabIcon(index).cacheKey() != icon.cacheKey())
+        m_tabBar->setTabIcon(index, icon);
+    // A pinned tab has no close button: it is made once the tab needs one.
     // Collapsed rows are icons (middle click and the menu close them).
+    if (!tab.pinned() && !m_tabBar->tabButton(index, QTabBar::RightSide))
+        addCloseButton(index, tab.id());
     if (auto* close = m_tabBar->tabButton(index, QTabBar::RightSide))
         close->setVisible(!tab.pinned() && !m_tabBar->compact() && m_tabBar->isTabVisible(index) && tabRowShown(tab.id()));
     updatePinnedTile(tab);
@@ -4449,6 +4465,25 @@ void BrowserWindow::find(bool forward, bool again)
 
 // ---------------------------------------------------------------- the model's changes
 
+void BrowserWindow::addCloseButton(int index, uint64_t id)
+{
+    auto* close = new QToolButton(m_tabBar);
+    close->setAutoRaise(true);
+    close->setFixedSize(24, 22);
+    close->setIconSize(QSize(13, 13));
+    close->setIcon(navigationIcon(NavigationIcon::Close));
+    close->setAccessibleName(QStringLiteral("Close Tab"));
+    close->setToolTip(close->accessibleName());
+    close->setFocusPolicy(Qt::NoFocus);
+    connect(close, &QToolButton::clicked, this, [this, id] {
+        if (auto* current = m_model->find(id)) {
+            m_tabBar->closedByPointer = m_tabBar->underMouse() ? id : 0;
+            m_model->closeByUser(*current);
+        }
+    });
+    m_tabBar->setTabButton(index, QTabBar::RightSide, close);
+}
+
 void BrowserWindow::tabInserted(Tab& tab, size_t index)
 {
     auto* box = new QWidget(m_stack);
@@ -4463,27 +4498,14 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     m_tabBar->releaseWidths();
     int at = m_tabBar->insertTab(static_cast<int>(index), QString());
     m_tabBar->setTabData(at, QVariant::fromValue<qulonglong>(tab.id()));
-    auto* close = new QToolButton(m_tabBar);
-    close->setAutoRaise(true);
-    close->setFixedSize(24, 22);
-    close->setIconSize(QSize(13, 13));
-    close->setIcon(navigationIcon(NavigationIcon::Close));
-    close->setAccessibleName(QStringLiteral("Close Tab"));
-    close->setToolTip(close->accessibleName());
-    close->setFocusPolicy(Qt::NoFocus);
-    connect(close, &QToolButton::clicked, this, [this, id = tab.id()] {
-        if (auto* current = m_model->find(id)) {
-            m_tabBar->closedByPointer = m_tabBar->underMouse() ? id : 0;
-            m_model->closeByUser(*current);
-        }
-    });
-    m_tabBar->setTabButton(at, QTabBar::RightSide, close);
     // A pinned tab is a tile in the sidebar, not a row.
     if (!m_model->inStrip(tab) || (m_tabBar->vertical() && tab.pinned()))
         m_tabBar->setTabVisible(at, false);
     m_updatingTabs = false;
     updateTab(tab);
-    if (tab.pinned())
+    if (m_model->restoring())
+        updateTabLayoutSoon();
+    else if (tab.pinned())
         updatePinnedTiles();
     updateSidebarRowsSoon();
 }
@@ -5231,16 +5253,21 @@ void BrowserWindow::revealSelectedTab()
     });
 }
 
+// A saved window's tabs together (#1233): each would lay out every tab
+// and make every tile again.
+void BrowserWindow::updateTabLayoutSoon()
+{
+    if (!std::exchange(m_tabLayoutDue, true))
+        QTimer::singleShot(0, this, [this] {
+            m_tabLayoutDue = false;
+            updateTabLayout();
+        });
+}
+
 void BrowserWindow::tabPinnedChanged(Tab& tab)
 {
-    // A saved window's pinned tabs together (#1233): each would lay out every
-    // tab and make every tile again.
     if (m_model->restoring()) {
-        if (!std::exchange(m_tabLayoutDue, true))
-            QTimer::singleShot(0, this, [this] {
-                m_tabLayoutDue = false;
-                updateTabLayout();
-            });
+        updateTabLayoutSoon();
         return;
     }
     updateTabLayout(!m_pins || &tab == m_model->selected()); // (a pin that is moved stays in view)
@@ -5324,9 +5351,16 @@ void BrowserWindow::layoutPinnedTiles()
 // TabIcon.
 QIcon BrowserWindow::standInIcon(const QSize& size, bool faded) const
 {
-    const QIcon icon = style()->standardIcon(QStyle::SP_FileIcon);
     const bool themed = m_tabBar->vertical() && m_tabSidebar->themed();
-    return themed || faded ? InkedIcon(icon, size, devicePixelRatioF(), themed ? palette().color(QPalette::WindowText) : QColor(), faded ? 0.6 : 1) : icon;
+    const QColor ink = themed ? palette().color(QPalette::WindowText) : QColor();
+    // One for all tabs, as TabIcon.
+    static QHash<QString, QIcon> made;
+    const QString key = QStringLiteral("%1 %2 %3 %4 %5 %6").arg(size.width()).arg(devicePixelRatioF()).arg(ink.isValid() ? ink.rgba() : 0)
+        .arg(faded).arg(style()->name(), QIcon::themeName());
+    if (const auto found = made.constFind(key); found != made.constEnd())
+        return *found;
+    const QIcon icon = style()->standardIcon(QStyle::SP_FileIcon);
+    return *made.insert(key, themed || faded ? InkedIcon(icon, size, devicePixelRatioF(), ink, faded ? 0.6 : 1) : icon);
 }
 
 void BrowserWindow::updatePinnedTile(Tab& tab)

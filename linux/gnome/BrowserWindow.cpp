@@ -4672,17 +4672,20 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     gtk_widget_set_focusable(container, FALSE);
     g_object_set_data(G_OBJECT(container), kTabIdKey, GSIZE_TO_POINTER(tab.id()));
     tab.interfaceData = container;
-    // A tab opened in another space waits with that space's (#685).
-    if (fModel->inStrip(tab)) {
-        auto* view = ADW_TAB_VIEW(fTabView);
-        const int place = std::clamp(stripPosition(tab), adw_tab_view_get_n_pinned_pages(view), adw_tab_view_get_n_pages(view));
-        adw_tab_view_insert(view, container, place);
-    } else
-        adw_tab_view_append(ADW_TAB_VIEW(fParkedView), container);
+    // A tab opened in another space waits with that space's (#685). One that
+    // is pinned already (a pin's, or from another window by Merge All
+    // Windows) goes in as such: the tab bar would make it twice.
+    auto* view = ADW_TAB_VIEW(fTabView);
+    if (!fModel->inStrip(tab))
+        (tab.pinned() ? adw_tab_view_append_pinned : adw_tab_view_append)(ADW_TAB_VIEW(fParkedView), container);
+    else if (tab.pinned())
+        adw_tab_view_insert_pinned(view, container, std::clamp(stripPosition(tab), 0, adw_tab_view_get_n_pinned_pages(view)));
+    else
+        adw_tab_view_insert(view, container, std::clamp(stripPosition(tab), adw_tab_view_get_n_pinned_pages(view), adw_tab_view_get_n_pages(view)));
     updateTabPage(tab);
-    // Pinned already: it comes from another window (Merge All Windows).
     if (tab.pinned()) {
-        tabPinnedChanged(tab);
+        if (!fModel->restoring())
+            syncTabSelection();
         tabMoved(tab, index);
     }
 }

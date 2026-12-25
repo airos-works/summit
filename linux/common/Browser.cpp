@@ -3979,6 +3979,8 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
         startEnergyChecks();
     if (windowCreated)
         windowCreated();
+    if (!fProfile.verticalTabs && fWindows.back()->pinsOn())
+        fWindows.back()->morePinsSoon(); // once it has a tab
     if (!isPrivate && !tor)
         videoCodecs().start();
     // First-run setup (#647): over the first window, once it is built.
@@ -7450,12 +7452,25 @@ void Browser::updateIcon(Tab& tab)
 void Browser::loadSiteIcons()
 {
     fSiteIcons->Restart();
+    fIconsWanted.children.clear();
+    if (bookmarksBarShown())
+        fIconsWanted.children = fProfile.bookmarks.Bar().children;
+    // Pins that are not loaded show their site's icon too: as many as the
+    // cache holds.
+    for (const auto& placed : fPlacedPins) {
+        if (fIconsWanted.children.size() >= BookmarkIcons::kEntries)
+            break;
+        if (const auto& pin = placed.pin; !pin.folder) {
+            fIconsWanted.children.emplace_back();
+            fIconsWanted.children.back().url = pin.url;
+        }
+    }
     requestSiteIcons();
 }
 
 void Browser::requestSiteIcons()
 {
-    if (fQuitting || !fSession || !bookmarksBarShown())
+    if (fQuitting || !fSession || fIconsWanted.children.empty())
         return;
     auto* database = webkit_website_data_manager_get_favicon_database(webkit_network_session_get_website_data_manager(fSession));
     if (!database)
@@ -7465,7 +7480,7 @@ void Browser::requestSiteIcons()
         std::weak_ptr<BookmarkIcons> cache;
         BookmarkIcons::Request request;
     };
-    while (auto request = fSiteIcons->Next(fProfile.bookmarks.Bar())) {
+    while (auto request = fSiteIcons->Next(fIconsWanted)) {
         auto* asked = new Asked { this, fSiteIcons, std::move(*request) };
         webkit_favicon_database_get_page_icons(database, asked->request.url.c_str(), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Asked> asked(static_cast<Asked*>(data));
@@ -7488,6 +7503,13 @@ void Browser::siteIconArrived(const std::string& url, const Icon& icon)
     // Rebuilding the bar on each arrival would keep looking up evicted
     // entries on a bar larger than the cache.
     for (auto& window : fWindows) {
+        // A pin's tab that has not loaded.
+        for (auto& tab : window->fTabs)
+            if (tab->fPinned && !tab->fPinID.empty() && !tab->fView && tab->fIcon.empty() && tab->fUrl == url) {
+                tab->fIcon = icon;
+                if (window->delegate())
+                    window->delegate()->tabChanged(*tab, IconChanged);
+            }
         if (window->delegate())
             window->delegate()->siteIconChanged(url, icon);
     }

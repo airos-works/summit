@@ -1421,6 +1421,9 @@ private:
     std::set<std::string> fClosedPins;
     std::shared_ptr<summit::PinChange> fPinChange;
     bool fRefreshingPins = false;
+    // Pins of the strip still without a tab: a timer makes more.
+    bool fPinTabsMade = false, fMorePinsDue = false, fMorePinsNow = false;
+    void morePinsSoon();
     // closeTabs leaves nothing to reopen.
     bool fForgetClosed = false;
     void refreshPins();
@@ -1429,6 +1432,8 @@ private:
     void fitPinTabs();
     void dropTabs(const std::vector<uint64_t>& ids);
     Tab* makePinTab(const std::string& id);
+    // One that is not loaded, for Browser::insertTab.
+    std::unique_ptr<Tab> unloadedTab(const std::string& url, const std::string& title, uint32_t container);
     Tab* pinAfterClose(const std::string& closed);
     std::vector<PinRow> pinRowsOf(const std::string& space, const std::set<std::string>& closed, const std::string& selected) const;
     bool changePins(const std::string& what, const std::function<bool(summit::PinMap&, const std::vector<summit::SpaceEntry>&)>& change);
@@ -2430,7 +2435,8 @@ public:
     // error to show, or empty.
     std::string dropOnBookmarksBar(int64_t id, const std::string& url, const std::string& title, int64_t folder, size_t index);
     // An owned icon stays valid across cache eviction. After constructing
-    // the bar, ask for missing icons once. They arrive via siteIconChanged.
+    // the bar, or when the pins changed, ask for missing icons once. They
+    // arrive via siteIconChanged.
     BookmarkIcons::Icon siteIcon(const std::string& url) { return fSiteIcons->Find(url); }
     void loadSiteIcons();
     std::string newBookmarkFolder(int64_t parent, const std::string& name);
@@ -2853,6 +2859,7 @@ private:
     std::optional<bool> savedPermission(const std::string& permission, const std::string& origin);
     void updateIcon(Tab&);
     std::shared_ptr<BookmarkIcons> fSiteIcons = std::make_shared<BookmarkIcons>();
+    summit::BookmarkNode fIconsWanted; // the bar's pages, and the pins'
     void requestSiteIcons();
     void siteIconArrived(const std::string&, const Icon&);
     void changed(Tab&, unsigned changes);
