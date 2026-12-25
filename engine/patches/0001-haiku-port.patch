@@ -18733,6 +18733,24 @@ index 0000000000000000000000000000000000000000..7d49f099d748ec653b4622120a180361
 +} // namespace WebCore
 +
 +#endif
+diff --git a/Source/WebCore/Modules/encryptedmedia/CDM.cpp b/Source/WebCore/Modules/encryptedmedia/CDM.cpp
+index b17adeb6d3c3213850dec8a5f8f729d829da274f..16b20ac6a981d3a37089b19e85045f928e80c498 100644
+--- a/Source/WebCore/Modules/encryptedmedia/CDM.cpp
++++ b/Source/WebCore/Modules/encryptedmedia/CDM.cpp
+@@ -102,7 +102,13 @@ void CDM::getSupportedConfiguration(MediaKeySystemConfiguration&& candidateConfi
+ 
+     RefPtr page = document->page();
+     auto access = CDMPrivate::LocalStorageAccess::Allowed;
++#if USE(SUMMIT) && OS(ANDROID)
++    // A private window has an identity and a store of its own, which go with
++    // it. Refusing there would tell every page that the window is private.
++    bool isEphemeral = !page;
++#else
+     bool isEphemeral = !page || page->sessionID().isEphemeral();
++#endif
+     if (isEphemeral || document->canAccessResource(ScriptExecutionContext::ResourceType::LocalStorage) == ScriptExecutionContext::HasResourceAccess::No)
+         access = CDMPrivate::LocalStorageAccess::NotAllowed;
+     m_private->getSupportedConfiguration(WTF::move(candidateConfiguration), access, WTF::move(callback));
 diff --git a/Source/WebCore/Modules/encryptedmedia/MediaKeySession.idl b/Source/WebCore/Modules/encryptedmedia/MediaKeySession.idl
 index a26f2a8fe8a7781cdc6aad37578e9a945e5a7ee7..e43f924b77a6f28c70280cf3ffb9679958f2019c 100644
 --- a/Source/WebCore/Modules/encryptedmedia/MediaKeySession.idl
@@ -18757,6 +18775,48 @@ index b0d388116b31e0aea55bf16118b806cf608d5417..a7b2b8c9b63bb58f0136b71009ea2636
      Exposed=Window
  ] interface MediaKeyStatusMap {
      iterable<BufferSource, MediaKeyStatus>;
+diff --git a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp b/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp
+index 3a65daa8032edd1234e74fc352f07eac2e1d795b..093bb9e5a1a104e9243ca5c93cfad3512f796efd 100644
+--- a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp
++++ b/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.cpp
+@@ -38,6 +38,9 @@
+ #include "JSDOMConvertInterface.h"
+ #include "JSDOMPromiseDeferred.h"
+ #include "JSMediaKeys.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "MediaKeySystemRequest.h"
++#endif
+ #include "MediaKeys.h"
+ #include "MediaKeysRequirement.h"
+ #include <JavaScriptCore/HeapCellInlines.h>
+@@ -66,6 +69,27 @@ void MediaKeySystemAccess::createMediaKeys(Document& document, Ref<DeferredPromi
+     // https://w3c.github.io/encrypted-media/#dom-mediakeysystemaccess-createmediakeys
+     // W3C Editor's Draft 09 November 2016
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    // requestMediaKeySystemAccess() asked nobody. With the person's answer comes
++    // the value that keeps this site's identity apart from other sites'.
++    if (m_keySystem == "com.widevine.alpha"_s && m_implementation->mediaKeysHashSalt().isEmpty()) {
++        auto request = MediaKeySystemRequest::create(document, m_keySystem, WTF::move(promise));
++        request->setAllowCallback([weakDocument = WeakPtr<Document, WeakPtrImplWithEventTargetData> { document }, keySystem = m_keySystem, configuration = *m_configuration](String&& mediaKeysHashSalt, RefPtr<DeferredPromise>&& promise) mutable {
++            RefPtr document = weakDocument.get();
++            if (!promise)
++                return;
++            if (!document || mediaKeysHashSalt.isEmpty()) {
++                promise->reject(ExceptionCode::NotAllowedError);
++                return;
++            }
++            auto access = create(*document, keySystem, WTF::move(configuration), CDM::create(*document, keySystem, mediaKeysHashSalt));
++            access->createMediaKeys(*document, promise.releaseNonNull());
++        });
++        request->start();
++        return;
++    }
++#endif
++
+     // When this method is invoked, the user agent must run the following steps:
+     // 1. Let promise be a new promise.
+     // 2. Run the following steps in parallel:
 diff --git a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.idl b/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.idl
 index 01a4c36aae72c4365c3ff62d332f5b0caf385c02..882549d6d5329852125a67b764b12d9d3857f425 100644
 --- a/Source/WebCore/Modules/encryptedmedia/MediaKeySystemAccess.idl
@@ -18793,10 +18853,17 @@ index bcb2ee1921f255cdc614c51c0c6170bb91c3202b..e030832797c63b9da4d2084e6ee5f48f
 +    [SecureContext, CallWith=CurrentDocument] Promise<MediaKeySystemAccess> requestMediaKeySystemAccess(DOMString keySystem, sequence<MediaKeySystemConfiguration> supportedConfiguration);
  };
 diff --git a/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp b/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp
-index 0562ccf90efb1555021301c24aec5601ff48f3d9..966933a7fd96d002ecdf2925183ad353fd86c736 100644
+index 0562ccf90efb1555021301c24aec5601ff48f3d9..397ae6f06019a8bb414bc50d6a9f1ac84fd0d000 100644
 --- a/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp
 +++ b/Source/WebCore/Modules/encryptedmedia/NavigatorEME.cpp
-@@ -37,8 +37,10 @@
+@@ -33,12 +33,17 @@
+ 
+ #include "CDM.h"
+ #include "CDMLogging.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "CDMAndroid.h"
++#endif
+ #include "Document.h"
  #include "JSDOMConvertInterface.h"
  #include "JSDOMPromiseDeferred.h"
  #include "JSMediaKeySystemAccess.h"
@@ -18807,7 +18874,7 @@ index 0562ccf90efb1555021301c24aec5601ff48f3d9..966933a7fd96d002ecdf2925183ad353
  #include <JavaScriptCore/HeapCellInlines.h>
  #include <wtf/Borrow.h>
  #include <wtf/text/StringBuilder.h>
-@@ -99,6 +101,12 @@ void NavigatorEME::requestMediaKeySystemAccess(Navigator& navigator, Document& d
+@@ -99,6 +104,12 @@ void NavigatorEME::requestMediaKeySystemAccess(Navigator& navigator, Document& d
          return;
      }
  
@@ -18820,7 +18887,7 @@ index 0562ccf90efb1555021301c24aec5601ff48f3d9..966933a7fd96d002ecdf2925183ad353
      // 3. Let document be the calling context's Document.
      // 4. Let origin be the origin of document.
      // 5. Let promise be a new promise.
-@@ -107,6 +115,10 @@ void NavigatorEME::requestMediaKeySystemAccess(Navigator& navigator, Document& d
+@@ -107,10 +118,31 @@ void NavigatorEME::requestMediaKeySystemAccess(Navigator& navigator, Document& d
      //      String comparison is case-sensitive.
      if (!CDM::supportsKeySystem(keySystem)) {
          infoLog(logger, identifier, "Rejected: keySystem(", keySystem, ") not supported");
@@ -18831,6 +18898,27 @@ index 0562ccf90efb1555021301c24aec5601ff48f3d9..966933a7fd96d002ecdf2925183ad353
          promise->reject(ExceptionCode::NotSupportedError);
          return;
      }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++    if (keySystem == "com.widevine.alpha"_s) {
++        if (!canRequestAndroidWidevine(supportedConfigurations)) {
++            promise->reject(ExceptionCode::NotSupportedError);
++            return;
++        }
++        // Many sites only probe. The answer names no device and is the same for
++        // every site, so the person is asked in createMediaKeys(), which makes
++        // the site's identity.
++        document.postTask([promise = WTF::move(promise), keySystem, logger = WTF::move(logger), identifier = WTF::move(identifier), supportedConfigurations = WTF::move(supportedConfigurations)](ScriptExecutionContext& context) mutable {
++            auto& document = downcast<Document>(context);
++            tryNextSupportedConfiguration(document, CDM::create(document, keySystem, { }), WTF::move(supportedConfigurations), WTF::move(promise), WTF::move(logger), WTF::move(identifier));
++        });
++        return;
++    }
++#endif
++
+     auto request = MediaKeySystemRequest::create(document, keySystem, WTF::move(promise));
+     request->setAllowCallback([keySystem, supportedConfigurations = WTF::move(supportedConfigurations), weakDocument = WeakPtr { document }, logger = WTF::move(logger), identifier = WTF::move(identifier)](String&& mediaKeysHashSalt, RefPtr<DeferredPromise>&& promiseMoveIn) mutable {
+         RefPtr promise = WTF::move(promiseMoveIn);
 diff --git a/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp b/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp
 index 68a1a29246098cfc9419873ff8c97d5683e89bc3..f57b77f9c687600922678c45e550bb0cfda0f536 100644
 --- a/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp
@@ -33971,15 +34059,23 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a
 +    )
 +endif ()
 diff --git a/Source/WebCore/PlatformWPE.cmake b/Source/WebCore/PlatformWPE.cmake
-index e93453006a316a6e85462bd71aa2b7303836de76..bd24dace0482950225382954dba1d8db000b1803 100644
+index e93453006a316a6e85462bd71aa2b7303836de76..1442c0d814c39712fa0a0cecfea78e11c38b542d 100644
 --- a/Source/WebCore/PlatformWPE.cmake
 +++ b/Source/WebCore/PlatformWPE.cmake
-@@ -18,6 +18,23 @@ if (USE_EXTERNAL_HOLEPUNCH)
+@@ -18,6 +18,31 @@ if (USE_EXTERNAL_HOLEPUNCH)
      include(platform/HolePunch.cmake)
  endif ()
  
 +# Summit: compiled scripts kept on disk between visits, as on air/OS.
 +if (USE_SUMMIT)
++    if (ANDROID AND ENABLE_ENCRYPTED_MEDIA)
++        list(APPEND WebCore_LIBRARIES mediandk)
++        list(APPEND WebCore_SOURCES
++            platform/graphics/gstreamer/eme/CDMAndroid.cpp
++            platform/graphics/gstreamer/eme/WidevineDecoderAndroid.cpp
++        )
++        list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS platform/graphics/gstreamer/eme/WidevineProvisioningAndroid.h)
++    endif ()
 +    list(APPEND WebCore_SOURCES bindings/js/CachedScriptSourceProviderHaiku.cpp)
 +    # WebGL on a thread of its own (#405).
 +    if (ENABLE_WEBGL)
@@ -33998,7 +34094,7 @@ index e93453006a316a6e85462bd71aa2b7303836de76..bd24dace0482950225382954dba1d8db
  list(APPEND WebCore_UNIFIED_SOURCE_LIST_FILES
      "SourcesWPE.txt"
  
-@@ -53,6 +70,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -53,6 +78,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
      accessibility/atspi/AccessibilityObjectAtspi.h
      accessibility/atspi/AccessibilityRootAtspi.h
  
@@ -67882,8 +67978,22 @@ index 7123e4b97b38686bec463b9562d9b80b28236a5f..ff98ce0f13c1d3b1191f03a981fb97f6
  }
  #endif
  
+diff --git a/Source/WebCore/platform/encryptedmedia/CDMInstance.h b/Source/WebCore/platform/encryptedmedia/CDMInstance.h
+index fa014e9cabd4b819945de07cf9cc6be7121a7463..a36cea71e8a1a71d7ffd52736d0a2235480c0217 100644
+--- a/Source/WebCore/platform/encryptedmedia/CDMInstance.h
++++ b/Source/WebCore/platform/encryptedmedia/CDMInstance.h
+@@ -101,6 +101,9 @@ public:
+         ClearKey,
+         FairPlayStreaming,
+         Remote,
++#if USE(SUMMIT) && OS(ANDROID)
++        Android,
++#endif
+ #if ENABLE(THUNDER)
+         Thunder,
+ #endif
 diff --git a/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp b/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
-index 1afa8412c424baa391a6dde7e1edc088b9f799cf..7b9d1c65716495ad75ab28c226c1bb7803b8bdba 100644
+index 1afa8412c424baa391a6dde7e1edc088b9f799cf..7cd339c81b705614182d0711e24a7051c1516699 100644
 --- a/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
 +++ b/Source/WebCore/platform/encryptedmedia/CDMProxy.cpp
 @@ -80,7 +80,7 @@ RefPtr<CDMProxy> CDMProxyFactory::createCDMProxyForKeySystem(const String& keySy
@@ -67911,6 +68021,29 @@ index 1afa8412c424baa391a6dde7e1edc088b9f799cf..7b9d1c65716495ad75ab28c226c1bb78
  RefPtr<KeyHandle> CDMProxy::keyHandle(const KeyIDType& keyID) const
  {
      Locker locker { m_keysLock };
+@@ -186,6 +195,11 @@ void CDMProxy::startedWaitingForKey() const
+ {
+     Locker locker { m_instanceLock };
+     LOG(EME, "EME - CDMProxy - started waiting for a key");
++#if USE(SUMMIT)
++    // The page may drop its MediaKeys while a decoder still holds the proxy.
++    if (!m_instance)
++        return;
++#endif
+     ASSERT(m_instance);
+     CheckedPtr { m_instance.get() }->startedWaitingForKey();
+ }
+@@ -194,6 +208,10 @@ void CDMProxy::stoppedWaitingForKey() const
+ {
+     Locker locker { m_instanceLock };
+     LOG(EME, "EME - CDMProxy - stopped waiting for a key");
++#if USE(SUMMIT)
++    if (!m_instance)
++        return;
++#endif
+     ASSERT(m_instance);
+     CheckedPtr { m_instance.get() }->stoppedWaitingForKey();
+ }
 diff --git a/Source/WebCore/platform/encryptedmedia/CDMProxy.h b/Source/WebCore/platform/encryptedmedia/CDMProxy.h
 index 44026d12b258f3387a10f110bd58065115c99c5b..5b0a59b328db26512e3e4c150784fd78e73b4913 100644
 --- a/Source/WebCore/platform/encryptedmedia/CDMProxy.h
@@ -80043,10 +80176,20 @@ index 04616d885b50598555af4c8d42fca48488b8a51d..0e9398b70cfc60f2a30d2062af95151e
  
  #endif // ENABLE(VIDEO) && USE(GSTREAMER_GL)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
-index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..f0bc27f9e88c1c2f083e5fca2edb800e49e1cd41 100644
+index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..7a11bc660b328237af05d30e3be37865ea299fc4 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
-@@ -452,7 +452,11 @@ bool ensureGStreamerInitialized()
+@@ -84,6 +84,9 @@
+ #include "WebKitFliteSourceGStreamer.h"
+ #endif
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++#include "CDMAndroid.h"
++#endif
+ #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
+ #include "CDMThunder.h"
+ #include "WebKitThunderDecryptorGStreamer.h"
+@@ -452,7 +455,11 @@ bool ensureGStreamerInitialized()
  {
      // WARNING: Please note this function can be called from any thread, for instance when creating
      // a WebCodec element from a JS Worker.
@@ -80058,7 +80201,7 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..f0bc27f9e88c1c2f083e5fca2edb800e
      static std::once_flag onceFlag;
      static bool isGStreamerInitialized;
      std::call_once(onceFlag, [] {
-@@ -514,7 +518,14 @@ static bool registerInternalVideoEncoder()
+@@ -514,7 +521,14 @@ static bool registerInternalVideoEncoder()
  #if ENABLE(VIDEO)
      if (GRefPtr factory = adoptGRef(gst_element_factory_find("webkitvideoencoder")))
          return false;
@@ -80073,7 +80216,17 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..f0bc27f9e88c1c2f083e5fca2edb800e
  #endif
      return false;
  }
-@@ -613,6 +624,29 @@ void registerWebKitGStreamerElements()
+@@ -532,6 +546,9 @@ void registerWebKitGStreamerElements()
+         //   is an alternative outside of WebKit.
+         // - Use GST_RANK_NONE for elements explicitely created by WebKit (no auto-plugging).
+ 
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++        registerWidevineDecoderAndroid();
++#endif
+ #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
+         if (!CDMFactoryThunder::singleton().supportedKeySystems().isEmpty()) {
+             // The Thunder parser is auto-plugged by parsebin and its internal parsebin can
+@@ -613,6 +630,29 @@ void registerWebKitGStreamerElements()
                  gst_registry_remove_plugin(registry, vaapiPlugin.get());
          }
  
@@ -80103,7 +80256,7 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..f0bc27f9e88c1c2f083e5fca2edb800e
          // Disable the pipewire device provider, usually the pulseaudio and v4l2 device providers would
          // be preferred anyway and pipewiresink is currently prone to deadlocks:
          // https://gitlab.freedesktop.org/pipewire/pipewire/-/issues/5171
-@@ -2222,6 +2256,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
+@@ -2222,6 +2262,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
  #if USE(GSTREAMER_GL)
  static std::optional<GRefPtr<GstContext>> requestGLContext(ASCIILiteral contextType)
  {
@@ -80115,7 +80268,7 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..f0bc27f9e88c1c2f083e5fca2edb800e
      auto& sharedDisplay = PlatformDisplay::sharedDisplay();
      auto* gstGLDisplay = sharedDisplay.gstGLDisplay();
      auto* gstGLContext = sharedDisplay.gstGLContext();
-@@ -2299,7 +2338,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
+@@ -2299,7 +2344,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
      // Enable multi-threading in the converter.
      g_object_set(videoConvert, "n-threads", 0U, nullptr);
  
@@ -80686,7 +80839,7 @@ index 67cc8ebd6fc78636f97f3d5d526e8e659dc4270f..8f24dce3df24351e169ee9ba400a8e78
      }
  #endif
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
-index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc53b2d908 100644
+index 25c5744816ddb47f35a0556914e303ce64fb4013..186186d88b94f57ca4fdbf9580c560157895536a 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
 @@ -25,6 +25,9 @@
@@ -80709,7 +80862,17 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  
  #if ENABLE(MEDIA_STREAM)
  #include "GStreamerMediaStreamSource.h"
-@@ -89,10 +95,16 @@
+@@ -71,6 +77,9 @@
+ 
+ #if ENABLE(ENCRYPTED_MEDIA)
+ #include "CDMInstance.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "CDMAndroid.h"
++#endif
+ #include "GStreamerEMEUtilities.h"
+ #include "SharedBuffer.h"
+ #include "WebKitCommonEncryptionDecryptorGStreamer.h"
+@@ -89,10 +98,16 @@
  #include <gst/gst.h>
  #include <gst/pbutils/missing-plugins.h>
  #include <gst/pbutils/pbutils.h>
@@ -80726,7 +80889,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/MathExtras.h>
  #include <wtf/MediaTime.h>
-@@ -178,6 +190,10 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
+@@ -178,6 +193,10 @@ MediaPlayerPrivateGStreamer::MediaPlayerPrivateGStreamer(MediaPlayer& player)
      , m_maxTimeLoadedAtLastDidLoadingProgress(MediaTime::zeroTime())
      , m_drawTimer(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::DrawTimer"_s, this, &MediaPlayerPrivateGStreamer::repaint)
      , m_eosTimerHandler(RunLoop::mainSingleton(), "MediaPlayerPrivateGStreamer::EOSTimer"_s, this, &MediaPlayerPrivateGStreamer::eosTimerFired)
@@ -80737,7 +80900,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  #if !RELEASE_LOG_DISABLED
      , m_logger(player.mediaPlayerLogger())
      , m_logIdentifier(player.mediaPlayerLogIdentifier())
-@@ -241,6 +257,11 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
+@@ -241,6 +260,11 @@ void MediaPlayerPrivateGStreamer::tearDown(bool clearMediaPlayer)
      if (m_eosTimerHandler.isActive())
          m_eosTimerHandler.stop();
  
@@ -80749,7 +80912,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      if (m_videoSink) {
          GRefPtr<GstPad> videoSinkPad = adoptGRef(gst_element_get_static_pad(m_videoSink.get(), "sink"));
          g_signal_handlers_disconnect_matched(videoSinkPad.get(), G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
-@@ -336,6 +357,11 @@ private:
+@@ -336,6 +360,11 @@ private:
  
  void MediaPlayerPrivateGStreamer::registerMediaEngine(MediaEngineRegistrar registrar)
  {
@@ -80761,7 +80924,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      static std::once_flag onceFlag;
      std::call_once(onceFlag, [] {
          GST_DEBUG_CATEGORY_INIT(webkit_media_player_debug, "webkitmediaplayer", 0, "WebKit media player");
-@@ -354,8 +380,67 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
+@@ -354,8 +383,67 @@ void MediaPlayerPrivateGStreamer::mediaPlayerWillBeDestroyed()
  #endif
  }
  
@@ -80829,7 +80992,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      URL url { urlString.impl() };
      if (url.protocolIsAbout()) {
          loadingFailed(MediaPlayer::NetworkState::FormatError, MediaPlayer::ReadyState::HaveNothing, true);
-@@ -419,6 +504,10 @@ void MediaPlayerPrivateGStreamer::load(const String& urlString)
+@@ -419,6 +507,10 @@ void MediaPlayerPrivateGStreamer::load(const String& urlString)
      m_isSeeking = false;
      m_isSeekPending = false;
      m_seekTarget = { };
@@ -80840,7 +81003,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      resetDataFlowSuspension();
  
  #if ENABLE(ENCRYPTED_MEDIA)
-@@ -454,6 +543,12 @@ void MediaPlayerPrivateGStreamer::load(MediaStreamPrivate& stream)
+@@ -454,6 +546,12 @@ void MediaPlayerPrivateGStreamer::load(MediaStreamPrivate& stream)
  
  void MediaPlayerPrivateGStreamer::cancelLoad()
  {
@@ -80853,7 +81016,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      GST_DEBUG_OBJECT(pipeline(), "cancelLoad() requested");
      if (m_networkState < MediaPlayer::NetworkState::Loading || m_networkState == MediaPlayer::NetworkState::Loaded)
          return;
-@@ -491,8 +586,19 @@ void MediaPlayerPrivateGStreamer::play()
+@@ -491,8 +589,19 @@ void MediaPlayerPrivateGStreamer::play()
  {
      GST_DEBUG_OBJECT(pipeline(), "Processing playback request");
      m_isPausedByClient = false;
@@ -80873,7 +81036,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          if (m_startTime.isInvalid())
              m_startTime = MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value());
      }
-@@ -545,6 +651,11 @@ void MediaPlayerPrivateGStreamer::pause()
+@@ -545,6 +654,11 @@ void MediaPlayerPrivateGStreamer::pause()
  
      GST_DEBUG_OBJECT(pipeline(), "Pausing");
      auto result = changePipelineState(GST_STATE_PAUSED);
@@ -80885,7 +81048,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      if (result == ChangePipelineStateResult::Ok) {
          GST_INFO_OBJECT(pipeline(), "Pause");
  #if ENABLE(MEDIA_TELEMETRY)
-@@ -570,6 +681,11 @@ bool MediaPlayerPrivateGStreamer::paused() const
+@@ -570,6 +684,11 @@ bool MediaPlayerPrivateGStreamer::paused() const
          return true;
      }
  
@@ -80897,7 +81060,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      if (m_playbackRatePausedState == PlaybackRatePausedState::RatePaused
          || m_playbackRatePausedState == PlaybackRatePausedState::ShouldMoveToPlaying
          || m_playbackRatePausedState == PlaybackRatePausedState::BufferingPaused) {
-@@ -699,13 +815,56 @@ bool MediaPlayerPrivateGStreamer::doSeek(const SeekTarget& target, float rate, b
+@@ -699,13 +818,56 @@ bool MediaPlayerPrivateGStreamer::doSeek(const SeekTarget& target, float rate, b
  
      GST_DEBUG_OBJECT(pipeline(), "[Seek] Performing actual seek to %" GST_TIMEP_FORMAT " (endTime: %" GST_TIMEP_FORMAT ") at rate %f", &seekStart, &seekStop, rate);
  
@@ -80954,7 +81117,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  }
  
  void MediaPlayerPrivateGStreamer::primeInitialSegmentSeek()
-@@ -942,6 +1101,9 @@ bool MediaPlayerPrivateGStreamer::prepareSeek(const SeekTarget& target, IsResumi
+@@ -942,6 +1104,9 @@ bool MediaPlayerPrivateGStreamer::prepareSeek(const SeekTarget& target, IsResumi
      // m_isSeeking set (and m_seekTarget) to complete the seek promise.
      m_isSeeking = true;
      m_seekTarget = target;
@@ -80964,7 +81127,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  
      // When resuming from a data flow suspension, the sinks lost their preroll in the flush, so the state change is ASYNC.
      // The pipeline had prerolled before being suspended and can be seeked right away. Waiting for a new preroll instead
-@@ -1024,6 +1186,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
+@@ -1024,6 +1189,10 @@ MediaTime MediaPlayerPrivateGStreamer::currentTime() const
      if (isMediaStreamPlayer()) {
          if (m_pausedTime)
              return *m_pausedTime;
@@ -80975,7 +81138,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  
          return MediaTime::createWithDouble(MonotonicTime::now().secondsSinceEpoch().value()) - m_startTime;
      }
-@@ -1400,6 +1566,10 @@ MediaPlayerPrivateGStreamer::ChangePipelineStateResult MediaPlayerPrivateGStream
+@@ -1400,6 +1569,10 @@ MediaPlayerPrivateGStreamer::ChangePipelineStateResult MediaPlayerPrivateGStream
      }
  
      m_isPipelinePlaying = newState == GST_STATE_PLAYING;
@@ -80986,7 +81149,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  
      auto& quirksManager = GStreamerQuirksManager::singleton();
      auto eosState = quirksManager.eosMediaPlayerState();
-@@ -1849,6 +2019,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
+@@ -1849,6 +2022,9 @@ GstElement* MediaPlayerPrivateGStreamer::createAudioSink()
  #if ENABLE(WEB_AUDIO)
      GstElement* audioSinkBin = gst_bin_new("audio-sink");
      ensureAudioSourceProvider();
@@ -80996,7 +81159,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      m_audioSourceProvider->configureAudioBin(audioSinkBin, audioSink);
      return audioSinkBin;
  #else
-@@ -1939,6 +2112,26 @@ MediaTime MediaPlayerPrivateGStreamer::playbackPosition() const
+@@ -1939,6 +2115,26 @@ MediaTime MediaPlayerPrivateGStreamer::playbackPosition() const
      else if (m_canFallBackToLastFinishedSeekPosition)
          playbackPosition = m_seekTarget.time;
  
@@ -81023,7 +81186,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      // Avoid exceeding the reported duration even by minuscule amounts.
      // The multiplatform layer could degrade us to HaveMetadata if we let that happen (e.g. in MSE monitorSourceBuffers()).
      // Don't apply this condition in the special zero duration case, since zero is a special value used when the duration
-@@ -2475,6 +2668,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2475,6 +2671,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
              attemptNextLocation = true;
          } else if (err->domain == GST_RESOURCE_ERROR)
              error = MediaPlayer::NetworkState::NetworkError;
@@ -81036,7 +81199,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  
          if (attemptNextLocation)
              issueError = !loadNextLocation();
-@@ -2577,6 +2776,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2577,6 +2779,12 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          if (!messageSourceIsPlaybin || m_isDelayingLoad)
              break;
  
@@ -81049,7 +81212,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          GST_DEBUG_OBJECT(pipeline(), "Changed state from %s to %s", gst_state_get_name(currentState), gst_state_get_name(newState));
  
          if (!m_isLegacyPlaybin && currentState == GST_STATE_PAUSED && newState == GST_STATE_PLAYING)
-@@ -2682,6 +2887,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
+@@ -2682,6 +2890,9 @@ void MediaPlayerPrivateGStreamer::handleMessage(GstMessage* message)
          } else if (gst_structure_has_name(structure, "GstCacheDownloadComplete")) {
              GST_INFO_OBJECT(pipeline(), "Stream is fully downloaded, stopping monitoring downloading progress.");
              m_fillTimer.stop();
@@ -81059,7 +81222,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
              m_bufferingPercentage = 100;
              updateStates();
          } else if (gst_structure_has_name(structure, "webkit-web-src-has-eos")) {
-@@ -2780,6 +2988,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
+@@ -2780,6 +2991,18 @@ void MediaPlayerPrivateGStreamer::updateBufferingStatus(GstBufferingMode mode, d
      m_wasBuffering = m_isBuffering;
      m_previousBufferingPercentage = m_bufferingPercentage;
  
@@ -81078,7 +81241,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  #ifndef GST_DISABLE_GST_DEBUG
      auto modeString = GMallocString::unsafeAdoptFromUTF8(g_enum_to_string(GST_TYPE_BUFFERING_MODE, mode));
      GST_DEBUG_OBJECT(pipeline(), "[Buffering] mode: %s, status: %f%%", modeString.utf8(), percentage);
-@@ -3009,6 +3229,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
+@@ -3009,6 +3232,26 @@ void MediaPlayerPrivateGStreamer::configureUriDecodebin2(GstElement* element)
          return TRUE;
      }), this);
  
@@ -81105,7 +81268,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  #if ENABLE(ENCRYPTED_MEDIA) && ENABLE(THUNDER)
      if (CDMFactoryThunder::singleton().supportedKeySystems().isEmpty())
          return;
-@@ -3054,7 +3294,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
+@@ -3054,7 +3297,14 @@ void MediaPlayerPrivateGStreamer::configureElement(GstElement* element)
      // mode. Some demuxers (matroskademux) don't work as well in push mode.
      if (startsWith(name.span(), "urisourcebin"_s) && !m_isLegacyPlaybin && m_preload == MediaPlayer::Preload::Auto) {
          m_urisourceBin = element;
@@ -81121,7 +81284,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
              g_object_set(element, "ring-buffer-max-size", static_cast<guint64>(2 * MB), nullptr);
          else if (!isMediaSource() && !isMediaStreamPlayer())
              g_object_set(element, "download", TRUE, nullptr);
-@@ -3219,6 +3466,10 @@ void MediaPlayerPrivateGStreamer::finishSeek()
+@@ -3219,6 +3469,10 @@ void MediaPlayerPrivateGStreamer::finishSeek()
      if (auto seekPromise = std::exchange(m_seekPromise, std::nullopt))
          seekPromise->resolve(m_seekTarget.time);
  
@@ -81132,7 +81295,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      // Complete a data flow suspension that was deferred because of this seek.
      suspendDataFlowIfNeeded();
  }
-@@ -3307,6 +3558,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3307,6 +3561,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
              } else if (m_didDownloadFinish || isLooping) {
                  m_readyState = MediaPlayer::ReadyState::HaveEnoughData;
                  m_networkState = MediaPlayer::NetworkState::Loaded;
@@ -81150,7 +81313,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
              } else if (!isMediaStreamPlayer() && !m_isLegacyPlaybin && m_readyState < MediaPlayer::ReadyState::HaveFutureData) {
                  // playbin3 download buffering support is not as flexible as in playbin2, so we
                  // need to manually dispatch ready/network state changes sequentially here.
-@@ -3328,6 +3590,10 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3328,6 +3593,10 @@ void MediaPlayerPrivateGStreamer::updateStates()
          }
  
          bool shouldPauseForBuffering = false;
@@ -81161,7 +81324,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          // Sync states where needed.
          if (m_currentState == GST_STATE_PAUSED) {
              if (!m_areVolumeAndMuteInitialized) {
-@@ -3336,8 +3602,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3336,8 +3605,17 @@ void MediaPlayerPrivateGStreamer::updateStates()
                  m_areVolumeAndMuteInitialized = true;
              }
  
@@ -81180,7 +81343,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
                  m_playbackRatePausedState = PlaybackRatePausedState::Playing;
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Restarting playback (because of buffering or resuming from zero playback rate)");
                  changePipelineState(GST_STATE_PLAYING);
-@@ -3346,6 +3621,13 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3346,6 +3624,13 @@ void MediaPlayerPrivateGStreamer::updateStates()
              m_isPaused = false;
  
              shouldPauseForBuffering = (!m_wasBuffering && m_isBuffering && !m_isLiveStream.value_or(false));
@@ -81194,7 +81357,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
              if (!m_playbackRate) {
                  GST_INFO_OBJECT(pipeline(), "[Buffering] Pausing stream because of zero playback rate.");
                  m_playbackRatePausedState = PlaybackRatePausedState::RatePaused;
-@@ -3385,6 +3667,9 @@ void MediaPlayerPrivateGStreamer::updateStates()
+@@ -3385,6 +3670,9 @@ void MediaPlayerPrivateGStreamer::updateStates()
          // Emitting this notification in more cases triggers unwanted code paths
          // and test timeouts.
          if (stateReallyChanged && (m_oldState != m_currentState) && (m_oldState == GST_STATE_PAUSED && m_currentState == GST_STATE_PLAYING) && !shouldPauseForBuffering
@@ -81204,7 +81367,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
              && !m_isSeeking) {
              GST_INFO_OBJECT(pipeline(), "Playback state changed from %s to %s. Notifying the media player client", gst_state_get_name(m_oldState), gst_state_get_name(m_currentState));
              shouldUpdatePlaybackState = true;
-@@ -3628,6 +3913,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
+@@ -3628,6 +3916,12 @@ void MediaPlayerPrivateGStreamer::recalculateDurationIfNeeded() const
  
  void MediaPlayerPrivateGStreamer::didEnd()
  {
@@ -81217,7 +81380,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      RefPtr player = m_player.get();
      if (!player) [[unlikely]]
          return;
-@@ -3667,6 +3958,10 @@ void MediaPlayerPrivateGStreamer::didEnd()
+@@ -3667,6 +3961,10 @@ void MediaPlayerPrivateGStreamer::didEnd()
          auto& quirksManager = GStreamerQuirksManager::singleton();
          auto eosState = quirksManager.eosMediaPlayerState();
          GST_DEBUG_OBJECT(pipeline(), "Setting EOS state to %s", gst_state_get_name(eosState));
@@ -81228,7 +81391,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          changePipelineState(eosState);
  
          m_didDownloadFinish = false;
-@@ -3780,7 +4075,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
+@@ -3780,7 +4078,24 @@ void MediaPlayerPrivateGStreamer::updateDownloadBufferingFlag()
      };
  
      RefPtr player = m_player.get();
@@ -81253,7 +81416,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          // See also: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3129
          GST_DEBUG_OBJECT(pipeline(), "Media is looping. Disabling deadlock-prone on-disk buffering");
          disableDownloading();
-@@ -3846,8 +4158,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
+@@ -3846,8 +4161,17 @@ void MediaPlayerPrivateGStreamer::setPlaybackFlags(bool isMediaStream)
      hasNativeAudio &= additionalFlags;
  
      if (!m_isUsingFallbackVideoSink) {
@@ -81271,7 +81434,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          hasSoftwareColorBalance = 0;
          hasDeinterlace = 0;
      }
-@@ -4048,6 +4369,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
+@@ -4048,6 +4372,21 @@ void MediaPlayerPrivateGStreamer::configureAudioDecoder(GstElement* decoder)
  void MediaPlayerPrivateGStreamer::configureVideoDecoder(GstElement* decoder)
  {
      auto name = GMallocString::unsafeAdoptFromUTF8(gst_element_get_name(decoder));
@@ -81293,7 +81456,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      if (startsWith(name.span(), "v4l2"_s))
          m_videoDecoderPlatform = GstVideoDecoderPlatform::Video4Linux;
      else if (startsWith(name.span(), "imxvpudec"_s))
-@@ -4160,6 +4496,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
+@@ -4160,6 +4499,15 @@ void MediaPlayerPrivateGStreamer::isLoopingChanged()
  void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPlatformLayerBufferProxy>&& proxy)
  {
      m_contentsBufferProxy = WTF::move(proxy);
@@ -81309,7 +81472,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      // Push any pending frame if needed.
      if (isHolePunchRenderingEnabled())
          pushNextHolePunchBuffer(IsInitialBuffer::Yes);
-@@ -4167,6 +4512,42 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
+@@ -4167,6 +4515,42 @@ void MediaPlayerPrivateGStreamer::setPlatformLayerBufferProxy(Ref<CoordinatedPla
          pushTextureToCompositor(IsDuplicateSample::Yes, IsInitialBuffer::Yes);
  }
  
@@ -81352,7 +81515,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  RefPtr<CoordinatedPlatformLayerBufferProxy> MediaPlayerPrivateGStreamer::platformLayerBufferProxy() const
  {
      return m_contentsBufferProxy;
-@@ -4424,7 +4805,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
+@@ -4424,7 +4808,20 @@ void MediaPlayerPrivateGStreamer::triggerRepaint(GRefPtr<GstSample>&& sample)
          auto* caps = gst_sample_get_caps(sample.get());
          if (caps && (!m_videoInfo || !m_sample || caps != gst_sample_get_caps(m_sample.get())))
              m_videoInfo = VideoFrameGStreamer::infoFromCaps(GRefPtr(caps));
@@ -81373,7 +81536,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      }
  
      if (shouldTriggerResize) {
-@@ -4505,8 +4899,16 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
+@@ -4505,8 +4902,16 @@ void MediaPlayerPrivateGStreamer::repaintCancelledCallback(MediaPlayerPrivateGSt
  void MediaPlayerPrivateGStreamer::flushCurrentBuffer()
  {
      Locker sampleLocker { m_sampleMutex };
@@ -81391,7 +81554,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          // Allocate a new copy of the sample which has to be released. The copy is necessary so that
          // the video dimensions can still be fetched and also for canvas rendering. The release is
          // necessary because the sample might have been allocated by a hardware decoder and memory
-@@ -4555,6 +4957,50 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
+@@ -4555,6 +4960,50 @@ void MediaPlayerPrivateGStreamer::setViewportVisibility(ViewportVisibility visib
      managePlayerSuspend();
  }
  
@@ -81442,7 +81605,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  {
      if (!m_pipeline || isMediaStreamPlayer())
-@@ -4572,6 +5018,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4572,6 +5021,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
  
      bool muted = isMuted();
      bool shouldBeSuspended = (player && player->isVideoPlayer()) && muted && !m_isVisibleInViewport && !allowPlaybackOfInvisibleVideos;
@@ -81452,7 +81615,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      GST_INFO_OBJECT(m_pipeline.get(), "%s %s player %svisible in viewport", muted ? "Muted" : "Un-muted", (player && player->isVideoPlayer()) ? "video" : "audio", m_isVisibleInViewport ? "" : "not ");
  
      if (shouldBeSuspended && !isSuspended()) {
-@@ -4580,6 +5029,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4580,6 +5032,23 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          GstState actualState = pendingState != GST_STATE_VOID_PENDING ? pendingState : currentState;
          m_isSuspended = true;
          auto targetState = suspendTargetState();
@@ -81476,7 +81639,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
          // Suspending must never raise the state: an MSE pipeline still in GST_STATE_NULL has no URI yet,
          // so setting it to GST_STATE_PAUSED fails and breaks the later preroll.
          if (actualState <= targetState) {
-@@ -4597,6 +5063,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4597,6 +5066,9 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
          m_isPipelinePlaying = false;
      } else if (!shouldBeSuspended && isSuspended()) {
          m_isSuspended = false;
@@ -81486,7 +81649,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  
          if (m_stateToResume == GST_STATE_VOID_PENDING)
              return;
-@@ -4610,6 +5079,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
+@@ -4610,6 +5082,27 @@ void MediaPlayerPrivateGStreamer::managePlayerSuspend()
      }
  }
  
@@ -81514,7 +81677,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  void MediaPlayerPrivateGStreamer::setPresentationSize(const IntSize& size)
  {
      m_size = size;
-@@ -4620,6 +5110,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4620,6 +5113,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
      if (context.paintingDisabled())
          return;
  
@@ -81525,7 +81688,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      if (!m_pageIsVisible || isSuspended())
          return;
  
-@@ -4628,6 +5122,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4628,6 +5125,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
      // state change.
      GRefPtr<GstSample> sample;
      std::optional<VideoFrameGStreamer::Info> videoInfo;
@@ -81536,7 +81699,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      {
          Locker sampleLocker { m_sampleMutex };
          if (!GST_IS_SAMPLE(m_sample.get()))
-@@ -4635,6 +5133,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4635,6 +5136,10 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
  
          sample = m_sample;
          videoInfo = m_videoInfo;
@@ -81547,7 +81710,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      }
  
      if (!GST_IS_BUFFER(gst_sample_get_buffer(sample.get()))) {
-@@ -4648,9 +5150,92 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
+@@ -4648,9 +5153,92 @@ void MediaPlayerPrivateGStreamer::paint(GraphicsContext& context, const FloatRec
          return;
  
      Ref frame = VideoFrameGStreamer::create(WTF::move(sample), { IntSize(*presentationSize), WTF::move(videoInfo) });
@@ -81640,7 +81803,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
  ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
  {
      return ColorSpace::SRGB();
-@@ -4658,6 +5243,10 @@ ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
+@@ -4658,6 +5246,10 @@ ColorSpace MediaPlayerPrivateGStreamer::colorSpace()
  
  RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
  {
@@ -81651,7 +81814,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      Locker sampleLocker { m_sampleMutex };
  
      if (!GST_IS_SAMPLE(m_sample.get()))
-@@ -4671,7 +5260,11 @@ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
+@@ -4671,7 +5263,11 @@ RefPtr<VideoFrame> MediaPlayerPrivateGStreamer::videoFrameForCurrentTime()
      GRefPtr<GstSample> convertedSample;
      if (contentHint == VideoFrameContentHint::WebRTC) {
          auto colorSpace = frame->nativeColorSpace();
@@ -81663,7 +81826,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      } else
          convertedSample = frame->downloadSample(GST_VIDEO_FORMAT_BGRA);
  
-@@ -4687,6 +5280,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
+@@ -4687,6 +5283,12 @@ bool MediaPlayerPrivateGStreamer::setVideoSourceOrientation(ImageOrientation ori
      if (m_videoSourceOrientation == orientation)
          return false;
  
@@ -81676,7 +81839,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      m_videoSourceOrientation = orientation;
      return true;
  }
-@@ -4725,8 +5324,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
+@@ -4725,8 +5327,19 @@ GstElement* MediaPlayerPrivateGStreamer::createVideoSinkGL()
          return nullptr;
      }
  
@@ -81696,7 +81859,91 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..e29b2466540f5813f280733734a8a2dc
      webKitGLVideoSinkSetMediaPlayerPrivate(WEBKIT_GL_VIDEO_SINK(sink), this);
  
      return sink;
-@@ -5379,6 +5989,9 @@ void MediaPlayerPrivateGStreamer::suspendDataFlowIfNeeded()
+@@ -5062,7 +5675,15 @@ InitData MediaPlayerPrivateGStreamer::parseInitDataFromProtectionMessage(GstMess
+ 
+     String systemId;
+     SharedBufferBuilder payloadBuilder;
++#if USE(SUMMIT) && OS(ANDROID)
++    // As in the file: the message has them the other way round. A page that
++    // compares init data asks for one licence then, not for two.
++    auto events = protectionSystemEvents.events();
++    std::ranges::sort(events, { }, [](auto& event) { return GST_EVENT_SEQNUM(event.get()); });
++    for (auto& event : events) {
++#else
+     for (auto& event : protectionSystemEvents.events()) {
++#endif
+         const char* eventKeySystemId = nullptr;
+         GstBuffer* data = nullptr;
+         gst_event_parse_protection(event.get(), &eventKeySystemId, &data, nullptr);
+@@ -5149,6 +5770,15 @@ void MediaPlayerPrivateGStreamer::cdmInstanceAttached(CDMInstance& instance)
+         m_cdmContext = adoptGRef(gst_context_new("drm-cdm-proxy", TRUE));
+         GstStructure* contextStructure = gst_context_writable_structure(m_cdmContext.get());
+         gst_structure_set(contextStructure, "cdm-proxy", G_TYPE_POINTER, m_cdmInstance->proxy().get(), nullptr);
++#if USE(SUMMIT) && OS(ANDROID)
++        // A pipeline can still be draining when the main thread detaches
++        // MediaKeys. The context owns the proxy until the last element lets go.
++        if (instance.implementationType() == CDMInstance::ImplementationType::Android) {
++            Ref proxy = *m_cdmInstance->proxy();
++            gst_mini_object_set_qdata(GST_MINI_OBJECT(m_cdmContext.get()), g_quark_from_static_string("summit-android-cdm"),
++                &proxy.leakRef(), [](gpointer data) { static_cast<CDMProxy*>(data)->deref(); });
++        }
++#endif
+     }
+     gst_element_set_context(GST_ELEMENT(m_pipeline.get()), m_cdmContext.get());
+ 
+@@ -5205,6 +5835,39 @@ void MediaPlayerPrivateGStreamer::handleProtectionEvent(GstEvent* event)
+     initializationDataEncountered({ GStreamerEMEUtilities::uuidToKeySystem(UTF8CStringView::unsafeFromUTF8(eventKeySystemUUID)), initData });
+ }
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++// All boxes of an initialization segment belong into one "encrypted" event, as
++// for the first segment. One by one, the page would ask for a licence with the
++// box of another key system, which fails.
++void MediaPlayerPrivateGStreamer::handleProtectionEvents(Vector<GRefPtr<GstEvent>>&& events)
++{
++    String systemId;
++    SharedBufferBuilder payload;
++    {
++        Locker locker { m_protectionMutex };
++        for (auto& event : events) {
++            if (m_handledProtectionEvents.contains(GST_EVENT_SEQNUM(event.get())))
++                continue;
++            const char* uuid = nullptr;
++            GstBuffer* data = nullptr;
++            gst_event_parse_protection(event.get(), &uuid, &data, nullptr);
++            InitData box { GStreamerEMEUtilities::uuidToKeySystem(UTF8CStringView::unsafeFromUTF8(uuid)), data };
++            if (!box.payload())
++                continue;
++            // WebM's is a bare key ID, which has nothing to do with the next one.
++            if (box.payloadContainerType() == "webm"_s) {
++                initializationDataEncountered(WTF::move(box));
++                continue;
++            }
++            systemId = box.systemId();
++            payload.append(*box.payload());
++        }
++    }
++    if (payload.size())
++        initializationDataEncountered({ systemId, payload.takeBufferAsContiguous() });
++}
++#endif
++
+ bool MediaPlayerPrivateGStreamer::waitingForKey() const
+ {
+     if (!m_pipeline || !m_cdmInstance)
+@@ -5219,7 +5882,11 @@ bool MediaPlayerPrivateGStreamer::supportsKeySystem(const String& keySystem, [[m
+     bool result = false;
+ 
+ #if ENABLE(ENCRYPTED_MEDIA)
++#if USE(SUMMIT) && OS(ANDROID)
++    result = androidCDMFactory().supportsKeySystem(keySystem);
++#else
+     result = GStreamerEMEUtilities::isClearKeyKeySystem(keySystem);
++#endif
+ #endif
+ 
+     GST_DEBUG("checking for KeySystem support with %s and type %s: %s", keySystem, mimeType, boolForPrinting(result));
+@@ -5379,6 +6046,9 @@ void MediaPlayerPrivateGStreamer::suspendDataFlowIfNeeded()
          return;
  
      m_isDataFlowSuspensionPending = false;
@@ -82565,6 +82812,1828 @@ index 5801fd37d4e8bdf225fb6ada7e2f31ca071f51cc..23c289f72b6195741dd6b2d64c61d32f
      gst_element_register(nullptr, "webkitwebsrc", GST_RANK_PRIMARY + 100, WEBKIT_TYPE_WEB_SRC);
  }
  
+diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.cpp b/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8aaf84231d0dbcf69a4a143a92727bb9889a9f4b
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.cpp
+@@ -0,0 +1,643 @@
++// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#include "config.h"
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++
++#include "CDMAndroid.h"
++#include "CDMKeySystemConfiguration.h"
++#include "CDMPrivate.h"
++#include "CDMRestrictions.h"
++#include "MIMEType.h"
++#include "SharedBuffer.h"
++#include "WidevineCencAndroid.h"
++#include "WidevineProvisioningAndroid.h"
++#include <media/NdkMediaCodec.h>
++#include <media/NdkMediaDrm.h>
++#include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/TZoneMallocInlines.h>
++#include <wtf/UUID.h>
++#include <wtf/glib/GUniquePtr.h>
++
++// The NDK hands out plain pointers with their sizes.
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++
++namespace WebCore {
++
++static constexpr auto widevine = "com.widevine.alpha"_s;
++static constexpr size_t maximumMessageSize = 1024 * 1024;
++
++static WidevineProvisioner& provisioner()
++{
++    ASSERT(isMainThread());
++    static NeverDestroyed<WidevineProvisioner> function;
++    return function.get();
++}
++
++void setWidevineProvisioner(WidevineProvisioner&& function)
++{
++    provisioner() = WTF::move(function);
++}
++
++// The part of the init data that Android takes: the Widevine box of an MP4
++// file, or the key ID that is all a WebM file has. Empty if it isn't valid.
++static std::span<const uint8_t> initData(const String& type, std::span<const uint8_t> data)
++{
++    if (type == "cenc"_s)
++        return WidevineCenc::pssh(data);
++    if (type == "webm"_s && data.size() == 16)
++        return data;
++    return { };
++}
++
++class AndroidSession final : public CDMInstanceSessionProxy {
++public:
++    AndroidSession(CDMInstanceProxy& parent, const String& identity, RefPtr<SharedBuffer> certificate, bool audioOnly)
++        : CDMInstanceSessionProxy(parent)
++        , m_identity(identity)
++        , m_certificate(WTF::move(certificate))
++        , m_audioOnly(audioOnly) { }
++    ~AndroidSession() final { close(); }
++    void setClient(WeakPtr<CDMInstanceSessionClient>&& client) final { m_client = WTF::move(client); }
++    void clearClient() final { m_client = nullptr; }
++    void requestLicense(LicenseType, KeyGroupingStrategy, const String&, Ref<SharedBuffer>&&, LicenseCallback&&) final;
++    void updateLicense(const String&, LicenseType, Ref<SharedBuffer>&&, LicenseUpdateCallback&&) final;
++    void closeSession(const String&, CloseSessionCallback&& callback) final
++    {
++        close();
++        callback();
++    }
++    void loadSession(LicenseType, const String&, const String&, LoadSessionCallback&& callback) final
++    {
++        callback(std::nullopt, std::nullopt, std::nullopt, Failed, SessionLoadFailure::NoSessionData);
++    }
++    void removeSessionData(const String&, LicenseType, RemoveSessionDataCallback&& callback) final
++    {
++        callback({ }, nullptr, Failed);
++    }
++    void storeRecordOfKeyUsage(const String&) final { }
++
++private:
++    void close();
++    void makeChallenge(LicenseCallback&&);
++    // What MediaDrm calls the kind of init data.
++    const char* container() const { return m_webm ? "video/webm" : m_audioOnly ? "audio/mp4" : "video/mp4"; }
++    void sendRequest(std::span<const uint8_t>);
++    static void keysChanged(AMediaDrm*, const AMediaDrmSessionId*, const AMediaDrmKeyStatus*, size_t, bool);
++    static void eventReceived(AMediaDrm*, const AMediaDrmSessionId*, AMediaDrmEventType, int, const uint8_t*, size_t);
++    // The NDK listener has no userdata argument. Look up the session on the
++    // main thread, matching both the instance and the opaque platform ID.
++    static auto& sessions()
++    {
++        ASSERT(isMainThread());
++        static NeverDestroyed<HashMap<AMediaDrm*, AndroidSession*>> map;
++        return map.get();
++    }
++
++    const String m_identity;
++    const RefPtr<SharedBuffer> m_certificate;
++    Vector<uint8_t> m_init;
++    bool m_webm { false };
++    const bool m_audioOnly;
++    WeakPtr<CDMInstanceSessionClient> m_client;
++    std::unique_ptr<AMediaDrm, decltype(&AMediaDrm_release)> m_drm { nullptr, AMediaDrm_release };
++    AMediaDrmSessionId m_session { };
++    String m_publicID;
++    KeyStore m_keys;
++};
++
++void AndroidSession::close()
++{
++    if (!m_drm)
++        return;
++    g_message("Widevine: closing provider");
++    sessions().remove(m_drm.get());
++    if (RefPtr instance = cdmInstanceProxy().get()) {
++        if (!m_keys.isEmpty())
++            instance->unrefAllKeysFrom(m_keys);
++        if (m_session.ptr)
++            static_cast<CDMProxyAndroid&>(*instance->proxy()).detach({ m_session.ptr, m_session.length });
++    }
++    m_keys.clear();
++    if (m_session.ptr)
++        AMediaDrm_closeSession(m_drm.get(), &m_session);
++    m_session = { };
++    m_drm.reset();
++}
++
++void AndroidSession::keysChanged(AMediaDrm* drm, const AMediaDrmSessionId* session, const AMediaDrmKeyStatus* statuses, size_t count, bool)
++{
++    if (!session || !session->ptr || !statuses || count > 1024)
++        return;
++    Vector<uint8_t> id { std::span { session->ptr, session->length } };
++    Vector<std::pair<KeyIDType, KeyStatus>> changes;
++    for (auto& entry : std::span { statuses, count }) {
++        if (!entry.keyId.ptr || entry.keyId.length != 16)
++            continue;
++        auto status = KeyStatus::InternalError;
++        switch (entry.keyType) {
++        case KEY_STATUS_TYPE_USABLE: status = KeyStatus::Usable; break;
++        case KEY_STATUS_TYPE_EXPIRED: status = KeyStatus::Expired; break;
++        case KEY_STATUS_TYPE_OUTPUTNOTALLOWED: status = KeyStatus::OutputRestricted; break;
++        case KEY_STATUS_TYPE_STATUSPENDING: status = KeyStatus::StatusPending; break;
++        default: break;
++        }
++        changes.append(std::pair { KeyIDType { std::span { entry.keyId.ptr, entry.keyId.length } }, status });
++    }
++    callOnMainThread([drm, id = WTF::move(id), changes = WTF::move(changes)]() mutable {
++        RefPtr self = sessions().get(drm);
++        if (!self || !std::ranges::equal(id, std::span { self->m_session.ptr, self->m_session.length }))
++            return;
++        RefPtr instance = self->cdmInstanceProxy().get();
++        if (!instance)
++            return;
++        for (auto& [keyID, status] : changes)
++            self->m_keys.add(KeyHandle::create(status, WTF::move(keyID), Vector<uint8_t>(id)));
++        bool usable = std::ranges::any_of(changes, [](auto& change) { return change.second == KeyStatus::Usable; });
++        g_message("Widevine: key status update usable=%d", usable);
++        Vector<KeyIDType> allowed;
++        for (auto& key : self->m_keys.values()) {
++            if (key->isStatusCurrentlyValid())
++                allowed.append(key->id());
++        }
++        static_cast<CDMProxyAndroid&>(*instance->proxy()).setKeys(id, WTF::move(allowed));
++        instance->mergeKeysFrom(self->m_keys);
++        if (RefPtr client = self->m_client.get())
++            client->updateKeyStatuses(self->m_keys.convertToJSKeyStatusVector());
++    });
++}
++
++// The NDK opens a session at the provider's default level. On phones
++// this is often L1, which needs protected output. Request only the L3
++// configuration this decoder supports, on this new MediaDrm object. Some
++// providers reject setting the level when it is already selected.
++static bool selectSoftwareSession(AMediaDrm* drm)
++{
++    const char* level = nullptr;
++    if (!drm || AMediaDrm_getPropertyString(drm, "securityLevel", &level) != AMEDIA_OK || !level)
++        return false;
++    if (!g_strcmp0(level, "L3"))
++        return true;
++    return AMediaDrm_setPropertyString(drm, "securityLevel", "L3") == AMEDIA_OK
++        && AMediaDrm_getPropertyString(drm, "securityLevel", &level) == AMEDIA_OK && !g_strcmp0(level, "L3");
++}
++
++// Android keeps certificates for each app and origin, but the NDK takes the
++// app's name from /proc/self/cmdline. That is the process's name, such as
++// "works.airos.summit:WPEWebProcess3": a site would get a certificate for each
++// web process it ever ran in, and a service would count each as a device.
++// While this object lives the name ends before the colon.
++class AppNameScope {
++    WTF_MAKE_NONCOPYABLE(AppNameScope);
++public:
++    AppNameScope()
++    {
++        ASSERT(isMainThread());
++        GUniqueOutPtr<char> stat;
++        GUniqueOutPtr<char> name;
++        size_t size = 0;
++        if (!g_file_get_contents("/proc/self/stat", &stat.outPtr(), nullptr, nullptr) || !g_file_get_contents("/proc/self/cmdline", &name.outPtr(), &size, nullptr))
++            return;
++        // Field 48 is where the command line lies. The second field, the
++        // name in parentheses, may hold anything; the third follows it.
++        const char* field = strrchr(stat.get(), ')');
++        for (unsigned number = 2; field && number < 48; ++number)
++            field = strchr(field + 1, ' ');
++        auto* start = field ? reinterpret_cast<char*>(static_cast<uintptr_t>(g_ascii_strtoull(field + 1, nullptr, 10))) : nullptr;
++        size_t length = strnlen(name.get(), size);
++        auto* colon = static_cast<const char*>(memchr(name.get(), ':', length));
++        if (!start || !colon || colon == name.get() || memcmp(start, name.get(), length))
++            return;
++        m_colon = start + (colon - name.get());
++        *m_colon = 0;
++    }
++    ~AppNameScope()
++    {
++        if (m_colon)
++            *m_colon = ':';
++    }
++
++private:
++    char* m_colon { nullptr };
++};
++
++static AMediaDrm* createForApp()
++{
++    AppNameScope scope;
++    return AMediaDrm_createByUUID(WidevineCenc::uuid);
++}
++
++// A provider that keeps this site's certificate apart from every other
++// site's. The identity is WebKit's random salt for the site: it is not the
++// site's name, private windows get their own, and clearing the site's data
++// makes a new one. Without it the provider would show all sites the same
++// device certificate, so there is no fallback. In privacy mode the device's
++// certificate is encrypted for the licence server; the page can't read it.
++static std::unique_ptr<AMediaDrm, decltype(&AMediaDrm_release)> createProvider(const String& identity, SharedBuffer* certificate)
++{
++    std::unique_ptr<AMediaDrm, decltype(&AMediaDrm_release)> drm { createForApp(), AMediaDrm_release };
++    if (identity.isEmpty() || !selectSoftwareSession(drm.get())
++        || AMediaDrm_setPropertyString(drm.get(), "origin", makeUTF8CString(identity).legacyCStringPointer()) != AMEDIA_OK
++        || AMediaDrm_setPropertyString(drm.get(), "privacyMode", "enable") != AMEDIA_OK)
++        return { nullptr, AMediaDrm_release };
++    if (certificate) {
++        auto bytes = certificate->makeContiguous();
++        if (AMediaDrm_setPropertyByteArray(drm.get(), "serviceCertificate", bytes->span().data(), bytes->size()) != AMEDIA_OK)
++            return { nullptr, AMediaDrm_release };
++    }
++    return drm;
++}
++
++// The provider wants to talk to the licence server again: a renewal, or the
++// real request after the server's certificate arrived.
++void AndroidSession::eventReceived(AMediaDrm* drm, const AMediaDrmSessionId* session, AMediaDrmEventType type, int, const uint8_t* data, size_t size)
++{
++    if (type != EVENT_KEY_REQUIRED || !session || !session->ptr)
++        return;
++    if (!data || size > maximumMessageSize)
++        size = 0;
++    callOnMainThread([drm, id = Vector<uint8_t> { std::span { session->ptr, session->length } }, init = Vector<uint8_t> { std::span { data, size } }] {
++        RefPtr self = sessions().get(drm);
++        if (self && std::ranges::equal(id, std::span { self->m_session.ptr, self->m_session.length }))
++            self->sendRequest(init.isEmpty() ? self->m_init.span() : init.span());
++    });
++}
++
++void AndroidSession::sendRequest(std::span<const uint8_t> init)
++{
++    const uint8_t* message = nullptr;
++    size_t size = 0;
++    const char* url = nullptr;
++    AMediaDrmKeyRequestType type = KEY_REQUEST_TYPE_INITIAL;
++    if (AMediaDrm_getKeyRequestWithDefaultUrlAndType(m_drm.get(), &m_session, init.data(), init.size(), container(),
++        KEY_TYPE_STREAMING, nullptr, 0, &message, &size, &url, &type) != AMEDIA_OK || !message || !size || size > maximumMessageSize) {
++        g_warning("Widevine could not make another licence request");
++        return;
++    }
++    bool renewal = type == KEY_REQUEST_TYPE_RENEWAL || type == KEY_REQUEST_TYPE_UPDATE;
++    g_message("Widevine: %s request created", renewal ? "renewal" : "licence");
++    if (RefPtr client = m_client.get())
++        client->sendMessage(renewal ? CDMMessageType::LicenseRenewal : CDMMessageType::LicenseRequest, SharedBuffer::create(std::span { message, size }));
++}
++
++void AndroidSession::requestLicense(LicenseType type, KeyGroupingStrategy, const String& initType, Ref<SharedBuffer>&& init, LicenseCallback&& callback)
++{
++    auto data = init->makeContiguous();
++    auto wanted = initData(initType, data->span());
++    if (m_drm || type != LicenseType::Temporary || wanted.empty()) {
++        callback(SharedBuffer::create(), emptyString(), false, Failed);
++        return;
++    }
++
++    m_webm = initType == "webm"_s;
++    m_init = Vector<uint8_t> { wanted };
++
++    // MediaDrm can scope provisioning to the process name. Use the same
++    // object for provisioning and playback, only after site permission.
++    m_drm = createProvider(m_identity, m_certificate.get());
++    if (!m_drm || AMediaDrm_setOnKeysChangeListener(m_drm.get(), keysChanged) != AMEDIA_OK
++        || AMediaDrm_setOnEventListener(m_drm.get(), eventReceived) != AMEDIA_OK) {
++        g_warning("Widevine L3 provider unavailable");
++        close();
++        callback(SharedBuffer::create(), emptyString(), false, Failed);
++        return;
++    }
++
++    auto status = AMediaDrm_openSession(m_drm.get(), &m_session);
++    if (status == AMEDIA_OK) {
++        makeChallenge(WTF::move(callback));
++        return;
++    }
++
++    const uint8_t* request = nullptr;
++    const char* endpoint = nullptr;
++    size_t length = maximumMessageSize;
++    if (status != AMEDIA_DRM_NOT_PROVISIONED
++        || AMediaDrm_getProvisionRequest(m_drm.get(), &request, &length, &endpoint) != AMEDIA_OK
++        || !endpoint || !request || !length || length > maximumMessageSize) {
++        g_warning("Widevine could not open a session or request provisioning");
++        close();
++        callback(SharedBuffer::create(), emptyString(), false, Failed);
++        return;
++    }
++
++    if (!provisioner()) {
++        close();
++        callback(SharedBuffer::create(), emptyString(), false, Failed);
++        return;
++    }
++    provisioner()(String::fromUTF8(endpoint), Vector<uint8_t> { std::span { request, length } }, [self = Ref { *this }, callback = WTF::move(callback)](Vector<uint8_t>&& response) mutable {
++        if (!self->m_drm || response.isEmpty()
++            || AMediaDrm_provideProvisionResponse(self->m_drm.get(), response.span().data(), response.size()) != AMEDIA_OK
++            || AMediaDrm_openSession(self->m_drm.get(), &self->m_session) != AMEDIA_OK) {
++            g_warning("Widevine provisioning failed");
++            self->close();
++            callback(SharedBuffer::create(), emptyString(), false, Failed);
++            return;
++        }
++        self->makeChallenge(WTF::move(callback));
++    });
++}
++
++void AndroidSession::makeChallenge(LicenseCallback&& callback)
++{
++    const uint8_t* message = nullptr;
++    size_t size = 0;
++    if (AMediaDrm_getKeyRequest(m_drm.get(), &m_session, m_init.span().data(), m_init.size(), container(), KEY_TYPE_STREAMING, nullptr, 0, &message, &size) != AMEDIA_OK
++        || !message || !size || size > maximumMessageSize) {
++        g_warning("Widevine licence challenge failed");
++        close();
++        callback(SharedBuffer::create(), emptyString(), false, Failed);
++        return;
++    }
++    if (RefPtr instance = cdmInstanceProxy().get())
++        static_cast<CDMProxyAndroid&>(*instance->proxy()).attach(Vector<uint8_t> { std::span { m_session.ptr, m_session.length } });
++    sessions().add(m_drm.get(), this);
++    g_message("Widevine: licence challenge created");
++    m_publicID = WTF::UUID::createVersion4().toString();
++    callback(SharedBuffer::create(std::span { message, size }), m_publicID, false, Succeeded);
++}
++
++void AndroidSession::updateLicense(const String& id, LicenseType type, Ref<SharedBuffer>&& response, LicenseUpdateCallback&& callback)
++{
++    AMediaDrmKeySetId unused { };
++    auto data = response->span();
++    bool ok = m_drm && id == m_publicID && type == LicenseType::Temporary && !data.empty() && data.size() <= maximumMessageSize
++        && AMediaDrm_provideKeyResponse(m_drm.get(), &m_session, data.data(), data.size(), &unused) == AMEDIA_OK;
++    g_message("Widevine: licence response accepted=%d", ok);
++    // A successful response does not imply that any particular key is usable.
++    // Only the platform's asynchronous key status event establishes that.
++    callback(false, std::nullopt, std::nullopt, std::nullopt, ok ? Succeeded : Failed);
++}
++
++class AndroidCDMInstance final : public CDMInstanceProxy {
++    WTF_MAKE_TZONE_ALLOCATED(AndroidCDMInstance);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(AndroidCDMInstance);
++public:
++    explicit AndroidCDMInstance(const String& identity)
++        : CDMInstanceProxy(widevine)
++        , m_identity(identity) { }
++    ImplementationType implementationType() const final { return ImplementationType::Android; }
++    const String& keySystem() const final
++    {
++        static NeverDestroyed<String> name { widevine };
++        return name.get();
++    }
++    void initializeWithConfiguration(const CDMKeySystemConfiguration& configuration, AllowDistinctiveIdentifiers, AllowPersistentState, SuccessCallback&& callback) final
++    {
++        m_audioOnly = configuration.videoCapabilities.isEmpty();
++        bool ok = !!proxy();
++        g_message("Widevine: MediaKeys initialized=%d audio=%d video=%d", ok, !configuration.audioCapabilities.isEmpty(), !m_audioOnly);
++        callback(ok ? SuccessValue::Succeeded : SuccessValue::Failed);
++    }
++    void setServerCertificate(Ref<SharedBuffer>&& certificate, SuccessCallback&& callback) final
++    {
++        // Only the provider can check it: try it on a provider without a session.
++        bool ok = certificate->size() && certificate->size() <= maximumMessageSize && createProvider(m_identity, certificate.ptr());
++        g_message("Widevine: server certificate accepted=%d", ok);
++        if (ok)
++            m_certificate = WTF::move(certificate);
++        callback(ok ? SuccessValue::Succeeded : SuccessValue::Failed);
++    }
++    void setStorageDirectory(const String&) final { }
++    RefPtr<CDMInstanceSession> createSession() final { return adoptRef(new AndroidSession(*this, m_identity, m_certificate, m_audioOnly)); }
++
++private:
++    const String m_identity;
++    RefPtr<SharedBuffer> m_certificate;
++    bool m_audioOnly { false };
++};
++
++// Whether Android decodes this type. HEVC and AV1 are missing on some devices.
++static bool hasDecoder(const char* mime)
++{
++    ASSERT(isMainThread());
++    static NeverDestroyed<HashMap<String, bool>> known;
++    return known->ensure(String::fromLatin1(mime), [mime] {
++        std::unique_ptr<AMediaCodec, decltype(&AMediaCodec_delete)> codec { AMediaCodec_createDecoderByType(mime), AMediaCodec_delete };
++        return !!codec;
++    }).iterator->value;
++}
++
++// The 8-bit profiles whose pictures the decoder element can hand on.
++static bool supportsCodec(const String& codec, bool audio, bool webm)
++{
++    if (audio && equalLettersIgnoringASCIICase(codec, "opus"_s))
++        return hasDecoder("audio/opus");
++    if (webm) {
++        // The short names are older than those with a profile and mean the first one.
++        if (audio)
++            return false;
++        if (codec == "vp8"_s || codec == "vp8.0"_s)
++            return hasDecoder("video/x-vnd.on2.vp8");
++        if (codec == "vp9"_s || codec == "vp9.0"_s)
++            return hasDecoder("video/x-vnd.on2.vp9");
++        if (!codec.startsWith("vp09."_s) && !codec.startsWith("av01."_s))
++            return false;
++    }
++    if (audio) {
++        return equalLettersIgnoringASCIICase(codec, "mp4a.40.2"_s) || equalLettersIgnoringASCIICase(codec, "mp4a.40.5"_s)
++            || equalLettersIgnoringASCIICase(codec, "mp4a.40.29"_s) || equalLettersIgnoringASCIICase(codec, "flac"_s);
++    }
++    if (codec.startsWith("avc1."_s))
++        return true;
++    if (codec.startsWith("hvc1.1."_s) || codec.startsWith("hev1.1."_s))
++        return hasDecoder("video/hevc");
++    if (codec.startsWith("vp09.00."_s))
++        return hasDecoder("video/x-vnd.on2.vp9");
++    if (codec.startsWith("av01.0."_s))
++        return codec.split('.').size() >= 4 && codec.split('.')[3] == "08"_s && hasDecoder("video/av01");
++    return false;
++}
++
++class AndroidCDM final : public CDMPrivate {
++    WTF_MAKE_TZONE_ALLOCATED(AndroidCDM);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(AndroidCDM);
++public:
++    explicit AndroidCDM(const String& identity = { })
++        : m_identity(identity) { }
++
++    bool canRequest(const CDMKeySystemConfiguration& candidate)
++    {
++        // Use WebCore's normal capability filtering, including codec alternatives.
++        // Whether this document may keep anything is checked after this.
++        CDMRestrictions restrictions;
++        return getSupportedConfiguration(candidate, restrictions, LocalStorageAccess::Allowed).has_value();
++    }
++
++    Vector<String> supportedInitDataTypes() const final { return { "cenc"_s, "webm"_s }; }
++    Vector<String> supportedRobustnesses() const final { return { emptyString(), "SW_SECURE_CRYPTO"_s }; }
++    bool supportsConfiguration(const CDMKeySystemConfiguration& c) const final
++    {
++        if (c.audioCapabilities.isEmpty() && c.videoCapabilities.isEmpty())
++            return false;
++        auto supported = [](const auto& capability, bool audio) {
++            auto type = MIMEType::parse(capability.contentType);
++            if (!type)
++                return false;
++            auto codecs = type->codecs();
++            if (codecs.size() != 1)
++                return false;
++            // WebM has only the first of the two encryption schemes.
++            if (equalIgnoringASCIICase(type->essence(), audio ? "audio/webm"_s : "video/webm"_s))
++                return capability.encryptionScheme != CDMEncryptionScheme::cbcs && supportsCodec(codecs[0], audio, true);
++            return equalIgnoringASCIICase(type->essence(), audio ? "audio/mp4"_s : "video/mp4"_s) && supportsCodec(codecs[0], audio, false);
++        };
++        return std::ranges::all_of(c.audioCapabilities, [&](auto& capability) { return supported(capability, true); })
++            && std::ranges::all_of(c.videoCapabilities, [&](auto& capability) { return supported(capability, false); });
++    }
++    bool supportsConfigurationWithRestrictions(const CDMKeySystemConfiguration& c, const CDMRestrictions&) const final { return supportsConfiguration(c); }
++    bool supportsSessionTypeWithConfiguration(const CDMSessionType& type, const CDMKeySystemConfiguration&) const final { return type == CDMSessionType::Temporary; }
++    // The licence request carries this site's own certificate, encrypted for
++    // the licence server, and the provider keeps it on the device. That is an
++    // identifier and stored state: a site that allows neither is refused, as
++    // in Chrome for Android.
++    CDMRequirement distinctiveIdentifiersRequirement(const CDMKeySystemConfiguration&, const CDMRestrictions&) const final { return CDMRequirement::Required; }
++    CDMRequirement persistentStateRequirement(const CDMKeySystemConfiguration&, const CDMRestrictions&) const final { return CDMRequirement::Required; }
++    bool distinctiveIdentifiersAreUniquePerOriginAndClearable(const CDMKeySystemConfiguration&) const final { return true; }
++    RefPtr<CDMInstance> createInstance() final { return adoptRef(new AndroidCDMInstance(m_identity)); }
++    void loadAndInitialize() final { }
++    bool supportsSessions() const final { return true; }
++    bool supportsServerCertificates() const final { return true; }
++    bool supportsInitData(const String& type, const SharedBuffer& data) const final
++    {
++        auto bytes = data.makeContiguous();
++        bool ok = !initData(type, bytes->span()).empty();
++        if (!ok)
++            g_message("Widevine: unsupported init data");
++        return ok;
++    }
++    RefPtr<SharedBuffer> sanitizeResponse(const SharedBuffer& data) const final
++    {
++        if (!data.size() || data.size() > maximumMessageSize)
++            return nullptr;
++        return data.makeContiguous();
++    }
++    std::optional<String> sanitizeSessionId(const String&) const final { return std::nullopt; }
++
++private:
++    const String m_identity;
++};
++
++// Players often probe several alternatives before requesting a licence.
++// Use fixed labels only. Never log origins, page-supplied strings, session
++// identifiers, init data, certificates, challenges, keys or responses.
++static const char* codecLabel(const CDMMediaCapability& capability)
++{
++    auto type = MIMEType::parse(capability.contentType);
++    if (!type)
++        return "other";
++    auto codecs = type->codecs();
++    if (codecs.isEmpty())
++        return "unspecified";
++    if (codecs.size() != 1)
++        return "multiple";
++    auto& codec = codecs[0];
++    if (equalLettersIgnoringASCIICase(codec, "mp4a.40.2"_s))
++        return "aac-lc";
++    if (equalLettersIgnoringASCIICase(codec, "mp4a.40.5"_s) || equalLettersIgnoringASCIICase(codec, "mp4a.40.29"_s))
++        return "he-aac";
++    if (equalLettersIgnoringASCIICase(codec, "flac"_s))
++        return "flac";
++    if (equalLettersIgnoringASCIICase(codec, "opus"_s))
++        return "opus";
++    if (codec.startsWith("avc1."_s))
++        return "avc1";
++    if (codec.startsWith("avc3."_s))
++        return "avc3";
++    if (codec.startsWith("hvc1."_s) || codec.startsWith("hev1."_s))
++        return "hevc";
++    if (codec.startsWith("av01."_s))
++        return "av1";
++    if (codec.startsWith("vp09."_s) || codec.startsWith("vp9"_s))
++        return "vp9";
++    if (codec.startsWith("vp8"_s))
++        return "vp8";
++    return "other";
++}
++
++static const char* robustnessLabel(const String& value)
++{
++    if (value.isEmpty())
++        return "default";
++    if (value == "SW_SECURE_CRYPTO"_s)
++        return "sw-crypto";
++    if (value == "SW_SECURE_DECODE"_s)
++        return "sw-decode";
++    if (value.startsWith("HW_SECURE_"_s))
++        return "hardware";
++    return "other";
++}
++
++static void logCapabilities(const char* track, const Vector<CDMMediaCapability>& capabilities)
++{
++    unsigned logged = 0;
++    for (auto& capability : capabilities) {
++        if (logged++ == 3)
++            break;
++        auto scheme = !capability.encryptionScheme ? "default" : *capability.encryptionScheme == CDMEncryptionScheme::cenc ? "cenc" : "cbcs";
++        auto container = [&] { auto type = MIMEType::parse(capability.contentType); return type ? type->essence() : String(); }();
++        bool mp4 = equalLettersIgnoringASCIICase(container, "audio/mp4"_s) || equalLettersIgnoringASCIICase(container, "video/mp4"_s);
++        bool webm = equalLettersIgnoringASCIICase(container, "audio/webm"_s) || equalLettersIgnoringASCIICase(container, "video/webm"_s);
++        g_message("Widevine: %s container=%s codec=%s scheme=%s robustness=%s", track, mp4 ? "mp4" : webm ? "webm" : "other",
++            codecLabel(capability), scheme, robustnessLabel(capability.robustness));
++    }
++}
++
++bool canRequestAndroidWidevine(const Vector<CDMKeySystemConfiguration>& candidates)
++{
++    AndroidCDM cdm;
++    for (auto& candidate : candidates) {
++        if (cdm.canRequest(candidate)) {
++            g_message("Widevine: supported candidate audio=%d video=%d", !candidate.audioCapabilities.isEmpty(), !candidate.videoCapabilities.isEmpty());
++            return true;
++        }
++    }
++    unsigned logged = 0;
++    for (auto& candidate : candidates) {
++        if (logged++ == 3)
++            break;
++        bool persistent = candidate.persistentState == CDMRequirement::Required
++            || std::ranges::any_of(candidate.sessionTypes, [](auto type) { return type != CDMSessionType::Temporary; });
++        bool cenc = candidate.initDataTypes.isEmpty() || std::ranges::any_of(candidate.initDataTypes, [](auto& type) { return type == "cenc"_s; });
++        g_message("Widevine: rejected candidate audio=%zu video=%zu cenc-init=%d persistent=%d identifier=%d",
++            candidate.audioCapabilities.size(), candidate.videoCapabilities.size(), cenc, persistent, candidate.distinctiveIdentifier == CDMRequirement::Required);
++        logCapabilities("audio", candidate.audioCapabilities);
++        logCapabilities("video", candidate.videoCapabilities);
++    }
++    return false;
++}
++
++class AndroidCDMFactory final : public CDMFactory, public CDMProxyFactory {
++    WTF_MAKE_TZONE_ALLOCATED(AndroidCDMFactory);
++public:
++    void ref() const final { }
++    void deref() const final { }
++    bool supportsKeySystem(const String& name) final
++    {
++        // Android gives isolated renderers neither MediaDrm nor MediaCodec.
++        static bool isolated = !!std::getenv("SUMMIT_ISOLATED_RENDERER");
++        return name == widevine && !isolated && AMediaDrm_isCryptoSchemeSupported(WidevineCenc::uuid, "video/mp4");
++    }
++    std::unique_ptr<CDMPrivate> createCDM(const String&, const String& mediaKeysHashSalt, const CDMPrivateClient&) final { return makeUnique<AndroidCDM>(mediaKeysHashSalt); }
++    RefPtr<CDMProxy> createCDMProxy(const String&) final { return adoptRef(new CDMProxyAndroid); }
++};
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(AndroidCDMFactory);
++WTF_MAKE_TZONE_ALLOCATED_IMPL(AndroidCDM);
++WTF_MAKE_TZONE_ALLOCATED_IMPL(AndroidCDMInstance);
++
++static AndroidCDMFactory& factory()
++{
++    static NeverDestroyed<AndroidCDMFactory> instance;
++    return instance.get();
++}
++
++CDMFactory& androidCDMFactory() { return factory(); }
++CDMProxyFactory& androidCDMProxyFactory() { return factory(); }
++
++} // namespace WebCore
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++#endif
+diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.h b/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ac5665751566bd6fc84d8379cb302acfd59d730
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/gstreamer/eme/CDMAndroid.h
+@@ -0,0 +1,79 @@
++// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#pragma once
++
++#include "CDMFactory.h"
++#include "CDMProxy.h"
++
++namespace WebCore {
++
++struct CDMKeySystemConfiguration;
++bool canRequestAndroidWidevine(const Vector<CDMKeySystemConfiguration>&);
++
++CDMFactory& androidCDMFactory();
++CDMProxyFactory& androidCDMProxyFactory();
++void registerWidevineDecoderAndroid();
++
++// KeyStore values are Android session handles. Only MediaCrypto can use the
++// content keys and neither the page nor WebKit receives their bytes.
++class CDMProxyAndroid final : public CDMProxy {
++public:
++    void attach(const Vector<uint8_t>& id)
++    {
++        Locker locker { m_lock };
++        m_session = id;
++    }
++
++    void detach(std::span<const uint8_t> id)
++    {
++        Locker locker { m_lock };
++        if (std::ranges::equal(id, m_session))
++            m_session.clear();
++        m_holders.removeAllMatching([&](auto& holder) { return std::ranges::equal(id, holder.session); });
++    }
++
++    // The keys that the licence of a session allows now.
++    void setKeys(const Vector<uint8_t>& session, Vector<KeyIDType>&& keys)
++    {
++        Locker locker { m_lock };
++        m_holders.removeAllMatching([&](auto& holder) { return holder.session == session; });
++        m_holders.append({ session, WTF::move(keys) });
++    }
++
++    Vector<uint8_t> currentSession() const
++    {
++        Locker locker { m_lock };
++        return m_session;
++    }
++
++    // A page may hold a key in several sessions. A decoder stays with its own
++    // as long as that has the key, because another one means a new codec.
++    // WebKit's key store knows only the last session of a key.
++    std::optional<Vector<uint8_t>> sessionForKey(const KeyIDType& id, const Vector<uint8_t>& current) const
++    {
++        Locker locker { m_lock };
++        std::optional<Vector<uint8_t>> result;
++        for (auto& holder : m_holders) {
++            if (!holder.keys.contains(id))
++                continue;
++            result = holder.session;
++            if (holder.session == current)
++                break;
++        }
++        return result;
++    }
++
++    using CDMProxy::startedWaitingForKey;
++    using CDMProxy::stoppedWaitingForKey;
++
++private:
++    struct Holder {
++        Vector<uint8_t> session;
++        Vector<KeyIDType> keys;
++    };
++
++    mutable Lock m_lock;
++    Vector<Holder> m_holders WTF_GUARDED_BY_LOCK(m_lock);
++    Vector<uint8_t> m_session WTF_GUARDED_BY_LOCK(m_lock);
++};
++
++}
+diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/CDMFactoryGStreamer.cpp b/Source/WebCore/platform/graphics/gstreamer/eme/CDMFactoryGStreamer.cpp
+index be84779ac13207853a8a175eb2d6226724c5ddc6..69515c1967bc59c63a53037c795d18b59ff4d965 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/eme/CDMFactoryGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/eme/CDMFactoryGStreamer.cpp
+@@ -32,6 +32,9 @@
+ #if ENABLE(ENCRYPTED_MEDIA)
+ 
+ #include "CDMProxy.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "CDMAndroid.h"
++#endif
+ 
+ #if ENABLE(THUNDER)
+ #include "CDMThunder.h"
+@@ -41,7 +44,9 @@ namespace WebCore {
+ 
+ void CDMFactory::platformRegisterFactories(Vector<WeakRef<CDMFactory>>& factories)
+ {
+-#if ENABLE(THUNDER)
++#if USE(SUMMIT) && OS(ANDROID)
++    factories.append(androidCDMFactory());
++#elif ENABLE(THUNDER)
+     factories.append(CDMFactoryThunder::singleton());
+ #else
+     UNUSED_PARAM(factories);
+@@ -51,7 +56,9 @@ void CDMFactory::platformRegisterFactories(Vector<WeakRef<CDMFactory>>& factorie
+ Vector<CDMProxyFactory*> CDMProxyFactory::platformRegisterFactories()
+ {
+     Vector<CDMProxyFactory*> factories;
+-#if ENABLE(THUNDER)
++#if USE(SUMMIT) && OS(ANDROID)
++    factories.append(&androidCDMProxyFactory());
++#elif ENABLE(THUNDER)
+     factories.reserveInitialCapacity(1);
+     factories.append(&CDMFactoryThunder::singleton());
+ #endif
+diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/WidevineCencAndroid.h b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineCencAndroid.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a21c27416b8c0edf1445e4f5050647d56247f571
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineCencAndroid.h
+@@ -0,0 +1,173 @@
++// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <span>
++#include <vector>
++
++namespace WebCore::WidevineCenc {
++
++inline constexpr uint8_t uuid[] = { 0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce, 0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed };
++
++inline uint32_t read32(std::span<const uint8_t> data)
++{
++    return (uint32_t(data[0]) << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
++}
++
++// CENC init data can concatenate boxes for several key systems. Pass the
++// complete Widevine PSSH box to Android, after validating the entire list.
++inline std::span<const uint8_t> pssh(std::span<const uint8_t> data)
++{
++    std::span<const uint8_t> result;
++    if (data.size() > 1024 * 1024)
++        return { };
++    while (!data.empty()) {
++        if (data.size() < 32)
++            return { };
++        auto length = read32(data);
++        if (length < 32 || length > data.size() || read32(data.subspan(4)) != 0x70737368 || data[8] > 1 || data[9] || data[10] || data[11])
++            return { };
++        auto box = data.first(length);
++        size_t offset = 28;
++        if (box[8]) {
++            if (length < 36)
++                return { };
++            auto count = read32(box.subspan(offset));
++            if (count > (length - 36) / 16)
++                return { };
++            offset += 4 + count * 16;
++        }
++        if (read32(box.subspan(offset)) != length - offset - 4)
++            return { };
++        if (std::ranges::equal(box.subspan(12, 16), uuid) && result.empty())
++            result = box;
++        data = data.subspan(length);
++    }
++    return result;
++}
++
++struct Subsamples {
++    std::vector<size_t> clear;
++    std::vector<size_t> encrypted;
++
++    bool parse(std::span<const uint8_t> pairs, size_t count, size_t sampleSize)
++    {
++        // A zero count means that CENC encrypts the entire access unit.
++        // MediaCodec still expects one explicit clear/encrypted pair.
++        if (!count) {
++            if (!pairs.empty() || !sampleSize || sampleSize > INT32_MAX)
++                return false;
++            clear.push_back(0);
++            encrypted.push_back(sampleSize);
++            return true;
++        }
++        if (count > 65535 || pairs.size() != count * 6)
++            return false;
++        for (size_t i = 0; i < count; ++i) {
++            auto pair = pairs.subspan(i * 6, 6);
++            size_t prefix = (pair[0] << 8) | pair[1];
++            size_t payload = read32(pair.subspan(2));
++            if (prefix > sampleSize || payload > sampleSize - prefix || (!prefix && !payload))
++                return false;
++            sampleSize -= prefix + payload;
++            clear.push_back(prefix);
++            encrypted.push_back(payload);
++        }
++        return !sampleSize;
++    }
++
++    // A four-byte AVC or HEVC length becomes an equal-sized Annex B start code.
++    // Never touch encrypted bytes or shift any subsample boundary.
++    bool convertNALs(std::span<uint8_t> bytes) const
++    {
++        size_t index = 0;
++        size_t start = 0;
++        for (size_t offset = 0; offset < bytes.size();) {
++            while (index < clear.size() && start + clear[index] + encrypted[index] <= offset) {
++                start += clear[index] + encrypted[index];
++                ++index;
++            }
++            if (bytes.size() - offset < 4 || (!clear.empty() && (index == clear.size() || offset + 4 > start + clear[index])))
++                return false;
++            auto nal = bytes.subspan(offset);
++            auto length = read32(nal);
++            if (!length || length > nal.size() - 4)
++                return false;
++            nal[0] = nal[1] = nal[2] = 0;
++            nal[3] = 1;
++            offset += 4 + length;
++        }
++        return !bytes.empty();
++    }
++};
++
++// MPEG-4 AudioSpecificConfig of AAC-LC, HE-AAC (SBR) or HE-AAC v2 (PS).
++// Android's decoder reads the rest and reports the rate it really plays at.
++inline bool validAAC(std::span<const uint8_t> config)
++{
++    if (config.size() < 2 || config.size() > 64)
++        return false;
++    unsigned type = config[0] >> 3;
++    return type == 2 || type == 5 || type == 29;
++}
++
++// The parameter sets of an HEVCDecoderConfigurationRecord, as Annex B.
++inline bool parameterSetsHEVC(std::span<const uint8_t> data, std::vector<uint8_t>& output)
++{
++    if (data.size() < 23 || data.size() > 65536 || data[0] != 1 || (data[21] & 3) != 3)
++        return false;
++    unsigned arrays = data[22];
++    data = data.subspan(23);
++    for (unsigned i = 0; i < arrays; ++i) {
++        if (data.size() < 3)
++            return false;
++        unsigned count = (data[1] << 8) | data[2];
++        data = data.subspan(3);
++        for (unsigned j = 0; j < count; ++j) {
++            if (data.size() < 2)
++                return false;
++            size_t length = (data[0] << 8) | data[1];
++            data = data.subspan(2);
++            if (!length || length > data.size())
++                return false;
++            output.insert(output.end(), { 0, 0, 0, 1 });
++            auto nal = data.first(length);
++            output.insert(output.end(), nal.begin(), nal.end());
++            data = data.subspan(length);
++        }
++    }
++    return true;
++}
++
++// Convert sequence and picture parameter sets from AVCDecoderConfigurationRecord.
++inline bool parameterSets(std::span<const uint8_t> data, std::array<std::vector<uint8_t>, 2>& output)
++{
++    if (data.size() < 7 || data.size() > 65536 || data[0] != 1 || (data[4] & 3) != 3)
++        return false;
++    data = data.subspan(5);
++    for (size_t i = 0; i < 2; ++i) {
++        if (data.empty())
++            return false;
++        unsigned count = data[0] & (i ? 255 : 31);
++        if (!count)
++            return false;
++        data = data.subspan(1);
++        for (unsigned j = 0; j < count; ++j) {
++            if (data.size() < 2)
++                return false;
++            size_t length = (data[0] << 8) | data[1];
++            data = data.subspan(2);
++            if (!length || length > data.size())
++                return false;
++            output[i].insert(output[i].end(), { 0, 0, 0, 1 });
++            auto nal = data.first(length);
++            output[i].insert(output[i].end(), nal.begin(), nal.end());
++            data = data.subspan(length);
++        }
++    }
++    return true;
++}
++
++}
+diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/WidevineDecoderAndroid.cpp b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineDecoderAndroid.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7744c4461ddc62e8d3ba211e42de915d547e3c7
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineDecoderAndroid.cpp
+@@ -0,0 +1,724 @@
++// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#include "config.h"
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++
++#include "CDMAndroid.h"
++#include "GStreamerCommon.h"
++#include "WidevineCencAndroid.h"
++#include <gst/audio/gstaudiodecoder.h>
++#include <gst/gstprotection.h>
++#include <gst/pbutils/codec-utils.h>
++#include <gst/video/gstvideodecoder.h>
++#include <media/NdkMediaCodec.h>
++#include <media/NdkMediaCrypto.h>
++#include <wtf/Scope.h>
++#include <wtf/glib/WTFGType.h>
++
++// MediaCodec and GStreamer hand out plain pointers with their sizes.
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
++
++namespace WebCore {
++
++namespace {
++
++using Format = std::unique_ptr<AMediaFormat, decltype(&AMediaFormat_delete)>;
++using CryptoInfo = std::unique_ptr<AMediaCodecCryptoInfo, decltype(&AMediaCodecCryptoInfo_delete)>;
++
++static GstBuffer* bufferField(const GstStructure* structure, const char* name)
++{
++    auto value = gst_structure_get_value(structure, name);
++    return value && GST_VALUE_HOLDS_BUFFER(value) ? gst_value_get_buffer(value) : nullptr;
++}
++
++struct Encryption {
++    WidevineCenc::Subsamples subsamples;
++    KeyIDType keyID;
++    std::array<uint8_t, 16> iv { };
++    bool cbcs { false };
++    cryptoinfo_pattern_t pattern { 0, 0 };
++
++    bool parse(GstBuffer* input)
++    {
++        auto* meta = gst_buffer_get_protection_meta(input);
++        if (!meta)
++            return true; // clear lead
++        auto* info = meta->info;
++        gboolean encrypted = FALSE;
++        if (!gst_structure_get_boolean(info, "encrypted", &encrypted))
++            return false;
++        if (!encrypted)
++            return true;
++        auto* mode = gst_structure_get_string(info, "cipher-mode");
++        cbcs = !g_strcmp0(mode, "cbcs");
++        if (mode && !cbcs && g_strcmp0(mode, "cenc"))
++            return false;
++        // Neither present: every whole block is encrypted, as in cbcs audio.
++        unsigned crypt = 0, skip = 0;
++        gst_structure_get_uint(info, "crypt_byte_block", &crypt);
++        gst_structure_get_uint(info, "skip_byte_block", &skip);
++        if (crypt > 15 || skip > 15)
++            return false;
++        pattern = { static_cast<int32_t>(crypt), static_cast<int32_t>(skip) };
++        auto* kid = bufferField(info, "kid");
++        auto* vector = bufferField(info, "iv");
++        auto* pairs = bufferField(info, "subsamples");
++        // cbcs audio with one IV for the whole track has no list of samples in
++        // the file, and so no count here: the whole sample is encrypted.
++        unsigned count = 0;
++        gst_structure_get_uint(info, "subsample_count", &count);
++        if (!kid || !vector)
++            return false;
++        auto size = gst_buffer_get_size(vector);
++        if (gst_buffer_get_size(kid) != 16 || (size != 8 && size != 16))
++            return false;
++        keyID.resize(16);
++        if (gst_buffer_extract(kid, 0, keyID.mutableSpan().data(), 16) != 16 || gst_buffer_extract(vector, 0, iv.data(), size) != size)
++            return false;
++        if (!pairs)
++            return subsamples.parse({ }, count, gst_buffer_get_size(input));
++        GstMappedBuffer map(pairs, GST_MAP_READ);
++        return map && subsamples.parse(map.span<uint8_t>(), count, gst_buffer_get_size(input));
++    }
++};
++
++static const char* originalType(const GstCaps* caps)
++{
++    auto* type = gst_structure_get_string(gst_caps_get_structure(caps, 0), "original-media-type");
++    return type ? type : "";
++}
++
++// Audio and video have independent MediaCodec instances. They may share a DRM
++// session, but each encrypted sample must resolve its own key before queueing.
++struct WidevineCodec {
++    std::unique_ptr<AMediaCrypto, decltype(&AMediaCrypto_delete)> crypto { nullptr, AMediaCrypto_delete };
++    std::unique_ptr<AMediaCodec, decltype(&AMediaCodec_delete)> codec { nullptr, AMediaCodec_delete };
++    // Empty while only clear samples were seen: such a codec has no crypto.
++    Vector<uint8_t> session;
++
++    void reset()
++    {
++        if (codec)
++            AMediaCodec_stop(codec.get());
++        codec.reset();
++        crypto.reset();
++        session.clear();
++    }
++
++    bool configure(AMediaFormat* format, const char* mime, Vector<uint8_t>&& id)
++    {
++        crypto.reset(id.isEmpty() ? nullptr : AMediaCrypto_new(WidevineCenc::uuid, id.span().data(), id.size()));
++        if (!crypto && !id.isEmpty())
++            return false;
++        AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
++        // MediaCodec enforces the licence's output restrictions.
++        codec.reset(AMediaCodec_createDecoderByType(mime));
++        if (!codec || AMediaCodec_configure(codec.get(), format, nullptr, crypto.get(), 0) != AMEDIA_OK
++            || AMediaCodec_start(codec.get()) != AMEDIA_OK) {
++            reset();
++            return false;
++        }
++        session = WTF::move(id);
++        return true;
++    }
++
++    GstFlowReturn queue(size_t index, GstBuffer* buffer, GstClockTime timestamp, Encryption& encryption, bool convertNALs)
++    {
++        size_t capacity = 0;
++        auto* bytes = AMediaCodec_getInputBuffer(codec.get(), index, &capacity);
++        auto size = gst_buffer_get_size(buffer);
++        if (!bytes || !size || size > capacity || gst_buffer_extract(buffer, 0, bytes, size) != size
++            || (convertNALs && !encryption.subsamples.convertNALs({ bytes, size })))
++            return GST_FLOW_ERROR;
++
++        auto pts = GST_CLOCK_TIME_IS_VALID(timestamp) ? timestamp / GST_USECOND : 0;
++        if (encryption.keyID.isEmpty()) {
++            if (AMediaCodec_queueInputBuffer(codec.get(), index, 0, size, pts, 0) != AMEDIA_OK)
++                return GST_FLOW_ERROR;
++        } else {
++            auto& samples = encryption.subsamples;
++            CryptoInfo info { AMediaCodecCryptoInfo_new(samples.clear.size(), encryption.keyID.mutableSpan().data(), encryption.iv.data(),
++                encryption.cbcs ? AMEDIACODECRYPTOINFO_MODE_AES_CBC : AMEDIACODECRYPTOINFO_MODE_AES_CTR,
++                samples.clear.data(), samples.encrypted.data()), AMediaCodecCryptoInfo_delete };
++            if (info && encryption.cbcs)
++                AMediaCodecCryptoInfo_setPattern(info.get(), &encryption.pattern);
++            if (!info || AMediaCodec_queueSecureInputBuffer(codec.get(), index, 0, info.get(), pts, 0) != AMEDIA_OK)
++                return GST_FLOW_ERROR;
++        }
++        return GST_FLOW_OK;
++    }
++};
++
++// Hands on the decoded output that is ready now, or up to the end of the stream.
++template<typename Decoder, typename State>
++static GstFlowReturn output(Decoder* decoder, State& priv, bool toEnd)
++{
++    for (;;) {
++        AMediaCodecBufferInfo info { };
++        auto index = AMediaCodec_dequeueOutputBuffer(priv.codec.get(), &info, toEnd ? 500000 : 0);
++        if (index == AMEDIACODEC_INFO_TRY_AGAIN_LATER)
++            return toEnd ? GST_FLOW_ERROR : GST_FLOW_OK;
++        if (index == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED)
++            continue;
++        if (index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
++            if (!priv.formatChanged(decoder))
++                return GST_FLOW_NOT_NEGOTIATED;
++            continue;
++        }
++        if (index < 0)
++            return GST_FLOW_ERROR;
++        auto result = info.size ? priv.emitFrame(decoder, index, info) : GST_FLOW_OK;
++        AMediaCodec_releaseOutputBuffer(priv.codec.get(), index, false);
++        if (result != GST_FLOW_OK || (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM))
++            return result;
++    }
++}
++
++// A codec whose output buffers are all full takes no more input. Keep emptying
++// them while waiting for a place.
++template<typename Decoder, typename State>
++static GstFlowReturn inputBuffer(Decoder* decoder, State& priv, size_t& index)
++{
++    for (unsigned retry = 0; retry < 500; ++retry) {
++        auto result = AMediaCodec_dequeueInputBuffer(priv.codec.get(), 10000);
++        if (result >= 0) {
++            index = result;
++            return GST_FLOW_OK;
++        }
++        if (result != AMEDIACODEC_INFO_TRY_AGAIN_LATER)
++            return GST_FLOW_ERROR;
++        if (auto flow = output(decoder, priv, false); flow != GST_FLOW_OK)
++            return flow;
++    }
++    return GST_FLOW_ERROR;
++}
++
++// Everything queued so far comes out. The codec takes no input afterwards.
++template<typename Decoder, typename State>
++static GstFlowReturn drain(Decoder* decoder, State& priv)
++{
++    if (!priv.codec)
++        return GST_FLOW_OK;
++    size_t index;
++    if (auto flow = inputBuffer(decoder, priv, index); flow != GST_FLOW_OK)
++        return flow;
++    if (AMediaCodec_queueInputBuffer(priv.codec.get(), index, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != AMEDIA_OK)
++        return GST_FLOW_ERROR;
++    return output(decoder, priv, true);
++}
++
++// The session holding this sample's key. The page may attach its MediaKeys or
++// get the licence long after the sample arrived, so this waits as long as it
++// takes, until a seek, a new source or the end of the pipeline. Never runs on
++// the main thread.
++template<typename Decoder>
++static std::optional<Vector<uint8_t>> waitForSession(Decoder* decoder, GstPad* sink, const KeyIDType& keyID, const Vector<uint8_t>& current)
++{
++    RefPtr<CDMProxyAndroid> waiting;
++    auto stopWaiting = makeScopeExit([&] {
++        if (waiting)
++            waiting->stoppedWaitingForKey();
++    });
++    while (!GST_PAD_IS_FLUSHING(sink)) {
++        auto context = adoptGRef(gst_element_get_context(GST_ELEMENT(decoder), "drm-cdm-proxy"));
++        RefPtr proxy = context ? static_cast<CDMProxyAndroid*>(gst_mini_object_get_qdata(GST_MINI_OBJECT(context.get()), g_quark_from_static_string("summit-android-cdm"))) : nullptr;
++        if (proxy) {
++            if (keyID.isEmpty())
++                return proxy->currentSession();
++            if (auto id = proxy->sessionForKey(keyID, current); id && !id->isEmpty())
++                return id;
++        } else if (keyID.isEmpty())
++            return Vector<uint8_t> { };
++        if (waiting != proxy) {
++            if (waiting)
++                waiting->stoppedWaitingForKey();
++            waiting = proxy;
++            if (waiting)
++                waiting->startedWaitingForKey();
++        }
++        g_usleep(10000);
++    }
++    return std::nullopt;
++}
++
++template<typename Decoder, typename State>
++static GstFlowReturn decodeSample(Decoder* decoder, State& priv, GstPad* sink, GstBuffer* buffer, GstClockTime timestamp)
++{
++    Encryption encryption;
++    if (!encryption.parse(buffer))
++        return GST_FLOW_ERROR;
++
++    // A clear sample needs no key and goes to whatever codec there is.
++    if (!priv.codec || !encryption.keyID.isEmpty()) {
++        auto id = waitForSession(decoder, sink, encryption.keyID, priv.session);
++        if (!id)
++            return GST_FLOW_FLUSHING;
++        if (priv.codec && *id != priv.session) {
++            // The clear start of a stream is over, or the page has put the
++            // next keys in a session of their own. A codec keeps its session.
++            if (auto flow = drain(decoder, priv); flow != GST_FLOW_OK)
++                return flow;
++            priv.reset();
++        }
++        if (!priv.codec && !priv.start(WTF::move(*id)))
++            return GST_FLOW_NOT_NEGOTIATED;
++    }
++    if (!priv.accepts(buffer))
++        return GST_FLOW_OK;
++    size_t index;
++    if (auto flow = inputBuffer(decoder, priv, index); flow != GST_FLOW_OK)
++        return flow;
++    if (auto flow = priv.queue(index, buffer, timestamp, encryption, priv.lengthPrefixed); flow != GST_FLOW_OK)
++        return flow;
++    return output(decoder, priv, false);
++}
++
++template<typename Decoder, typename State>
++static GstFlowReturn decode(Decoder* decoder, State& priv, GstPad* sink, GstBuffer* buffer, GstClockTime timestamp)
++{
++    auto flow = decodeSample(decoder, priv, sink, buffer, timestamp);
++    // The source only stops feeding a stream that failed. Without a message
++    // the page would wait for ever instead of hearing of an error.
++    if (flow == GST_FLOW_ERROR || flow == GST_FLOW_NOT_NEGOTIATED)
++        GST_ELEMENT_ERROR(decoder, STREAM, DECODE, ("A protected sample could not be decoded"), ("flow %s", gst_flow_get_name(flow)));
++    return flow;
++}
++
++struct WidevineDecoderPrivate : WidevineCodec {
++    std::unique_ptr<GstVideoCodecState, decltype(&gst_video_codec_state_unref)> input { nullptr, gst_video_codec_state_unref };
++    int width { 0 };
++    int height { 0 };
++    int stride { 0 };
++    int sliceHeight { 0 };
++    int color { 0 };
++    const char* mime { nullptr };
++    bool lengthPrefixed { false };
++    bool needsKeyFrame { true };
++
++    // A codec that is made in the middle of a group of pictures can only
++    // start with the next key frame.
++    bool accepts(GstBuffer* buffer)
++    {
++        if (!GST_BUFFER_FLAG_IS_SET(buffer, GST_BUFFER_FLAG_DELTA_UNIT))
++            needsKeyFrame = false;
++        return !needsKeyFrame;
++    }
++
++    bool setType(const char* type)
++    {
++        lengthPrefixed = !g_strcmp0(type, "video/x-h264") || !g_strcmp0(type, "video/x-h265");
++        if (!g_strcmp0(type, "video/x-h264"))
++            mime = "video/avc";
++        else if (!g_strcmp0(type, "video/x-h265"))
++            mime = "video/hevc";
++        else if (!g_strcmp0(type, "video/x-vp8"))
++            mime = "video/x-vnd.on2.vp8";
++        else if (!g_strcmp0(type, "video/x-vp9"))
++            mime = "video/x-vnd.on2.vp9";
++        else if (!g_strcmp0(type, "video/x-av1"))
++            mime = "video/av01";
++        else
++            mime = nullptr;
++        return mime;
++    }
++
++    bool start(Vector<uint8_t>&& id)
++    {
++        color = 0;
++        needsKeyFrame = true;
++        if (!input || !mime)
++            return false;
++        std::array<std::vector<uint8_t>, 2> csd;
++        if (input->codec_data) {
++            GstMappedBuffer config(input->codec_data, GST_MAP_READ);
++            if (!config)
++                return false;
++            auto bytes = config.span<uint8_t>();
++            if (!g_strcmp0(mime, "video/avc")) {
++                if (!WidevineCenc::parameterSets(bytes, csd))
++                    return false;
++            } else if (!g_strcmp0(mime, "video/hevc")) {
++                if (!WidevineCenc::parameterSetsHEVC(bytes, csd[0]))
++                    return false;
++            } else if (!g_strcmp0(mime, "video/av01"))
++                csd[0].assign(bytes.begin(), bytes.end());
++        } else if (lengthPrefixed)
++            return false;
++        Format format { AMediaFormat_new(), AMediaFormat_delete };
++        if (!format)
++            return false;
++        AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_WIDTH, width);
++        AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_HEIGHT, height);
++        if (!csd[0].empty())
++            AMediaFormat_setBuffer(format.get(), "csd-0", csd[0].data(), csd[0].size());
++        if (!csd[1].empty())
++            AMediaFormat_setBuffer(format.get(), "csd-1", csd[1].data(), csd[1].size());
++        return configure(format.get(), mime, WTF::move(id));
++    }
++
++    bool formatChanged(GstVideoDecoder* decoder)
++    {
++        Format format { AMediaCodec_getOutputFormat(codec.get()), AMediaFormat_delete };
++        if (!format || !AMediaFormat_getInt32(format.get(), AMEDIAFORMAT_KEY_COLOR_FORMAT, &color))
++            return false;
++        // OMX_COLOR_FormatYUV420Planar and OMX_COLOR_FormatYUV420SemiPlanar.
++        if (color != 19 && color != 21) {
++            GST_WARNING_OBJECT(decoder, "Unsupported MediaCodec YUV format %d", color);
++            return false;
++        }
++        stride = width;
++        sliceHeight = height;
++        AMediaFormat_getInt32(format.get(), "stride", &stride);
++        AMediaFormat_getInt32(format.get(), "slice-height", &sliceHeight);
++        if (!sliceHeight)
++            sliceHeight = height;
++        if (stride < width || stride > 8192 || sliceHeight < height || sliceHeight > 8192 || (stride | sliceHeight) & 1)
++            return false;
++        auto* output = gst_video_decoder_set_output_state(decoder, color == 19 ? GST_VIDEO_FORMAT_I420 : GST_VIDEO_FORMAT_NV12, width, height, input.get());
++        if (!output)
++            return false;
++        gst_video_codec_state_unref(output);
++        return gst_video_decoder_negotiate(decoder);
++    }
++
++    GstFlowReturn emitFrame(GstVideoDecoder* decoder, size_t index, const AMediaCodecBufferInfo& info)
++    {
++        size_t capacity = 0;
++        auto* bytes = AMediaCodec_getOutputBuffer(codec.get(), index, &capacity);
++        size_t planeSize = static_cast<size_t>(stride) * sliceHeight;
++        size_t length = planeSize + planeSize / 2;
++        if (!bytes || !color || info.offset < 0 || info.size < 0 || static_cast<size_t>(info.size) < length
++            || static_cast<size_t>(info.offset) > capacity || capacity - info.offset < length)
++            return GST_FLOW_ERROR;
++        auto* frame = gst_video_decoder_get_oldest_frame(decoder);
++        if (!frame)
++            return GST_FLOW_ERROR;
++        auto result = gst_video_decoder_allocate_output_frame(decoder, frame);
++        if (result != GST_FLOW_OK) {
++            gst_video_decoder_release_frame(decoder, frame);
++            return result;
++        }
++
++        auto* output = gst_video_decoder_get_output_state(decoder);
++        GstVideoFrame mapped;
++        bool ok = output && gst_video_frame_map(&mapped, &output->info, frame->output_buffer, GST_MAP_WRITE);
++        if (output)
++            gst_video_codec_state_unref(output);
++        if (!ok) {
++            gst_video_decoder_release_frame(decoder, frame);
++            return GST_FLOW_ERROR;
++        }
++        auto source = std::span { bytes, capacity }.subspan(info.offset, length);
++        for (unsigned i = 0; i < GST_VIDEO_FRAME_N_PLANES(&mapped); ++i) {
++            int divisor = i && color == 19 ? 2 : 1;
++            int rows = i ? height / 2 : height;
++            size_t offset = i ? planeSize + (i - 1) * planeSize / 4 : 0;
++            auto* dest = static_cast<uint8_t*>(GST_VIDEO_FRAME_PLANE_DATA(&mapped, i));
++            int pitch = GST_VIDEO_FRAME_PLANE_STRIDE(&mapped, i);
++            for (int y = 0; y < rows; ++y)
++                memcpy(dest + y * pitch, source.subspan(offset + y * (stride / divisor), width / divisor).data(), width / divisor);
++        }
++        gst_video_frame_unmap(&mapped);
++        frame->pts = info.presentationTimeUs * GST_USECOND;
++        return gst_video_decoder_finish_frame(decoder, frame);
++    }
++
++};
++
++struct WidevineDecoder {
++    GstVideoDecoder parent;
++    WidevineDecoderPrivate* priv;
++};
++
++struct WidevineDecoderClass {
++    GstVideoDecoderClass parentClass;
++};
++
++static GType widevine_decoder_get_type();
++WEBKIT_DEFINE_TYPE(WidevineDecoder, widevine_decoder, GST_TYPE_VIDEO_DECODER)
++
++static WidevineDecoderPrivate& state(GstVideoDecoder* decoder)
++{
++    return *reinterpret_cast<WidevineDecoder*>(decoder)->priv;
++}
++
++static GstFlowReturn handleFrame(GstVideoDecoder* decoder, GstVideoCodecFrame* frame)
++{
++    auto release = makeScopeExit([frame] { gst_video_codec_frame_unref(frame); });
++    auto& priv = state(decoder);
++    auto flow = decode(decoder, priv, GST_VIDEO_DECODER_SINK_PAD(decoder), frame->input_buffer, frame->pts);
++    // No picture will come for a sample that the codec did not get.
++    if (flow == GST_FLOW_OK && priv.needsKeyFrame)
++        gst_video_decoder_release_frame(decoder, gst_video_codec_frame_ref(frame));
++    return flow;
++}
++
++static void widevine_decoder_class_init(WidevineDecoderClass* klass)
++{
++    auto* element = GST_ELEMENT_CLASS(klass);
++    gst_element_class_set_static_metadata(element, "Android Widevine video", "Codec/Decoder/Video/Decryptor",
++        "Decode encrypted video through Android MediaCrypto and MediaCodec", "air/OS");
++    static GstStaticPadTemplate sink = GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
++        GST_STATIC_CAPS("application/x-cenc, original-media-type=(string){ video/x-h264, video/x-h265, video/x-vp9, video/x-av1 }, protection-system=(string)edef8ba9-79d6-4ace-a3c8-27dcd51d21ed; "
++            "application/x-webm-enc, original-media-type=(string){ video/x-vp8, video/x-vp9, video/x-av1 }"));
++    static GstStaticPadTemplate src = GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS,
++        GST_STATIC_CAPS("video/x-raw, format=(string){ I420, NV12 }"));
++    gst_element_class_add_static_pad_template(element, &sink);
++    gst_element_class_add_static_pad_template(element, &src);
++
++    auto* video = GST_VIDEO_DECODER_CLASS(klass);
++    video->sink_event = [](GstVideoDecoder* decoder, GstEvent* event) -> gboolean {
++        if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
++            // GstVideoDecoder builds GstVideoInfo only for video/* caps. Keep
++            // application/x-cenc on the pad for demuxer and decryptor selection,
++            // and describe the original video to the base class internally.
++            GstCaps* caps = nullptr;
++            gst_event_parse_caps(event, &caps);
++            auto videoCaps = adoptGRef(gst_caps_copy(caps));
++            if (!state(decoder).setType(originalType(caps))) {
++                gst_event_unref(event);
++                return FALSE;
++            }
++            gst_structure_set_name(gst_caps_get_structure(videoCaps.get(), 0), originalType(caps));
++            auto* replacement = gst_event_new_caps(videoCaps.get());
++            gst_event_set_seqnum(replacement, gst_event_get_seqnum(event));
++            gst_event_unref(event);
++            event = replacement;
++        }
++        return GST_VIDEO_DECODER_CLASS(widevine_decoder_parent_class)->sink_event(decoder, event);
++    };
++    video->set_format = [](GstVideoDecoder* decoder, GstVideoCodecState* input) -> gboolean {
++        auto& priv = state(decoder);
++        // Another quality of the same stream: the last pictures of the
++        // one before it are still in its codec.
++        drain(decoder, priv);
++        priv.reset();
++        priv.input.reset(gst_video_codec_state_ref(input));
++        priv.width = GST_VIDEO_INFO_WIDTH(&input->info);
++        priv.height = GST_VIDEO_INFO_HEIGHT(&input->info);
++        return priv.width > 0 && priv.height > 0 && priv.width <= 4096 && priv.height <= 4096 && !((priv.width | priv.height) & 1);
++    };
++    video->handle_frame = handleFrame;
++    video->flush = [](GstVideoDecoder* decoder) -> gboolean {
++        // A flushed codec has forgotten parameter sets it did not use yet.
++        state(decoder).reset();
++        return true;
++    };
++    video->stop = [](GstVideoDecoder* decoder) -> gboolean {
++        auto& priv = state(decoder);
++        priv.reset();
++        priv.input.reset();
++        return true;
++    };
++    video->finish = [](GstVideoDecoder* decoder) {
++        auto& priv = state(decoder);
++        auto result = drain(decoder, priv);
++        priv.reset();
++        return result;
++    };
++}
++
++struct WidevineAudioDecoderPrivate : WidevineCodec {
++    std::vector<uint8_t> config;
++    int64_t opusDelay { 0 };
++    const char* mime { nullptr };
++    static constexpr bool lengthPrefixed = false;
++    static bool accepts(GstBuffer*) { return true; }
++    int rate { 0 };
++    int channels { 0 };
++    int outputChannels { 0 };
++    int outputRate { 0 };
++    size_t delivered { 0 };
++    bool negotiated { false };
++
++    bool setInput(const GstCaps* caps)
++    {
++        auto* input = gst_caps_get_structure(caps, 0);
++        config.clear();
++        opusDelay = 0;
++        auto append = [&](GstBuffer* buffer) {
++            GstMappedBuffer map(buffer, GST_MAP_READ);
++            if (map && config.size() + map.size() <= 65536) {
++                auto bytes = map.span<uint8_t>();
++                config.insert(config.end(), bytes.begin(), bytes.end());
++            }
++        };
++        if (!g_strcmp0(originalType(caps), "audio/x-flac")) {
++            // "fLaC" and the metadata blocks, which is what MediaCodec takes.
++            mime = "audio/flac";
++            auto* header = gst_structure_get_value(input, "streamheader");
++            for (unsigned i = 0; header && GST_VALUE_HOLDS_ARRAY(header) && i < gst_value_array_get_size(header); ++i) {
++                auto* value = gst_value_array_get_value(header, i);
++                if (GST_VALUE_HOLDS_BUFFER(value))
++                    append(gst_value_get_buffer(value));
++            }
++        } else if (!g_strcmp0(originalType(caps), "audio/x-opus")) {
++            // MediaCodec takes the header and, apart from it, how much of the
++            // start to leave out. MP4 has no header in this form.
++            mime = "audio/opus";
++            auto* header = gst_structure_get_value(input, "streamheader");
++            if (header && GST_VALUE_HOLDS_ARRAY(header) && gst_value_array_get_size(header)) {
++                if (auto* value = gst_value_array_get_value(header, 0); GST_VALUE_HOLDS_BUFFER(value))
++                    append(gst_value_get_buffer(value));
++            } else {
++                auto opus = adoptGRef(gst_caps_copy(caps));
++                gst_structure_set_name(gst_caps_get_structure(opus.get(), 0), "audio/x-opus");
++                guint32 inputRate = 0;
++                guint8 count = 0, family = 0, streams = 0, coupled = 0;
++                std::array<guint8, 256> mapping { };
++                if (!gst_codec_utils_opus_parse_caps(opus.get(), &inputRate, &count, &family, &streams, &coupled, mapping.data()))
++                    return false;
++                if (auto made = adoptGRef(gst_codec_utils_opus_create_header(inputRate, count, family, streams, coupled, mapping.data(), 0, 0)))
++                    append(made.get());
++            }
++            if (config.size() < 19 || config[9] < 1 || config[9] > 8)
++                return false;
++            opusDelay = (config[10] | (config[11] << 8)) * int64_t(GST_SECOND) / 48000;
++            rate = 48000;
++            channels = config[9];
++            return true;
++        } else {
++            mime = "audio/mp4a-latm";
++            if (auto* buffer = bufferField(input, "codec_data"))
++                append(buffer);
++            if (!WidevineCenc::validAAC(config))
++                return false;
++        }
++        return !config.empty() && gst_structure_get_int(input, "rate", &rate)
++            && gst_structure_get_int(input, "channels", &channels);
++    }
++
++    bool start(Vector<uint8_t>&& id)
++    {
++        negotiated = false;
++        delivered = 0;
++        if (config.empty())
++            return false;
++        Format format { AMediaFormat_new(), AMediaFormat_delete };
++        if (!format)
++            return false;
++        AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_SAMPLE_RATE, rate);
++        AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_CHANNEL_COUNT, channels);
++        AMediaFormat_setBuffer(format.get(), "csd-0", config.data(), config.size());
++        if (!g_strcmp0(mime, "audio/opus")) {
++            // Both in nanoseconds. The second is what a decoder needs to settle after a seek.
++            constexpr int64_t preroll = 80 * GST_MSECOND;
++            AMediaFormat_setBuffer(format.get(), "csd-1", &opusDelay, sizeof(opusDelay));
++            AMediaFormat_setBuffer(format.get(), "csd-2", &preroll, sizeof(preroll));
++        }
++        return configure(format.get(), mime, WTF::move(id));
++    }
++
++    bool formatChanged(GstAudioDecoder* decoder)
++    {
++        Format format { AMediaCodec_getOutputFormat(codec.get()), AMediaFormat_delete };
++        // HE-AAC plays at twice the rate of its core, and its stereo may come
++        // from a mono core: what the codec says counts, not the container.
++        if (!format || !AMediaFormat_getInt32(format.get(), AMEDIAFORMAT_KEY_SAMPLE_RATE, &outputRate)
++            || !AMediaFormat_getInt32(format.get(), AMEDIAFORMAT_KEY_CHANNEL_COUNT, &outputChannels)
++            || outputRate < 1 || outputChannels < 1 || outputChannels > 8)
++            return false;
++        // Android defaults to signed 16-bit interleaved PCM.
++        int encoding;
++        if (AMediaFormat_getInt32(format.get(), AMEDIAFORMAT_KEY_PCM_ENCODING, &encoding) && encoding != 2)
++            return false;
++        // MediaCodec's order for more than two channels is that of WAVE.
++        std::array<GstAudioChannelPosition, 8> positions;
++        if (outputChannels > 2 && !gst_audio_channel_positions_from_mask(outputChannels, gst_audio_channel_get_fallback_mask(outputChannels), positions.data()))
++            return false;
++        GstAudioInfo info;
++        gst_audio_info_init(&info);
++        gst_audio_info_set_format(&info, GST_AUDIO_FORMAT_S16LE, outputRate, outputChannels, outputChannels > 2 ? positions.data() : nullptr);
++        negotiated = gst_audio_decoder_set_output_format(decoder, &info);
++        return negotiated;
++    }
++
++    GstFlowReturn emitFrame(GstAudioDecoder* decoder, size_t index, const AMediaCodecBufferInfo& info)
++    {
++        size_t capacity = 0;
++        auto* bytes = AMediaCodec_getOutputBuffer(codec.get(), index, &capacity);
++        if (!negotiated || !bytes || info.offset < 0 || info.size < 0 || info.size % (outputChannels * 2)
++            || static_cast<size_t>(info.offset) > capacity || static_cast<size_t>(info.size) > capacity - info.offset)
++            return GST_FLOW_ERROR;
++        auto output = adoptGRef(gst_audio_decoder_allocate_output_buffer(decoder, info.size));
++        if (!output || gst_buffer_fill(output.get(), 0, std::span { bytes, capacity }.subspan(info.offset).data(), info.size) != static_cast<size_t>(info.size))
++            return GST_FLOW_ERROR;
++        // tools/android/test-widevine.py looks for this: a page can't tell
++        // silence from sound.
++        size_t second = static_cast<size_t>(outputRate) * outputChannels * 2;
++        if (delivered < second && (delivered += info.size) >= second)
++            g_message("Widevine audio: delivered one second of PCM");
++        return gst_audio_decoder_finish_frame(decoder, output.leakRef(), 1);
++    }
++};
++
++struct WidevineAudioDecoder {
++    GstAudioDecoder parent;
++    WidevineAudioDecoderPrivate* priv;
++};
++
++struct WidevineAudioDecoderClass {
++    GstAudioDecoderClass parentClass;
++};
++
++static GType widevine_audio_decoder_get_type();
++WEBKIT_DEFINE_TYPE(WidevineAudioDecoder, widevine_audio_decoder, GST_TYPE_AUDIO_DECODER)
++
++static WidevineAudioDecoderPrivate& state(GstAudioDecoder* decoder)
++{
++    return *reinterpret_cast<WidevineAudioDecoder*>(decoder)->priv;
++}
++
++static void widevine_audio_decoder_class_init(WidevineAudioDecoderClass* klass)
++{
++    auto* element = GST_ELEMENT_CLASS(klass);
++    gst_element_class_set_static_metadata(element, "Android Widevine audio", "Codec/Decoder/Audio/Decryptor",
++        "Decode encrypted audio through Android MediaCrypto and MediaCodec", "air/OS");
++    static GstStaticPadTemplate sink = GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS,
++        GST_STATIC_CAPS("application/x-cenc, original-media-type=(string)audio/mpeg, mpegversion=(int)4, protection-system=(string)edef8ba9-79d6-4ace-a3c8-27dcd51d21ed; "
++            "application/x-cenc, original-media-type=(string){ audio/x-flac, audio/x-opus }, protection-system=(string)edef8ba9-79d6-4ace-a3c8-27dcd51d21ed; "
++            "application/x-webm-enc, original-media-type=(string)audio/x-opus"));
++    static GstStaticPadTemplate src = GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS,
++        GST_STATIC_CAPS("audio/x-raw, format=(string)S16LE, layout=(string)interleaved, channels=(int)[1,8], rate=(int)[7350,192000]"));
++    gst_element_class_add_static_pad_template(element, &sink);
++    gst_element_class_add_static_pad_template(element, &src);
++
++    auto* audio = GST_AUDIO_DECODER_CLASS(klass);
++    audio->set_format = [](GstAudioDecoder* decoder, GstCaps* caps) -> gboolean {
++        auto& priv = state(decoder);
++        drain(decoder, priv);
++        priv.reset();
++        return priv.setInput(caps);
++    };
++    audio->handle_frame = [](GstAudioDecoder* decoder, GstBuffer* buffer) {
++        auto& priv = state(decoder);
++        if (buffer)
++            return decode(decoder, priv, GST_AUDIO_DECODER_SINK_PAD(decoder), buffer, GST_BUFFER_PTS(buffer));
++        auto result = drain(decoder, priv);
++        priv.reset();
++        return result;
++    };
++    audio->flush = [](GstAudioDecoder* decoder, gboolean) {
++        state(decoder).reset();
++    };
++    audio->stop = [](GstAudioDecoder* decoder) -> gboolean {
++        auto& priv = state(decoder);
++        priv.reset();
++        priv.config.clear();
++        return true;
++    };
++}
++
++}
++
++void registerWidevineDecoderAndroid()
++{
++    gst_element_register(nullptr, "summitwidevinevideo", GST_RANK_PRIMARY + 100, widevine_decoder_get_type());
++    gst_element_register(nullptr, "summitwidevineaudio", GST_RANK_PRIMARY + 100, widevine_audio_decoder_get_type());
++}
++
++} // namespace WebCore
++
++WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
++
++#endif
+diff --git a/Source/WebCore/platform/graphics/gstreamer/eme/WidevineProvisioningAndroid.h b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineProvisioningAndroid.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..70cba89eb5459db0ed4bac1bbe11b076a74ab90c
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/gstreamer/eme/WidevineProvisioningAndroid.h
+@@ -0,0 +1,22 @@
++// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#pragma once
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++
++#include <WebCore/PlatformExportMacros.h>
++#include <wtf/CompletionHandler.h>
++#include <wtf/Function.h>
++#include <wtf/Vector.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++// Sends MediaDrm's request for a certificate to the address MediaDrm named,
++// and gives back the answer, empty if there is none. WebKit's web process
++// sets it: the network process makes the request, with the tab's proxy and DNS.
++using WidevineProvisioner = Function<void(const String& endpoint, Vector<uint8_t>&& request, CompletionHandler<void(Vector<uint8_t>&&)>&&)>;
++WEBCORE_EXPORT void setWidevineProvisioner(WidevineProvisioner&&);
++
++} // namespace WebCore
++
++#endif
+diff --git a/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.cpp b/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.cpp
+index 38bd9b47453c2ecfed02ccc04df75d7f9286e9da..e43b723769bbcf690cd3c13fda9a1671bf9fcc10 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.cpp
+@@ -805,6 +805,13 @@ void AppendPipeline::resetParserState()
+ 
+         GstSegment segment;
+         gst_segment_init(&segment, GST_FORMAT_BYTES);
++#if USE(SUMMIT)
++        // matroskademux knows a new initialization segment by its place in the
++        // stream. Counted from zero again, one as long as the last would be
++        // ignored, with its key ID and picture size.
++        if (m_sourceBufferPrivate.mimeType().essence().endsWith("webm"_s))
++            segment.start = segment.time = m_appendedBytes;
++#endif
+         gst_element_send_event(m_appsrc.get(), gst_event_new_segment(&segment));
+     } else {
+         GST_DEBUG_OBJECT(pipeline(), "Handling resetParserState() in AppendPipeline by resetting the pipeline");
+@@ -880,6 +887,9 @@ void AppendPipeline::resetElementsForChangeType()
+ 
+ void AppendPipeline::pushNewBuffer(GRefPtr<GstBuffer>&& buffer)
+ {
++#if USE(SUMMIT)
++    m_appendedBytes += gst_buffer_get_size(buffer.get());
++#endif
+     m_appendCount++;
+     GST_TRACE_OBJECT(pipeline(), "pushing data buffer %" GST_PTR_FORMAT, buffer.get());
+     GstFlowReturn pushDataBufferRet = gst_app_src_push_buffer(GST_APP_SRC(m_appsrc.get()), buffer.leakRef());
+@@ -1018,6 +1028,12 @@ static GRefPtr<GstElement> createOptionalParserForFormat([[maybe_unused]] GstBin
+     ASCIILiteral elementClass = "identity"_s;
+ 
+     GRefPtr<GstElement> result;
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++    // MediaCodec needs the original access units and matching subsample
++    // offsets. h264parse must never parse encrypted NAL payloads.
++    if (areEncryptedCaps(caps))
++        return makeGStreamerElement("identity"_s, parserName);
++#endif
+     if (mediaType == "audio/x-opus"_s) {
+         // Necessary for: metadata filling.
+         // Frame durations are optional in Matroska/WebM. Although frame durations are not required
+@@ -1418,7 +1434,12 @@ void AppendPipeline::Track::initializeElements(AppendPipeline* appendPipeline, G
+ #if ENABLE(ENCRYPTED_MEDIA)
+     appsinkPadEventProbeInformation.appendPipeline = appendPipeline;
+     appsinkPadEventProbeInformation.description = "appsink event probe"_s;
+-    appsinkPadEventProbeInformation.probeId = gst_pad_add_probe(appsinkPad.get(), GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, reinterpret_cast<GstPadProbeCallback>(appendPipelineAppsinkPadEventProbe), &appsinkPadEventProbeInformation, nullptr);
++#if USE(SUMMIT) && OS(ANDROID)
++    constexpr auto probeType = static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_BUFFER);
++#else
++    constexpr auto probeType = GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM;
++#endif
++    appsinkPadEventProbeInformation.probeId = gst_pad_add_probe(appsinkPad.get(), probeType, reinterpret_cast<GstPadProbeCallback>(appendPipelineAppsinkPadEventProbe), &appsinkPadEventProbeInformation, nullptr);
+ #endif
+ 
+     emplaceOptionalElementsForFormat(bin, caps);
+@@ -1481,6 +1502,17 @@ static GstPadProbeReturn appendPipelinePadProbeDebugInformation(GstPad* pad, Gst
+ #if ENABLE(ENCRYPTED_MEDIA)
+ static GstPadProbeReturn appendPipelineAppsinkPadEventProbe([[maybe_unused]] GstPad* pad, GstPadProbeInfo* info, struct PadProbeInformation *padProbeInformation)
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    // The demuxer sends the boxes one after another, right before a sample.
++    if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER) {
++        if (!padProbeInformation->protectionEvents.isEmpty()) {
++            auto events = std::exchange(padProbeInformation->protectionEvents, { });
++            if (RefPtr player = padProbeInformation->appendPipeline->playerPrivate())
++                player->handleProtectionEvents(WTF::move(events));
++        }
++        return GST_PAD_PROBE_OK;
++    }
++#endif
+     ASSERT(GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM);
+     GstEvent* event = gst_pad_probe_info_get_event(info);
+     GST_DEBUG_OBJECT(pad, "Handling event %s on append pipeline appsinkPad", GST_EVENT_TYPE_NAME(event));
+@@ -1488,11 +1520,16 @@ static GstPadProbeReturn appendPipelineAppsinkPadEventProbe([[maybe_unused]] Gst
+ 
+     switch (GST_EVENT_TYPE(event)) {
+     case GST_EVENT_PROTECTION:
++#if USE(SUMMIT) && OS(ANDROID)
++        if (appendPipeline)
++            padProbeInformation->protectionEvents.append(event);
++#else
+         if (appendPipeline) {
+             RefPtr protectedPlayerPrivate = appendPipeline->playerPrivate();
+             if (protectedPlayerPrivate)
+                 protectedPlayerPrivate->handleProtectionEvent(event);
+         }
++#endif
+         return GST_PAD_PROBE_DROP;
+     default:
+         break;
+diff --git a/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.h b/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.h
+index 38a5b415f3154a7c4cb14ea8ed2c889aff49c6e2..5bd648a8cbc924f0ae2086c5eba33f518d091c13 100644
+--- a/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.h
++++ b/Source/WebCore/platform/graphics/gstreamer/mse/AppendPipeline.h
+@@ -44,6 +44,10 @@ struct PadProbeInformation {
+     AppendPipeline* appendPipeline;
+     ASCIILiteral description;
+     gulong probeId;
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++    // The boxes of one initialization segment, until its first sample.
++    Vector<GRefPtr<GstEvent>> protectionEvents;
++#endif
+ };
+ #endif
+ 
+@@ -152,6 +156,9 @@ private:
+     Thread* m_streamingThread;
+ 
+     bool m_hasReceivedFirstInitializationSegment { false };
++#if USE(SUMMIT)
++    uint64_t m_appendedBytes { 0 };
++#endif
+     bool m_pendingInitializationSegmentForChangeType { false };
+     // Used only for asserting EOS events are only caused by demuxing errors.
+     bool m_errorReceived { false };
 diff --git a/Source/WebCore/platform/graphics/gstreamer/mse/MediaPlayerPrivateGStreamerMSE.cpp b/Source/WebCore/platform/graphics/gstreamer/mse/MediaPlayerPrivateGStreamerMSE.cpp
 index 20b59841e8e994e38a2bee9cc1a73759e083e644..6e0c8422e763311065a96995743f9081d7da5879 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/mse/MediaPlayerPrivateGStreamerMSE.cpp
@@ -169719,15 +171788,19 @@ index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..dcd7867a9d356d4c052cb81dad952352
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9feaa4fafb 100644
+index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf07430764 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-@@ -26,9 +26,21 @@
+@@ -26,9 +26,25 @@
  #include "config.h"
  #include "NetworkConnectionToWebProcess.h"
  
 +#if USE(SUMMIT)
 +#include "SummitBytecodeCache.h"
++#endif
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++#include "WidevineProvisioningSummit.h"
 +#endif
 +
  #include "BlobDataFileReferenceWithSandboxExtension.h"
@@ -169744,7 +171817,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  #include "NetworkBroadcastChannelRegistry.h"
  #include "NetworkBroadcastChannelRegistryMessages.h"
  #include "NetworkCache.h"
-@@ -42,6 +54,15 @@
+@@ -42,6 +58,15 @@
  #include "NetworkProcessConnectionParameters.h"
  #include "NetworkProcessMessages.h"
  #include "NetworkProcessProxyMessages.h"
@@ -169760,7 +171833,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  #include "NetworkRTCMonitorMessages.h"
  #include "NetworkRTCProviderMessages.h"
  #include "NetworkResourceLoadParameters.h"
-@@ -78,6 +99,12 @@
+@@ -78,6 +103,12 @@
  #include "WebSharedWorkerServerConnectionMessages.h"
  #include "WebSharedWorkerServerToContextConnection.h"
  #include "WebSharedWorkerServerToContextConnectionMessages.h"
@@ -169773,7 +171846,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  #include "WebsiteDataStoreParameters.h"
  #include <WebCore/BlobURL.h>
  #include <WebCore/CacheValidation.h>
-@@ -97,6 +124,11 @@
+@@ -97,6 +128,11 @@
  #include <WebCore/ResourceLoadStatistics.h>
  #include <WebCore/ResourceRequest.h>
  #include <WebCore/SameSiteInfo.h>
@@ -169785,7 +171858,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/SecurityPolicy.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -104,7 +136,9 @@
+@@ -104,7 +140,9 @@
  #include <WebCore/WebTransportHeaderValidation.h>
  #include <optional>
  #include <wtf/Borrow.h>
@@ -169795,7 +171868,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  #include <wtf/LogInitialization.h>
  
  #if PLATFORM(COCOA)
-@@ -182,6 +216,9 @@ NetworkConnectionToWebProcess::NetworkConnectionToWebProcess(WebCore::ProcessIde
+@@ -182,6 +220,9 @@ NetworkConnectionToWebProcess::NetworkConnectionToWebProcess(WebCore::ProcessIde
      , m_sharedPreferencesForWebProcess(parameters.sharedPreferencesForWebProcess)
      , m_hostedDomains(WTF::move(parameters.hostedDomains))
      , m_crossOriginIsolation(parameters.crossOriginIsolation)
@@ -169805,7 +171878,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  #if PLATFORM(COCOA)
      , m_webProcessAuditToken(parameters.webProcessAuditToken.transform([](auto& token) { return token.auditToken(); }))
  #endif
-@@ -341,6 +378,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -341,6 +382,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -169816,7 +171889,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
          return true;
      }
  
-@@ -511,6 +552,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
+@@ -511,6 +556,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
      m_isClosed = true;
  
      closeAllEntangledMessagePorts();
@@ -169827,7 +171900,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  
      // Stop the ServiceWorker context connection before unregistering clients so unloading clients
      // do not target the closing connection, then recreate it only if other processes still need it.
-@@ -583,7 +628,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
+@@ -583,7 +632,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
      protect(NetworkProcess::singleton().parentProcessConnection())->sendWithAsyncReply(Messages::NetworkProcessProxy::QueryLocalNetworkAccessPermission(sessionID(), webPageProxyID, origin, addressSpace), WTF::move(completion));
  }
  
@@ -169836,7 +171909,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  {
      auto clientOrigin = WTF::move(untrustedClientOrigin).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
-@@ -600,9 +645,141 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -600,9 +649,141 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -169909,7 +171982,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
 +        channel->setClientAddressSpaceSummit(clientAddressSpace);
 +        channel->setPermissionsPolicySummit(localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +#endif
-         m_networkSocketChannels.add(identifier, channel.releaseNonNull());
++        m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
 +}
 +
@@ -169940,7 +172013,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
 +        channel->setClientAddressSpaceSummit(clientAddressSpace);
 +        channel->setPermissionsPolicySummit(localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +#endif
-+        m_networkSocketChannels.add(identifier, channel.releaseNonNull());
+         m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
 +}
 +#endif
@@ -169979,7 +172052,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
-@@ -664,6 +841,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
+@@ -664,6 +845,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
          RELEASE_LOG_ERROR(Loading, "scheduleResourceLoad: dropping load from process %" PRIu64 " for pageID not in allow-list", m_webProcessIdentifier.toUInt64());
          return;
      }
@@ -169992,7 +172065,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  
      CONNECTION_RELEASE_LOG(Loading, "scheduleResourceLoad: (parentPID=%d, pageProxyID=%" PRIu64 ", webPageID=%" PRIu64 ", frameID=%" PRIu64 ", resourceID=%" PRIu64 ", existingLoaderToResume=%" PRIu64 ")", loadParameters.parentPID, loadParameters.webPageProxyID.toUInt64(), loadParameters.webPageID.toUInt64(), loadParameters.webFrameID.toUInt64(), loadParameters.identifier ? loadParameters.identifier->toUInt64() : 0, existingLoaderToResume ? existingLoaderToResume->toUInt64() : 0);
  
-@@ -946,6 +1129,16 @@ void NetworkConnectionToWebProcess::browsingContextRemoved(WebPageProxyIdentifie
+@@ -946,6 +1133,16 @@ void NetworkConnectionToWebProcess::browsingContextRemoved(WebPageProxyIdentifie
  
  void NetworkConnectionToWebProcess::recordLocalNetworkAccessFrame(FrameIdentifier frameID, LocalNetworkAccessFrameRecord&& record)
  {
@@ -170009,7 +172082,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
      m_localNetworkAccessFrameRecords.set(frameID, WTF::move(record));
  }
  
-@@ -958,10 +1151,294 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -958,10 +1155,294 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
      return m_localNetworkAccessFrameRecords.getOptional(*parentFrameID);
  }
  
@@ -170306,7 +172379,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  }
  
  void NetworkConnectionToWebProcess::sendH2Ping(URL&& url, WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, std::optional<NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections, CompletionHandler<void(std::expected<Seconds, ResourceError>&&)>&& completionHandler)
-@@ -1009,7 +1486,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -1009,7 +1490,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -170315,7 +172388,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1354,8 +1831,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1354,8 +1835,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -170337,7 +172410,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
      if (access != CookieAccess::Allow)
          return;
  
-@@ -1538,7 +2026,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+@@ -1538,7 +2030,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
          path = parentPath;
          parentPath = FileSystem::parentPath(path.impl());
      }
@@ -170351,7 +172424,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  }
  
  static bool shouldCheckBlobFileAccess()
-@@ -1572,6 +2066,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
+@@ -1572,6 +2070,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
  #endif
  
      m_blobURLs.add({ url, std::nullopt });
@@ -170364,7 +172437,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
      session->blobRegistry().registerInternalFileBlobURL(url, BlobDataFileReferenceWithSandboxExtension::create(path, replacementPath, SandboxExtension::create(WTF::move(extensionHandle))), contentType);
  }
  
-@@ -1615,7 +2115,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
+@@ -1615,7 +2119,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
  
      RefPtr<BlobDataFileReference> file;
      if (!blobFileAccessEnforcementEnabled() || !shouldCheckBlobFileAccess() || isFilePathAllowed(fileBackedPath))
@@ -170380,7 +172453,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
      else if (!session->blobRegistry().blobDataFromURL(srcURL)) {
          CONNECTION_RELEASE_LOG_ERROR(Loading, "registerInternalBlobURLOptionallyFileBacked: refusing to back a blob with a file path this process is not allowed, and srcURL is not registered");
          return;
-@@ -1781,6 +2289,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
+@@ -1781,6 +2293,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
      m_allowedFilePaths.add(FileSystem::lexicallyNormal(path.impl()));
  }
  
@@ -170421,7 +172494,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
  void NetworkConnectionToWebProcess::setCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  {
      m_captureExtraNetworkLoadMetricsEnabled = enabled;
-@@ -2530,6 +3072,21 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
+@@ -2530,6 +3076,31 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
      m_networkTransportSessions.set(identifier, session.releaseNonNull());
  }
  
@@ -170440,11 +172513,21 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..a41450b21ff2c885150f70b4e7c74f9f
 +}
 +#endif
 +
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++void NetworkConnectionToWebProcess::provisionWidevineSummit(const String& endpoint, Vector<uint8_t>&& request, CompletionHandler<void(Vector<uint8_t>&&)>&& completion)
++{
++    CheckedPtr session = networkSession();
++    if (!session || !m_latestPageSummit)
++        return completion({ });
++    WebKit::provisionWidevineSummit(*session, *m_latestPageSummit, endpoint, WTF::move(request), WTF::move(completion));
++}
++#endif
++
  void NetworkConnectionToWebProcess::destroyWebTransportSession(WebTransportSessionIdentifier identifier)
  {
      m_networkTransportSessions.remove(identifier);
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 86dfeddd555338b7979b9b22096a8d4f836f598a..2cf23fd154afd19a8937523db9653c87f950bc21 100644
+index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b09113487 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -25,6 +25,7 @@
@@ -170587,7 +172670,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..2cf23fd154afd19a8937523db9653c87
      void sendH2Ping(URL&&, WebPageProxyIdentifier, WebCore::PageIdentifier, WebCore::FrameIdentifier, std::optional<NavigatingToAppBoundDomain>, OptionSet<WebCore::AdvancedPrivacyProtections>, CompletionHandler<void(std::expected<WTF::Seconds, WebCore::ResourceError>&&)>&&);
      void preconnectTo(PreconnectRequest&&);
      void isResourceLoadFinished(WebCore::ResourceLoaderIdentifier, CompletionHandler<void(bool)>&&);
-@@ -416,7 +489,19 @@ private:
+@@ -416,7 +489,22 @@ private:
  
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
@@ -170597,6 +172680,9 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..2cf23fd154afd19a8937523db9653c87
 +    void openBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&&);
 +    void writeBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&&);
 +    bool bytecodeCacheSiteAllowedSummit(const WebCore::RegistrableDomain&) const;
++#endif
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++    void provisionWidevineSummit(const String& endpoint, Vector<uint8_t>&& request, CompletionHandler<void(Vector<uint8_t>&&)>&&);
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    void streamFilterWriteHaiku(uint64_t filterIdentifier, IPC::SharedBufferReference&&);
@@ -170608,7 +172694,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..2cf23fd154afd19a8937523db9653c87
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -600,11 +685,22 @@ private:
+@@ -600,11 +688,22 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -170631,7 +172717,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..2cf23fd154afd19a8937523db9653c87
  
      HashMap<WebCore::ResourceLoaderIdentifier, std::unique_ptr<WebCore::NetworkLoadInformation>> m_networkLoadInformationByID;
      HashSet<WebCore::DeferredFetchIdentifier> m_deferredFetchQuotaReservations;
-@@ -660,6 +756,13 @@ private:
+@@ -660,6 +759,13 @@ private:
      const std::optional<audit_token_t> m_webProcessAuditToken;
  #endif
      HashSet<String> m_allowedFilePaths;
@@ -170646,7 +172732,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..2cf23fd154afd19a8937523db9653c87
      const Ref<IPCTester> m_ipcTester;
  #endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..fdd5f6060d9e56f1c24199120e4d51aaca3d5cb6 100644
+index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..137c1eac36642a0241607176205c49ea676aad62 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 @@ -42,6 +42,9 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
@@ -170683,7 +172769,7 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..fdd5f6060d9e56f1c24199120e4d51aa
  #if ENABLE(IPC_TESTING_API)
      TakeInvalidMessageStringForTesting() -> (String error) Synchronous
      [EnabledBy=AllowTestOnlyIPC] AddSyntheticParkedLoaderForTesting(WebKit::NetworkResourceLoadIdentifier identifier, WebCore::ProcessIdentifier destination) -> (bool added) Synchronous
-@@ -192,4 +203,10 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -192,4 +203,15 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
      [EnabledBy=AllowTestOnlyIPC] ProfiledScriptSourcesForTesting() -> (String recordsJSON) Synchronous
  #endif
  #endif
@@ -170692,6 +172778,11 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..fdd5f6060d9e56f1c24199120e4d51aa
 +    // Compiled scripts kept between visits (SummitBytecodeCache.cpp, summit#461).
 +    OpenBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name) -> (UnixFileDescriptor file) Synchronous
 +    WriteBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name, uint64_t replacing, WebCore::SharedMemory::Handle data)
++#endif
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++    // A site's Widevine certificate (WidevineProvisioningSummit.cpp).
++    ProvisionWidevineSummit(String endpoint, Vector<uint8_t> request) -> (Vector<uint8_t> response)
 +#endif
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkDataTask.cpp b/Source/WebKit/NetworkProcess/NetworkDataTask.cpp
@@ -175492,6 +177583,161 @@ index b70dada291775d37a6e188f6051715c0e2b36da3..f9c200fee9ff459b0cab3bcd1ab2086a
      UNUSED_PARAM(registrationIdentifier);
  
      completionHandler(std::optional<PushSubscriptionData>(std::nullopt));
+diff --git a/Source/WebKit/NetworkProcess/WidevineProvisioningSummit.cpp b/Source/WebKit/NetworkProcess/WidevineProvisioningSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e3ada2f4d9ac4128e03179b5e075474e0c411a65
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/WidevineProvisioningSummit.cpp
+@@ -0,0 +1,120 @@
++// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#include "config.h"
++#include "WidevineProvisioningSummit.h"
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++
++#include "NetworkLoad.h"
++#include "NetworkLoadClient.h"
++#include "NetworkLoadParameters.h"
++#include "NetworkSession.h"
++#include "PrivateRelayed.h"
++#include <WebCore/FormData.h>
++#include <WebCore/ResourceError.h>
++#include <WebCore/ResourceResponse.h>
++#include <WebCore/SharedBuffer.h>
++#include <WebCore/Timer.h>
++#include <wtf/JSONValues.h>
++#include <wtf/text/MakeString.h>
++
++namespace WebKit {
++using namespace WebCore;
++
++static constexpr size_t maximumSize = 1024 * 1024;
++
++class WidevineProvisioningLoad final : public RefCounted<WidevineProvisioningLoad>, public NetworkLoadClient {
++    WTF_DEPRECATED_MAKE_FAST_ALLOCATED(WidevineProvisioningLoad);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(WidevineProvisioningLoad);
++public:
++    static void start(NetworkSession& session, NetworkLoadParameters&& parameters, CompletionHandler<void(Vector<uint8_t>&&)>&& completion)
++    {
++        Ref load = adoptRef(*new WidevineProvisioningLoad(session, WTF::move(parameters)));
++        // Keeps the load until it has an answer.
++        load->m_completion = [load, completion = WTF::move(completion)](Vector<uint8_t>&& response) mutable {
++            completion(WTF::move(response));
++        };
++        load->m_timeout.startOneShot(25_s);
++        load->m_load->start();
++    }
++
++    void ref() const final { RefCounted::ref(); }
++    void deref() const final { RefCounted::deref(); }
++
++private:
++    WidevineProvisioningLoad(NetworkSession& session, NetworkLoadParameters&& parameters)
++        : m_load(NetworkLoad::create(*this, WTF::move(parameters), session))
++        , m_timeout(*this, &WidevineProvisioningLoad::fail) { }
++
++    void finish(Vector<uint8_t>&& response)
++    {
++        m_timeout.stop();
++        if (auto completion = std::exchange(m_completion, nullptr))
++            completion(WTF::move(response));
++    }
++    void fail()
++    {
++        Ref protectedThis { *this };
++        m_load->cancel();
++        finish({ });
++    }
++
++    bool isSynchronous() const final { return false; }
++    bool isAllowedToAskUserForCredentials() const final { return false; }
++    void didSendData(uint64_t, uint64_t) final { }
++    void willSendRedirectedRequest(ResourceRequest&&, ResourceRequest&&, ResourceResponse&&, CompletionHandler<void(ResourceRequest&&)>&& completion) final
++    {
++        // Google's server answers itself.
++        completion({ });
++        fail();
++    }
++    void didReceiveResponse(ResourceResponse&& response, PrivateRelayed, ResponseCompletionHandler&& completion) final
++    {
++        bool ok = response.httpStatusCode() == 200;
++        completion(ok ? PolicyAction::Use : PolicyAction::Ignore);
++        if (!ok)
++            fail();
++    }
++    void didReceiveBuffer(const FragmentedSharedBuffer& buffer) final
++    {
++        if (buffer.size() > maximumSize - m_response.size())
++            return fail();
++        buffer.forEachSegment([this](std::span<const uint8_t> segment) { m_response.append(segment); });
++    }
++    void didFinishLoading(const NetworkLoadMetrics&) final { finish(WTF::move(m_response)); }
++    void didFailLoading(const ResourceError&) final { finish({ }); }
++
++    const Ref<NetworkLoad> m_load;
++    WebCore::Timer m_timeout;
++    CompletionHandler<void(Vector<uint8_t>&&)> m_completion;
++    Vector<uint8_t> m_response;
++};
++
++void provisionWidevineSummit(NetworkSession& session, WebPageProxyIdentifier page, const String& endpoint, Vector<uint8_t>&& request, CompletionHandler<void(Vector<uint8_t>&&)>&& completion)
++{
++    URL url { endpoint.impl() };
++    bool allowed = url.isValid() && url.protocolIs("https"_s) && url.host() == "www.googleapis.com"_s && !url.port()
++        && !url.hasCredentials() && url.path().startsWith("/certificateprovisioning/"_s);
++    // MediaDrm's request is Base64 text.
++    if (!allowed || request.isEmpty() || request.size() > maximumSize
++        || !std::ranges::all_of(request, [](uint8_t byte) { return byte > ' ' && byte < 0x7f; }))
++        return completion({ });
++
++    // In the body, so the device's data is not in the address.
++    Ref body = JSON::Object::create();
++    body->setString("signedRequest"_s, String::fromLatin1(byteCast<char>(request.span())).releaseImpl());
++    ResourceRequest post { WTF::move(url) };
++    post.setHTTPMethod("POST"_s);
++    post.setHTTPContentType("application/json"_s);
++    post.setHTTPBody(FormData::create(Vector<uint8_t> { body->toJSONString().span8() }));
++    post.setAllowCookies(false);
++    post.setCachePolicy(ResourceRequestCachePolicy::DoNotUseAnyCache);
++
++    NetworkLoadParameters parameters;
++    parameters.webPageProxyID = page;
++    parameters.request = WTF::move(post);
++    WidevineProvisioningLoad::start(session, WTF::move(parameters), WTF::move(completion));
++}
++
++} // namespace WebKit
++
++#endif
+diff --git a/Source/WebKit/NetworkProcess/WidevineProvisioningSummit.h b/Source/WebKit/NetworkProcess/WidevineProvisioningSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc5be9bd4ead4918fae9dcc6f6d0ee5a026ca2bf
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/WidevineProvisioningSummit.h
+@@ -0,0 +1,23 @@
++// Copyright (c) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#pragma once
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(ENCRYPTED_MEDIA)
++
++#include "WebPageProxyIdentifier.h"
++#include <wtf/CompletionHandler.h>
++#include <wtf/Vector.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit {
++
++class NetworkSession;
++
++// Asks Google's provisioning server for a site's Widevine certificate, which
++// Android's MediaDrm needs before a site's first licence. The request goes
++// the way the tab's own requests go (its proxy and DNS), without cookies, the
++// site's name or the device's model. Any other address is refused.
++void provisionWidevineSummit(NetworkSession&, WebPageProxyIdentifier, const String& endpoint, Vector<uint8_t>&& request, CompletionHandler<void(Vector<uint8_t>&&)>&&);
++
++} // namespace WebKit
++
++#endif
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
 index 3f43d8e84ee5d0d3494db6499595706945f9755d..fa71d24b6ee7c9a638ddb325760fdbb228eedb70 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
@@ -198460,7 +200706,7 @@ index 630b588134260676488e859083e5645a6971265a..b5b12c0ef6e1ab44a28b47ae0a60fc9e
  
  
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 467d945fb543f5f0fddf255c6bd05796b9b927c5..fcaee8a21187dec49d49be3c881d8951f75c80d9 100644
+index 467d945fb543f5f0fddf255c6bd05796b9b927c5..493ca58cf88d1beef92c75da1cd8656328ce40c3 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -448,6 +448,8 @@
@@ -198484,7 +200730,7 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..fcaee8a21187dec49d49be3c881d8951
  }
  
  [UnsafeWrapper] WebCore::SharedMemoryHandle {
-@@ -580,3 +587,51 @@
+@@ -580,3 +587,58 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -198536,6 +200782,13 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..fcaee8a21187dec49d49be3c881d8951
 +# web process's camera or screen track, in a read-only buffer the web process
 +# copies after checking it against the picture's layout (MediaCaptureHaiku.h).
 +[NotSentFromWebContent] MessageParam RemoteCaptureHaiku.VideoBuffer buffer WebCore::SharedMemory::Handle
++
++# Summit for Android's Widevine certificates (#1059): MediaDrm's provisioning
++# request, which is Base64 text, and Google's answer to it. The network process
++# parses neither: it puts the request into a JSON string and sends it to
++# www.googleapis.com only; the web process hands the answer to MediaDrm.
++[UnsafeWrapper, Docs='WidevineProvisioningSummit forwards at most 1 MB of printable ASCII unparsed and only to the provisioning server of Google'] MessageParam NetworkConnectionToWebProcess.ProvisionWidevineSummit request Vector<uint8_t>
++[NotSentFromWebContent] MessageParamReply NetworkConnectionToWebProcess.ProvisionWidevineSummit response Vector<uint8_t>
 diff --git a/Source/WebKit/Shared/API/c/WKBase.h b/Source/WebKit/Shared/API/c/WKBase.h
 index eb2dde12ac5a6d6dd390686183b1e3701a9c6f8f..4f6bb1f3ed5c86058fad4945d04abde5a1338465 100644
 --- a/Source/WebKit/Shared/API/c/WKBase.h
@@ -209231,18 +211484,19 @@ index 9cc369e12685e58676c3e4f3f11e311b849026a3..f1e19917da7dd910231e58bea7b4974a
  
  Platform/IPC/glib/ConnectionGLib.cpp
 diff --git a/Source/WebKit/SourcesWPE.txt b/Source/WebKit/SourcesWPE.txt
-index 995fdbc74a6afae4407ea01311345132e5fd79a5..2fbd29630260851daf86ae1a76f1256cd46d3ae0 100644
+index 995fdbc74a6afae4407ea01311345132e5fd79a5..64c79a8b14031da521b819958f8bf567b5baf928 100644
 --- a/Source/WebKit/SourcesWPE.txt
 +++ b/Source/WebKit/SourcesWPE.txt
-@@ -42,6 +42,7 @@ NetworkProcess/cache/NetworkCacheIOChannelGLib.cpp
+@@ -42,6 +42,8 @@ NetworkProcess/cache/NetworkCacheIOChannelGLib.cpp
  
  NetworkProcess/glib/DNSCache.cpp
  NetworkProcess/glib/NetworkMDNSRegisterGLib.cpp
++NetworkProcess/WidevineProvisioningSummit.cpp @no-unify
 +NetworkProcess/webrtc/MDNSResponderSummit.cpp @no-unify
  NetworkProcess/glib/WebKitCachedResolver.cpp
  NetworkProcess/glib/WebKitOverridingResolver.cpp
  
-@@ -56,6 +57,7 @@ NetworkProcess/soup/WebSocketTaskSoup.cpp
+@@ -56,6 +58,7 @@ NetworkProcess/soup/WebSocketTaskSoup.cpp
  NetworkProcess/webrtc/LibWebRTCSocketClient.cpp
  NetworkProcess/webrtc/NetworkRTCMonitor.cpp
  NetworkProcess/webrtc/NetworkRTCProvider.cpp
@@ -209250,7 +211504,7 @@ index 995fdbc74a6afae4407ea01311345132e5fd79a5..2fbd29630260851daf86ae1a76f1256c
  NetworkProcess/webrtc/NetworkRTCSharedMonitor.cpp
  
  Platform/IPC/android/ArgumentCodersAndroid.cpp
-@@ -312,6 +314,7 @@ UIProcess/skia/ViewSnapshotSkia.cpp
+@@ -312,6 +315,7 @@ UIProcess/skia/ViewSnapshotSkia.cpp
  UIProcess/soup/WebProcessPoolSoup.cpp
  
  UIProcess/wpe/AcceleratedBackingStore.cpp
@@ -209258,7 +211512,7 @@ index 995fdbc74a6afae4407ea01311345132e5fd79a5..2fbd29630260851daf86ae1a76f1256c
  UIProcess/wpe/DisplayVBlankMonitorWPE.cpp
  UIProcess/wpe/ScreenManagerWPE.cpp
  UIProcess/wpe/SystemSettingsManagerProxyWPE.cpp
-@@ -384,6 +387,7 @@ WebProcess/WebPage/glib/WebPageGLib.cpp
+@@ -384,6 +388,7 @@ WebProcess/WebPage/glib/WebPageGLib.cpp
  WebProcess/WebPage/soup/WebCookieCacheSoup.cpp
  
  WebProcess/WebPage/wpe/WebPageWPE.cpp
@@ -213250,8 +215504,34 @@ index ede8dae4772dcf7cb8ede1494293c85aa99e9507..092ee3ab8273185e6c4ecc8ecfc06813
      g_variant_builder_open(sessionBuilder, G_VARIANT_TYPE("av"));
      for (const auto& child : frameState.children) {
          GVariantBuilder frameStateBuilder;
+diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteData.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteData.cpp
+index 463f8e6b792ade17f16c4321c9f0e4eb9dfe8b03..f80dfefcf9055265aeb36a618b921bb315b645c6 100644
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteData.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteData.cpp
+@@ -77,6 +77,9 @@ static bool recordContainsSupportedDataTypes(const WebsiteDataRecord& record)
+         WebsiteDataType::HSTSCache,
+         WebsiteDataType::Cookies,
+         WebsiteDataType::DeviceIdHashSalt,
++#if USE(SUMMIT) && ENABLE(ENCRYPTED_MEDIA)
++        WebsiteDataType::MediaKeys,
++#endif
+         WebsiteDataType::ResourceLoadStatistics,
+         WebsiteDataType::ServiceWorkerRegistrations,
+         WebsiteDataType::DOMCache,
+@@ -107,6 +110,11 @@ static WebKitWebsiteDataTypes toWebKitWebsiteDataTypes(OptionSet<WebsiteDataType
+         returnValue |= WEBKIT_WEBSITE_DATA_COOKIES;
+     if (types.contains(WebsiteDataType::DeviceIdHashSalt))
+         returnValue |= WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT;
++#if USE(SUMMIT) && ENABLE(ENCRYPTED_MEDIA)
++    // A site's identity for protected media is a device identifier too.
++    if (types.contains(WebsiteDataType::MediaKeys))
++        returnValue |= WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT;
++#endif
+     if (types.contains(WebsiteDataType::ResourceLoadStatistics))
+         returnValue |= WEBKIT_WEBSITE_DATA_ITP;
+     if (types.contains(WebsiteDataType::ServiceWorkerRegistrations))
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
-index 596e24408fe93415226ebd0512b26fa6143b5034..0cb53e869b972fd90885837a0baa77fce4e6e4fa 100644
+index 596e24408fe93415226ebd0512b26fa6143b5034..891389e8e5e325a51bde149e21dacb8a0221250c 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
 @@ -22,6 +22,7 @@
@@ -213297,7 +215577,20 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..0cb53e869b972fd90885837a0baa77fc
  #if !ENABLE(2022_GLIB_API)
          priv->websiteDataStore->setIgnoreTLSErrors(priv->tlsErrorsPolicy == WEBKIT_TLS_ERRORS_POLICY_IGNORE);
  #endif
-@@ -1187,6 +1208,16 @@ static OptionSet<WebsiteDataType> toWebsiteDataTypes(WebKitWebsiteDataTypes type
+@@ -1176,6 +1197,12 @@ static OptionSet<WebsiteDataType> toWebsiteDataTypes(WebKitWebsiteDataTypes type
+         returnValue.add(WebsiteDataType::Cookies);
+     if (types & WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT)
+         returnValue.add(WebsiteDataType::DeviceIdHashSalt);
++#if USE(SUMMIT) && ENABLE(ENCRYPTED_MEDIA)
++    // A site's identity for protected media goes with its device identifiers,
++    // also when the site keeps nothing else.
++    if (types & WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT)
++        returnValue.add(WebsiteDataType::MediaKeys);
++#endif
+     if (types & WEBKIT_WEBSITE_DATA_ITP)
+         returnValue.add(WebsiteDataType::ResourceLoadStatistics);
+     if (types & WEBKIT_WEBSITE_DATA_SERVICE_WORKER_REGISTRATIONS)
+@@ -1187,6 +1214,16 @@ static OptionSet<WebsiteDataType> toWebsiteDataTypes(WebKitWebsiteDataTypes type
      return returnValue;
  }
  
@@ -213314,7 +215607,7 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..0cb53e869b972fd90885837a0baa77fc
  /**
   * webkit_website_data_manager_fetch:
   * @manager: a #WebKitWebsiteDataManager
-@@ -1207,7 +1238,15 @@ void webkit_website_data_manager_fetch(WebKitWebsiteDataManager* manager, WebKit
+@@ -1207,7 +1244,15 @@ void webkit_website_data_manager_fetch(WebKitWebsiteDataManager* manager, WebKit
      g_return_if_fail(WEBKIT_IS_WEBSITE_DATA_MANAGER(manager));
  
      GRefPtr<GTask> task = adoptGRef(g_task_new(manager, cancellable, callback, userData));
@@ -213331,7 +215624,7 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..0cb53e869b972fd90885837a0baa77fc
          GList* dataList = nullptr;
          while (!records.isEmpty()) {
              if (auto* data = webkitWebsiteDataCreate(records.takeLast()))
-@@ -1283,7 +1322,15 @@ void webkit_website_data_manager_remove(WebKitWebsiteDataManager* manager, WebKi
+@@ -1283,7 +1328,15 @@ void webkit_website_data_manager_remove(WebKitWebsiteDataManager* manager, WebKi
          return;
      }
  
@@ -213348,7 +215641,7 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..0cb53e869b972fd90885837a0baa77fc
          g_task_return_boolean(task.get(), TRUE);
      });
  }
-@@ -1336,7 +1383,23 @@ void webkit_website_data_manager_clear(WebKitWebsiteDataManager* manager, WebKit
+@@ -1336,7 +1389,23 @@ void webkit_website_data_manager_clear(WebKitWebsiteDataManager* manager, WebKit
  
      WallTime timePoint = timeSpan ? WallTime::now() - Seconds::fromMicroseconds(timeSpan) : WallTime::fromRawSeconds(0);
      GRefPtr<GTask> task = adoptGRef(g_task_new(manager, cancellable, callback, userData));
@@ -368391,10 +370684,10 @@ index c7e53bf36faaf4121df38c2229109d29d3a49f47..121cd989c3e82b7d11ded4867a76de6f
  #include "MessageReceiver.h"
  #include "WebProcessSupplement.h"
 diff --git a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..f0ffc212613d427d6069cb29fd3e101bfd1bbdb9 100644
+index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6cd41b05634eed2447f745a68d741a986451b3db 100644
 --- a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
 +++ b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-@@ -29,13 +29,32 @@
+@@ -29,13 +29,35 @@
  
  #include "Logging.h"
  #include "SystemSettingsManager.h"
@@ -368414,9 +370707,12 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..f0ffc212613d427d6069cb29fd3e101b
  #include "WebProcessExtensionManager.h"
  #include "WebSystemSoundDelegate.h"
 +#if USE(SUMMIT) && OS(ANDROID)
++#include "NetworkConnectionToWebProcessMessages.h"
++#include "NetworkProcessConnection.h"
 +#include "SummitSpareProcess.h"
 +#include <WebCore/Font.h>
 +#include <WebCore/ProcessWarming.h>
++#include <WebCore/WidevineProvisioningAndroid.h>
 +#include <wtf/MonotonicTime.h>
 +#endif
  #include <WebCore/PlatformRenderTheme.h>
@@ -368427,7 +370723,7 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..f0ffc212613d427d6069cb29fd3e101b
  #include <WebCore/ProcessCapabilities.h>
  #include <WebCore/ScreenProperties.h>
  #include <WebCore/SystemSoundManager.h>
-@@ -190,6 +209,18 @@ void WebProcess::initializePlatformDisplayIfNeeded() const
+@@ -190,6 +212,18 @@ void WebProcess::initializePlatformDisplayIfNeeded() const
      CRASH();
  }
  
@@ -368446,7 +370742,7 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..f0ffc212613d427d6069cb29fd3e101b
  void WebProcess::initializeVulkanIfNeeded()
  {
  #if USE(VULKAN)
-@@ -204,8 +235,34 @@ void WebProcess::initializeVulkanIfNeeded()
+@@ -204,8 +238,40 @@ void WebProcess::initializeVulkanIfNeeded()
  #endif
  }
  
@@ -368477,11 +370773,17 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..f0ffc212613d427d6069cb29fd3e101b
 +#endif
 +#if USE(SUMMIT) && OS(ANDROID)
 +    startPerformanceHintsForMainThreadAndroid();
++#if ENABLE(ENCRYPTED_MEDIA)
++    WebCore::setWidevineProvisioner([](const String& endpoint, Vector<uint8_t>&& request, CompletionHandler<void(Vector<uint8_t>&&)>&& completion) {
++        WebProcess::singleton().ensureNetworkProcessConnection().connection().sendWithAsyncReply(
++            Messages::NetworkConnectionToWebProcess::ProvisionWidevineSummit(endpoint, WTF::move(request)), WTF::move(completion));
++    });
++#endif
 +#endif
      if (!parameters.applicationID.isEmpty())
          WebCore::setApplicationID(parameters.applicationID);
  
-@@ -281,6 +338,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
+@@ -281,6 +347,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
  {
  }
  
