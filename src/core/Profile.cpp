@@ -983,6 +983,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 std::pair { "shiftContextMenu", &profile.shiftContextMenu },
                 std::pair { "selectionSearchButton", &profile.selectionSearchButton },
                 std::pair { "hideToolbarWhileScrolling", &profile.hideToolbarWhileScrolling },
+                std::pair { "pullToReload", &profile.pullToReload },
                 std::pair { "smallWindowsAbove", &profile.smallWindowsAbove },
                 std::pair { "backgroundNotifications", &profile.backgroundNotifications } })
             if (auto value = j.find(name); value != j.end() && value->is_boolean()) *field = value->get<bool>();
@@ -2567,7 +2568,7 @@ std::string Profile::Serialize(uint64_t count) const
                 {"newTabsNextToCurrent", tabPreferences.newTabsNextToCurrent}, {"returnToOpener", tabPreferences.returnToOpener},
                 {"linkPreviewClick", tabPreferences.linkPreviewClick}, {"switchToOpen", tabPreferences.switchToOpen},
                 {"hoverCards", tabPreferences.hoverCards}, {"switcherCards", tabPreferences.switcherCards}}},
-            {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling},
+            {"selectionSearchButton", selectionSearchButton}, {"hideToolbarWhileScrolling", hideToolbarWhileScrolling}, {"pullToReload", pullToReload},
             {"popUps", popUps}, {"smallWindowsAbove", smallWindowsAbove},
             {"autoPictureInPicture", autopip::ToJson(autoPictureInPicture)},
             {"darkPages", darkpages::ToJson(darkPages)}, {"darkPageSites", darkPageSites.Json()},

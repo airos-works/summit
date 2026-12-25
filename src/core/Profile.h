@@ -464,6 +464,8 @@ struct Profile {
     // away while the page is scrolled down (#732, ScrollChrome.h).
     bool selectionSearchButton = false;
     bool hideToolbarWhileScrolling = false;
+    // Pulling a page down at its top loads it again (PullToReload.h; Android).
+    bool pullToReload = true;
     // Windows a page opens with a size of its own (window.open): "tabs",
     // "windows", or "default", as the platform did before there was a choice
     // (#740): windows on air/OS, tabs on Linux. Synced.

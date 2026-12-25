@@ -908,6 +908,7 @@ SUMMIT_JNI(jstring, setting)(JNIEnv* env, jclass, jstring keyString)
     else if (key == "preventCrossSiteTracking") value = flag(gProfile.preventCrossSiteTracking);
     else if (key == "savePasswords") value = flag(gProfile.savePasswords);
     else if (key == "reduceMotion") value = flag(gProfile.reduceMotion);
+    else if (key == "pullToReload") value = flag(gProfile.pullToReload);
     else if (key == "blockNotificationRequests") value = flag(gProfile.blockNotificationRequests);
     else if (key == "memorySaver") value = gProfile.memorySaver;
     else if (key == "autoPictureInPicture") value = gProfile.autoPictureInPicture.enabled ? "true" : "false";
@@ -1027,6 +1028,7 @@ SUMMIT_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString, jstring
     else if (key == "preventCrossSiteTracking") gProfile.preventCrossSiteTracking = on;
     else if (key == "savePasswords") gProfile.savePasswords = on;
     else if (key == "reduceMotion") gProfile.reduceMotion = on;
+    else if (key == "pullToReload") gProfile.pullToReload = on;
     else if (key == "blockNotificationRequests") gProfile.blockNotificationRequests = on;
     else if (key == "autoPictureInPicture") gProfile.autoPictureInPicture.enabled = value == "true";
     else if (key == "darkPages") gProfile.darkPages.enabled = value == "true";

@@ -50,6 +50,7 @@ import org.json.JSONArray
 import works.airos.summit.browser.AndroidSettings
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.EnergyNative
+import works.airos.summit.browser.PullToReloadNative
 import works.airos.summit.browser.UpdateCheck
 import works.airos.summit.browser.CertificatesNative
 import works.airos.summit.browser.UserCertificates
@@ -129,6 +130,7 @@ private fun SettingsContent(browser: Browser, page: SettingsPage, onFilterLists:
       Heading("Tab behavior")
       Toggle("Reopen tabs at start", "restoreSession")
       Toggle("Cycle through recently used tabs with Ctrl+Tab", "recentTabOrder")
+      if (PullToReloadNative.supported()) Toggle("Pull down to reload", "pullToReload", "Pulling a page down at its top loads it again.")
       Toggle("Go to a page that is already open", "switchToOpen", "Links from pages and other apps show the tab that has the page. Open in new tab still opens a copy.")
       ArchiveSettings(browser)
       Toggle("Reduce motion", "reduceMotion")

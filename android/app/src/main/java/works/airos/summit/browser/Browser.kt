@@ -200,6 +200,7 @@ class Browser private constructor(private val appContext: Context) {
   val camera by lazy { PageCamera(this, appContext) }
   val printing by lazy { Printing(this, appContext) }
   val pageKeys = PageKeys()
+  val pullToReload = PullToReload(this)
   val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
   internal val ownPackage: String get() = appContext.packageName
@@ -1716,6 +1717,7 @@ class Browser private constructor(private val appContext: Context) {
     pageShare.attach(tab)
     printing.attach()
     pageKeys.attach(tab)
+    pullToReload.attach(tab)
     if (!tab.private && !tab.tor && !tab.extensionPage) works.airos.summit.core.SignIns.attach(page.engineHandle, deviceSecure())
     else works.airos.summit.core.SignIns.without(page.engineHandle)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }

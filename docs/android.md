@@ -1284,6 +1284,20 @@ when Android says that memory is low while Summit is in front
 (`Browser.onTrimMemory`), and when more pages are open than the device keeps
 (`maxLivePages`, `enforcePageBudget`): then another page goes.
 
+### Pull to reload (#969)
+
+Pulling a page down at its top loads it again: a sign comes out from under the
+toolbar, and from the mark on (120 dp of the finger's way) the page loads when
+the finger leaves. The engine reports the drag
+(`webkit_summit_web_view_set_overscroll_handler`), and only one that the page
+leaves alone: not when the page cancels its touches, when `touch-action` or
+`overscroll-behavior` rules it out, when a scroller under the finger can still
+scroll up, or when a second finger comes. Summit adds: not in full screen and
+not while text is selected (`src/core/PullToReload.h`). It is the same command
+as Reload, so a page that came from a form asks first (#912). **Settings ›
+Tabs and appearance › Pull down to reload** turns it off; with an engine that does not report
+drags neither the gesture nor the switch is there.
+
 ### Automatic Picture in Picture (#719)
 
 **Settings › Autoplay and video › Automatic Picture in Picture** (off by

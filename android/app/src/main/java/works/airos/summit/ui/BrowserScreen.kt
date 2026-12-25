@@ -434,6 +434,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                   if (browser.privateLocked && tab?.private == true) PrivateLock(browser)
                   else {
                     PageHost(browser)
+                    if (tab != null) PullSign(browser, tab)
                     if (tab != null) TextSelectionLayer(browser, tab)
                     if (tab?.crashed == true) Crashed(browser, tab)
                     else if (preview == null) StartPage(browser, tab)
