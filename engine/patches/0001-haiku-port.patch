@@ -62815,6 +62815,22 @@ index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..4be3ec7f3af23cb2d3ff0a63ddadc760
  RefPtr<PlatformRawAudioData> PlatformRawAudioData::create(Ref<SharedBuffer>&&, AudioSampleFormat, float, int64_t, size_t, size_t)
  {
      notImplemented();
+diff --git a/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp b/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
+index 4b0830fb7f7e4819681503c701f085ffd9b6874c..b27595d3877019c616f4d5ee0c447b1be44947af 100644
+--- a/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
++++ b/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
+@@ -316,8 +316,11 @@ GVariant* MediaSessionGLib::getMetadataAsGVariant(std::optional<NowPlayingInfo>
+     g_variant_builder_add(&builder, "{sv}", "mpris:length", g_variant_new_int64(info->duration * 1000000));
+     g_variant_builder_add(&builder, "{sv}", "xesam:title", gVariantNewString(makeUTF8CString(info->metadata.title)));
+     g_variant_builder_add(&builder, "{sv}", "xesam:album", gVariantNewString(makeUTF8CString(info->metadata.album)));
++#if !USE(SUMMIT)
++    // Summit names title, artist and album only.
+     if (info->metadata.artwork)
+         g_variant_builder_add(&builder, "{sv}", "mpris:artUrl", gVariantNewString(makeUTF8CString(info->metadata.artwork->src)));
++#endif
+ 
+     GVariantBuilder artistBuilder;
+     g_variant_builder_init(&artistBuilder, G_VARIANT_TYPE("as"));
 diff --git a/Source/WebCore/platform/audio/gstreamer/AudioFileReaderGStreamer.cpp b/Source/WebCore/platform/audio/gstreamer/AudioFileReaderGStreamer.cpp
 index 62ef21a0a86e818cf69ceee8c573507a4b7e4fbe..0736487b4c701e9758f62c0c392a31a5ed20c3c1 100644
 --- a/Source/WebCore/platform/audio/gstreamer/AudioFileReaderGStreamer.cpp
