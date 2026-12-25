@@ -1,5 +1,10 @@
 # Protected video on Android (Widevine)
 
+**Switched off since 25 December 2026** (`PROTECTED_MEDIA` in `Browser.kt`): about
+one page in 25 that set up protected media ended with its web process. Until
+that is cured every tab answers as a Tor tab does, without encrypted media. The
+rest of this text describes the state with it on.
+
 Streaming services encrypt their video and ask the browser for a content
 decryption module. Android has one: Widevine, behind
 [MediaDrm](https://developer.android.com/reference/android/media/MediaDrm).

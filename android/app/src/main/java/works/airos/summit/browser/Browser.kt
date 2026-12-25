@@ -31,6 +31,9 @@ import org.wpewebkit.wpeview.WebView
 import works.airos.summit.core.SummitCore
 import works.airos.summit.extensions.ExtensionsNative
 
+/** Widevine (docs/android-widevine.md). */
+private const val PROTECTED_MEDIA = false
+
 /**
  * The browser: tabs, the engine contexts their pages run in, and how much of
  * the device they may use.
@@ -2019,7 +2022,9 @@ class Browser private constructor(private val appContext: Context) {
     if (!tab.tor) page.settings.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
     // Global Privacy Control (#325): Settings, always in private and Tor tabs (core NetworkSettings: gpc || private).
     page.settings.globalPrivacyControl = if (tab.private || tab.tor || SummitCore.flag("globalPrivacyControl")) 1 else 0
-    page.settings.setEncryptedMediaEnabled(!tab.tor)
+    // Off everywhere for now, as always in Tor tabs: about one page in 25 that set up protected media ended with its
+    // web process (#1059).
+    page.settings.setEncryptedMediaEnabled(PROTECTED_MEDIA && !tab.tor)
     if (tab.tor) applyTorPageSettings(tab, page)
     // Settings › Secure connections first (#480): WebKit's HTTPS-First, which the engine turns on for every page.
     page.settings.setFeatureEnabled("HTTPSByDefault", SummitCore.flag("httpsFirst"))
