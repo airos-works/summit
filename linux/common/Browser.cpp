@@ -682,42 +682,36 @@ void Window::closeAll()
     fClosing = false;
 }
 
+std::vector<uint64_t> Window::tabsBeside(const Tab& tab, Beside side) const
+{
+    // Those of the strip: other spaces' tabs are not on show (#685). Pinned
+    // tabs hold their place (#632).
+    std::vector<uint64_t> found;
+    bool after = false;
+    for (const Tab* other : stripTabs()) {
+        if (other == &tab)
+            after = true;
+        else if (!other->fPinned && (side == Beside::Both || after == (side == Beside::Right)))
+            found.push_back(other->id());
+    }
+    return found;
+}
+
 void Window::closeOtherTabs(Tab& keep)
 {
-    std::vector<uint64_t> others;
-    // Those of the strip: other spaces' tabs are not on show (#685).
-    for (const Tab* tab : stripTabs()) {
-        if (tab != &keep)
-            others.push_back(tab->id());
-    }
+    const auto others = tabsBeside(keep, Beside::Both);
     select(keep);
     closeTogether(others, "");
 }
 
 void Window::closeTabsToRight(Tab& tab)
 {
-    std::vector<uint64_t> right;
-    bool after = false;
-    for (const Tab* candidate : stripTabs()) {
-        if (after)
-            right.push_back(candidate->id());
-        if (candidate == &tab)
-            after = true;
-    }
-    closeTogether(right, "");
+    closeTogether(tabsBeside(tab, Beside::Right), "");
 }
 
 void Window::closeTabsToLeft(Tab& tab)
 {
-    // Pinned tabs stay (they are on the left of every other tab).
-    std::vector<uint64_t> left;
-    for (const Tab* candidate : stripTabs()) {
-        if (candidate == &tab)
-            break;
-        if (!candidate->fPinned)
-            left.push_back(candidate->id());
-    }
-    closeTogether(left, "");
+    closeTogether(tabsBeside(tab, Beside::Left), "");
 }
 
 namespace {

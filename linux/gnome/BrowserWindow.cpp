@@ -1831,11 +1831,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         };
         enable("tab-move-window", self->fModel->tabs().size() > 1);
         enable("tab-group-remove", tab->group() != 0);
-        const auto strip = self->fModel->stripTabs();
-        enable("tab-close-others", strip.size() > 1);
-        enable("tab-close-right", !strip.empty() && strip.back() != tab);
-        enable("tab-close-left", std::any_of(strip.begin(), strip.end(),
-            [tab, before = true](auto* other) mutable { return (before = before && other != tab) && !other->pinned(); }));
+        enable("tab-close-others", !self->fModel->tabsBeside(*tab, summit::desktop::Window::Beside::Both).empty());
+        enable("tab-close-right", !self->fModel->tabsBeside(*tab, summit::desktop::Window::Beside::Right).empty());
+        enable("tab-close-left", !self->fModel->tabsBeside(*tab, summit::desktop::Window::Beside::Left).empty());
         enable("tab-copy-address", !tab->url().empty());
         enable("tab-unload", tab->view() && !self->fModel->onScreen(*tab));
         enable("tab-forget-site", !Browser::siteToForget(*tab).empty());

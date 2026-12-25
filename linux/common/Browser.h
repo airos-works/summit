@@ -1013,8 +1013,10 @@ public:
     std::vector<TabCard> switcherCards(size_t limit, size_t& current, size_t& first, size_t& total) const;
     void pickInSwitcher(uint64_t tab);
     void closeAll();
-    // The tab menu's Close Other Tabs and Close Tabs to the Right (as
-    // air/OS's): keep stays selected; pinned tabs close too, as there.
+    // The tab menu's Close Other Tabs (keep stays selected) and Close Tabs to
+    // the Left or Right, and what they close: no pinned tabs, as on air/OS.
+    enum class Beside { Left, Right, Both };
+    std::vector<uint64_t> tabsBeside(const Tab& tab, Beside side) const;
     void closeOtherTabs(Tab& keep);
     void closeTabsToRight(Tab& tab);
 

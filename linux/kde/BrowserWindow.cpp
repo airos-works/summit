@@ -5054,19 +5054,18 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
         if (auto* tab = m_model->find(id))
             m_model->closeOtherTabs(*tab);
     });
-    const auto strip = m_model->stripTabs();
-    others->setEnabled(strip.size() > 1);
+    using Beside = summit::desktop::Window::Beside;
+    others->setEnabled(!m_model->tabsBeside(*tab, Beside::Both).empty());
     auto* left = menu.addAction(QStringLiteral("Close Tabs to the Left"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->closeTabsToLeft(*tab);
     });
-    left->setEnabled(std::any_of(strip.begin(), strip.end(),
-        [tab, before = true](auto* other) mutable { return (before = before && other != tab) && !other->pinned(); }));
+    left->setEnabled(!m_model->tabsBeside(*tab, Beside::Left).empty());
     auto* right = menu.addAction(QStringLiteral("Close Tabs to the Right"), this, [this, id] {
         if (auto* tab = m_model->find(id))
             m_model->closeTabsToRight(*tab);
     });
-    right->setEnabled(strip.back() != tab);
+    right->setEnabled(!m_model->tabsBeside(*tab, Beside::Right).empty());
     menu.addAction(m_reopenTab);
     menu.exec(global);
 }
