@@ -43,6 +43,12 @@ object Uploads {
     }
   }
 
+  /** A new empty file for the tab with id [owner], in a folder of its own. */
+  fun place(context: Context, owner: Long, name: String): File {
+    val dir = File(File(File(root(context), owner.toString()), System.nanoTime().toString()), "0").apply { mkdirs() }
+    return File(dir, name)
+  }
+
   /** The tab closed: its copies go. */
   fun release(context: Context, owner: Long) {
     File(root(context), owner.toString()).deleteRecursively()

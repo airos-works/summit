@@ -444,6 +444,10 @@ profile format matches the compiler's.
   The rules are the shared ones ([tabs and links](tabs-and-links.md)).
   Typing the name in the address field finds the tab. Undo and Ctrl+Shift+T
   bring the name back; private tabs' names are never saved.
+- **The camera for a page's file field** (#1005, `CameraFiles.kt`). A field that takes JPEG pictures or MP4 videos asks:
+  Take Photo, Record Video or Choose File. Android's question about the camera comes when it is chosen, and after a
+  refusal the files are still there. The camera app writes into a file that belongs to the tab: it is not in the
+  gallery, and goes when the tab closes. The field's `capture` is not looked at yet.
 - **Print or Save as PDF…** (#940, `Printing.kt`) in the page menu under More, Ctrl+P, `window.print()` and
   `tabs.print()` of extensions open Android's print dialog, which has Save as PDF as one of its printers. The engine lays
   the page or frame out for the paper chosen there (`webkit_summit_web_view_print_to_pdf`, as on Linux), with margins of

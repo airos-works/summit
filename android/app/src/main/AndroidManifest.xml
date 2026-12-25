@@ -119,6 +119,9 @@
     <!-- A captured page's picture, for the app the person shares it with (#711). -->
     <provider android:name=".browser.SharedFiles" android:authorities="${applicationId}.captures"
         android:exported="false" android:grantUriPermissions="true" />
+    <!-- Where a camera app puts the picture that a page asked for (#1005). -->
+    <provider android:name=".browser.CameraFiles" android:authorities="${applicationId}.camera"
+        android:exported="false" android:grantUriPermissions="true" />
     <!-- The search field for the Home screen and the Quick Settings tile (#951). -->
     <receiver android:name=".browser.SearchWidget" android:exported="false" android:label="@string/widget_name">
       <intent-filter>

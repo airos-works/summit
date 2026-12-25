@@ -2,6 +2,7 @@ package works.airos.summit.ui
 
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,9 +14,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -92,6 +96,10 @@ internal fun PageDialogs(browser: Browser) {
     if (source.tab !== tab || hidden) LaunchedEffect(source) { browser.source = null }
     else SourceScreen(source) { browser.source = null }
   }
+  browser.camera.question?.let { asked ->
+    if (asked.tab !== tab || hidden) LaunchedEffect(asked) { browser.camera.cancel() }
+    else CameraDialog(browser.camera, asked)
+  }
   browser.homeScreenPage?.let { page ->
     if (page !== tab || hidden) LaunchedEffect(page) { browser.homeScreenPage = null }
     else AddToHomeScreenDialog(browser, page)
@@ -100,6 +108,30 @@ internal fun PageDialogs(browser: Browser) {
     if (selected.tab !== tab || hidden) LaunchedEffect(selected) { browser.translation.closeSelected() }
     else SelectionTranslationDialog(browser.translation, selected)
   }
+}
+
+/** For a page's file field (#1005): the camera, or the files. */
+@Composable
+private fun CameraDialog(camera: works.airos.summit.browser.PageCamera, asked: works.airos.summit.browser.PageCamera.Question) {
+  @Composable fun choice(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, action: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = action).padding(horizontal = 8.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically) {
+      Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+    }
+  AlertDialog(
+    onDismissRequest = camera::cancel,
+    title = { Text(if (!asked.video) "Add a Picture" else if (!asked.photo) "Add a Video" else "Add a Picture or Video") },
+    text = {
+      Column {
+        if (asked.photo) choice(SummitIcons.Camera, "Take Photo") { camera.take(video = false) }
+        if (asked.video) choice(SummitIcons.Play, "Record Video") { camera.take(video = true) }
+        choice(SummitIcons.Article, "Choose File") { camera.chooseFile() }
+      }
+    },
+    confirmButton = {},
+    dismissButton = { TextButton(onClick = camera::cancel) { Text("Cancel") } },
+  )
 }
 
 @Composable

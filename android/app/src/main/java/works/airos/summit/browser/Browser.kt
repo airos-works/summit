@@ -194,6 +194,7 @@ class Browser private constructor(private val appContext: Context) {
   val forms = FormResends(this)
   private val certificates = Certificates(this)
   val bookmarkFiles by lazy { BookmarkFiles(this, appContext) }
+  val camera by lazy { PageCamera(this, appContext) }
   val printing by lazy { Printing(this, appContext) }
   val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
@@ -2009,7 +2010,8 @@ class Browser private constructor(private val appContext: Context) {
         filePathCallback: org.wpewebkit.wpeview.WPECallback<Array<String>>): Boolean {
         val picker = filePicker ?: return false
         val multiple = fileChooserParams.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-        picker.pick(fileChooserParams.acceptTypes.toList(), multiple) { uris ->
+        val accept = fileChooserParams.acceptTypes.toList()
+        fun choose() = picker.pick(accept, multiple) { uris ->
           if (uris.isNullOrEmpty()) filePathCallback.onResult(null)
           else {
             var ready = false
@@ -2027,6 +2029,7 @@ class Browser private constructor(private val appContext: Context) {
             }
           }
         }
+        if (!camera.offer(tab, accept, ::choose) { paths -> filePathCallback.onResult(paths?.toTypedArray()) }) choose()
         return true
       }
 

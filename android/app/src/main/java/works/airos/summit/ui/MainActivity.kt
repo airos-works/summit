@@ -68,6 +68,10 @@ open class MainActivity : ComponentActivity() {
     filesDone?.invoke(uris)
     filesDone = null
   }
+  private val takePicture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    browser.leftForResult = false
+    browser.camera.taken(result.resultCode == RESULT_OK)
+  }
   private val shareSheet = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { browser.pageShare.closed() }
   private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
     browser.leftForResult = false
@@ -286,6 +290,14 @@ open class MainActivity : ComponentActivity() {
       browser.leftForResult = true
       if (multiple) pickMany.launch(types) else pickOne.launch(types)
     }
+    browser.camera.camera = works.airos.summit.browser.PageCamera.Camera { action, output ->
+      val flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+      browser.leftForResult = true
+      runCatching {
+        takePicture.launch(Intent(action).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, output).addFlags(flags)
+          .apply { clipData = android.content.ClipData.newRawUri(null, output) })
+      }.onFailure { browser.leftForResult = false }.isSuccess
+    }
     browser.pageShare.sheet = PageShare.Sheet { shareSheet.launch(it) }
     browser.systemPermissions = Browser.SystemPermissions { permissions, done ->
       val missing = permissions.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
@@ -484,6 +496,7 @@ open class MainActivity : ComponentActivity() {
     if (shown) {
       browser.systemPermissions = null
       browser.filePicker = null
+      browser.camera.camera = null
       browser.placePicker = null
       browser.folderPicker = null
     }
