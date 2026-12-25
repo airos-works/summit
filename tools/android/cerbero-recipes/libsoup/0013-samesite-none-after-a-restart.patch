@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 04:00:00 +0000
+Subject: [PATCH] cookies: keep SameSite=None when the database is read
+
+SOUP_SAME_SITE_POLICY_NONE is 0, and the loader only set a policy that is
+not 0. A new SoupCookie is Lax, so every cookie with SameSite=None was Lax
+after a restart. A row without a policy, from a very old database, stays
+Lax.
+
+---
+ libsoup/cookies/soup-cookie-jar-db.c | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+--- a/libsoup/cookies/soup-cookie-jar-db.c
++++ b/libsoup/cookies/soup-cookie-jar-db.c
+@@ -183,9 +183,9 @@
+ 	http_only = (g_strcmp0 (argv[COL_HTTP_ONLY], "1") == 0);
+ 	secure = (g_strcmp0 (argv[COL_SECURE], "1") == 0);
+ 
+-	// COL_SAME_SITE_POLICY is a new column and may be NULL in an old DB, treat as None
++	// COL_SAME_SITE_POLICY is a new column and may be NULL in an old DB, treat as not given: Lax
+ 	if (argv[COL_SAME_SITE_POLICY] == NULL)
+-	    same_site_policy = SOUP_SAME_SITE_POLICY_NONE;
++	    same_site_policy = SOUP_SAME_SITE_POLICY_LAX;
+ 	else
+ 	    same_site_policy = g_ascii_strtoll (argv[COL_SAME_SITE_POLICY], NULL, 0);
+ 
+@@ -197,8 +197,8 @@
+ 		soup_cookie_set_secure (cookie, TRUE);
+ 	if (http_only)
+ 		soup_cookie_set_http_only (cookie, TRUE);
+-	if (same_site_policy)
+-		soup_cookie_set_same_site_policy (cookie, same_site_policy);
++	/* Also for None, which is 0: a new cookie is Lax. */
++	soup_cookie_set_same_site_policy (cookie, same_site_policy);
+ 
+ 	soup_cookie_jar_add_cookie (jar, cookie);
+ 
