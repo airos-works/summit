@@ -80,6 +80,67 @@ The setting relies on `fsync()`. BFS did not keep that promise until air/OS
 system's revision. Older revisions, Haiku itself and revisions it cannot read
 keep `FULL`. Linux, Android and Windows always use the new setting.
 
+## 25 December 2026 — Custom properties that match every element are computed once (#1084)
+
+www.nytimes.com has a rule `:root, :where(:root *)` with 180 custom properties, 72 of
+them with `var()`. It matches all 4,900 elements, and the engine computed the whole
+set again for each of them: about 1.15 of the 4.5 s its page process's main thread
+worked during a profiled load on a phone. WebKit reuses a finished style only when all
+matched declarations are the same, and here the other declarations differ.
+
+`MatchedDeclarationsCache` now also keeps finished sets of inherited custom
+properties, up to 64 for each set of style rules (`CustomPropertiesSummit`). The key
+is the parent's set and the list of declarations that won. An element with the same
+key takes the finished set before its first property is applied
+(`Builder::takeCustomPropertiesSummit()`). Elements then share one set, which also
+helps the older cache.
+
+A set is computed as before when its result can depend on more than that key:
+
+- it has fewer than eight custom properties (looking would take as long as doing),
+- one of them is registered (`@property`, `CSS.registerProperty()`), because its
+  lengths and colors are computed for the element,
+- a value uses `attr()`, `if()`, `inherit()`, a custom function or another function
+  that reads the element, or `revert`, `revert-layer` or `revert-rule`,
+- it belongs to a keyframe, a highlight or a custom function.
+
+New style rules, a newly registered property and a changed `env()` value clear the
+cache, as they clear the older one. `SUMMIT_CUSTOM_PROPERTY_CACHE=0` turns it off, for
+comparisons.
+
+POCO C95 Pro (Android 16), one app, cache off and on in turn, pages opened by a tap,
+medians:
+
+| | `DOMContentLoaded`, off | on | First picture, off | on |
+|---|---:|---:|---:|---:|
+| www.nytimes.com (9 and 17 loads) | 6,384 ms | 4,268 ms | 1,008 ms | 770 ms |
+| stackoverflow.com/questions (18 each) | 1,750 ms | 1,745 ms | 1,125 ms | 1,167 ms |
+| www.theverge.com (18 each) | 2,000 ms | 2,025 ms | 1,095 ms | 1,152 ms |
+| GitHub repository page, later visits (42 each) | 1,449 ms | 1,399 ms | not evaluated | not evaluated |
+
+Only nytimes.com gains clearly; the other differences are within the runs' scatter.
+Memory of the page's process on nytimes.com, 4 runs each: 482 to 518 MB with the
+cache off, 480 to 494 MB with it on.
+
+Slow loads of nytimes.com were often still running when a measurement ended, and
+those are missing. That was the case for 9 of 18 loads with the cache off and 1 of 18
+with it on, so the difference is rather larger than shown.
+
+Tests: `tests/custom-properties.html` reads the custom properties of 604 elements
+and pseudo-elements: variables that depend on each other, cycles, fallbacks,
+registered properties with and without inheritance, changes by script, by style sheet
+and by animation, container units, shadow trees, links. All values are as before,
+except the one that #1085 cures. 369 WPT tests that use custom properties also give
+the same results, apart from one about random values.
+
+### Custom properties under `:link` (#1085)
+
+A custom property declared in a rule with `:link` was ignored, because only the
+values for elements outside of links were read. In a link the value from the `:link`
+rules now counts, as for the other properties. It is the same for visited and
+unvisited links, and one declared under `:visited` stays ignored: a page could read
+from it which links were visited.
+
 ## 25 December 2026 — JavaScript modules are not parsed again on each load (#1053)
 
 Before a module can run, the engine needs the list of what it imports and
