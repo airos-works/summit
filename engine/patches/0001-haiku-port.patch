@@ -156430,10 +156430,23 @@ index 7c455ef73785e6581b06cf06217d949f019e1253..5e96b5323ecde287e62b5d53842f06ba
  
      // Choose a decodingMode such that the image does not flicker.
 diff --git a/Source/WebCore/rendering/RenderCounter.cpp b/Source/WebCore/rendering/RenderCounter.cpp
-index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf164e31095a 100644
+index 1e3e2739954ad2506656328caa5e38cd69e35e4b..caabd74e0f4098d5bc65e8a7c5e45097588c13e6 100644
 --- a/Source/WebCore/rendering/RenderCounter.cpp
 +++ b/Source/WebCore/rendering/RenderCounter.cpp
-@@ -147,6 +147,40 @@ static CheckedPtr<RenderElement> nextInPreOrder(const RenderElement& renderer, c
+@@ -102,6 +102,12 @@ NODELETE static RenderElement* lastDescendantInAnonymousBlock(RenderElement& ano
+ NODELETE static RenderElement* previousSiblingUnwrappingAnonymous(const RenderElement& renderer)
+ {
+     for (auto* previous = renderer.previousSibling(); previous; previous = previous->previousSibling()) {
++#if USE(SUMMIT)
++        // A marker is an anonymous renderer, but a real sibling of
++        // ::before and the rest of the list item's content for counters.
++        if (previous->isListMarkerBox())
++            return &downcast<RenderElement>(*previous);
++#endif
+         if (auto* previousElement = dynamicDowncast<RenderElement>(previous))
+             return previousElement->isAnonymous() ? lastDescendantInAnonymousBlock(*previousElement) : previousElement;
+     }
+@@ -147,6 +153,40 @@ static CheckedPtr<RenderElement> nextInPreOrder(const RenderElement& renderer, c
      return nullptr;
  }
  
@@ -156474,7 +156487,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
  static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
  {
      if (auto* item = dynamicDowncast<RenderListItem>(renderer)) {
-@@ -174,6 +208,7 @@ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
+@@ -174,16 +214,32 @@ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
      }
      return { };
  }
@@ -156482,7 +156495,32 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
  
  struct CounterPlan {
      OptionSet<CounterNode::Type> type;
-@@ -197,6 +232,11 @@ static std::optional<CounterPlan> planCounter(RenderElement& renderer, const Ato
+     int value;
+ };
+ 
++#if USE(SUMMIT)
++static Element* counterGeneratingElement(RenderElement& renderer)
++{
++    if (renderer.isListMarkerBox()) {
++        if (auto* item = RenderListItem::listItemForMarker(renderer))
++            return item->generatingElement();
++    }
++    return renderer.generatingElement();
++}
++#endif
++
+ static std::optional<CounterPlan> planCounter(RenderElement& renderer, const AtomString& identifier)
+ {
+     // We must have a generating node or else we cannot have a counter.
++#if USE(SUMMIT)
++    RefPtr generatingElement = counterGeneratingElement(renderer);
++#else
+     RefPtr generatingElement = renderer.generatingElement();
++#endif
+     if (!generatingElement)
+         return std::nullopt;
+ 
+@@ -197,6 +253,11 @@ static std::optional<CounterPlan> planCounter(RenderElement& renderer, const Ato
  
      auto directives = style->usedCounterDirectives().map.get(identifier);
  
@@ -156494,7 +156532,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
      if (identifier == "list-item"_s) {
          auto itemDirectives = listItemCounterDirectives(renderer);
          if (!directives.resetValue)
-@@ -206,8 +246,22 @@ static std::optional<CounterPlan> planCounter(RenderElement& renderer, const Ato
+@@ -206,8 +267,22 @@ static std::optional<CounterPlan> planCounter(RenderElement& renderer, const Ato
          if (!directives.setValue)
              directives.setValue = itemDirectives.setValue;
      }
@@ -156517,7 +156555,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
  
      if (directives.setValue)
          type.add(CounterNode::Type::Set);
-@@ -259,11 +313,26 @@ static CounterInsertionPoint findPlaceForCounter(RenderElement& counterOwner, co
+@@ -259,11 +334,26 @@ static CounterInsertionPoint findPlaceForCounter(RenderElement& counterOwner, co
  
      // Establish counter nodes previous to currentRenderer in order that calling
      // makeCounterNode on currentRenderer does not recurse into this function.
@@ -156544,7 +156582,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
                  previousRenderers.append(*current);
              current = previousInPreOrderRespectingContainment(*current);
          }
-@@ -411,6 +480,15 @@ static RefPtr<CounterNode> makeCounterNode(RenderElement& renderer, const AtomSt
+@@ -411,6 +501,15 @@ static RefPtr<CounterNode> makeCounterNode(RenderElement& renderer, const AtomSt
      return newNode;
  }
  
@@ -156560,7 +156598,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
  RenderCounter::RenderCounter(Document& document, const Style::Content::Counter& counter)
      : RenderText(Type::Counter, document, emptyString())
      , m_counter(counter)
-@@ -439,21 +517,26 @@ ASCIILiteral RenderCounter::renderName() const
+@@ -439,21 +538,26 @@ ASCIILiteral RenderCounter::renderName() const
  
  String RenderCounter::originalText() const
  {
@@ -156594,7 +156632,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
              counterNode = parent;
          }
      }
-@@ -461,6 +544,14 @@ String RenderCounter::originalText() const
+@@ -461,6 +565,14 @@ String RenderCounter::originalText() const
      return text;
  }
  
@@ -156609,7 +156647,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
  void RenderCounter::updateCounter()
  {
      if (!m_counterNode) {
-@@ -497,6 +588,11 @@ static void destroyCounterNodeWithoutMapRemoval(const AtomString& identifier, Co
+@@ -497,6 +609,11 @@ static void destroyCounterNodeWithoutMapRemoval(const AtomString& identifier, Co
  
  void RenderCounter::createCounterNodes(RenderElement& owner)
  {
@@ -156621,7 +156659,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
      for (auto& identifier : borrow(owner.style().usedCounterDirectives().map).keys())
          makeCounterNode(owner, identifier, false);
  }
-@@ -534,6 +630,13 @@ void RenderCounter::rendererStyleChanged(RenderElement& renderer, const Style::C
+@@ -534,12 +651,23 @@ void RenderCounter::rendererStyleChanged(RenderElement& renderer, const Style::C
      if (oldStyle.usedCounterDirectives().map.isEmpty() && newStyle.usedCounterDirectives().map.isEmpty())
          return;
  
@@ -156635,7 +156673,17 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
      rendererStyleChangedSlowCase(renderer, &oldStyle, newStyle);
  }
  
-@@ -552,6 +655,10 @@ void RenderCounter::rendererStyleChangedSlowCase(RenderElement& renderer, const
+ void RenderCounter::rendererStyleChangedSlowCase(RenderElement& renderer, const Style::ComputedStyle* oldStyle, const Style::ComputedStyle& newStyle)
+ {
++#if USE(SUMMIT)
++    RefPtr element = counterGeneratingElement(renderer);
++#else
+     RefPtr element = renderer.generatingElement();
++#endif
+     if (!element || !element->renderer())
+         return; // cannot have generated content or if it can have, it will be handled during attaching
+ 
+@@ -552,6 +680,10 @@ void RenderCounter::rendererStyleChangedSlowCase(RenderElement& renderer, const
                          continue;
                      RenderCounter::destroyCounterNode(renderer, keyValue.key);
                  }
@@ -156646,7 +156694,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf16
                  // We must create this node here, because the changed node may be a node with no display such as
                  // as those created by the increment or reset directives and the re-layout that will happen will
                  // not catch the change if the node had no children.
-@@ -566,6 +673,11 @@ void RenderCounter::rendererStyleChangedSlowCase(RenderElement& renderer, const
+@@ -566,6 +698,11 @@ void RenderCounter::rendererStyleChangedSlowCase(RenderElement& renderer, const
              if (renderer.hasCounterNodeMap())
                  RenderCounter::destroyCounterNodes(renderer);
          }
@@ -160969,6 +161017,22 @@ index 81f834afccc86f753ecaaa45ff8ec40b90c761f4..3f97b8eddc08db0430fda6bf1ecb7163
  };
  
  }
+diff --git a/Source/WebCore/style/PropertyAllowlist.cpp b/Source/WebCore/style/PropertyAllowlist.cpp
+index 60409dcffe9a7d38d36ede4ec0fbc3d91239f2ff..d01be8a9c34416c178496ded05635bafd58042a0 100644
+--- a/Source/WebCore/style/PropertyAllowlist.cpp
++++ b/Source/WebCore/style/PropertyAllowlist.cpp
+@@ -66,6 +66,11 @@ bool isValidMarkerStyleProperty(CSSPropertyID id)
+     switch (id) {
+     case CSSPropertyID::Color:
+     case CSSPropertyID::Content:
++#if USE(SUMMIT)
++    case CSSPropertyID::CounterIncrement:
++    case CSSPropertyID::CounterReset:
++    case CSSPropertyID::CounterSet:
++#endif
+     case CSSPropertyID::Custom:
+     case CSSPropertyID::Cursor:
+     case CSSPropertyID::Direction:
 diff --git a/Source/WebCore/style/PseudoClassChangeInvalidation.cpp b/Source/WebCore/style/PseudoClassChangeInvalidation.cpp
 index b0a43ead150fc3ff553b15dd49fc132e49bf0679..2b5b9a448e31f41e2204dc03d194e50663eb2234 100644
 --- a/Source/WebCore/style/PseudoClassChangeInvalidation.cpp
