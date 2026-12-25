@@ -206,8 +206,8 @@ std::vector<PlacedPin> PlacePins(const PinMap& pins, const std::vector<SpaceEntr
         const auto found = inside.find({ space, parent });
         if (found == inside.end()) return;
         for (const auto& id : found->second) {
-            placed.push_back({ id, space, parent, level });
-            if (pins.at(id).folder) self(self, space, id, level + 1);
+            placed.push_back({ id, space, parent, level, pins.at(id) });
+            if (placed.back().pin.folder) self(self, space, id, level + 1);
         }
     };
     add(add, kFavorites, "", 0);

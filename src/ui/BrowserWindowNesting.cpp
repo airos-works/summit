@@ -196,7 +196,7 @@ std::string BrowserWindow::PinFolderTitle(int64 id) const
         // With the folders around it (#1030).
         std::string path;
         for (const auto* place = PlaceOfPin(PinWithNumber(id)); place; place = PlaceOfPin(place->parent))
-            path = PinLabel(fPins.at(place->id)) + (path.empty() ? "" : " / " + path);
+            path = PinLabel(place->pin) + (path.empty() ? "" : " / " + path);
         if (!path.empty()) return path;
     }
     for (const auto& folder : fPinFolders) if (folder.id == id && !folder.title.empty()) return folder.title;

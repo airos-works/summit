@@ -53,6 +53,11 @@ struct PlacedPin {
     std::string space;  // kFavorites, or the id in the list of spaces (empty for the unsaved Home)
     std::string parent; // a folder that is there, or empty
     int depth = 0;
+    // The pin as it was when the places were worked out. For what goes
+    // through a list of places that it keeps: a change by Undo, a sync or
+    // another window can remove pins before that list is worked out again, and
+    // the profile then has none with this id.
+    Pin pin;
     bool operator==(const PlacedPin&) const = default;
 };
 // All of them as the sidebar shows them: the favourites, then each space's in

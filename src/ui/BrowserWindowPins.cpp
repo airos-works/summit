@@ -76,7 +76,7 @@ void BrowserWindow::ListUnusedPins()
     fPinsStale = false;
     fUnusedPins.clear();
     for (const auto& placed : fPlacedPins) {
-        const auto& pin = fPins.at(placed.id);
+        const auto& pin = placed.pin;
         if (pin.folder || fUsedPins.contains(placed.id)) continue;
         Tab tab { };
         tab.id = PinNumber(placed.id);
@@ -233,7 +233,7 @@ bool BrowserWindow::RefreshPins(bool always)
     }
     fPinFolders.clear();
     for (const auto& place : fPlacedPins)
-        if (const auto& pin = fPins.at(place.id); pin.folder) {
+        if (const auto& pin = place.pin; pin.folder) {
             fPinFolders.push_back({ PinNumber(place.id), PinLabel(pin), pin.icon, pin.color });
         }
     ListUnusedPins();
@@ -453,7 +453,7 @@ void BrowserWindow::LabelPins(std::vector<StripTab>& labels)
         for (const auto* place = PlaceOfPin(pin); place && !place->parent.empty(); place = PlaceOfPin(place->parent)) each(place->parent);
     };
     for (const auto& placed : fPlacedPins)
-        if (!fPins.at(placed.id).folder) around(placed.id, [&](const std::string& folder) { ++pages[folder]; });
+        if (!placed.pin.folder) around(placed.id, [&](const std::string& folder) { ++pages[folder]; });
     for (auto& label : labels) {
         const auto* tab = label.pinned ? FindListedTab(label.id) : nullptr;
         if (!tab || tab->pinID.empty()) continue;
@@ -471,11 +471,11 @@ void BrowserWindow::LabelPins(std::vector<StripTab>& labels)
     }
     std::vector<PinFolderLabel> tiles;
     for (const auto& placed : fPlacedPins)
-        if (const auto& pin = fPins.at(placed.id); pin.folder && placed.space == kFavorites && placed.parent.empty())
+        if (const auto& pin = placed.pin; pin.folder && placed.space == kFavorites && placed.parent.empty())
             tiles.push_back({ PinNumber(placed.id), PinLabel(pin), PinFolderSays(pin.title, pages[placed.id]) });
     std::vector<PinRowLabel> rows;
     for (const auto& row : PinRows(fPlacedPins, space, fClosedPins, selected)) {
-        const auto& pin = fPins.at(row.id);
+        const auto& pin = row.pin;
         PinRowLabel label;
         label.id = PinNumber(row.id);
         label.depth = row.depth;

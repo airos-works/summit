@@ -51,12 +51,12 @@ void BrowserWindow::AddPinPlaceItems(BMenu* menu, int64 id)
     const std::string pin = PinOrFolder(id);
     const auto* place = PlaceOfPin(pin);
     const std::string space = place ? place->space : ActiveSpace().id;
-    const bool folder = place && fPins.at(pin).folder;
+    const bool folder = place && place->pin.folder;
     auto* folders = new BMenu(folder ? "Move to folder" : "To folder");
     folders->AddItem(Command("New folder…", "new", id));
     bool separated = false;
     for (const auto& each : fPlacedPins) {
-        if (each.space != space || !fPins.at(each.id).folder || (place && place->parent == each.id)) continue;
+        if (each.space != space || !each.pin.folder || (place && place->parent == each.id)) continue;
         if (place && !CanMovePin(fPins, fSpaceList, pin, space, each.id)) continue;
         if (!std::exchange(separated, true)) folders->AddSeparatorItem();
         const int64 into = PinNumber(each.id);

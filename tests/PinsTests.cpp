@@ -526,7 +526,13 @@ static void Changes()
     others.erase(fresh);
     CHECK(Shape(others, spaces, work) == "a Mine c F(d)");
     CHECK(pins.contains(fresh) && pins.at(b).title == "Mine" && !StepPinChange(pins, change, false));
+    // The list of places from before Redo still shows all of its pins, those
+    // that Redo removes too: a sidebar draws from it until it has the new one.
+    const auto shown = PlacePins(pins, spaces);
+    const auto old = pins;
     CHECK(StepPinChange(pins, change, true) && !pins.contains(folder) && !pins.contains(d) && Shape(pins, spaces, work) == "c a Mine fresh");
+    CHECK(shown.size() == old.size());
+    for (const auto& row : PinRows(shown, work)) CHECK(row.pin == old.at(row.id) && PinLabel(row.pin) == PinLabel(old.at(row.id)));
     // Changed again since, it is left alone.
     pins.at(c).title = "Named";
     const auto position = pins.at(c).position;
