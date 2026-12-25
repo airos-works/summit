@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] http2: end a cancelled request at once
+
+A request waiting for its response was only looked at after something had been
+read from the connection. With a server that stays silent, a cancelled one
+stayed: its stream was not reset, the request's body and its file were kept,
+and once as many had been cancelled as the server allows streams, nothing more
+could be asked on that connection.
+
+Ours, not in 3.6.6.
+
+---
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index bd26aec..ed1b9fd 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -92,6 +92,7 @@ typedef struct {
+         GInputStream *decoded_data_istream;
+         GInputStream *body_istream;
+         GTask *task;
++        GSource *task_cancelled_source;
+         gboolean in_io_try_sniff_content;
+ 
+         /* Request body */
+@@ -313,6 +314,16 @@ soup_http2_message_data_can_be_restarted (SoupHTTP2MessageData *data,
+                 SOUP_METHOD_IS_IDEMPOTENT (soup_message_get_method (data->msg));
+ }
+ 
++static void
++soup_http2_message_data_clear_task (SoupHTTP2MessageData *data)
++{
++        data->task = NULL;
++        if (data->task_cancelled_source) {
++                g_source_destroy (data->task_cancelled_source);
++                g_clear_pointer (&data->task_cancelled_source, g_source_unref);
++        }
++}
++
+ static void
+ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+ {
+@@ -323,7 +334,7 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+ 
+         if (g_cancellable_set_error_if_cancelled (g_task_get_cancellable (task), &error)) {
+                 io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
+-                data->task = NULL;
++                soup_http2_message_data_clear_task (data);
+                 soup_client_message_io_http2_finished ((SoupClientMessageIO *)io, msg);
+                 g_task_return_error (task, error);
+                 g_object_unref (task);
+@@ -345,7 +356,7 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+                 } else
+                         soup_message_set_metrics_timestamp (data->msg, SOUP_MESSAGE_METRICS_RESPONSE_END);
+                 io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
+-                data->task = NULL;
++                soup_http2_message_data_clear_task (data);
+                 soup_client_message_io_http2_finished ((SoupClientMessageIO *)io, msg);
+ 
+                 g_task_return_error (task, error);
+@@ -360,11 +371,32 @@ soup_http2_message_data_check_status (SoupHTTP2MessageData *data)
+                 return;
+ 
+         io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
+-        data->task = NULL;
++        soup_http2_message_data_clear_task (data);
+         g_task_return_boolean (task, TRUE);
+         g_object_unref (task);
+ }
+ 
++/* Only reading looks at the waiting messages, and a silent server sends
++ * nothing to read: the stream, the request's body and its file would stay
++ * until it does. */
++static gboolean
++message_task_cancelled (GCancellable         *cancellable,
++                        SoupHTTP2MessageData *data)
++{
++        /* As in io_read_ready(): the last message to finish must not
++         * disconnect the connection, and free the io, on the way. */
++        SoupConnection *conn = g_weak_ref_get (&data->io->conn);
++
++        if (conn)
++                soup_connection_set_in_use (conn, TRUE);
++        soup_http2_message_data_check_status (data);
++        if (conn) {
++                soup_connection_set_in_use (conn, FALSE);
++                g_object_unref (conn);
++        }
++        return G_SOURCE_REMOVE;
++}
++
+ static gboolean
+ io_write (SoupClientMessageIOHTTP2 *io,
+           gboolean                  blocking,
+@@ -1627,6 +1659,7 @@ soup_http2_message_data_close (SoupHTTP2MessageData *data)
+ 
+         g_clear_error (&data->error);
+ 
++        soup_http2_message_data_clear_task (data);
+         data->completion_cb = NULL;
+         data->completion_data = NULL;
+ }
+@@ -2092,6 +2125,13 @@ soup_client_message_io_http2_run_until_read_async (SoupClientMessageIO *iface,
+         g_task_set_source_tag (data->task, soup_client_message_io_http2_run_until_read_async);
+         g_task_set_priority (data->task, io_priority);
+         io->pending_io_messages = g_list_prepend (io->pending_io_messages, data);
++        if (cancellable) {
++                data->task_cancelled_source = g_cancellable_source_new (cancellable);
++                g_source_set_static_name (data->task_cancelled_source, "Soup HTTP/2 cancelled message source");
++                g_source_set_priority (data->task_cancelled_source, io_priority);
++                g_source_set_callback (data->task_cancelled_source, (GSourceFunc)message_task_cancelled, data, NULL);
++                g_source_attach (data->task_cancelled_source, g_main_context_get_thread_default ());
++        }
+         if (data->error)
+                 soup_http2_message_data_check_status (data);
+ }
