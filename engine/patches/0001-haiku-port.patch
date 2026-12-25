@@ -28771,7 +28771,7 @@ index a41185ee66aa0b3a50f50243518614bb76e49363..90c76160d51ea03b2f031bb18f4fb11c
              }
          }
 diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
-index a5911f26859e04ea06b26dc32986e15bb25b519a..383136111da5ecada532565925f7eb20e4031c32 100644
+index a5911f26859e04ea06b26dc32986e15bb25b519a..0fd8432dc6058c52c95e0862bf944d5e4d59bd07 100644
 --- a/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
 +++ b/Source/WebCore/Modules/webaudio/BaseAudioContext.cpp
 @@ -155,6 +155,9 @@ BaseAudioContext::BaseAudioContext(Document& document)
@@ -28784,11 +28784,40 @@ index a5911f26859e04ea06b26dc32986e15bb25b519a..383136111da5ecada532565925f7eb20
  {
      liveAudioContexts().add(m_contextID);
  
+@@ -1070,6 +1073,17 @@ void BaseAudioContext::sourceNodeDidFinishPlayback(AudioNode& node)
+     m_hasFinishedAudioSourceNodes = true;
+ }
+ 
++#if USE(SUMMIT)
++void BaseAudioContext::sourceNodeDidEndSummit(AudioNode& node)
++{
++    ASSERT(isMainThread());
++    // derefFinishedSourceNodes() looks at both under this lock.
++    Locker locker { graphLock() };
++    node.setIsFinishedSourceNode();
++    m_hasFinishedAudioSourceNodes = true;
++}
++#endif
++
+ void BaseAudioContext::workletIsReady()
+ {
+     ASSERT(isMainThread());
 diff --git a/Source/WebCore/Modules/webaudio/BaseAudioContext.h b/Source/WebCore/Modules/webaudio/BaseAudioContext.h
-index 7dd56f94de69f35759bf020adc813dcc61c7df25..1668375ea5c20003a4c1a37a9c55a9f0a0b36865 100644
+index 7dd56f94de69f35759bf020adc813dcc61c7df25..4c04744ab43dffbccb2e05d2066a7500306e4fea 100644
 --- a/Source/WebCore/Modules/webaudio/BaseAudioContext.h
 +++ b/Source/WebCore/Modules/webaudio/BaseAudioContext.h
-@@ -248,6 +248,10 @@ public:
+@@ -224,6 +224,10 @@ public:
+     virtual void sourceNodeWillBeginPlayback(AudioNode&);
+     // When a source node has no more processing to do (has finished playing), then it tells the context to dereference it.
+     NODELETE void sourceNodeDidFinishPlayback(AudioNode&);
++#if USE(SUMMIT)
++    // The same from the main thread, for a node that is not rendered perhaps.
++    void sourceNodeDidEndSummit(AudioNode&);
++#endif
+ 
+ #if !RELEASE_LOG_DISABLED
+     const Logger& logger() const override { return m_logger.get(); }
+@@ -248,6 +252,10 @@ public:
      const MemoryCompactRobinHoodHashMap<String, Vector<AudioParamDescriptor>>& parameterDescriptorMap() const LIFETIME_BOUND { return m_parameterDescriptorMap; }
  
      OptionSet<NoiseInjectionPolicy> noiseInjectionPolicies() const { return m_noiseInjectionPolicies; }
@@ -28799,7 +28828,7 @@ index 7dd56f94de69f35759bf020adc813dcc61c7df25..1668375ea5c20003a4c1a37a9c55a9f0
  
  protected:
      explicit BaseAudioContext(Document&);
-@@ -397,6 +401,9 @@ private:
+@@ -397,6 +405,9 @@ private:
      bool m_automaticPullNodesNeedUpdating { false };
      bool m_hasFinishedAudioSourceNodes { false };
      OptionSet<NoiseInjectionPolicy> m_noiseInjectionPolicies;
@@ -29140,6 +29169,126 @@ index 4754f37e4dcba8741fbe2af8334bf833fa48012c..3ed76b69499b6430391a74b54eca57f1
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.cpp b/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.cpp
+index 84455793bc83e4589c5b0da6fe881c58282f7345..3b5f3f5a129252ccdbcf17c4de6ae2bb1e0a4b85 100644
+--- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.cpp
++++ b/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.cpp
+@@ -37,7 +37,10 @@
+ #include "MediaStreamAudioSourceOptions.h"
+ #include "WebAudioSourceProvider.h"
+ #include <algorithm>
++#include <wtf/Function.h>
+ #include <wtf/Locker.h>
++#include <wtf/MainThread.h>
++#include <wtf/RefCounted.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/text/StringView.h>
+ 
+@@ -45,6 +48,61 @@ namespace WebCore {
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(MediaStreamAudioSourceNode);
+ 
++#if USE(SUMMIT)
++class MediaStreamAudioSourceNode::TrackEndSummit final : public RefCounted<TrackEndSummit>, public MediaStreamTrackPrivateObserver {
++public:
++    static Ref<TrackEndSummit> create(MediaStreamTrackPrivate& track, Function<void()>&& ended)
++    {
++        Ref observer = adoptRef(*new TrackEndSummit(track, WTF::move(ended)));
++        track.addObserver(observer);
++        if (track.ended())
++            observer->tell();
++        return observer;
++    }
++
++    void ref() const final { RefCounted::ref(); }
++    void deref() const final { RefCounted::deref(); }
++
++    void close()
++    {
++        m_ended = nullptr;
++        if (RefPtr track = m_track.get())
++            track->removeObserver(*this);
++    }
++
++private:
++    TrackEndSummit(MediaStreamTrackPrivate& track, Function<void()>&& ended)
++        : m_track(track)
++        , m_ended(WTF::move(ended))
++    {
++    }
++
++    // Not at once: the provider's pipeline observes the track too.
++    void tell()
++    {
++        callOnMainThread([protectedThis = Ref { *this }] {
++            if (auto ended = std::exchange(protectedThis->m_ended, nullptr))
++                ended();
++        });
++    }
++
++    // MediaStreamTrackPrivateObserver
++    void trackEnded(MediaStreamTrackPrivate&) final { tell(); }
++    void trackMutedChanged(MediaStreamTrackPrivate&) final { }
++    void trackSettingsChanged(MediaStreamTrackPrivate&) final { }
++    void trackEnabledChanged(MediaStreamTrackPrivate&) final { }
++
++    WeakPtr<MediaStreamTrackPrivate> m_track;
++    Function<void()> m_ended;
++};
++
++void MediaStreamAudioSourceNode::trackEndedSummit()
++{
++    m_provider->setClient(nullptr);
++    protect(context())->sourceNodeDidEndSummit(*this);
++}
++#endif
++
+ ExceptionOr<Ref<MediaStreamAudioSourceNode>> MediaStreamAudioSourceNode::create(BaseAudioContext& context, MediaStreamAudioSourceOptions&& options)
+ {
+     Ref mediaStream = WTF::move(options.mediaStream);
+@@ -68,6 +126,12 @@ ExceptionOr<Ref<MediaStreamAudioSourceNode>> MediaStreamAudioSourceNode::create(
+ 
+     // Context keeps reference until node is disconnected.
+     context.sourceNodeWillBeginPlayback(node);
++#if USE(SUMMIT)
++    // The node closes it when it goes away, on this thread too.
++    node->m_trackEndSummit = TrackEndSummit::create(inputTrack->privateTrack(), [node = node.ptr()] {
++        node->trackEndedSummit();
++    });
++#endif
+ 
+     return node;
+ }
+@@ -87,6 +151,10 @@ MediaStreamAudioSourceNode::MediaStreamAudioSourceNode(BaseAudioContext& context
+ 
+ MediaStreamAudioSourceNode::~MediaStreamAudioSourceNode()
+ {
++#if USE(SUMMIT)
++    if (RefPtr trackEnd = std::exchange(m_trackEndSummit, nullptr))
++        trackEnd->close();
++#endif
+     m_provider->setClient(nullptr);
+     uninitialize();
+ }
+diff --git a/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.h b/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.h
+index d4e50f605e327950870fcdb1f513070477a8837b..467704d2c54073b24ace36d185894cfaf77439f2 100644
+--- a/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.h
++++ b/Source/WebCore/Modules/webaudio/MediaStreamAudioSourceNode.h
+@@ -69,6 +69,14 @@ private:
+     // As an audio source, we will never propagate silence.
+     bool propagatesSilence() const override { return false; }
+ 
++#if USE(SUMMIT)
++    // The track has ended, and no other takes its place: the provider's
++    // threads end, and the context no longer keeps the node (#1225).
++    class TrackEndSummit;
++    void trackEndedSummit();
++    RefPtr<TrackEndSummit> m_trackEndSummit;
++#endif
++
+     const Ref<MediaStream> m_mediaStream;
+     const Ref<WebAudioSourceProvider> m_provider;
+     std::unique_ptr<MultiChannelResampler> m_multiChannelResampler WTF_GUARDED_BY_LOCK(m_processLock);
 diff --git a/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp b/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
 index 9ebe32b7203bd13af81de6cc18a305f931431599..7d6fa708dcfbe64a37513c77dc81c603058f684f 100644
 --- a/Source/WebCore/Modules/webaudio/OfflineAudioContext.cpp
