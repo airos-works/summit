@@ -4,14 +4,16 @@
 // windows put them on their actions (BrowserWindow::applyShortcuts). "Mod"
 // is Ctrl here, Option Alt, and Ctrl (air/OS's Control key) Meta.
 //
-// When a page uses the same keys: Summit's command always has them on Linux
-// (the window's shortcuts come before the page, and WPE does not say whether
-// a page used a key), so air/OS's per-command choice is not offered here.
+// When a page uses the same keys: a few commands leave them to the page
+// (common/PageKeys.h, BrowserWindow::offerKey), as chosen here for each. The
+// others always have theirs: the window's shortcuts come before the page.
 #include "BrowserWindow.h"
+#include "common/PageKeys.h"
 #include "core/Commands.h"
 #include "core/Shortcuts.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeySequenceEdit>
@@ -22,6 +24,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <string>
 
 using summit::desktop::Browser;
@@ -116,7 +119,8 @@ QWidget* shortcutsPage(QWidget* parent)
     auto* layout = new QVBoxLayout(page);
     auto* about = new QLabel(QStringLiteral("The keys of Summit's commands, in its menus and everywhere in its windows. Copy, Paste, "
                                             "Quit and switching tabs keep theirs. Summit's commands have their keys even where a "
-                                            "page uses the same ones.\n\nIn the address field, Alt+Enter opens in a new tab, and "
+                                            "page uses the same ones, except for Find, Reload, zoom, Save and Print, where you choose.\n\n"
+                                            "In the address field, Alt+Enter opens in a new tab, and "
                                             "Ctrl+Enter puts www. and .com around a word."), page);
     about->setWordWrap(true);
     layout->addWidget(about);
@@ -150,6 +154,18 @@ QWidget* shortcutsPage(QWidget* parent)
     row->addStretch();
     row->addWidget(resetAll);
     layout->addLayout(row);
+    auto* pageRow = new QHBoxLayout;
+    auto* pageLabel = new QLabel(QStringLiteral("When a page uses the same &keys:"), page);
+    auto* policy = new QComboBox(page);
+    for (const auto& [text, choice] : { std::pair { "The page's", shortcuts::Policy::Page },
+             { "Press again for Summit's", shortcuts::Policy::Ask }, { "Summit's command", shortcuts::Policy::Browser } })
+        policy->addItem(QString::fromUtf8(text), qt(std::string(shortcuts::PolicyName(choice))));
+    pageLabel->setBuddy(policy);
+    policy->setToolTip(QStringLiteral("For Find, Reload, zoom, Save and Print. Summit's commands stay in the menus, and F3 and F5 are always Summit's."));
+    pageRow->addWidget(pageLabel);
+    pageRow->addWidget(policy);
+    pageRow->addStretch();
+    layout->addLayout(pageRow);
     auto* status = new QLabel(page);
     status->setWordWrap(true);
     // Room for two lines, so the row above does not move as it changes.
@@ -175,7 +191,7 @@ QWidget* shortcutsPage(QWidget* parent)
         auto* item = tree->currentItem();
         return item ? item->data(0, Qt::UserRole).toString().toStdString() : std::string();
     };
-    auto refresh = [tree, search, set, clear, reset, resetAll, edit, selectedId] {
+    auto refresh = [tree, search, set, clear, reset, resetAll, edit, policy, pageLabel, selectedId] {
         const auto& settings = Browser::shared().profile().shortcuts;
         const QString filter = search->text().trimmed();
         bool anyCustom = false;
@@ -192,7 +208,12 @@ QWidget* shortcutsPage(QWidget* parent)
         set->setEnabled(!id.empty() && !edit->keySequence().isEmpty());
         clear->setEnabled(!id.empty() && !shortcuts::ShortcutFor(settings, id).empty());
         reset->setEnabled(!id.empty() && shortcuts::Customized(settings, id));
-        resetAll->setEnabled(anyCustom);
+        const auto ids = summit::desktop::PageKeyCommands();
+        const bool choice = std::find(ids.begin(), ids.end(), id) != ids.end();
+        policy->setCurrentIndex(policy->findData(qt(std::string(shortcuts::PolicyName(choice ? shortcuts::PolicyFor(settings, id) : shortcuts::Policy::Browser)))));
+        policy->setEnabled(choice);
+        pageLabel->setEnabled(choice);
+        resetAll->setEnabled(anyCustom || std::any_of(ids.begin(), ids.end(), [&](auto each) { return settings.policies.contains(std::string(each)); }));
     };
     auto saved = [refresh, status](const std::string& text) {
         Browser::shared().saveSoon();
@@ -254,6 +275,14 @@ QWidget* shortcutsPage(QWidget* parent)
         const auto id = selectedId();
         shortcuts::Assign(Browser::shared().profile().shortcuts, id, "");
         saved(Label(id) + " has no keys now.");
+    });
+    QObject::connect(policy, &QComboBox::activated, page, [policy, saved, selectedId](int) {
+        const auto id = selectedId();
+        const auto choice = shortcuts::ParsePolicy(policy->currentData().toString().toStdString());
+        if (id.empty() || !choice)
+            return;
+        shortcuts::SetPolicy(Browser::shared().profile().shortcuts, id, *choice);
+        saved({});
     });
     QObject::connect(reset, &QPushButton::clicked, page, [saved, selectedId] {
         const auto id = selectedId();

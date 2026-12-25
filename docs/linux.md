@@ -1734,11 +1734,22 @@ Copy Address stays Ctrl+Shift+C. A changed command has exactly the new
 keys (Open Location loses Alt+D and F6 with them); any other action that
 had those keys loses them until the change is undone.
 
-Not on Linux: what happens when a page uses the same keys. The windows
-take their shortcuts before the page, and WPE does not say whether a page
-used a key (its `doneWithKeyEvent` is empty), so Summit's command always
-wins (air/OS's "Summit's command"); the per-command choice and "press
-again" are not offered.
+**When a page uses the same keys (#1224).** Ctrl+F, Ctrl+G, Ctrl+R, Ctrl+S,
+Ctrl+P and the zoom keys go to the page first when it has the focus, as in
+Chrome and Firefox: an online editor keeps its own Find and Save. Summit's
+command runs when the page leaves the key alone, when it doesn't answer
+within a second, and when its process ends. New Tab, Close Tab, the address
+field, Quit, full screen, switching tabs and all other commands come before
+the page, whatever it does. A page that takes Ctrl+F can't hide Summit's
+Find: the menu has it, F3 opens it, and Preferences › Shortcuts has a choice
+for each of these commands ("The page's", "Press again for
+Summit's", "Summit's command").
+
+The shells offer a key with `OfferKey` (`common/PageKeys.cpp`) and send it to
+the page: GNOME from the window's key controller, KDE by taking
+`ShortcutOverride`. The engine says whether the page used it
+(`webkit_summit_web_view_set_key_handler`). With an engine without that
+function Summit's commands come first, as before.
 
 ## Spaces (#685)
 

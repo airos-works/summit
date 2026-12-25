@@ -606,9 +606,10 @@ which starts the press-again notice for an "ask" key. The editor is
 `src/ui/ShortcutsPreferences.cpp`.
 
 On Linux (GNOME and KDE, [linux.md](linux.md) "Keyboard shortcuts") the
-same page and keys, kept in the same profile entry; there Summit's command
-always has its keys (WPE does not say whether a page used a key), so the
-per-command choice and press again are not offered.
+same page and keys, kept in the same profile entry. There a page gets only
+the keys of Find (Find Next and Previous go with it), Reload, zoom, Save
+(Save as PDF goes with it) and Print first, with the same per-command choice
+(#1224). All others are always Summit's, Focus Address included.
 
 ## How it works
 

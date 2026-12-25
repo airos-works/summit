@@ -357,6 +357,7 @@ private:
     GtkWidget* buildReplaceBar();
     void showReplaceBar(bool show);
     void find(bool forward, bool again);
+    void findAgain(bool forward);
     GtkWidget* showMenu(GtkWidget* parent, GMenuModel*, double x, double y);
     void closed();
     // Extensions (BrowserWindowExtensions.cpp).
@@ -428,6 +429,9 @@ private:
     void withChrome(std::function<void()>);
     void openExtensionPopup(const summit::desktop::Extensions::Popup&);
     bool chromeKey(guint keyval, GdkModifierType);
+    // Whether the page with the focus gets this press before Summit's command
+    // (common/PageKeys.h); the caller forwards it.
+    bool offerKey(GtkWidget* focus, GdkEvent*, guint keyval, GdkModifierType);
     GtkWidget* fRevealStrip = nullptr; // Focus Mode's line at the top
     GtkWidget* fMenuButton = nullptr; // GtkMenuButton: the main menu
     bool focusInMenuButton() const;

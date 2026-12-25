@@ -8,6 +8,7 @@
 #include "core/CrashReport.h"
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
+#include "common/PageKeys.h"
 #include "common/Secrets.h"
 #include "common/UploadFolders.h"
 
@@ -16,6 +17,7 @@
 #include "core/Address.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
+#include "core/Shortcuts.h"
 #include "core/SettingsIndex.h"
 #include "core/PageLinks.h"
 #include "core/ReadingList.h"
@@ -884,6 +886,15 @@ public:
             && (key->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier) {
             if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
             if (event->type() == QEvent::KeyPress) return window->window().cycleTab(key->modifiers() & Qt::ShiftModifier);
+        }
+        // Find, Save, Print and the like: the page first (#1224), but not for
+        // the keys of an extension.
+        if (event->type() == QEvent::ShortcutOverride && object == QApplication::focusWidget()) {
+            const auto keys = ExtensionKeys(*key);
+            if (!(keys && browser().extensions().hasShortcut(*keys)) && window->offerKey(*key)) {
+                event->accept();
+                return true;
+            }
         }
         // Qt can take keys with Shift for those without it: on a French keyboard,
         // whose digits need Shift, Ctrl+Shift+8 for Summit's Ctrl+8. The
@@ -2221,10 +2232,10 @@ void BrowserWindow::buildMenus()
 
     auto* edit = menuBar()->addMenu(QStringLiteral("&Edit"));
     addTabEditMenu(edit);
-    add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find");
+    pageMayUse("find", add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find"));
     add(edit, QStringLiteral("Find and &Replace…"), {}, [this] { showReplaceBar(true); }, "edit-find-replace");
-    add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); }, "go-down-search");
-    add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); }, "go-up-search");
+    pageMayUse("find", add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { findAgain(true); }, "go-down-search"));
+    pageMayUse("find", add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { findAgain(false); }, "go-up-search"));
     add(edit, QStringLiteral("&Use Selection for Find"), {}, [this] {
         if (auto* tab = selectedTab())
             browser().selectionForFind(*tab, [window = QPointer<BrowserWindow>(this)](const std::string& text) {
@@ -2724,8 +2735,57 @@ void BrowserWindow::buildMenus()
                 .arg(webkit_get_micro_version())
                 .arg(QString::fromLatin1(qVersion())));
     }, "help-about");
+    for (const auto id : summit::desktop::PageKeyCommands())
+        if (auto* action = shortcutAction(id); action && !action->property("summitPageKey").isValid())
+            pageMayUse(id, action);
+    pageMayUse("save-page", shortcutAction("save-pdf"));
     // The keys the user gave commands (#642).
     applyShortcuts();
+}
+
+void BrowserWindow::pageMayUse(std::string_view command, QAction* action)
+{
+    if (!action)
+        return;
+    action->setProperty("summitPageKey", qt(std::string(command)));
+    m_pageKeyActions.push_back(action);
+}
+
+bool BrowserWindow::offerKey(const QKeyEvent& event)
+{
+    auto* tab = selectedTab();
+    auto* page = tab ? pageWidget(*tab) : nullptr;
+    if (!page || !page->hasFocus() || !(event.modifiers() & Qt::ControlModifier))
+        return false;
+    // Ctrl++ needs Shift on many keyboards, and the keypad has a plus too.
+    const auto modifiers = event.modifiers() & ~Qt::KeypadModifier;
+    const auto key = static_cast<Qt::Key>(event.key());
+    const bool letter = key >= Qt::Key_A && key <= Qt::Key_Z;
+    const QKeySequence pressed(QKeyCombination(modifiers, key)), unshifted(QKeyCombination(modifiers & ~Qt::ShiftModifier, key));
+    for (auto* action : m_pageKeyActions) {
+        const auto keys = action->shortcuts();
+        if (!action->isEnabled() || (!keys.contains(pressed) && (letter || !keys.contains(unshifted))))
+            continue;
+        summit::desktop::PageKey offer;
+        offer.keyval = event.nativeVirtualKey();
+        offer.command = action->property("summitPageKey").toString().toStdString();
+        offer.keysLabel = pressed.toString(QKeySequence::NativeText).toStdString();
+        QString label = action->text();
+        label.remove(QLatin1Char('&')).remove(QStringLiteral("…"));
+        offer.label = label.toStdString();
+        // Only while the page is still the one that is shown.
+        offer.run = [self = QPointer<BrowserWindow>(this), action = QPointer<QAction>(action), view = page->webView()] {
+            auto* tab = self && self->windowIfOpen() ? self->selectedTab() : nullptr;
+            if (tab && action && tab->view() == view)
+                action->trigger();
+        };
+        offer.notice = [self = QPointer<BrowserWindow>(this)](const std::string& text) {
+            if (self)
+                self->showStatus(qt(text), int(summit::shortcuts::kPressAgainMs));
+        };
+        return summit::desktop::OfferKey(page->webView(), std::move(offer));
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------- lookup
@@ -4209,6 +4269,7 @@ void BrowserWindow::showFindBar(bool show)
         showReplaceBar(false);
     m_findBar->setVisible(show);
     if (show) {
+        m_findQuietly = false;
         m_findEntry->setFocus();
         m_findEntry->selectAll();
     } else if (auto* tab = selectedTab(); tab && tab->view()) {
@@ -4228,8 +4289,19 @@ void BrowserWindow::forcePaste()
 // shows it.
 void BrowserWindow::useForFind(const std::string& text)
 {
-    const QSignalBlocker quiet(m_findBar->isVisible() ? nullptr : m_findEntry);
+    m_findQuietly = !m_findBar->isVisible();
+    const QSignalBlocker quiet(m_findQuietly ? m_findEntry : nullptr);
     m_findEntry->setText(QString::fromStdString(text));
+}
+
+// Find Next and Previous open the bar, with the last text, as in Chrome; not
+// after Use Selection for Find.
+void BrowserWindow::findAgain(bool forward)
+{
+    if (!m_findBar->isVisible() && !m_findQuietly)
+        showFindBar(true);
+    if (!m_findEntry->text().isEmpty())
+        find(forward, true);
 }
 
 void BrowserWindow::find(bool forward, bool again)

@@ -371,6 +371,8 @@ public:
     void shortcutsChanged() override;
     // Whether a command of the registry has an action here (Preferences ›
     // Shortcuts lists those).
+    // Whether the page gets this press first; the caller lets it through.
+    bool offerKey(const QKeyEvent&);
     bool hasShortcutCommand(std::string_view id) const { return shortcutAction(id); }
     // Website colours, Page Tweaks, media and call cards (BrowserWindowLook.cpp).
     void websiteColorChanged() override;
@@ -571,6 +573,8 @@ private:
     QAction* m_smallWindow = nullptr;
     void runCommand(const std::string& id, const std::string& typed);
     void find(bool forward, bool again);
+    void findAgain(bool forward);
+    bool m_findQuietly = false; // Use Selection for Find, with the bar closed
     // Force Paste (#638): the clipboard's text into the page's field as typing.
     void forcePaste();
     void showFindBar(bool show);
@@ -790,6 +794,10 @@ private:
     std::map<std::string, QList<QKeySequence>> m_defaultShortcuts;
     QAction* shortcutAction(std::string_view id) const;
     void applyShortcuts();
+    // Keys that a page may use before Summit's command does (common/PageKeys.h):
+    // the command whose choice in Preferences counts, on the action's property.
+    void pageMayUse(std::string_view command, QAction*);
+    std::vector<QAction*> m_pageKeyActions;
     QToolButton* m_translateButton = nullptr;
     QAction* m_translateAction = nullptr;
     QFrame* m_translationBar = nullptr;

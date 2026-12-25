@@ -170,7 +170,7 @@ const std::vector<Setting> kSettings {
         "Stop tracking all", "Stop Tracking All", "Stop Tracking All", "Stop tracking all pages"},
 
     {"shortcuts-search", "Keyboard shortcuts", "shortcuts", "keys, hotkeys, key bindings, record keys", All4, "", "Keyboard Shortcuts", "Reset All"},
-    {"shortcuts-policy", "When a page uses the keys", "shortcuts", "shortcut conflict, press again", A},
+    {"shortcuts-policy", "When a page uses the keys", "shortcuts", "shortcut conflict, press again, page keys, web app shortcuts", D, "", "When a Page Uses the Same Keys", "When a page uses the same keys"},
     {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys, extension keys, commands of extensions", All4, "Extension shortcuts", "Extension Shortcuts", "Extension Shortcuts"},
     {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", All4, "Reset all", "Reset All", "Reset All", "Reset all"},
 

@@ -11,6 +11,7 @@
 #include "core/BookmarkQueries.h"
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
+#include "common/PageKeys.h"
 #include "common/Secrets.h"
 #include "common/UploadFolders.h"
 
@@ -21,6 +22,7 @@
 #include "core/CrashReport.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
+#include "core/Shortcuts.h"
 #include "core/SettingsIndex.h"
 #include "core/PageLinks.h"
 #include "core/ReadingList.h"
@@ -678,7 +680,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     // field takes the keys. They never have Summit's own shortcuts.
     auto* keys = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
-    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint keycode, GdkModifierType state, BrowserWindow* self) -> gboolean {
+    g_signal_connect(keys, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey* keys, guint keyval, guint keycode, GdkModifierType state, BrowserWindow* self) -> gboolean {
         // While an input method composes in the page, every key is its own:
         // Escape gives the text up, Up, Down and Enter choose in its list.
         if (auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow)); focus && SUMMIT_IS_WEB_VIEW_WIDGET(focus)
@@ -722,11 +724,17 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             if (auto* tab = self->selectedTab(); tab && tab->loading())
                 browser().stop(*tab);
         }
-        auto shortcut = ExtensionKeys(keyval, keycode, state);
+        const auto shortcut = ExtensionKeys(keyval, keycode, state);
+        if (shortcut && self->fModel && browser().extensions().handleShortcut(*shortcut, *self->fModel))
+            return TRUE;
+        // Find, Save, Print and the like: the page first (#1224).
+        if (auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow)); focus && SUMMIT_IS_WEB_VIEW_WIDGET(focus)
+            && self->offerKey(focus, gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(keys)), keyval, state)) {
+            gtk_event_controller_key_forward(keys, focus);
+            return TRUE;
+        }
         if (!shortcut || !self->fModel)
             return FALSE;
-        if (browser().extensions().handleShortcut(*shortcut, *self->fModel))
-            return TRUE;
         const auto tab = keyval < '0' || keyval > '9' ? summit::TabOfShortcut(*shortcut) : 0;
         if (tab)
             self->fModel->selectNumber(int(tab));
@@ -2095,8 +2103,8 @@ void BrowserWindow::installActions()
             if (!SearchInPreferences(GTK_WINDOW(self->fWindow))) self->showFindBar(true);
         } },
         { "find-replace", [](BrowserWindow* self, GVariant*) { self->showReplaceBar(true); } },
-        { "find-next", [](BrowserWindow* self, GVariant*) { self->find(true, true); } },
-        { "find-previous", [](BrowserWindow* self, GVariant*) { self->find(false, true); } },
+        { "find-next", [](BrowserWindow* self, GVariant*) { self->findAgain(true); } },
+        { "find-previous", [](BrowserWindow* self, GVariant*) { self->findAgain(false); } },
         { "zoom-in", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 browser().zoom(*tab, 1);
@@ -2943,6 +2951,59 @@ void BrowserWindow::notice(const std::string& text)
 {
     if (!text.empty())
         toast(text);
+}
+
+bool BrowserWindow::offerKey(GtkWidget* focus, GdkEvent* event, guint keyval, GdkModifierType state)
+{
+    auto* tab = selectedTab();
+    auto* view = summit_web_view_widget_get_web_view(SUMMIT_WEB_VIEW_WIDGET(focus));
+    if (!event || !(state & GDK_CONTROL_MASK) || !tab || !view || tab->view() != view)
+        return false;
+    // The actions, and the command whose choice in Preferences counts.
+    static constexpr std::pair<const char*, const char*> actions[] = {
+        { "win.find", "find" }, { "win.find-next", "find" }, { "win.find-previous", "find" }, { "win.reload", "reload" },
+        { "win.zoom-in", "zoom-in" }, { "win.zoom-out", "zoom-out" }, { "win.zoom-reset", "actual-size" },
+        { "win.save-page", "save-page" }, { "win.save-pdf", "save-page" }, { "win.print", "print" },
+    };
+    auto* application = gtk_window_get_application(GTK_WINDOW(fWindow));
+    for (const auto& [action, command] : actions) {
+        g_auto(GStrv) accels = application ? gtk_application_get_accels_for_action(application, action) : nullptr;
+        for (char** accel = accels; accel && *accel; ++accel) {
+            guint key = 0;
+            GdkModifierType modifiers {};
+            if (!gtk_accelerator_parse(*accel, &key, &modifiers) || gdk_key_event_matches(event, key, modifiers) == GDK_KEY_MATCH_NONE)
+                continue;
+            summit::desktop::PageKey offer;
+            offer.keyval = keyval;
+            offer.command = command;
+            g_autofree char* label = gtk_accelerator_get_label(key, modifiers);
+            offer.keysLabel = label ? label : "";
+            const auto* entry = summit::commands::Find(command);
+            offer.label = entry ? std::string(entry->label) : std::string();
+            // Only while the page is still the one that is shown.
+            auto window = std::shared_ptr<GWeakRef>(new GWeakRef, [](GWeakRef* ref) { g_weak_ref_clear(ref); delete ref; });
+            g_weak_ref_init(window.get(), fWindow);
+            offer.run = [window, action, view] {
+                auto* widget = static_cast<GtkWidget*>(g_weak_ref_get(window.get()));
+                if (!widget)
+                    return;
+                auto* self = static_cast<BrowserWindow*>(g_object_get_data(G_OBJECT(widget), "summit-browser-window"));
+                if (auto* tab = self ? self->selectedTab() : nullptr; tab && tab->view() == view)
+                    gtk_widget_activate_action(widget, action, nullptr);
+                g_object_unref(widget);
+            };
+            offer.notice = [window](const std::string& text) {
+                auto* widget = static_cast<GtkWidget*>(g_weak_ref_get(window.get()));
+                if (!widget)
+                    return;
+                if (auto* self = static_cast<BrowserWindow*>(g_object_get_data(G_OBJECT(widget), "summit-browser-window")))
+                    self->notice(text);
+                g_object_unref(widget);
+            };
+            return summit::desktop::OfferKey(view, std::move(offer));
+        }
+    }
+    return false;
 }
 
 void BrowserWindow::offerUndoClose(const std::string& text)
@@ -4509,6 +4570,15 @@ void BrowserWindow::useForFind(const std::string& text)
 {
     fFindQuietly = text;
     gtk_editable_set_text(GTK_EDITABLE(fFindEntry), text.c_str());
+}
+
+// Find Next and Previous with nothing to look for yet: the bar, as in Chrome.
+void BrowserWindow::findAgain(bool forward)
+{
+    if (*gtk_editable_get_text(GTK_EDITABLE(fFindEntry)))
+        find(forward, true);
+    else
+        showFindBar(true);
 }
 
 void BrowserWindow::find(bool forward, bool again)
