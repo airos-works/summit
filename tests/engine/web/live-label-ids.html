@@ -1,0 +1,38 @@
+<!doctype html>
+<title>Testing live labels collections</title>
+<label for="a">Explicit</label>
+<span></span><input id="a"><label>Implicit <input id="b"></label>
+<script>
+try {
+    const [first, second] = document.querySelectorAll("input");
+    const [explicit, implicit] = document.querySelectorAll("label");
+    const before = document.querySelector("span");
+    const a = first.labels;
+    const b = second.labels;
+    function check(expectedA, expectedB) {
+        if (a !== first.labels || b !== second.labels)
+            throw new Error("The live lists changed identity");
+        for (const [list, expected] of [[a, expectedA], [b, expectedB]]) {
+            if (list.length !== expected.length || expected.some((label, i) => list.item(i) !== label))
+                throw new Error("Expected " + expected.length + " labels and got " + list.length);
+        }
+    }
+    check([explicit], [implicit]);
+    first.removeAttribute("id");
+    check([], [implicit]);
+    second.id = "a";
+    check([], [explicit, implicit]);
+    before.id = "a";
+    check([], [implicit]);
+    before.id = "c";
+    check([], [explicit, implicit]);
+    first.id = "a";
+    check([explicit], [implicit]);
+    explicit.htmlFor = "b";
+    second.id = "b";
+    check([], [explicit, implicit]);
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

@@ -42585,6 +42585,23 @@ index 4957a02fc53a6aa471f5256f14ea50036e37933c..393225e059bdb0fe940043e74c36655c
      attribute EventHandler onpointerup;
      attribute EventHandler onpointercancel;
      attribute EventHandler onpointerover;
+diff --git a/Source/WebCore/dom/LiveNodeListInlines.h b/Source/WebCore/dom/LiveNodeListInlines.h
+index a8d80af6955f4a04c152c7c0192989e36cb6b569..1988cec7fc5fee294c0273b1683ed33fd1f45f64 100644
+--- a/Source/WebCore/dom/LiveNodeListInlines.h
++++ b/Source/WebCore/dom/LiveNodeListInlines.h
+@@ -42,6 +42,12 @@ ALWAYS_INLINE bool shouldInvalidateTypeOnAttributeChange(NodeListInvalidationTyp
+     case NodeListInvalidationType::InvalidateOnIdNameAttrChange:
+         return attrName == HTMLNames::idAttr || attrName == HTMLNames::nameAttr;
+     case NodeListInvalidationType::InvalidateOnForTypeAttrChange:
++#if USE(SUMMIT)
++        // A label resolves its "for" to the first element with that id.
++        // Even an unrelated element can start or stop shadowing the control.
++        if (attrName == HTMLNames::idAttr)
++            return true;
++#endif
+         return attrName == HTMLNames::forAttr || attrName == HTMLNames::typeAttr;
+     case NodeListInvalidationType::InvalidateForFormControls:
+         return attrName == HTMLNames::nameAttr || attrName == HTMLNames::idAttr || attrName == HTMLNames::forAttr
 diff --git a/Source/WebCore/dom/MouseEvent.cpp b/Source/WebCore/dom/MouseEvent.cpp
 index e3b370eab32b24fd8539fa4c94e60880c17f15b2..844466339ee109b4f80a9d1c5e3923cc9192f76e 100644
 --- a/Source/WebCore/dom/MouseEvent.cpp
