@@ -346,8 +346,19 @@ class Extensions(private val context: Context, private val browser: Browser) {
       replies[id] = reply
       request.put("id", id.toString())
     }
+    if (!tabsWanted && request.optString("op") == "load") {
+      // Before the first extension runs it has to find every tab.
+      tabsWanted = true
+      syncTabs()
+    }
     return JSONObject(ExtensionsNative.request(request.toString()))
   }
+
+  /**
+   * An extension runs, or did in this run of Summit: the tabs without a live page get placeholders to be found by.
+   * Each is a page of the engine (1.3 ms of the main thread on a POCO C95 Pro), made at every start for each tab.
+   */
+  private var tabsWanted = false
 
   // ---------------------------------------------------------------- installing
 
@@ -718,7 +729,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     var movedPage = 0L
     for (tab in browser.tabs.filter { !it.isolated }) {
       // Tabs without a live page are tabs too (Tab.placeholder).
-      browser.ensurePlaceholder(tab)
+      if (tabsWanted) browser.ensurePlaceholder(tab)
       val id = pageIdOf(tab)
       if (id == 0L) continue
       // As air/OS's SetBrowserTabDiscarded: a placeholder shows the tab's address and title.

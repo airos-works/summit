@@ -1465,6 +1465,11 @@ How it fits together on WPE:
   costs no web process, reported with its address and title as air/OS's
   `SetBrowserTabDiscarded` does. The page budget leaves a page made in the
   last 30 s alone.
+  Placeholders are made once the first extension of a run is loaded, right
+  before it (`Extensions.tabsWanted`, #1283). Without extensions there are
+  none: each is a page of the engine, 1.3 ms of the main thread on a POCO C95
+  Pro, and every start made one for each tab. With 301 tabs the main thread
+  worked 914 ms in the first 8 s of a cold start, and 520 ms now.
 
 Installed extensions load four at a time at startup (the engine holds at
 most eight packages being prepared; loading all at once left the ninth and
