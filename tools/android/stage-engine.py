@@ -69,6 +69,8 @@ GST_PLUGINS = [
     "androidmedia", "opengl", "opensles",
     # software fallbacks
     "dav1d", "vpx", "opus", "vorbis", "libav",
+    # MediaRecorder (#807): uritranscodebin, encodebin2, and AAC for mp4
+    "transcode", "encoding", "voaacenc",
     # WebRTC and capture
     "webrtc", "nice", "dtls", "srtp", "rtp", "rtpmanager", "sctp", "openh264", "inter",
 ]

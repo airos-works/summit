@@ -1977,6 +1977,13 @@ Done:
       time of its own. Key frames come when they are asked for and else
       once an hour at most. Tried with the software encoders on the
       emulator, and with a phone's hardware encoders for H.264 and HEVC.
+      `MediaRecorder` (#807) needs GStreamer's `uritranscodebin`
+      (`GST_PLUGINS` in `stage-engine.py`); without it the page is told that
+      nothing can be recorded.
+      A file starts at 0 and leaves pauses out (#1009): the recorder moves
+      the tracks' times where they enter it. AV1 is refused, its files stay
+      empty. After a cold start the first recording begins about two seconds
+      after `start()` on the emulator; the `start` event tells when.
       WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
       0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
       HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).
