@@ -101,7 +101,7 @@ void Tab::release()
     dropQuestion();
     asked.clear();
     startsOver = false;
-    waitingForExtensions = false;
+    waitingForExtensions = returning = false;
     freezer.Reset();
     if (!page) return;
     if (window.app.pip) window.app.pip->gone(*this);
@@ -458,6 +458,7 @@ void Tab::navigate(std::string url, bool forPage)
         return warn(found);
     }
     warning.reset();
+    returning = false;
     const auto target = next.url;
     // An extension's page and a web page need pages made for them.
     if (page && window.app.extensions && !apart() && window.app.extensions->prepare(target) != extensionPage) release();
@@ -830,6 +831,7 @@ void Tab::committed()
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
     sessionChanged = true;
+    returning = false;
     protections.Clear();
     ++visit;
     // The engine tells only a page's running process.

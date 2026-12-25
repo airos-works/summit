@@ -45,8 +45,10 @@ std::wstring label(const Tab& tab)
 
 void Tab::keepSession()
 {
-    // One that waits for the extensions has the list it came with.
-    if (!page || failed || waitingForExtensions || !std::exchange(sessionChanged, false)) return;
+    // One that waits for the extensions, or for its first page after it came
+    // back, has the list it came with. A state taken now would name the page
+    // as a load of its address, and the answer to a form came back without it.
+    if (!page || failed || waitingForExtensions || (returning && !record.sessionState.empty()) || !std::exchange(sessionChanged, false)) return;
     // Without a context the engine gives the state as data.
     auto data = adopt(static_cast<WKDataRef>(WKPageCopySessionState(page, nullptr, nullptr)));
     record.sessionState.clear();
@@ -88,6 +90,7 @@ void Tab::restoreList(const PageRecord& saved)
 {
     auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
     asked = saved.url;
+    returning = true;
     WKPageRestoreFromSessionState(page, data.get());
     // A state without a page, or from another version of the engine.
     // The engine would refuse a local file that it restores (loadURL).

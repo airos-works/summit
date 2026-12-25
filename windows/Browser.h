@@ -240,6 +240,7 @@ struct Tab {
     std::vector<std::function<void(Tab&)>> menuActions;
     bool loading = false;
     bool waitingForExtensions = false;
+    bool returning = false; // restored with its list, the page is not there yet
     bool failed = false;
     double progress = 0;
     double zoom = 1, textFactor = 1; // the text's: its site's Page Tweaks

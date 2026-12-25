@@ -39,6 +39,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->muteSite = muteSite;
     next->mutedBySite = mutedBySite;
     next->sessionChanged = sessionChanged;
+    next->returning = returning;
     next->covered = covered;
     next->visit = visit;
     next->readerAvailable = readerAvailable;

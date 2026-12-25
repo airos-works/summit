@@ -106,7 +106,7 @@ void Application::clearTabLists(const std::string& site)
                 tab->changed();
             }
             // Loads its address again.
-            if (!tab->page || tab->failed || tab->waitingForExtensions) tab->record.sessionState.clear();
+            if (!tab->page || tab->failed || tab->waitingForExtensions || tab->returning) tab->record.sessionState.clear();
         }
 }
 
