@@ -882,7 +882,7 @@ void Tab::fail(WKErrorRef reason)
     // A video or sound file opened in the tab: its player took the load over.
     if (reason && IsMediaTakeover(utf8(string(adopt(WKErrorCopyDomain(reason)).get())), WKErrorGetErrorCode(reason))) return finished();
     provisional = 0;
-    if (window.app.signIns) window.app.signIns->ended(id);
+    if (window.app.signIns) window.app.signIns->ended(id, reason && WKErrorGetErrorCode(reason) != kWKErrorCodeCancelled && WKErrorGetErrorCode(reason) != kWKErrorCodeFrameLoadInterruptedByPolicyChange);
     uncover();
     if (window.fullscreenTab == this) window.pageFullscreen(*this, false);
     loading = false;
