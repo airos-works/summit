@@ -5898,7 +5898,7 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..21ad8a1c293e4328b1d216cd6cce0aaa
          while (h --> 0) {
              Sk4px::MapDstAlpha(w, dst, mask, fn);
 diff --git a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
-index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596c2a19912 100644
+index a08b9be4888510919f2f25f9a35bf1e9d76dd724..4e98ee43148b54f3e66b6fd4382a4c5102e12277 100644
 --- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 +++ b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 @@ -591,6 +591,9 @@ AsyncClipboardAPIEnabled:
@@ -6086,7 +6086,24 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  
  
  LayerBasedSVGEngineEnabled:
-@@ -4639,7 +4698,7 @@ MediaStreamTrackProcessingEnabled:
+@@ -3999,6 +4058,16 @@ LazyMediaLoadingEnabled:
+     default: false
+     WebKit: true
+ 
++# Summit (#1069): files dropped where the page takes nothing are left to the
++# host, which opens them in tabs, instead of replacing the page.
++LeaveDroppedFilesToHostSummit:
++  type: bool
++  status: embedder
++  humanReadableName: "Leave dropped files to the host"
++  humanReadableDescription: "Files that the page does not take are opened by the host"
++  excludeFrom: [ WebKitLegacy ]
++  defaultValue: false
++
+ LegacyEncryptedMediaAPIEnabled:
+   type: bool
+   status: embedder
+@@ -4639,7 +4708,7 @@ MediaStreamTrackProcessingEnabled:
    humanReadableDescription: "Enable MediaStreamTrack Processing"
    condition: ENABLE(MEDIA_STREAM)
    defaultValue:
@@ -6095,7 +6112,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: false
      WebKitLegacy: false
  
-@@ -4672,6 +4731,20 @@ MetaViewportInteractiveWidgetEnabled:
+@@ -4672,6 +4741,20 @@ MetaViewportInteractiveWidgetEnabled:
        "PLATFORM(COCOA)": true
        default: false
  
@@ -6116,7 +6133,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  MinimumFontSize:
    type: double
    status: embedder
-@@ -4909,6 +4982,9 @@ NavigatorWebDriverActivePolicy:
+@@ -4909,6 +4992,9 @@ NavigatorWebDriverActivePolicy:
    status: embedder
    defaultValue:
      default: static_cast<uint32_t>(WebCore::NavigatorWebDriverActivePolicy::Auto)
@@ -6126,7 +6143,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      WebCore: NavigatorWebDriverActivePolicy::Auto
  
  NeedsAdobeFrameReloadingQuirk:
-@@ -5336,6 +5412,7 @@ PictureInPictureAPIEnabled:
+@@ -5336,6 +5422,7 @@ PictureInPictureAPIEnabled:
    condition: ENABLE(PICTURE_IN_PICTURE_API)
    defaultValue:
      "PLATFORM(VISION)": false
@@ -6134,7 +6151,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: true
      WebKitLegacy:
        "PLATFORM(VISION)": false
-@@ -5362,6 +5439,10 @@ PitchCorrectionAlgorithm:
+@@ -5362,6 +5449,10 @@ PitchCorrectionAlgorithm:
    defaultValue:
      "PLATFORM(COCOA)": static_cast<uint32_t>(WebCore::MediaPlayerEnums::PitchCorrectionAlgorithm::BestForSpeech)
      default: static_cast<uint32_t>(WebCore::MediaPlayerEnums::PitchCorrectionAlgorithm::BestAllAround)
@@ -6145,7 +6162,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      WebCore: MediaPlayerEnums::PitchCorrectionAlgorithm::BestAllAround
  
  PointerLockEnabled:
-@@ -5512,7 +5593,7 @@ PropagateDamagingInformation:
+@@ -5512,7 +5603,7 @@ PropagateDamagingInformation:
    category: dom
    humanReadableName: "Propagate Damaging Information"
    humanReadableDescription: "Propagate Damaging Information"
@@ -6154,7 +6171,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
    defaultValue:
      default: false
      WebKit:
-@@ -5842,6 +5923,7 @@ SansSerifFontFamily:
+@@ -5842,6 +5933,7 @@ SansSerifFontFamily:
    webKitLegacyPreferenceKey: WebKitSansSerifFont
    webcoreImplementation: custom
    defaultValue:
@@ -6162,7 +6179,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: '"Helvetica"_str'
      WebCore: '""_str'
  
-@@ -5958,6 +6040,7 @@ ScrollAnimatorEnabled:
+@@ -5958,6 +6050,7 @@ ScrollAnimatorEnabled:
    defaultValue:
      "PLATFORM(MAC)": WebKit::defaultScrollAnimatorEnabled()
      "PLATFORM(GTK) || PLATFORM(WPE)": true
@@ -6170,7 +6187,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: false
      WebCore: false
  
-@@ -6118,6 +6201,7 @@ SerifFontFamily:
+@@ -6118,6 +6211,7 @@ SerifFontFamily:
    webKitLegacyPreferenceKey: WebKitSerifFont
    webcoreImplementation: custom
    defaultValue:
@@ -6178,7 +6195,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: '"Times"_str'
      WebCore: '""_str'
  
-@@ -6240,6 +6324,17 @@ SharedWorkerEnabled:
+@@ -6240,6 +6334,17 @@ SharedWorkerEnabled:
    richJavaScript: true
    securityOverridableValues: [ false ]
  
@@ -6196,7 +6213,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  ShouldAllowUserInstalledFonts:
    type: bool
    status: embedder
-@@ -6251,7 +6346,9 @@ ShouldConvertInvalidURLsToBlank:
+@@ -6251,7 +6356,9 @@ ShouldConvertInvalidURLsToBlank:
    status: embedder
    defaultValue:
      default: true
@@ -6207,7 +6224,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  
  ShouldConvertPositionStyleOnCopy:
    type: bool
-@@ -6356,7 +6453,9 @@ ShouldRestrictBaseURLSchemes:
+@@ -6356,7 +6463,9 @@ ShouldRestrictBaseURLSchemes:
    status: embedder
    defaultValue:
      default: true
@@ -6218,7 +6235,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  
  ShouldSuppressTextInputFromEditingDuringProvisionalNavigation:
    type: bool
-@@ -6435,7 +6534,9 @@ ShrinksStandaloneImagesToFit:
+@@ -6435,7 +6544,9 @@ ShrinksStandaloneImagesToFit:
    status: embedder
    defaultValue:
      default: true
@@ -6229,7 +6246,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  
  SiteIsolationEnabled:
    type: bool
-@@ -6625,6 +6726,7 @@ StandardFontFamily:
+@@ -6625,6 +6736,7 @@ StandardFontFamily:
    webcoreImplementation: custom
    defaultValue:
      "PLATFORM(WATCHOS)": '"system-ui"_str'
@@ -6237,7 +6254,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: '"Times"_str'
      WebKitLegacy: '"Times"_str'
      WebCore: '""_str'
-@@ -6687,7 +6789,9 @@ StorageBlockingPolicy:
+@@ -6687,7 +6799,9 @@ StorageBlockingPolicy:
    webcoreOnChange: storageBlockingPolicyChanged
    defaultValue:
      default: WebCore::StorageBlockingPolicy::BlockThirdParty
@@ -6248,7 +6265,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      WebCore: StorageBlockingPolicy::AllowAll
    sharedPreferenceForWebProcess: true
  
-@@ -7088,7 +7192,7 @@ UnifyDamagedRegions:
+@@ -7088,7 +7202,7 @@ UnifyDamagedRegions:
    category: dom
    humanReadableName: "Unify Damaged Regions"
    humanReadableDescription: "Unify Damaged Regions"
@@ -6257,7 +6274,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
    defaultValue:
      default: false
      WebKit:
-@@ -7171,7 +7275,7 @@ UseDamagingInformationForCompositing:
+@@ -7171,7 +7285,7 @@ UseDamagingInformationForCompositing:
    category: dom
    humanReadableName: "Use the Damaging Information to optimize compositing"
    humanReadableDescription: "Use the Damaging Information to optimize compositing"
@@ -6266,7 +6283,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
    defaultValue:
      default: false
      WebKit:
-@@ -7716,13 +7820,24 @@ WebAuthenticationEnabled:
+@@ -7716,13 +7830,24 @@ WebAuthenticationEnabled:
    humanReadableDescription: "Enable Web Authentication support"
    condition: ENABLE(WEB_AUTHN)
    defaultValue:
@@ -6292,7 +6309,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  WebCodecsAV1Enabled:
    type: bool
    status: preview
-@@ -7731,7 +7846,7 @@ WebCodecsAV1Enabled:
+@@ -7731,7 +7856,7 @@ WebCodecsAV1Enabled:
    humanReadableDescription: "Enable WebCodecs AV1 codec"
    condition: ENABLE(WEB_CODECS)
    defaultValue:
@@ -6301,7 +6318,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: false
      WebKitLegacy: false
    disableInLockdownMode: true
-@@ -7758,7 +7873,7 @@ WebCodecsHEVCEnabled:
+@@ -7758,7 +7883,7 @@ WebCodecsHEVCEnabled:
    condition: ENABLE(WEB_CODECS)
    defaultValue:
      "USE(GSTREAMER)": true
@@ -6310,7 +6327,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
      default: false
      WebKitLegacy: false
    securityOverridableValues: [ false ]
-@@ -7795,11 +7910,13 @@ WebCodecsVideoEnabled:
+@@ -7795,11 +7920,13 @@ WebCodecsVideoEnabled:
    defaultValue:
      "USE(LIBWEBRTC) && PLATFORM(COCOA)": WebKit::defaultPeerConnectionEnabledAvailable()
      "USE(GSTREAMER)": true
@@ -6324,7 +6341,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
        default: false
    disableInLockdownMode: true
    sharedPreferenceForWebProcess: true
-@@ -7956,6 +8073,15 @@ WebGPUImportLinearHDRHeadroomEnabled:
+@@ -7956,6 +8083,15 @@ WebGPUImportLinearHDRHeadroomEnabled:
    disableInLockdownMode: true
    securityOverridableValues: [ false ]
  
@@ -6340,7 +6357,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  WebInspectorEngineeringSettingsAllowed:
    type: bool
    status: internal
-@@ -8079,6 +8205,20 @@ WebRTCH265CodecEnabled:
+@@ -8079,6 +8215,20 @@ WebRTCH265CodecEnabled:
      WebKitLegacy: false
    securityOverridableValues: [ false ]
  
@@ -6361,7 +6378,7 @@ index a08b9be4888510919f2f25f9a35bf1e9d76dd724..1bc79b487895b7a75463868505c3a596
  WebRTCInterfaceMonitoringViaNWEnabled:
    type: bool
    status: internal
-@@ -8290,6 +8430,15 @@ WebTransportEnabled:
+@@ -8290,6 +8440,15 @@ WebTransportEnabled:
    disableInLockdownMode: true
    securityOverridableValues: [ false ]
  
@@ -50779,10 +50796,56 @@ index e796f41beeb9c28d0e6217675f25942ed52f45b5..b114023cfc63105b887395b748d6a75c
          return;
      }
 diff --git a/Source/WebCore/page/DragController.cpp b/Source/WebCore/page/DragController.cpp
-index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..e149df157a2ce0d3709cbd9fe6126f7fdab78732 100644
+index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..82a9454b6b32870617b3180f60491afdab41fa3f 100644
 --- a/Source/WebCore/page/DragController.cpp
 +++ b/Source/WebCore/page/DragController.cpp
-@@ -429,6 +429,11 @@ static RefPtr<Element> elementUnderMouse(Document& documentUnderMouse, const Int
+@@ -316,6 +316,12 @@ DragEventTargetData DragController::performDragOperation(DragData&& dragData, Lo
+     if (!operationForLoad(dragData))
+         return { DragEventHandled::No };
+ 
++#if USE(SUMMIT)
++    // The host opens them, and the page stays (summit#1069).
++    if (dragData.containsFiles() && frame.settings().leaveDroppedFilesToHostSummit())
++        return { DragEventHandled::No };
++#endif
++
+     auto urlString = dragData.asURL();
+     if (urlString.isEmpty() || URL { urlString.impl() }.protocolIsJavaScript())
+         return { DragEventHandled::No };
+@@ -388,6 +394,14 @@ void DragController::disallowFileAccessIfNeeded(DragData& dragData)
+ 
+ static RefPtr<HTMLInputElement> asFileInput(Node& node)
+ {
++#if USE(SUMMIT)
++    // Its button, and the button's label (a text right in the button's shadow tree), belong to the field.
++    for (RefPtr current = &node; current; current = current->isInUserAgentShadowTree() ? current->containingShadowRoot()->host() : nullptr) {
++        if (RefPtr input = dynamicDowncast<HTMLInputElement>(*current); input && input->isFileUpload())
++            return input;
++    }
++    return nullptr;
++#else
+     RefPtr inputElement = dynamicDowncast<HTMLInputElement>(node);
+     if (!inputElement)
+         return nullptr;
+@@ -397,6 +411,7 @@ static RefPtr<HTMLInputElement> asFileInput(Node& node)
+         inputElement = dynamicDowncast<HTMLInputElement>(inputElement->shadowHost());
+ 
+     return inputElement && inputElement->isFileUpload() ? inputElement : nullptr;
++#endif
+ }
+ 
+ NODELETE static bool isEnabledColorInput(Node& node)
+@@ -425,10 +440,21 @@ static RefPtr<Element> elementUnderMouse(Document& documentUnderMouse, const Int
+     if (!node)
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    // Before the step out of a shadow tree below: the field itself may be in one of the page's.
++    if (RefPtr fileInput = asFileInput(*node))
++        return fileInput;
++#endif
++
+     // FIXME: Use parentElementInComposedTree here.
      RefPtr element = dynamicDowncast<Element>(*node);
      if (!element)
          element = node->parentElement();
@@ -50794,7 +50857,7 @@ index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..e149df157a2ce0d3709cbd9fe6126f7f
      RefPtr host = element->shadowHost();
      return host ? host : element;
  }
-@@ -552,6 +557,11 @@ std::optional<DragOperation> DragController::operationForLoad(const DragData& dr
+@@ -552,6 +578,11 @@ std::optional<DragOperation> DragController::operationForLoad(const DragData& dr
      RefPtr localMainFrame = m_page->localMainFrame();
      if (!localMainFrame)
          return std::nullopt;
@@ -50806,7 +50869,23 @@ index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..e149df157a2ce0d3709cbd9fe6126f7f
      RefPtr document = localMainFrame->documentAtPoint(dragData.clientPosition());
  
      bool pluginDocumentAcceptsDrags = false;
-@@ -1816,10 +1826,20 @@ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndi
+@@ -631,8 +662,14 @@ bool DragController::concludeEditDrag(const DragData& dragData)
+         // fileInput should be the element we hit tested for, unless it was made
+         // display:none in a drop event handler.
+         ASSERT(fileInput == element || !fileInput->renderer());
+-        if (fileInput->isDisabledFormControl())
++        if (fileInput->isDisabledFormControl()) {
++#if USE(SUMMIT)
++            // Nothing happens: that was no wish to open the files.
++            return true;
++#else
+             return false;
++#endif
++        }
+ 
+         return fileInput->receiveDroppedFiles(dragData);
+     }
+@@ -1816,10 +1853,20 @@ std::pair<DragImage, RefPtr<TextIndicator>> DragController::dragImageAndTextIndi
  
  #if !PLATFORM(COCOA) && !(PLATFORM(WIN) && USE(CAIRO))
  
@@ -213229,10 +213308,10 @@ index 0000000000000000000000000000000000000000..ae42be9bb1d9de8aaae75aabd70c0307
 +}
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitView.h b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..69b2a90b98715b09e2517cff1a61cd74d70aec23
+index 0000000000000000000000000000000000000000..58fc3faf4c61aa28678e41837b711c4529dcfe9c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitView.h
-@@ -0,0 +1,908 @@
+@@ -0,0 +1,916 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -213656,7 +213735,13 @@ index 0000000000000000000000000000000000000000..69b2a90b98715b09e2517cff1a61cd74
 +    // "picture-in-picture": the page asks for its video in the host's window,
 +    // after a click; answer with EnterPictureInPicture and the token in
 +    // "detail", or RefusePictureInPicture. The strings come from the page.
-+    B_WEBKIT_PAGE_NOTICE = 'wpnt'
++    B_WEBKIT_PAGE_NOTICE = 'wpnt',
++    // Files were dropped on the view and the page did not take them, with the
++    // page setting droppedFilesToHost (Summit #1069): "view" and "path"
++    // (strings, in the drag's order), as the view was given them. The page
++    // stays; the host opens them, in new tabs.
++#define B_WEBKIT_HAS_FILES_NOT_TAKEN 1
++    B_WEBKIT_FILES_NOT_TAKEN = 'wfnt'
 +};
 +#define B_WEBKIT_HAS_PAGE_NOTICES 1
 +#define B_WEBKIT_HAS_DIALOG_WAITING 1
@@ -213984,7 +214069,9 @@ index 0000000000000000000000000000000000000000..69b2a90b98715b09e2517cff1a61cd74
 +    // preload no media, off by default), middleClickAutoscroll (bool: a middle
 +    // click on the page, not on a link or a text field, starts scrolling it
 +    // by the pointer's distance until any click, key or wheel; off by
-+    // default). Unknown fields, wrong types and invalid values reject
++    // default), droppedFilesToHost (bool: files that the page does not take
++    // are not opened in its place but handed to the host, as
++    // B_WEBKIT_FILES_NOT_TAKEN; off by default). Unknown fields, wrong types and invalid values reject
 +    // the whole update. B_OK means queued; a closed view ignores it. Any thread.
 +    // Disabling JavaScript affects page scripts; host inspection remains available.
 +    status_t SetPageSettings(const BMessage&);
@@ -214143,10 +214230,10 @@ index 0000000000000000000000000000000000000000..69b2a90b98715b09e2517cff1a61cd74
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..c9ecb7ca6bdff6164a571cd992273346e9fdc95c
+index 0000000000000000000000000000000000000000..8802660882f8db382274471344a79ecab31f47da
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
-@@ -0,0 +1,1827 @@
+@@ -0,0 +1,1830 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +// BWebKitView's embedding interfaces (WebKitEmbedding.h): user scripts,
@@ -215393,7 +215480,7 @@ index 0000000000000000000000000000000000000000..c9ecb7ca6bdff6164a571cd992273346
 +        { "httpsFirst", B_BOOL_TYPE }, { "networkPrediction", B_BOOL_TYPE },
 +        { "deviceAPIs", B_BOOL_TYPE }, { "webrtcIPPolicy", B_INT32_TYPE },
 +        { "shiftContextMenu", B_BOOL_TYPE }, { "leanLoading", B_BOOL_TYPE },
-+        { "middleClickAutoscroll", B_BOOL_TYPE }
++        { "middleClickAutoscroll", B_BOOL_TYPE }, { "droppedFilesToHost", B_BOOL_TYPE }
 +    };
 +    int32 supplied = 0;
 +    for (const auto& field : fields) {
@@ -215510,6 +215597,9 @@ index 0000000000000000000000000000000000000000..c9ecb7ca6bdff6164a571cd992273346
 +    if (settings.FindBool("middleClickAutoscroll", &enabled) == B_OK)
 +        preferences->setMiddleClickAutoscrollSummit(enabled);
 +#endif
++    // Files the page does not take: B_WEBKIT_FILES_NOT_TAKEN (#1069).
++    if (settings.FindBool("droppedFilesToHost", &enabled) == B_OK)
++        preferences->setLeaveDroppedFilesToHostSummit(enabled);
 +    page.setPreferences(preferences);
 +    if (settings.FindString("userAgent", &value) == B_OK)
 +        page.setCustomUserAgent(String::fromUTF8(value));
@@ -276986,7 +277076,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..9ff2545cbc9b7019a73118150850e1ea
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..2dc13918f546192af62845edbfe0221decad0060 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f167044adb 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -277388,7 +277478,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..2dc13918f546192af62845edbfe0221d
 +    // process may only navigate to a file it was given read access to, as GTK
 +    // grants here; wait for the grant so the navigation does not race it.
 +    URL url { dragData.asURL().releaseImpl() };
-+    if (url.protocolIsFile()) {
++    if (url.protocolIsFile() && !protect(preferences())->leaveDroppedFilesToHostSummit()) {
 +        protect(legacyMainFrameProcess())->assumeReadAccessToBaseURL(*this, url.string(), [weakThis = WeakPtr { *this }, dragData = WTF::move(dragData), sandboxExtensionHandle = WTF::move(sandboxExtensionHandle), sandboxExtensionsForUpload = WTF::move(sandboxExtensionsForUpload)] () mutable {
 +            RefPtr protectedThis = weakThis.get();
 +            if (!protectedThis || !protectedThis->m_mainFrame)
@@ -294904,10 +294994,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f976418d3359f06af0a2c64974f881b1b09b44f
+index 0000000000000000000000000000000000000000..fd2d7c00f345300b3fc4a91ed5ce9c7dc7d52e4b
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4791 @@
+@@ -0,0 +1,4799 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -298200,6 +298290,13 @@ index 0000000000000000000000000000000000000000..4f976418d3359f06af0a2c64974f881b
 +        reply.AddUInt32("operation", static_cast<uint32_t>(operation));
 +        m_dropSource.SendMessage(&reply, static_cast<BHandler*>(nullptr), 0);
 +    }
++    // The files are those of the drop as this process got it, never names from the page (summit#1069).
++    if (auto files = std::exchange(m_dropFiles, { }); !handled && !files.isEmpty() && protect(m_page->preferences())->leaveDroppedFilesToHostSummit()) {
++        BMessage message(B_WEBKIT_FILES_NOT_TAKEN);
++        for (auto& file : files)
++            message.AddString("path", makeUTF8CString(file).legacyCStringPointer());
++        sendToHostHaiku(m_state, message);
++    }
 +    m_dropSource = { };
 +    m_dropSession = 0;
 +    m_dragFiles.clear();
@@ -298955,6 +299052,7 @@ index 0000000000000000000000000000000000000000..4f976418d3359f06af0a2c64974f881b
 +            message.FindMessenger("source", &m_dropSource);
 +            m_dropSession = message.GetUInt64("session", 0);
 +            m_dropScreenPoint = screen;
++            m_dropFiles = m_dragFiles;
 +#if USE(SUMMIT) && OS(HAIKU)
 +            // The page can read a file that the network process does not see (summit#997).
 +            // These come from the drag of another program, never from the page.
@@ -300829,10 +300927,10 @@ index 0000000000000000000000000000000000000000..9f910990a21d3d38145e956659e00157
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d3d1658f17a7eb672046b25e6e7fe20045f7b4a
+index 0000000000000000000000000000000000000000..4b94357c6cf700902418e80b7a6b77be911b2a57
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,283 @@
+@@ -0,0 +1,285 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -301084,6 +301182,8 @@ index 0000000000000000000000000000000000000000..6d3d1658f17a7eb672046b25e6e7fe20
 +    uint32_t m_buttons { 0 };
 +    // Destination contents and reply address, owned by WebKit's main thread.
 +    Vector<String> m_dragFiles;
++    // The files of the drop the web process has yet to answer (summit#1069).
++    Vector<String> m_dropFiles;
 +    WebCore::PasteboardCustomData m_dragData;
 +    OptionSet<WebCore::DragOperation> m_dragOperations;
 +    BMessenger m_dropSource;
