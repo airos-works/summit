@@ -12,6 +12,23 @@
 namespace {
 namespace fs = std::filesystem;
 
+bool EnableFeature(WebKitWebView* view, const std::string& identifier)
+{
+    auto* settings = webkit_web_view_get_settings(view);
+    auto* features = webkit_settings_get_all_features();
+    bool enabled = false;
+    for (gsize i = 0; i < webkit_feature_list_get_length(features); ++i) {
+        auto* feature = webkit_feature_list_get(features, i);
+        if (g_strcmp0(webkit_feature_get_identifier(feature), identifier.c_str()))
+            continue;
+        webkit_settings_set_feature_enabled(settings, feature, TRUE);
+        enabled = webkit_settings_get_feature_enabled(settings, feature);
+        break;
+    }
+    webkit_feature_list_unref(features);
+    return enabled;
+}
+
 struct Page {
     WebKitWebView* view;
     bool loaded = false;
@@ -109,12 +126,23 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "Usage: summit-web-tests tests/engine/web\n");
         return 2;
     }
+    const auto directory = fs::absolute(argv[1]);
     std::vector<fs::path> tests;
-    for (const auto& entry : fs::directory_iterator(fs::absolute(argv[1]))) {
-        const auto& path = entry.path();
-        if (entry.is_regular_file() && (path.extension() == ".js"
-            || (path.extension() == ".html" && !path.string().ends_with("-ref.html"))))
-            tests.push_back(path);
+    auto collect = [&](const fs::path& folder) {
+        for (const auto& entry : fs::directory_iterator(folder)) {
+            const auto& path = entry.path();
+            if (entry.is_regular_file() && (path.extension() == ".js"
+                || (path.extension() == ".html" && !path.string().ends_with("-ref.html"))))
+                tests.push_back(path);
+        }
+    };
+    collect(directory);
+    const auto features = directory / "features";
+    if (fs::is_directory(features)) {
+        for (const auto& entry : fs::directory_iterator(features)) {
+            if (entry.is_directory())
+                collect(entry.path());
+        }
     }
     if (tests.empty()) {
         std::fprintf(stderr, "No web tests found\n");
@@ -131,9 +159,15 @@ int main(int argc, char** argv)
     g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();
     unsigned failed = 0;
     for (auto& path : tests) {
-        const auto name = path.filename().string();
+        const auto name = path.lexically_relative(directory).string();
         g_autoptr(WebKitWebView) view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
             "display", display, "network-session", session, nullptr));
+        if (path.parent_path().parent_path() == features
+            && !EnableFeature(view, path.parent_path().filename().string())) {
+            std::fprintf(stderr, "FAIL %s feature unavailable\n", name.c_str());
+            ++failed;
+            continue;
+        }
         auto* platformView = webkit_web_view_get_wpe_view(view);
         wpe_view_resized(platformView, 640, 480);
         wpe_view_map(platformView);

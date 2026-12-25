@@ -18,6 +18,12 @@ The runner opens a fresh view for each case in this directory.
 * A JavaScript file runs synchronously in a blank page. Throw an exception
   on failure. Keep the scripts compatible with the standalone `jsc` shell.
 
+For a case that requires a WPE feature, put it under
+`features/<identifier>/`, for example `features/MoveBefore/`. When running the
+suite from this directory the runner enables that feature on the case's view.
+An unavailable feature fails the test. Browser defaults and other test views
+are unchanged.
+
 The executable also accepts a different local test directory as its sole
 argument. A missing or empty directory, a failed case, a timeout or a web
 process exit makes the command fail.

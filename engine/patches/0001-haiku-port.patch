@@ -41212,7 +41212,7 @@ index 624fb5b85a5aeea5c069e0c48c738e2eaee68281..98f704405fbb5de03622631735d6831e
  }
  
 diff --git a/Source/WebCore/dom/ContainerNode.cpp b/Source/WebCore/dom/ContainerNode.cpp
-index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..c216bd09d8168963c3a1bbcbfd67b5c9d0746e74 100644
+index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..aae43a23a8312d426f10382739a8385f7a3d36f3 100644
 --- a/Source/WebCore/dom/ContainerNode.cpp
 +++ b/Source/WebCore/dom/ContainerNode.cpp
 @@ -723,6 +723,15 @@ static inline ExceptionOr<void> checkPreReplacementValidity(ContainerNode& newPa
@@ -41271,6 +41271,55 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..c216bd09d8168963c3a1bbcbfd67b5c9
      uint64_t beforeScriptExecutionCount = ScriptController::scriptExecutionCount();
  
      NodeVector targets;
+@@ -1582,6 +1617,12 @@ static void runMovingStepsForShadowIncludingInclusiveDescendants(Node& root, Con
+                 CustomElementReactionQueue::enqueueConnectedMoveCallbackIfNeeded(*element);
+         }
+         inclusiveDescendant->movingSteps(movingType, oldParent, subtreeRoot);
++#if USE(SUMMIT)
++        // Slot direction depends on the new assignment, including when a slot
++        // leaves its shadow tree and starts displaying its fallback content.
++        if (RefPtr slot = dynamicDowncast<HTMLSlotElement>(*inclusiveDescendant); slot && movingType.didRemoveFromOldTreeScope)
++            slot->updateEffectiveTextDirection();
++#endif
+ 
+         if (RefPtr shadowRoot = inclusiveDescendant->shadowRoot())
+             runMovingStepsForShadowIncludingInclusiveDescendants(*shadowRoot, oldParent, subtreeRoot, newParentIsConnected, { });
+@@ -1678,7 +1719,19 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+             node.setParentNode(nullptr);
+         }
+ 
++#if USE(SUMMIT)
++        // Resolve the old tree while the moved slots are actually absent. This
++        // also lets another slot with the same name take over in tree order.
++        if (RefPtr oldRoot = oldParent->containingShadowRoot()) {
++            oldRoot->resolveSlotsBeforeNodeInsertionOrRemoval();
++            for (RefPtr current = &node; current; current = NodeTraversal::next(*current, &node)) {
++                if (RefPtr slot = dynamicDowncast<HTMLSlotElement>(*current))
++                    oldRoot->removeSlotElementByName(slot->attributeWithoutSynchronization(HTMLNames::nameAttr), *slot, *oldParent);
++            }
++        }
++#else
+         // FIXME(281223): Handle slot assignments and live ranges.
++#endif
+ 
+         insertionChildChange.emplace(makeChildChangeForMoveInsertion(*this, node, refChild.get()));
+         {
+@@ -1692,6 +1745,15 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+             InspectorInstrumentation::didInsertDOMNode(protect(document()), node);
+ 
+             node.setTreeScopeRecursivelyToMatch(*this);
++#if USE(SUMMIT)
++            if (RefPtr newRoot = containingShadowRoot()) {
++                newRoot->resolveSlotsBeforeNodeInsertionOrRemoval();
++                for (RefPtr current = &node; current; current = NodeTraversal::next(*current, &node)) {
++                    if (RefPtr slot = dynamicDowncast<HTMLSlotElement>(*current))
++                        newRoot->addSlotElementByName(slot->attributeWithoutSynchronization(HTMLNames::nameAttr), *slot);
++                }
++            }
++#endif
+         }
+         node.updateAncestorConnectedSubframeCountForInsertion();
+         ChildListMutationScope(*this).childAdded(node);
 diff --git a/Source/WebCore/dom/ContainerNodeAlgorithms.cpp b/Source/WebCore/dom/ContainerNodeAlgorithms.cpp
 index e7ca8bf3275e337bafad878b277e7717ac37ddca..79d4a8a524e9aa48f6b5d311a947c9359f7c3598 100644
 --- a/Source/WebCore/dom/ContainerNodeAlgorithms.cpp
