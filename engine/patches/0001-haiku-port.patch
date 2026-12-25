@@ -80527,10 +80527,10 @@ index 0000000000000000000000000000000000000000..e08d8096f7fd49e61b5add653b9a46e0
 +}
 diff --git a/Source/WebCore/platform/graphics/haiku/ElementAudioSourceHaiku.h b/Source/WebCore/platform/graphics/haiku/ElementAudioSourceHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..ba15278abfa2d70af991227592b30be59b04d13d
+index 0000000000000000000000000000000000000000..37b4ab8f97ecc14584a75063c7dcd92479319dbc
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/ElementAudioSourceHaiku.h
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,182 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -80542,7 +80542,13 @@ index 0000000000000000000000000000000000000000..ba15278abfa2d70af991227592b30be5
 +
 +#pragma once
 +
-+#if ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && USE(SUMMIT)
++// The Media Source player is built for Windows too, where there is no Media Kit
++// and its sound does not go through Web Audio yet.
++#if ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && USE(SUMMIT) && OS(HAIKU)
++#define HAVE_ELEMENT_AUDIO_SOURCE_HAIKU 1
++#endif
++
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +
 +#include "AudioBus.h"
 +#include "AudioChannel.h"
@@ -80706,7 +80712,7 @@ index 0000000000000000000000000000000000000000..ba15278abfa2d70af991227592b30be5
 +
 +} // namespace WebCore
 +
-+#endif // ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && USE(SUMMIT)
++#endif // HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 diff --git a/Source/WebCore/platform/graphics/haiku/FloatPointHaiku.cpp b/Source/WebCore/platform/graphics/haiku/FloatPointHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..0f50898e27a44e9d6fededd9284b9880a9f9d9d9
@@ -91906,7 +91912,7 @@ index 0000000000000000000000000000000000000000..55b6bbd7e25a02537024e1a2ee320d13
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f03d136390
+index 0000000000000000000000000000000000000000..324003f5d44d95b8b2aad92dde3e9ff604947bc0
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 @@ -0,0 +1,3947 @@
@@ -93701,7 +93707,7 @@ index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f0
 +
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +    void setTabAudioEndpoint(RefPtr<TabAudioEndpoint>&& endpoint) { m_tabAudioEndpoint = WTF::move(endpoint); }
-+#if ENABLE(WEB_AUDIO)
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +    void setElementAudio(Ref<ElementAudioSourceHaiku>&& source) { m_elementAudio = WTF::move(source); }
 +#endif
 +#endif
@@ -94134,7 +94140,7 @@ index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f0
 +        auto& renderer = *static_cast<HaikuMSEAudioRenderer*>(cookie);
 +        renderer.fill(static_cast<uint8_t*>(buffer), size);
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
-+#if ENABLE(WEB_AUDIO)
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +        if (renderer.m_elementAudio)
 +            renderer.m_elementAudio->take(buffer, size, format, renderer.m_muted ? 0.f : renderer.m_volume.load());
 +#endif
@@ -94239,7 +94245,7 @@ index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f0
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +    RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
 +    TabAudioEndpoint::Writer m_tabAudioWriter;
-+#if ENABLE(WEB_AUDIO)
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +    RefPtr<ElementAudioSourceHaiku> m_elementAudio;
 +#endif
 +#endif
@@ -94572,7 +94578,7 @@ index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f0
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +        if (RefPtr player = m_player.get())
 +            m_audioRenderer->setTabAudioEndpoint(player->tabAudioEndpoint());
-+#if ENABLE(WEB_AUDIO)
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +        m_audioRenderer->setElementAudio(m_elementAudio.copyRef());
 +#endif
 +#endif
@@ -94683,7 +94689,7 @@ index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f0
 +    };
 +    hooks.endTrack = [this](unsigned track) { if (track) audioRenderer().setEndOfStream(); else videoRenderer().setEndOfStream(); };
 +    hooks.reset = [this](double position) { dashReset(position); };
-+#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +    m_dashLoader->setOriginsChanged([source = m_elementAudio.copyRef()] { source->originsChanged(); });
 +#endif
 +    hooks.changed = [this] { dashChanged(); };
@@ -95859,7 +95865,7 @@ index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f0
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..85f1cb9b7a29c154b68939ea32e2f554cd394123
+index 0000000000000000000000000000000000000000..1da12bb9c53382af4c0ff64446975cee89175e22
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
 @@ -0,0 +1,471 @@
@@ -96135,7 +96141,7 @@ index 0000000000000000000000000000000000000000..85f1cb9b7a29c154b68939ea32e2f554
 +    // The video element goes full screen as an element (FULLSCREEN_API).
 +    bool supportsFullscreen() const final { return true; }
 +    std::optional<bool> isCrossOrigin(const SecurityOrigin&) const final;
-+#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +    AudioSourceProvider* audioSourceProvider() final { return m_elementAudio.ptr(); }
 +#endif
 +    bool hasAudio() const final;
@@ -96195,7 +96201,7 @@ index 0000000000000000000000000000000000000000..85f1cb9b7a29c154b68939ea32e2f554
 +
 +    ThreadSafeWeakPtr<MediaPlayer> m_player;
 +    RefPtr<MediaSourcePrivateHaiku> m_mediaSourcePrivate;
-+#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++#if HAVE(ELEMENT_AUDIO_SOURCE_HAIKU)
 +    const Ref<ElementAudioSourceHaiku> m_elementAudio { ElementAudioSourceHaiku::create() };
 +#endif
 +    std::unique_ptr<HaikuMSEVideoRenderer> m_videoRenderer;
