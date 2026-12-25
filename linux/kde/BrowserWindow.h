@@ -527,6 +527,9 @@ private:
     void installPins(QWidget* sections);
     bool pinsShown() const;
     bool isPinTree(const QObject* viewport) const;
+    QWidget* pinTreeView() const;
+    uint64_t loadedPinAt(QPoint) const; // for its card
+    QRect pinRowRect(const summit::desktop::Tab&) const;
     void pinsChanged() override;
     void updatePinsSoon();
     void updatePin(const summit::desktop::Tab&);

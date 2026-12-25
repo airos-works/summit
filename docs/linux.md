@@ -1748,6 +1748,8 @@ Return opens a pin.
 - Dragging: nothing moves before the drop. A line or a frame shows the place
   that `summit::PinDropAt` gives, a closed folder opens after a moment, and the
   sidebar scrolls while the pointer is held at its end.
+- A pin whose page is loaded has the tabs' preview card; the others have a
+  tooltip.
 
 ## Keyboard shortcuts (#642)
 

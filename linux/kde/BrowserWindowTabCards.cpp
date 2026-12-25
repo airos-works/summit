@@ -177,11 +177,15 @@ struct BrowserWindow::CardWidgets final : QObject {
         case QEvent::MouseMove:
         case QEvent::HoverMove:
             if (object == bar) {
-                const QPoint at = bar->mapFromGlobal(QCursor::pos());
-                const int index = type == QEvent::MouseMove ? bar->tabAt(static_cast<QMouseEvent*>(event)->position().toPoint())
-                    : type == QEvent::HoverMove              ? bar->tabAt(static_cast<QHoverEvent*>(event)->position().toPoint())
-                                                             : bar->tabAt(at);
-                hover(index >= 0 ? bar->tabData(index).toULongLong() : 0);
+                const QPoint at = type == QEvent::MouseMove ? static_cast<QMouseEvent*>(event)->position().toPoint()
+                    : type == QEvent::HoverMove              ? static_cast<QHoverEvent*>(event)->position().toPoint()
+                                                             : bar->mapFromGlobal(QCursor::pos());
+                // (A group's header is a part of its first tab.)
+                const int index = bar->tabAt(at);
+                hover(index >= 0 && window->tabRow(index).contains(at) ? bar->tabData(index).toULongLong() : 0);
+            } else if (window->isPinTree(object)) {
+                const auto* tree = static_cast<QWidget*>(object);
+                hover(window->loadedPinAt(type == QEvent::MouseMove ? static_cast<QMouseEvent*>(event)->position().toPoint() : tree->mapFromGlobal(QCursor::pos())));
             } else
                 hover(object->property("summitTab").toULongLong());
             break;
@@ -195,8 +199,10 @@ struct BrowserWindow::CardWidgets final : QObject {
             window->closeTabCard(true);
             break;
         case QEvent::ToolTip:
-            // The card says what the tab's tooltip would.
-            return wanted();
+            // The card says what the tab's tooltip would. (A pin that is not
+            // loaded has no card.)
+            return wanted() && (object == bar || (window->isPinTree(object) ? window->loadedPinAt(static_cast<QHelpEvent*>(event)->pos())
+                                                                            : object->property("summitTab").toULongLong()));
         default:
             break;
         }
@@ -223,6 +229,8 @@ void BrowserWindow::installTabCards(QTabBar* bar)
     m_cards->bar = bar;
     bar->setMouseTracking(true);
     bar->installEventFilter(m_cards);
+    if (auto* pins = pinTreeView())
+        pins->installEventFilter(m_cards);
     // The card opened for the keyboard goes with its focus.
     connect(qApp, &QApplication::focusChanged, m_cards, [this](QWidget*, QWidget* now) {
         if (m_cards->focused && (!now || !m_cards->card->isAncestorOf(now)))
@@ -361,6 +369,8 @@ void BrowserWindow::updateTabCard()
     if (index >= 0 && cards->bar->isTabVisible(index)) {
         const QRect place = tabRow(index);
         at = QRect(cards->bar->mapTo(this, place.topLeft()), place.size());
+    } else if (const QRect row = pinRowRect(*tab); row.isValid()) {
+        at = row;
     } else {
         for (auto* tile : m_pinnedGrid->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
             if (tile->property("summitTab").toULongLong() == cards->shown)

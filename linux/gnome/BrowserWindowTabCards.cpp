@@ -178,7 +178,12 @@ void BrowserWindow::tabHovered(GtkWidget* container, double x, double y, GdkModi
         return;
     GtkWidget* widget = TabWidgetAt(container, x, y);
     Tab* tab = widget ? tabForPage(PageOfWidget(widget)) : nullptr;
-    const bool wanted = browser().profile().tabPreferences.hoverCards && fModel->type() == "normal";
+    bool wanted = browser().profile().tabPreferences.hoverCards && fModel->type() == "normal";
+    // A pin's row or tile has one while its page is loaded, else its tooltip.
+    if (!widget && (widget = pinWidgetAt(container, x, y))) {
+        tab = pinTabOf(widget);
+        wanted = wanted && tab && !tab->unloaded();
+    }
     // The card says what the tab's tooltip would.
     if (widget)
         gtk_widget_set_has_tooltip(widget, !wanted);
@@ -265,6 +270,8 @@ void BrowserWindow::showTabCard(uint64_t id, bool focus)
     GtkWidget* container = vertical ? fTabSidebar : fTabBar;
     AdwTabPage* page = tab->interfaceData ? adw_tab_view_get_page(ADW_TAB_VIEW(fTabView), GTK_WIDGET(tab->interfaceData)) : nullptr;
     GtkWidget* widget = page ? TabWidgetOf(container, page) : nullptr;
+    if (!widget)
+        widget = pinWidgetOf(*tab);
     // The next tab's card is this one, moved, unless its size changes: a
     // popover on the screen does not get smaller, and may close when it grows.
     const bool resized = fCards->popover

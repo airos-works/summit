@@ -445,6 +445,25 @@ bool BrowserWindow::selectPin(gpointer item)
     return true;
 }
 
+GtkWidget* BrowserWindow::pinWidgetAt(GtkWidget* container, double x, double y) const
+{
+    auto* widget = fPinItems ? gtk_widget_pick(container, x, y, GTK_PICK_DEFAULT) : nullptr;
+    while (widget && widget != container && !PinOf(widget))
+        widget = gtk_widget_get_parent(widget);
+    return widget && widget != container ? widget : nullptr;
+}
+
+Tab* BrowserWindow::pinTabOf(GtkWidget* widget) const
+{
+    return IsFolder(widget) ? nullptr : fModel->tabOfPin(PinOf(widget));
+}
+
+GtkWidget* BrowserWindow::pinWidgetOf(const Tab& tab) const
+{
+    const auto found = tab.pinID().empty() ? fPinWidgets.end() : fPinWidgets.find(tab.pinID());
+    return found == fPinWidgets.end() ? nullptr : found->second;
+}
+
 GtkWidget* BrowserWindow::pinOfPage(AdwTabPage* page) const
 {
     const Tab* tab = fPinItems && page && adw_tab_page_get_pinned(page) ? tabForPage(page) : nullptr;

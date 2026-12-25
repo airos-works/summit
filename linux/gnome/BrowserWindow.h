@@ -252,6 +252,10 @@ private:
     bool bindFavorites();
     bool selectPin(gpointer item);
     GtkWidget* pinOfPage(AdwTabPage*) const;
+    // For the card of a loaded pin.
+    GtkWidget* pinWidgetAt(GtkWidget* container, double x, double y) const;
+    summit::desktop::Tab* pinTabOf(GtkWidget*) const;
+    GtkWidget* pinWidgetOf(const summit::desktop::Tab&) const;
     bool isPinOfPage(gpointer item, AdwTabPage*) const;
     void openPin(GtkWidget*);
     void closePin(const std::string& id);

@@ -441,7 +441,26 @@ void BrowserWindow::installPins(QWidget* sections)
 
 bool BrowserWindow::pinsShown() const { return m_pins && m_model && m_model->pinsOn() && tabStrip()->shape() == QTabBar::RoundedWest; }
 
+QWidget* BrowserWindow::pinTreeView() const { return m_pins ? m_pins->tree->viewport() : nullptr; }
 bool BrowserWindow::isPinTree(const QObject* viewport) const { return m_pins && viewport == m_pins->tree->viewport(); }
+
+// The tab of the pin at that place of the tree while its page is loaded, else 0.
+uint64_t BrowserWindow::loadedPinAt(QPoint point) const
+{
+    const auto* item = m_pins->tree->at(point);
+    const Tab* tab = item && !item->folder ? m_model->tabOfPin(item->id) : nullptr;
+    return tab && !tab->unloaded() ? tab->id() : 0;
+}
+
+// The tab's row among the pins, in the window; not valid: it has none.
+QRect BrowserWindow::pinRowRect(const Tab& tab) const
+{
+    if (!m_pins || tab.pinID().empty() || !m_pins->tree->isVisible())
+        return {};
+    const auto* item = m_pins->tree->find(tab.pinID());
+    const QRect row = item ? m_pins->tree->visualItemRect(item) : QRect();
+    return row.isValid() ? QRect(m_pins->tree->viewport()->mapTo(this, row.topLeft()), row.size()) : QRect();
+}
 
 void BrowserWindow::updatePinsSoon()
 {
@@ -574,7 +593,7 @@ void BrowserWindow::fillPin(const Window::PinRow& row)
         button->setToolTip(tip);
         button->setAccessibleName(says);
         button->setChecked(shown || (row.folder && m_model->folderHasSelected(row.id)));
-        button->setProperty("summitTab", QVariant::fromValue<qulonglong>(tab ? tab->id() : 0));
+        button->setProperty("summitTab", QVariant::fromValue<qulonglong>(tab && !tab->unloaded() ? tab->id() : 0));
         button->update();
         return;
     }
