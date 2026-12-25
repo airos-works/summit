@@ -68,6 +68,15 @@ bool KeepsName(const std::filesystem::path& path)
     return std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error)) && !std::filesystem::file_size(path, error) && !error;
 }
 
+// Another download would else take it, and write over what has arrived.
+void KeepName(const Downloads::Item& item)
+{
+    if (item.held || item.record.path.empty())
+        return;
+    if (const int file = ::open(item.record.path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0666); file >= 0)
+        ::close(file);
+}
+
 } // namespace
 
 namespace {
@@ -158,6 +167,8 @@ void Downloads::load(const std::filesystem::path& file)
                 item->record.interrupted = true;
             if (item->record.state != State::Failed)
                 item->record.state = State::Paused;
+            // Summit may have ended without a chance to (a crash).
+            KeepName(*item);
         } else if (item->record.state == State::Active || item->record.state == State::Paused) {
             // It cannot be continued: it is shown as stopped, to be started again.
             item->record.partial = item->record.interrupted = false;
@@ -309,7 +320,10 @@ void Downloads::watch(WebKitDownload* download)
         item->record.received = item->before + webkit_download_get_received_data_length(download);
         if (auto* response = webkit_download_get_response(download)) {
             guint64 length = webkit_uri_response_get_content_length(response);
+            const bool known = item->record.expected > 0;
             item->record.expected = length ? static_cast<int64_t>(item->before + length) : -1;
+            if (!known && length)
+                self->save(); // for the list after a crash
             if (const char* uri = webkit_uri_response_get_uri(response))
                 item->record.url = uri;
         }
@@ -339,10 +353,7 @@ void Downloads::watch(WebKitDownload* download)
         if (arrived) {
             item->record.partial = true;
             item->record.received = arrived;
-            // Its name stays taken.
-            if (!item->held && !item->record.path.empty())
-                if (const int file = ::open(item->record.path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0666); file >= 0)
-                    ::close(file);
+            KeepName(*item);
         }
         if (arrived && (pausing || self->fBrowser.fQuitting)) {
             item->record.state = State::Paused;
@@ -429,6 +440,13 @@ uint64_t Downloads::stopped(WebKitDownload* download, const std::string& why)
 std::string Downloads::destination(WebKitDownload* download, const std::filesystem::path& target, bool overwrite)
 {
     auto* item = itemFor(download);
+    // The person let it take the place of an unfinished one's file.
+    for (const auto& other : fItems)
+        if (overwrite && other.get() != item && !other->download && other->record.partial && other->record.path == target.string()) {
+            discard(*other);
+            other->record.state = State::Failed;
+            other->record.error = "Another file was saved in its place";
+        }
     const bool direct = fBrowser.networkWrites(target);
     if (!item || (!item->isPrivate && direct))
         return target.string();
@@ -613,7 +631,8 @@ void Downloads::draggedAway(uint64_t id) const
 
 double Downloads::fraction(const Item& item) const
 {
-    return summit::DownloadFraction(item.record.received, item.record.expected);
+    // (Of unknown size: a bar that moves by itself is for one that runs.)
+    return item.record.state != State::Active && item.record.expected <= 0 ? 0 : summit::DownloadFraction(item.record.received, item.record.expected);
 }
 
 void Downloads::cancel(uint64_t id)
