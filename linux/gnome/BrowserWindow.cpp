@@ -6546,12 +6546,12 @@ void BrowserWindow::fillMainMenus()
     updateZoomRow();
     fillSpacesMenu();
     g_menu_remove_all(fPageOffersMenu);
-    if (gtk_widget_get_visible(fFeed))
+    if (fFeed && gtk_widget_get_visible(fFeed))
         g_menu_append(fPageOffersMenu, "Feeds of This Page…", "win.feed");
-    if (gtk_widget_get_visible(fOnion))
+    if (fOnion && gtk_widget_get_visible(fOnion))
         g_menu_append(fPageOffersMenu, "Open .onion Address", "win.onion-location");
     g_menu_remove_all(fVpnMenu);
-    if (gtk_widget_get_visible(fVpn))
+    if (fVpn && gtk_widget_get_visible(fVpn))
         g_menu_append(fVpnMenu, "VPN…", "win.vpn");
     if (fSendPageMenu) {
         g_menu_remove_all(fSendPageMenu);
