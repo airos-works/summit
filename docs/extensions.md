@@ -608,7 +608,7 @@ and the [reading light test](windows.md#testing-extensions).
   yet, and calls that need it are answered with an error. `debugger`, `proxy`,
   `geolocation`, `tabCapture` and `desktopCapture` are not given to it at all
   (`extensionPermissionState()`), nor are local files. It also displays Firefox data collection
-  declarations. It rejects other required permissions before installation.
+  declarations.
   Permission approval alone doesn't implement every method in a namespace.
 * The offer on a store's page is `core/StoreOffer` in a script world of its
   own, the download `core/ExtensionStoreDownload`, the search for updates
@@ -616,10 +616,12 @@ and the [reading light test](windows.md#testing-extensions).
   `core/ExtensionArchiveInstall` (`windows/Extensions.cpp`, #900).
 * What extensions ask of the browser is answered in
   `windows/ExtensionCommands.cpp` (#946): tabs and windows (open, close,
-  select, load, move, pin, zoom, unload, size and state), bookmarks, history
+  select, load, move, pin, zoom, size and state), bookmarks, history
   and search with the same code as on the other systems
   (`core/ExtensionBrowserData`), and an extension's own pages in tabs.
-  Private windows do not exist for them.
+  Private windows do not exist for them. A tab that is not loaded is not in
+  their lists, so `tabs.discard` is refused, and `windows` does not tell a
+  window's place and size.
 * `commands`: their keys work in ordinary windows, after Summit's own ones,
   and are changed under **Preferences › Shortcuts › Extension shortcuts**
   (`core/ExtensionShortcut`). Items of `contextMenus` and `menus` stand at

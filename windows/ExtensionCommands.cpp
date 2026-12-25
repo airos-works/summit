@@ -136,7 +136,6 @@ void setFrame(Window& window, const json& fields)
     SetWindowPos(window.hwnd, nullptr, wanted.left, wanted.top, wanted.right - wanted.left, wanted.bottom - wanted.top, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
-bool canUnload(const Tab& tab) { return tab.page && !tab.window.onScreen(tab) && !(tab.audible && !tab.muted) && !tab.captureKinds(); }
 }
 
 ExtensionCommands::ExtensionCommands(Application& app, Call call, std::function<void()> sync)
@@ -257,15 +256,8 @@ void ExtensionCommands::run(const json& fields)
         tab->window.pin(*tab, flag(fields, "pinned"));
         return done();
     case DiscardTab:
-        if (pages.empty()) {
-            // The one that was shown longest ago.
-            for (const auto& window : fApp.windows)
-                if (!window->privateMode) for (const auto& one : window->tabs) if (!one->unrecorded() && canUnload(*one) && (!tab || one->turn < tab->turn)) tab = one.get();
-        }
-        if (!tab || !canUnload(*tab)) return respond(id, "B_NOT_ALLOWED", {}, "The tab cannot be unloaded while it is shown or plays sound.");
-        tab->unload();
-        tab->window.invalidate();
-        return done();
+        // An unloaded tab has no page here, and an extension would take it for closed.
+        return respond(id, "B_NOT_SUPPORTED", {}, "Extensions cannot unload tabs on Windows.");
     case OpenWindow: case CloseWindow: case FocusWindow: case SetWindowState: case SetWindowFrame:
         return window(command, fields);
     default:

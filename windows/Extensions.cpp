@@ -215,6 +215,7 @@ struct WinExtensions::Impl {
     std::map<HWND, std::vector<Action>> actions;
     std::set<uint64_t> pinned; // what the engine knows
     std::map<HWND, std::string> looks;
+    std::map<HWND, json> orders;
     HWND popup = nullptr;
     Owned<WKViewRef> popupView;
     json popupDetails;
@@ -1140,8 +1141,21 @@ struct WinExtensions::Impl {
                 on ? void(pinned.insert(id)) : void(pinned.erase(id));
                 call({ { "op", "setTabPinned" }, { "page", std::to_string(id) }, { "pinned", on } });
             }
+        // The same tabs in another order: the one that moved, for tabs.onMoved.
+        auto moved = json::array();
+        if (auto& before = orders[window.hwnd]; before != pages) {
+            if (!pages.empty() && before.size() == pages.size()) {
+                size_t from = 0, to = pages.size() - 1;
+                while (before[from] == pages[from]) ++from;
+                while (before[to] == pages[to]) --to;
+                const auto shifted = [&](const json& one, const json& other) { return std::equal(one.begin() + from + 1, one.begin() + to + 1, other.begin() + from); };
+                if (before[from] == pages[to] && shifted(before, pages)) moved.push_back(pages[to]);
+                else if (before[to] == pages[from] && shifted(pages, before)) moved.push_back(pages[from]);
+            }
+            before = pages;
+        }
         auto active = page(window);
-        call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", pages },
+        call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", pages }, { "moved", moved },
             { "active", active }, { "focused", GetForegroundWindow() == window.hwnd } });
         const auto look = std::string(window.compact ? "popup/" : "normal/") + (window.fullscreen ? "fullscreen" : IsIconic(window.hwnd) ? "minimized" : IsZoomed(window.hwnd) ? "maximized" : "normal");
         if (auto& told = looks[window.hwnd]; told != look) {
@@ -1427,6 +1441,7 @@ void WinExtensions::closed(Window& window)
     if (m_impl->popup && GetWindow(m_impl->popup, GW_OWNER) == window.hwnd) m_impl->closePopup();
     m_impl->actions.erase(window.hwnd);
     m_impl->looks.erase(window.hwnd);
+    m_impl->orders.erase(window.hwnd);
     if (!m_impl->entries.empty())
         m_impl->call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", json::array() } });
 }
