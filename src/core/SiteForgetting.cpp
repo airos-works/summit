@@ -62,6 +62,14 @@ void Bounces::Remove(const std::string& site)
     fInteracted.erase(domain);
 }
 
+void Bounces::ClearSince(int64_t since, const std::set<std::string>& withData, int64_t usedAt)
+{
+    std::set<std::string> used;
+    for (const auto& site : withData)
+        if (InteractedWith(site)) used.insert(RegistrableDomain(site));
+    ClearSince(since);
+    for (const auto& site : used) fInteracted.emplace(site, usedAt);
+}
 void Bounces::ClearSince(int64_t since)
 {
     const auto recorded = [since](const auto& entry) { return entry.second >= since; };

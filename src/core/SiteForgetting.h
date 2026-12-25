@@ -68,6 +68,11 @@ public:
     void Remove(const std::string& site);
     // Clear website data: what was recorded from since on (0: all of it).
     void ClearSince(int64_t since);
+    // The same, but the sites in withData (those that still have cookies or
+    // stored data afterwards) stay known as used, at usedAt: a page that
+    // redirects through them does not take their sign-in. usedAt is to say
+    // nothing of the range: just before it, or now for all of it.
+    void ClearSince(int64_t since, const std::set<std::string>& withData, int64_t usedAt);
     size_t WaitingCount() const { return fWaiting.size(); }
     // Interactions are remembered for 45 days (Chromium's default).
     static constexpr int64_t kInteractionSeconds = 45 * 24 * 3600;

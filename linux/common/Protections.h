@@ -103,6 +103,10 @@ public:
         bool browserInitiated);
     void interacted(const std::string& url);
     void forgetBouncesSite(const std::string& site);
+    // What was recorded from since on (0: all of it). The sites in withData
+    // stay known as used, at the time given: what they kept (a sign-in) is not
+    // that of a site only bounced through.
+    void forgetBouncesSince(int64_t since, const std::set<std::string>& withData, int64_t usedAt);
     void saveBounces();
     // The first-run setup let Summit's own connections go (#647): the link
     // lists that waited are fetched now if due.

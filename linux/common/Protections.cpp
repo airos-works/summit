@@ -796,6 +796,13 @@ void Protections::forgetBouncesSite(const std::string& site)
     fBouncesDirty = true;
 }
 
+void Protections::forgetBouncesSince(int64_t since, const std::set<std::string>& withData, int64_t usedAt)
+{
+    fBounces.ClearSince(since, withData, usedAt);
+    fBouncesDirty = true;
+    saveBounces();
+}
+
 void Protections::sweepBounces()
 {
     const int64_t now = Now();

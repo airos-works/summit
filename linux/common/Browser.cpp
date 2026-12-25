@@ -2551,10 +2551,10 @@ std::string Browser::open(WPEDisplay* display)
     // again (#634). Before the session's windows.
     loadClosedContainers();
     prepareTemporaryContainers();
-    // What the last run was to clear when it quit (#328, #819).
-    clearLeftOver();
     // Sites that were to be forgotten when their tabs closed (#952).
     fSiteForgetting = std::make_unique<SiteForgetting>(*this, fProfileWritable ? fConfigDir / "sites-to-forget.json" : std::filesystem::path());
+    // What the last run was to clear when it quit (#328, #819).
+    clearLeftOver();
     // Profiles whose deletion was cut short (#826).
     finishDeletions();
     scheduleUpdateCheck(true);
@@ -9464,6 +9464,22 @@ void Browser::clearSitesSince(int64_t since, int64_t until, bool usedBefore, sum
     all->gathered(nullptr);
 }
 
+void Browser::clearBounces(int64_t since, std::function<void()> done)
+{
+    // Those that still have something stored are not forgotten as used: their
+    // sign-ins would go with the next page that redirects through them. The
+    // time says nothing of the range.
+    fSiteForgetting->fetch([this, since, done = std::move(done), held = holdQuit()](std::vector<SiteData> sites) {
+        std::set<std::string> withData;
+        for (const auto& data : sites)
+            if (data.cookies || data.storage)
+                withData.insert(data.site);
+        fProtections->forgetBouncesSince(since, withData, since > 0 ? since - 1 : std::time(nullptr));
+        if (done)
+            done();
+    });
+}
+
 void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done, std::shared_ptr<Clearing> left)
 {
     DropPlayerPictures();
@@ -9524,10 +9540,16 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         }
     };
     auto pending = std::make_shared<Pending>();
-    pending->done = [done = std::move(done), left = std::move(left)](const std::string& error) mutable {
-        left.reset();
-        if (done)
-            done(error);
+    pending->done = [this, since, bounces = choices.history || choices.cookies, done = std::move(done), left = std::move(left)](const std::string& error) mutable {
+        auto finish = [done = std::move(done), left = std::move(left), error]() mutable {
+            left.reset();
+            if (done)
+                done(error);
+        };
+        if (bounces)
+            clearBounces(since, std::move(finish));
+        else
+            finish();
     };
     // The engine forgets the names and passwords typed for websites and
     // proxies with the cookies; Summit's own requests do as well. What the
@@ -10073,6 +10095,8 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
         };
         clearSiteIcons(done);
     }
+    if (removal || work.Has("cookies"))
+        done = [this, done = std::move(done)] { clearBounces(0, done); };
     // Sites kept signed in keep their cookies and data.
     if (const unsigned types = DataTypes(work.Has("cookies"), work.Has("cache")))
         clearWebsiteData(types, work.kept, { }, std::move(done));

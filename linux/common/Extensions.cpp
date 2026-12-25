@@ -322,6 +322,7 @@ public:
         fBrowser.sinceLastVisit().forgetAll();
         fBrowser.updateFamiliarHosts();
         fBrowser.clearSiteIcons();
+        fBrowser.clearBounces(0, { });
         fBrowser.saveAndScrub(removal, 0);
     }
 
@@ -3766,7 +3767,10 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
     // Since Last Visit's pages are the sites' data, as their cookies are.
     if (types & WEBKIT_WEBSITE_DATA_COOKIES)
         fBrowser.sinceLastVisit().forgetSiteData(hosts, filtered ? 0 : static_cast<int64_t>(since / 1000), hosts.empty() ? excluded : std::vector<std::string>());
+    auto clearBounces = [browser = &fBrowser, since = static_cast<int64_t>(since / 1000)] { browser->clearBounces(since, { }); };
     if (!types || since >= now) {
+        if (history)
+            clearBounces();
         respond("B_OK", "null", { });
         return;
     }
@@ -3783,9 +3787,14 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         {
             if (!done && error.empty())
                 error = message;
-            if (--remaining == 0 && !alive.expired())
+            if (--remaining)
+                return;
+            if (clearBounces)
+                clearBounces();
+            if (!alive.expired())
                 respond(error.empty() ? "B_OK" : "B_ERROR", "null", error);
         }
+        std::function<void()> clearBounces;
     };
     struct Removal {
         std::shared_ptr<Answer> answer;
@@ -3793,7 +3802,9 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         std::vector<std::string> hosts, excluded;
     };
     const auto sessions = fBrowser.sessionsForClearing();
-    auto answer = std::make_shared<Answer>(Answer { fAlive, std::move(respond), sessions.size(), { }, fBrowser.holdQuit() });
+    auto answer = std::make_shared<Answer>(Answer { fAlive, std::move(respond), sessions.size(), { }, fBrowser.holdQuit(), { } });
+    if (!filtered && (history || (types & WEBKIT_WEBSITE_DATA_COOKIES)))
+        answer->clearBounces = clearBounces;
     auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
         std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
         GError* error = nullptr;

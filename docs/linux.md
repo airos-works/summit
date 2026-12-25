@@ -636,7 +636,8 @@ certificate exceptions and bounce tracking protection.
   the user interact with a site (air/OS asks it). Instead, the first run
   counts the sites of the last 45 days' history as acted on, so that a
   sign-in provider a page redirects through is not forgotten at once. The
-  state is in `~/.local/share/summit/bounce-sites.json`.
+  state is in `~/.local/share/summit/bounce-sites.json`. It is cleared with
+  the history and the website data (`Browser::clearBounces`).
 - **Clear History and Website Data** (Preferences › Privacy, Ctrl+Shift+Delete)
   clears the browsing history, cookies and website data, the cache
   and the downloads list of a time range or of all time, in normal windows;

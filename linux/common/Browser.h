@@ -1834,6 +1834,9 @@ public:
     };
     // left: one an earlier run did not finish, done again (clearLeftOver).
     void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done, std::shared_ptr<Clearing> left = { });
+    // The sites noted as used or bounced through go with the history and the
+    // data, once those are cleared.
+    void clearBounces(int64_t since, std::function<void()> done);
 
     // The shield panel (#319, #483). The site its choices are kept for
     // (registrable domain of a web page, "" for other pages).

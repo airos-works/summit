@@ -80,6 +80,16 @@ int main()
     }
     // Open in a tab, kept signed in, allowed cross-site cookies: the caller's hosts.
     for (const char* why : { "open in a tab", "kept signed in", "allowed cross-site cookies" }) {
+        Bounces partly;
+        partly.Interacted("signedin.test", 6000);
+        partly.Interacted("gone.test", 6000);
+        partly.Interacted("before.test", 100);
+        partly.ClearSince(5000, { "www.signedin.test", "before.test", "never.test" }, 4999);
+        const auto left = partly.ToJSON();
+        Expect(partly.InteractedWith("signedin.test") && partly.InteractedWith("before.test"), "cleared: a site with data stays used");
+        Expect(!partly.InteractedWith("gone.test") && !partly.InteractedWith("never.test"), "cleared: a site without data goes, none is added");
+        Expect(left.dump().find("6000") == std::string::npos && left.dump().find("4999") != std::string::npos
+            && left.dump().find("100") != std::string::npos, "cleared: no time of the range stays");
         Bounces bounced;
         bounced.Record("example.com", 1000);
         bounced.Record("tracker.example", 1000);

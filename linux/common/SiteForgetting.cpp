@@ -226,6 +226,10 @@ void SiteForgetting::remove(std::vector<std::string> sites, std::function<void()
     // None given would mean all of them.
     if (sites.empty())
         return done();
+    // Without data there is nothing a bounce through them could take.
+    for (const auto& site : sites)
+        fBrowser.fProtections->forgetBouncesSite(summit::RegistrableDomain(site));
+    fBrowser.fProtections->saveBounces();
     fBrowser.clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, std::move(sites), std::move(done));
 }
 
