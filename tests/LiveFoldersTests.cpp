@@ -57,6 +57,8 @@ int main()
     Expect(RequestURL(project) == "https://git.example.com/api/v4/projects/group%2Fsub%2Fname/issues?state=opened&order_by=updated_at&per_page=50", RequestURL(project));
     Expect(PageURL(project) == "https://git.example.com/group/sub/name/-/issues", "page");
     Expect(DefaultName(mine) == "My Pull Requests" && DefaultName(Make(Service::GitLab, Kind::Pulls, List::Assigned)) == "Assigned Merge Requests", "names");
+    const auto longName = std::string(59, 'a');
+    Expect(DefaultName(Make(Service::GitHub, Kind::Issues, List::Query, longName + "é")) == longName, "full characters in a folder label");
     for (const auto& bad : { Make(Service::GitLab, Kind::Pulls, List::Query, "name"), Make(Service::GitLab, Kind::Pulls, List::Query, "a/../b"), Make(Service::GitLab, Kind::Pulls, List::Query, "a//b"),
              Make(Service::GitLab, Kind::Pulls, List::Mine, "", "evil.test/x@y"), Make(Service::GitLab, Kind::Pulls, List::Mine, "", "a b"), Make(Service::GitLab, Kind::Pulls, List::Mine, "", "a.test:x"), Make(Service::GitHub, Kind::Pulls, List::Query, " ") })
         Expect(!Problem(bad).empty() || bad.host == "evil.test", "problem: " + bad.query + bad.host);
@@ -68,6 +70,32 @@ int main()
     Expect(state.status == State::Status::Listed && state.rows.size() == 1 && state.more == 59, "listed");
     if (state.rows.size() == 1)
         Expect(state.rows[0] == Row { "https://github.com/example/browser/pull/12", "Fix tabs & a <b> tag", "example/browser #12", Row::State::Draft, "someone", 3 }, state.rows[0].title + " " + state.rows[0].url);
+    {
+        auto row = nlohmann::json::parse(kRow);
+        row["hl_title"] = "<mark>A</mark> &#x26; &#66; &copy; &lt;em&gt; &amp;copy; &<em>amp;</em> <x>";
+        auto rows = row.dump();
+        row["hl_title"] = "Second";
+        row["repo"]["repository"]["name"] = "Browser";
+        rows += "," + row.dump();
+        row["number"] = 13;
+        rows += "," + row.dump();
+        State results;
+        Read(mine, results, 200, GitHubAnswer(true, rows, 4), 1);
+        Expect(results.rows.size() == 2 && results.more == 1 && results.rows[1].title == "Second",
+            "one row per repository and number in server order");
+        Expect(!results.rows.empty() && results.rows.front().title == "A & B © <em> &copy; &amp; <x>",
+            "read HTML references once, between highlights");
+        for (size_t i = 0; i < kMaxRows; ++i) {
+            row["number"] = 14 + i;
+            rows += "," + row.dump();
+        }
+        Read(mine, results, 200, GitHubAnswer(true, rows, int(kMaxRows) + 3), 2);
+        Expect(results.rows.size() == kMaxRows && results.more == 2 && results.rows.back().place.ends_with("#" + std::to_string(kMaxRows + 11)),
+            "count unique results before the cap");
+        Read(mine, results, 200, GitHubAnswer(true, rows + ",{}", 100), 3);
+        Expect(results.status == State::Status::Failed && results.rows.size() == kMaxRows && results.more == 2,
+            "even a bad result after the cap leaves the last answer intact");
+    }
     Read(mine, state, 500, "", 1300);
     Expect(state.status == State::Status::Failed && state.rows.size() == 1 && !Message(mine, state).empty(), "a failure keeps the list");
     Read(mine, state, 200, "<html>", 1300);
@@ -96,6 +124,9 @@ int main()
     State gitlab;
     Read(project, gitlab, 200, R"([{"web_url":"https://git.example.com/group/sub/name/-/issues/4","title":"Crash","references":{"full":"group/sub/name#4"},"author":{"username":"u"},"state":"opened","user_notes_count":2}])", 5);
     Expect(gitlab.status == State::Status::Listed && gitlab.rows.size() == 1 && gitlab.rows[0].place == "group/sub/name#4" && gitlab.rows[0].comments == 2, "GitLab");
+    Read(project, gitlab, 200, R"([{"web_url":"https://git.example.com/a","title":"<em>&amp;</em>"},{"web_url":"https://git.example.com/a","title":"Repeated"},{"web_url":"https://git.example.com/b","title":"Next"}])", 5);
+    Expect(gitlab.rows.size() == 2 && gitlab.rows.front().title == "<em>&amp;</em>" && gitlab.rows.back().title == "Next",
+        "GitLab titles are plain text and duplicate links keep their first title");
     Read(project, gitlab, 200, R"([{"web_url":"https://evil.test/","title":"x"}])", 6);
     Expect(gitlab.status == State::Status::Failed, "an address of another site");
     Read(project, gitlab, 401, "", 7);

@@ -1,10 +1,14 @@
 #include "LiveFolders.h"
 
 #include "Address.h"
+#include "HTMLCharacterReferences.h"
+#include "PageScriptText.h"
 #include "TabOrganizer.h"
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
+#include <set>
 
 namespace summit::live {
 
@@ -93,25 +97,21 @@ std::string Search(const Folder& folder)
     return kind + (GitHubFlags(folder.query).choosesState ? "" : "is:open ") + folder.query;
 }
 
-// GitHub's titles come with the matches marked up: tags go, entities are read.
+// Decode the text on either side of each highlight separately. A title
+// containing a literal "&lt;em&gt;" or "&<em>amp;</em>" stays literal.
 std::string PlainTitle(std::string_view html)
 {
     std::string text;
-    for (size_t i = 0; i < html.size();) {
-        if (html[i] == '<') {
-            const size_t end = html.find('>', i);
-            const auto tag = html.substr(i, end == std::string_view::npos ? end : end - i + 1);
-            if (tag == "<em>" || tag == "</em>" || tag == "<mark>" || tag == "</mark>") { i += tag.size(); continue; }
+    size_t start = 0;
+    for (size_t i = html.find('<'); i != html.npos; i = html.find('<', i + 1)) {
+        for (std::string_view tag : { "<em>", "</em>", "<mark>", "</mark>" }) {
+            if (!html.substr(i).starts_with(tag)) continue;
+            text += references::Decode(html.substr(start, i - start), references::Context::Text);
+            start = i + tag.size();
+            break;
         }
-        if (html[i] == '&') {
-            static const std::pair<std::string_view, char> kEntities[] = { { "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&#39;", '\'' }, { "&#x27;", '\'' } };
-            bool found = false;
-            for (const auto& [entity, character] : kEntities)
-                if (html.substr(i).starts_with(entity)) { text += character; i += entity.size(); found = true; break; }
-            if (found) continue;
-        }
-        text += html[i++];
     }
+    text += references::Decode(html.substr(start), references::Context::Text);
     return CleanTabName(text);
 }
 
@@ -159,24 +159,31 @@ bool ReadGitHub(const Folder& folder, State& state, const json& answer)
     const auto* signedIn = At(*found, { "logged_in" });
     if (folder.list != List::Query || GitHubFlags(folder.query).needsSignIn)
         if (signedIn && signedIn->is_boolean() && !signedIn->get<bool>()) { state.status = State::Status::SignedOut; return true; }
+    const auto& results = (*found)["results"];
     std::vector<Row> rows;
-    for (const auto& item : (*found)["results"]) {
+    std::set<std::string> seen;
+    for (const auto& item : results) {
         const auto owner = Text(item, { "repo", "repository", "owner_login" }), name = Text(item, { "repo", "repository", "name" });
         const auto number = Number(item, { "number" });
         if (!RepositoryPart(owner) || !RepositoryPart(name) || number <= 0) return false;
         Row row;
-        row.title = PlainTitle(Text(item, { "hl_title" }));
         row.place = owner + "/" + name + " #" + std::to_string(number);
+        auto key = row.place;
+        for (auto& c : key)
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        if (!seen.insert(std::move(key)).second || rows.size() >= kMaxRows) continue;
+        row.title = PlainTitle(Text(item, { "hl_title" }));
         row.url = "https://github.com/" + owner + "/" + name + (folder.kind == Kind::Pulls ? "/pull/" : "/issues/") + std::to_string(number);
         const auto condition = Text(item, { "state" });
         row.state = condition == "draft" ? Row::State::Draft : condition == "merged" ? Row::State::Merged : condition == "closed" ? Row::State::Closed : Row::State::Open;
         row.author = CleanTabName(Text(item, { "author_name" }));
         row.comments = int(std::clamp<int64_t>(Number(item, { "num_comments" }), 0, 1000000));
         if (row.title.empty()) row.title = row.place;
-        if (rows.size() < kMaxRows) rows.push_back(std::move(row));
+        rows.push_back(std::move(row));
     }
-    const auto total = std::max<int64_t>(Number(*found, { "result_count" }), 0);
-    state.more = size_t(total) > rows.size() ? size_t(total) - rows.size() : 0;
+    // Count known distinct rows plus results on pages we haven't seen.
+    const auto total = std::min<uint64_t>(std::max<int64_t>(Number(*found, { "result_count" }), 0), std::numeric_limits<size_t>::max());
+    state.more = seen.size() - rows.size() + (total > results.size() ? size_t(total) - results.size() : 0);
     state.rows = std::move(rows);
     state.status = State::Status::Listed;
     return true;
@@ -186,12 +193,14 @@ bool ReadGitLab(const Folder& folder, State& state, const json& answer)
 {
     if (!answer.is_array()) return false;
     std::vector<Row> rows;
+    std::set<std::string> seen;
     const auto base = "https://" + Host(folder) + "/";
     for (const auto& item : answer) {
         Row row;
         row.url = Text(item, { "web_url" });
         // Only pages of the server that was asked.
         if (!row.url.starts_with(base) || WebActionURL(row.url).empty()) return false;
+        if (!seen.insert(row.url).second || rows.size() >= kMaxRows) continue;
         row.title = CleanTabName(Text(item, { "title" }));
         row.place = CleanTabName(Text(item, { "references", "full" }));
         row.author = CleanTabName(Text(item, { "author", "username" }));
@@ -201,9 +210,9 @@ bool ReadGitLab(const Folder& folder, State& state, const json& answer)
         row.state = condition == "merged" ? Row::State::Merged : condition == "closed" ? Row::State::Closed
             : draft && draft->is_boolean() && draft->get<bool>() ? Row::State::Draft : Row::State::Open;
         if (row.title.empty()) row.title = row.place;
-        if (rows.size() < kMaxRows) rows.push_back(std::move(row));
+        rows.push_back(std::move(row));
     }
-    state.more = 0;
+    state.more = seen.size() - rows.size();
     state.rows = std::move(rows);
     state.status = State::Status::Listed;
     return true;
@@ -243,7 +252,7 @@ std::string DefaultName(const Folder& folder)
     case List::Assigned: return "Assigned " + things;
     case List::Query: break;
     }
-    return folder.query.empty() ? things : folder.query.substr(0, 60);
+    return folder.query.empty() ? things : pagescript::Clipped(CleanTabName(folder.query), 60);
 }
 
 Folder Cleaned(Folder folder)
