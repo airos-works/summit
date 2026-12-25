@@ -1183,7 +1183,10 @@ and back/forward list, and loads again when it is shown. A page playing
 sound is not discarded. Only the shown page has a surface;
 the engine treats the others as hidden, so they stop painting and their
 timers and animation frames are throttled. Android's memory pressure
-(`onTrimMemory`) discards every page but the shown one. After five minutes
+(`onTrimMemory`) discards every page but the shown one. That Summit's window
+is hidden (`TRIM_MEMORY_UI_HIDDEN`) is no pressure and discards nothing;
+about a minute later Android says that Summit is in the background, and they
+go (#1135). After five minutes
 in the background, Summit discards that one too, so an idle Summit holds no
 page processes.
 

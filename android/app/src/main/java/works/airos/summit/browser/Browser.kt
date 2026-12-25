@@ -591,6 +591,8 @@ class Browser private constructor(private val appContext: Context) {
 
   fun onTrimMemory(level: Int) {
     Log.i(TAG, "trim memory level $level")
+    // Not a shortage: Android says it each time Summit is left, also for a look at another app.
+    if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
     if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
       pictures.clear()
       translation.pause()
