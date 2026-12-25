@@ -46,7 +46,7 @@ private:
     HWND kept {}; // had the focus when the window was left
     void selectPage(int);
     static LRESULT CALLBACK sideProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
-    void go(std::string_view page, std::string_view row);
+    void go(std::string_view page, std::string_view row, std::string_view command = {});
     void command(HWND control, int code);
     // `again`: also what is known to be wrong, so that the reason is said again.
     void commit(const Control&, bool again = false);
@@ -71,7 +71,7 @@ private:
     HWND searchField = nullptr, list = nullptr, panel = nullptr;
     std::vector<PreferencePage> pages;
     std::vector<PreferenceRow> results;
-    struct Target { std::string page, row; };
+    struct Target { std::string page, row, command; };
     std::vector<Target> targets; // of the results
     size_t current = 0;
     std::vector<Control> controls;
@@ -218,7 +218,7 @@ void PreferencesWindow::build()
             break;
         }
         case Kind::Action:
-            if (searching) make(L"BUTTON", row.title, tab | BS_NOTIFY, i, Field); // a result: the whole row
+            if (searching) make(L"BUTTON", row.title + L", " + row.words, tab | BS_NOTIFY, i, Field); // a result: the whole row
             else {
                 make(L"STATIC", row.title, SS_NOPREFIX, i, Label);
                 for (size_t b = 0; b < row.buttons.size(); ++b) make(L"BUTTON", row.buttons[b].label, tab | BS_NOTIFY, i, FirstButton + int(b));
@@ -523,7 +523,7 @@ static std::string_view rowOf(std::string_view id)
 }
 
 // Shows a page, and one of its rows marked for a moment.
-void PreferencesWindow::go(std::string_view page, std::string_view row)
+void PreferencesWindow::go(std::string_view page, std::string_view row, std::string_view command)
 {
     row = rowOf(row);
     if (!row.empty() && page.empty())
@@ -550,6 +550,10 @@ void PreferencesWindow::go(std::string_view page, std::string_view row)
         if (shown[i].id != row) continue;
         for (int part : { int(Field), int(FirstButton) })
             if (auto control = find(i, part); control && IsWindowEnabled(control)) {
+                if (const int item = command.empty() ? -1 : shortcutItem(command); item >= 0) {
+                    SendMessageW(control, LB_SETTOPINDEX, WPARAM(std::max(0, item - 2)), 0);
+                    SendMessageW(control, LB_SETCURSEL, WPARAM(item), 0);
+                }
                 SetFocus(control);
                 reveal(control);
                 break;
@@ -616,9 +620,31 @@ void PreferencesWindow::search()
             }
         std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
         for (const auto& [score, at] : found) if (results.size() < 20) add(pages[at.first], pages[at.first].rows[at.second]);
+        // Below them the commands of the page Shortcuts (#1275).
+        const auto commands = settings::SearchCommands(typed, 10, [](std::string_view id) { return shortcutItem(id) >= 0; });
+        const auto settingsFound = results.size();
+        if (!commands.empty()) {
+            PreferenceRow heading;
+            heading.kind = Kind::Heading;
+            heading.title = L"Commands";
+            results.push_back(std::move(heading));
+            targets.push_back({});
+        }
+        for (const auto& hit : commands) {
+            const auto keys = shortcutFor(hit.command->id);
+            PreferenceRow result;
+            result.kind = Kind::Action;
+            result.title = wide(std::string(hit.command->label));
+            result.words = keys.empty() ? L"No keys" : keys;
+            results.push_back(std::move(result));
+            targets.push_back({ "shortcuts", "shortcuts-search", std::string(hit.command->id) });
+        }
+        const auto said = wide(settings::FoundText(settingsFound, commands.size()));
+        // For a screen reader, once the typing stops.
+        sayProblem(searchField, said);
         if (results.empty()) {
             PreferenceRow none;
-            none.detail = L"No settings found.";
+            none.detail = said;
             results.push_back(std::move(none));
             targets.push_back({});
         }
@@ -752,7 +778,7 @@ void PreferencesWindow::command(HWND control, int code)
     if (button && (code == BN_CLICKED || code == BN_DBLCLK)) {
         if (searching && one.part == Field) {
             const auto target = targets[one.row];
-            go(target.page, target.row);
+            go(target.page, target.row, target.command);
             return;
         }
         if (row.kind == Kind::Toggle && row.toggle) row.toggle(SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED);
@@ -934,16 +960,21 @@ bool PreferencesWindow::key(MSG& msg)
         if (msg.wParam == VK_RETURN && !dropped) {
             if (!_wcsicmp(type, L"Button")) SendMessageW(focus, BM_CLICK, 0, 0);
             else if (focus == searchField) {
-                if (searching && !targets.empty() && !targets.front().page.empty()) {
-                    const auto target = targets.front();
-                    go(target.page, target.row);
+                const auto first = std::ranges::find_if(targets, [](const Target& one) { return !one.page.empty(); });
+                if (searching && first != targets.end()) {
+                    const auto target = *first;
+                    go(target.page, target.row, target.command);
                 }
             } else for (const auto& one : std::vector(controls))
                 if (one.window == focus && one.part == Field && rows()[one.row].kind == Kind::Text) commit(one, true);
             return true;
         }
         if (msg.wParam == VK_DOWN && focus == searchField && searching) {
-            if (auto first = find(0, Field)) SetFocus(first);
+            for (size_t i = 0; i < results.size(); ++i)
+                if (auto first = find(i, Field)) {
+                    SetFocus(first);
+                    break;
+                }
             return true;
         }
         if ((msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT) && !_wcsicmp(type, L"Button")) {

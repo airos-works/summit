@@ -896,6 +896,19 @@ void keysChanged(Application& app)
     }
 }
 
+} // namespace
+int shortcutItem(std::string_view id)
+{
+    int at = 0;
+    for (const auto* command : shortcuts::Editable()) {
+        if (!commandNumber(command->id)) continue;
+        if (command->id == id) return at;
+        ++at;
+    }
+    return -1;
+}
+namespace {
+
 PreferencePage shortcutsPage(Application& app)
 {
     PreferencePage page { "shortcuts", L"Shortcuts", L"\uE765" };
