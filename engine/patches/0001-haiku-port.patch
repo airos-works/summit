@@ -29736,6 +29736,91 @@ index 0000000000000000000000000000000000000000..48e19a5957df4c1ae60378dd9a84cbe4
 @@ -0,0 +1,2 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +enum USBTransferStatus { "ok", "stall", "babble" };
+diff --git a/Source/WebCore/PAL/pal/text/TextCodecICU.cpp b/Source/WebCore/PAL/pal/text/TextCodecICU.cpp
+index 88b56cd0f985cba1ade174735fce2f18c1296c70..8aa453d97fd2554a3c42dcbf1b26917985294b50 100644
+--- a/Source/WebCore/PAL/pal/text/TextCodecICU.cpp
++++ b/Source/WebCore/PAL/pal/text/TextCodecICU.cpp
+@@ -117,6 +117,11 @@ void TextCodecICU::registerCodecs(TextCodecRegistrar registrar)
+ {
+     for (auto& encodingName : encodingNames) {
+         ASCIILiteral name = encodingName.name;
++#if USE(SUMMIT)
++        // Keep the labels above. ICU can lack this converter, so TextCodecSingleByte supplies it.
++        if (name == "ISO-8859-16"_s)
++            continue;
++#endif
+ 
+         UErrorCode error = U_ZERO_ERROR;
+         const char* canonicalConverterName = ucnv_getCanonicalName(name, "IANA", &error);
+diff --git a/Source/WebCore/PAL/pal/text/TextCodecSingleByte.cpp b/Source/WebCore/PAL/pal/text/TextCodecSingleByte.cpp
+index 85d8caf8925e45109af6f1fb74f47896d30f68c2..ac9da6c9626beafc673b7f5f966d906b6d4a6d71 100644
+--- a/Source/WebCore/PAL/pal/text/TextCodecSingleByte.cpp
++++ b/Source/WebCore/PAL/pal/text/TextCodecSingleByte.cpp
+@@ -45,6 +45,9 @@ enum class TextCodecSingleByte::Encoding : uint8_t {
+     ISO_8859_6,
+     ISO_8859_7,
+     ISO_8859_8,
++#if USE(SUMMIT)
++    ISO_8859_16,
++#endif
+     Windows_874,
+     Windows_1253,
+     Windows_1255,
+@@ -105,6 +108,20 @@ static constexpr SingleByteDecodeTable iso88598 {
+     0x05E0, 0x05E1, 0x05E2, 0x05E3, 0x05E4, 0x05E5, 0x05E6, 0x05E7, 0x05E8, 0x05E9, 0x05EA, 0xFFFD, 0xFFFD, 0x200E, 0x200F, 0xFFFD
+ };
+ 
++#if USE(SUMMIT)
++// https://encoding.spec.whatwg.org/index-iso-8859-16.txt
++static constexpr SingleByteDecodeTable iso885916 {
++    0x0080, 0x0081, 0x0082, 0x0083, 0x0084, 0x0085, 0x0086, 0x0087, 0x0088, 0x0089, 0x008A, 0x008B, 0x008C, 0x008D, 0x008E, 0x008F,
++    0x0090, 0x0091, 0x0092, 0x0093, 0x0094, 0x0095, 0x0096, 0x0097, 0x0098, 0x0099, 0x009A, 0x009B, 0x009C, 0x009D, 0x009E, 0x009F,
++    0x00A0, 0x0104, 0x0105, 0x0141, 0x20AC, 0x201E, 0x0160, 0x00A7, 0x0161, 0x00A9, 0x0218, 0x00AB, 0x0179, 0x00AD, 0x017A, 0x017B,
++    0x00B0, 0x00B1, 0x010C, 0x0142, 0x017D, 0x201D, 0x00B6, 0x00B7, 0x017E, 0x010D, 0x0219, 0x00BB, 0x0152, 0x0153, 0x0178, 0x017C,
++    0x00C0, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0106, 0x00C6, 0x00C7, 0x00C8, 0x00C9, 0x00CA, 0x00CB, 0x00CC, 0x00CD, 0x00CE, 0x00CF,
++    0x0110, 0x0143, 0x00D2, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x015A, 0x0170, 0x00D9, 0x00DA, 0x00DB, 0x00DC, 0x0118, 0x021A, 0x00DF,
++    0x00E0, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x0107, 0x00E6, 0x00E7, 0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00EC, 0x00ED, 0x00EE, 0x00EF,
++    0x0111, 0x0144, 0x00F2, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x015B, 0x0171, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x0119, 0x021B, 0x00FF,
++};
++#endif
++
+ // From https://encoding.spec.whatwg.org/index-windows-874.txt with 0xFFFD filling the gaps
+ static constexpr SingleByteDecodeTable windows874 {
+     0x20AC, 0x0081, 0x0082, 0x0083, 0x0084, 0x2026, 0x0086, 0x0087, 0x0088, 0x0089, 0x008A, 0x008B, 0x008C, 0x008D, 0x008E, 0x008F,
+@@ -207,6 +224,10 @@ static SingleByteEncodeTable tableForEncoding(TextCodecSingleByte::Encoding enco
+         return tableForEncoding<iso88597>();
+     case TextCodecSingleByte::Encoding::ISO_8859_8:
+         return tableForEncoding<iso88598>();
++#if USE(SUMMIT)
++    case TextCodecSingleByte::Encoding::ISO_8859_16:
++        return tableForEncoding<iso885916>();
++#endif
+     case TextCodecSingleByte::Encoding::Windows_874:
+         return tableForEncoding<windows874>();
+     case TextCodecSingleByte::Encoding::Windows_1253:
+@@ -234,6 +255,10 @@ NODELETE static const SingleByteDecodeTable& tableForDecoding(TextCodecSingleByt
+         return iso88597;
+     case TextCodecSingleByte::Encoding::ISO_8859_8:
+         return iso88598;
++#if USE(SUMMIT)
++    case TextCodecSingleByte::Encoding::ISO_8859_16:
++        return iso885916;
++#endif
+     case TextCodecSingleByte::Encoding::Windows_874:
+         return windows874;
+     case TextCodecSingleByte::Encoding::Windows_1253:
+@@ -441,6 +466,11 @@ void TextCodecSingleByte::registerCodecs(TextCodecRegistrar registrar)
+     registrar("ISO-8859-8-I"_s, [] {
+         return makeUnique<TextCodecSingleByte>(Encoding::ISO_8859_8);
+     });
++#if USE(SUMMIT)
++    registrar("ISO-8859-16"_s, [] {
++        return makeUnique<TextCodecSingleByte>(Encoding::ISO_8859_16);
++    });
++#endif
+     registrar("windows-874"_s, [] {
+         return makeUnique<TextCodecSingleByte>(Encoding::Windows_874);
+     });
 diff --git a/Source/WebCore/PlatformHaiku.cmake b/Source/WebCore/PlatformHaiku.cmake
 index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a0e620bb9 100644
 --- a/Source/WebCore/PlatformHaiku.cmake
