@@ -9,6 +9,25 @@
 
 namespace summit {
 namespace {
+// Keep a year-month-day search out of the first suggestion. An equals sign
+// or spaces around the minus signs still ask for subtraction.
+bool LooksLikeDate(std::string_view text)
+{
+    if (text.size() < 8 || text.size() > 10 || text[4] != '-'
+        || text.substr(0, 4).find_first_not_of("0123456789") != std::string_view::npos)
+        return false;
+    const auto dash = text.find('-', 5);
+    if (dash == std::string_view::npos) return false;
+    auto field = [](std::string_view part, unsigned max) {
+        if (part.empty() || part.size() > 2) return false;
+        unsigned value = 0;
+        const auto end = part.data() + part.size();
+        auto result = std::from_chars(part.data(), end, value);
+        return result.ec == std::errc() && result.ptr == end && value && value <= max;
+    };
+    return field(text.substr(5, dash - 5), 12) && field(text.substr(dash + 1), 31);
+}
+
 class Parser {
 public:
     explicit Parser(std::string_view text) : fText(text) {}
@@ -206,6 +225,9 @@ std::optional<double> Evaluate(std::string_view expression)
 
 std::optional<std::string> Calculate(std::string_view text)
 {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+    if (LooksLikeDate(text)) return std::nullopt;
     while (!text.empty() && (text.front() == ' ' || text.front() == '=')) text.remove_prefix(1);
     while (!text.empty() && (text.back() == ' ' || text.back() == '=')) text.remove_suffix(1);
     if (text.empty() || text.size() > 256) return std::nullopt;

@@ -64,6 +64,17 @@ int main(int argc, char** argv)
     Calc("-42", std::nullopt);
     Calc("pi", std::nullopt);
     Calc("1.2.3", std::nullopt);
+    Calc(" 2026-12-25 ", std::nullopt);
+    Calc("2026-1-5", std::nullopt);
+    Calc("=2026-12-25", "1989");
+    Calc("2026-12-25=", "1989");
+    Calc("2026 - 12 - 25", "1989");
+    Calc("2026-12-25+1", "1990");
+    Calc("2026-13-5", "2008");
+    Calc("2026-1-32", "1993");
+    Calc("2026-0-1", "2025");
+    Calc("10-1-5", "4");
+    Expect(Evaluate("2026-12-25") == 1989, "only the command provider filters dates");
     Calc("1/0", std::nullopt);
     Calc("2*", std::nullopt);
     Calc("(2+3", std::nullopt);
@@ -116,6 +127,7 @@ int main(int argc, char** argv)
     // The calculator comes first.
     rows = commands::Suggest("2*(3+4)", {}, {}, 0, 5, {});
     Expect(!rows.empty() && rows[0].kind == Suggestion::Kind::Calculator && rows[0].url == "14" && rows[0].title == "= 14", "calculator row");
+    Expect(commands::Suggest("2026-12-25", {}, {}, 0, 5, {}).empty(), "leave a date for search");
 
     // Quick create.
     rows = commands::Suggest("new doc", {}, {}, 0, 5, {});
