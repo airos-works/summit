@@ -259,11 +259,14 @@ void Window::apply(const StripState& state, bool redo)
         back.push_back(id);
         // Out of the closed tabs, where the close put it.
         auto& closed = app.profile.closedSessions;
-        for (auto it = closed.rbegin(); !privateMode && it != closed.rend(); ++it)
+        bool found = privateMode;
+        for (auto it = closed.rbegin(); !found && it != closed.rend(); ++it)
             if (!it->window && it->tabs.size() == 1 && it->tabs.front().url == entry.record.url) {
                 closed.erase(std::next(it).base());
+                found = true;
                 break;
             }
+        if (!found) cleanedReturned(entry.record.url);
     }
     std::vector<int64_t> gone;
     for (auto id : state.gone) if (findTab(id)) gone.push_back(id);

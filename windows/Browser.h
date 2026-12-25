@@ -139,6 +139,7 @@ enum Command : unsigned {
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
+    CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, // RecentlyCleaned.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
 };
@@ -864,6 +865,11 @@ struct Window {
     void tidyTabs();
     void scheduleCleanUp();
     void cleanUp();
+    // RecentlyCleaned.cpp (#1041)
+    std::vector<PageRecord> cleanedShown;
+    void cleanedMenu(HMENU history);
+    bool cleanedCommand(unsigned);
+    void cleanedReturned(const std::string& url);
     void showToast(const std::wstring& text, const std::wstring& button = {}, std::function<void()> action = {});
     void hideToast();
     void tabMenu(Tab&, POINT screen);

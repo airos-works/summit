@@ -314,7 +314,8 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   **History › Recently Cleaned** (the latest 100, with **Reopen All**), and
   the notice bar offers **Undo** for 20 seconds. Clearing all history
   clears the list. On Linux the list is in GNOME's History and KDE's Go
-  menu, and Undo is a toast (GNOME) or the notice line (KDE).
+  menu, and Undo is a toast (GNOME) or the notice line (KDE). On Windows it is
+  in the main menu's History, which can also clear it.
 - A tab's menu: **Copy Address** (**Copy Addresses**, one per line, when
   several tabs are selected), **Unload Other Tabs**, **Close Tabs to the
   Left**, **Close Tabs to the Right**, **Close Duplicate Tabs** and **Sort

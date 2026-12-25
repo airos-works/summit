@@ -189,6 +189,9 @@ the strip is `src/core/TabStrip`.
   close together can come back with **Undo** in the bar below the toolbar; **Undo** and **Redo** in the strip's menu
   take back moves, pins, groups, names and icons too. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
   has the focus and the page does not use the keys itself (#724).
+  The tabs that **Close tabs not used for** closed, the latest 100, are kept in **History → Recently cleaned**
+  (`windows/RecentlyCleaned.cpp`, #1041), which lists 40: choose one, or **Reopen all**. They open as new pages, without
+  their back list. **Clear this list** takes them out of the profile and its copies; so does clearing the history.
 * **Unload tab**, here, in Task Manager and in the notice about a busy tab, says what would end with the page (typed
   text, a call, sound) and asks first. **Unload other tabs** and a group's **Unload tabs** leave such tabs awake and say
   how many (#919, `windows/Unloading.cpp`).

@@ -838,7 +838,7 @@ void Window::command(unsigned id)
             else if (app.busyTabs) app.busyTabs->command(chosen);
             break;
         }
-        if (app.sinceLastVisit && app.sinceLastVisit->command(id, tab())) break;
+        if (cleanedCommand(id) || (app.sinceLastVisit && app.sinceLastVisit->command(id, tab()))) break;
         if (id >= CloseUnused && id < CloseUnused + std::size(kCloseUnusedChoices)) {
             profile.tabPreferences.closeUnusedHours = kCloseUnusedChoices[id - CloseUnused];
             for (auto& window : app.windows) window->scheduleCleanUp();
