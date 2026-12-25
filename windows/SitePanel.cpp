@@ -9,8 +9,10 @@
 #include "Certificates.h"
 #include "Downloads.h"
 #include "MainThread.h"
+#include "OwnPages.h"
 #include "PanelDialog.h"
 #include "Preferences.h"
+#include "Script.h"
 #include "SinceLastVisit.h"
 #include "core/Address.h"
 #include "core/Connection.h"
@@ -22,6 +24,7 @@
 #include <commctrl.h>
 #include <wincrypt.h>
 #include <windowsx.h>
+#include <nlohmann/json.hpp>
 #include <WebKit/WKArray.h>
 #include <WebKit/WKData.h>
 #include <WebKit/WKPage.h>
@@ -45,6 +48,44 @@ std::string siteOf(const Tab& tab)
 {
     const auto& url = tab.record.url;
     return url.starts_with("https://") || url.starts_with("http://") ? CrossSiteCookieSite(url) : std::string();
+}
+
+// Frames of the site in another site's page go too, and come back afterwards;
+// what lies in a frame of a third site is out of reach. Linux's scripts
+// (linux/common/SiteStopping.cpp) in a form that answers at once.
+constexpr const wchar_t* kFrameWorld = L"summit-site-stop";
+constexpr std::string_view kStopFrames = R"JS((site => {
+  const ofSite = address => {
+    try { const host = new URL(address).hostname; return host === site || host.endsWith('.' + site); } catch { return false; }
+  };
+  const found = [];
+  const look = page => {
+    for (const frame of page.querySelectorAll('iframe, frame')) {
+      if (ofSite(frame.src)) found.push([frame, frame.src]);
+      else {
+        let inner = null;
+        try { inner = frame.contentDocument; } catch { }
+        if (inner) look(inner);
+      }
+    }
+  };
+  look(document);
+  globalThis.summitStopped = found;
+  for (const [frame] of found) if (frame.contentWindow) frame.contentWindow.location.replace('about:blank');
+  return String(found.length);
+}))JS";
+constexpr std::string_view kLoadFrames = R"JS((() => {
+  for (const [frame, address] of globalThis.summitStopped ?? []) if (frame.src === address) frame.src = address;
+  delete globalThis.summitStopped;
+  return '';
+})())JS";
+
+void inOtherPages(Application& app, const std::string& script)
+{
+    for (const auto& window : app.windows) {
+        if (window->privateMode || window->tor) continue;
+        for (const auto& tab : window->tabs) if (tab->page && !tab->apart() && !siteOf(*tab).empty()) askWorld(*tab, kFrameWorld, script, [](Tab&, std::optional<std::string>) { });
+    }
 }
 
 bool blockingOff(const Application& app, bool privateMode)
@@ -462,12 +503,34 @@ void Application::reloadSite(const std::function<bool(const Tab&)>& which)
 void Application::forgetSite(const std::string& site)
 {
     if (site.empty()) return;
-    // The pages load again once the data is gone: sooner, they would read the
-    // old cookies, and a page that writes as it loads stores them again.
+    // Its pages stop first: one that runs on would write its data again. They
+    // load again, from the address and history of the tab, once it is gone.
+    const auto its = [site](const Tab& tab) { return RegistrableDomain(siteOf(tab)) == site; };
+    for (const auto& window : windows) {
+        if (window->privateMode || window->tor) continue;
+        for (const auto& tab : window->tabs)
+            if (tab->page && !tab->apart() && !tab->failed && its(*tab)) tab->unload();
+        window->invalidate();
+    }
+    if (ownWorlds()) inOtherPages(*this, std::string(kStopFrames) + "(" + nlohmann::json(site).dump() + ")");
+    // Twice: what a page had sent before it stopped can arrive behind the
+    // first request, and is there by the time of the second.
+    clearBegins();
     WKSummitForgetSite(dataStore(false), wkString(wide(site)).get(), new std::string(site), [](void* context) {
         // Not from inside the engine's answer.
         onMain([site = *std::unique_ptr<std::string>(static_cast<std::string*>(context))] {
-            if (Application::shared) Application::shared->reloadSite([&](const Tab& tab) { return RegistrableDomain(siteOf(tab)) == site; });
+            if (!Application::shared) return;
+            WKSummitForgetSite(Application::shared->dataStore(false), wkString(wide(site)).get(), nullptr, [](void*) {
+                onMain([] {
+                    if (!Application::shared) return;
+                    Application::shared->clearEnds();
+                    // The others load when they are selected.
+                    for (const auto& window : Application::shared->windows)
+                        for (const auto& tab : window->tabs)
+                            if (!tab->page && window->onScreen(*tab)) tab->load();
+                    if (ownWorlds()) inOtherPages(*Application::shared, std::string(kLoadFrames));
+                });
+            });
         });
     });
     // Choices are kept by host: those of all its hosts go.
@@ -486,8 +549,10 @@ void Application::forgetSite(const std::string& site)
     forget(profile);
     for (const auto& host : hosts) applySiteChoices(host);
     applyTracking();
+    applyPageTools();
     ContentBlockerService::Shared().ForgetSite(site);
     if (sinceLastVisit) sinceLastVisit->forgetSite(site);
+    if (privacyReport) privacyReport->forgetSite(site);
     std::vector<uint64_t> gone;
     for (const auto& one : downloads->items())
         if (!one->active() && !one->isPrivate && (ofSite(CrossSiteCookieSite(one->record.url)) || ofSite(CrossSiteCookieSite(one->record.requestURL)))) gone.push_back(one->id);

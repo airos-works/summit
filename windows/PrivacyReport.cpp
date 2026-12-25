@@ -113,4 +113,11 @@ void PrivacyReport::forget(int64_t since)
     fUnsaved = true;
     save();
 }
+
+void PrivacyReport::forgetSite(const std::string& site)
+{
+    if (!fStats.ForgetSite(site)) return;
+    fUnsaved = true;
+    save();
+}
 }

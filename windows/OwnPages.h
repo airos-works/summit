@@ -46,6 +46,7 @@ public:
     static void listed(WKPageRef, WKURLRef, WKArrayRef lists, WKArrayRef notes, const void*);
     // Since a time, 0: all of it. At once: the counts say which sites were visited.
     void forget(int64_t since);
+    void forgetSite(const std::string& site);
 
 private:
     static void happened(uint64_t page, const char* kind, const char* url, const char* list, const char* type, const char* alias, const char* pageURL, void*);
