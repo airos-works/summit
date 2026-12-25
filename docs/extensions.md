@@ -225,7 +225,7 @@ fields were read after each fill.
 | Menu inside the login field | Yes, it appears and fills |
 | Fill by shortcut (Ctrl+Shift+L) or context menu | Yes, both |
 | Open the popup by shortcut (Ctrl+Shift+U) | Yes |
-| Offer to save a new login | **Mostly**: when the page after the sign-in took a second to load, 22 of 22 times; when it was there at once, 35 of 48 times. A saved one is in the vault afterwards. |
+| Offer to save a new login | **Mostly**: when the page after the sign-in took a second to load, 22 of 22 times; when it was there at once, 35 of 48 times. The computer was very busy. A missed offer comes as soon as any other page loads, because Bitwarden begins to wait for the end of the loading only after it has asked for the tab. A saved login is in the vault afterwards. |
 | After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
 
 | uBlock Origin Lite 2026.1223.54 | GNOME and KDE |
