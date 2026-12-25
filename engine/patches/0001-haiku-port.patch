@@ -147334,7 +147334,7 @@ index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a22
      return sanitizeFilename(filename);
  }
 diff --git a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
-index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..c29aaf0c2874001056f90be32746f2fdcbec287d 100644
+index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..daa650528f8e87fdb630242238510dd5b80926f7 100644
 --- a/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 +++ b/Source/WebCore/platform/network/soup/SoupNetworkSession.cpp
 @@ -30,7 +30,9 @@
@@ -147379,7 +147379,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..c29aaf0c2874001056f90be32746f2fd
  
  namespace WebCore {
  
-@@ -97,6 +118,84 @@ private:
+@@ -97,6 +118,91 @@ private:
      HashSet<String> m_certificates;
  };
  
@@ -147391,11 +147391,18 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..c29aaf0c2874001056f90be32746f2fd
 +static std::span<const uint8_t> hstsPreloadSummit()
 +{
 +    static NeverDestroyed<std::optional<FileSystem::MappedFileData>> file = []() -> std::optional<FileSystem::MappedFileData> {
++#if OS(ANDROID)
++        // The program is Android's own; the app says where it unpacked the list.
++        GUniquePtr<char> path(g_strdup(g_getenv("SUMMIT_HSTS_PRELOAD")));
++        if (!path)
++            return std::nullopt;
++#else
 +        GUniquePtr<char> program(g_file_read_link("/proc/self/exe", nullptr));
 +        if (!program)
 +            return std::nullopt;
 +        GUniquePtr<char> folder(g_path_get_dirname(program.get()));
 +        GUniquePtr<char> path(g_build_filename(folder.get(), "hsts", "preload.bin", nullptr));
++#endif
 +        auto mapped = FileSystem::mapFile(String::fromUTF8(path.get()).impl(), FileSystem::MappedFileMode::Shared);
 +        if (!mapped || mapped->size() < 16 || memcmp(mapped->span().data(), "SHSTS1\0\0", 8))
 +            return std::nullopt;
@@ -147464,7 +147471,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..c29aaf0c2874001056f90be32746f2fd
  SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      : m_sessionID(sessionID)
  {
-@@ -112,6 +211,15 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -112,6 +218,15 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      // when the packet is lost or delayed on the route.
      static const int idleTimeout = 115;
  
@@ -147480,7 +147487,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..c29aaf0c2874001056f90be32746f2fd
      m_soupSession = adoptGRef(soup_session_new_with_options(
          "max-conns", maxConnections,
          "max-conns-per-host", maxConnectionsPerHost,
-@@ -123,6 +231,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -123,6 +238,10 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_AUTH_NTLM);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_HSTS_ENFORCER);
      soup_session_add_feature_by_type(m_soupSession.get(), SOUP_TYPE_WEBSOCKET_EXTENSION_MANAGER);
@@ -147491,7 +147498,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..c29aaf0c2874001056f90be32746f2fd
  
      if (!initialAcceptLanguages().isNull())
          setAcceptLanguages(initialAcceptLanguages());
-@@ -148,6 +260,578 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
+@@ -148,6 +267,578 @@ SoupNetworkSession::SoupNetworkSession(PAL::SessionID sessionID)
      setupLogger();
  }
  
@@ -148070,7 +148077,7 @@ index 8f49c13ae943b8aeacb0b5c0fb3c08060961097d..c29aaf0c2874001056f90be32746f2fd
  SoupNetworkSession::~SoupNetworkSession()
  {
      soup_session_abort(m_soupSession.get());
-@@ -332,11 +1016,44 @@ static StringView hostForComparison(const URL& requestURL)
+@@ -332,11 +1023,44 @@ static StringView hostForComparison(const URL& requestURL)
      return host;
  }
  
