@@ -3,6 +3,8 @@
 // has it.
 #include "BrowserWindow.h"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QApplication>
 #include <QDrag>
 #include <QDropEvent>
@@ -87,6 +89,7 @@ public:
     explicit DownloadsList(QWidget* parent)
         : QListWidget(parent)
     {
+        describeRows();
         setAccessibleName(QStringLiteral("Downloads"));
         setFrameShape(QFrame::NoFrame);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -129,7 +132,127 @@ protected:
         QListWidget::resizeEvent(event);
         scheduleDelayedItemsLayout();
     }
+
+private:
+    void describeRows();
 };
+
+// The widget over a download's item.
+class DownloadRow final : public QWidget {
+public:
+    explicit DownloadRow(DownloadsList* list)
+        : m_list(list)
+    {
+    }
+
+    DownloadsList* list() const { return m_list; }
+
+    // None once the rows are made again.
+    QListWidgetItem* item() const
+    {
+        for (int row = 0; row < m_list->count(); ++row)
+            if (m_list->itemWidget(m_list->item(row)) == this)
+                return m_list->item(row);
+        return nullptr;
+    }
+
+private:
+    DownloadsList* m_list;
+};
+
+// What screen readers get. Qt tells them of a list's items only, not of the
+// widgets over them, so no button of a download would be there for them.
+class RowAccessible final : public QAccessibleWidget {
+public:
+    explicit RowAccessible(DownloadRow* row)
+        : QAccessibleWidget(row, QAccessible::ListItem)
+        , m_row(row)
+    {
+    }
+
+    QAccessibleInterface* parent() const override { return QAccessible::queryAccessibleInterface(m_row->list()); }
+
+    QString text(QAccessible::Text kind) const override
+    {
+        const auto* item = kind == QAccessible::Name ? m_row->item() : nullptr;
+        return item ? item->data(Qt::AccessibleTextRole).toString() : QAccessibleWidget::text(kind);
+    }
+
+    QAccessible::State state() const override
+    {
+        auto state = QAccessibleWidget::state();
+        if (const auto* item = m_row->item()) {
+            state.selectable = true;
+            state.selected = item->isSelected();
+            state.focusable = true;
+            state.focused = m_row->list()->hasFocus() && m_row->list()->currentItem() == item;
+        }
+        return state;
+    }
+
+private:
+    DownloadRow* m_row;
+};
+
+// Its children go by the items' rows, as in the events that Qt sends for them.
+class ListAccessible final : public QAccessibleWidget {
+public:
+    explicit ListAccessible(DownloadsList* list)
+        : QAccessibleWidget(list, QAccessible::List)
+        , m_list(list)
+    {
+    }
+
+    int childCount() const override { return m_list->count(); }
+
+    QAccessibleInterface* child(int row) const override
+    {
+        auto* item = m_list->item(row);
+        auto* widget = item ? m_list->itemWidget(item) : nullptr;
+        return widget ? QAccessible::queryAccessibleInterface(widget) : nullptr;
+    }
+
+    int indexOfChild(const QAccessibleInterface* child) const override
+    {
+        for (int row = 0; child && row < m_list->count(); ++row)
+            if (m_list->itemWidget(m_list->item(row)) == child->object())
+                return row;
+        return -1;
+    }
+
+    QAccessibleInterface* focusChild() const override
+    {
+        if (m_list->hasFocus() && m_list->currentItem())
+            return child(m_list->currentRow());
+        return QAccessibleWidget::focusChild();
+    }
+
+private:
+    DownloadsList* m_list;
+};
+
+QAccessibleInterface* DescribeDownloads(const QString&, QObject* object)
+{
+    if (auto* row = dynamic_cast<DownloadRow*>(object))
+        return new RowAccessible(row);
+    if (auto* list = dynamic_cast<DownloadsList*>(object))
+        return new ListAccessible(list);
+    return nullptr;
+}
+
+void DownloadsList::describeRows()
+{
+    [[maybe_unused]] static const bool installed = [] {
+        QAccessible::installFactory(DescribeDownloads);
+        return true;
+    }();
+    // With a screen reader running, Qt has described the list already, while
+    // it was not yet this class.
+    if (!QAccessible::isActive())
+        return;
+    if (auto* before = QAccessible::queryAccessibleInterface(this))
+        QAccessible::deleteAccessibleInterface(QAccessible::uniqueId(before));
+}
 
 // The panel. A click on the button that opened it only closes it (the
 // press is not given to the button again, which would open it again). One that
@@ -345,10 +468,13 @@ void BrowserWindow::fillDownloads()
     const int scrolled = list->verticalScrollBar()->value();
     list->clear();
     if (downloads.items().empty()) {
-        auto* empty = new QListWidgetItem(QStringLiteral("No downloads"), list);
-        empty->setTextAlignment(Qt::AlignCenter);
+        auto* empty = new QListWidgetItem(list);
         empty->setFlags(Qt::NoItemFlags);
         empty->setSizeHint(QSize(0, 48));
+        auto* label = new QLabel(QStringLiteral("No downloads"));
+        label->setAlignment(Qt::AlignCenter);
+        label->setEnabled(false);
+        list->setItemWidget(empty, label);
         return;
     }
     for (auto& owned : downloads.items()) {
@@ -358,7 +484,7 @@ void BrowserWindow::fillDownloads()
         entry->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(id));
         entry->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | (item.record.state == State::Succeeded ? Qt::ItemIsDragEnabled : Qt::NoItemFlags));
         describe(entry, item);
-        auto* row = new QWidget;
+        auto* row = new DownloadRow(list);
         auto* line = new QHBoxLayout(row);
         line->setContentsMargins(6, 4, 4, 4);
         auto* text = new QVBoxLayout;
