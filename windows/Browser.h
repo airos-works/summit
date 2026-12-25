@@ -280,13 +280,14 @@ struct Tab {
     bool toOpenTab(WKNavigationActionRef);
     bool routed(WKNavigationActionRef);
     bool rewritten(WKNavigationActionRef);
-    // HTTPS-Only (HttpsOnly.cpp). httpsSent: the https address
-    // that loads in place of an http one, and since when; httpOffer: the http
-    // address that the failure page lets a person go on to.
+    // HttpsOnly.cpp. HTTPS-Only: httpsSent is the https address that loads in
+    // place of an http one, and since when. httpOffer: the http address that
+    // the failure page lets a person go on to. typedHttp: that of a name typed
+    // without a scheme whose host has had https (#1016).
     HttpsOnlyRounds httpsRounds;
     std::string httpsSent;
     ULONGLONG httpsSentAt = 0;
-    std::string httpOffer;
+    std::string httpOffer, typedHttp;
     std::string overHttps(const std::string& url) const;
     void startFile(const std::string& url); // over https first
     bool sentOverHttps(WKNavigationActionRef);
@@ -697,6 +698,8 @@ struct Window {
     // The focus goes back to the page and the field shows its address.
     void leaveAddress();
     summit::Address resolve(const std::string&) const;
+    // What loads for it; offer: Tab::typedHttp (HttpsOnly.cpp).
+    std::string typedAddress(const summit::Address&, std::string& offer) const;
     void dismiss();
     void showHistory();
     void showFind(bool);
@@ -718,7 +721,7 @@ struct Window {
     void toggleFullscreen();
     bool pageFullscreen(Tab&, bool enter);
     void hideFullscreenHint();
-    void open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr);
+    Tab* open(PageRecord = {}, bool select = true, WKPageConfigurationRef = nullptr, Tab* opener = nullptr);
     void insertTab(std::unique_ptr<Tab>, Tab* opener);
     void select(size_t);
     void close(Tab*);

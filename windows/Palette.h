@@ -77,7 +77,7 @@ private:
     void select(int);
     void choose(int, Where);
     void go(const std::string& text, Where);
-    void open(const std::string& url, Where, bool typed, const std::string& title = {});
+    void open(const std::string& url, Where, bool typed, const std::string& title = {}, const std::string& http = {});
     void run(const std::string& command);
 
     Window& window;

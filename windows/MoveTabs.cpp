@@ -54,6 +54,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->httpsSent = httpsSent;
     next->httpsSentAt = httpsSentAt;
     next->httpOffer = httpOffer;
+    next->typedHttp = typedHttp;
     next->warning = warning;
     next->progress = progress;
     next->zoom = zoom;

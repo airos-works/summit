@@ -1129,7 +1129,7 @@ struct WinExtensions::Impl {
         DestroyMenu(menu);
         if (!choice || !find(owner)) return;
         if (choice == list.size() + 1) return manage(window);
-        if (choice > list.size() + 1) return window.open({ choice == list.size() + 2 ? kChromeExtensionStore : kFirefoxExtensionStore });
+        if (choice > list.size() + 1) return void(window.open({ choice == list.size() + 2 ? kChromeExtensionStore : kFirefoxExtensionStore }));
         if (choice > list.size()) return;
         const auto& action = list[choice - 1];
         if (action.page != page(window) || !running.contains(action.extension)) return;

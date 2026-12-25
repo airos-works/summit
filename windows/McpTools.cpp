@@ -77,7 +77,8 @@ std::string addressFor(const Window& window, const std::string& text)
     const auto address = window.resolve(typed);
     if (address.url.empty()) throw ToolError(address.error.empty() ? "That is no address." : address.error);
     if (address.url.starts_with("javascript:")) throw ToolError("Use evaluate for scripts.");
-    return address.url;
+    std::string ignored;
+    return window.typedAddress(address, ignored);
 }
 
 void load(Tab& tab, const std::string& url)

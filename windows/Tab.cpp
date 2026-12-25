@@ -412,6 +412,7 @@ void Tab::navigate(std::string url, bool forPage)
     httpsRounds.Reset();
     httpsSent.clear();
     httpOffer.clear();
+    typedHttp.clear();
     if (auto secure = overHttps(next.url); !secure.empty()) {
         httpsRounds.Another(secure);
         httpsSent = next.url = std::move(secure);
@@ -643,8 +644,13 @@ void Tab::reload(bool fromOrigin)
 {
     // The person's own load goes on from its start; then a page that is not
     // there, or never was, is loaded and not loaded again.
-    if (const auto address = AddressToLoad(loading ? asked : std::string(), failed || waitingForExtensions || arrivedURL().empty(), record.url); !address.empty())
-        return navigate(address);
+    if (const auto address = AddressToLoad(loading ? asked : std::string(), failed || waitingForExtensions || arrivedURL().empty(), record.url); !address.empty()) {
+        // The offer to go on over http stands until the page is there (#1016).
+        auto http = failed && !window.tor ? httpOffer : std::string();
+        navigate(address);
+        typedHttp = std::move(http);
+        return;
+    }
     if (!page) return;
     if (pagesource::is(record.url)) return navigate(record.url);
     if (fromOrigin) WKPageReloadFromOrigin(page);
@@ -827,8 +833,11 @@ void Tab::fail(WKErrorRef reason)
         const auto domain = utf8(string(adopt(WKErrorCopyDomain(reason)).get()));
         if (ClassifyLoadFailure(domain, code) == LoadFailure::None) return changed();
         auto url = urlString(adopt(WKErrorCopyFailingURL(reason)).get());
-        if (!url.empty()) record.url = window.app.bookmarkPages->address(url);
-        explainFailure(domain, code, record.url, string(adopt(WKErrorCopyLocalizedDescription(reason)).get()));
+        url = url.empty() ? record.url : window.app.bookmarkPages->address(url);
+        // Try again repeats what was asked for, also when https failed for it
+        // (#1016). Not in a Tor window, which asks before http.
+        record.url = window.tor ? url : AddressToTryAgain(asked, url);
+        explainFailure(domain, code, url, string(adopt(WKErrorCopyLocalizedDescription(reason)).get()));
         if (!window.tor && window.app.proxyApplied.mode == "pac") {
             error = L"Nothing was sent: Windows uses a proxy script.";
             errorDetail.clear();

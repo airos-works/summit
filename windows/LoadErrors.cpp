@@ -90,6 +90,12 @@ void Tab::explainFailure(const std::string& domain, int code, const std::string&
     if (unverified) errorDetail = L"The certificate could not be verified. Is this computer’s clock right?";
     else if (failure == LoadFailure::Secure || failure == LoadFailure::Other) errorDetail = description;
     else errorDetail.clear();
+    // Typed without a scheme, and https because the host has had it (#1016).
+    if (auto http = std::exchange(typedHttp, {}); !http.empty() && !unverified && AddressToTryAgain(http, url) == http
+        && (failure == LoadFailure::Refused || failure == LoadFailure::Reset || failure == LoadFailure::TimedOut || failure == LoadFailure::Secure || failure == LoadFailure::Other)) {
+        error += L" " + wide(KnownSecureText(host));
+        httpOffer = std::move(http);
+    }
 }
 
 std::wstring Tab::failureText() const

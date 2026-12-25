@@ -243,16 +243,16 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
     tabs.insert(tabs.begin() + std::ptrdiff_t(index), std::move(created));
 }
 
-void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
+Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config, Tab* opener)
 {
     if (compact && !tabs.empty()) {
         if (auto& home = tabHome(); &home != this) {
-            home.open(std::move(data), activate, config, opener);
+            auto* opened = home.open(std::move(data), activate, config, opener);
             if (activate) {
                 if (IsIconic(home.hwnd)) ShowWindow(home.hwnd, SW_RESTORE);
                 SetForegroundWindow(home.hwnd);
             }
-            return;
+            return opened;
         }
     }
     auto created = std::make_unique<Tab>(*this, std::move(data));
@@ -269,6 +269,7 @@ void Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     }
     dropBlank();
     if (!privateMode) app.schedule();
+    return added;
 }
 
 void Window::select(size_t index)

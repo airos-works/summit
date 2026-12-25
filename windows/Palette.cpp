@@ -472,17 +472,19 @@ void Palette::go(const std::string& value, Where where)
         return;
     }
     const auto result = window.resolve(trimmed);
-    if (result.error.empty()) open(result.url, where, !result.search && result.bang.empty());
+    std::string http;
+    if (result.error.empty()) open(window.typedAddress(result, http), where, !result.search && result.bang.empty(), {}, http);
     else MessageBoxW(window.hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
 }
 
-void Palette::open(const std::string& url, Where where, bool typed, const std::string& title)
+void Palette::open(const std::string& url, Where where, bool typed, const std::string& title, const std::string& http)
 {
     if (url.empty()) return;
     hide();
     if (where == Where::Here || url.starts_with("summit:")) {
         const auto id = window.tab()->id;
         window.navigate(url);
+        if (auto* tab = window.findTab(id)) tab->typedHttp = http;
         if (typed && !window.privateMode) window.app.typedWatch.Typed(id, url, int64_t(GetTickCount64()));
         return;
     }
@@ -491,7 +493,7 @@ void Palette::open(const std::string& url, Where where, bool typed, const std::s
     record.title = title;
     window.editing = false;
     // A new tab of the person's own: not after its opener's tabs.
-    window.open(std::move(record), where == Where::NewTab);
+    if (auto* tab = window.open(std::move(record), where == Where::NewTab)) tab->typedHttp = http;
     window.leaveAddress();
 }
 

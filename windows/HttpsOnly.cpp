@@ -9,7 +9,7 @@
 
 // HTTPS-Only (#343): always in Tor windows, in the others when Preferences or
 // the site's own choice ask for it (#949). Which address loads instead is
-// decided in src/core/HttpsOnly.h; docs/tor-windows.md.
+// decided in src/core/HttpsOnly.h; docs/tor-windows.md. And names typed without a scheme.
 namespace summit::win {
 namespace {
 constexpr auto kContinue = "http-continue";
@@ -21,6 +21,21 @@ bool Application::siteHttpsOnly(const std::string& url) const
     if (site.empty()) return false;
     const auto shields = profile.ShieldChoices(site).shields;
     return shields.httpsOnly || (profile.httpsOnly && !shields.httpsOnlyOff);
+}
+
+// A name typed without a scheme goes the way of an http link: the engine tries
+// https first and http when that fails (#1016). A host that has had https stays
+// on it; its failure page offers http. HTTPS-Only asks before http anyway.
+std::string Window::typedAddress(const summit::Address& address, std::string& offer) const
+{
+    const auto http = AddressToLoad(address, true);
+    if (http == address.url || tor || app.siteHttpsOnly(http)) return http;
+    const auto host = wide(AddressHost(http));
+    wchar_t ascii[256];
+    const int length = IdnToAscii(0, host.c_str(), int(host.size()), ascii, int(std::size(ascii)));
+    if (!app.profile.OpenedOverHttps(length > 0 ? "https://" + utf8({ ascii, size_t(length) }) : address.url)) return http;
+    offer = http;
+    return address.url;
 }
 
 // The https address to load in place of url; empty to load url as it is.
@@ -93,6 +108,7 @@ std::optional<TranslationNotice> Window::httpNotice() const
 {
     const auto* current = tab();
     if (!current || !current->failed || current->httpOffer.empty()) return std::nullopt;
+    if (!tor && !app.siteHttpsOnly(current->httpOffer)) return TranslationNotice { "This page can be opened over http, without a secure connection.", { { "Continue to the http Page", kContinue } } };
     return TranslationNotice { "This page can be opened without a secure connection. Summit then allows http on " + LoadFailureHost(current->httpOffer)
             + (tor ? " until the last Tor window closes." : privateMode ? " until the last private window closes." : " until Summit is closed."),
         { { "Continue to the http Page", kContinue } } };
@@ -103,7 +119,7 @@ bool Window::httpCommand(const std::string& command)
     auto* current = tab();
     if (command != kContinue || !current || !current->failed || current->httpOffer.empty()) return false;
     const auto url = std::exchange(current->httpOffer, {});
-    app.httpsOnly.Allow(url, kind());
+    if (tor || app.siteHttpsOnly(url)) app.httpsOnly.Allow(url, kind());
     current->navigate(url);
     noticeChanged(*current);
     return true;
