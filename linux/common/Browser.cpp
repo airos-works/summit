@@ -9648,14 +9648,17 @@ void Browser::removeAllSavedPermissions()
 // The lists of a new profile, or of one after an update, are put in place while
 // the first pages already load (#858). Such a page waits here with its decision
 // not yet made, and then goes through decide-policy as it would have. So does
-// every page while what the last run left over is cleared (#819).
+// every page while what the last run left over is cleared (#819), and for a
+// second at most a page whose extension blocks with rules kept from the last
+// run, until they work (#1072).
 bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* decision, PolicyHandler decide)
 {
     constexpr int64_t kStart = 10000; // a first page later than this does not wait
+    const bool rules = !fListsWaitOver && !tab.isTor() && fExtensions && fExtensions->blockingRulesPending(tab.fPrivate);
     if (!fHoldForClearing) {
         if (fListsWaitOver)
             return false;
-        if (!fProtections || !fProtections->pagesWaitForLists() || (!fListsWaitSince && NowMs() - fStartedAt > kStart)) {
+        if ((!rules && (!fProtections || !fProtections->pagesWaitForLists())) || (!fListsWaitSince && NowMs() - fStartedAt > kStart)) {
             fListsWaitOver = fHeld.empty();
             return false;
         }
@@ -9666,7 +9669,7 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     if (!target || (frame && !webkit_frame_info_is_main_frame(frame)) || (!g_str_has_prefix(target, "https://") && !g_str_has_prefix(target, "http://")))
         return false;
     // A site whose blocker is off, with its subdomains as in the engine.
-    if (!fHoldForClearing && !tab.unrecorded()) {
+    if (!fHoldForClearing && !rules && !tab.unrecorded()) {
         const auto off = fProfile.BlockerSitesOff();
         for (std::string host = summit::CrossSiteCookieSite(target); !host.empty();) {
             if (off.count(host))
@@ -9678,6 +9681,7 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     // One page a tab: the navigation this one replaces is over.
     dropHeld(tab.fId);
     fHeld.push_back({ tab.fId, view, WEBKIT_POLICY_DECISION(g_object_ref(decision)), decide });
+    fHeldForExtensions = fHeldForExtensions || rules;
     if (!fListsWaitSince) {
         fListsWaitSince = NowMs();
         // The tracker hosts are looked for from now on too, and what waits for
@@ -9694,14 +9698,18 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
             browser.fHoldForClearing = false;
             const bool ready = !browser.fProtections || !browser.fProtections->pagesWaitForLists()
                 || summit::ContentBlockerService::Shared().ListsReady();
+            const bool rules = browser.fHeldForExtensions && browser.fExtensions && browser.fExtensions->blockingRulesPending(false);
             // The service says ready on its own thread; the engine takes the
             // lists on this one. So a turn later.
-            if (waited < 2000 && !(ready && std::exchange(browser.fListsSeenReady, ready)))
+            if (waited < 2000 && !(ready && (!rules || waited >= 1000) && std::exchange(browser.fListsSeenReady, true)))
                 return G_SOURCE_CONTINUE;
+            if (rules)
+                std::fprintf(stderr, "Summit: an extension's blocking rules are not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
             if (!ready)
                 std::fprintf(stderr, "Summit: content blocker: lists not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
             else if (waited >= 100)
-                std::fprintf(stderr, "Summit: content blocker: the first page waited %lld ms for the lists\n", static_cast<long long>(waited));
+                std::fprintf(stderr, "Summit: content blocker: the first page waited %lld ms for the lists%s\n", static_cast<long long>(waited),
+                    browser.fHeldForExtensions ? " or an extension's rules" : "");
             browser.fHeldTimer = 0;
             browser.releaseHeld();
             return G_SOURCE_REMOVE;

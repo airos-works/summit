@@ -107,6 +107,9 @@ public:
     // loaded (nor updated) for this run; the host still starts (containers
     // need it). turnOnAfterSafeMode loads them as a start does.
     void setSafeMode(bool on) { fSafeModeOff = on; }
+    // At a start: an extension that blocks has its rules from the last run, and
+    // they do not work yet (#1072). inPrivate: only those private windows have.
+    bool blockingRulesPending(bool inPrivate);
     bool offForSafeMode() const { return fSafeModeOff; }
     void turnOnAfterSafeMode();
     // A synchronous request of the extension host (the browser's own
@@ -437,6 +440,7 @@ private:
     std::string fPermissionQuestion; // the engine's name for the open one
     std::function<void()> fClosePermissionQuestion;
     std::vector<std::string> fStartupQueue;
+    std::vector<std::string> fRulesPending; // blockingRulesPending()
     int fStartupLoading = 0;
     std::function<void(const std::string&)> fOpenAtStartup;
     void finishStartup();

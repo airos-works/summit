@@ -381,6 +381,37 @@ Extensions::~Extensions()
         g_object_unref(fPopup->view);
 }
 
+// The engine keeps an extension's compiled blocking rules between starts: a
+// list, and a description of it beside it (#1072).
+static bool HasKeptRules(const fs::path& storage)
+{
+    std::error_code error;
+    for (fs::directory_iterator entry(storage, error), end; !error && entry != end; entry.increment(error)) {
+        const auto name = entry->path().filename().string();
+        if (name.starts_with("DeclarativeNetRequestContentRuleList.data.") && name.ends_with(".json"))
+            return true;
+    }
+    return false;
+}
+
+bool Extensions::blockingRulesPending(bool inPrivate)
+{
+    bool pending = false;
+    std::erase_if(fRulesPending, [&](const std::string& identifier) {
+        auto* extension = findInstalled(identifier);
+        // Gone, turned off or not loadable.
+        if (!extension || !extension->entry.enabled || !extension->error.empty())
+            return true;
+        const json answer = call({ { "op", "rulesInForce" }, { "extension", identifier } });
+        // An older engine does not know the question.
+        if (answer.value("rulesInForce", false) || answer.contains("error"))
+            return true;
+        pending = pending || !inPrivate || extension->entry.allowPrivateBrowsing;
+        return false;
+    });
+    return pending;
+}
+
 void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, const fs::path& catalog)
 {
     if (fReady || !session)
@@ -472,9 +503,11 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     for (auto& extension : fInstalled) {
         if (extension.entry.enabled && fSafeModeOff)
             extension.error = "Off in Safe Mode";
-        else if (extension.entry.enabled)
+        else if (extension.entry.enabled) {
             fStartupQueue.push_back(extension.identifier);
-        else
+            if (HasKeptRules(storage / extension.identifier))
+                fRulesPending.push_back(extension.identifier);
+        } else
             extension.error = "Turned off";
     }
     if (fSafeModeOff)
