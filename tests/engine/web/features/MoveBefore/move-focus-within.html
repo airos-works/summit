@@ -1,0 +1,30 @@
+<!doctype html>
+<title>Testing focus across slot boundaries</title>
+<body>
+<div id="host"><dialog><button>Focus</button></dialog></div>
+<script>
+try {
+    const host = document.querySelector("#host");
+    const dialog = host.querySelector("dialog");
+    const button = dialog.querySelector("button");
+    const root = host.attachShadow({ mode: "open" });
+    const wrapper = root.appendChild(document.createElement("div"));
+    const slot = wrapper.appendChild(document.createElement("slot"));
+    function check(slotted) {
+        if (!dialog.open || !button.matches(":focus") || !host.matches(":focus-within"))
+            throw new Error("lost focus");
+        if (slot.matches(":focus-within") !== slotted || wrapper.matches(":focus-within") !== slotted)
+            throw new Error("stale slot ancestry");
+    }
+    dialog.show();
+    check(true);
+    root.moveBefore(dialog, null);
+    check(false);
+    host.moveBefore(dialog, null);
+    check(true);
+    dialog.close();
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

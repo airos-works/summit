@@ -41212,10 +41212,20 @@ index 624fb5b85a5aeea5c069e0c48c738e2eaee68281..98f704405fbb5de03622631735d6831e
  }
  
 diff --git a/Source/WebCore/dom/ContainerNode.cpp b/Source/WebCore/dom/ContainerNode.cpp
-index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..aae43a23a8312d426f10382739a8385f7a3d36f3 100644
+index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..fc61881a7a9a748e2df58743effc1e1c212d9490 100644
 --- a/Source/WebCore/dom/ContainerNode.cpp
 +++ b/Source/WebCore/dom/ContainerNode.cpp
-@@ -723,6 +723,15 @@ static inline ExceptionOr<void> checkPreReplacementValidity(ContainerNode& newPa
+@@ -30,6 +30,9 @@
+ #include "ClassCollection.h"
+ #include "CommonAtomStrings.h"
+ #include "CommonVM.h"
++#if USE(SUMMIT)
++#include "ComposedTreeAncestorIterator.h"
++#endif
+ #include "ContainerNodeAlgorithms.h"
+ #include "ContainerNodeInlines.h"
+ #include "CustomElementReactionQueue.h"
+@@ -723,6 +726,15 @@ static inline ExceptionOr<void> checkPreReplacementValidity(ContainerNode& newPa
      return checkAcceptChild(newParent, newChild, &oldChild, AcceptChildOperation::Replace, shouldValidateChildParent);
  }
  
@@ -41231,7 +41241,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..aae43a23a8312d426f10382739a8385f
  ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& refChildMoveIn)
  {
      RefPtr refChild = WTF::move(refChildMoveIn);
-@@ -745,6 +754,19 @@ ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& ref
+@@ -745,6 +757,19 @@ ExceptionOr<void> ContainerNode::insertBefore(Node& newChild, RefPtr<Node>&& ref
      Ref<ContainerNode> protectedThis(*this);
      Ref next = refChild.releaseNonNull();
  
@@ -41251,7 +41261,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..aae43a23a8312d426f10382739a8385f
      uint64_t beforeScriptExecutionCount = ScriptController::scriptExecutionCount();
  
      NodeVector targets;
-@@ -1080,6 +1102,19 @@ ExceptionOr<void> ContainerNode::appendChildWithoutPreInsertionValidityCheck(Nod
+@@ -1080,6 +1105,19 @@ ExceptionOr<void> ContainerNode::appendChildWithoutPreInsertionValidityCheck(Nod
  {
      Ref protectedThis { *this };
  
@@ -41271,7 +41281,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..aae43a23a8312d426f10382739a8385f
      uint64_t beforeScriptExecutionCount = ScriptController::scriptExecutionCount();
  
      NodeVector targets;
-@@ -1582,6 +1617,12 @@ static void runMovingStepsForShadowIncludingInclusiveDescendants(Node& root, Con
+@@ -1582,6 +1620,12 @@ static void runMovingStepsForShadowIncludingInclusiveDescendants(Node& root, Con
                  CustomElementReactionQueue::enqueueConnectedMoveCallbackIfNeeded(*element);
          }
          inclusiveDescendant->movingSteps(movingType, oldParent, subtreeRoot);
@@ -41284,7 +41294,29 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..aae43a23a8312d426f10382739a8385f
  
          if (RefPtr shadowRoot = inclusiveDescendant->shadowRoot())
              runMovingStepsForShadowIncludingInclusiveDescendants(*shadowRoot, oldParent, subtreeRoot, newParentIsConnected, { });
-@@ -1678,7 +1719,19 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1653,6 +1697,21 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+         node.notifyMutationObserversNodeWillDetach();
+         nodeDocument->nodeWillBeMoved(node);
+ 
++#if USE(SUMMIT)
++        // Element::movingSteps updates the old parent and its ancestors. A
++        // slotted subtree can have more composed ancestors below the host.
++        // The old assignment is no longer available after unlinking.
++        if (oldParent->shadowRoot()) {
++            if (RefPtr element = dynamicDowncast<Element>(node); element && element->hasFocusWithin()) {
++                for (Ref ancestor : composedTreeAncestors(*element)) {
++                    if (ancestor.ptr() == oldParent.get())
++                        break;
++                    ancestor->setHasFocusWithin(false);
++                }
++            }
++        }
++#endif
++
+         {
+             Style::ChildChangeInvalidation styleInvalidation(*oldParent, removalChildChange);
+ 
+@@ -1678,7 +1737,19 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
              node.setParentNode(nullptr);
          }
  
@@ -41304,7 +41336,7 @@ index d5f8f6bf856d3e60b2ed5b838b2d048e32809dfd..aae43a23a8312d426f10382739a8385f
  
          insertionChildChange.emplace(makeChildChangeForMoveInsertion(*this, node, refChild.get()));
          {
-@@ -1692,6 +1745,15 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
+@@ -1692,6 +1763,15 @@ ExceptionOr<void> ContainerNode::moveBefore(Node& node, RefPtr<Node>&& refChild)
              InspectorInstrumentation::didInsertDOMNode(protect(document()), node);
  
              node.setTreeScopeRecursivelyToMatch(*this);
