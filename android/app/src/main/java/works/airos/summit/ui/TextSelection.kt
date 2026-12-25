@@ -1,6 +1,5 @@
 package works.airos.summit.ui
 
-import android.content.ClipData
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -41,6 +40,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.Clips
 import works.airos.summit.browser.PageTranslation
 import works.airos.summit.browser.Tab
 import works.airos.summit.browser.TextSelection
@@ -152,8 +152,7 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
       // A second line where the buttons need it: a narrow window or a large font.
       FlowRow {
         TextButton(onClick = {
-          context.getSystemService(android.content.ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText("Text", geometry.text))
+          Clips.put(context, "Text", geometry.text)
           selection.end()
         }) { Text("Copy") }
         TextButton(onClick = {
@@ -184,8 +183,7 @@ internal fun TextSelectionLayer(browser: Browser, tab: Tab) {
           TextButton(onClick = {
             selection.highlightLink(browser.privacy.copiedAddress(tab, tab.url)) { link, message ->
               if (link != null) {
-                context.getSystemService(android.content.ClipboardManager::class.java)
-                  ?.setPrimaryClip(ClipData.newPlainText("Link", link))
+                Clips.put(context, "Link", link)
                 selection.end()
               }
               // Android 13 and later show what was copied; only a failure needs words.

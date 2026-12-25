@@ -297,6 +297,7 @@ class Browser private constructor(private val appContext: Context) {
   private val pictures = TabPictures<Tab>(maxLivePages * 2 * 1024 * 1024) { it.picture = null }
 
   init {
+    Clips.attach(appContext)
     // A finished download offers to open the file, as Chrome's bar does; a failed one says so (it was silent).
     downloads.onLeftEnded = { tor -> if (tor) leftTorDownloadsEnded() }
     downloads.onMessage = { item, text ->
@@ -2682,6 +2683,7 @@ class Browser private constructor(private val appContext: Context) {
         WPEPermissionRequest.RESOURCE_LOOPBACK -> "loopback-network"
         WPEPermissionRequest.RESOURCE_CAMERA -> "camera"
         WPEPermissionRequest.RESOURCE_MICROPHONE -> "microphone"
+        WPEPermissionRequest.RESOURCE_CLIPBOARD -> "clipboard"
         else -> it
       }
     }

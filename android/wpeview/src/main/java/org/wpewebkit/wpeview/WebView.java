@@ -63,6 +63,7 @@ import org.wpewebkit.wpe.WPEInputSource;
 import org.wpewebkit.wpe.WPEInputHints;
 import org.wpewebkit.wpe.WPEInputMethodContext;
 import org.wpewebkit.wpe.WPEInputPurpose;
+import org.wpewebkit.wpe.WPEClipboard;
 import org.wpewebkit.wpe.WPERuntime;
 import org.wpewebkit.wpe.WPEScreen;
 import org.wpewebkit.wpe.WPEToplevel;
@@ -2288,6 +2289,8 @@ public class WebView extends FrameLayout {
     @Override
     public void onWindowFocusChanged(boolean hasWindowFocus) {
         super.onWindowFocusChanged(hasWindowFocus);
+        if (hasWindowFocus)
+            WPEClipboard.refresh();
         // The list of the autofill service takes the window's focus as it shows below the field (Android 16), but the
         // field keeps the keyboard and its text, as an EditText does, so that the person can type on or pick a fill.
         if (!hasWindowFocus && autofill != null && autofill.listShowing()) {

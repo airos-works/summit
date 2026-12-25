@@ -208,16 +208,14 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         else add(Triple(SummitIcons.History, "Track Changes") { slv.track(tab, tell) })
       }
       // By the one rule of all copied addresses (#822), and the other one of the two where they differ.
-      fun copyAddress(url: String) = context.getSystemService(android.content.ClipboardManager::class.java)
-        ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", url)) ?: Unit
+      fun copyAddress(url: String) = works.airos.summit.browser.Clips.put(context, "Link", url)
       if (web) add(Triple(SummitIcons.Copy, "Copy Address") { copyAddress(browser.privacy.copiedAddress(tab, tab.url)) })
       if (web) browser.privacy.otherAddress(tab, tab.url)?.let { (original, url) ->
         add(Triple(SummitIcons.Copy, if (original) "Copy Original Address" else "Copy Clean Link") { copyAddress(url) })
       }
       if (web) add(Triple(SummitIcons.Copy, "Copy as Markdown") {
         val link = SummitCore.markdownLink(tab.title, browser.privacy.copiedAddress(tab, tab.url), tab.url)
-        context.getSystemService(android.content.ClipboardManager::class.java)
-          ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", link))
+        works.airos.summit.browser.Clips.put(context, "Link", link)
       })
       if (web && !tab.private && browser.pictureInPicture.enabled) {
         val on = browser.pictureInPicture.allowedOn(tab)

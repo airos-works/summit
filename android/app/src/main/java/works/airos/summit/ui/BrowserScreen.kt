@@ -1396,10 +1396,7 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     SendToDevice(browser, menu.linkUrl, menu.linkText.trim(), done)
     return
   }
-  fun copy(label: String, text: String) {
-    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
-  }
+  fun copy(label: String, text: String) = works.airos.summit.browser.Clips.put(context, label, text)
   fun share(text: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     context.startActivity(Intent.createChooser(send, null))
@@ -1427,6 +1424,7 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     if (menu.imageUrl.isNotEmpty()) {
       val url = menu.imageUrl
       add("Open image in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
+      add("Copy image" to { tab.page?.copyContextImage(); Unit })
       add("Copy image address" to { copy("Image", url) })
       add("Share image" to { share(url) })
       add("Download image" to { browser.downloadFromPage(tab, url) })

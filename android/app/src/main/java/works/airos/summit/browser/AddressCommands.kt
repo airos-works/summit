@@ -1,7 +1,5 @@
 package works.airos.summit.browser
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import org.json.JSONArray
 import works.airos.summit.core.SummitCore
@@ -99,6 +97,6 @@ class AddressCommands(private val browser: Browser, private val context: Context
   }
 
   private fun copy(text: String) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Link", text))
+    Clips.put(context, "Link", text)
   }
 }

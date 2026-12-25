@@ -1,7 +1,5 @@
 package works.airos.summit.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
@@ -49,7 +47,7 @@ import works.airos.summit.browser.Tab
 import works.airos.summit.core.SummitCore
 
 private fun copy(context: android.content.Context, label: String, text: String) {
-  context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+  works.airos.summit.browser.Clips.put(context, label, text)
 }
 
 /** Text whose language no voice of the device speaks (#1125). */

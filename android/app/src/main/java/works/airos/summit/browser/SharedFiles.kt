@@ -16,7 +16,7 @@ import java.util.UUID
 
 /**
  * Files for the app they are shared with or pasted in, from memory: a private page's are not written to storage. The
- * last ones are kept until the next, or until Summit ends.
+ * last ones shared and the last one copied are kept until the next, or until Summit ends.
  */
 class SharedFiles : ContentProvider() {
   /** [content] is a file in memory, and belongs to the provider once offered. */
@@ -73,16 +73,19 @@ class SharedFiles : ContentProvider() {
   companion object {
     private val lock = Any()
     private var offered = mapOf<Uri, File>()
+    private var copied = mapOf<Uri, File>()
 
-    private fun find(uri: Uri): File? = synchronized(lock) { offered[uri] }
+    private fun find(uri: Uri): File? = synchronized(lock) { offered[uri] ?: copied[uri] }
 
     fun typeOf(uri: Uri) = find(uri)?.type ?: "*/*"
 
+    private fun addressed(context: Context, files: List<File>) = files.associateBy { file ->
+      Uri.Builder().scheme("content").authority("${context.packageName}.captures").appendPath(UUID.randomUUID().toString())
+        .appendPath(file.name).build()
+    }
+
     fun offer(context: Context, files: List<File>): List<Uri> {
-      val next = files.associateBy { file ->
-        Uri.Builder().scheme("content").authority("${context.packageName}.captures").appendPath(UUID.randomUUID().toString())
-          .appendPath(file.name).build()
-      }
+      val next = addressed(context, files)
       synchronized(lock) {
         offered.values.forEach { it.content.close() }
         offered = next
@@ -90,11 +93,23 @@ class SharedFiles : ContentProvider() {
       return next.keys.toList()
     }
 
-    fun offer(context: Context, name: String, type: String, bytes: ByteArray): Uri {
+    fun offer(context: Context, name: String, type: String, bytes: ByteArray) = offer(context, listOf(inMemory(name, type, bytes))).single()
+
+    /** For the clipboard: what is shared later doesn't take its place. */
+    fun offerClip(context: Context, name: String, type: String, bytes: ByteArray): Uri {
+      val next = addressed(context, listOf(inMemory(name, type, bytes)))
+      synchronized(lock) {
+        copied.values.forEach { it.content.close() }
+        copied = next
+      }
+      return next.keys.single()
+    }
+
+    private fun inMemory(name: String, type: String, bytes: ByteArray): File {
       val memory = Os.memfd_create("shared", 0)
       try {
         FileOutputStream(memory).write(bytes)
-        return offer(context, listOf(File(name, type, ParcelFileDescriptor.dup(memory)))).single()
+        return File(name, type, ParcelFileDescriptor.dup(memory))
       } finally {
         Os.close(memory)
       }

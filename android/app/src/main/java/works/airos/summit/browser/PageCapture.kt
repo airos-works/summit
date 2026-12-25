@@ -1,7 +1,6 @@
 package works.airos.summit.browser
 
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -177,8 +176,8 @@ class PageCapture(private val browser: Browser, private val context: Context) {
   }
 
   fun copy(picture: Picture) = encoded(picture) { bytes ->
-    val uri = SharedFiles.offer(context, picture.name, "image/png", bytes)
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newUri(context.contentResolver, "Picture", uri))
+    val uri = SharedFiles.offerClip(context, picture.name, "image/png", bytes)
+    Clips.put(context, ClipData.newUri(context.contentResolver, "Picture", uri))
   }
 
   /** To Pictures/Summit, where the gallery shows it. */

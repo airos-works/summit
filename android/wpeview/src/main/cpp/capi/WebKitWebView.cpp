@@ -143,6 +143,7 @@ struct WebKitWebViewBridge {
     ~WebKitWebViewBridge()
     {
         g_object_set_qdata(G_OBJECT(m_webView), webViewBridgeQuark(), nullptr);
+        g_clear_object(&m_copyImageItem);
         if (webkit_summit_web_view_set_accessibility_handler)
             webkit_summit_web_view_set_accessibility_handler(m_webView, nullptr, nullptr);
         if (webkit_summit_web_view_set_scroll_handler)
@@ -337,6 +338,8 @@ struct WebKitWebViewBridge {
     // The icons of the page shown, or null while it has none. WebKit keeps the icons of a page until the next page that
     // loads icons has its own, so the bridge keeps those of the page shown itself (clearPageIcons, startPageIcons).
     WebKitImageList* m_pageIcons {nullptr};
+    // The engine's own Copy Image of the last context menu, or null.
+    WebKitContextMenuItem* m_copyImageItem = nullptr;
     // The search of the icon database for the icons of the page that committed last, while it runs.
     GCancellable* m_storedPageIconsSearch {nullptr};
     // The icons of the pages that the view showed last, by their address, the newest first, at most
@@ -518,6 +521,7 @@ public:
             JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
             JNI::NativeMethod<jboolean(jlong)>("nativeClearBackForwardList", nativeClearBackForwardList),
+            JNI::NativeMethod<jboolean(jlong)>("nativeCopyContextImage", nativeCopyContextImage),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
             JNI::NativeMethod<void(jlong, jlong, jboolean)>("nativeAnswerFormResend", nativeAnswerFormResend),
@@ -722,6 +726,7 @@ private:
     static void answerScriptMessage(WebKitWebViewBridge* bridge, jlong replyId, const char* value);
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
     static jboolean nativeClearBackForwardList(JNIEnv*, jobject, jlong nativePtr);
+    static jboolean nativeCopyContextImage(JNIEnv*, jobject, jlong nativePtr);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
     static void nativeAnswerFormResend(JNIEnv*, jobject, jlong nativePtr, jlong decision, jboolean send);
@@ -764,6 +769,7 @@ static constexpr jint permissionLocalNetwork = 1 << 2;
 static constexpr jint permissionLoopback = 1 << 3;
 static constexpr jint permissionCamera = 1 << 4;
 static constexpr jint permissionMicrophone = 1 << 5;
+static constexpr jint permissionClipboard = 1 << 6;
 
 // What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet.
 static jint permissionResources(WebKitPermissionRequest* request)
@@ -777,6 +783,8 @@ static jint permissionResources(WebKitPermissionRequest* request)
         return permissionLocation;
     if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
         return permissionNotifications;
+    if (WEBKIT_IS_CLIPBOARD_PERMISSION_REQUEST(request))
+        return permissionClipboard;
     // Not for the screen: WebKit has no source for it on Android.
     if (WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request)) {
         auto* media = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
@@ -1137,8 +1145,15 @@ void JNIWebKitWebViewCache::onStoredPageIconsReady(GObject* object, GAsyncResult
 // The page's context menu (a long press, see WebView.PageSurfaceView, or a secondary click; the page did not
 // prevent it): what is under it, for the app's own menu. WebKit's default menu has no UI on WPE.
 gboolean JNIWebKitWebViewCache::onContextMenu(
-    WebKitWebView*, WebKitContextMenu*, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge)
+    WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hitTest, WebKitWebViewBridge* bridge)
 {
+    // For nativeCopyContextImage.
+    g_clear_object(&bridge->m_copyImageItem);
+    for (GList* item = webkit_context_menu_get_items(menu); item; item = item->next) {
+        auto* menuItem = WEBKIT_CONTEXT_MENU_ITEM(item->data);
+        if (webkit_context_menu_item_get_stock_action(menuItem) == WEBKIT_CONTEXT_MENU_ACTION_COPY_IMAGE_TO_CLIPBOARD)
+            bridge->m_copyImageItem = WEBKIT_CONTEXT_MENU_ITEM(g_object_ref(menuItem));
+    }
     auto text = [](const char* value) { return JNI::String(value ? value : ""); };
     bool isLink = webkit_hit_test_result_context_is_link(hitTest);
     auto jLink = text(isLink ? webkit_hit_test_result_get_link_uri(hitTest) : nullptr);
@@ -3088,6 +3103,17 @@ jboolean JNIWebKitWebViewCache::nativeClearBackForwardList(JNIEnv*, jobject, jlo
     if (!webkit_summit_web_view_clear_back_forward_list)
         return JNI_FALSE;
     webkit_summit_web_view_clear_back_forward_list(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+    return JNI_TRUE;
+}
+
+// The picture of the last context menu, as the page shows it.
+jboolean JNIWebKitWebViewCache::nativeCopyContextImage(JNIEnv*, jobject, jlong nativePtr)
+{
+    auto* item = JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_copyImageItem;
+    auto* action = item ? webkit_context_menu_item_get_gaction(item) : nullptr;
+    if (!action)
+        return JNI_FALSE;
+    g_action_activate(action, webkit_context_menu_item_get_gaction_target(item));
     return JNI_TRUE;
 }
 

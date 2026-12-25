@@ -82,6 +82,12 @@ public abstract class WPEPermissionRequest {
     /** The microphone, as {@link #RESOURCE_CAMERA}; it needs Android's {@code RECORD_AUDIO}. */
     public static final String RESOURCE_MICROPHONE = "org.wpewebkit.resource.MICROPHONE";
 
+    /**
+     * Reading the clipboard once, for {@code navigator.clipboard.readText()} and the like after a tap or a key press.
+     * What the same site copied it reads without a request. The page's web process waits for the answer.
+     */
+    public static final String RESOURCE_CLIPBOARD = "org.wpewebkit.resource.CLIPBOARD";
+
     // Only WPEView makes requests.
     WPEPermissionRequest() {}
 

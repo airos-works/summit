@@ -766,6 +766,15 @@ public final class WebPage {
     }
 
     /**
+     * Copies the picture that the last {@link WebPageChromeClient#onContextMenu} was for, as the page shows it: it is
+     * not loaded again. Returns false if there is none.
+     */
+    public boolean copyContextImage() {
+        checkThread();
+        return webKitWebView.copyContextImage();
+    }
+
+    /**
      * Saves the history of the page, for {@link #restoreState} to give it to a new page later, as
      * {@link WebView#saveState()} does. Returns null only once the page is destroyed.
      */
@@ -1666,6 +1675,8 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_CAMERA);
         if ((resources & WebKitWebView.PERMISSION_MICROPHONE) != 0)
             names.add(WPEPermissionRequest.RESOURCE_MICROPHONE);
+        if ((resources & WebKitWebView.PERMISSION_CLIPBOARD) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_CLIPBOARD);
         return names.toArray(new String[0]);
     }
 

@@ -66,6 +66,7 @@ public final class WebKitWebView {
     public static final int PERMISSION_LOOPBACK = 1 << 3;
     public static final int PERMISSION_CAMERA = 1 << 4;
     public static final int PERMISSION_MICROPHONE = 1 << 5;
+    public static final int PERMISSION_CLIPBOARD = 1 << 6;
 
     // Mirrors WebKitPermissionState.
     public static final int PERMISSION_STATE_GRANTED = 0;
@@ -231,6 +232,9 @@ public final class WebKitWebView {
 
     /** Empties the back/forward list but for the page shown. Returns false if the engine cannot. */
     public boolean clearBackForwardList() { return mNativePtr != 0 && nativeClearBackForwardList(mNativePtr); }
+
+    /** Copies the picture of the last context menu as the page shows it. Returns false without one. */
+    public boolean copyContextImage() { return mNativePtr != 0 && nativeCopyContextImage(mNativePtr); }
 
     public @Nullable byte[] saveState() { return mNativePtr != 0 ? nativeSaveState(mNativePtr) : null; }
 
@@ -1197,6 +1201,7 @@ public final class WebKitWebView {
     private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);
     private native void nativeTerminateWebProcess(long nativePtr);
     private native boolean nativeClearBackForwardList(long nativePtr);
+    private native boolean nativeCopyContextImage(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
     private native void nativeAnswerFormResend(long nativePtr, long decision, boolean send);
