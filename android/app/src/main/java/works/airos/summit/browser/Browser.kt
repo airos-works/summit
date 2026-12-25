@@ -1218,7 +1218,8 @@ class Browser private constructor(private val appContext: Context) {
   fun goBeside(text: String, tab: Tab, typed: Boolean) {
     val address = if (tab.tor) torAddress(text.trim()) else null
     val result = if (address == null) SummitCore.resolve(text.trim(), tab.private) else null
-    val opened = openBeside(address ?: result!!.url, tab) ?: return
+    val opened = openBeside(address ?: addressToLoad(result!!, tab), tab) ?: return
+    opened.httpOffer = httpOffer(result, tab)
     if (typed && result?.search == false && !opened.private && !opened.tor) AddressNative.typed(opened.id, signIns.take(null, result.url))
   }
 
@@ -1231,13 +1232,28 @@ class Browser private constructor(private val appContext: Context) {
     return null
   }
 
+  /**
+   * A name typed without a scheme goes the way of an http link (#1016): the engine tries https first, then http. A host
+   * that the history knows with https stays on https. HTTPS-Only and Tor tabs ask before http anyway.
+   */
+  private fun addressToLoad(result: SummitCore.Resolved, tab: Tab) =
+    if (result.http.isEmpty() || httpOffer(result, tab).isNotEmpty()) result.url else result.http
+
+  /** What the error page of such a host offers. */
+  private fun httpOffer(result: SummitCore.Resolved?, tab: Tab) = when {
+    result == null || !result.secure || tab.tor -> ""
+    PrivacyNative.httpsOnlyAddress(result.http, tab.private, tab.kind).isNotEmpty() -> ""
+    else -> result.http
+  }
+
   /** Goes where the address field text says: an address, a bookmark keyword or a search. */
   fun go(text: String, tab: Tab? = selected, typed: Boolean = false, privateEngine: Boolean = tab?.private == true) {
     val target = tab ?: newTab()
     val address = (if (target.tor) torAddress(text.trim()) else null)
     val result = if (address == null) SummitCore.resolve(text.trim(), privateEngine) else null
-    val resolved = address ?: result!!.url.ifEmpty { return }
+    val resolved = address ?: addressToLoad(result!!, target).ifEmpty { return }
     navigateResolved(target, resolved)
+    target.httpOffer = httpOffer(result, target)
     // Where a typed site leads is remembered (#722), as history is: nothing of private tabs.
     if (typed && result?.search == false && !target.private && !target.tor && target.visit == null) AddressNative.typed(target.id, signIns.take(null, resolved))
   }
@@ -1278,6 +1294,8 @@ class Browser private constructor(private val appContext: Context) {
     val url = signIns.take(target, privacy.appNavigation(target, resolved))
     AddressNative.forgetTyped(target.id)
     PrivacyNative.httpsOnlyReset(target.id)
+    target.httpOffer = ""
+    target.httpContinued = ""
     target.focusAddress = false
     // A Tor tab waits on the Tor page until tor is connected.
     if (target.tor && !torState.ready) return waitForTor(target, url)
@@ -1316,9 +1334,13 @@ class Browser private constructor(private val appContext: Context) {
 
   /** An address or text another app sent (#478): a new tab with the http(s) address or a search, nothing else. */
   fun openFromOtherApp(text: String, app: String = "") {
-    val url = SummitCore.resolveExternal(text).url
+    val result = SummitCore.resolveExternal(text)
+    val url = result.url
     if (!url.startsWith("http://") && !url.startsWith("https://")) return
-    if (!linkRules.openFromApp(url, app) && !switchToOpenTab(url, null)) go(url, newTab())
+    if (!linkRules.openFromApp(url, app) && !switchToOpenTab(url, null)) newTab().let { tab ->
+      navigateResolved(tab, addressToLoad(result, tab))
+      tab.httpOffer = httpOffer(result, tab)
+    }
     // Over the tab switcher, Settings or another screen that was left open.
     showPageRequests++
   }
@@ -1642,6 +1664,8 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun shouldCancelNavigation(page: WebPage, uri: String, method: String, mainFrame: Boolean): Boolean {
         if (mainFrame) {
+          // Not the error page's own load.
+          if (!tab.errorPageComing) tab.askedUrl = if (uri.startsWith("http")) uri else ""
           tab.postPending = method == "POST"
           // The site's own user agent (#639), from this navigation on; private and Tor tabs keep the window's.
           page.settings.setNavigationUserAgent(if (tab.private || tab.tor || tab.desktopSite) null else SummitCore.siteUserAgent(uri))
@@ -1922,7 +1946,20 @@ class Browser private constructor(private val appContext: Context) {
       }
     }
     val text = JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
-    ErrorPage.show(tab, page, url, text.optString("title"), text.optString("explanation"))
+    var explanation = text.optString("explanation")
+    // The http address the person asked for, if this is the https one that the engine tried in its place (#1016).
+    val again = SummitCore.addressToTryAgain(tab.askedUrl, url)
+    fun failedOf(http: String) = http.isNotEmpty() && SummitCore.addressToTryAgain(http, url) == http
+    if (failedOf(tab.httpOffer)) {
+      ErrorPage.show(tab, page, url, text.optString("title"), explanation + " " + SummitCore.secureHostText(url, false),
+        "Continue to the http Page" to "summit-https:load", again = true)
+      tab.loading = false
+      return
+    }
+    if (tab.httpContinued != url && failedOf(tab.httpContinued)) explanation += " " + SummitCore.secureHostText(url, true)
+    // The page shows at that address, which Reload then loads.
+    tab.failedLoad = again
+    ErrorPage.show(tab, page, again, text.optString("title"), explanation)
     tab.loading = false
     // A form is not sent again by itself.
     tab.offline = kind == "offline" && !tab.postPending
@@ -2227,6 +2264,15 @@ class Browser private constructor(private val appContext: Context) {
       "summit-proxy:without" -> {
         OwnPages.used(tab)
         extensions.extensionProxiesKnown()
+      }
+      "summit-https:load" -> tab.httpOffer.takeIf { it.isNotEmpty() }?.let { http ->
+        OwnPages.used(tab)
+        // After this navigation is turned down: a load started inside its decision was cancelled with it.
+        handler.post {
+          if (tab.page !== page) return@post
+          navigateResolved(tab, http)
+          tab.httpContinued = http
+        }
       }
       "summit-https:continue" -> {
         OwnPages.used(tab)

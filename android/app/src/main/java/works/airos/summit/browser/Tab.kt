@@ -139,6 +139,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var blockedOnion = ""
   /** The address whose main-frame load failed and whose error page shows (or is about to): not a visit. */
   var failedLoad = ""
+  /** The address its last main-frame navigation asked for, before the engine tried https in its place (#1016). */
+  internal var askedUrl = ""
+  /** Typed without a scheme, and loaded over https alone, as the host has had it: the http address its error page offers. */
+  internal var httpOffer = ""
+  /** The http address chosen on that page: when https is what fails again, the site demands it. */
+  internal var httpContinued = ""
   /** Its error page says that there is no network, and loads the page again when there is one. */
   internal var offline = false
   /** The error page's own load (loadAlternateHtml) has yet to start. */

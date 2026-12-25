@@ -45,6 +45,8 @@ object SummitCore {
   @JvmStatic external fun resolveAddress(input: String, privateMode: Boolean): String
   @JvmStatic external fun isExtensionPageURL(url: String): Boolean
   @JvmStatic external fun resolveExternalAddress(input: String): String
+  @JvmStatic external fun addressToTryAgain(asked: String, failed: String): String
+  @JvmStatic external fun secureHostText(url: String, demands: Boolean): String
   @JvmStatic external fun webActionURL(text: String): String
   @JvmStatic external fun previewTarget(link: String, from: Long, selected: Long, current: Long, canShare: Boolean): String
   @JvmStatic external fun finishPreview(source: Long, current: Long, requested: Long, keep: Boolean): Long
@@ -176,7 +178,9 @@ object SummitCore {
   @JvmStatic external fun familiarHosts(): String
   @JvmStatic external fun shieldSites(): String
 
-  data class Resolved(val url: String, val search: Boolean, val error: String, val terms: String = "")
+  data class Resolved(val url: String, val search: Boolean, val error: String, val terms: String = "",
+    /** For a name typed without a scheme, its http address (#1016), and whether the history knows the host with https. */
+    val http: String = "", val secure: Boolean = false)
   data class Page(val url: String, val title: String, val visited: Long = 0, val bookmark: Boolean = false,
     val tabID: Long = 0, val label: String = "",
     /** A browser command's id, or "=" for a calculation (AddressCommands); Enter runs the [preferred] row. */
@@ -201,13 +205,13 @@ object SummitCore {
   /** Typed text's address; [privateMode] searches with private tabs' engine. */
   fun resolve(input: String, privateMode: Boolean = false): Resolved {
     val o = JSONObject(resolveAddress(input, privateMode))
-    return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"), o.optString("terms"))
+    return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"), o.optString("terms"), o.optString("http"), o.optBoolean("secure"))
   }
 
   /** An address another app gave (#478): an http(s) address or a search, never a file, extension or summit: page. */
   fun resolveExternal(input: String): Resolved {
     val o = JSONObject(resolveExternalAddress(input))
-    return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"))
+    return Resolved(o.optString("url"), o.optBoolean("search"), o.optString("error"), "", o.optString("http"), o.optBoolean("secure"))
   }
 
   fun match(typed: String, limit: Int = 8, complete: Boolean = true, tabs: String = "[]",

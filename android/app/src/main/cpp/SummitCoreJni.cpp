@@ -10,6 +10,7 @@
 #include "core/OwnConnections.h"
 #include "core/PageLinks.h"
 #include "core/Address.h"
+#include "core/HttpsOnly.h"
 #include "core/Bangs.h"
 #include "core/BrowserProfiles.h"
 #include "core/CertificateRevocations.h"
@@ -47,6 +48,7 @@
 #include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <dlfcn.h>
+#include <glib.h>
 #include <jni.h>
 #include <nlohmann/json.hpp>
 
@@ -431,7 +433,35 @@ summit::Address ResolveTyped(const std::string& text, bool privateMode)
 }
 }
 
-// {"url": ..., "search": bool, "terms": ..., "error": ...} for what was typed in the address field.
+// A name typed without a scheme goes the way of an http link (#1016): https
+// first, http when https fails there. "http" is that address, or "" for one that
+// is loaded as it is; "secure" is set when the history knows the host with https.
+static void AddHttpAddress(json& result, const summit::Address& address)
+{
+    const std::string http = summit::AddressToLoad(address, true);
+    if (http == address.url)
+        return;
+    result["http"] = http;
+    std::string known = address.url;
+    if (g_autofree gchar* ascii = g_hostname_to_ascii(summit::AddressHost(http).c_str()))
+        known = std::string("https://") + ascii;
+    result["secure"] = gProfile.OpenedOverHttps(known);
+}
+
+// What "Try Again" loads after failed did not open, when asked was asked for.
+SUMMIT_JNI(jstring, addressToTryAgain)(JNIEnv* env, jclass, jstring asked, jstring failed)
+{
+    return ToJava(env, summit::AddressToTryAgain(ToString(env, asked), ToString(env, failed)));
+}
+
+// Why a host is not tried over http by itself, or (demands) not at all.
+SUMMIT_JNI(jstring, secureHostText)(JNIEnv* env, jclass, jstring url, jboolean demands)
+{
+    const std::string host = summit::AddressHost(ToString(env, url));
+    return ToJava(env, demands ? summit::DemandsSecureText(host) : summit::KnownSecureText(host));
+}
+
+// {"url": ..., "search": bool, "terms": ..., "error": ..., and AddHttpAddress's} for what was typed in the address field.
 SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input, jboolean privateMode)
 {
     std::lock_guard lock(gLock);
@@ -442,6 +472,7 @@ SUMMIT_JNI(jstring, resolveAddress)(JNIEnv* env, jclass, jstring input, jboolean
     }
     summit::Address address = ResolveTyped(text, privateMode);
     json result = {{"url", address.url}, {"search", address.search}, {"terms", address.terms}, {"error", address.error}};
+    AddHttpAddress(result, address);
     return ToJava(env, result.dump());
 }
 
@@ -457,6 +488,7 @@ SUMMIT_JNI(jstring, resolveExternalAddress)(JNIEnv* env, jclass, jstring input)
     std::lock_guard lock(gLock);
     summit::Address address = summit::ResolveExternalAddress(ToString(env, input));
     json result = {{"url", address.url}, {"search", address.search}, {"error", address.error}};
+    AddHttpAddress(result, address);
     return ToJava(env, result.dump());
 }
 
