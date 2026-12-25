@@ -196,6 +196,7 @@ class Browser private constructor(private val appContext: Context) {
   val bookmarkFiles by lazy { BookmarkFiles(this, appContext) }
   val camera by lazy { PageCamera(this, appContext) }
   val printing by lazy { Printing(this, appContext) }
+  val pageKeys = PageKeys()
   val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
   internal val ownPackage: String get() = appContext.packageName
@@ -1458,6 +1459,8 @@ class Browser private constructor(private val appContext: Context) {
   /** Gives the page view the keyboard focus (from the address field); false when it could not take it. */
   fun focusPage(): Boolean = view?.requestFocus() == true
 
+  fun pageHasFocus(): Boolean = view?.hasFocus() == true
+
   /** A key asks for the list of the pages after this one (true) or before it (false), at its button (#829). */
   var pagesAsked by mutableStateOf<Boolean?>(null)
 
@@ -1687,6 +1690,7 @@ class Browser private constructor(private val appContext: Context) {
     savedDetails.attach(tab, page)
     pageShare.attach(tab)
     printing.attach()
+    pageKeys.attach(tab)
     if (!tab.private && !tab.tor && !tab.extensionPage) works.airos.summit.core.SignIns.attach(page.engineHandle, deviceSecure())
     else works.airos.summit.core.SignIns.without(page.engineHandle)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
@@ -1909,6 +1913,7 @@ class Browser private constructor(private val appContext: Context) {
       override fun onHttpAuthRequestCanceled(page: WebPage, handler: WebPageClient.HttpAuthHandler) = signIns.gone(handler)
 
       override fun onWebProcessTerminated(page: WebPage, reason: Int) {
+        pageKeys.ended(tab)
         translation.invalidate(tab)
         pictureInPicture.pageGone(tab)
         Log.w(TAG, "web process of tab ${tab.id} ended ($reason)")

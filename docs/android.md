@@ -454,6 +454,11 @@ profile format matches the compiler's.
   half an inch or more where the printer needs it, and without the page's backgrounds. Text stays text. Summit keeps the
   document in memory only; Android's print service has a copy until the job is done, and calls a private tab's
   "Private page". A page that goes on asking after the dialog is closed gets it again only after two quiet seconds.
+- **Keys that a page gets first** (#1224): with a hardware keyboard, a page in focus gets Ctrl+F, Ctrl+G, Ctrl+P, Ctrl+R
+  and the zoom keys, and keeps those it uses. Summit's command runs when the page leaves the key alone, does not answer within a
+  second or has no process any more (`browser/PageKeys.kt`). The menu has Find, Reload and zoom on every page. New,
+  private and closed tabs, the address and the keys that switch tabs are Summit's on every page. With an engine that
+  does not tell whether a page used a key, Summit's commands come first.
 - **Back and Forward** held (or a mouse's other button, or the keyboard's menu
   key, Shift+F10 or Alt+Down on them, or Alt+Shift+Left and Right anywhere)
   list the pages there, the nearest first
