@@ -9,6 +9,7 @@
 #include "compat/MobileKit.h"
 #include "Chrome.h"
 #include <Alert.h>
+#include <AppDefs.h>
 #include <WebKit/WebKitView.h>
 #include <Application.h>
 #include <Bitmap.h>
@@ -37,7 +38,7 @@ namespace {
 constexpr uint32 kOpenDownload = 'dpop', kShowDownload = 'dpsh', kCancelDownload = 'dpcn', kRetryDownload = 'dprt',
     kDeferRemove = 'dsrm', kUndoRemove = 'dsun', kCommitRemove = 'dscm', kLeaveByItself = 'dslv',
     kRemoveDownload = 'dprm', kCopyDownloadLink = 'dpcp', kClearDownloads = 'dpcl', kPauseDownload = 'dpps',
-    kResumeDownload = 'dprs';
+    kResumeDownload = 'dprs', kDragEnded = 'dpde';
 // Rows the panel shows; older downloads are in the Downloads folder.
 constexpr size_t kShownRows = 8;
 
@@ -226,8 +227,16 @@ public:
         }
     }
 
-    void MouseMoved(BPoint where, uint32 transit, const BMessage*) override
+    void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override
     {
+        // (On a phone a finger's move scrolls or swipes the row away.)
+        if (!fMobile && fPressed >= 0 && !fDragging && (fPressedMouse & B_PRIMARY_MOUSE_BUTTON) && fPressedButton < 0
+            && std::fabs(where.x - fPressPoint.x) + std::fabs(where.y - fPressPoint.y) > 5 * Scale()) {
+            StartDrag();
+            return;
+        }
+        // What is dragged over the list can't be dropped on it.
+        if (drag) return;
         int32 row = transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW ? -1 : RowAt(where);
         const int32 button = row >= 0 ? ButtonAt(row, where) : -1;
         if (row == fHover && button == fHoverButton) return;
@@ -244,11 +253,18 @@ public:
         if (buttons & B_SECONDARY_MOUSE_BUTTON) { ShowMenu(row, where); return; }
         fPressed = row;
         fPressedButton = ButtonAt(row, where);
+        fPressedMouse = buttons;
+        fPressedEntry = fRows[row].entry.identifier;
+        fPressPoint = where;
         SetMouseEventMask(B_POINTER_EVENTS, B_LOCK_WINDOW_FOCUS);
     }
     void MouseUp(BPoint where) override
     {
         const int32 row = RowAt(where), pressed = std::exchange(fPressed, -1);
+        if (std::exchange(fDragging, false)) {
+            Window()->PostMessage(kDragEnded);
+            return;
+        }
         if (row < 0 || row != pressed || ButtonAt(row, where) != fPressedButton) return;
         const auto& entry = fRows[row].entry;
         uint32 what = 0;
@@ -288,9 +304,39 @@ public:
         Invalidate();
     }
 
+    // While a file is dragged out of the list its panel stays open.
+    bool Dragging() const { return fDragging; }
+
     void SetMenusCancelled(std::shared_ptr<std::atomic<bool>> cancelled) { fMenusCancelled = std::move(cancelled); }
 
 private:
+    // The pressed row's file, for Tracker, another program or a page. Only a
+    // finished download whose file is still there has one to give.
+    void StartDrag()
+    {
+        // The list may have changed since the press (a new download on top).
+        const auto row = std::find_if(fRows.begin(), fRows.end(), [this](const Row& row) { return row.entry.identifier == fPressedEntry; });
+        if (row == fRows.end()) return;
+        const auto& entry = row->entry;
+        entry_ref ref;
+        if (entry.state != DownloadStatus::State::Succeeded || entry.path.empty()
+            || !BEntry(entry.path.c_str()).Exists() || get_ref_for_path(entry.path.c_str(), &ref) != B_OK) return;
+        BMessage message(B_SIMPLE_DATA);
+        message.AddRef("refs", &ref);
+        // Tracker copies the file and offers nothing else: the list keeps its own.
+        message.AddInt32("be:actions", B_COPY_TARGET);
+        fDragging = true;
+        fHover = fHoverButton = -1;
+        Invalidate();
+        const int size = int(std::round(32 * Scale()));
+        if (const auto icon = FileIcon(entry, size)) {
+            // DragMessage deletes the bitmap it is given.
+            DragMessage(&message, new BBitmap(*icon), B_OP_ALPHA, BPoint(size / 2, size / 2));
+        } else {
+            const float top = (row - fRows.begin()) * RowHeight();
+            DragMessage(&message, BRect(0, top, Bounds().right, top + RowHeight() - 1));
+        }
+    }
     int32 RowAt(BPoint where) const
     {
         const int32 row = int32(where.y / RowHeight());
@@ -383,6 +429,10 @@ private:
     int32 fHover = -1, fPressed = -1;
     // The button under the pointer or pressed in that row; -1 for the row itself.
     int32 fHoverButton = -1, fPressedButton = -1;
+    uint32 fPressedMouse = 0;
+    uint64 fPressedEntry = 0;
+    BPoint fPressPoint;
+    bool fDragging = false;
 };
 
 DownloadsButton::DownloadsButton() : ToolButton("downloads", "Downloads", Icon::Downloads, kToggleDownloadsPanel) { }
@@ -647,7 +697,7 @@ void DownloadsPanel::MessageReceived(BMessage* message)
         BPoint pointer;
         uint32 buttons = 0;
         get_mouse(&pointer, &buttons);
-        if (!Frame().Contains(pointer)) {
+        if (!Frame().Contains(pointer) && !fList->Dragging()) {
             PostMessage(B_QUIT_REQUESTED);
             break;
         }
@@ -655,6 +705,10 @@ void DownloadsPanel::MessageReceived(BMessage* message)
         fLeave = std::make_unique<BMessageRunner>(BMessenger(this), &leave, 1000000, 1);
         break;
     }
+    case kDragEnded:
+        // The focus went elsewhere during the drag (focus follows mouse).
+        if (fWasActive && !IsActive()) WindowActivated(false);
+        break;
     case kDownloadsPanelStay:
         fByItself = false;
         fLeave.reset();
@@ -709,7 +763,7 @@ void DownloadsPanel::WindowActivated(bool active)
     if (active) {
         fWasActive = true;
         DownloadList::Default().MarkSeen(fPrivate, fTor);
-    } else if (fWasActive && !fDeactivated) {
+    } else if (fWasActive && !fDeactivated && !fList->Dragging()) {
         // Like a menu: a click anywhere else closes it.
         fDeactivated = true;
         PostMessage(B_QUIT_REQUESTED);
