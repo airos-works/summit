@@ -545,6 +545,170 @@ static void Spaces()
     CHECK(!pa.spaces.contains(play) && pa.spaces.size() == 2 && pa.spaceContainers.at(work) == 3);
 }
 
+// Pinned tabs (#1031): one record per pin. A version of Summit without them
+// must neither lose them nor delete them, and two devices that make pins of
+// the same tabs have one set.
+static void Pins()
+{
+    using summit::Pin;
+    const auto spaces = summit::OrderedSpaces({}, {});
+    const auto page = [](const std::string& name, const std::string& parent = {}) {
+        Pin pin;
+        pin.url = "https://" + name + ".test/";
+        pin.space = summit::kFavorites;
+        pin.parent = parent;
+        return pin;
+    };
+    const auto folder = [](const std::string& name) {
+        Pin pin;
+        pin.folder = true;
+        pin.title = name;
+        pin.space = summit::kFavorites;
+        return pin;
+    };
+    const auto client = [](std::vector<std::string> pinned) {
+        Client made;
+        made.groups = Preferences;
+        summit::WindowSession window;
+        for (const auto& name : pinned) window.tabs.push_back({ "https://" + name + ".test/", name });
+        window.pinned = window.tabs.size();
+        made.data.profile.windows = { window };
+        return made;
+    };
+    // What a version without pins writes of a profile: the window's tabs.
+    const auto older = [&](Client& on) {
+        auto& profile = on.data.profile;
+        summit::FitPins(profile.windows[0], profile.pins, spaces, {});
+        auto json = Json::parse(profile.Serialize());
+        json.erase("pins");
+        json.erase("pinsJoined");
+        json["windows"][0].erase("pinIDs");
+        std::string error;
+        profile = summit::Profile::FromJSON(json, error);
+        CHECK(error.empty() && !profile.pinsKept);
+    };
+    const auto live = [](const Archive& drive) {
+        return std::count_if(drive.rows.begin(), drive.rows.end(), [](const auto& row) { return row.first.starts_with("s/pins/") && !row.second.value.is_null(); });
+    };
+
+    // Two devices make pins of the same tabs apart from each other.
+    auto a = client({ "mail", "news" }), b = client({ "mail", "news", "only-b" });
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    CHECK(summit::MakePins(pa, {}) && summit::MakePins(pb, {}));
+    Archive drive;
+    a.run(drive);
+    CHECK(pa.pinsJoined && live(drive) == 2);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.pins == pb.pins && pa.pins.size() == 3 && live(drive) == 3 && pb.pinsJoined);
+
+    // Folders, moves and deletions reach the other; nothing is sent twice.
+    const auto work = summit::AddPin(pa.pins, spaces, folder("Work"));
+    const auto wiki = summit::AddPin(pa.pins, spaces, page("wiki", work));
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.pins == pa.pins && pb.pins.at(wiki).parent == work && b.run(drive).sent == 0 && a.run(drive).sent == 0);
+    const auto news = std::find_if(pb.pins.begin(), pb.pins.end(), [](const auto& pin) { return pin.second.url == "https://news.test/"; })->first;
+    CHECK(summit::RemovePin(pb.pins, spaces, news).size() == 1);
+    b.run(drive);
+    a.run(drive);
+    CHECK(!pa.pins.contains(news) && pa.pins == pb.pins);
+
+    // A device that joins late with the pin that was deleted meanwhile does
+    // not bring it back, and its own come along.
+    auto c = client({ "mail", "news", "only-c" });
+    summit::MakePins(c.data.profile, {});
+    CHECK(c.data.profile.pins.contains(news));
+    // Its settings were synced before there were pins.
+    auto before = c.data.profile;
+    before.pins.clear();
+    before.pinsKept = false;
+    std::swap(before, c.data.profile);
+    c.run(drive);
+    CHECK((c.checkpoint.initialized & Preferences) && !c.data.profile.pinsKept && c.data.profile.pins.empty() && live(drive) == 4);
+    c.data.profile.pins = before.pins;
+    c.data.profile.pinsKept = true;
+    c.run(drive);
+    a.run(drive);
+    b.run(drive);
+    CHECK(!c.data.profile.pins.contains(news) && c.data.profile.pins == pa.pins && pa.pins == pb.pins && live(drive) == 5);
+
+    // A page that is no web page stays here.
+    Pin file = page("x");
+    file.url = "file:///boot/home/x.html";
+    const auto local = summit::AddPin(pa.pins, spaces, file);
+    a.run(drive);
+    b.run(drive);
+    CHECK(!pb.pins.contains(local) && pa.pins.contains(local) && live(drive) == 5);
+    summit::RemovePin(pa.pins, spaces, local);
+
+    // An older version has the profile for a while, syncs, and changes a
+    // setting; the vault keeps the pins. Then this version again: every pin
+    // once, whether its id came from its contents or was new, in its folder.
+    const auto all = pa.pins;
+    older(a);
+    pa.zoomTextOnly = !pa.zoomTextOnly;
+    a.run(drive);
+    b.run(drive);
+    CHECK(live(drive) == 5 && pb.pins == all && pb.zoomTextOnly == pa.zoomTextOnly && !pa.pinsKept);
+    CHECK(summit::MakePins(pa, {}) && pa.pins.size() == all.size());
+    a.run(drive);
+    CHECK(pa.pins == all && live(drive) == 5);
+    b.run(drive);
+    CHECK(pb.pins == all);
+    // The same after a pin was added there, and one deleted here meanwhile.
+    older(a);
+    auto& window = pa.windows[0];
+    window.tabs.insert(window.tabs.begin(), { "https://added.test/", "added" });
+    window.pinned = window.tabs.size();
+    window.pinTargets.clear();
+    window.pinFolders.clear();
+    window.pinFolderOf.clear();
+    const auto mail = std::find_if(pb.pins.begin(), pb.pins.end(), [](const auto& pin) { return pin.second.url == "https://mail.test/"; })->first;
+    summit::RemovePin(pb.pins, spaces, mail);
+    b.run(drive);
+    summit::MakePins(pa, {});
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pins == pb.pins && !pa.pins.contains(mail) && pa.pins.size() == all.size());
+    CHECK(std::count_if(pa.pins.begin(), pa.pins.end(), [](const auto& pin) { return pin.second.url == "https://added.test/"; }) == 1);
+
+    // A lost profile: the vault's pins come back, nothing is deleted.
+    const auto kept = pb.pins;
+    pa = {};
+    StartAgain(a.checkpoint, drive, a.data, Preferences);
+    summit::MakePins(pa, {});
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pins == kept && pb.pins == kept);
+    // One without the pins alone, without the lost file being noticed.
+    pa.pins.clear();
+    pa.pinsKept = pa.pinsJoined = false;
+    summit::MakePins(pa, {});
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa.pins == kept && pb.pins == kept);
+
+    // Two folders put into each other at the same time.
+    const auto one = summit::AddPin(pa.pins, spaces, folder("One")), two = summit::AddPin(pa.pins, spaces, folder("Two"));
+    a.run(drive);
+    b.run(drive);
+    CHECK(summit::MovePin(pa.pins, spaces, one, summit::kFavorites, two) && summit::MovePin(pb.pins, spaces, two, summit::kFavorites, one));
+    a.run(drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa.pins == pb.pins && summit::PlacePins(pa.pins, spaces) == summit::PlacePins(pb.pins, spaces)
+        && summit::PlacePins(pa.pins, spaces).size() == pa.pins.size());
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+
+    // All of them deleted here is a deletion.
+    pa.pins.clear();
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.pins.empty() && pb.pinsKept && live(drive) == 0);
+}
+
 // "Always open this site in" (#683): the rule names its container by name,
 // as each device has identifiers of its own.
 static void ContainerRules()
@@ -786,6 +950,7 @@ int main()
     IndependentSites();
     DifferentVersions();
     Spaces();
+    Pins();
     // Refuse to publish a version the next device would reject.
     Archive full;
     for (int i = 0; i <= 1024; ++i) full.seen[Hash(std::to_string(i)).substr(0, 32)] = 1;

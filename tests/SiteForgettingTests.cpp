@@ -127,7 +127,7 @@ int main()
         "translation", "sinceLastVisit", "externalApplications", "closedSessions", "containerRules", "recentlyCleaned", "tabPreferences", "energySaver", "pageTweaks",
         "mutedSites", "autoPictureInPicture", "darkPages", "darkPageSites", "startPages", "linkRouting", "liveFolders", "sentTabs" };
     const std::set<std::string> notPerSite = { "version", "windows", "tabs", "selected", "bookmarks", "bookmarkTree", "readingList", "homeURL",
-        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "addressInSidebar", "spaces", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
+        "showBookmarksBar", "verticalTabs", "verticalTabsCollapsed", "verticalTabsWidth", "addressInSidebar", "pins", "pinsJoined", "spaces", "spaceContainers", "compactMode", "showVpnButton", "spellingLanguage", "zoomTextOnly", "caretBrowsing", "reduceMotion", "increaseContrast",
         "minimumFontSize", "overrideColors", "useWebsiteColors", "unloadWhenMemoryIsLow", "freezeHiddenTabs", "restoreSession", "recentTabOrder", "backgroundNotifications", "interfaceStyle",
         "startUnloaded", "closeWarnings", "blockNotificationRequests", "mouse", "memorySaver",
         "customEngines", "openTabFirst", "searchSuggestions", "searchEngine", "searchEngineFallback", "privateSearchEngine", "bangs", "bangsAI", "commandPicks", "shortcuts", "setupDone", "h264NoticeOff", "videoHelp", "userAgent", "unpinnedExtensions", "extensionActionAreas", "preventCrossSiteTracking", "httpsFirst", "contentBlocking",

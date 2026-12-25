@@ -14,6 +14,7 @@
 #include <chrono>
 #include "ReadingList.h"
 #include "SiteSearch.h"
+#include "Pins.h"
 #include "Spaces.h"
 #include "SyncTabs.h"
 #include <atomic>
@@ -57,6 +58,10 @@ struct WindowSession {
     {
         return index < pinned && index < pinTitles.size() ? pinTitles[index] : std::string();
     }
+    // Which of the profile's pins (Profile::pins, #1030) each pinned tab
+    // belongs to; parallel to the pins, empty before MakePins(). The lists
+    // above repeat what the pins say, for older versions.
+    std::vector<std::string> pinIDs;
     // When each tab was last used (#633, TabHygiene.h TabUseNow), seconds
     // since the epoch; parallel to tabs, possibly shorter (0: unknown).
     std::vector<int64_t> lastUsed;
@@ -387,6 +392,14 @@ struct Profile {
     // space, and the container each space's new tabs open in (this device's).
     SpaceMap spaces;
     SpaceContainers spaceContainers;
+    // Pinned tabs, their folders and the favourites (#1030, Pins.h), the same
+    // in every window. pinsKept: the profile has its own (MakePins() was here);
+    // until then the windows' pinned tabs are all there is. pinsJoined: they
+    // were synced as they are now. A profile that an older version saved has
+    // neither, so that pins which are missing there count as never known and
+    // not as deleted.
+    PinMap pins;
+    bool pinsKept = false, pinsJoined = false;
     // Compact Mode (#630) for new windows: the last window's choice.
     bool compactMode = false;
     // The toolbar's VPN button (#333): shown unless the user hid it.

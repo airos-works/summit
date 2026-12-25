@@ -85,10 +85,26 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   container: containers are this device's) in `profile.json`; each window's
   session has `tabSpaces` (parallel to its tabs, empty for the first space)
   and `space` (the one it shows).
+- **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}`; the shared part,
+  no front end uses it yet): favourites, which every space shows, and pinned
+  tabs of one space, in folders that can hold folders (8 deep, 2000 pins).
+  `Profile::pins` keeps them by id; each window has one tab per pin, loaded or
+  not, and `WindowSession::pinIDs` says which. `MakePins` makes them once of
+  the windows' pinned tabs, with ids taken from what they are, so that two
+  devices that do it apart have one set. `PlacePins` works out what is shown
+  where: two devices can change folders at the same time, and a folder that is
+  gone, inside itself or too deep is put right there and never written back.
+  `FitPins` brings a saved window in line, `PlanPins` an open one. The older
+  keys of the session (`pinned`, `pinTargets`, `pinFolders`…) are still
+  written, for a version of Summit without pins.
 - **Sync**: spaces are a Preferences setting kept as one record per space
   (`s/spaces/<hash of id>`, as site settings are), so two devices can add,
   rename or delete different spaces; containers are not synced. A remote
   deletion of every space leaves the unsaved Home.
+  Pins are one record each too (`s/pins/<hash of id>`); files and pages of
+  extensions stay on their device. The first sync of a device's pins takes the
+  vault's and adds its own, and deletes nothing: also after an older version
+  had the profile for a while, or when the profile was lost (#1031).
 - air/OS: `src/ui/BrowserWindowSpaces.cpp` (switching, the menus, moving
   tabs, the name sheet), `InStrip()` in the strip's labels, numbers, Next and
   Previous Tab and the tab after a close, `FollowTabToSpace()` in
@@ -118,6 +134,10 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   containers forgotten), the limit, and the profile and session form
   (bad ids dropped). `tests/SyncRecordsTests.cpp` `Spaces()`: two devices add
   spaces, a rename and a deletion reach the other, containers stay local.
+- `tests/PinsTests.cpp` (`summit_pins`): editing, nesting, damaged folders,
+  making pins, a profile that an older version saved in between, fitting
+  windows, 300 pins; `Pins()` in `tests/SyncRecordsTests.cpp`: two and three
+  devices, an older version that syncs, a lost profile, deletions.
 - air/OS, in a QEMU VM (6 cores, 10 GB, llvmpipe) on 2026-12-18:
   - made, renamed (with an icon), recoloured, reordered and deleted spaces
     from the name sheet and the space menu's messages; the last space was

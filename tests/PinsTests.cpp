@@ -1,0 +1,329 @@
+// Pinned tabs of the profile (#1030): the rules of folders and spaces, how
+// older profiles get them, how a window follows them, and what a profile
+// that an older version saved in between does.
+#include "core/Pins.h"
+#include "core/Profile.h"
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <nlohmann/json.hpp>
+
+using namespace summit;
+static unsigned checks = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { std::cerr << "Failed on line " << __LINE__ << ": " #c "\n"; std::exit(1); } } while (0)
+
+static Pin Page(const std::string& name, const std::string& space, const std::string& parent = {})
+{
+    Pin pin;
+    pin.url = "https://" + name + ".test/";
+    pin.pageTitle = name;
+    pin.space = space;
+    pin.parent = parent;
+    return pin;
+}
+static Pin Folder(const std::string& name, const std::string& space, const std::string& parent = {})
+{
+    Pin pin;
+    pin.folder = true;
+    pin.title = name;
+    pin.space = space;
+    pin.parent = parent;
+    return pin;
+}
+// "a (b c) d": a folder's name, then what is in it.
+static std::string Shape(const PinMap& pins, const std::vector<SpaceEntry>& spaces, const std::string& space)
+{
+    std::string text;
+    int depth = 0;
+    for (const auto& row : PinRows(PlacePins(pins, spaces), space)) {
+        for (; depth > row.depth; --depth) text += ')';
+        if (!text.empty() && text.back() != '(') text += ' ';
+        text += PinLabel(pins.at(row.id));
+        if (pins.at(row.id).folder) { text += '('; ++depth; }
+    }
+    for (; depth; --depth) text += ')';
+    return text;
+}
+static nlohmann::json Json(const Profile& profile) { return nlohmann::json::parse(profile.Serialize()); }
+static Profile Read(const nlohmann::json& json)
+{
+    std::string error;
+    auto profile = Profile::FromJSON(json, error);
+    CHECK(error.empty());
+    return profile;
+}
+// What the version before this one keeps of a file: nothing of the pins.
+static Profile SavedByOlder(const Profile& profile)
+{
+    auto json = Json(profile);
+    json.erase("pins");
+    json.erase("pinsJoined");
+    for (auto& window : json["windows"]) window.erase("pinIDs");
+    return Read(json);
+}
+
+static void Editing()
+{
+    std::cout << std::unitbuf; // what was said is there after a crash
+    SpaceMap map;
+    std::string home;
+    const auto work = AddSpace(map, "Work", "blue", "", &home);
+    const auto spaces = OrderedSpaces(map, {});
+    PinMap pins;
+    const auto mail = AddPin(pins, spaces, Page("mail", kFavorites));
+    const auto a = AddPin(pins, spaces, Page("a", work));
+    const auto outer = AddPin(pins, spaces, Folder("Outer", work));
+    const auto inner = AddPin(pins, spaces, Folder("Inner", work, outer));
+    const auto b = AddPin(pins, spaces, Page("b", work, inner));
+    const auto c = AddPin(pins, spaces, Page("c", work), a);
+    CHECK(Shape(pins, spaces, work) == "c a Outer(Inner(b))" && Shape(pins, spaces, kFavorites) == "mail" && Shape(pins, spaces, home).empty());
+    CHECK(PinRows(PlacePins(pins, spaces), work, { outer }).size() == 3 && PinRows(PlacePins(pins, spaces), work, { inner }).size() == 4);
+
+    // Not allowed: a script, a folder of another space, a folder in itself.
+    auto script = Page("x", work);
+    script.url = "javascript:alert(1)";
+    CHECK(AddPin(pins, spaces, script).empty());
+    // A password in an address is not kept.
+    auto secret = pins;
+    script.url = "https://name:word@secret.test/a@b";
+    CHECK(secret.at(AddPin(secret, spaces, script)).url == "https://secret.test/a@b");
+    CHECK(AddPin(pins, spaces, Page("x", home, outer)).empty() && AddPin(pins, spaces, Page("x", work, a)).empty());
+    CHECK(!MovePin(pins, spaces, outer, work, inner) && !MovePin(pins, spaces, outer, work, outer) && !MovePin(pins, spaces, "gone", work, ""));
+
+    // Moving. To where it is already changes nothing, so nothing is synced.
+    CHECK(!MovePin(pins, spaces, c, work, "", a) && !MovePin(pins, spaces, outer, work, ""));
+    CHECK(MovePin(pins, spaces, c, work, "") && Shape(pins, spaces, work) == "a Outer(Inner(b)) c");
+    CHECK(MovePin(pins, spaces, a, work, inner, b) && Shape(pins, spaces, work) == "Outer(Inner(a b)) c");
+    CHECK(MovePin(pins, spaces, outer, home, "") && Shape(pins, spaces, home) == "Outer(Inner(a b))" && Shape(pins, spaces, work) == "c");
+    CHECK(pins.at(b).space == home);
+    CHECK(MovePin(pins, spaces, b, kFavorites, "", mail) && Shape(pins, spaces, kFavorites) == "b mail");
+    const auto untouched = pins.at(c);
+    for (int i = 0; i < 60; ++i) { // no room left between two: new numbers for the others
+        CHECK(!AddPin(pins, spaces, Page("n" + std::to_string(i), kFavorites), mail).empty());
+    }
+    CHECK(Shape(pins, spaces, kFavorites).starts_with("b n0 n1 n2 ") && Shape(pins, spaces, kFavorites).ends_with(" n59 mail") && pins.at(c) == untouched);
+
+    // Removing a folder removes what is in it; Undo brings it back as it was.
+    const auto before = pins;
+    auto removed = RemovePin(pins, spaces, outer);
+    CHECK(removed.size() == 3 && pins.size() == before.size() - 3 && RestorePins(pins, removed) && pins == before && !RestorePins(pins, removed));
+    removed = UngroupPin(pins, spaces, outer);
+    CHECK(Shape(pins, spaces, home) == "Inner(a)" && RestorePins(pins, removed) && pins == before);
+    CHECK(UngroupPin(pins, spaces, a).empty() && RemovePin(pins, spaces, "gone").empty());
+
+    // How deep folders go, also when a folder with others in it moves.
+    PinMap deep;
+    std::string parent, first;
+    for (int i = 0; i < kMaxPinDepth; ++i) {
+        parent = AddPin(deep, spaces, Folder("f", work, parent));
+        CHECK(!parent.empty());
+        if (!i) first = parent;
+    }
+    CHECK(!AddPin(deep, spaces, Page("bottom", work, parent)).empty() && !AddPin(deep, spaces, Folder("g", work, parent)).empty());
+    const auto above = AddPin(deep, spaces, Folder("above", work));
+    CHECK(!CanMovePin(deep, spaces, first, work, above));
+}
+
+// Two devices can change folders at once: whatever comes out is shown whole
+// and the same everywhere, and showing it changes nothing.
+static void Damage()
+{
+    SpaceMap map;
+    std::string home;
+    const auto work = AddSpace(map, "Work", "", "", &home);
+    const auto spaces = OrderedSpaces(map, {});
+    PinMap pins;
+    const auto a = AddPin(pins, spaces, Folder("a", work)), b = AddPin(pins, spaces, Folder("b", work));
+    const auto page = AddPin(pins, spaces, Page("page", work, a));
+    pins.at(a).parent = b;
+    pins.at(b).parent = a;
+    const auto circle = pins;
+    CHECK(PlacePins(pins, spaces).size() == 3 && pins == circle);
+    CHECK(Shape(pins, spaces, work) == (a < b ? "a(page b())" : "b(a(page))") || Shape(pins, spaces, work) == "a(b() page)");
+    pins.at(a).parent = "0123456789abcdef0123456789abcdef";
+    pins.erase(b);
+    CHECK(Shape(pins, spaces, work) == "a(page)");
+    pins.erase(a);
+    CHECK(Shape(pins, spaces, work) == "page");
+    pins.at(page).space = "gone";
+    CHECK(Shape(pins, spaces, home) == "page"); // as the tabs of a deleted space
+    // What a folder holds is where the folder is.
+    const auto folder = AddPin(pins, spaces, Folder("f", work));
+    pins.at(page).parent = folder;
+    CHECK(Shape(pins, spaces, work) == "f(page)" && Shape(pins, spaces, home).empty());
+
+    PinMap odd = pins;
+    odd["BAD"] = Page("bad", work);
+    odd[std::string(32, 'a')] = Pin {};
+    NormalizePins(odd);
+    CHECK(odd == pins);
+}
+
+// A profile from before: its windows' pinned tabs become favourites, those
+// that one space showed alone become that space's.
+static void Making()
+{
+    Profile profile;
+    WindowSession one;
+    one.tabs = { { "https://mail.test/inbox", "Inbox" }, { "https://a.test/", "A" }, { "https://b.test/", "B" }, { "file:///boot/home/x.html", "X" }, { "https://open.test/", "Open" } };
+    one.pinned = 4;
+    one.pinTargets = { "https://mail.test/", "https://a.test/", "https://b.test/", "" };
+    one.pinTitles = { "Mail" };
+    one.pinFolders = { { "Work", "W", "blue" } };
+    one.pinFolderOf = { 0, 1, 1 };
+    one.selected = 4;
+    auto two = one;
+    two.pinTitles.clear();
+    profile.windows = { one, two };
+    auto json = Json(profile);
+    CHECK(!json.contains("pins") && !json.contains("pinsJoined")); // nothing is written before
+    auto made = Read(json);
+    CHECK(!made.pinsKept && MakePins(made, {}) && made.pinsKept && !made.pinsJoined && !MakePins(made, {}));
+    const auto spaces = OrderedSpaces(made.spaces, made.spaceContainers);
+    CHECK(Shape(made.pins, spaces, kFavorites) == "Mail Work(A B) X" && made.pins.size() == 5); // two windows, each pin once
+    CHECK(made.windows[0].pinIDs == made.windows[1].pinIDs && made.windows[0].pinIDs.size() == 4);
+    CHECK(std::count_if(made.pins.begin(), made.pins.end(), [](const auto& pin) { return PinTravels(pin.second); }) == 4);
+    // Fitting changes nothing about a window that has them all.
+    auto window = made.windows[0];
+    FitPins(window, made.pins, spaces, {});
+    CHECK(window.tabs == made.windows[0].tabs && window.selected == 4 && window.pinned == 4 && window.pinIDs == made.windows[0].pinIDs
+        && window.pinFolders == one.pinFolders && window.pinFolderOf == std::vector<uint32_t>({ 0, 1, 1, 0 }));
+
+    // The same on another device gives the same ids.
+    auto other = Read(json);
+    MakePins(other, {});
+    CHECK(other.pins == made.pins);
+
+    // This version again, then an older one, then this one: each pin once.
+    auto back = Read(Json(made));
+    CHECK(back.pins == made.pins && back.pinsKept && back.windows[0].pinIDs == made.windows[0].pinIDs);
+    back.pinsJoined = true;
+    auto again = SavedByOlder(back);
+    CHECK(!again.pinsKept && !again.pinsJoined && again.pins.empty() && MakePins(again, {}));
+    CHECK(again.pins == made.pins && !again.pinsJoined);
+
+    // A pinned tab whose address has a password.
+    Profile secret;
+    WindowSession only;
+    only.tabs = { { "https://name:word@secret.test/", "S" } };
+    only.pinned = 1;
+    secret.windows = { only };
+    CHECK(MakePins(secret, {}) && secret.pins.size() == 1 && secret.Serialize().find("name:word") == std::string::npos);
+
+    // A file that lost its pins alone, or has something else there.
+    json = Json(made);
+    json["pins"] = 3;
+    CHECK(!Read(json).pinsKept);
+
+    // Containers: one that a single space uses makes its pins that space's.
+    Profile spaced;
+    const auto work = AddSpace(spaced.spaces, "Work", "", "");
+    const auto play = AddSpace(spaced.spaces, "Play", "", "");
+    spaced.spaceContainers[work] = 5;
+    WindowSession third;
+    third.tabs = { { "https://w.test/", "W" }, { "https://h.test/", "H" }, { "https://n.test/", "N" } };
+    third.pinned = 3;
+    third.containers = { 5, 0, 9 };
+    spaced.windows = { third };
+    MakePins(spaced, [](uint32_t id) { return id == 5 ? "Office" : ""; });
+    const auto list = OrderedSpaces(spaced.spaces, spaced.spaceContainers);
+    CHECK(Shape(spaced.pins, list, work) == "W" && Shape(spaced.pins, list, kFavorites) == "H N" && Shape(spaced.pins, list, play).empty());
+    for (const auto& [id, pin] : spaced.pins) CHECK(pin.container == (pin.pageTitle == "W" ? "Office" : ""));
+}
+
+// A window follows what other windows and devices did to the pins.
+static void Fitting()
+{
+    const auto spaces = OrderedSpaces({}, {});
+    PinMap pins;
+    const auto a = AddPin(pins, spaces, Page("a", kFavorites)), b = AddPin(pins, spaces, Page("b", "")), c = AddPin(pins, spaces, Page("c", kFavorites));
+    WindowSession window;
+    window.tabs = { { "https://a.test/", "a" }, { "https://c.test/elsewhere", "c" }, { "https://b.test/", "b" }, { "https://t.test/", "t" }, { "https://u.test/", "u" } };
+    window.tabs[0].sessionState = "history";
+    window.pinned = 3;
+    window.pinIDs = { a, c, b };
+    window.pinTargets = { "https://a.test/", "https://c.test/", "https://b.test/" };
+    window.lastUsed = { 1, 2, 3, 4, 5 };
+    window.tabGroups = { 0, 0, 0, 1, 1 };
+    window.groups = { { "G", "red" } };
+    window.hiddenTabs = { 4 };
+    window.selected = 3;
+    WindowSession::Tiling tiling;
+    tiling.lines = { { 3, 4 } };
+    window.tilings = { tiling };
+
+    RemovePin(pins, spaces, b);
+    RemovePin(pins, spaces, c);
+    auto pin = Page("new", kFavorites);
+    pin.container = "Office";
+    const auto d = AddPin(pins, spaces, pin, a);
+    FitPins(window, pins, spaces, [](const std::string& name) { return name == "Office" ? 7u : 0u; });
+    // new (unloaded), a (with its page), then c, which was at another page, as
+    // an ordinary tab; b was at its own address and is gone.
+    CHECK(window.pinned == 2 && window.pinIDs == std::vector<std::string>({ d, a }) && window.tabs.size() == 5);
+    CHECK(window.tabs[0].url == "https://new.test/" && window.tabs[1].sessionState == "history" && window.tabs[2].url == "https://c.test/elsewhere");
+    CHECK(window.selected == 3 && window.tabs[3].title == "t" && window.lastUsed == std::vector<int64_t>({ 0, 1, 2, 4, 5 }));
+    CHECK(window.tabGroups == std::vector<uint32_t>({ 0, 0, 0, 1, 1 }) && window.hiddenTabs == std::vector<uint32_t>({ 4 }));
+    CHECK(window.tilings.size() == 1 && window.tilings[0].lines[0] == std::vector<uint32_t>({ 3, 4 }) && window.containers == std::vector<uint32_t>({ 7, 0, 0, 0, 0 }));
+    // The selected pin went: the next tab is selected.
+    window.selected = 1;
+    RemovePin(pins, spaces, a);
+    FitPins(window, pins, spaces, {});
+    CHECK(window.selected == 1 && window.tabs[1].url == "https://c.test/elsewhere" && window.tabs.size() == 4);
+    // Nested folders are one level with both names for older versions.
+    const auto outer = AddPin(pins, spaces, Folder("Outer", kFavorites)), inner = AddPin(pins, spaces, Folder("Inner", kFavorites, outer));
+    AddPin(pins, spaces, Page("deep", kFavorites, inner));
+    WindowSession empty;
+    FitPins(empty, pins, spaces, {});
+    CHECK(empty.pinned == 2 && empty.tabs.size() == 2 && empty.pinFolders.size() == 1 && empty.pinFolders[0].title == "Outer / Inner"
+        && empty.pinFolderOf == std::vector<uint32_t>({ 0, 1 }));
+
+    // The same for a window that is open.
+    const auto placed = PlacePins(pins, spaces);
+    std::vector<std::pair<int64_t, std::string>> have { { 11, empty.pinIDs[1] }, { 12, "gone" }, { 13, empty.pinIDs[1] }, { 14, "" } };
+    auto plan = PlanPins(pins, placed, have);
+    CHECK(plan.gone == std::vector<int64_t>({ 12, 13, 14 }) && plan.missing == std::vector<std::string>({ empty.pinIDs[0] }) && plan.order == empty.pinIDs && !plan.Empty(have));
+    have = { { 1, empty.pinIDs[0] }, { 2, empty.pinIDs[1] } };
+    CHECK(PlanPins(pins, placed, have).Empty(have));
+    std::swap(have[0], have[1]);
+    CHECK(!PlanPins(pins, placed, have).Empty(have));
+}
+
+static void Many()
+{
+    Profile profile;
+    const auto spaces = OrderedSpaces({}, {});
+    std::string parent;
+    for (int i = 0; i < 300; ++i) {
+        if (i % 40 == 0) parent = AddPin(profile.pins, spaces, Folder("f" + std::to_string(i), kFavorites, i % 120 ? parent : ""));
+        CHECK(!AddPin(profile.pins, spaces, Page("p" + std::to_string(i), kFavorites, parent)).empty());
+    }
+    profile.pinsKept = true;
+    profile.windows.resize(1);
+    profile.windows[0].tabs = { { "https://open.test/", "Open" } }; // one without tabs is not read
+    const auto start = std::chrono::steady_clock::now();
+    auto read = Read(Json(profile));
+    CHECK(read.windows.size() == 1);
+    FitPins(read.windows[0], read.pins, spaces, {});
+    const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    CHECK(read.pins == profile.pins && read.windows[0].pinned == 300 && read.windows[0].tabs.size() == 301);
+    std::cout << "300 pins read and fitted in " << time << " ms\n";
+    PinMap full = profile.pins;
+    for (int i = 0; full.size() < kMaxPins; ++i) {
+        char id[33];
+        std::snprintf(id, sizeof id, "%032x", i);
+        full.emplace(id, Page("q" + std::to_string(i), kFavorites));
+    }
+    CHECK(AddPin(full, spaces, Page("more", kFavorites)).empty());
+}
+
+int main()
+{
+    Editing();
+    Damage();
+    Making();
+    Fitting();
+    Many();
+    std::cout << checks << " pin checks passed\n";
+    return 0;
+}

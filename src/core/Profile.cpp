@@ -555,6 +555,50 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
 }
 
 static std::string NewerSettings(const json& document);
+// Pinned tabs (#1030): what is empty is left out, so that a pin has one form.
+static json EncodePins(const PinMap& pins)
+{
+    json list = json::object();
+    for (const auto& [id, pin] : pins) {
+        json item { { "space", pin.space }, { "position", pin.position } };
+        const auto text = [&](const char* name, const std::string& value) { if (!value.empty()) item[name] = value; };
+        if (pin.folder) item["folder"] = true;
+        text("url", pin.url);
+        text("title", pin.title);
+        text("pageTitle", pin.pageTitle);
+        text("icon", pin.icon);
+        text("color", pin.color);
+        text("parent", pin.parent);
+        text("container", pin.container);
+        list[id] = std::move(item);
+    }
+    return list;
+}
+static PinMap DecodePins(const json& list)
+{
+    PinMap pins;
+    for (const auto& [id, item] : list.items()) {
+        if (!item.is_object()) continue;
+        Pin pin;
+        const auto text = [&](const char* name) {
+            const auto found = item.find(name);
+            return found != item.end() && found->is_string() ? found->get<std::string>() : std::string();
+        };
+        pin.folder = Value(item, "folder", false);
+        pin.position = Value(item, "position", int64_t { 0 });
+        pin.url = text("url");
+        pin.title = text("title");
+        pin.pageTitle = text("pageTitle");
+        pin.icon = text("icon");
+        pin.color = text("color");
+        pin.space = text("space");
+        pin.parent = text("parent");
+        pin.container = text("container");
+        pins.emplace(id, std::move(pin));
+    }
+    NormalizePins(pins);
+    return pins;
+}
 Profile Profile::FromJSON(const json& j, std::string& error)
 {
     error.clear();
@@ -643,6 +687,11 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                         for (const auto& title : *titles) {
                             if (window.pinTitles.size() == window.pinned) break;
                             window.pinTitles.push_back(title.is_string() ? title.get<std::string>().substr(0, 1024) : "");
+                        }
+                    if (auto ids = item.find("pinIDs"); ids != item.end() && ids->is_array())
+                        for (const auto& id : *ids) {
+                            if (window.pinIDs.size() == window.pinned) break;
+                            window.pinIDs.push_back(id.is_string() ? id.get<std::string>().substr(0, 32) : "");
                         }
                     if (auto used = item.find("lastUsed"); used != item.end() && used->is_array())
                         for (const auto& time : *used) {
@@ -847,6 +896,11 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             for (const auto& [id, container] : containers->items())
                 if (profile.spaces.contains(id) && container.is_number_unsigned() && container.get<uint64_t>() <= UINT32_MAX)
                     profile.spaceContainers[id] = container.get<uint32_t>();
+        if (auto pins = j.find("pins"); pins != j.end() && pins->is_object()) {
+            profile.pins = DecodePins(*pins);
+            profile.pinsKept = true;
+            profile.pinsJoined = Value(j, "pinsJoined", false);
+        }
         if (auto compact = j.find("compactMode"); compact != j.end() && compact->is_boolean()) profile.compactMode = compact->get<bool>();
         if (auto bar = j.find("showBookmarksBar"); bar != j.end() && bar->is_boolean()) profile.showBookmarksBar = bar->get<bool>();
         if (auto vpn = j.find("showVpnButton"); vpn != j.end() && vpn->is_boolean()) profile.showVpnButton = vpn->get<bool>();
@@ -2292,7 +2346,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
 // versions wrote and FromJSON() still reads.
 static bool WrittenApart(std::string_view name)
 {
-    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt" };
+    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt", "pins", "pinsJoined" };
     return std::find(std::begin(kNames), std::end(kNames), name) != std::end(kNames);
 }
 static std::string NewerSettings(const json& document)
@@ -2325,6 +2379,8 @@ std::string Profile::Serialize(uint64_t count) const
             if (window.pinned) item["pinned"] = window.pinned;
             for (size_t i = 0; i < std::min(window.pinned, window.pinTargets.size()); ++i)
                 item["pinTargets"].push_back(SyncAuthorizationURL(window.pinTargets[i]) ? "" : WebActionURL(window.pinTargets[i]));
+            if (std::any_of(window.pinIDs.begin(), window.pinIDs.end(), [](const std::string& id) { return !id.empty(); }))
+                for (size_t i = 0; i < std::min(window.pinned, window.pinIDs.size()); ++i) item["pinIDs"].push_back(window.pinIDs[i]);
             if (std::any_of(window.pinTitles.begin(), window.pinTitles.end(), [](const std::string& title) { return !title.empty(); }))
                 for (size_t i = 0; i < std::min(window.pinned, window.pinTitles.size()); ++i) item["pinTitles"].push_back(window.pinTitles[i]);
             if (std::any_of(window.lastUsed.begin(), window.lastUsed.end(), [](int64_t time) { return time != 0; }))
@@ -2581,6 +2637,10 @@ std::string Profile::Serialize(uint64_t count) const
             {"setupDone", setupDone}, {"h264NoticeOff", h264NoticeOff}, {"videoHelp", videoHelp},
             {"services", {{"enabled", services.enabled}, {"acceptedSchema", services.acceptedSchema}, {"off", services.off}}},
             {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}};
+        if (pinsKept) {
+            saved["pins"] = EncodePins(pins);
+            saved["pinsJoined"] = pinsJoined;
+        }
         if (!newerSettings.empty())
             if (auto newer = json::parse(newerSettings, nullptr, false); newer.is_object())
                 for (const auto& [name, value] : newer.items())

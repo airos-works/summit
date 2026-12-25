@@ -124,7 +124,7 @@ Setting SettingKind(std::string_view field)
 {
     // Spaces (#629): one record per space, by its id.
     if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks"
-        || field == "customEngines") return Setting::Values;
+        || field == "customEngines" || field == "pins") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
     // "Always open this site in" (#683): the container by its name, as its
@@ -196,6 +196,10 @@ void CopyPreferences(const Profile& from, Profile& to)
     to.network.gpc = from.network.gpc;
     to.hardenedEverywhere = from.hardenedEverywhere;
     to.hardenUnfamiliar = from.hardenUnfamiliar;
+    // Not in the list below: a profile may not have pins of its own yet.
+    to.pins = from.pins;
+    to.pinsKept = from.pinsKept;
+    to.pinsJoined = from.pinsJoined;
     VisitPreferences(from, to, [](const char*, auto& src, auto& dst) { dst = src; });
 }
 
@@ -203,6 +207,7 @@ bool EqualPreferences(const Profile& a, const Profile& b)
 {
     bool equal = a.translation == b.translation && a.network.gpc == b.network.gpc && a.network.partition == b.network.partition;
     equal &= a.hardenedEverywhere == b.hardenedEverywhere && a.hardenUnfamiliar == b.hardenUnfamiliar;
+    equal &= a.pinsKept == b.pinsKept && a.pinsJoined == b.pinsJoined && a.pins == b.pins;
     VisitPreferences(a, b, [&](const char*, auto& lhs, auto& rhs) { equal &= lhs == rhs; });
     return equal;
 }
@@ -318,6 +323,11 @@ Rows Collect(const Snapshot& source, uint32_t categories, Checkpoint& state)
         CollectSetting(rows, "translationSites", translation.at("neverSites"));
         translation.erase("neverSites");
         rows["s/translation"] = std::move(translation);
+        if (profile.pinsKept) {
+            auto pins = data.at("pins");
+            for (const auto& [id, pin] : profile.pins) if (!PinTravels(pin)) pins.erase(id);
+            CollectSetting(rows, "pins", pins);
+        }
         rows["s/gpc"] = profile.network.gpc;
         rows["s/partition"] = profile.network.partition;
         // One choice, one revision. Two independent booleans could let
@@ -532,6 +542,10 @@ void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, u
         if (!PortableHome(input.profile.homeURL)) profile.homeURL = input.profile.homeURL;
         profile.translation.history = input.profile.translation.history;
         profile.containerRules = MergeContainerRules(input.profile.containerRules, profile.containerRules);
+        // Without records there are no pins, which is not the same as a
+        // profile that has none of its own yet.
+        profile.pinsKept = profile.pinsJoined = input.profile.pinsKept;
+        for (const auto& [id, pin] : input.profile.pins) if (!PinTravels(pin)) profile.pins.emplace(id, pin);
     }
     if ((groups & Bookmarks) && profile.bookmarks.Count() + profile.bookmarks.FolderCount() + profile.bookmarks.SeparatorCount()
             != result.next.bookmarkIDs.size())
@@ -759,6 +773,50 @@ void StartAgain(Checkpoint& state, const Archive& archive, const Snapshot& input
 }
 
 namespace {
+constexpr std::string_view kPinRows = "s/pins/";
+bool PinRow(std::string_view id) { return id.starts_with(kPinRows); }
+
+// Pins that were made from windows' tabs (MakePins) join those of the vault:
+// at a device's first sync with pins, and again after an older version of
+// Summit, which knows none, had the profile. Pins get their ids from what
+// they are, but those that the user added have others: the same page in the
+// same space is then the one in the vault.
+void JoinEqualPins(const Archive& archive, Rows& local)
+{
+    const auto what = [](const Json& pin) {
+        return pin.value("folder", false) ? Json::array({"folder", pin.at("space"), pin.value("title", "")}).dump()
+            : Json::array({"page", pin.at("space"), pin.value("url", ""), pin.value("container", "")}).dump();
+    };
+    std::multimap<std::string, std::string> known;
+    for (const auto& [row, record] : archive.rows)
+        if (PinRow(row) && !record.value.is_null() && !local.contains(row))
+            known.emplace(what(record.value.at(1)), record.value.at(0).get<std::string>());
+    std::map<std::string, std::string> same; // a folder here, and the vault's
+    std::set<std::string> held, holding;     // folders with something in them, before and after
+    for (const auto& [row, value] : local)
+        if (PinRow(row)) held.insert(value.at(1).value("parent", ""));
+    std::erase_if(local, [&](const auto& row) {
+        if (!PinRow(row.first) || archive.rows.contains(row.first)) return false;
+        const auto found = known.find(what(row.second.at(1)));
+        if (found == known.end()) return false;
+        same[row.second.at(0).template get<std::string>()] = found->second;
+        known.erase(found);
+        return true;
+    });
+    for (auto& [row, value] : local) {
+        if (!PinRow(row)) continue;
+        auto& pin = value.at(1);
+        if (const auto found = same.find(pin.value("parent", "")); found != same.end()) pin["parent"] = found->second;
+        holding.insert(pin.value("parent", ""));
+    }
+    // A folder whose pins are all in the vault, in other folders.
+    std::erase_if(local, [&](const auto& row) {
+        if (!PinRow(row.first) || archive.rows.contains(row.first)) return false;
+        const auto id = row.second.at(0).template get<std::string>();
+        return held.contains(id) && !holding.contains(id);
+    });
+}
+
 // Addresses have random ids, so the same one saved on two devices becomes two.
 // Join them only while neither device can have known of the other's: an equal
 // one that a person adds later stays.
@@ -802,11 +860,16 @@ void JoinEqualAddresses(const Archive& archive, const Checkpoint& checkpoint, Ro
 }
 }
 
-MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot& input, uint32_t categories,
+MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& input, uint32_t categories,
     const std::string& device, const PasswordChoices& choices)
 {
     Require(IsHex(device, 32) && categories && !(categories & ~kAllData));
-    archive.CheckContinuity(checkpoint);
+    archive.CheckContinuity(saved);
+    auto checkpoint = saved;
+    // Pins that are new to this profile: those it does not have were not
+    // deleted here, and those that were deleted elsewhere don't come back.
+    const bool joinPins = (categories & Preferences) && input.profile.pinsKept && !input.profile.pinsJoined;
+    if (joinPins) std::erase_if(checkpoint.baseline, [](const auto& row) { return PinRow(row.first); });
     MergeResult result;
     result.next = checkpoint;
     auto local = Collect(input, categories, result.next);
@@ -859,6 +922,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
     // them, including after a downgrade with a newer local checkpoint.
     std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode"};
     VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
+    if (input.profile.pinsKept) names.insert("pins");
     const auto selected = [&](const std::string& id) {
         const auto group = Group(id);
         // MergeTabs has its own rules.
@@ -874,6 +938,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
             publish(id, nullptr);
     }
     if (categories & Forms) JoinEqualAddresses(archive, checkpoint, local, result.received, publish);
+    if (joinPins) JoinEqualPins(archive, local);
     for (const auto& [id, value] : local) {
         const auto group = Group(id);
         const auto before = checkpoint.baseline.find(id);
@@ -884,7 +949,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& checkpoint, const Snapshot
         }
         const Json& cloud = found->second.value;
         if (cloud == value) continue;
-        const bool first = !(checkpoint.initialized & group);
+        const bool first = !(checkpoint.initialized & group) || (joinPins && PinRow(id));
         const bool changed = before == checkpoint.baseline.end() || before->second != Hash(value.dump());
         const bool both = before == checkpoint.baseline.end() || before->second != Hash(cloud.dump());
         if (group == Logins && !cloud.is_null() && (cloud.contains("alternatives") || (both && changed))) {
