@@ -98776,10 +98776,10 @@ index 0000000000000000000000000000000000000000..1da12bb9c53382af4c0ff64446975cee
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..db8fd76bdc737283613f206d63b123ca8d1db700
+index 0000000000000000000000000000000000000000..251ff2db1cc687ff07d216f101d030ab0c45c7b6
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.cpp
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,549 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -99290,6 +99290,16 @@ index 0000000000000000000000000000000000000000..db8fd76bdc737283613f206d63b123ca
 +    return currentFrame();
 +}
 +
++#if USE(SUMMIT)
++std::optional<VideoPlaybackQualityMetrics> MediaPlayerPrivateMediaStreamHaiku::videoPlaybackQualityMetrics()
++{
++    // Every picture that arrives goes to the compositor. One that the next
++    // replaces before it is on the screen is not known here as dropped.
++    Locker locker { m_frameLock };
++    return VideoPlaybackQualityMetrics { m_frameMetadata.presentedFrames, 0, 0, 0, 0 };
++}
++#endif
++
 +std::optional<VideoFrameMetadata> MediaPlayerPrivateMediaStreamHaiku::videoFrameMetadata()
 +{
 +    ASSERT(isMainThread());
@@ -99321,10 +99331,10 @@ index 0000000000000000000000000000000000000000..db8fd76bdc737283613f206d63b123ca
 +#endif // ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b99c4955baff783f470c2023faf11f1245450586
+index 0000000000000000000000000000000000000000..29499957fff151be8f0839142ec9fe181882bb2b
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateMediaStreamHaiku.h
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,157 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -99416,6 +99426,9 @@ index 0000000000000000000000000000000000000000..b99c4955baff783f470c2023faf11f12
 +    RefPtr<VideoFrame> videoFrameForCurrentTime() final;
 +    RefPtr<NativeImage> nativeImageForCurrentTime() final;
 +    std::optional<VideoFrameMetadata> videoFrameMetadata() final;
++#if USE(SUMMIT)
++    std::optional<VideoPlaybackQualityMetrics> videoPlaybackQualityMetrics() final;
++#endif
 +    ColorSpace colorSpace() final;
 +    bool supportsFullscreen() const final { return true; }
 +    bool didPassCORSAccessCheck() const final { return true; }
