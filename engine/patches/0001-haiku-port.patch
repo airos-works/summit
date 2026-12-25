@@ -34969,10 +34969,10 @@ index 2ff8f7d3fd143bd4cc0568bfab18b7d2562520f4..f1523d92469799fdf62977de51cdef55
  
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.cpp b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f69998a36b8e
+index 0000000000000000000000000000000000000000..0131ee082103b74c52da558e4977b7545a0a7465
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.cpp
-@@ -0,0 +1,936 @@
+@@ -0,0 +1,944 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -35024,9 +35024,13 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +#include <wtf/JSONValues.h>
 +#include <wtf/ListHashSet.h>
 +#include <wtf/NeverDestroyed.h>
++#include <wtf/ProcessID.h>
 +#include <wtf/TZoneMallocInlines.h>
 +#include <wtf/text/MakeString.h>
 +#include <wtf/text/StringBuilder.h>
++#if OS(ANDROID)
++#include <android/log.h>
++#endif
 +
 +namespace WebCore::ContentExtensions {
 +
@@ -35048,6 +35052,9 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +{
 +    Ref library = adoptRef(*new SummitLibrary);
 +    library->m_ready = false;
++    // Read here, on the main thread, for the library's own thread.
++    auto* compactIndex = getenv("SUMMIT_COMPACT_GENERIC_INDEX");
++    library->m_usesGenericMaps = compactIndex && !strcmp(compactIndex, "0");
 +    // The library outlives the thread (its destructor waits for it), and the
 +    // thread keeps the compiled list whose actions hold the text: the main
 +    // thread spent some 10 ms a list decoding and copying its 900 KB.
@@ -35090,34 +35097,16 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +    String map = object->getString("genericMap"_s);
 +    if (!generic.isEmpty() && !map.isEmpty()) {
 +        m_hasGenericSelectors = true;
-+        buildGenericIndex(map);
++        if (m_usesGenericMaps)
++            m_genericMaps.build(map);
++        else
++            m_genericIndex.build(map);
 +    }
 +}
 +
 +SummitLibrary::~SummitLibrary()
 +{
 +    waitUntilReady();
-+}
-+
-+void SummitLibrary::buildGenericIndex(const String& map)
-+{
-+    for (auto line : StringView(map).split('\n')) {
-+        auto first = line.find(unitSeparator);
-+        if (first == notFound)
-+            continue;
-+        auto second = line.find(unitSeparator, first + 1);
-+        auto token = line.left(first).toString();
-+        GenericSelector entry;
-+        entry.selector = (second == notFound ? line.substring(first + 1) : line.substring(first + 1, second - first - 1)).toString();
-+        if (second != notFound) {
-+            for (auto host : line.substring(second + 1).split(','))
-+                entry.excludedHosts.append(host.toString());
-+        }
-+        if (token.isEmpty() || entry.selector.isEmpty())
-+            continue;
-+        auto& index = token.startsWith('#') ? genericIDs : genericClasses;
-+        index.ensure(token.substring(1), [] { return Vector<GenericSelector> { }; }).iterator->value.append(WTF::move(entry));
-+    }
 +}
 +
 +// The text of the notify action at offset in a list's serialized actions, read in place: a notify action is its
@@ -35323,15 +35312,6 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +    return false;
 +}
 +
-+static bool hostIsAmong(StringView host, const Vector<String>& hosts)
-+{
-+    for (auto& entry : hosts) {
-+        if (hostIsAmong(host, StringView(entry)))
-+            return true;
-+    }
-+    return false;
-+}
-+
 +void SummitDocumentRequests::reset()
 +{
 +    m_scriptlets.clear();
@@ -35474,6 +35454,36 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +
 +SummitGenericWatch::~SummitGenericWatch() = default;
 +
++// SUMMIT_GENERIC_INDEX_TRACE=1: one line for each web process, when the first
++// page of it that generic hiding applies to looks an element up (logcat tag
++// SummitBlk on Android, standard error elsewhere): which table its lists use,
++// their selectors and the memory they take. A process without the line has
++// looked nothing up, as on a page with $generichide (browserbench.org and
++// 127.0.0.1 among them).
++static void traceGenericIndexOnce(const Vector<RefPtr<SummitLibrary>>& libraries)
++{
++    static bool traced = [] {
++        auto* value = getenv("SUMMIT_GENERIC_INDEX_TRACE");
++        return !value || strcmp(value, "1");
++    }();
++    if (traced || libraries.isEmpty())
++        return;
++    traced = true;
++    size_t selectors = 0, bytes = 0;
++    for (auto& library : libraries) {
++        selectors += library->genericSelectorCount();
++        bytes += library->genericSizeInBytes();
++    }
++#if OS(ANDROID)
++#define SUMMIT_GENERIC_INDEX_LOG(format, ...) __android_log_print(ANDROID_LOG_INFO, "SummitBlk", format, __VA_ARGS__)
++#else
++#define SUMMIT_GENERIC_INDEX_LOG(format, ...) fprintf(stderr, format "\n", __VA_ARGS__)
++#endif
++    SUMMIT_GENERIC_INDEX_LOG("Summit generic index: web process %d uses the %s: %zu lists, %zu selectors, %.2f MiB", static_cast<int>(getCurrentProcessID()),
++        libraries[0]->usesGenericMaps() ? "maps of before" : "compact index", libraries.size(), selectors, bytes / 1048576.0);
++#undef SUMMIT_GENERIC_INDEX_LOG
++}
++
 +WeakHashSet<Element, WeakPtrImplWithEventTargetData> SummitGenericWatch::takeCandidates()
 +{
 +    m_scheduled = false;
@@ -35486,9 +35496,10 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +        for (auto& library : m_libraries)
 +            library->waitUntilReady();
 +        m_indexesReady = true;
++        traceGenericIndexOnce(m_libraries);
 +    }
-+    auto matches = [&](const auto& token, auto index) {
-+        return m_libraries.containsIf([&](const auto& library) { return (library.get()->*index).contains(token); });
++    auto matches = [&](const AtomString& token, char type) {
++        return m_libraries.containsIf([&](const auto& library) { return library->hasGenericSelectorFor(type, token); });
 +    };
 +    auto matchesClass = [&] {
 +        if (!element.hasClass())
@@ -35497,18 +35508,18 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +        // classList preserves the spelling in quirks mode too.
 +        if (element.document().inQuirksMode()) {
 +            for (auto& token : SpaceSplitString(element.getAttribute(HTMLNames::classAttr), SpaceSplitString::ShouldFoldCase::No)) {
-+                if (matches(token, &SummitLibrary::genericClasses))
++                if (matches(token, '.'))
 +                    return true;
 +            }
 +            return false;
 +        }
 +        for (auto& token : classes) {
-+            if (matches(token, &SummitLibrary::genericClasses))
++            if (matches(token, '.'))
 +                return true;
 +        }
 +        return false;
 +    };
-+    if (!(element.hasID() && matches(element.getIdAttribute(), &SummitLibrary::genericIDs)) && !matchesClass())
++    if (!(element.hasID() && matches(element.getIdAttribute(), '#')) && !matchesClass())
 +        return;
 +    m_candidates.add(element);
 +    if (std::exchange(m_scheduled, true))
@@ -35749,14 +35760,11 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +    auto look = [&](const SummitLibrary& library, ASCIILiteral mark) {
 +        library.waitUntilReady();
 +        for (auto& token : tokens) {
-+            for (const auto* index : { &library.genericClasses, &library.genericIDs }) {
-+                auto found = index->find(token);
-+                if (found == index->end())
-+                    continue;
-+                for (auto& entry : found->value) {
-+                    if (!hostIsAmong(host, entry.excludedHosts))
-+                        selectors.add(makeString(mark, entry.selector));
-+                }
++            for (char type : { '.', '#' }) {
++                library.forEachGenericSelector(type, token, [&](StringView selector, StringView excludedHosts) {
++                    if (!hostIsAmong(host, excludedHosts))
++                        selectors.add(makeString(mark, selector));
++                });
 +            }
 +        }
 +    };
@@ -35911,16 +35919,17 @@ index 0000000000000000000000000000000000000000..d9af19c811b3d39efab3f89c9b17f699
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 diff --git a/Source/WebCore/contentextensions/SummitContentBlocker.h b/Source/WebCore/contentextensions/SummitContentBlocker.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4f522009570b8d569c90008739df7018d14d189
+index 0000000000000000000000000000000000000000..a27c14d80293394cc3b2689cb78889c327075905
 --- /dev/null
 +++ b/Source/WebCore/contentextensions/SummitContentBlocker.h
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,230 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
 +
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
 +
++#include "SummitGenericIndex.h"
 +#include <wtf/HashMap.h>
 +#include <wtf/Lock.h>
 +#include <wtf/RefCounted.h>
@@ -35979,14 +35988,25 @@ index 0000000000000000000000000000000000000000..f4f522009570b8d569c90008739df701
 +    HashMap<String, Scriptlet> scriptlets;
 +    String procedural;
 +    String generic;
-+    // ".ad-banner" -> the generic selectors that start with it.
-+    struct GenericSelector {
-+        String selector;
-+        Vector<String> excludedHosts;
-+    };
-+    using GenericMap = HashMap<String, Vector<GenericSelector>>;
-+    GenericMap genericClasses;
-+    GenericMap genericIDs;
++    // The generic selectors by the class or id they start with; type: '.' or
++    // '#', token: the class or id without it. Read after waitUntilReady().
++    bool hasGenericSelectorFor(char type, const String& token) const
++    {
++        if (m_usesGenericMaps) [[unlikely]]
++            return m_genericMaps.contains(type, token);
++        return m_genericIndex.contains(type, token);
++    }
++    // Calls function(selector, excludedHosts) for each, in the list's order.
++    template<typename Function> void forEachGenericSelector(char type, const String& token, const Function& function) const
++    {
++        if (m_usesGenericMaps) [[unlikely]]
++            m_genericMaps.forEach(type, token, function);
++        else
++            m_genericIndex.forEach(type, token, function);
++    }
++    bool usesGenericMaps() const { return m_usesGenericMaps; }
++    size_t genericSelectorCount() const { return m_usesGenericMaps ? m_genericMaps.size() : m_genericIndex.size(); }
++    size_t genericSizeInBytes() const { return m_usesGenericMaps ? m_genericMaps.sizeInBytes() : m_genericIndex.sizeInBytes(); }
 +    bool hasGenericSelectors() const
 +    {
 +        waitUntilReady();
@@ -36010,8 +36030,12 @@ index 0000000000000000000000000000000000000000..f4f522009570b8d569c90008739df701
 +private:
 +    SummitLibrary() = default;
 +    void parse(const String& text);
-+    void buildGenericIndex(const String& map);
 +
++    // One of the two is filled: SUMMIT_COMPACT_GENERIC_INDEX=0 keeps the maps
++    // of before, to compare.
++    SummitGenericIndex m_genericIndex;
++    SummitGenericMaps m_genericMaps;
++    bool m_usesGenericMaps { false };
 +    bool m_hasGenericSelectors { false };
 +    mutable bool m_ready { true };
 +    mutable RefPtr<Thread> m_thread;
@@ -36129,6 +36153,224 @@ index 0000000000000000000000000000000000000000..f4f522009570b8d569c90008739df701
 +} // namespace WebCore
 +
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT)
+diff --git a/Source/WebCore/contentextensions/SummitGenericIndex.h b/Source/WebCore/contentextensions/SummitGenericIndex.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..39676fd2d5ca30167a45c305ee9ef15ed9ddaebe
+--- /dev/null
++++ b/Source/WebCore/contentextensions/SummitGenericIndex.h
+@@ -0,0 +1,212 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++// The generic hiding selectors of one of Summit's lists by the class or id they start with (".ad-banner" of
++// ".ad-banner > iframe"; SummitLibrary, SummitContentBlocker.h). Only WTF is used here, so that a small
++// program (GenericIndexBench.cpp in Summit's repository) can measure the code the engine runs.
++//
++// Both classes are built from the list's "token\x1Fselector\x1Fexcluded,hosts" lines, the token with its dot or hash,
++// and answer the same:
++//   contains(type, token)           whether a selector starts with it; type: '.' or '#', token: the name without it
++//   forEach(type, token, function)  function(selector, excludedHosts) for each such selector, in the list's order
++//   size(), sizeInBytes()           selectors, and the memory they take, without the allocator's rounding
++
++#include <algorithm>
++#include <span>
++#include <wtf/HashMap.h>
++#include <wtf/Vector.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/StringView.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore::ContentExtensions {
++
++// The list's text, kept once, an entry of 8 bytes a selector and a table of 4 bytes a slot. In SummitGenericMaps the
++// default lists' 28 000 selectors, 1 MiB of text, took 16 MiB of every web process with a page (#761).
++class SummitGenericIndex {
++public:
++    void build(const String& map)
++    {
++        m_map = map;
++        StringView text { m_map };
++        for (unsigned start = 0; start < text.length();) {
++            size_t newline = text.find('\n', start);
++            unsigned end = newline == notFound ? text.length() : static_cast<unsigned>(newline);
++            auto line = text.substring(start, end - start);
++            // Lines without a token or a selector are not for any element.
++            size_t separator = line.find(unitSeparator);
++            if (separator != notFound && separator > 1 && separator + 1 < line.length() && line[separator + 1] != unitSeparator)
++                m_entries.append({ line.substring(1, separator - 1).hash(), start });
++            start = end + 1;
++        }
++        std::ranges::stable_sort(m_entries, { }, &Entry::hash);
++        m_entries.shrinkToFit();
++
++        // At most half full, so that a search ends after a slot or two.
++        size_t slotCount = 8;
++        while (slotCount < m_entries.size() * 2)
++            slotCount *= 2;
++        m_slots = Vector<unsigned>(FillWith { }, slotCount, 0u);
++        for (size_t i = 0; i < m_entries.size(); ++i) {
++            if (i && m_entries[i].hash == m_entries[i - 1].hash)
++                continue;
++            size_t slot = m_entries[i].hash & (slotCount - 1);
++            while (m_slots[slot])
++                slot = (slot + 1) & (slotCount - 1);
++            m_slots[slot] = i + 1;
++        }
++    }
++
++    bool contains(char type, const String& token) const
++    {
++        if (token.isEmpty())
++            return false;
++        for (auto& entry : entriesWithHash(token.hash())) {
++            if (isFor(entry, type, token))
++                return true;
++        }
++        return false;
++    }
++
++    template<typename Function> void forEach(char type, const String& token, const Function& function) const
++    {
++        if (token.isEmpty())
++            return;
++        StringView text { m_map };
++        for (auto& entry : entriesWithHash(token.hash())) {
++            if (!isFor(entry, type, token))
++                continue;
++            unsigned start = entry.line + 1 + token.length() + 1;
++            size_t newline = text.find('\n', start);
++            auto rest = text.substring(start, (newline == notFound ? text.length() : static_cast<unsigned>(newline)) - start);
++            size_t separator = rest.find(unitSeparator);
++            if (separator == notFound)
++                function(rest, StringView { });
++            else
++                function(rest.left(separator), rest.substring(separator + 1));
++        }
++    }
++
++    size_t size() const { return m_entries.size(); }
++    size_t sizeInBytes() const
++    {
++        return (m_map.isNull() ? 0 : m_map.impl()->sizeInBytes()) + m_entries.capacity() * sizeof(Entry) + m_slots.capacity() * sizeof(unsigned);
++    }
++
++private:
++    static constexpr char16_t unitSeparator = 0x1F;
++
++    struct Entry {
++        unsigned hash; // Of the token, without its dot or hash.
++        unsigned line; // Where its line starts in m_map.
++    };
++
++    std::span<const Entry> entriesWithHash(unsigned hash) const
++    {
++        if (m_slots.isEmpty())
++            return { };
++        for (size_t slot = hash & (m_slots.size() - 1); m_slots[slot]; slot = (slot + 1) & (m_slots.size() - 1)) {
++            size_t first = m_slots[slot] - 1;
++            if (m_entries[first].hash != hash)
++                continue;
++            size_t end = first + 1;
++            while (end < m_entries.size() && m_entries[end].hash == hash)
++                ++end;
++            return m_entries.span().subspan(first, end - first);
++        }
++        return { };
++    }
++
++    bool isFor(const Entry& entry, char type, StringView token) const
++    {
++        StringView text { m_map };
++        // The token's end is in the text: every entry's line has a separator after its token.
++        unsigned end = entry.line + 1 + token.length();
++        return (text[entry.line] == '#') == (type == '#') && end < text.length() && text[end] == unitSeparator
++            && text.substring(entry.line + 1, token.length()) == token;
++    }
++
++    String m_map;
++    Vector<Entry> m_entries; // By hash, then in the list's order.
++    Vector<unsigned> m_slots; // Open addressing: 1 + the index of a hash's first entry, or 0.
++};
++
++// As it was before: strings in hash maps of vectors, to compare (SUMMIT_COMPACT_GENERIC_INDEX=0).
++class SummitGenericMaps {
++public:
++    void build(const String& map)
++    {
++        for (auto line : StringView(map).split('\n')) {
++            auto first = line.find(unitSeparator);
++            if (first == notFound)
++                continue;
++            auto second = line.find(unitSeparator, first + 1);
++            auto token = line.left(first).toString();
++            GenericSelector entry;
++            entry.selector = (second == notFound ? line.substring(first + 1) : line.substring(first + 1, second - first - 1)).toString();
++            if (second != notFound) {
++                for (auto host : line.substring(second + 1).split(','))
++                    entry.excludedHosts.append(host.toString());
++            }
++            if (token.isEmpty() || entry.selector.isEmpty())
++                continue;
++            auto& index = token.startsWith('#') ? m_ids : m_classes;
++            index.ensure(token.substring(1), [] { return Vector<GenericSelector> { }; }).iterator->value.append(WTF::move(entry));
++        }
++    }
++
++    bool contains(char type, const String& token) const { return (type == '#' ? m_ids : m_classes).contains(token); }
++
++    template<typename Function> void forEach(char type, const String& token, const Function& function) const
++    {
++        auto& map = type == '#' ? m_ids : m_classes;
++        if (auto found = map.find(token); found != map.end()) {
++            for (auto& entry : found->value)
++                function(entry.selector, makeStringByJoining(entry.excludedHosts.span(), ","_s));
++        }
++    }
++
++    size_t size() const
++    {
++        size_t selectors = 0;
++        for (auto* map : { &m_classes, &m_ids }) {
++            for (auto& entries : map->values())
++                selectors += entries.size();
++        }
++        return selectors;
++    }
++
++    size_t sizeInBytes() const
++    {
++        auto stringSize = [](const String& string) -> size_t {
++            return string.isNull() ? 0 : string.impl()->sizeInBytes();
++        };
++        size_t bytes = 0;
++        for (auto* map : { &m_classes, &m_ids }) {
++            bytes += map->capacity() * sizeof(GenericMap::KeyValuePairType);
++            for (auto& [token, entries] : *map) {
++                bytes += stringSize(token) + entries.capacity() * sizeof(GenericSelector);
++                for (auto& entry : entries) {
++                    bytes += stringSize(entry.selector) + entry.excludedHosts.capacity() * sizeof(String);
++                    for (auto& host : entry.excludedHosts)
++                        bytes += stringSize(host);
++                }
++            }
++        }
++        return bytes;
++    }
++
++private:
++    static constexpr char16_t unitSeparator = 0x1F;
++
++    struct GenericSelector {
++        String selector;
++        Vector<String> excludedHosts;
++    };
++    using GenericMap = HashMap<String, Vector<GenericSelector>>;
++    GenericMap m_classes;
++    GenericMap m_ids;
++};
++
++} // namespace WebCore::ContentExtensions
 diff --git a/Source/WebCore/contentextensions/URLFilterParser.cpp b/Source/WebCore/contentextensions/URLFilterParser.cpp
 index c3719626fe6eb0d3fa6d118ea17050585590efaa..e99310503f5390ba15b4e67e89edbb0c6ebd78c4 100644
 --- a/Source/WebCore/contentextensions/URLFilterParser.cpp
