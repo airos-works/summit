@@ -1289,6 +1289,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         hover = 0;
         hoverItem = 0;
         cardHover(0);
+        releaseTabs();
         InvalidateRect(hwnd, &tabRow, FALSE);
         InvalidateRect(hwnd, &sideRect, FALSE);
         return 0;

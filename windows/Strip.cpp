@@ -123,10 +123,20 @@ void Window::layoutStrip()
             widths.push_back(width);
         }
         const int room = stripRect.right - stripRect.left;
-        const int each = loose ? std::clamp((room - fixed) / loose, px(76), px(232)) : 0;
+        int each = loose ? std::clamp((room - fixed) / loose, px(76), px(232)) : 0, wider = 0;
+        if (heldTabs.width && (room != heldTabs.room || size_t(loose) > heldTabs.fewest)) heldTabs = {}; // or a new tab
+        heldTabs.fewest = std::min(heldTabs.fewest, size_t(loose));
+        if (heldTabs.width && loose) {
+            each = std::min(each, heldTabs.width);
+            // The last one was closed: the one before it ends where that did.
+            if (const int space = heldTabs.end - fixed; heldTabs.end && size_t(loose) < heldTabs.count) {
+                each = std::clamp(space / loose, px(76), px(232));
+                if (each < px(232)) wider = std::max(0, space - each * loose);
+            }
+        }
         int x = stripRect.left - stripScroll;
         for (size_t i = 0; i < places.size(); ++i) {
-            const int width = widths[i] ? widths[i] : each;
+            const int width = widths[i] ? widths[i] : each + (wider-- > 0 ? 1 : 0);
             StripItem item { places[i].key, { x, stripRect.top, x + width, stripRect.bottom }, {}, {} };
             if (places[i].key > 0 && !places[i].pinned) {
                 item.close = { item.rect.right - px(28), item.rect.top, item.rect.right - px(4), item.rect.bottom };
@@ -487,6 +497,24 @@ void Window::endDrag(bool drop)
     invalidate();
 }
 
+// Before a tab is closed by the mouse.
+void Window::holdTabs(const StripItem& item)
+{
+    const auto* closing = strip.Find(item.key);
+    if (vertical() || !closing || closing->pinned) return;
+    size_t count = 0;
+    for (const auto& other : stripItems) if (const auto* tab = other.key > 0 ? strip.Find(other.key) : nullptr; tab && !tab->pinned) ++count;
+    const bool last = stripItems.back().key == item.key;
+    heldTabs = { int(item.rect.right - item.rect.left), last ? int(item.rect.right) + stripScroll - int(stripRect.left) : 0, int(stripRect.right - stripRect.left), count, count };
+}
+
+void Window::releaseTabs()
+{
+    if (!std::exchange(heldTabs, {}).width) return;
+    layout();
+    invalidate();
+}
+
 // Mouse messages of the strip and the sidebar's edge; true when they were
 // for them.
 bool Window::stripMouse(UINT msg, POINT point)
@@ -522,6 +550,7 @@ bool Window::stripMouse(UINT msg, POINT point)
             return true;
         }
         if (onEdge) SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+        if (point.y < 0 || point.y >= stripRect.bottom) releaseTabs();
         const auto* item = stripHit(point);
         const auto key = item ? item->key : 0;
         if (key != hoverItem || item) {
@@ -584,9 +613,15 @@ bool Window::stripMouse(UINT msg, POINT point)
     if (msg == WM_LBUTTONUP) {
         auto* target = findTab(key);
         if (target && PtInRect(&item->audio, point)) mute(*target, !target->muted);
-        else if (target && PtInRect(&item->close, point)) closeByUser(target);
+        else if (target && PtInRect(&item->close, point)) {
+            holdTabs(*item);
+            closeByUser(target);
+        }
     } else if (msg == WM_MBUTTONUP) {
-        if (key > 0) closeByUser(findTab(key));
+        if (key > 0) {
+            holdTabs(*item);
+            closeByUser(findTab(key));
+        }
         else closeGroup(-key);
     } else if (msg == WM_RBUTTONUP) {
         ClientToScreen(hwnd, &point);

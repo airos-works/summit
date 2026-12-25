@@ -479,6 +479,9 @@ struct Window {
     int stripScroll = 0, stripLength = 0;
     bool revealSelected = true;
     int64_t hoverItem = 0;
+    // After a close by the mouse the tabs keep their width while the pointer is
+    // over the row, so that the next cross comes under it (#930).
+    struct { int width = 0, end = 0, room = 0; size_t count = 0, fewest = 0; } heldTabs;
     RECT toastRect {}, failureRect {};
     struct Drag {
         int64_t key = 0;
@@ -905,6 +908,8 @@ struct Window {
     std::wstring groupText(const TabStrip::Group&) const;
     int sideWidth() const;
     void layoutStrip();
+    void holdTabs(const StripItem&);
+    void releaseTabs();
     void paintStrip(const Painter&, const Colors&);
     void paintTab(const Painter&, const Colors&, const StripItem&, Tab&);
     void paintGroup(const Painter&, const Colors&, const StripItem&, const TabStrip::Group&);

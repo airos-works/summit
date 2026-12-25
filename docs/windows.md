@@ -186,6 +186,8 @@ the strip is `src/core/TabStrip`.
   close together can come back with **Undo** in the bar below the toolbar; **Undo** and **Redo** in the strip's menu
   take back moves, pins, groups, names and icons too. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) do it where no text field
   has the focus and the page does not use the keys itself (#724).
+* After a close by the mouse the tabs across the top keep their width while the pointer stays over them, so that the
+  next cross comes under it (#930).
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
 * **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list, and the
