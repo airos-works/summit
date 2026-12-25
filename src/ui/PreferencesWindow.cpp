@@ -1184,12 +1184,13 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             break;
         }
         case homeEdited: {
+            fHomeAsked = false;
             ShowHomeHint();
             const auto text = Trim(fHome->Text());
             if (!text.empty() && !ResolveAddress(text).error.empty()) break;
             BMessage changed(kPreferencesChanged);
             changed.AddString("home_url", text.c_str());
-            fOwner.SendMessage(&changed);
+            if (fOwner.SendMessage(&changed) == B_OK) fHomeSent = text;
             break;
         }
         case useStartPage:
@@ -1536,6 +1537,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             fCacheInfo->SetText(("Cache: " + SizeLabel(message->GetUInt64("bytes", 0))).c_str());
             break;
         case kPreferencesUseCurrentPage:
+            fHomeSent.reset();
+            fHomeAsked = true;
             fOwner.SendMessage(kPreferencesUseCurrentPage);
             break;
         case kPreferencesState: {
@@ -1555,9 +1558,17 @@ void PreferencesWindow::MessageReceived(BMessage* message)
 #endif
             // The browser changed a setting (the current page, or View › Bookmarks Bar).
             const char* home = nullptr;
-            if (message->FindString("home_url", &home) == B_OK && home && Trim(fHome->Text()) != home) {
-                fHome->SetText(home);
-                ShowHomeHint();
+            if (message->FindString("home_url", &home) == B_OK && home) {
+                // While somebody types here only a click on Use Current Page
+                // replaces the text; an answer to what was typed a moment
+                // ago never does (#1100).
+                const bool typing = fHome->TextView()->IsFocus() && !fHomeAsked;
+                const bool older = fHomeSent && *fHomeSent != home;
+                if (!older) fHomeSent.reset();
+                if (!older && !typing && Trim(fHome->Text()) != home) {
+                    fHome->SetText(home);
+                    ShowHomeHint();
+                }
             }
             bool mcp = false;
             if (message->FindBool("mcp_enabled", &mcp) == B_OK) {

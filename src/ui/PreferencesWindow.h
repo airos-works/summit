@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -187,6 +188,9 @@ private:
     BStringView* fDefaultInfo;
     BButton* fMakeDefault;
     BTextControl* fHome;
+    // What the Home page field last told the browser, until that answers with it.
+    std::optional<std::string> fHomeSent;
+    bool fHomeAsked = false;    // Use Current Page, until the text changes
     BStringView* fHint;
     BMenuField* fSearchEngine;
     // #624: !bangs, AI answer bangs, and private windows' engine.

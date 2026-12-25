@@ -174,11 +174,14 @@ void TorPreferences::ShowTorState(const nlohmann::json& state)
     if (!state.is_object()) return;
     if (auto settings = state.find("settings"); settings != state.end()) {
         const auto chosen = tor::FromJSON(*settings);
-        fChoice = chosen.bridges;
+        // The connection's news come while somebody types lines, or has
+        // chosen "Bridges I enter" and not typed any yet: both stay (#1100).
+        const bool typed = fCustom->Text() != fCustomText;
+        if (fChoice != "custom" || !fCustomText.empty()) fChoice = chosen.bridges;
         fCustomText = chosen.customBridges;
         for (int32 i = 0; auto* item = fBridges->Menu()->ItemAt(i); ++i)
             item->SetMarked(item->Message() && fChoice == item->Message()->GetString("id", ""));
-        if (std::string(fCustom->Text()) != fCustomText) fCustom->SetText(fCustomText.c_str());
+        if (!typed && fCustom->Text() != fCustomText) fCustom->SetText(fCustomText.c_str());
         fOnion->SetValue(chosen.openOnionAutomatically ? B_CONTROL_ON : B_CONTROL_OFF);
         fUpdates->SetValue(chosen.updatesThroughTor ? B_CONTROL_ON : B_CONTROL_OFF);
         CheckCustom();

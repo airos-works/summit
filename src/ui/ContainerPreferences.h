@@ -4,6 +4,7 @@
 #include <SupportDefs.h>
 #include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 class BButton;
@@ -51,6 +52,9 @@ private:
     int64 fNewTabs = 0;
     uint32 fSelected = 0;
     BColumnListView* fList = nullptr;
+    // The selected container as the fields show it: what is changed there and
+    // not saved yet stays when the list comes again.
+    std::tuple<uint32, std::string, std::string, std::string> fShown;
     BTextControl* fName = nullptr;
     BPopUpMenu* fColors = nullptr;
     BPopUpMenu* fIcons = nullptr;

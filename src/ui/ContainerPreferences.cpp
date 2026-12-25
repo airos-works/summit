@@ -271,9 +271,12 @@ void ContainerPreferences::ShowSelected()
     fClear->SetEnabled(entry != nullptr);
     fSites->Clear();
     if (entry) {
-        fName->SetText(entry->name.c_str());
-        Mark(fColors, entry->color);
-        Mark(fIcons, entry->icon);
+        if (std::tuple shown { entry->id, entry->name, entry->color, entry->icon }; fShown != shown) {
+            fShown = std::move(shown);
+            fName->SetText(entry->name.c_str());
+            Mark(fColors, entry->color);
+            Mark(fIcons, entry->icon);
+        }
         for (const auto& site : entry->sites) {
             auto* row = new BRow();
             row->SetField(new BStringField(site.c_str()), 0);
