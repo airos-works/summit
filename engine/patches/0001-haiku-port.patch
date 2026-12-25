@@ -157733,7 +157733,7 @@ index 0425f694f09302ba4faa069c2a8b423e4f5c30c2..c0876d3515165b14f5d531cc981d77cc
      WebExtensionAPIStorage \
      WebExtensionAPIStorageArea \
 diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
-index fff17851626ac739ecbb22df236e53aec9220971..271c7aff265189d9be343d256d15c92cdd972615 100644
+index fff17851626ac739ecbb22df236e53aec9220971..52d28cb2e104149d9867fbe488e1a1f8f171ac8c 100644
 --- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
 +++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.cpp
 @@ -58,6 +58,9 @@
@@ -157756,17 +157756,20 @@ index fff17851626ac739ecbb22df236e53aec9220971..271c7aff265189d9be343d256d15c92c
          case CaptureDevice::DeviceType::SystemAudio:
          case CaptureDevice::DeviceType::Unknown:
          case CaptureDevice::DeviceType::Speaker:
-@@ -318,6 +324,9 @@ GPUConnectionToWebProcess::GPUConnectionToWebProcess(GPUProcess& gpuProcess, Web
+@@ -318,6 +324,12 @@ GPUConnectionToWebProcess::GPUConnectionToWebProcess(GPUProcess& gpuProcess, Web
      , m_gpuProcess(gpuProcess)
      , m_webProcessIdentifier(webProcessIdentifier)
      , m_webProcessIdentity(adjustProcessIdentityIfNeeded(WTF::move(parameters.webProcessIdentity)))
++#if USE(SUMMIT)
++    , m_refusesWebGLSummit(parameters.refusesWebGLSummit)
++#endif
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    , m_webProcessTeamHaiku(parameters.webProcessTeamHaiku)
 +#endif
  #if ENABLE(VIDEO)
      , m_remoteMediaPlayerManagerProxy(RemoteMediaPlayerManagerProxy::create(*this))
  #endif
-@@ -444,6 +453,9 @@ void GPUConnectionToWebProcess::didClose(IPC::Connection& connection)
+@@ -444,6 +456,9 @@ void GPUConnectionToWebProcess::didClose(IPC::Connection& connection)
  #if ENABLE(WEBGPU)
      // RemoteGPU objects maintains ref to RemoteRenderingBackend objects so drop them first.
      m_remoteGPUMap.clear();
@@ -157776,7 +157779,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..271c7aff265189d9be343d256d15c92c
  #endif
      // RemoteRenderingBackend objects ref their GPUConnectionToWebProcess so we need to make sure
      // to break the reference cycle by destroying them.
-@@ -539,6 +551,10 @@ bool GPUConnectionToWebProcess::allowsExitUnderMemoryPressure() const
+@@ -539,6 +554,10 @@ bool GPUConnectionToWebProcess::allowsExitUnderMemoryPressure() const
  {
      if (hasOutstandingRenderingResourceUsage())
          return false;
@@ -157787,7 +157790,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..271c7aff265189d9be343d256d15c92c
  
  #if PLATFORM(COCOA)
      return false;
-@@ -592,6 +608,10 @@ Logger& GPUConnectionToWebProcess::logger()
+@@ -592,6 +611,10 @@ Logger& GPUConnectionToWebProcess::logger()
  void GPUConnectionToWebProcess::didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName messageName, const Vector<uint32_t>&)
  {
      RELEASE_LOG_FAULT_WITH_PAYLOAD(IPC, "Received an invalid message %s (%u) from WebContent process %" PRIu64 ", requesting for it to be terminated.", description(messageName), static_cast<unsigned>(messageName), m_webProcessIdentifier.toUInt64());
@@ -157798,7 +157801,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..271c7aff265189d9be343d256d15c92c
      terminateWebProcess(messageName);
  }
  
-@@ -764,12 +784,38 @@ void GPUConnectionToWebProcess::releaseGraphicsContextGL(RemoteGraphicsContextGL
+@@ -764,12 +787,38 @@ void GPUConnectionToWebProcess::releaseGraphicsContextGL(RemoteGraphicsContextGL
          m_gpuProcess->tryExitIfUnusedAndUnderMemoryPressure();
  }
  
@@ -157838,7 +157841,7 @@ index fff17851626ac739ecbb22df236e53aec9220971..271c7aff265189d9be343d256d15c92c
  {
      auto it = m_remoteRenderingBackendMap.find(renderingBackendIdentifier);
 diff --git a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
-index b7b15838659e792cbcbded9679e7570b06e8f522..05b00180fdfe0be09f5fc0a84069af298e8c8291 100644
+index b7b15838659e792cbcbded9679e7570b06e8f522..d79b1c01aab1a5d7719b3ebb4b75721e2be793f1 100644
 --- a/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
 +++ b/Source/WebKit/GPUProcess/GPUConnectionToWebProcess.h
 @@ -46,6 +46,7 @@
@@ -157859,17 +157862,20 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..05b00180fdfe0be09f5fc0a84069af29
  #endif
  
  class GPUConnectionToWebProcess
-@@ -185,6 +189,9 @@ public:
+@@ -185,6 +189,12 @@ public:
      IPC::MessageReceiverMap& messageReceiverMap() LIFETIME_BOUND { return m_messageReceiverMap; }
      GPUProcess& gpuProcess() LIFETIME_BOUND { return m_gpuProcess.get(); }
      WebCore::ProcessIdentifier webProcessIdentifier() const { return m_webProcessIdentifier; }
++#if USE(SUMMIT)
++    bool refusesWebGLSummit() const { return m_refusesWebGLSummit; }
++#endif
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    int32_t webProcessTeamHaiku() const { return m_webProcessTeamHaiku; }
 +#endif
  
      struct NowPlayingCandidate {
          WTF_MAKE_STRUCT_TZONE_ALLOCATED(NowPlayingCandidate);
-@@ -269,6 +276,19 @@ public:
+@@ -269,6 +279,19 @@ public:
  
  #if ENABLE(WEBGL)
      void releaseGraphicsContextGLForTesting(RemoteGraphicsContextGLIdentifier);
@@ -157889,7 +157895,7 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..05b00180fdfe0be09f5fc0a84069af29
  #endif
  
      static uint64_t objectCountForTesting() { return gObjectCountForTesting; }
-@@ -326,6 +346,10 @@ private:
+@@ -326,6 +349,10 @@ private:
  
      void createRenderingBackend(RemoteRenderingBackendIdentifier, IPC::StreamServerConnection::Handle&&);
      void releaseRenderingBackend(RemoteRenderingBackendIdentifier);
@@ -157900,10 +157906,13 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..05b00180fdfe0be09f5fc0a84069af29
  
  #if ENABLE(WEBGL)
      void createGraphicsContextGL(RemoteGraphicsContextGLIdentifier, WebCore::GraphicsContextGLAttributes, RemoteRenderingBackendIdentifier, IPC::StreamServerConnection::Handle&&);
-@@ -406,6 +430,12 @@ private:
+@@ -406,6 +433,15 @@ private:
      const Ref<GPUProcess> m_gpuProcess;
      const WebCore::ProcessIdentifier m_webProcessIdentifier;
      const WebCore::ProcessIdentity m_webProcessIdentity;
++#if USE(SUMMIT)
++    const bool m_refusesWebGLSummit { false };
++#endif
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    const int32_t m_webProcessTeamHaiku { -1 };
 +#endif
@@ -157913,7 +157922,7 @@ index b7b15838659e792cbcbded9679e7570b06e8f522..05b00180fdfe0be09f5fc0a84069af29
  #if ENABLE(WEB_AUDIO)
      const std::unique_ptr<RemoteAudioDestinationManager> m_remoteAudioDestinationManager;
  #endif
-@@ -454,6 +484,9 @@ private:
+@@ -454,6 +490,9 @@ private:
      using RemoteGPUMap = HashMap<RemoteGPUIdentifier, IPC::ScopedActiveMessageReceiveQueue<RemoteGPU>>;
      RemoteGPUMap m_remoteGPUMap;
  #endif
@@ -157938,6 +157947,37 @@ index 5baa01627f94d84cade1d935878bd48442694b3d..2e9d0c916095a2ea8d28714487058c6a
  #endif
      void ClearNowPlayingInfoForPage(std::optional<WebCore::PageIdentifier> pageIdentifier)
      void AbandonSnapshotFrame(WebKit::RemoteSnapshotIdentifier snapshotIdentifier, WebCore::FrameIdentifier frameIdentifier)
+diff --git a/Source/WebKit/GPUProcess/GPUProcess.cpp b/Source/WebKit/GPUProcess/GPUProcess.cpp
+index 5b6be716debe933d4e1a5ad88afd3f91619bb4d3..f0ee6d8f8d5f52fb0ff273e3a5cbafa77026561c 100644
+--- a/Source/WebKit/GPUProcess/GPUProcess.cpp
++++ b/Source/WebKit/GPUProcess/GPUProcess.cpp
+@@ -34,6 +34,11 @@
+ #include "DisplayListDataTester.h"
+ #include "GPUConnectionToWebProcess.h"
+ #include "GPUProcessConnectionParameters.h"
++#if USE(SUMMIT)
++#include "RemoteGraphicsContextGL.h"
++#include <WebCore/SharedMemory.h>
++#include <wtf/NeverDestroyed.h>
++#endif
+ #include "GPUProcessCreationParameters.h"
+ #include "GPUProcessPreferences.h"
+ #include "GPUProcessProxyMessages.h"
+@@ -260,6 +265,14 @@ void GPUProcess::initializeGPUProcess(GPUProcessCreationParameters&& parameters,
+     CompletionHandlerCallingScope callCompletionHandler(WTF::move(completionHandler));
+ 
+     applyProcessCreationParameters(WTF::move(parameters.auxiliaryProcessParameters));
++#if USE(SUMMIT) && ENABLE(WEBGL)
++    if (parameters.runningWebGLSummit) {
++        static NeverDestroyed<RefPtr<WebCore::SharedMemory>> memory;
++        memory.get() = WebCore::SharedMemory::map(WTF::move(*parameters.runningWebGLSummit), WebCore::SharedMemory::Protection::ReadWrite);
++        if (memory.get() && memory.get()->size() >= sizeof(std::atomic<uint64_t>))
++            runningWebGLPlaceSummit() = reinterpret_cast<std::atomic<uint64_t>*>(memory.get()->mutableSpan().data());
++    }
++#endif
+     SecurityFlags::Storage::update(WTF::move(parameters.securityFlags));
+     RELEASE_LOG(Process, "%p - GPUProcess::initializeGPUProcess:", this);
+     WTF::Thread::setCurrentThreadIsUserInitiated();
 diff --git a/Source/WebKit/GPUProcess/GPUProcess.h b/Source/WebKit/GPUProcess/GPUProcess.h
 index 88fdd8ad8ca533d103dc4816059e832e63000aeb..13a1798c4d6847847ce744e45103d6841ff1cfde 100644
 --- a/Source/WebKit/GPUProcess/GPUProcess.h
@@ -159176,7 +159216,7 @@ index 0000000000000000000000000000000000000000..9775aafe84106e20165e5a852bb43f4f
 +
 +#endif
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
-index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..8128bd5e12da994a5142d5e68b26cccc21081b37 100644
+index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..d3c6d6d6439c38617f36052dcba29805e2b879c6 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.cpp
 @@ -41,6 +41,13 @@
@@ -159193,7 +159233,22 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..8128bd5e12da994a5142d5e68b26cccc
  #include <wtf/MainThread.h>
  #include <wtf/NeverDestroyed.h>
  
-@@ -78,9 +85,13 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
+@@ -69,6 +76,14 @@ std::optional<uint64_t> estimatedMemoryCostForIPC(GraphicsContextGL& context)
+ }
+ }
+ 
++#if USE(SUMMIT)
++std::atomic<uint64_t>*& runningWebGLPlaceSummit()
++{
++    static std::atomic<uint64_t>* place { nullptr };
++    return place;
++}
++#endif
++
+ // Currently we have one global WebGL processing instance.
+ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton()
+ {
+@@ -78,9 +93,13 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
  }
  
  #if !PLATFORM(COCOA) && !USE(GRAPHICS_LAYER_WC) && !USE(GBM)
@@ -159207,30 +159262,47 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..8128bd5e12da994a5142d5e68b26cccc
      auto instance = adoptRef(*new RemoteGraphicsContextGL(gpuConnectionToWebProcess, graphicsContextGLIdentifier, renderingBackend, WTF::move(streamConnection)));
      instance->initialize(WTF::move(attributes));
      return instance;
-@@ -104,6 +115,9 @@ RemoteGraphicsContextGL::RemoteGraphicsContextGL(GPUConnectionToWebProcess& gpuC
+@@ -102,8 +121,18 @@ RemoteGraphicsContextGL::RemoteGraphicsContextGL(GPUConnectionToWebProcess& gpuC
+ #endif
+     , m_renderingResourcesRequest(ScopedWebGLRenderingResourcesRequest::acquire())
      , m_sharedPreferencesForWebProcess(gpuConnectionToWebProcess.sharedPreferencesForWebProcessValue())
++#if USE(SUMMIT)
++    , m_ownerSummit(gpuConnectionToWebProcess.webProcessIdentifier().toUInt64())
++    , m_isRefusedSummit(gpuConnectionToWebProcess.refusesWebGLSummit())
++#endif
  {
      assertIsMainRunLoop();
++#if USE(SUMMIT)
++    m_connection->setOwnerSummit(runningWebGLPlaceSummit(), m_ownerSummit);
++#endif
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM) && !OS(ANDROID)
 +    m_webProcessIDSummit = gpuConnectionToWebProcess.webProcessIdentifier().toUInt64();
 +#endif
  }
  
  // <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=121717>
-@@ -133,7 +147,12 @@ void RemoteGraphicsContextGL::stopListeningForIPC(Ref<RemoteGraphicsContextGL>&&
+@@ -133,7 +162,20 @@ void RemoteGraphicsContextGL::stopListeningForIPC(Ref<RemoteGraphicsContextGL>&&
  void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttributes&& attributes)
  {
      assertIsCurrent(workQueue());
++#if USE(SUMMIT)
++    if (auto* place = runningWebGLPlaceSummit())
++        place->store(m_ownerSummit, std::memory_order_relaxed);
++    if (!m_isRefusedSummit) {
++#endif
 +#if USE(SUMMIT) && USE(COORDINATED_GRAPHICS) && !USE(GBM)
 +    if (PlatformDisplay::sharedDisplayIfExists())
 +        m_context = GraphicsContextGLCoordinated::create(WTF::move(attributes));
 +#else
      platformWorkQueueInitialize(WTF::move(attributes));
 +#endif
++#if USE(SUMMIT)
++    }
++#endif
      m_connection->open(*this, m_workQueue);
      if (RefPtr context = m_context) {
          context->setClient(this);
-@@ -174,6 +193,12 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
+@@ -174,6 +216,12 @@ void RemoteGraphicsContextGL::workQueueInitialize(WebCore::GraphicsContextGLAttr
  void RemoteGraphicsContextGL::workQueueUninitialize()
  {
      assertIsCurrent(workQueue());
@@ -159243,7 +159315,21 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..8128bd5e12da994a5142d5e68b26cccc
      if (m_context) {
          m_context->setClient(nullptr);
          m_context = nullptr;
-@@ -246,7 +271,70 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
+@@ -181,6 +229,13 @@ void RemoteGraphicsContextGL::workQueueUninitialize()
+     }
+     m_connection->invalidate();
+     m_renderingResourcesRequest = { };
++#if USE(SUMMIT)
++    // A later crash is not this page's, unless it has another context that runs.
++    if (auto* place = runningWebGLPlaceSummit()) {
++        uint64_t owner = m_ownerSummit;
++        place->compare_exchange_strong(owner, 0);
++    }
++#endif
+ }
+ 
+ void RemoteGraphicsContextGL::didReceiveInvalidMessage(IPC::StreamServerConnection&, IPC::MessageName messageName, const Vector<uint32_t>&)
+@@ -246,7 +301,70 @@ void RemoteGraphicsContextGL::reshape(int32_t width, int32_t height)
          forceContextLost();
  }
  
@@ -159316,7 +159402,7 @@ index 100570798d1116a04c0111d7de8f2c9a5dfde9fe..8128bd5e12da994a5142d5e68b26cccc
  {
      assertIsCurrent(workQueue());
 diff --git a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
-index 4b705294cee8fcd605b66cf9f59c94103febca86..0c816fbddfbdc5ed140a681a5a7bc03da4887a25 100644
+index 4b705294cee8fcd605b66cf9f59c94103febca86..4213fa862a95143910c14dd8915ec970d6ac57b3 100644
 --- a/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 +++ b/Source/WebKit/GPUProcess/graphics/RemoteGraphicsContextGL.h
 @@ -54,6 +54,12 @@
@@ -159332,7 +159418,18 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..0c816fbddfbdc5ed140a681a5a7bc03d
  #endif
  
  #if PLATFORM(MAC)
-@@ -87,10 +93,25 @@ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton(
+@@ -82,15 +88,36 @@ class RemoteVideoFrameObjectHeap;
+ 
+ IPC::StreamConnectionWorkQueue& remoteGraphicsContextGLStreamWorkQueueSingleton();
+ 
++#if USE(SUMMIT)
++// Memory shared with the browser process: the web process whose WebGL runs, or
++// ran last (summit#830). Null until the browser has given it.
++std::atomic<uint64_t>*& runningWebGLPlaceSummit();
++#endif
++
+ 
+ // GPU process side implementation of that receives messages about GraphicsContextGL calls
  // and issues real GraphicsContextGL calls based on the received messages.
  // The implementation is largely generated by running Tools/Scripts/generate-gpup-webgl.
  class RemoteGraphicsContextGL : private WebCore::GraphicsContextGL::Client, public IPC::StreamServerConnection::Client {
@@ -159358,7 +159455,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..0c816fbddfbdc5ed140a681a5a7bc03d
  
      std::optional<SharedPreferencesForWebProcess> sharedPreferencesForWebProcess() const { return m_sharedPreferencesForWebProcess; }
  
-@@ -126,6 +147,18 @@ protected:
+@@ -126,6 +153,18 @@ protected:
      virtual void prepareForDisplay(CompletionHandler<void(std::optional<WCContentBufferIdentifier>)>&&) = 0;
  #elif USE(GBM)
      virtual void prepareForDisplay(Vector<uint64_t>&&, CompletionHandler<void(uint64_t, std::optional<WebCore::DMABufBuffer::Attributes>&&, UnixFileDescriptor&&, Vector<uint64_t>&&)>&&) = 0;
@@ -159377,7 +159474,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..0c816fbddfbdc5ed140a681a5a7bc03d
  #else
      void prepareForDisplay(CompletionHandler<void()>&&);
  #endif
-@@ -165,6 +198,8 @@ protected:
+@@ -165,6 +204,8 @@ protected:
      using GCGLContext = WebCore::GraphicsContextGLCocoa;
  #elif USE(GBM)
      using GCGLContext = WebCore::GraphicsContextGLGBM;
@@ -159386,7 +159483,7 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..0c816fbddfbdc5ed140a681a5a7bc03d
  #else
      using GCGLContext = WebCore::GraphicsContextGLEGL;
  #endif
-@@ -195,6 +230,16 @@ protected:
+@@ -195,6 +236,20 @@ protected:
      HashMap<uint32_t, PlatformGLObject> m_objectNames;
      std::optional<uint64_t> m_estimatedMemoryCost WTF_GUARDED_BY_CAPABILITY(workQueue());
      bool m_memoryCostUpdateScheduled WTF_GUARDED_BY_CAPABILITY(workQueue()) { false };
@@ -159399,6 +159496,10 @@ index 4b705294cee8fcd605b66cf9f59c94103febca86..0c816fbddfbdc5ed140a681a5a7bc03d
 +    // Its frames are kept under this until the context goes, whether or not
 +    // the connection is still there then.
 +    uint64_t m_webProcessIDSummit { 0 };
++#endif
++#if USE(SUMMIT)
++    const uint64_t m_ownerSummit;
++    const bool m_isRefusedSummit;
 +#endif
  };
  
@@ -181290,6 +181391,53 @@ index ac16f94526097e61ecec3591283264d8694622dc..231c3b4d8c19223b07a9eec8d28a4a72
      std::atomic<bool> m_shouldQuit { false };
  
      mutable Lock m_lock;
+diff --git a/Source/WebKit/Platform/IPC/StreamServerConnection.cpp b/Source/WebKit/Platform/IPC/StreamServerConnection.cpp
+index 7919697882b81a5efeeb05dc7c0447d6c34b2bff..b5685942d83195446e61c424ef5c66398845a28d 100644
+--- a/Source/WebKit/Platform/IPC/StreamServerConnection.cpp
++++ b/Source/WebKit/Platform/IPC/StreamServerConnection.cpp
+@@ -160,6 +160,10 @@ StreamServerConnection::DispatchResult StreamServerConnection::dispatchStreamMes
+                 CheckedPtr { m_client }->didRunOutOfMessages();
+             return DispatchResult::HasNoMessages;
+         }
++#if USE(SUMMIT)
++        if (!i && m_ownerPlaceSummit)
++            m_ownerPlaceSummit->store(m_ownerSummit, std::memory_order_relaxed);
++#endif
+         IPC::Decoder decoder { *span, m_currentDestinationID };
+         if (!decoder.isValid()) {
+             dispatchDidReceiveInvalidMessage(decoder);
+diff --git a/Source/WebKit/Platform/IPC/StreamServerConnection.h b/Source/WebKit/Platform/IPC/StreamServerConnection.h
+index 0eee962aca21702ac4eee4b8123c0e6691d1c1b2..4143469d2dc29794762a6798efb87d4b780e3062 100644
+--- a/Source/WebKit/Platform/IPC/StreamServerConnection.h
++++ b/Source/WebKit/Platform/IPC/StreamServerConnection.h
+@@ -105,6 +105,16 @@ public:
+ 
+     Connection& connection() LIFETIME_BOUND { return m_connection; }
+ 
++#if USE(SUMMIT)
++    // The owner is written to the place before the stream's messages are run, and
++    // stays there afterwards: a driver may still work on them (summit#830).
++    void setOwnerSummit(std::atomic<uint64_t>* place, uint64_t owner)
++    {
++        m_ownerPlaceSummit = place;
++        m_ownerSummit = owner;
++    }
++#endif
++
+     enum DispatchResult : bool {
+         HasNoMessages,
+         HasMoreMessages
+@@ -183,6 +193,10 @@ private:
+     bool m_canCurrentlyDispatchedMessageWait { false };
+     bool m_isCurrentlyDispatchedMessageDeferred { false };
+     bool m_didReceiveInvalidMessage { false };
++#if USE(SUMMIT)
++    std::atomic<uint64_t>* m_ownerPlaceSummit { nullptr };
++    uint64_t m_ownerSummit { 0 };
++#endif
+ #if ASSERT_ENABLED
+     bool m_isDispatchingMessage { false };
+ #endif
 diff --git a/Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp b/Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp
 index 1afcb32f9bdb35c22181402ddc7c17c9b2226ce8..9935949b4d9d65da7cd685ef280655691914dd02 100644
 --- a/Source/WebKit/Platform/IPC/glib/ConnectionGLib.cpp
@@ -186943,7 +187091,7 @@ index 630b588134260676488e859083e5645a6971265a..b5b12c0ef6e1ab44a28b47ae0a60fc9e
  
  
 diff --git a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
-index 467d945fb543f5f0fddf255c6bd05796b9b927c5..2d1c11b0b5ae10338e9d655d0c47623dce18586a 100644
+index 467d945fb543f5f0fddf255c6bd05796b9b927c5..fcaee8a21187dec49d49be3c881d8951f75c80d9 100644
 --- a/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 +++ b/Source/WebKit/Scripts/webkit/opaque_ipc_types.tracking.in
 @@ -448,6 +448,8 @@
@@ -186955,7 +187103,19 @@ index 467d945fb543f5f0fddf255c6bd05796b9b927c5..2d1c11b0b5ae10338e9d655d0c47623d
      [Legacy] MessageParamReply RemoteMediaResourceLoader.DataReceived remoteData
      [Legacy] MessageParam RemoteBuffer.Copy data
      [Legacy] MessageParam RemoteQueue.WriteBuffer data
-@@ -580,3 +582,51 @@
+@@ -458,6 +460,11 @@
+     [DebugOnly] MessageParamReply IPCStreamTester.SyncMessageReturningSharedMemory1 handle
+ 
+     [NotSentFromWebContent] MessageParamReply RemoteAudioVideoRendererProxyManager.Create handle SharedTimebaseHandle
++    # From the browser process to the GPU process only: eight bytes in which that names the web process whose WebGL it runs.
++    # The browser does not trust them. It reads them once, after the GPU process ended, as a number that it only compares with
++    # the web processes there are; any other value names none. A wrong one can cost a site its WebGL for ten minutes, and the
++    # number of crashes that are put down to pages is limited (WebProcessPool::gpuProcessExited, summit#830).
++    [NotSentFromWebContent] StructureParam WebKit::GPUProcessCreationParameters.runningWebGLSummit
+ }
+ 
+ [UnsafeWrapper] WebCore::SharedMemoryHandle {
+@@ -580,3 +587,51 @@
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial label std::span<const uint8_t>
  [NeedsReview] MessageParam NetworkTransportSession.ExportKeyingMaterial context std::span<const uint8_t>
  [NeedsReview] MessageParamReply NetworkTransportSession.ExportKeyingMaterial keyingMaterial std::optional<Vector<uint8_t>>
@@ -192868,13 +193028,17 @@ index 52bd1e32724b57d1a1a85527089192a3c68c5579..7f2449fe480897cf021bf96f20077c86
 -#endif // ENABLE(WK_WEB_EXTENSIONS)
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/Shared/GPUProcessConnectionParameters.h b/Source/WebKit/Shared/GPUProcessConnectionParameters.h
-index c69153cc6ae0c4728e3e625f2c8ff76b694f8c97..54032bb149dbe07f3b9a852c7a750aff32637b65 100644
+index c69153cc6ae0c4728e3e625f2c8ff76b694f8c97..60943ed550b5564dd383d217b355cc8963bae3c3 100644
 --- a/Source/WebKit/Shared/GPUProcessConnectionParameters.h
 +++ b/Source/WebKit/Shared/GPUProcessConnectionParameters.h
-@@ -53,6 +53,10 @@ struct GPUProcessConnectionParameters {
+@@ -53,6 +53,14 @@ struct GPUProcessConnectionParameters {
      String applicationBundleIdentifier;
  #endif
      std::optional<GPUProcessMediaCodecCapabilities> mediaCodecCapabilities;
++#if USE(SUMMIT)
++    // Its WebGL has crashed the GPU process again and again (summit#830).
++    bool refusesWebGLSummit { false };
++#endif
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    // The web process's team: the GPU process draws only into its areas (RemoteCompositorHaiku).
 +    int32_t webProcessTeamHaiku { -1 };
@@ -192883,18 +193047,63 @@ index c69153cc6ae0c4728e3e625f2c8ff76b694f8c97..54032bb149dbe07f3b9a852c7a750aff
  
  }; // namespace WebKit
 diff --git a/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in b/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in
-index df5af7540c92fda42ab553f14230fee7b5faecaf..ecadec0d96ed6b2344d36f3f74bcbd9224112693 100644
+index df5af7540c92fda42ab553f14230fee7b5faecaf..02a5569625155af3825b9aae3b4c103da6f096a4 100644
 --- a/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in
 +++ b/Source/WebKit/Shared/GPUProcessConnectionParameters.serialization.in
-@@ -36,6 +36,9 @@
+@@ -36,6 +36,12 @@
      String applicationBundleIdentifier;
  #endif
      std::optional<WebKit::GPUProcessMediaCodecCapabilities> mediaCodecCapabilities;
++#if USE(SUMMIT)
++    bool refusesWebGLSummit;
++#endif
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    int32_t webProcessTeamHaiku;
 +#endif
  };
  
+ #endif
+diff --git a/Source/WebKit/Shared/GPUProcessCreationParameters.h b/Source/WebKit/Shared/GPUProcessCreationParameters.h
+index 399b23f04bbd8e00f24854f78e16cb24b324c867..53bc02f256807344ab1dc8d15be96f48e14cf835 100644
+--- a/Source/WebKit/Shared/GPUProcessCreationParameters.h
++++ b/Source/WebKit/Shared/GPUProcessCreationParameters.h
+@@ -32,6 +32,10 @@
+ #include "SecurityFlags.h"
+ #include <wtf/ProcessID.h>
+ 
++#if USE(SUMMIT)
++#include <WebCore/SharedMemory.h>
++#endif
++
+ #if ENABLE(VIDEO) || ENABLE(WEB_AUDIO)
+ #include <WebCore/MediaSessionIdentifier.h>
+ #endif
+@@ -70,6 +74,11 @@ struct GPUProcessCreationParameters {
+ 
+     String applicationVisibleName;
+ 
++#if USE(SUMMIT)
++    // Eight bytes in which the GPU process keeps the web process whose WebGL it runs (summit#830).
++    std::optional<WebCore::SharedMemory::Handle> runningWebGLSummit;
++#endif
++
+ #if USE(GBM)
+     WebCore::DRMDevice drmDevice;
+ #endif
+diff --git a/Source/WebKit/Shared/GPUProcessCreationParameters.serialization.in b/Source/WebKit/Shared/GPUProcessCreationParameters.serialization.in
+index 20690910b860a2fb7eeb4c4e915c911c58a5e4d3..eeae87d1cab2e1083b10e5e8cdc119a5bef2e63b 100644
+--- a/Source/WebKit/Shared/GPUProcessCreationParameters.serialization.in
++++ b/Source/WebKit/Shared/GPUProcessCreationParameters.serialization.in
+@@ -48,6 +48,10 @@
+ 
+     String applicationVisibleName;
+ 
++#if USE(SUMMIT)
++    std::optional<WebCore::SharedMemory::Handle> runningWebGLSummit;
++#endif
++
+ #if USE(GBM)
+     WebCore::DRMDevice drmDevice;
  #endif
 diff --git a/Source/WebKit/Shared/GoToBackForwardItemParameters.h b/Source/WebKit/Shared/GoToBackForwardItemParameters.h
 index 26262ee324c6fdcca8cfde502035ac5aa4c40f7f..fa395645b6ce58c9da06a8ff8f77f9f9ce80dcb7 100644
@@ -260239,7 +260448,7 @@ index 0000000000000000000000000000000000000000..718b44ab4704b55a54e421da66f9ac63
 +// extension's background page, popups and other extension pages.
 +#include "ExtensionWebViewWPE.h"
 diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
-index 433323448347c15dfdd83064f1fec8989aa1a699..ce0a71d8e8830065822073a33b967204e7e318fb 100644
+index 433323448347c15dfdd83064f1fec8989aa1a699..2010214e6b5aae397c4d0b912d84642ed4ef294d 100644
 --- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.cpp
 @@ -25,6 +25,10 @@
@@ -260253,7 +260462,22 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..ce0a71d8e8830065822073a33b967204
  #include <wtf/Borrow.h>
  
  #if ENABLE(GPU_PROCESS)
-@@ -569,6 +573,15 @@ void GPUProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOpt
+@@ -239,6 +243,14 @@ GPUProcessProxy::GPUProcessProxy()
+ 
+     platformInitializeGPUProcessParameters(parameters);
+ 
++#if USE(SUMMIT)
++    m_runningWebGLSummit = SharedMemory::allocate(sizeof(std::atomic<uint64_t>));
++    if (m_runningWebGLSummit) {
++        zeroSpan(m_runningWebGLSummit->mutableSpan());
++        parameters.runningWebGLSummit = m_runningWebGLSummit->createHandle(SharedMemory::Protection::ReadWrite);
++    }
++#endif
++
+ #if PLATFORM(COCOA)
+     m_hasSentGPUToolsSandboxExtensions = !parameters.gpuToolsExtensionHandles.isEmpty();
+ #endif
+@@ -569,6 +581,15 @@ void GPUProcessProxy::getLaunchOptions(ProcessLauncher::LaunchOptions& launchOpt
  {
      launchOptions.processType = ProcessLauncher::ProcessType::GPU;
      AuxiliaryProcessProxy::getLaunchOptions(launchOptions);
@@ -260269,7 +260493,7 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..ce0a71d8e8830065822073a33b967204
  }
  
  void GPUProcessProxy::connectionWillOpen(IPC::Connection&)
-@@ -659,6 +672,10 @@ void GPUProcessProxy::gpuProcessExited(ProcessTerminationReason reason)
+@@ -659,13 +680,24 @@ void GPUProcessProxy::gpuProcessExited(ProcessTerminationReason reason)
          DisplayCaptureSessionManager::singleton().tabCaptureDidEnd(identifier, consumerIdentifier);
  #endif
  
@@ -260280,23 +260504,38 @@ index 433323448347c15dfdd83064f1fec8989aa1a699..ce0a71d8e8830065822073a33b967204
      if (keptAliveGPUProcessProxy() == this)
          keptAliveGPUProcessProxy() = nullptr;
      if (singleton() == this)
+         singleton() = nullptr;
+ 
++#if USE(SUMMIT)
++    // Read once, and not trusted: see WebProcessPool::gpuProcessExited().
++    const uint64_t webProcess = m_runningWebGLSummit ? reinterpret_cast<std::atomic<uint64_t>*>(m_runningWebGLSummit->mutableSpan().data())->load() : 0;
++    for (auto& processPool : WebProcessPool::allProcessPools())
++        processPool->gpuProcessExited(lastProcessID(), reason, webProcess);
++#else
+     for (auto& processPool : WebProcessPool::allProcessPools())
+         processPool->gpuProcessExited(lastProcessID(), reason);
++#endif
+ }
+ 
+ void GPUProcessProxy::processIsReadyToExit()
 diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
-index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..6d9c7d00e625a7421d532876067225034fd7745c 100644
+index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..3755d64571470cd7422018eb4c191ba19e08e3bb 100644
 --- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
 +++ b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.h
-@@ -32,6 +32,11 @@
+@@ -32,6 +32,12 @@
  #include "ImageBufferBackendHandle.h"
  #include "ProcessLauncher.h"
  #include "ProcessThrottler.h"
 +#if USE(SUMMIT) && OS(ANDROID)
 +#include "RemoteGraphicsContextGLIdentifier.h"
++#include <WebCore/SharedMemory.h>
 +#include <wtf/android/RefPtrAndroid.h>
 +#include <wtf/unix/UnixFileDescriptor.h>
 +#endif
  #include <WebCore/ColorSpace.h>
  #include "RemoteSnapshotIdentifier.h"
  #include "TabCaptureWindowConsumerIdentifier.h"
-@@ -266,6 +271,10 @@ private:
+@@ -266,6 +272,10 @@ private:
  
      void terminateWebProcess(WebCore::ProcessIdentifier, IPC::MessageName);
      void processIsReadyToExit();
@@ -260307,6 +260546,16 @@ index e1f00edcd6eea961d1deaa9880ec78af1199e2c9..6d9c7d00e625a7421d53287606722503
      void shutdownPreventingScopeCountDidChange(RefCounterEvent);
      void terminateIdleProcess();
  
+@@ -302,6 +312,9 @@ private:
+     RefPtr<ProcessThrottler::Activity> m_activityFromWebProcesses;
+     ShutdownPreventingScopeCounter m_shutdownPreventingScopeCounter;
+     bool m_needsIdleExitCheck { false };
++#if USE(SUMMIT)
++    RefPtr<WebCore::SharedMemory> m_runningWebGLSummit;
++#endif
+ #if ENABLE(MEDIA_STREAM)
+     bool m_useMockCaptureDevices { false };
+     WebCore::IntDegrees m_orientation { 0 };
 diff --git a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in b/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
 index bd8a4954d69043f08225bccb2bad0b7505bcdac6..0f0aa38bbd9db6d12b9dad495e5388832dc5cac6 100644
 --- a/Source/WebKit/UIProcess/GPU/GPUProcessProxy.messages.in
@@ -273995,7 +274244,7 @@ index cb440dcb247303a30f6c3c29a46b5629b9318e34..fc8d136635b1cb52acb4ff90b00eb42b
          }
      }
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
-index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827c2013960 100644
+index 6f4a40bade22ad33c98253da38e0711e9641f4a1..83d202e13c4861bb5a407e92f8081e51c90da18c 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
 @@ -25,6 +25,13 @@
@@ -274064,7 +274313,86 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  void WebProcessPool::sendMemoryPressureEvent(bool isCritical)
  {
      sendToAllProcesses(Messages::AuxiliaryProcess::DidReceiveMemoryPressureEvent(isCritical));
-@@ -725,6 +744,93 @@ static EnhancedSecurity defaultEnhancedSecurity(const WebProcessPool& processPoo
+@@ -571,11 +590,66 @@ void WebProcessPool::gpuProcessDidFinishLaunching(ProcessID)
+         process->gpuProcessDidFinishLaunching();
+ }
+ 
++#if USE(SUMMIT)
++constexpr Seconds webGLRefusalTimeSummit { 10_min };
++// So many crashes in resetGPUProcessCrashCountDelay may be put down to pages
++// (two sites' worth); further ones count against all, as without the name of a page.
++constexpr unsigned maximumBlamedGPUProcessCrashesSummit { 4 };
++
++String WebProcessPool::webGLCrashKeySummit(const WebProcessProxy& process)
++{
++    if (auto& site = process.site(); site && !site->isEmpty())
++        return site->toString();
++    return makeString("process "_s, process.coreProcessIdentifier().toUInt64());
++}
++
++bool WebProcessPool::refusesWebGLSummit(const WebProcessProxy& process)
++{
++    m_webGLCrashesSummit.removeIf([](auto& entry) {
++        return MonotonicTime::now() - entry.value.last > webGLRefusalTimeSummit;
++    });
++    auto crashes = m_webGLCrashesSummit.find(webGLCrashKeySummit(process));
++    return crashes != m_webGLCrashesSummit.end() && crashes->value.refused;
++}
++
++void WebProcessPool::gpuProcessExited(ProcessID identifier, ProcessTerminationReason reason, uint64_t webProcess)
++#else
+ void WebProcessPool::gpuProcessExited(ProcessID identifier, ProcessTerminationReason reason)
++#endif
+ {
+     WEBPROCESSPOOL_RELEASE_LOG(Process, "gpuProcessDidExit: PID=%d, reason=%" PUBLIC_LOG_STRING, identifier, processTerminationReasonToString(reason));
+     m_gpuProcess = nullptr;
+ 
++#if USE(SUMMIT)
++    // The second crash within 30 seconds while the same site's WebGL ran: that site
++    // gets none for ten minutes, and the crashes don't count against the other
++    // pages. Should they go on all the same, they do (summit#830). Before the web
++    // processes hear of it, which connect again at once.
++    // webProcess is not to be trusted (the GPU process wrote it, perhaps while it
++    // broke): it is only compared with the processes there are.
++    bool blamesPage = false;
++    if (reason == ProcessTerminationReason::Crash || reason == ProcessTerminationReason::Unresponsive) {
++        RefPtr<WebProcessProxy> culprit;
++        for (auto& process : m_processes) {
++            if (process->coreProcessIdentifier().toUInt64() == webProcess)
++                culprit = process.ptr();
++        }
++        if (culprit && !refusesWebGLSummit(*culprit)) {
++            auto& crashes = m_webGLCrashesSummit.add(webGLCrashKeySummit(*culprit), WebGLCrashesSummit { }).iterator->value;
++            auto now = MonotonicTime::now();
++            crashes.count = now - crashes.last > resetGPUProcessCrashCountDelay ? 1 : crashes.count + 1;
++            crashes.last = now;
++            crashes.refused = crashes.count >= maximumGPUProcessRelaunchAttemptsBeforeKillingWebProcesses;
++            if (now - m_firstBlamedGPUProcessCrashSummit > resetGPUProcessCrashCountDelay) {
++                m_firstBlamedGPUProcessCrashSummit = now;
++                m_blamedGPUProcessCrashesSummit = 0;
++            }
++            blamesPage = ++m_blamedGPUProcessCrashesSummit <= maximumBlamedGPUProcessCrashesSummit;
++            WTFLogAlways("Summit: the GPU process ended while it ran a page's WebGL%s", crashes.refused ? ", again: that site gets no WebGL for ten minutes" : "");
++        }
++    }
++#endif
++
+     if (shouldReportNetworkOrGPUProcessCrash(reason))
+         m_client.gpuProcessDidCrash(this, identifier, reason);
+ 
+@@ -583,6 +657,11 @@ void WebProcessPool::gpuProcessExited(ProcessID identifier, ProcessTerminationRe
+     for (Ref process : processes)
+         process->gpuProcessExited(reason);
+ 
++#if USE(SUMMIT)
++    if (blamesPage)
++        return;
++#endif
++
+     if (reason == ProcessTerminationReason::Crash || reason == ProcessTerminationReason::Unresponsive) {
+         if (++m_recentGPUProcessCrashCount > maximumGPUProcessRelaunchAttemptsBeforeKillingWebProcesses) {
+             WEBPROCESSPOOL_RELEASE_LOG_ERROR(Process, "gpuProcessDidExit: GPU Process has crashed more than %u times in the last %g seconds, terminating all WebProcesses", maximumGPUProcessRelaunchAttemptsBeforeKillingWebProcesses, resetGPUProcessCrashCountDelay.seconds());
+@@ -725,6 +804,93 @@ static EnhancedSecurity defaultEnhancedSecurity(const WebProcessPool& processPoo
      return EnhancedSecurity::EnabledPolicy;
  }
  
@@ -274158,7 +274486,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(RemoteWorkerType workerType, Site&& site, std::optional<WebCore::ProcessIdentifier> requestingProcessIdentifier, std::optional<ScriptExecutionContextIdentifier> serviceWorkerPageIdentifier, PAL::SessionID sessionID, WebCore::CrossOriginEmbedderPolicyValue workerCrossOriginEmbedderPolicy, CompletionHandler<void(WebCore::ProcessIdentifier)>&& completionHandler)
  {
      RefPtr websiteDataStore = WebsiteDataStore::existingDataStoreForSessionID(sessionID);
-@@ -737,6 +843,11 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
+@@ -737,6 +903,11 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
      auto crossOriginMode = isCompatibleWithCrossOriginIsolation(workerCrossOriginEmbedderPolicy) ? CrossOriginMode::Isolated : CrossOriginMode::Shared;
      Ref processPool = requestingProcess ? requestingProcess->processPool() : processPools()[0].get();
      auto lockdownMode = requestingProcess ? requestingProcess->lockdownMode() : ((protect(processPool->defaultPageGroup().preferences())->forceLockdownMode() || lockdownModeEnabledBySystem()) ? WebProcessProxy::LockdownMode::Enabled : WebProcessProxy::LockdownMode::Disabled);
@@ -274170,7 +274498,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
      auto enhancedSecurity = requestingProcess ? requestingProcess->enhancedSecurity() : defaultEnhancedSecurity(processPool, lockdownMode, protect(processPool->defaultPageGroup().preferences()));
  
      struct WebPreferencesStoreRef {
-@@ -744,10 +855,18 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
+@@ -744,10 +915,18 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
          RefPtr<WebProcessPool> processPool;
          RefPtr<WebPageGroup> webPageGroup;
          const WebPreferencesStore& store;
@@ -274189,7 +274517,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
          if (processPool->m_remoteWorkerPreferences)
              return WebPreferencesStoreRef { nullptr, processPool.copyRef(), nullptr, *processPool->m_remoteWorkerPreferences };
  
-@@ -783,7 +902,7 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
+@@ -783,7 +962,7 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
  
      // Prioritize the requesting WebProcess for running the service worker.
      if (!remoteWorkerProcessProxy && !s_useSeparateServiceWorkerProcess && requestingProcess && requestingProcess->state() != WebProcessProxy::State::Terminated) {
@@ -274198,7 +274526,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
              useProcessForRemoteWorkers(*requestingProcess);
      }
  
-@@ -834,10 +953,19 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
+@@ -834,10 +1013,19 @@ void WebProcessPool::establishRemoteWorkerContextConnectionToNetworkProcess(Remo
          }
          remoteWorkerProcessProxy->establishRemoteWorkerContext(workerType, preferencesStore.store, site, serviceWorkerPageIdentifier, workerCrossOriginEmbedderPolicy, [aggregator] { });
          // A first page created while waiting for the grants sent its preferences before the worker context existed.
@@ -274218,7 +274546,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
          for (Ref process : borrow(processPool->m_processes)) {
              if (process->shouldRegisterServiceWorkerClients(site, sessionID))
                  process->registerServiceWorkerClients([aggregator] { });
-@@ -920,6 +1048,9 @@ RefPtr<WebProcessProxy> WebProcessPool::tryTakePrewarmedProcess(WebsiteDataStore
+@@ -920,6 +1108,9 @@ RefPtr<WebProcessProxy> WebProcessPool::tryTakePrewarmedProcess(WebsiteDataStore
      // preferences are applied at runtime and so do not gate reuse here. See WebProcess::initializeWebProcess.
      if (WebKit::jscOptionsForWebProcess(pageConfiguration.preferences().store(), lockdownMode == WebProcessProxy::LockdownMode::Enabled) != JSCOptionsForWebProcess { }) {
          WEBPROCESSPOOL_RELEASE_LOG(Process, "tryTakePrewarmedProcess: Not using prewarmed process because the page requires non-default JavaScript feature flags");
@@ -274228,7 +274556,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
          return nullptr;
      }
  
-@@ -943,6 +1074,12 @@ RefPtr<WebProcessProxy> WebProcessPool::tryTakePrewarmedProcess(WebsiteDataStore
+@@ -943,6 +1134,12 @@ RefPtr<WebProcessProxy> WebProcessPool::tryTakePrewarmedProcess(WebsiteDataStore
          break;
      }
  
@@ -274241,7 +274569,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
      if (!prewarmedProcess) {
          if (configuration().isAutomaticProcessWarmingEnabled())
              WTFEmitSignpost(this, ProcessPrewarming, "Not using prewarmed process");
-@@ -955,8 +1092,15 @@ RefPtr<WebProcessProxy> WebProcessPool::tryTakePrewarmedProcess(WebsiteDataStore
+@@ -955,8 +1152,15 @@ RefPtr<WebProcessProxy> WebProcessPool::tryTakePrewarmedProcess(WebsiteDataStore
      ASSERT_UNUSED(didRemove, didRemove);
  
      ASSERT(prewarmedProcess->isPrewarmed());
@@ -274258,7 +274586,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
      prewarmedProcess->markIsNoLongerInPrewarmedPool();
  
      return prewarmedProcess;
-@@ -1103,6 +1247,10 @@ void WebProcessPool::initializeNewWebProcess(WebProcessProxy& process, WebsiteDa
+@@ -1103,6 +1307,10 @@ void WebProcessPool::initializeNewWebProcess(WebProcessProxy& process, WebsiteDa
      }
      if (parameters.notificationPermissions.isEmpty())
          parameters.notificationPermissions = protect(supplement<WebNotificationManagerProxy>())->notificationPermissions();
@@ -274269,7 +274597,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  #endif
  
      parameters.memoryCacheDisabled = m_memoryCacheDisabled;
-@@ -1157,6 +1305,25 @@ void WebProcessPool::initializeNewWebProcess(WebProcessProxy& process, WebsiteDa
+@@ -1157,6 +1365,25 @@ void WebProcessPool::initializeNewWebProcess(WebProcessProxy& process, WebsiteDa
  
      process.initializeWebProcess(WTF::move(parameters));
  
@@ -274295,7 +274623,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  #if HAVE(MEDIA_ACCESSIBILITY_FRAMEWORK)
      setMediaAccessibilityPreferences(process);
  #endif
-@@ -1194,8 +1361,12 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore, std::opt
+@@ -1194,8 +1421,12 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore, std::opt
      // Bubblewrap/flatpak can only expose the WebsiteDataStore directories at launch, so
      // a sandboxed prewarmed process is launched for the WebsiteDataStore that will use it.
      if (m_sandboxEnabled) {
@@ -274309,7 +274637,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  
          m_prewarmedProcesses.forEach([&](auto& process) {
              if (process.websiteDataStore() != websiteDataStore)
-@@ -1218,14 +1389,22 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore, std::opt
+@@ -1218,14 +1449,22 @@ void WebProcessPool::prewarmProcess(WebsiteDataStore* websiteDataStore, std::opt
              prewarmedProcess->shutDown();
      }
  
@@ -274333,7 +274661,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
      auto enhancedSecurity = defaultEnhancedSecurity(*this, lockdownMode, protect(m_defaultPageGroup->preferences()));
      if (shouldPrewarmEnhancedSecurityProcessForSharedProcess(lockdownMode, enhancedSecurity))
          enhancedSecurity = EnhancedSecurity::EnabledPolicy;
-@@ -1712,6 +1891,10 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
+@@ -1712,6 +1951,10 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
      auto page = process->createWebPage(pageClient, WTF::move(pageConfiguration));
      Ref pagePreference = page->preferences();
  
@@ -274344,7 +274672,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
      if (!m_remoteWorkerPreferences) {
          m_remoteWorkerPreferences = page->preferencesStore();
          for (Ref workerProcess : remoteWorkerProcesses())
-@@ -1743,6 +1926,105 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
+@@ -1743,6 +1986,105 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
      return page;
  }
  
@@ -274450,7 +274778,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  void WebProcessPool::updateRemoteWorkerUserAgent(const String& userAgent)
  {
      if (m_remoteWorkerUserAgent == userAgent)
-@@ -1810,7 +2092,14 @@ bool WebProcessPool::hasPagesUsingWebsiteDataStore(WebsiteDataStore& dataStore)
+@@ -1810,7 +2152,14 @@ bool WebProcessPool::hasPagesUsingWebsiteDataStore(WebsiteDataStore& dataStore)
  
  Ref<DownloadProxy> WebProcessPool::download(WebsiteDataStore& dataStore, WebPageProxy* initiatingPage, const ResourceRequest& request, const std::optional<FrameInfoData>& frameInfo, const String& suggestedFilename)
  {
@@ -274465,7 +274793,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
      dataStore.download(downloadProxy, suggestedFilename);
      return downloadProxy;
  }
-@@ -2547,7 +2836,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
+@@ -2547,7 +2896,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
      if (unsigned limit = m_configuration->prewarmedProcessCountLimitForTesting())
          return limit;
  
@@ -274481,7 +274809,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  }
  
  void WebProcessPool::processForNavigation(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& sourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, LoadedWebArchive loadedWebArchive, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler)
-@@ -2702,6 +2999,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
+@@ -2702,6 +3059,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
      });
  }
  
@@ -274583,7 +274911,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
  std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebProcessPool::processForNavigationInternal(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& pageSourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite)
  {
      const Ref dataStore = WTF::move(dataStoreMoveIn);
-@@ -2796,7 +3188,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2796,7 +3248,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
      }
  
      bool isProcessInUseBySingleFrame = !siteIsolationEnabled || (sourceProcess->frameProcessCount() == 1 && frame.frameProcess().frameCount() <= 1);
@@ -274604,7 +274932,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
          tryPrewarmWithDomainInformation(sourceProcess, targetSite.domain());
          return { WTF::move(sourceProcess), nullptr, "Process has not yet committed any provisional loads"_s };
      }
-@@ -2922,6 +3327,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2922,6 +3387,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          return { WTF::move(sourceProcess), nullptr, "Navigation within the same non-HTTP(s) protocol"_s };
  
      bool sourceURLIsInvalid = !sourceURL.isValid() || sourceURL.isEmpty();
@@ -274622,7 +274950,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
      if (!siteIsolationEnabled && (sourceURLIsInvalid || !targetURL.isValid() || targetSite.domain().matches(sourceURL)))
          return { WTF::move(sourceProcess), nullptr, "Navigation is same-site"_s };
  
-@@ -2968,6 +3384,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2968,6 +3444,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          }
      }
  
@@ -274634,7 +274962,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..07435616ecb6f8a22cb496f961678827
          Ref process = processForSite(dataStore, isolatedProcessType, targetSite, mainFrameSite, lockdownMode, enhancedSecurity, pageConfiguration, ProcessCrossOriginIsolation::None, std::nullopt, nullptr, SecurityOriginData::fromURL(targetURL));
          if (process->isCOOPCacheOriginUnconfirmed())
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.h b/Source/WebKit/UIProcess/WebProcessPool.h
-index 16dea50af344758cc3831e2df403e7a01414685d..883e10c8ad3d058adcf27cc741975c4e9dbb02ff 100644
+index 16dea50af344758cc3831e2df403e7a01414685d..700777dc84a1ee811f826360542935079a1888bd 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.h
 +++ b/Source/WebKit/UIProcess/WebProcessPool.h
 @@ -392,7 +392,7 @@ public:
@@ -274646,8 +274974,43 @@ index 16dea50af344758cc3831e2df403e7a01414685d..883e10c8ad3d058adcf27cc741975c4e
      void sendMemoryPressureEvent(bool isCritical);
  #endif
      void textCheckerStateChanged();
+@@ -400,7 +400,13 @@ public:
+ 
+ #if ENABLE(GPU_PROCESS)
+     void gpuProcessDidFinishLaunching(ProcessID);
++#if USE(SUMMIT)
++    // webProcess: whose WebGL ran last, by its core identifier; 0 when none did.
++    void gpuProcessExited(ProcessID, ProcessTerminationReason, uint64_t webProcess);
++    bool refusesWebGLSummit(const WebProcessProxy&);
++#else
+     void gpuProcessExited(ProcessID, ProcessTerminationReason);
++#endif
+ 
+     void createGPUProcessConnection(WebProcessProxy&, IPC::Connection::Handle&&, WebKit::GPUProcessConnectionParameters&&);
+ 
+@@ -977,6 +983,20 @@ private:
+ #if ENABLE(GPU_PROCESS)
+     RunLoop::Timer m_resetGPUProcessCrashCountTimer;
+     unsigned m_recentGPUProcessCrashCount { 0 };
++#if USE(SUMMIT)
++    struct WebGLCrashesSummit {
++        unsigned count { 0 };
++        MonotonicTime last;
++        bool refused { false };
++    };
++    // By site, or by web process where it has none (summit#830).
++    HashMap<String, WebGLCrashesSummit> m_webGLCrashesSummit;
++    // Crashes put down to pages, whichever: the GPU process says which page it
++    // was, and it may say anything.
++    unsigned m_blamedGPUProcessCrashesSummit { 0 };
++    MonotonicTime m_firstBlamedGPUProcessCrashSummit;
++    static String webGLCrashKeySummit(const WebProcessProxy&);
++#endif
+ #endif
+ 
+ #if ENABLE(GPU_PROCESS) && PLATFORM(COCOA)
 diff --git a/Source/WebKit/UIProcess/WebProcessProxy.cpp b/Source/WebKit/UIProcess/WebProcessProxy.cpp
-index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb945518a528 100644
+index bb69a050b35b61a8f1feadb8b37d7d120441a894..a55532f9326647e22a308b4661ae422d15dae0aa 100644
 --- a/Source/WebKit/UIProcess/WebProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessProxy.cpp
 @@ -30,7 +30,10 @@
@@ -274786,17 +275149,20 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
      if (RefPtr webLockRegistry = m_webLockRegistry.get())
          webLockRegistry->processDidExit();
  
-@@ -1618,6 +1690,9 @@ void WebProcessProxy::createGPUProcessConnection(GPUProcessConnectionIdentifier
+@@ -1618,6 +1690,12 @@ void WebProcessProxy::createGPUProcessConnection(GPUProcessConnectionIdentifier
      parameters.isLockdownModeEnabled = lockdownMode() == WebProcessProxy::LockdownMode::Enabled;
  #if HAVE(AUDIT_TOKEN)
      parameters.presentingApplicationAuditTokens = presentingApplicationAuditTokens();
 +#endif
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +    parameters.webProcessTeamHaiku = processID();
++#endif
++#if USE(SUMMIT)
++    parameters.refusesWebGLSummit = protect(processPool())->refusesWebGLSummit(*this);
  #endif
      ASSERT(!m_gpuProcessConnectionIdentifier);
      m_gpuProcessConnectionIdentifier = identifier;
-@@ -1929,6 +2004,14 @@ ProcessTerminationReason WebProcessProxy::terminationReason() const
+@@ -1929,6 +2007,14 @@ ProcessTerminationReason WebProcessProxy::terminationReason() const
      return ProcessTerminationReason::NonMainFrameWebContentProcessCrash;
  }
  
@@ -274811,7 +275177,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
  void WebProcessProxy::didClose(IPC::Connection& connection)
  {
  #if OS(DARWIN)
-@@ -1937,7 +2020,15 @@ void WebProcessProxy::didClose(IPC::Connection& connection)
+@@ -1937,7 +2023,15 @@ void WebProcessProxy::didClose(IPC::Connection& connection)
      WEBPROCESSPROXY_RELEASE_LOG_ERROR(Process, "didClose (web process crash)");
  #endif
  
@@ -274827,7 +275193,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
  }
  
  struct PageProcessTermination {
-@@ -2084,6 +2175,10 @@ bool WebProcessProxy::detectAndHandleTermination()
+@@ -2084,6 +2178,10 @@ bool WebProcessProxy::detectAndHandleTermination()
  void WebProcessProxy::didReceiveInvalidMessage(IPC::Connection& connection, IPC::MessageName messageName, const Vector<uint32_t>& indexOfObjectFailingDecoding)
  {
      logInvalidMessage(connection, messageName);
@@ -274838,7 +275204,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
  
      WebProcessPool::didReceiveInvalidMessage(messageName);
  
-@@ -2097,6 +2192,9 @@ void WebProcessProxy::didBecomeUnresponsive()
+@@ -2097,6 +2195,9 @@ void WebProcessProxy::didBecomeUnresponsive()
      Ref protectedThis { *this };
  
      m_isResponsive = NoOrMaybe::No;
@@ -274848,7 +275214,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
  
      auto isResponsiveCallbacks = WTF::move(m_isResponsiveCallbacks);
  
-@@ -2119,6 +2217,9 @@ void WebProcessProxy::didBecomeResponsive()
+@@ -2119,6 +2220,9 @@ void WebProcessProxy::didBecomeResponsive()
  {
      WEBPROCESSPROXY_RELEASE_LOG(Process, "didBecomeResponsive:");
      m_isResponsive = NoOrMaybe::Maybe;
@@ -274858,7 +275224,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
  
      for (Ref page : pages())
          page->processDidBecomeResponsive(*this);
-@@ -2181,6 +2282,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
+@@ -2181,6 +2285,17 @@ void WebProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connect
  
      protect(processPool())->processDidFinishLaunching(*this);
      m_backgroundResponsivenessTimer->updateState();
@@ -274876,7 +275242,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
  
  #if ENABLE(IPC_TESTING_API)
      if (m_ignoreInvalidMessageForTesting)
-@@ -2350,6 +2462,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
+@@ -2350,6 +2465,12 @@ bool WebProcessProxy::canBeAddedToWebProcessCache() const
      if (WebKit::isInspectorProcessPool(processPool()))
          return false;
  
@@ -274889,7 +275255,7 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
      return true;
  }
  
-@@ -2372,6 +2490,20 @@ void WebProcessProxy::maybeShutDown()
+@@ -2372,6 +2493,20 @@ void WebProcessProxy::maybeShutDown()
          return;
      }
  
@@ -274910,23 +275276,23 @@ index bb69a050b35b61a8f1feadb8b37d7d120441a894..ef7d66b131d44726cfcd17c0b895fb94
      // shutDownProcess() can re-entrantly trigger maybeShutDown() when
      // cancelAsyncReplyHandlers() releases shutdown-preventing scope tokens.
      if (state() == State::Terminated || m_isShuttingDown || !canTerminateAuxiliaryProcess())
-@@ -3528,10 +3660,19 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType,
+@@ -3528,10 +3663,19 @@ void WebProcessProxy::establishRemoteWorkerContext(RemoteWorkerType workerType,
  
  void WebProcessProxy::setRemoteWorkerUserAgent(const String& userAgent)
  {
 +#if USE(SUMMIT)
 +    // WebDriver's pages are never protected, so its workers aren't either.
 +    auto defaults = m_site && !processPool().automationSession() ? serviceWorkerDefaultsSummit(sessionID(), *m_site) : ServiceWorkerDefaultsSummit { };
-+    if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
-+        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, defaults.advancedPrivacyProtections, defaults.noiseInjectionHashSalt, defaults.globalPrivacyControlEnabled, defaults.userAgent, defaults.choices }, 0);
-+    if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
-+        send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent, defaults.advancedPrivacyProtections, defaults.noiseInjectionHashSalt, defaults.globalPrivacyControlEnabled, defaults.userAgent, defaults.choices }, 0);
-+#else
      if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
 -        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent }, 0);
-+        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, { }, std::nullopt, std::nullopt, { }, { } }, 0);
++        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, defaults.advancedPrivacyProtections, defaults.noiseInjectionHashSalt, defaults.globalPrivacyControlEnabled, defaults.userAgent, defaults.choices }, 0);
      if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
 -        send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent }, 0);
++        send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent, defaults.advancedPrivacyProtections, defaults.noiseInjectionHashSalt, defaults.globalPrivacyControlEnabled, defaults.userAgent, defaults.choices }, 0);
++#else
++    if (m_serviceWorkerInformation && m_serviceWorkerInformation->didRequestContext)
++        send(Messages::WebSWContextManagerConnection::SetUserAgent { userAgent, { }, std::nullopt, std::nullopt, { }, { } }, 0);
++    if (m_sharedWorkerInformation && m_sharedWorkerInformation->didRequestContext)
 +        send(Messages::WebSharedWorkerContextManagerConnection::SetUserAgent { userAgent, { }, std::nullopt, std::nullopt, { }, { } }, 0);
 +#endif
  }
