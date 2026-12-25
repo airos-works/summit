@@ -16229,6 +16229,161 @@ index 7bab287db937ffbe6a96acc6bde5a0bbc3c6413e..bb28c7b90c3cea430b8673d049a52f70
      --numberOfIDBTransactions;
      RELEASE_ASSERT(canCurrentThreadAccessThreadLocalData(m_database->originThread()));
  }
+diff --git a/Source/WebCore/Modules/indexeddb/server/IDBBackingStore.h b/Source/WebCore/Modules/indexeddb/server/IDBBackingStore.h
+index 8d2c299cf82b71375efd6d3a885d00c49b73ebfe..6aafc788e84178143c835c5ddf26c3c25ef52a65 100644
+--- a/Source/WebCore/Modules/indexeddb/server/IDBBackingStore.h
++++ b/Source/WebCore/Modules/indexeddb/server/IDBBackingStore.h
+@@ -33,6 +33,7 @@
+ #include <WebCore/IndexKey.h>
+ #include <wtf/CheckedPtr.h>
+ #include <wtf/MainThread.h>
++#include <wtf/Seconds.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ namespace WebCore {
+@@ -118,6 +119,11 @@ public:
+ 
+     virtual bool hasTransaction(const IDBResourceIdentifier&) const = 0;
+     virtual void handleLowMemoryWarning() = 0;
++#if USE(SUMMIT)
++    // Summit (#886): SQLiteDatabase::scheduleLogSync() and syncLog().
++    virtual void scheduleLogSync(Seconds) { }
++    virtual void syncLog() { }
++#endif
+ 
+ protected:
+     IDBBackingStore() { RELEASE_ASSERT(!isMainThread()); }
+diff --git a/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.cpp b/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.cpp
+index 9751110acb225e81b1786d7c9afc025cf6d1a417..6e84ee7ec2efd6f9aed55ed8e8e47a568944ced2 100644
+--- a/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.cpp
++++ b/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.cpp
+@@ -987,7 +987,12 @@ IDBError SQLiteIDBBackingStore::getOrEstablishDatabaseInfo(IDBDatabaseInfo& info
+     String databasePath = fullDatabasePath();
+     FileSystem::makeAllDirectories(FileSystem::parentPath(databasePath.impl()));
+     m_sqliteDB = makeUnique<SQLiteDatabase>();
+-    if (CheckedPtr sqliteDB = m_sqliteDB.get(); !sqliteDB->open(databasePath, SQLiteDatabase::OpenMode::ReadWriteCreate, SQLiteDatabase::OpenOptions::CanSuspendWhileLocked)) {
++#if USE(SUMMIT)
++    static constexpr OptionSet databaseOpenOptions { SQLiteDatabase::OpenOptions::CanSuspendWhileLocked, SQLiteDatabase::OpenOptions::SyncsLogLater };
++#else
++    static constexpr OptionSet databaseOpenOptions { SQLiteDatabase::OpenOptions::CanSuspendWhileLocked };
++#endif
++    if (CheckedPtr sqliteDB = m_sqliteDB.get(); !sqliteDB->open(databasePath, SQLiteDatabase::OpenMode::ReadWriteCreate, databaseOpenOptions)) {
+         RELEASE_LOG_ERROR(IndexedDB, "%p - SQLiteIDBBackingStore::getOrEstablishDatabaseInfo: Failed to open database at path '%" PUBLIC_LOG_STRING "' (%d) - %" PUBLIC_LOG_STRING, this, databasePath, sqliteDB->lastError(), sqliteDB->lastErrorMsg());
+         sqliteDB = nullptr;
+         closeSQLiteDB();
+@@ -1164,6 +1169,11 @@ IDBError SQLiteIDBBackingStore::commitTransaction(const IDBResourceIdentifier& i
+         }
+     } else {
+         m_originalDatabaseInfoBeforeVersionChange = nullptr;
++#if USE(SUMMIT)
++        // The page is told only after this that a "strict" transaction is complete.
++        if (transaction->durability() == IDBTransactionDurability::Strict)
++            sqliteDB->syncLog();
++#endif
+         if (transaction->durability() == IDBTransactionDurability::Strict)
+             sqliteDB->checkpoint(SQLiteDatabase::CheckpointMode::Full);
+     }
+@@ -3084,6 +3094,20 @@ bool SQLiteIDBBackingStore::hasTransaction(const IDBResourceIdentifier& transact
+     return m_transactions.contains(transactionIdentifier);
+ }
+ 
++#if USE(SUMMIT)
++void SQLiteIDBBackingStore::scheduleLogSync(Seconds delay)
++{
++    if (CheckedPtr sqliteDB = m_sqliteDB.get())
++        sqliteDB->scheduleLogSync(delay);
++}
++
++void SQLiteIDBBackingStore::syncLog()
++{
++    if (CheckedPtr sqliteDB = m_sqliteDB.get())
++        sqliteDB->syncLog();
++}
++#endif
++
+ void SQLiteIDBBackingStore::handleLowMemoryWarning()
+ {
+     if (CheckedPtr sqliteDB = m_sqliteDB.get())
+diff --git a/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.h b/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.h
+index 26636c05b82c52f458693459476fb28dca26eef5..12289894a0a432e93711378241020b77f9b8ce14 100644
+--- a/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.h
++++ b/Source/WebCore/Modules/indexeddb/server/SQLiteIDBBackingStore.h
+@@ -114,6 +114,10 @@ public:
+ 
+     WEBCORE_EXPORT static std::optional<IDBDatabaseNameAndVersion> databaseNameAndVersionFromFile(const String&);
+     void handleLowMemoryWarning() final;
++#if USE(SUMMIT)
++    void scheduleLogSync(Seconds) final;
++    void syncLog() final;
++#endif
+ 
+ protected:
+     // Protected methods for use by subclasses (e.g., SQLiteMemoryIDBBackingStore)
+diff --git a/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.cpp b/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.cpp
+index 8c6461d8b50946ce6b1c4190075e4a1633d4b938..1b2fc07f946058c2186b0923b8cb544eaa236e99 100644
+--- a/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.cpp
++++ b/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.cpp
+@@ -42,6 +42,7 @@
+ #include "IDBValue.h"
+ #include "IndexKey.h"
+ #include "Logging.h"
++#include "SQLiteDatabase.h"
+ #include "UniqueIDBDatabaseConnection.h"
+ #include "UniqueIDBDatabaseManager.h"
+ #include <algorithm>
+@@ -1259,6 +1260,10 @@ void UniqueIDBDatabase::commitTransaction(UniqueIDBDatabaseTransaction& transact
+     }
+ 
+     auto error = protect(m_backingStore)->commitTransaction(transaction.info().identifier());
++#if USE(SUMMIT)
++    if (error.isNull() && transaction.info().mode() != IDBTransactionMode::Readonly)
++        protect(m_backingStore)->scheduleLogSync(SQLiteDatabase::logSyncDelay);
++#endif
+ 
+     callback(error);
+     transactionCompleted(WTF::move(takenTransaction));
+@@ -1372,6 +1377,12 @@ void UniqueIDBDatabase::connectionClosedFromClient(UniqueIDBDatabaseConnection&
+ 
+     ASSERT(!connection.hasNonFinishedTransactions());
+ 
++#if USE(SUMMIT)
++    // The last page that used the database is gone (#886): what it stored goes to the disk now.
++    if (CheckedPtr backingStore = m_backingStore.get(); backingStore && !hasAnyOpenConnections())
++        backingStore->scheduleLogSync(0_s);
++#endif
++
+     // Now that a database connection has closed, previously blocked operations might be runnable.
+     handleDatabaseOperations();
+     handleTransactions();
+@@ -1776,6 +1787,14 @@ std::optional<IDBDatabaseNameAndVersion> UniqueIDBDatabase::nameAndVersion() con
+     return IDBDatabaseNameAndVersion { m_databaseInfo->name(), m_databaseInfo->version() };
+ }
+ 
++#if USE(SUMMIT)
++void UniqueIDBDatabase::syncLog()
++{
++    if (CheckedPtr backingStore = m_backingStore.get())
++        backingStore->syncLog();
++}
++#endif
++
+ void UniqueIDBDatabase::handleLowMemoryWarning()
+ {
+     if (CheckedPtr backingStore = m_backingStore.get())
+diff --git a/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.h b/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.h
+index 3cafcacc3ebb2b339119dd57997a308d11809e78..e23f0c42a42c17ada7058a06135597bc6cfd36f3 100644
+--- a/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.h
++++ b/Source/WebCore/Modules/indexeddb/server/UniqueIDBDatabase.h
+@@ -128,6 +128,9 @@ public:
+     NODELETE WEBCORE_EXPORT std::optional<IDBDatabaseNameAndVersion> nameAndVersion() const;
+     WEBCORE_EXPORT bool hasDataInMemory() const;
+     WEBCORE_EXPORT void handleLowMemoryWarning();
++#if USE(SUMMIT)
++    WEBCORE_EXPORT void syncLog();
++#endif
+ 
+     NODELETE WEBCORE_EXPORT bool isVersionChangeTransactionFinishingOrFinished(const IDBResourceIdentifier& transactionIdentifier) const;
+ 
 diff --git a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp b/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
 index 15a6fa208a2edeb6fdcb5ea8760c04d3ceb378e5..d677c7515d0b1dd194aef638a7d1b3109e1de258 100644
 --- a/Source/WebCore/Modules/mediacapabilities/MediaCapabilities.cpp
@@ -147161,7 +147316,7 @@ index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..de3bab08e5b7102ae69841364bca1432
 +#endif
  }
 diff --git a/Source/WebCore/platform/sql/SQLiteDatabase.cpp b/Source/WebCore/platform/sql/SQLiteDatabase.cpp
-index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..29b52f98a0dac10fae6c115ddfb294c3d92f165c 100644
+index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..3cc7c785630ecbac7e498e7f7e891e0ba1e5afd7 100644
 --- a/Source/WebCore/platform/sql/SQLiteDatabase.cpp
 +++ b/Source/WebCore/platform/sql/SQLiteDatabase.cpp
 @@ -37,6 +37,7 @@
@@ -147172,7 +147327,34 @@ index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..29b52f98a0dac10fae6c115ddfb294c3
  #include <thread>
  #include <wtf/FileSystem.h>
  #include <wtf/Lock.h>
-@@ -116,6 +117,43 @@ void SQLiteDatabase::useFastMalloc()
+@@ -45,6 +46,26 @@
+ #include <wtf/text/CString.h>
+ #include <wtf/text/MakeString.h>
+ 
++#if USE(SUMMIT)
++#include <atomic>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/WorkQueue.h>
++#include <wtf/WorkerPool.h>
++#if OS(WINDOWS)
++#include <windows.h>
++#include <wtf/text/win/WCharStringExtras.h>
++#else
++#include <fcntl.h>
++#include <unistd.h>
++#endif
++#if PLATFORM(HAIKU)
++#include <cstdio>
++#include <cstring>
++#include <sys/utsname.h>
++#endif
++#endif
++
+ #define ENABLE_SQLITE_FAST_MALLOC (BENABLE(MALLOC_SIZE) && BENABLE(MALLOC_GOOD_SIZE))
+ 
+ namespace WebCore {
+@@ -116,6 +137,43 @@ void SQLiteDatabase::useFastMalloc()
  
      returnCode = sqlite3_config(SQLITE_CONFIG_MALLOC, &fastMallocMethods);
      RELEASE_LOG_ERROR_IF(returnCode != SQLITE_OK, SQLDatabase, "Unable to replace SQLite malloc: %d", returnCode);
@@ -147216,6 +147398,242 @@ index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..29b52f98a0dac10fae6c115ddfb294c3
  #endif
  }
  
+@@ -126,6 +184,123 @@ SQLiteDatabase::~SQLiteDatabase()
+     close();
+ }
+ 
++#if USE(SUMMIT)
++// NORMAL relies on fsync(): once the log is copied into the database, the log
++// starts anew. BFS could lose synced changes in a power cut until air/OS
++// hrev60207+4686 (airos-works/haiku#363), and Haiku itself still can. The
++// second number counts air/OS's own changes and only grows; Haiku has none.
++static bool fileSystemKeepsWhatWasSynced()
++{
++#if PLATFORM(HAIKU)
++    static const bool keeps = [] {
++        struct utsname name;
++        if (uname(&name) < 0)
++            return false;
++        int upstream = 0;
++        int own = 0;
++        const char* revision = strstr(name.version, "hrev");
++        return revision && sscanf(revision, "hrev%d%*1[+_]%d", &upstream, &own) == 2 && own >= 4686;
++    }();
++    return keeps;
++#else
++    return true;
++#endif
++}
++
++// Flushes the write-ahead log on another thread and through a handle of its own, so it needs neither the connection
++// nor the thread the connection belongs to. The queue all databases share only keeps the time: a flush can take seconds
++// on a busy disk, and must not hold up that of another database. At most 8 run at once; with more, those that are due
++// first go first. (SQLite locks the database and the -shm file, never the log:
++// closing this handle cannot drop one of its locks.)
++class SQLiteDatabase::LogSyncer : public ThreadSafeRefCounted<LogSyncer> {
++public:
++    static Ref<LogSyncer> create(const String& databasePath) { return adoptRef(*new LogSyncer(databasePath)); }
++
++    void schedule(Seconds delay)
++    {
++        if (delay <= 0_s) {
++            startSync();
++            return;
++        }
++        m_hasUnsyncedCommit = true;
++        // The first commit that is not on the disk yet starts the time: a page that writes all the time does not
++        // put it off.
++        if (m_isScheduled.exchange(true))
++            return;
++        queue().dispatchAfter(delay, [protectedThis = Ref { *this }] {
++            protectedThis->m_isScheduled = false;
++            protectedThis->startSync();
++        });
++    }
++
++    void willSync() { m_hasUnsyncedCommit = false; }
++
++    // Before the connection is closed, which writes the log into the database and deletes it: afterwards no flush runs
++    // and no handle is open that could keep the file from being deleted (Windows).
++    void close()
++    {
++        Locker locker { m_lock };
++        m_isClosed = true;
++    }
++
++private:
++    explicit LogSyncer(const String& databasePath)
++        : m_logPath(makeString(databasePath, "-wal"_s).isolatedCopy())
++    {
++    }
++
++    static WorkQueue& queue()
++    {
++        static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("Summit: storage log timer"_s));
++        return queue.get();
++    }
++
++    static WorkerPool& threads()
++    {
++        static NeverDestroyed<Ref<WorkerPool>> threads(WorkerPool::create("Summit: storage log sync"_s, 8, 10_s));
++        return threads.get();
++    }
++
++    void startSync()
++    {
++        if (!m_hasUnsyncedCommit || m_isWaiting.exchange(true))
++            return;
++        threads().postTask([protectedThis = Ref { *this }] { protectedThis->sync(); });
++    }
++
++    void sync()
++    {
++        Locker locker { m_lock };
++        m_isWaiting = false;
++        // Cleared before the flush: a commit during it asks for another one.
++        if (m_isClosed || !m_hasUnsyncedCommit.exchange(false))
++            return;
++#if OS(WINDOWS)
++        HANDLE file = CreateFileW(m_logPath.wideCharacters().span().data(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++        bool synced = file != INVALID_HANDLE_VALUE && FlushFileBuffers(file);
++        if (file != INVALID_HANDLE_VALUE)
++            CloseHandle(file);
++#else
++        int file = ::open(byteCast<char>(FileSystem::fileSystemRepresentation(m_logPath.impl()).data()), O_RDONLY | O_CLOEXEC);
++        bool synced = file >= 0 && !fsync(file);
++        if (file >= 0)
++            ::close(file);
++#endif
++        if (!synced) {
++            m_hasUnsyncedCommit = true;
++            RELEASE_LOG_ERROR(SQLDatabase, "SQLiteDatabase::LogSyncer: Failed to sync a write-ahead log");
++        }
++    }
++
++    const String m_logPath;
++    Lock m_lock;
++    bool m_isClosed WTF_GUARDED_BY_LOCK(m_lock) { false };
++    std::atomic<bool> m_isScheduled { false };
++    std::atomic<bool> m_isWaiting { false };
++    std::atomic<bool> m_hasUnsyncedCommit { false };
++};
++#endif
++
+ bool SQLiteDatabase::open(const String& filename, OpenMode openMode, OptionSet<OpenOptions> options)
+ {
+     initializeSQLiteIfNecessary();
+@@ -189,6 +364,19 @@ bool SQLiteDatabase::open(const String& filename, OpenMode openMode, OptionSet<O
+     }
+ 
+     if (filename != inMemoryPath()) {
++#if USE(SUMMIT)
++        // Summit (#886): with SQLite's default (FULL) each commit waits until
++        // the disk has confirmed it, and all pages' storage shares one thread.
++        // Where fsync() does not reach the drive, as on Apple's systems, that
++        // is cheap; elsewhere it is not. With a write-ahead log NORMAL keeps
++        // the database intact after a power cut (the log's frames have
++        // checksums, and it is synced before it is copied into the database);
++        // only the newest commits, those since the last sync of the log, can be lost.
++        if (options.contains(OpenOptions::SyncsLogLater) && openMode != OpenMode::ReadOnly && fileSystemKeepsWhatWasSynced()) {
++            setSynchronous(SyncNormal);
++            m_logSyncer = LogSyncer::create(filename);
++        }
++#endif
+         if (openMode != OpenMode::ReadOnly && !useWALJournalMode())
+             return false;
+ 
+@@ -291,8 +479,40 @@ bool SQLiteDatabase::useWALJournalMode()
+     return true;
+ }
+ 
++#if USE(SUMMIT)
++void SQLiteDatabase::scheduleLogSync(Seconds delay)
++{
++    if (RefPtr logSyncer = m_logSyncer)
++        logSyncer->schedule(delay);
++}
++
++bool SQLiteDatabase::syncLog()
++{
++    RefPtr logSyncer = m_logSyncer;
++    if (!m_db || !logSyncer)
++        return true;
++
++    logSyncer->willSync();
++    // Not a checkpoint: that syncs nothing when a reader holds it up.
++    sqlite3_file* log = nullptr;
++    if (sqlite3_file_control(m_db, nullptr, SQLITE_FCNTL_JOURNAL_POINTER, &log) != SQLITE_OK || !log)
++        return false;
++    // Without methods the file is not open: nothing was written since the log was copied into the database.
++    if (!log->pMethods)
++        return true;
++    int result = log->pMethods->xSync(log, SQLITE_SYNC_NORMAL);
++    if (result != SQLITE_OK)
++        RELEASE_LOG_ERROR(SQLDatabase, "SQLiteDatabase::syncLog: Failed to sync the write-ahead log (%d)", result);
++    return result == SQLITE_OK;
++}
++#endif
++
+ void SQLiteDatabase::close()
+ {
++#if USE(SUMMIT)
++    if (RefPtr logSyncer = std::exchange(m_logSyncer, nullptr))
++        logSyncer->close();
++#endif
+     if (m_db) {
+         ASSERT_WITH_MESSAGE(!m_statementCount, "All SQLiteTransaction objects should be destroyed before closing the database");
+ 
+diff --git a/Source/WebCore/platform/sql/SQLiteDatabase.h b/Source/WebCore/platform/sql/SQLiteDatabase.h
+index e3b59219be10022be98f6c6556046d80011a75ce..d8e8dbdb98f5dfb5aa474c609f5c9d393b08ca41 100644
+--- a/Source/WebCore/platform/sql/SQLiteDatabase.h
++++ b/Source/WebCore/platform/sql/SQLiteDatabase.h
+@@ -33,6 +33,7 @@
+ #include <wtf/Lock.h>
+ #include <wtf/OptionSet.h>
+ #include <wtf/Platform.h>
++#include <wtf/Seconds.h>
+ #include <wtf/TZoneMalloc.h>
+ #include <wtf/UniqueRef.h>
+ #include <wtf/text/CString.h>
+@@ -61,12 +62,27 @@ public:
+     enum class OpenMode : uint8_t { ReadOnly, ReadWrite, ReadWriteCreate };
+     enum class OpenOptions : uint8_t {
+         CanSuspendWhileLocked = 1 << 0,
++#if USE(SUMMIT)
++        // Summit (#886), for what pages store: a commit does not wait for the disk. The owner calls
++        // scheduleLogSync() after a commit, and syncLog() for one that has to last.
++        SyncsLogLater = 1 << 1,
++#endif
+     };
+ 
+     WEBCORE_EXPORT bool open(const String& filename, OpenMode = OpenMode::ReadWriteCreate, OptionSet<OpenOptions> = { });
+     bool isOpen() const { return m_db; }
+     WEBCORE_EXPORT void close();
+ 
++#if USE(SUMMIT)
++    // Starts to write what was committed so far to the disk in 5 seconds at the latest, on a thread of its own:
++    // neither this database's work nor that of others can put it off. Without a delay: what waits is written now.
++    // No effect without SyncsLogLater.
++    static constexpr Seconds logSyncDelay { 5_s };
++    WEBCORE_EXPORT void scheduleLogSync(Seconds delay = logSyncDelay);
++    // Returns once everything committed so far is on the disk, also while another statement still reads.
++    WEBCORE_EXPORT bool syncLog();
++#endif
++
+     WEBCORE_EXPORT int executeSlow(StringView);
+     WEBCORE_EXPORT int execute(ASCIILiteral);
+     WEBCORE_EXPORT bool executeCommandSlow(StringView);
+@@ -189,6 +205,10 @@ private:
+ #endif
+ 
+     bool m_useWAL { false };
++#if USE(SUMMIT)
++    class LogSyncer;
++    RefPtr<LogSyncer> m_logSyncer; // Only with SyncsLogLater.
++#endif
+ 
+     Lock m_authorizerLock;
+     RefPtr<DatabaseAuthorizer> m_authorizer WTF_GUARDED_BY_LOCK(m_authorizerLock);
 diff --git a/Source/WebCore/platform/text/LocaleICU.cpp b/Source/WebCore/platform/text/LocaleICU.cpp
 index 8787b261b8d62567b2ec09af5ec94dd212e19acf..a649202a6c54f43d8cc90df5ba1ec4e079609b45 100644
 --- a/Source/WebCore/platform/text/LocaleICU.cpp
@@ -176379,8 +176797,41 @@ index fdd6f0193ec66b5e1030ce2199134f57857656b8..a98786787f6e400ec6579458cf7622f6
  };
  
  }
+diff --git a/Source/WebKit/NetworkProcess/storage/IDBStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/IDBStorageManager.cpp
+index c39b8740c8811ea514a8fe8fc436b71c810c37db..410c0453f9f1cde566b3b395bbc9e68f638b4fee 100644
+--- a/Source/WebKit/NetworkProcess/storage/IDBStorageManager.cpp
++++ b/Source/WebKit/NetworkProcess/storage/IDBStorageManager.cpp
+@@ -358,6 +358,14 @@ void IDBStorageManager::requestSpace(const WebCore::ClientOrigin&, uint64_t size
+     m_quotaCheckFunction(size, WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT)
++void IDBStorageManager::syncLogs()
++{
++    for (auto& database : borrow(m_databases).values())
++        database->syncLog();
++}
++#endif
++
+ void IDBStorageManager::handleLowMemoryWarning()
+ {
+     for (auto& database : borrow(m_databases).values())
+diff --git a/Source/WebKit/NetworkProcess/storage/IDBStorageManager.h b/Source/WebKit/NetworkProcess/storage/IDBStorageManager.h
+index fe9cafd6daad096b5e4b5609140f9b07f813a8af..4fa91563b498b50f526530e10dae56da52194d2d 100644
+--- a/Source/WebKit/NetworkProcess/storage/IDBStorageManager.h
++++ b/Source/WebKit/NetworkProcess/storage/IDBStorageManager.h
+@@ -64,6 +64,9 @@ public:
+     void closeDatabasesForDeletion();
+     void stopDatabaseActivitiesForSuspend();
+     void handleLowMemoryWarning();
++#if USE(SUMMIT)
++    void syncLogs();
++#endif
+ 
+     void openDatabase(WebCore::IDBServer::IDBConnectionToClient&, const WebCore::IDBOpenRequestData&);
+     void openDBRequestCancelled(const WebCore::IDBOpenRequestData&);
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
-index dca9250da60d348e71831029ad006ed1b4e61bf0..d06ba73277625fd2149d8a8f928d1c8af2c961ce 100644
+index dca9250da60d348e71831029ad006ed1b4e61bf0..ca77ff8192d8db6feaf770b2b728038002ff89f5 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 @@ -25,6 +25,12 @@
@@ -176719,6 +177170,33 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..d06ba73277625fd2149d8a8f928d1c8a
  void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
  {
      ASSERT(RunLoop::isMain());
+@@ -1633,8 +1955,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
+         for (auto& manager : borrow(m_originStorageManagers).values()) {
+             if (auto localStorageManager = manager->existingLocalStorageManager())
+                 localStorageManager->syncLocalStorage();
+-            if (CheckedPtr idbStorageManager = manager->existingIDBStorageManager())
++            if (CheckedPtr idbStorageManager = manager->existingIDBStorageManager()) {
+                 idbStorageManager->stopDatabaseActivitiesForSuspend();
++#if USE(SUMMIT)
++                // The queue's timers rest from here on (#886).
++                idbStorageManager->syncLogs();
++#endif
++            }
+         }
+     }, WTF::move(completionHandler));
+ }
+@@ -1697,6 +2024,11 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+         for (auto& manager : borrow(m_originStorageManagers).values()) {
+             if (auto localStorageManager = manager->existingLocalStorageManager())
+                 localStorageManager->syncLocalStorage();
++#if USE(SUMMIT)
++            // The network process also comes here before it ends: what pages stored goes to the disk (#886).
++            if (CheckedPtr idbStorageManager = manager->existingIDBStorageManager())
++                idbStorageManager->syncLogs();
++#endif
+         }
+ 
+         RunLoop::mainSingleton().dispatch(WTF::move(completionHandler));
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
 index 600aac3ce7d6fc68515062ef01c9ba4da71226a8..dd3bc805b946398acdbb52817929578b6652a0d1 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
