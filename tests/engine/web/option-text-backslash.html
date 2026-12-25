@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="EUC-JP">
+<title>FAIL</title>
+<select><option>  C:\work   files  </option></select>
+<script>
+const option = document.querySelector("option");
+const script = document.createElement("script");
+script.type = "text/plain";
+script.textContent = "hidden";
+option.append(script);
+const expected = "C:\\work files";
+if (document.characterSet === "EUC-JP" && option.text === expected
+    && option.value === expected && option.label === expected) {
+    option.text = "\\";
+    if (option.text === "\\" && option.textContent === "\\")
+        document.title = "PASS";
+    else
+        document.title = "FAIL Setting a backslash changed its value";
+} else
+    document.title = "FAIL Unexpected option text " + option.text + " in " + document.characterSet;
+</script>

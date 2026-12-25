@@ -42085,6 +42085,25 @@ index d0bcc5f943d0f8e8f8cf9183a065f15861606b0e..bb086c6541804231f937524e32e59e1f
  
      // tracks
      TextTrack addTextTrack([AtomString] DOMString kind, optional [AtomString] DOMString label = "", optional [AtomString] DOMString language = "");
+diff --git a/Source/WebCore/html/HTMLOptionElement.cpp b/Source/WebCore/html/HTMLOptionElement.cpp
+index 47d4d230192fede9e45353e244b7d7bb7a41f7bc..6f22e3eb8cb54f1fb9971343c399443b3d2d2b40 100644
+--- a/Source/WebCore/html/HTMLOptionElement.cpp
++++ b/Source/WebCore/html/HTMLOptionElement.cpp
+@@ -326,9 +326,14 @@ bool HTMLOptionElement::isFocusable() const
+ 
+ String HTMLOptionElement::text() const
+ {
++#if USE(SUMMIT)
++    // The DOM getter must preserve U+005C even when it displays as a yen sign.
++    return htmlAwareTextContent(*this, IncludeAltText::No);
++#else
+     // FIXME: Is displayStringModifiedByEncoding helpful here?
+     // If it's correct here, then isn't it needed in the value and label functions too?
+     return protect(document())->displayStringModifiedByEncoding(htmlAwareTextContent(*this, IncludeAltText::No));
++#endif
+ }
+ 
+ void HTMLOptionElement::setText(String&& text)
 diff --git a/Source/WebCore/html/HTMLSlotElement.cpp b/Source/WebCore/html/HTMLSlotElement.cpp
 index 45f3e2ed2240c4bfed2b46a7869050fd32b5d715..384d6305f37c62f7b6cecc16a2871218b205b19a 100644
 --- a/Source/WebCore/html/HTMLSlotElement.cpp
