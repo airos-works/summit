@@ -172936,7 +172936,7 @@ index 0000000000000000000000000000000000000000..6b5d02a6575f88c37652129def37e82d
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd71d1ce05 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810d3c9e929 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -172958,10 +172958,20 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  #include "WebErrors.h"
  #include "WebKitDirectoryInputStream.h"
  #include <WebCore/AuthenticationChallenge.h>
-@@ -58,6 +63,38 @@
+@@ -44,6 +49,7 @@
+ #include <WebCore/HTTPStatusCodes.h>
+ #include <WebCore/MIMETypeRegistry.h>
+ #include <WebCore/OriginAccessPatterns.h>
++#include <WebCore/ParsedContentRange.h>
+ #include <WebCore/PublicSuffixStore.h>
+ #include <WebCore/RegistrableDomain.h>
+ #include <WebCore/SecurityOrigin.h>
+@@ -57,6 +63,39 @@
+ #include <wtf/glib/GMallocString.h>
  #include <wtf/glib/RunLoopSourcePriority.h>
  #include <wtf/text/MakeString.h>
- 
++#include <wtf/text/StringToIntegerConversion.h>
++
 +#if USE(SUMMIT) && OS(ANDROID)
 +#include <android/log.h>
 +#include <glib.h>
@@ -172993,11 +173003,10 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
 +}
 +#endif
 +
-+
+ 
  namespace WebKit {
  using namespace WebCore;
- 
-@@ -75,7 +112,14 @@ NetworkDataTaskSoup::NetworkDataTaskSoup(NetworkSession& session, NetworkDataTas
+@@ -75,7 +114,14 @@ NetworkDataTaskSoup::NetworkDataTaskSoup(NetworkSession& session, NetworkDataTas
  #endif
      , m_timeoutSource(RunLoop::mainSingleton(), "NetworkDataTaskSoup::TimeoutSource"_s, this, &NetworkDataTaskSoup::timeoutFired)
  {
@@ -173012,7 +173021,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      if (request.url().protocolIsInHTTPFamily()) {
          auto url = request.url();
          if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
-@@ -169,16 +213,62 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -169,16 +215,62 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -173075,7 +173084,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  
      m_soupMessage = m_currentRequest.createSoupMessage(m_session->blobRegistry());
      if (!m_soupMessage) {
-@@ -186,6 +276,19 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -186,6 +278,19 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
          return;
      }
  
@@ -173095,7 +173104,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
      // libsoup writes Available-Dictionary and Dictionary-ID, extends Accept-Encoding, and asks for
      // the dictionary itself only if the server answers with dcb or dcz.
-@@ -201,6 +304,9 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -201,6 +306,9 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
  
      if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
          g_signal_connect(m_soupMessage.get(), "accept-certificate", G_CALLBACK(acceptCertificateCallback), this);
@@ -173105,7 +173114,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
          return;
      }
  
-@@ -220,8 +326,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -220,8 +328,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      if (blockCookies)
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
      m_isBlockingCookies = blockCookies;
@@ -173122,7 +173131,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
      else
          g_signal_connect(m_soupMessage.get(), "hsts-enforced", G_CALLBACK(hstsEnforced), this);
-@@ -244,10 +358,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -244,10 +360,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
@@ -173153,7 +173162,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -256,6 +390,9 @@ void NetworkDataTaskSoup::clearRequest()
+@@ -256,6 +392,9 @@ void NetworkDataTaskSoup::clearRequest()
      m_state = State::Completed;
  
      stopTimeout();
@@ -173163,7 +173172,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      m_pendingResult = nullptr;
      m_file = nullptr;
      m_inputStream = nullptr;
-@@ -291,13 +428,48 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +430,48 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -173214,7 +173223,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +477,20 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +479,20 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -173235,7 +173244,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
          }
          return;
      }
-@@ -312,9 +498,15 @@ void NetworkDataTaskSoup::resume()
+@@ -312,9 +500,15 @@ void NetworkDataTaskSoup::resume()
      if (m_file && !m_cancellable) {
          m_networkLoadMetrics.fetchStart = MonotonicTime::now();
          m_cancellable = adoptGRef(g_cancellable_new());
@@ -173251,7 +173260,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      }
  
      if (m_pendingResult) {
-@@ -324,7 +516,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +518,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -173260,7 +173269,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -336,6 +528,42 @@ void NetworkDataTaskSoup::resume()
+@@ -336,6 +530,42 @@ void NetworkDataTaskSoup::resume()
      }
  }
  
@@ -173303,7 +173312,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  void NetworkDataTaskSoup::cancel()
  {
      if (m_state == State::Canceling || m_state == State::Completed)
-@@ -362,6 +590,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
+@@ -362,6 +592,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
  
  void NetworkDataTaskSoup::timeoutFired()
  {
@@ -173318,7 +173327,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      if (m_state == State::Canceling || m_state == State::Completed || !m_client) {
          clearRequest();
          return;
-@@ -374,6 +610,10 @@ void NetworkDataTaskSoup::timeoutFired()
+@@ -374,6 +612,10 @@ void NetworkDataTaskSoup::timeoutFired()
  
  void NetworkDataTaskSoup::startTimeout()
  {
@@ -173329,7 +173338,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      if (m_firstRequest.timeoutInterval() > 0)
          m_timeoutSource.startOneShot(1_s * m_firstRequest.timeoutInterval());
  }
-@@ -416,12 +656,194 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +658,194 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -173524,7 +173533,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -442,6 +864,7 @@ static ShouldStartHTTPRedirection shouldStartHTTPRedirection(const WebCore::Reso
+@@ -442,6 +866,7 @@ static ShouldStartHTTPRedirection shouldStartHTTPRedirection(const WebCore::Reso
      return ShouldStartHTTPRedirection::Yes;
  }
  
@@ -173532,7 +173541,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
  {
      auto* address = soup_message_get_remote_address(message);
-@@ -465,12 +888,24 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -465,12 +890,24 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      }
      return std::nullopt;
  }
@@ -173557,7 +173566,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +932,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +934,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -173605,7 +173614,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +986,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +988,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -173616,7 +173625,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +1115,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +1117,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -173633,7 +173642,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -646,6 +1136,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
+@@ -646,6 +1138,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
  
  void NetworkDataTaskSoup::completeAuthentication(const AuthenticationChallenge& challenge, const Credential& credential)
  {
@@ -173644,7 +173653,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      switch (challenge.protectionSpace().authenticationScheme()) {
      case ProtectionSpace::AuthenticationScheme::Default:
      case ProtectionSpace::AuthenticationScheme::HTTPBasic:
-@@ -698,6 +1192,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
+@@ -698,6 +1194,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
  void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  {
      ASSERT(m_soupMessage);
@@ -173655,7 +173664,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
          if (!m_initialCredential.isEmpty() || challenge.previousFailureCount()) {
              // The stored credential wasn't accepted, stop using it. There is a race condition
-@@ -744,6 +1242,14 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+@@ -744,6 +1244,14 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  
  void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
  {
@@ -173670,7 +173679,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
          if (m_state == State::Canceling || m_state == State::Completed) {
              cancelAuthentication(challenge);
-@@ -758,6 +1264,10 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+@@ -758,6 +1266,10 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
              return;
          }
  
@@ -173681,7 +173690,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
              if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
                  // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
-@@ -854,6 +1364,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -854,6 +1366,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      URL redirectedURL = URL(m_response.url(), m_response.httpHeaderField(HTTPHeaderName::Location).impl());
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
@@ -173691,7 +173700,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      request.setURL(WTF::move(redirectedURL));
  
      m_networkLoadMetrics.hasCrossOriginRedirect = m_networkLoadMetrics.hasCrossOriginRedirect || !SecurityOrigin::create(m_currentRequest.url())->canRequest(request.url(), WebCore::EmptyOriginAccessPatterns::singleton());
-@@ -914,11 +1427,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -914,11 +1429,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      clearRequest();
  
      auto response = ResourceResponse(m_response);
@@ -173713,7 +173722,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
          if (request.url().protocolIsInHTTPFamily()) {
              m_networkLoadMetrics.fetchStart = { };
              m_networkLoadMetrics.responseEnd = { };
-@@ -1093,6 +1615,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1617,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -173730,7 +173739,91 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      task->didGetHeaders();
  }
  
-@@ -1371,6 +1903,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1291,6 +1825,36 @@ void NetworkDataTaskSoup::didWriteBodyData(uint64_t bytesSent)
+     m_client->didSendData(m_bodyDataTotalBytesSent, soup_message_headers_get_content_length(soup_message_get_request_headers(m_soupMessage.get())));
+ }
+ 
++#if USE(SUMMIT)
++// Pausing a download is ending it and keeping what has arrived
++// (FILE.wkdownload); resuming is another download to the same place that asks
++// for the rest (summit#955, webkit_summit_network_session_resume_download).
++// The browser turns this on, and removes the files it does not want.
++static bool keepsPartialDownloads()
++{
++    static const bool on = !g_strcmp0(g_getenv("SUMMIT_KEEP_PARTIAL_DOWNLOADS"), "1");
++    return on;
++}
++
++bool NetworkDataTaskSoup::keepsPartialDownload() const
++{
++    // Never a private or Tor window's. A decoded file (Content-Encoding) has
++    // no place in it that the server's bytes continue from.
++    return keepsPartialDownloads() && m_session && !m_session->sessionID().isEphemeral() && m_response.url().protocolIsInHTTPFamily()
++        && m_response.httpHeaderField(HTTPHeaderName::ContentEncoding).isEmpty();
++}
++
++// The N of the "Range: bytes=N-" a download asked for.
++std::optional<uint64_t> NetworkDataTaskSoup::downloadContinuesAt() const
++{
++    auto range = m_firstRequest.httpHeaderField(HTTPHeaderName::Range);
++    if (!keepsPartialDownloads() || !range.startsWith("bytes="_s) || !range.endsWith('-'))
++        return std::nullopt;
++    auto from = parseInteger<uint64_t>(StringView { range }.substring(6, range.length() - 7));
++    return from && *from ? from : std::nullopt;
++}
++#endif
++
+ void NetworkDataTaskSoup::download()
+ {
+     ASSERT(isDownload());
+@@ -1303,9 +1867,22 @@ void NetworkDataTaskSoup::download()
+     }
+ 
+     auto downloadDestinationPath = makeUTF8CString(m_pendingDownloadLocation);
+-    m_downloadDestinationFile = gFileNewForPath(downloadDestinationPath);
+     GRefPtr<GFileOutputStream> outputStream;
+     GUniqueOutPtr<GError> error;
++#if USE(SUMMIT)
++    // Only a 206 that begins where the file ends is its rest. The whole file
++    // (200: it changed, or the server has no parts) replaces it.
++    std::optional<uint64_t> continuesAt;
++    if (m_response.httpStatusCode() == httpStatus206PartialContent) {
++        continuesAt = downloadContinuesAt();
++        ParsedContentRange range { m_response.httpHeaderField(HTTPHeaderName::ContentRange) };
++        if (continuesAt && (!range.isValid() || range.firstBytePosition() != static_cast<int64_t>(*continuesAt) || !m_response.httpHeaderField(HTTPHeaderName::ContentEncoding).isEmpty())) {
++            didFailDownload(downloadNetworkError(m_response.url(), "The server sent another part of the file"_s));
++            return;
++        }
++    }
++#endif
++    m_downloadDestinationFile = gFileNewForPath(downloadDestinationPath);
+     if (m_allowOverwriteDownload)
+         outputStream = adoptGRef(g_file_replace(m_downloadDestinationFile.get(), nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
+     else
+@@ -1317,6 +1894,22 @@ void NetworkDataTaskSoup::download()
+ 
+     auto intermediatePath = makeUTF8CString(makeString(m_pendingDownloadLocation, ".wkdownload"_s));
+     m_downloadIntermediateFile = gFileNewForPath(intermediatePath);
++#if USE(SUMMIT)
++    if (continuesAt) {
++        GRefPtr<GFileInfo> info = adoptGRef(g_file_query_info(m_downloadIntermediateFile.get(), G_FILE_ATTRIBUTE_STANDARD_SIZE, G_FILE_QUERY_INFO_NONE, nullptr, nullptr));
++        if (!info || static_cast<uint64_t>(g_file_info_get_size(info.get())) < *continuesAt) {
++            didFailDownload(downloadNetworkError(m_response.url(), "The unfinished file is gone"_s));
++            return;
++        }
++        // A last piece may have been written after the browser looked.
++        outputStream = adoptGRef(g_file_append_to(m_downloadIntermediateFile.get(), G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
++        if (outputStream && !g_seekable_truncate(G_SEEKABLE(outputStream.get()), *continuesAt, nullptr, &error.outPtr()))
++            outputStream = nullptr;
++    } else if (keepsPartialDownloads()) {
++        // The whole file again: what had arrived of the old one is no use as a backup (FILE.wkdownload~).
++        outputStream = adoptGRef(g_file_replace(m_downloadIntermediateFile.get(), nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
++    } else
++#endif
+     outputStream = adoptGRef(g_file_replace(m_downloadIntermediateFile.get(), nullptr, TRUE, G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
+     if (!outputStream) {
+         didFailDownload(downloadDestinationError(m_response, String::fromUTF8(error->message)));
+@@ -1371,6 +1964,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -173751,7 +173844,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1928,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +1989,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -173767,7 +173860,17 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1472,6 +2022,34 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1414,6 +2025,9 @@ void NetworkDataTaskSoup::cleanDownloadFiles()
+         m_downloadDestinationFile = nullptr;
+     }
+     if (m_downloadIntermediateFile) {
++#if USE(SUMMIT)
++        if (!keepsPartialDownload())
++#endif
+         g_file_delete(m_downloadIntermediateFile.get(), nullptr, nullptr);
+         m_downloadIntermediateFile = nullptr;
+     }
+@@ -1472,6 +2086,34 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -173802,7 +173905,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      task->didStartRequest();
  }
  
-@@ -1495,6 +2073,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
+@@ -1495,6 +2137,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
  void NetworkDataTaskSoup::protocolUpgradedViaHSTS(SoupMessage* soupMessage)
  {
      m_response = ResourceResponse::syntheticRedirectResponse(m_currentRequest.url(), soupURIToURL(soup_message_get_uri(soupMessage)));
@@ -173813,7 +173916,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      continueHTTPRedirection();
  }
  
-@@ -1543,6 +2125,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +2189,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
@@ -173830,7 +173933,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..4a631e8f459bdb994df8cbc9f5c2a0bd
      auto* metrics = soup_message_get_metrics(m_soupMessage.get());
      m_networkLoadMetrics.fetchStart = MonotonicTime::fromRawSeconds(Seconds::fromMicroseconds(soup_message_metrics_get_fetch_start(metrics)).seconds());
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
-index 0a7e52d01dd56d51e8436587c304e53f72d738f6..12d6593bde02df619f8de946082c0e73d9515b73 100644
+index 0a7e52d01dd56d51e8436587c304e53f72d738f6..cd63facea4e6326cd73b2ca752b678ba61d65903 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.h
 @@ -25,6 +25,7 @@
@@ -173860,7 +173963,18 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..12d6593bde02df619f8de946082c0e73
  
      struct SendRequestData {
          WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(SendRequestData);
-@@ -138,11 +144,26 @@ private:
+@@ -129,6 +135,10 @@ private:
+     void didFailDownload(const WebCore::ResourceError&);
+     void didFinishDownload();
+     void cleanDownloadFiles();
++#if USE(SUMMIT)
++    std::optional<uint64_t> downloadContinuesAt() const;
++    bool keepsPartialDownload() const;
++#endif
+ 
+     void didFail(const WebCore::ResourceError&);
+ 
+@@ -138,11 +148,26 @@ private:
  #endif
  
      static void startingCallback(SoupMessage*, NetworkDataTaskSoup*);
@@ -173887,7 +174001,7 @@ index 0a7e52d01dd56d51e8436587c304e53f72d738f6..12d6593bde02df619f8de946082c0e73
      static void restartedCallback(SoupMessage*, NetworkDataTaskSoup*);
      void didRestart();
  
-@@ -160,7 +181,32 @@ private:
+@@ -160,7 +185,32 @@ private:
      WebCore::ContentSniffingPolicy m_shouldContentSniff;
      PreconnectOnly m_shouldPreconnectOnly { PreconnectOnly::No };
      GRefPtr<SoupMessage> m_soupMessage;
@@ -201609,7 +201723,7 @@ index 775f6836c3efcbb7dead925b490dc319023ae8c5..76f383e298160b7fb56002e622b721f4
 +}
 +#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp b/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp
-index aeea28955fb669cdf89d7d121a91cbd628d8a949..68cebe8f0ad646f0e05a6d8453305c291427b9d1 100644
+index aeea28955fb669cdf89d7d121a91cbd628d8a949..40ef7015c73f36c33e03c44b8c3b117dce94a782 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitDownloadClient.cpp
 @@ -43,6 +43,12 @@ private:
@@ -201625,6 +201739,18 @@ index aeea28955fb669cdf89d7d121a91cbd628d8a949..68cebe8f0ad646f0e05a6d8453305c29
          if (!request.hasHTTPHeaderField(HTTPHeaderName::UserAgent)) {
              auto* webView = webkit_download_get_web_view(m_download.get());
              request.setHTTPUserAgent(webView ? webkitWebViewGetPage(webView).userAgentForURL(request.url()) : WebPageProxy::standardUserAgent());
+@@ -113,6 +119,11 @@ private:
+ 
+     void legacyDidCancel(WebKit::DownloadProxy&) override
+     {
++#if USE(SUMMIT)
++        // Cancelled twice, or its process ended while the answer was awaited.
++        if (!m_download)
++            return;
++#endif
+         ASSERT(m_download);
+         webkitDownloadCancelled(m_download.get());
+         m_download = nullptr;
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitDownloadPrivate.h b/Source/WebKit/UIProcess/API/glib/WebKitDownloadPrivate.h
 index 532620cf18e3c9df549d19ad76c6d7d69ebaced1..39f282aa1c7e0d6eb8cac3f64dd929519d77a791 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitDownloadPrivate.h
@@ -201879,7 +202005,7 @@ index ff634c58c8df43437fb1f675a55fc9d4bcdbe29d..9728f24805e4cbfa040811e70dfbd5d1
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acbd1f0187a 100644
+index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..da004eda64abfe2bc7a2507612e2a98283ec411d 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -201890,7 +202016,7 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acb
  #include "WebKitCookieManagerPrivate.h"
  #include "WebKitDownloadPrivate.h"
  #include "WebKitInitialize.h"
-@@ -33,14 +34,20 @@
+@@ -33,14 +34,21 @@
  #include "WebKitMemoryPressureSettingsPrivate.h"
  #include "WebKitNetworkProxySettingsPrivate.h"
  #include "WebKitPrivate.h"
@@ -201899,6 +202025,7 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acb
 +#include "WebsiteDataRecord.h"
 +#include "WebsiteDataStoreClient.h"
  #include "WebProcessPool.h"
++#include <WebCore/RegistrableDomain.h>
  #include <glib/gi18n-lib.h>
  #include <pal/HysteresisActivity.h>
  #include <wtf/HashSet.h>
@@ -201911,12 +202038,84 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acb
  
  using namespace WebKit;
  
-@@ -668,4 +675,140 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
-     return download.leakRef();
+@@ -632,6 +640,22 @@ void webkit_network_session_prefetch_dns(WebKitNetworkSession* session, const ch
+     session->priv->dnsPrefetchHystereris.impulse();
  }
  
++static WebKitDownload* webkitNetworkSessionStartDownload(WebKitNetworkSession* session, WebCore::ResourceRequest&& request)
++{
++    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
++    auto downloadProxy = websiteDataStore->createDownloadProxy(adoptRef(*new API::DownloadClient), request, nullptr, { });
++    auto download = webkitDownloadCreate(downloadProxy);
++    downloadProxy->setDidStartCallback([session = GRefPtr<WebKitNetworkSession> { session }, download = download.get()](auto* downloadProxy) {
++        if (!downloadProxy)
++            return;
++
++        webkitDownloadStarted(download);
++        webkitNetworkSessionDownloadStarted(session.get(), download);
++    });
++    websiteDataStore->download(downloadProxy, { });
++    return download.leakRef();
++}
++
+ /**
+  * webkit_network_session_download_uri:
+  * @session: a #WebKitNetworkSession
+@@ -653,19 +677,189 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+     g_return_val_if_fail(WEBKIT_IS_NETWORK_SESSION(session), nullptr);
+     g_return_val_if_fail(uri, nullptr);
+ 
++    return webkitNetworkSessionStartDownload(session, WebCore::ResourceRequest(String::fromUTF8(uri)));
++}
++
 +
 +#if USE(SOUP) && USE(SUMMIT)
++// A file the person asks for again after its page has gone: with the cookies
++// its address has as a page, as when they follow the link once more. The
++// browser's own requests (webkit_network_session_download_uri) carry none.
++static WebCore::ResourceRequest webkitNetworkSessionRequestAgain(const char* uri, const char* referrer)
++{
+     WebCore::ResourceRequest request(String::fromUTF8(uri));
++    request.setFirstPartyForCookies(request.url());
++    request.setIsTopSite(true);
++    request.setIsSameSite(false);
++    if (referrer && *referrer) {
++        request.setHTTPReferrer(String::fromUTF8(referrer));
++        request.setIsSameSite(WebCore::areRegistrableDomainsEqual(URL { String::fromUTF8(referrer).releaseImpl() }, request.url()));
++    }
++    return request;
++}
++
++// The whole file. referrer: the Referer it was asked for with, or null.
++extern "C" WEBKIT_API WebKitDownload* webkit_summit_network_session_download_again(WebKitNetworkSession*, const char* uri, const char* referrer);
++
++WebKitDownload* webkit_summit_network_session_download_again(WebKitNetworkSession* session, const char* uri, const char* referrer)
++{
++    g_return_val_if_fail(WEBKIT_IS_NETWORK_SESSION(session), nullptr);
++    g_return_val_if_fail(uri, nullptr);
++
++    return webkitNetworkSessionStartDownload(session, webkitNetworkSessionRequestAgain(uri, referrer));
++}
++
++// The rest of an unfinished download (#955), from byte FROM on. The answer to
++// decide-destination must be the place it had, where FILE.wkdownload holds
++// what has arrived (SUMMIT_KEEP_PARTIAL_DOWNLOADS=1 keeps that when a download
++// ends early). validator is the server's ETag or Last-Modified of then: a file
++// that changed since comes whole, with status 200.
++extern "C" WEBKIT_API WebKitDownload* webkit_summit_network_session_resume_download(WebKitNetworkSession*, const char* uri, const char* referrer, guint64 from, const char* validator);
++
++WebKitDownload* webkit_summit_network_session_resume_download(WebKitNetworkSession* session, const char* uri, const char* referrer, guint64 from, const char* validator)
++{
++    g_return_val_if_fail(WEBKIT_IS_NETWORK_SESSION(session), nullptr);
++    g_return_val_if_fail(uri && from && validator && *validator, nullptr);
++
++    auto request = webkitNetworkSessionRequestAgain(uri, referrer);
++    request.setHTTPHeaderField(WebCore::HTTPHeaderName::Range, makeString("bytes="_s, from, '-'));
++    request.setHTTPHeaderField(WebCore::HTTPHeaderName::IfRange, String::fromUTF8(validator));
++    request.setHTTPHeaderField(WebCore::HTTPHeaderName::AcceptEncoding, "identity"_s);
++    return webkitNetworkSessionStartDownload(session, WTF::move(request));
++}
++
 +// Summit's Tor tabs (#357): makes the session (an ephemeral one) the Tor
 +// session, every request through tor's SOCKS port with a circuit per site.
 +// settingsJSON is core/Tor.cpp's tor::EngineSettingsJSON (the port, the
@@ -201928,7 +202127,12 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acb
 +void webkit_summit_network_session_set_tor(WebKitNetworkSession* session, const char* settingsJSON)
 +{
 +    g_return_if_fail(WEBKIT_IS_NETWORK_SESSION(session));
-+    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
+     Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
+-    auto downloadProxy = websiteDataStore->createDownloadProxy(adoptRef(*new API::DownloadClient), request, nullptr, { });
+-    auto download = webkitDownloadCreate(downloadProxy);
+-    downloadProxy->setDidStartCallback([session = GRefPtr<WebKitNetworkSession> { session }, download = download.get()](auto* downloadProxy) {
+-        if (!downloadProxy)
+-            return;
 +    String json = String::fromUTF8(settingsJSON ? settingsJSON : "");
 +    // The session's own proxy is a closed loopback port: it is part of the
 +    // session's parameters, so a session that a network process makes again
@@ -201939,7 +202143,12 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acb
 +        websiteDataStore->setNetworkProxySettings(WebCore::SoupNetworkProxySettings(WebCore::SoupNetworkProxySettings::Mode::Custom, UTF8CString::unsafeFromUTF8("socks5://127.0.0.1:1"), { }, { }));
 +    NetworkProcessProxy::setTorSettingsSoup(websiteDataStore->sessionID(), WTF::move(json));
 +}
-+
+ 
+-        webkitDownloadStarted(download);
+-        webkitNetworkSessionDownloadStarted(session.get(), download);
+-    });
+-    websiteDataStore->download(downloadProxy, { });
+-    return download.leakRef();
 +// Gives the session a network process of its own (#515), launched when the
 +// session first needs one, as Summit's Tor sessions get: glib-networking's
 +// TLS state (one session cache per process) and the process's connections
@@ -201994,8 +202203,8 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..0edc70cf29277e92f64e9148f8518acb
 +    }
 +    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
 +    websiteDataStore->setPersistedSiteURLs(WTF::move(urls));
-+}
-+
+ }
+ 
 +// Forgets the names and passwords given to the sign-in questions of a site's
 +// hosts in this session. They are no website data that
 +// webkit_website_data_manager_fetch() lists.
@@ -277574,7 +277783,7 @@ index 99c1e205bdd2f6e8b3f58e052af62dcb0082aa33..295f915b82d4a6469a1559ec3068fb40
      mutable Lock m_requestLock;
      bool m_stopped { false };
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..30b40e0ea25e5bba3963d2a331eca312aa39abae 100644
+index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bafe6fb89b56c67d220aedc670d5bbb676732e71 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 @@ -25,20 +25,29 @@
@@ -277709,7 +277918,29 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..30b40e0ea25e5bba3963d2a331eca312
      if (m_client->showNotification(notificationData))
          return true;
  
-@@ -3302,6 +3354,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+@@ -3081,11 +3133,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
+         if (!updatedRequest.hasHTTPHeaderField(WebCore::HTTPHeaderName::UserAgent))
+             updatedRequest.setHTTPUserAgent(initiatingPage->userAgentForURL(downloadProxy.request().url()));
+     } else {
++#if USE(SUMMIT)
++        // One the person asked for again (#955) says whose cookies it takes.
++        if (downloadProxy.request().firstPartyForCookies().isEmpty()) {
++#endif
+         updatedRequest.setFirstPartyForCookies(URL());
+         updatedRequest.setIsSameSite(false);
++#if USE(SUMMIT)
++        }
++#endif
+         if (!updatedRequest.hasHTTPHeaderField(WebCore::HTTPHeaderName::UserAgent))
+             updatedRequest.setHTTPUserAgent(WebPageProxy::standardUserAgent());
+     }
++#if USE(SUMMIT)
++    if (downloadProxy.originatingPage() || downloadProxy.request().firstPartyForCookies().isEmpty())
++#endif
+     updatedRequest.setIsTopSite(false);
+     protect(networkProcess())->send(Messages::NetworkProcess::DownloadRequest(m_sessionID, downloadProxy.downloadID(), updatedRequest, topOrigin, isAppBound, advancedPrivacyProtections, suggestedFilename), 0);
+ }
+@@ -3302,6 +3364,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  
