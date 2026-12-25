@@ -6008,6 +6008,8 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
         });
     }
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
+    // The cursor waits where there is something to type, not on Sign In.
+    adw_dialog_set_focus(ADW_DIALOG(dialog), *gtk_editable_get_text(GTK_EDITABLE(user)) ? password : user);
     g_object_set_data(G_OBJECT(dialog), "summit-user", user);
     g_object_set_data(G_OBJECT(dialog), "summit-password", password);
     g_object_set_data(G_OBJECT(dialog), "summit-remember", remember);
