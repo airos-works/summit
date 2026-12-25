@@ -37,7 +37,11 @@ class Recipe(recipe.Recipe):
                'libsoup/0023-upstream-no-cookies-for-the-proxy.patch',
                'libsoup/0024-upstream-release-the-proxys-connection.patch',
                'libsoup/0025-upstream-one-content-length.patch',
-               'libsoup/0026-upstream-headers-buffer-limit.patch']
+               'libsoup/0026-upstream-headers-buffer-limit.patch',
+               'libsoup/0027-upstream-websocket-total-size.patch',
+               'libsoup/0028-upstream-websocket-total-size-test.patch',
+               'libsoup/0029-upstream-websocket-total-size-server.patch',
+               'libsoup/0030-upstream-websocket-total-size-tests.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with
