@@ -212258,7 +212258,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..603bf259be15f4992e41bfee4f3b619f3bdd6dbf 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..3d4076452be02dd8add5710f3182d41ea0f365a0 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -27,6 +27,7 @@
@@ -212671,7 +212671,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..603bf259be15f4992e41bfee4f3b619f
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3963,225 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3963,228 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -212768,6 +212768,20 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..603bf259be15f4992e41bfee4f3b619f
 +#endif
 +#endif
 +
++#if USE(SUMMIT)
++// Clear History (summit#915): forgets the pages Back and Forward lead to. The
++// page that shows stays, as the only entry; a page that has loaded nothing is
++// left alone.
++extern "C" WEBKIT_API void webkit_summit_web_view_clear_back_forward_list(WebKitWebView*);
++
++void webkit_summit_web_view_clear_back_forward_list(WebKitWebView* webView)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    protect(getPage(webView).backForwardList())->clear();
++}
++
++#endif
++
 +#if OS(ANDROID) && USE(SUMMIT)
 +// tabs.setZoom on Android (summit#399): the page's zoom, which lays the page
 +// out again and which extensions' tabs.getZoom reads (pageZoomFactor). The
@@ -212779,17 +212793,6 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..603bf259be15f4992e41bfee4f3b619f
 +{
 +    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
 +    getPage(webView).setPageZoomFactor(zoom > 0 ? zoom : 1);
-+}
-+
-+// Clear History (summit#915): forgets the pages Back and Forward lead to. The
-+// page that shows stays, as the only entry; a page that has loaded nothing is
-+// left alone.
-+extern "C" WEBKIT_API void webkit_summit_web_view_clear_back_forward_list(WebKitWebView*);
-+
-+void webkit_summit_web_view_clear_back_forward_list(WebKitWebView* webView)
-+{
-+    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
-+    protect(getPage(webView).backForwardList())->clear();
 +}
 +
 +// The main frame's scroll offset in CSS pixels, each time the page scrolls
@@ -212897,7 +212900,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..603bf259be15f4992e41bfee4f3b619f
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6724,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6727,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
