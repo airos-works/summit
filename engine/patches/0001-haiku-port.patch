@@ -168078,7 +168078,7 @@ index 6b09eee4e99496318b8be7c5b7e158a2b6fac553..e7342a309663418f48ae838c63580fe0
  
      return result;
 diff --git a/Source/WebCore/workers/service/server/SWServer.cpp b/Source/WebCore/workers/service/server/SWServer.cpp
-index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed15583f9e 100644
+index 867f3f4e8509184be499ab5efde5ae591803dc7e..d39617b7e59173cda8eecb5fff9955e160ab732b 100644
 --- a/Source/WebCore/workers/service/server/SWServer.cpp
 +++ b/Source/WebCore/workers/service/server/SWServer.cpp
 @@ -181,11 +181,32 @@ std::optional<ServiceWorkerClientData> SWServer::topLevelServiceWorkerClientFrom
@@ -168114,7 +168114,65 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
  SWServerWorker* SWServer::activeWorkerFromRegistrationID(ServiceWorkerRegistrationIdentifier identifier)
  {
      RefPtr registration = m_registrations.get(identifier);
-@@ -712,7 +733,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
+@@ -482,18 +503,57 @@ void SWServer::storeRegistrationsOnDisk(CompletionHandler<void()>&& completionHa
+     store->closeFiles(WTF::move(completionHandler));
+ }
+ 
++#if USE(SUMMIT)
++static bool isForExtensionSummit(const ServiceWorkerRegistrationKey& key)
++{
++    auto& scope = key.scope();
++    return scope.protocolIs("webkit-extension"_s) || scope.protocolIs("chrome-extension"_s) || scope.protocolIs("moz-extension"_s);
++}
++#endif
++
+ void SWServer::clearAll(CompletionHandler<void()>&& completionHandler)
+ {
+     RELEASE_LOG(ServiceWorker, "SWServer::clearAll: Clearing all registrations");
+ 
+     // No need to import all origins first: store->clearAll() below wipes the entire database,
+     // and in-flight store callbacks discard their stale results (see importRegistrationsForOrigin).
++#if USE(SUMMIT)
++    // An extension's worker is part of the extension, not website data. It is
++    // never stored, and the extension can't be reached without it.
++    m_jobQueues.removeIf([](auto& entry) {
++        return !isForExtensionSummit(entry.key);
++    });
++    Vector<Ref<SWServerRegistration>> registrationsToClear;
++    Vector<SecurityOriginData> originsToKeep;
++    for (auto& registration : m_registrations.values()) {
++        if (isForExtensionSummit(registration->key()))
++            originsToKeep.append(registration->key().topOrigin());
++        else
++            registrationsToClear.append(registration.get());
++    }
++    for (auto& registration : registrationsToClear)
++        registration->clear();
++    m_pendingContextDatas.removeIf([](auto& entry) {
++        entry.value.removeAllMatching([](auto& contextData) {
++            return !isForExtensionSummit(contextData.registration.key);
++        });
++        return entry.value.isEmpty();
++    });
++    m_originStore->clearAll();
++    m_importedTopOrigins.clear();
++    // One for each registration, as addRegistration() counts them.
++    for (auto& origin : originsToKeep) {
++        m_originStore->add(origin);
++        m_importedTopOrigins.add(origin);
++    }
++#else
+     m_jobQueues.clear();
+     while (!m_registrations.isEmpty())
+         Ref { m_registrations.begin()->value }->clear();
+     m_pendingContextDatas.clear();
+     m_originStore->clearAll();
+     m_importedTopOrigins.clear();
++#endif
+     m_originsYetToBeImported.clear();
+     m_originListImportComplete = true;
+     ++m_clearAllCounter;
+@@ -712,7 +772,12 @@ void SWServer::scheduleJob(ServiceWorkerJobData&& jobData)
          ASSERT(protectedThis->m_connections.contains(jobData.connectionIdentifier()) || jobData.connectionIdentifier() == Process::identifier());
  
          auto registrationKey = jobData.registrationKey();
@@ -168128,7 +168186,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
              RefPtr protectedThis = weakThis.get();
              if (!protectedThis)
                  return;
-@@ -1117,7 +1143,11 @@ void SWServer::unregisterServiceWorkerConnection(Connection& connection, Service
+@@ -1117,7 +1182,11 @@ void SWServer::unregisterServiceWorkerConnection(Connection& connection, Service
  
  void SWServer::updateWorker(const ServiceWorkerJobDataIdentifier& jobDataIdentifier, const std::optional<ProcessIdentifier>& requestingProcessIdentifier, SWServerRegistration& registration, const URL& url, const ScriptBuffer& script, const CertificateInfo& certificateInfo, const ContentSecurityPolicyResponseHeaders& contentSecurityPolicy, const CrossOriginEmbedderPolicy& coep, IPAddressSpace ipAddressSpace, const String& referrerPolicy, WorkerType type, MemoryCompactRobinHoodHashMap<URL, ServiceWorkerContextData::ImportedScript>&& scriptResourceMap, std::optional<ScriptExecutionContextIdentifier> serviceWorkerPageIdentifier)
  {
@@ -168141,7 +168199,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
  }
  
  LastNavigationWasAppInitiated SWServer::clientIsAppInitiatedForRegistrableDomain(const RegistrableDomain& domain)
-@@ -1236,6 +1266,31 @@ std::optional<bool> SWServer::globalPrivacyControlEnabledFromClient(const Client
+@@ -1236,6 +1305,31 @@ std::optional<bool> SWServer::globalPrivacyControlEnabledFromClient(const Client
      return result;
  }
  
@@ -168173,7 +168231,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
  void SWServer::addRoutes(ServiceWorkerRegistrationIdentifier identifier, Vector<ServiceWorkerRoute>&& routes, CompletionHandler<void(std::expected<void, ExceptionData>&&)>&& callback)
  {
      RefPtr registration = getRegistration(identifier);
-@@ -1288,7 +1343,17 @@ void SWServer::installContextData(const ServiceWorkerContextData& data)
+@@ -1288,7 +1382,17 @@ void SWServer::installContextData(const ServiceWorkerContextData& data)
  
      auto contextData = data.copy();
      contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker->registrationKey().clientOrigin());
@@ -168192,7 +168250,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
  }
  
  void SWServer::runServiceWorkerIfNecessary(ServiceWorkerIdentifier identifier, RunServiceWorkerCallback&& callback)
-@@ -1386,7 +1451,17 @@ bool SWServer::runServiceWorker(SWServerWorker& worker)
+@@ -1386,7 +1490,17 @@ bool SWServer::runServiceWorker(SWServerWorker& worker)
  
      auto contextData = worker.contextData();
      contextData.globalPrivacyControlEnabled = globalPrivacyControlEnabledFromClient(worker.registrationKey().clientOrigin());
@@ -168211,7 +168269,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
  
      return true;
  }
-@@ -1514,6 +1589,14 @@ void SWServer::registerServiceWorkerClient(ClientOrigin&& clientOrigin, ServiceW
+@@ -1514,6 +1628,14 @@ void SWServer::registerServiceWorkerClient(ClientOrigin&& clientOrigin, ServiceW
  {
      auto clientIdentifier = data.identifier;
  
@@ -168226,7 +168284,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
      // Update the app-bound value if the new client is app-bound and the current clients for the origin are not marked app-bound.
      if (data.lastNavigationWasAppInitiated == LastNavigationWasAppInitiated::Yes) {
          if (clientIsAppInitiatedForRegistrableDomain(clientOrigin.clientRegistrableDomain()) == LastNavigationWasAppInitiated::No)
-@@ -2016,8 +2099,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
+@@ -2016,8 +2138,20 @@ void SWServer::softUpdate(SWServerRegistration& registration)
  
  void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::optional<NotificationPayload>&& notificationPayload, URL&& registrationURL, CompletionHandler<void(bool, std::optional<NotificationPayload>&&)>&& callback)
  {
@@ -168249,7 +168307,7 @@ index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed
          LOG(Push, "ServiceWorker import is complete for origin, can handle push message now");
          RefPtr protectedThis = weakThis;
          if (!protectedThis) {
-@@ -2025,8 +2120,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
+@@ -2025,8 +2159,6 @@ void SWServer::processPushMessage(std::optional<Vector<uint8_t>>&& data, std::op
              return;
          }
  
@@ -189021,7 +189079,7 @@ index 1d9d9e54e11c9558c58fb1f1c4bd73967bb806be..009034b6941bc390de892280dbb4cef8
  
      StorageAreaIdentifier connectToLocalStorageArea(IPC::Connection::UniqueID, StorageAreaMapIdentifier, const WebCore::ClientOrigin&, Ref<WorkQueue>&&);
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
-index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f552ad62b6 100644
+index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989860a4ee7 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 @@ -25,6 +25,12 @@
@@ -189053,7 +189111,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f5
  #include <WebCore/SWRegistrationDatabase.h>
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/ServiceWorkerContextData.h>
-@@ -275,10 +283,80 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
+@@ -275,11 +283,81 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
  #endif
  
          IDBStorageManager::createVersionDirectoryIfNeeded(protectedThis->m_customIDBStoragePath);
@@ -189076,9 +189134,9 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f5
 +            });
 +        }
 +#endif
-+    });
-+}
-+
+     });
+ }
+ 
 +#if USE(SUMMIT)
 +static void appendIfLogIsLeftOverSummit(Vector<String>& databases, String&& path)
 +{
@@ -189128,12 +189186,13 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f5
 +    workQueue().dispatchAfter(rest, [weakThis = ThreadSafeWeakPtr { *this }, topOrigins = crossThreadCopy(WTF::move(topOrigins)), databases = crossThreadCopy(WTF::move(databases))]() mutable {
 +        if (RefPtr protectedThis = weakThis)
 +            protectedThis->emptyLeftOverLogsSummit(WTF::move(topOrigins), WTF::move(databases));
-     });
- }
++    });
++}
 +#endif
- 
++
  NetworkStorageManager::~NetworkStorageManager()
  {
+     ASSERT(RunLoop::isMain());
 @@ -810,7 +888,12 @@ CheckedRef<OriginStorageManager> NetworkStorageManager::originStorageManager(con
  
      CheckedRef originStorageManager = *m_originStorageManagers.ensure(origin, [&] {
@@ -189147,7 +189206,39 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f5
          auto idbStoragePath = IDBStorageManager::idbStorageOriginDirectory(m_customIDBStoragePath, origin);
          auto cacheStoragePath = CacheStorageManager::cacheStorageOriginDirectory(m_customCacheStoragePath, origin);
          CacheStorageManager::copySaltFileToOriginDirectory(m_customCacheStoragePath, cacheStoragePath);
-@@ -1571,6 +1654,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+@@ -1532,15 +1615,31 @@ void NetworkStorageManager::deleteData(OptionSet<WebsiteDataType> types, const W
+     });
+ }
+ 
++#if USE(SUMMIT)
++static bool isExtensionOriginSummit(const WebCore::SecurityOriginData& origin)
++{
++    auto protocol = origin.protocol();
++    return protocol == "webkit-extension"_s || protocol == "chrome-extension"_s || protocol == "moz-extension"_s;
++}
++#endif
++
+ void NetworkStorageManager::deleteDataModifiedSince(OptionSet<WebsiteDataType> types, WallTime modifiedSinceTime, CompletionHandler<void()>&& completionHandler)
+ {
+     ASSERT(RunLoop::isMain());
+     ASSERT(!m_closed);
+ 
+     workQueue().dispatch([this, protectedThis = Ref { *this }, types, modifiedSinceTime, completionHandler = WTF::move(completionHandler)]() mutable {
++#if USE(SUMMIT)
++        // What an extension stored for itself is not website data. A private
++        // session keeps nothing.
++        deleteDataOnDisk(types, modifiedSinceTime, [keepExtensions = !m_sessionID.isEphemeral()](auto& origin) {
++            return !keepExtensions || !isExtensionOriginSummit(origin.topOrigin) || !isExtensionOriginSummit(origin.clientOrigin);
++        });
++#else
+         deleteDataOnDisk(types, modifiedSinceTime, [](auto&) {
+             return true;
+         });
++#endif
+ 
+         RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), completionHandler = WTF::move(completionHandler)]() mutable {
+             completionHandler();
+@@ -1571,6 +1670,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
      });
  }
  
@@ -189470,7 +189561,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f5
  void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
  {
      ASSERT(RunLoop::isMain());
-@@ -1633,8 +2032,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
+@@ -1633,8 +2048,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -189485,7 +189576,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f5
          }
      }, WTF::move(completionHandler));
  }
-@@ -1694,9 +2098,24 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+@@ -1694,9 +2114,24 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
  
      workQueue().dispatch([this, protectedThis = Ref { *this }, completionHandler = WTF::move(completionHandler)]() mutable {
          assertIsCurrent(workQueue());
