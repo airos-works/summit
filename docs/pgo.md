@@ -317,5 +317,26 @@ Train again
 - when a change moves hot code (parser, style, layout, painting, JIT), or
 - when Speedometer falls against an older package in alternating runs.
 
+`tools/pgo/check-fit.py BUILD_DIR` shows how old a profile has become. It
+compiles about fifty units with hot code again, with the compiler's warnings
+about the profile on, and prints how many functions have changed or are new
+and what share of the counts the changed ones held. It needs a
+configured Clang build that uses a profile, writes nothing into it and takes
+about eight minutes with four jobs on a busy server. It was tried on Linux
+x86_64 only; the cross-build for Windows has other compiler options and is not
+supported. On Linux:
+
+```sh
+. tools/linux/env.sh
+tools/linux/run.sh python3 tools/pgo/check-fit.py "$SUMMIT_LINUX_ROOT/build/engine-x86_64"
+```
+
+On 25 December 2026 the Linux x86_64 profile of 18 December, made before the
+merge of upstream WebKit on the 19th, had lost 29 % of the counts in that
+sample: 953 of 11,785 functions had changed, 80 of the 500 hottest among them,
+and 1,555 were new. Another sample of units gave 21 %. What that costs in
+speed was not measured. `--warn-above PERCENT` makes the script fail above a
+limit, for a warning in CI; CI doesn't run it yet.
+
 A profile for a native build (`native-build.ps1`, `pgo-train.ps1`) has that
 machine's paths and compiler version; it does not fit the cross-build.
