@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "core/SpaceTheme.h"
 #include <windowsx.h>
 #include <WebKit/WKPage.h>
 
@@ -286,12 +287,19 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
         if (side) paint.fill({ area.left + (here ? px(4) : 0), area.top, area.left + (here ? px(6) : px(3)), area.bottom }, tint);
         else paint.fill({ area.left, area.bottom - px(3), area.right, area.bottom - px(1) }, tint);
     }
+    // A sleeping tab: its icon is faded, its title only as far as it can be
+    // read on what is behind it (#1252); not at all in high contrast.
+    const auto behind = here ? color.bar : hoverItem == item.key ? color.over : together ? mix(color.strip, color.bar, 60) : color.strip;
+    const auto sleeping = [&](COLORREF ink) {
+        const auto rgb = [](COLORREF each) { return uint32_t(GetRValue(each) << 16 | GetGValue(each) << 8 | GetBValue(each)); };
+        return faded && !highContrast ? mix(ink, behind, int((1 - ReadableFade({ rgb(ink), .6 }, rgb(behind))) * 100)) : ink;
+    };
     const int size = px(16), middle = (area.top + area.bottom - size) / 2;
     const bool centred = entry->pinned || narrow;
     int x = centred ? (area.left + area.right - size) / 2 : area.left + px(group && side ? 14 : 10);
     if (shown.loading && shown.page) paint.text({ x, middle, x + size, middle + size }, icons, color.accent, L"\uE72C");
     else if (auto bitmap = icon(shown, size)) paint.icon(bitmap, size, x, middle, faded ? 110 : 255);
-    else paint.text({ x - px(2), middle, x + size + px(2), middle + size }, icons, color.soft, L"\uE80F");
+    else paint.text({ x - px(2), middle, x + size + px(2), middle + size }, icons, faded && !highContrast ? mix(color.soft, behind, 40) : color.soft, L"\uE80F");
     // A debugging client acts in it (docs/mcp.md).
     if (std::ranges::find(remoteTabs, shown.id) != remoteTabs.end()) {
         const RECT dot { x - px(4), middle - px(4), x + px(5), middle + px(5) };
@@ -329,7 +337,7 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
     }
     const int right = IsRectEmpty(&item.audio) ? area.right - px(29) : item.audio.left;
     const auto ink = here ? color.ink : color.soft;
-    paint.text({ x, area.top, right, area.bottom }, smallFont, faded ? mix(ink, here ? color.bar : color.strip, 40) : ink, title.c_str(), DT_LEFT);
+    paint.text({ x, area.top, right, area.bottom }, smallFont, sleeping(ink), title.c_str(), DT_LEFT);
     if (!IsRectEmpty(&item.audio)) paint.text(item.audio, tinyIcons, ink, shown.muted ? L"\uE74F" : L"\uE767");
     if (here || hoverItem == item.key || area.right - area.left > px(120)) {
         POINT point;
