@@ -68,10 +68,23 @@ BEGIN
     PUSHBUTTON "&Update from file...", 514, 263, 174, 94, 17
     PUSHBUTTON "&Remove...", 515, 362, 174, 69, 17
     PUSHBUTTON "Chec&k for updates", 520, 11, 195, 84, 17
+    PUSHBUTTON "A&ccess...", 522, 362, 195, 69, 17
     AUTOCHECKBOX "Update automa&tically", 519, 189, 197, 160, 13, WS_TABSTOP
     LTEXT "", 516, 11, 219, 420, 26, SS_NOPREFIX
     AUTOCHECKBOX "De&veloper mode (allow unsigned packages)", 517, 11, 253, 286, 13, WS_TABSTOP
     DEFPUSHBUTTON "Close", IDCANCEL, 362, 250, 69, 18
+END
+
+108 DIALOGEX 0, 0, 320, 190
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Access"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "&What this extension got after it was installed, its sites and its programs", -1, 11, 11, 298, 11
+    LISTBOX 530, 11, 25, 298, 118, LBS_NOINTEGRALHEIGHT | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL
+    LTEXT "It asks again when it needs what you take back. Reload open tabs to clear existing page changes.", -1, 11, 147, 298, 11
+    PUSHBUTTON "&Take back", 531, 11, 165, 70, 17
+    DEFPUSHBUTTON "Close", IDCANCEL, 239, 165, 70, 17
 END
 
 107 DIALOGEX 0, 0, 352, 256

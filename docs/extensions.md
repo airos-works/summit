@@ -600,7 +600,7 @@ and the [reading light test](windows.md#testing-extensions).
 * The installer accepts required permissions for `activeTab`, `alarms`,
   `bookmarks`, `contextMenus` and `menus`, `cookies`,
   `declarativeNetRequest` (including `Feedback` and `WithHostAccess`),
-  `history`, `offscreen`, `privacy`, `scripting`, `search`, `storage`,
+  `history`, `nativeMessaging`, `offscreen`, `privacy`, `scripting`, `search`, `storage`,
   `tabs`, `unlimitedStorage`, `webNavigation`, `webRequest` and
   `webRequestBlocking`. It also displays Firefox data collection
   declarations. It rejects other required permissions before installation.
@@ -620,9 +620,19 @@ and the [reading light test](windows.md#testing-extensions).
   (`core/ExtensionShortcut`). Items of `contextMenus` and `menus` stand at
   the end of a page's menu, in a menu of the extension's name when it has
   several.
-* There is no folder import, optional access prompt, private access switch or
-  local file access.
-  Windows has no extension integration for native messaging, downloads,
+* `permissions.request` asks the person. What an extension got that way, its
+  sites and its programs are listed under **Extensions › Access…**, where each
+  can be taken back (`windows/ExtensionAccess.cpp`).
+* Native messaging: a program registers its manifest as the default value of
+  `Software\airOS\Summit\NativeMessagingHosts\<name>`, under
+  `HKEY_CURRENT_USER` or `HKEY_LOCAL_MACHINE`. Packages made for Chrome are
+  also looked up under `Software\Google\Chrome` and `Software\Chromium`, and
+  those for Firefox under `Software\Mozilla` (`NativeMessagingHosts` in each).
+  The manifest and the program have to be on a local drive. Summit asks before
+  an extension starts a program the first time, and again when the program's
+  path changes.
+* There is no folder import, private access switch or local file access.
+  Windows has no extension integration for downloads,
   sidebars, notifications, browsing data, sessions, tab groups or management.
   Browser commands without a Windows implementation return an error.
   Treat the namespace table above as a guide to the shared engine. A name

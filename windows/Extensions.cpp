@@ -1,5 +1,6 @@
 #include "Extensions.h"
 #include "ExtensionCommands.h"
+#include "ExtensionAccess.h"
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
@@ -30,7 +31,7 @@ using nlohmann::json;
 namespace {
 constexpr unsigned managerID = 106, reviewID = 107, listID = 510, detailsID = 511,
     installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517, linkID = 518,
-    automaticID = 519, checkID = 520;
+    automaticID = 519, checkID = 520, accessID = 522, accessDialogID = 108, itemsID = 530, takeBackID = 531;
 constexpr UINT_PTR stageTimer = 1;
 
 // The browser-command bridge uses four-character message codes on each port.
@@ -73,6 +74,25 @@ std::wstring accessLabel(const std::string& item)
     return line(item.substr(0, item.find('/', scheme + 3)) + "/*");
 }
 
+std::wstring permissionLabel(const std::string& permission)
+{
+    // Show even the capabilities omitted from the usual warning list.
+    static const std::map<std::string, const char*> additional {
+        { "activeTab", "Access the current tab when you use the extension" },
+        { "alarms", "Schedule background tasks" },
+        { "declarativeNetRequest", "Block or change network requests" },
+        { "declarativeNetRequestFeedback", "See which requests matched the extension's rules" },
+        { "declarativeNetRequestWithHostAccess", "Block or change requests to permitted sites" },
+        { "offscreen", "Run a page in the background" },
+        { "unlimitedStorage", "Store data beyond the normal extension quota" },
+        { "webNavigation", "Observe page navigation" },
+        { "webRequestBlocking", "Block or modify requests to permitted sites" }
+    };
+    auto* description = ExtensionPermissionDescription(permission.c_str());
+    if (auto it = additional.find(permission); !description && it != additional.end()) description = it->second;
+    return description ? wide(description) + L" (" + line(permission) + L")" : line(permission);
+}
+
 std::wstring access(const InstalledExtension& entry)
 {
     auto result = line(entry.name) + L"  " + line(entry.version) + L"\r\n" + line(entry.identifier) + L"\r\n";
@@ -82,21 +102,7 @@ std::wstring access(const InstalledExtension& entry)
     result += L"\r\n\r\nPermissions\r\n";
     if (entry.permissions.empty()) result += L"No additional permissions\r\n";
     for (const auto& permission : entry.permissions) {
-        // Show even the capabilities omitted from the usual warning list.
-        static const std::map<std::string, const char*> additional {
-            { "activeTab", "Access the current tab when you use the extension" },
-            { "alarms", "Schedule background tasks" },
-            { "declarativeNetRequest", "Block or change network requests" },
-            { "declarativeNetRequestFeedback", "See which requests matched the extension's rules" },
-            { "declarativeNetRequestWithHostAccess", "Block or change requests to permitted sites" },
-            { "offscreen", "Run a page in the background" },
-            { "unlimitedStorage", "Store data beyond the normal extension quota" },
-            { "webNavigation", "Observe page navigation" },
-            { "webRequestBlocking", "Block or modify requests to permitted sites" }
-        };
-        auto* description = ExtensionPermissionDescription(permission.c_str());
-        if (auto it = additional.find(permission); !description && it != additional.end()) description = it->second;
-        result += description ? wide(description) + L" (" + line(permission) + L")" : line(permission);
+        result += permissionLabel(permission);
         result += L"\r\n";
     }
     result += L"\r\nSites it can read and change\r\n";
@@ -178,6 +184,7 @@ struct WinExtensions::Impl {
     std::set<std::string> firefoxFailed;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     std::unique_ptr<ExtensionCommands> commands; // of a started engine
+    std::unique_ptr<ExtensionAccess> rights; // the same
     // Updates from the stores: one round of questions at a time, then what it
     // found is installed one after the other. A version that wants more access
     // waits for the person's Review update.
@@ -212,6 +219,7 @@ struct WinExtensions::Impl {
         commands = std::make_unique<ExtensionCommands>(app, [this](json request, Reply reply) { return call(std::move(request), std::move(reply)); }, [this] {
             for (const auto& window : app.windows) sync(*window);
         });
+        rights = std::make_unique<ExtensionAccess>(app, [this](json request, Reply reply) { return call(std::move(request), std::move(reply)); }, root);
         if (!catalog.Load(entries, error)) {
             status = wide(error);
             ready = false;
@@ -277,10 +285,13 @@ struct WinExtensions::Impl {
                         self.closePopup(false);
                 } else self.refreshActions();
             } else if (target == "1") {
+                // At once: its question may be open, which holds up what comes later.
+                if (what == code("wepc")) return self.rights->cancelled(ExtensionField(fields, "identifier"));
                 // Not from inside the engine's call: tabs and pages come and go.
                 onMain([what, fields, alive = std::weak_ptr(self.alive), &self] {
                     if (alive.expired()) return;
                     if (what == code("wbcm")) self.commands->run(fields);
+                    else if (what == code("wepr")) self.rights->ask(fields);
                     else if (what == code("wxpv")) {
                         SetExtensionPrivacyValues(ExtensionField(fields, "regular"), ExtensionField(fields, "private"));
                         self.app.applyPreferences();
@@ -374,6 +385,7 @@ struct WinExtensions::Impl {
         EnableWindow(GetDlgItem(manager, developerID), available);
         EnableWindow(GetDlgItem(manager, enableID), available && entry);
         EnableWindow(GetDlgItem(manager, updateID), available && enabled);
+        EnableWindow(GetDlgItem(manager, accessID), available && enabled);
         SetDlgItemTextW(manager, updateID, entry && waiting.contains(entry->identifier) ? L"Review &update..." : L"&Update from file...");
         const bool stores = std::ranges::any_of(entries, [](const auto& one) { return !one.source.empty(); });
         EnableWindow(GetDlgItem(manager, checkID), available && stores && !checking);
@@ -524,7 +536,7 @@ struct WinExtensions::Impl {
             for (const auto& permission : review.entry.permissions) {
                 static const std::set<std::string> supported {
                     "activeTab", "alarms", "bookmarks", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
-                    "declarativeNetRequestWithHostAccess", "history", "menus", "offscreen", "privacy", "scripting", "search", "storage", "tabs",
+                    "declarativeNetRequestWithHostAccess", "history", "menus", "nativeMessaging", "offscreen", "privacy", "scripting", "search", "storage", "tabs",
                     "unlimitedStorage", "webNavigation", "webRequest", "webRequestBlocking"
                 };
                 if (!supported.contains(permission) && !permission.starts_with("data_collection:"))
@@ -850,6 +862,7 @@ struct WinExtensions::Impl {
             failedUpdates.erase(entry.identifier);
             waiting.erase(entry.identifier);
             told.erase(entry.identifier);
+            rights->forget(entry.identifier);
             call({ { "op", "removeData" }, { "extension", entry.identifier },
                     { "package", utf8(catalog.PackagePath(entry).wstring()) } }, [this, entry](const json& reply) {
                 std::string error;
@@ -872,6 +885,65 @@ struct WinExtensions::Impl {
         app.schedule();
         status.clear();
         details();
+    }
+
+    // What it may do now, each to be taken back (#946).
+    struct AccessList {
+        Impl& self;
+        InstalledExtension entry;
+        std::vector<ExtensionAccess::Item> items;
+        HWND hwnd = nullptr;
+        std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+
+        void fill()
+        {
+            self.rights->list(entry.identifier, entry.permissions, [this, alive = std::weak_ptr<bool>(alive)](std::optional<std::vector<ExtensionAccess::Item>> now) {
+                if (alive.expired() || !hwnd) return;
+                items = std::move(now).value_or(std::vector<ExtensionAccess::Item>());
+                const auto list = GetDlgItem(hwnd, itemsID);
+                const auto index = std::max<LRESULT>(SendMessageW(list, LB_GETCURSEL, 0, 0), 0);
+                SendMessageW(list, LB_RESETCONTENT, 0, 0);
+                for (const auto& item : items) SendMessageW(list, LB_ADDSTRING, 0, LPARAM(item.text.c_str()));
+                if (items.empty()) SendMessageW(list, LB_ADDSTRING, 0, LPARAM(L"Nothing beyond the permissions it was installed with"));
+                else SendMessageW(list, LB_SETCURSEL, std::min<LRESULT>(index, items.size() - 1), 0);
+                if (items.empty() && GetFocus() == GetDlgItem(hwnd, takeBackID)) SendMessageW(hwnd, WM_NEXTDLGCTL, WPARAM(GetDlgItem(hwnd, IDCANCEL)), TRUE);
+                EnableWindow(GetDlgItem(hwnd, takeBackID), !items.empty());
+            });
+        }
+
+        static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
+        {
+            auto* list = reinterpret_cast<AccessList*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+            if (msg == WM_INITDIALOG) {
+                list = reinterpret_cast<AccessList*>(l);
+                SetWindowLongPtrW(hwnd, DWLP_USER, l);
+                list->hwnd = hwnd;
+                SetWindowTextW(hwnd, (L"Access of " + line(list->entry.name)).c_str());
+                list->fill();
+                return TRUE;
+            }
+            if (!list || msg != WM_COMMAND) return FALSE;
+            if (LOWORD(w) == IDCANCEL) {
+                list->hwnd = nullptr;
+                EndDialog(hwnd, 0);
+                return TRUE;
+            }
+            const auto index = SendDlgItemMessageW(hwnd, itemsID, LB_GETCURSEL, 0, 0);
+            if (LOWORD(w) != takeBackID || index < 0 || size_t(index) >= list->items.size()) return FALSE;
+            EnableWindow(GetDlgItem(hwnd, takeBackID), FALSE);
+            list->self.rights->takeBack(list->entry.identifier, list->items[index], [list, alive = std::weak_ptr<bool>(list->alive)](bool ok) {
+                if (alive.expired() || !list->hwnd) return;
+                if (!ok) MessageBoxW(list->hwnd, L"This could not be taken back.", L"Extensions", MB_ICONWARNING);
+                list->fill();
+            });
+            return TRUE;
+        }
+    };
+
+    void showAccess(const InstalledExtension& entry)
+    {
+        AccessList list { *this, entry };
+        DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(accessDialogID), manager, AccessList::dialog, reinterpret_cast<LPARAM>(&list));
     }
 
     static INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
@@ -922,6 +994,7 @@ struct WinExtensions::Impl {
             case developerID: self->developer(); break;
             case automaticID: if (entry) self->setAutomatic(*entry); break;
             case checkID: self->round(true); break;
+            case accessID: if (entry) self->showAccess(*entry); break;
             default: return FALSE;
             }
         } catch (const std::exception& error) {
@@ -1282,6 +1355,10 @@ struct WinExtensions::Impl {
         SetFocus(WKViewGetWindow(popupView.get()));
     }
 };
+
+std::wstring extensionLine(const std::string& text) { return line(text); }
+std::wstring extensionSite(const std::string& pattern) { return accessLabel(pattern); }
+std::wstring extensionPermission(const std::string& name) { return permissionLabel(name); }
 
 WinExtensions::WinExtensions(Application& app) : m_impl(std::make_unique<Impl>(app)) { }
 WinExtensions::~WinExtensions() = default;
