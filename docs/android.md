@@ -761,7 +761,10 @@ profile format matches the compiler's.
   that asks, and says when the connection is not encrypted. A picture or
   frame of another site gets no question. A tab behind asks when it is shown;
   a proxy's question shows over any tab of the same kind, because the engine
-  asks once for all of them. **Cancel** or Back shows the server's own page,
+  asks once for all of them. The engine has six connections to a server, and
+  a tab that asks keeps its own: when enough of them wait behind it, a tab
+  of the same server and session shows one of their questions after two
+  seconds without its own (#1236). **Cancel** or Back shows the server's own page,
   and the tab does not ask for that server again until it loads a page after
   another touch or key. A name and password in an address only fill in the
   question of that very server. Nothing is saved: the engine keeps an answer

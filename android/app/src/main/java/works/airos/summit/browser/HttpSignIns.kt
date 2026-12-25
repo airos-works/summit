@@ -1,5 +1,8 @@
 package works.airos.summit.browser
 
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -22,6 +25,12 @@ internal object HttpSignInNative {
  * them; a tab behind asks when it is shown. Nothing is saved: the engine keeps an answer in memory for its session.
  */
 class HttpSignIns(private val browser: Browser) {
+  private companion object {
+    /** How long a page in front waits before it shows another tab's question. */
+    const val OWN_QUESTION_MS = 2000L
+    const val LOOK_MS = 500L
+  }
+
   data class Space(val host: String, val port: Int, val realm: String, val proxy: Boolean, val secure: Boolean, val basic: Boolean) {
     internal fun request(failed: Boolean = false): ByteArray = JSONObject().put("host", host).put("port", port).put("realm", realm)
       .put("proxy", proxy).put("secure", secure).put("basic", basic).put("failed", failed).toString().encodeToByteArray()
@@ -47,9 +56,41 @@ class HttpSignIns(private val browser: Browser) {
   /** The name and password that the address a tab goes to had. */
   private val accounts = HashMap<Tab, Account>()
 
+  /** Since when a tab's load waits, and the tabs that have asked in it. */
+  private val since = HashMap<Tab, Long>()
+  private val hasAsked = mutableSetOf<Tab>()
+  /** Another tab's question that the tab in front shows ([behind]). */
+  private var borrowed by mutableStateOf<Question?>(null)
+  private val handler = Handler(Looper.getMainLooper())
+  private val look = Runnable { look() }
+
   /** The one to show now. A proxy is asked by one tab for all of its session, so any of them shows its question. */
   val question: Question? get() = browser.selected?.let { tab ->
     waiting.firstOrNull { it.tab === tab } ?: waiting.firstOrNull { it.space.proxy && sameSession(it.tab, tab) }
+      ?: borrowed?.takeIf { it in waiting && behind(tab, it) }
+  }
+
+  /**
+   * The engine has six connections to a server, and a page that asks keeps its own. With enough of them behind it, the
+   * page in front never gets as far as asking: it shows the question of one of them. Only a page from that very server
+   * that has nothing yet and has not asked itself, and only in the same session.
+   */
+  private fun behind(tab: Tab, question: Question): Boolean {
+    if (question.space.proxy || question.tab === tab || !tab.loading || tab.arriving.isEmpty() || tab in hasAsked ||
+      !sameSession(question.tab, tab)) return false
+    val address = Uri.parse(tab.arriving)
+    val port = if (address.port > 0) address.port else if (address.scheme == "https") 443 else 80
+    return address.scheme == (if (question.space.secure) "https" else "http") && port == question.space.port &&
+      address.host.equals(question.space.host, ignoreCase = true)
+  }
+
+  private fun look() {
+    handler.removeCallbacks(look)
+    val tab = browser.selected
+    // Usually its own comes in a moment.
+    val waits = tab != null && SystemClock.uptimeMillis() - since.getOrPut(tab, SystemClock::uptimeMillis) >= OWN_QUESTION_MS
+    borrowed = if (waits) borrowed?.takeIf { it in waiting && behind(tab, it) } ?: waiting.firstOrNull { behind(tab, it) } else null
+    if (waiting.any { !it.space.proxy }) handler.postDelayed(look, LOOK_MS)
   }
 
   private fun sameSession(a: Tab, b: Tab) = a.private == b.private && a.tor == b.tor && a.visit === b.visit && a.container == b.container
@@ -65,17 +106,24 @@ class HttpSignIns(private val browser: Browser) {
     // The engine does not say so of every proxy.
     val failed = handler.isRetry || before != null
     val account = accounts[tab]?.takeIf { !failed && HttpSignInNative.fills(it.server.encodeToByteArray(), space.request()) }
+    if (!handler.isProxy) hasAsked += tab
     waiting += Question(tab, space, handler, failed, before?.second ?: account?.user.orEmpty(), account?.password.orEmpty())
+    look()
   }
 
-  /** One answer serves all requests of the tab, for a proxy of the session, that wait for the same server and realm. */
+  /**
+   * A name and password serve every request of the session that waits for the same server and realm: the engine uses
+   * them for all. A no is for the tab, and for a proxy also for the session.
+   */
   fun answer(question: Question, signIn: Boolean) {
     if (question !in waiting) return
-    val same = waiting.filter { it.space == question.space && (it.tab === question.tab || it.space.proxy && sameSession(it.tab, question.tab)) }
+    val same = waiting.filter { it.space == question.space && (it.tab === question.tab || (signIn || it.space.proxy) && sameSession(it.tab, question.tab)) }
     waiting.removeAll(same)
+    // The tab in front has a connection soon, and asks itself.
+    browser.selected?.let { since[it] = SystemClock.uptimeMillis() }
     if (signIn && question.space.proxy && !question.tab.tor) SummitCore.proxySignedIn(question.tab.private || question.tab.visit != null,
       question.space.host, question.space.port, question.user.encodeToByteArray(), question.password.encodeToByteArray())
-    if (signIn) tried[question.tab] = question.space to question.user
+    if (signIn) same.forEach { tried[it.tab] = question.space to question.user }
     else refused += Refused(question.tab, question.space, SystemClock.uptimeMillis())
     same.forEach { if (signIn) it.handler.proceed(question.user, question.password) else it.handler.cancel() }
   }
@@ -86,16 +134,22 @@ class HttpSignIns(private val browser: Browser) {
   }
 
   fun started(tab: Tab) {
+    since[tab] = SystemClock.uptimeMillis()
+    hasAsked -= tab
     refused.removeAll { it.tab === tab && it.at < browser.lastInput }
   }
 
   fun arrived(tab: Tab) {
+    // The engine can have the answer from elsewhere, and does not say then that it asks no more.
+    waiting.removeAll { it.tab === tab }
     tried.remove(tab)
     accounts.remove(tab)
   }
 
   fun closed(tab: Tab) {
     arrived(tab)
+    since.remove(tab)
+    hasAsked -= tab
     refused.removeAll { it.tab === tab }
     waiting.removeAll { it.tab === tab }
   }
