@@ -1218,6 +1218,8 @@ struct Application {
     void startBlocker();
     void startBlockerService();
     void setBlocker();
+    void setBlockerFor(bool apart);
+    int blockerLevel = -1; // what the engine has
     // SitePanel.cpp: a site's own choices (Profile::ShieldChoices). Changing
     // one loads the site's pages again; forgetting a site removes what it
     // keeps, its history and all that the profile has of it.

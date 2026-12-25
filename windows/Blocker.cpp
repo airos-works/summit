@@ -4,6 +4,7 @@
 #include "Extensions.h"
 #include "core/BlockingRules.h"
 #include "core/ContentBlockerService.h"
+#include "core/ExtensionPrivacy.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
 #include <WebKit/WKContext.h>
@@ -194,9 +195,18 @@ private:
 
 void Application::setBlocker()
 {
-    auto level = contentblocker::ParseLevel(profile.contentBlocking).value_or(contentblocker::Level::Standard);
-    webkit_summit_content_blocker_set_site_policy("content-blocker", "*", static_cast<int>(level));
-    ContentBlockerService::Shared().SetLevel(level);
+    setBlockerFor(false);
+    ContentBlockerService::Shared().SetLevel(static_cast<contentblocker::Level>(blockerLevel));
+}
+
+// The engine has one level for all windows here and reads it when a page goes
+// somewhere. An extension's value (#1228) is for ordinary windows alone: the
+// others keep the person's level (and at least Standard, the engine's rule).
+void Application::setBlockerFor(bool apart)
+{
+    const auto level = static_cast<int>(contentblocker::ParseLevel(apart ? profile.contentBlocking : ContentBlockingInForce(profile, false))
+            .value_or(contentblocker::Level::Standard));
+    if (std::exchange(blockerLevel, level) != level) webkit_summit_content_blocker_set_site_policy("content-blocker", "*", level);
 }
 
 void Application::startBlocker()

@@ -252,7 +252,8 @@ private:
         if (editable) {
             const auto now = choices();
             const auto& profile = app.profile;
-            const std::wstring level = profile.contentBlocking == "aggressive" ? L"Aggressive" : profile.contentBlocking == "off" ? L"Off" : L"Standard";
+            const auto blocking = ContentBlockingInForce(profile, false);
+            const std::wstring level = blocking == "aggressive" ? L"Aggressive" : blocking == "off" ? L"Off" : L"Standard";
             const std::wstring media = profile.autoplay == "allow" ? L"Allow" : profile.autoplay == "block" ? L"Block" : L"Only without sound";
             check(Compatibility, L"Co&mpatibility mode: no blocking and no extensions", now.shields.compatibility);
             check(Shields, L"&Shields for this site", !now.shields.off && !now.shields.compatibility);

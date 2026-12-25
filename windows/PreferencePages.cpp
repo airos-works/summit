@@ -1,5 +1,6 @@
 #include "PageTools.h"
 #include "OffTheRecord.h"
+#include "ExtensionAccess.h"
 #include "Extensions.h"
 #include "ExtensionCommands.h"
 #include "DialogLook.h"
@@ -586,6 +587,18 @@ std::string askSite(const wchar_t* title)
     return site;
 }
 
+// An extension's value counts, not the choice in this row (#1228): says which
+// extension's, and what is so now.
+void setByExtension(PreferenceRow& row, std::initializer_list<const char*> settings, const std::wstring& now)
+{
+    for (const auto* setting : settings) {
+        const auto extension = ExtensionPrivacyController(setting, false);
+        if (extension.empty()) continue;
+        row.detail = now + L" now: set by the extension " + extensionLine(extension) + L". " + row.detail;
+        return;
+    }
+}
+
 PreferencePage privacy(Application& app)
 {
     auto& profile = app.profile;
@@ -594,6 +607,8 @@ PreferencePage privacy(Application& app)
     rows.push_back(heading(L"Protection"));
     rows.push_back(names(app, "content-blocking", L"Block ads and trackers", profile.contentBlocking,
         { { "off", L"Off" }, { "standard", L"Standard" }, { "aggressive", L"Aggressive" } }, L"Private windows are always protected.", &Application::applyBlocker));
+    const auto blocking = ContentBlockingInForce(profile, false);
+    setByExtension(rows.back(), { "websites.trackingProtectionMode" }, blocking == "off" ? L"Off" : blocking == "aggressive" ? L"Aggressive" : L"Standard");
     std::vector<std::string> sites(profile.contentBlockingOff.begin(), profile.contentBlockingOff.end());
     std::vector<std::wstring> items;
     for (const auto& site : sites) items.push_back(wide(site));
@@ -609,6 +624,7 @@ PreferencePage privacy(Application& app)
         { { L"Edit…", [](int) { showMyFilters(preferencesWindow()); } } }));
     rows.push_back(toggle(app, "prevent-tracking", L"Prevent cross-site tracking", profile.preventCrossSiteTracking,
         L"Other sites inside a page get no cookies unless you allow it when they ask. Always on in private windows.", &Application::applyTracking));
+    setByExtension(rows.back(), { "websites.thirdPartyCookiesAllowed" }, PreventCrossSiteTrackingInForce(profile, false) ? L"On" : L"Off");
     std::vector<std::string> cookieSites(profile.crossSiteCookieSites.begin(), profile.crossSiteCookieSites.end());
     items.clear();
     for (const auto& site : cookieSites) items.push_back(wide(site));
@@ -648,6 +664,8 @@ PreferencePage privacy(Application& app)
     rows.push_back(names(app, "webrtc-ip-policy-field", L"WebRTC may use", profile.webrtcIPPolicy, {
         { "default", L"Every network" }, { "default_public_and_private_interfaces", L"The default network" },
         { "default_public_interface_only", L"The public address only" }, { "disable_non_proxied_udp", L"Relays only" } }, L"What calls in pages can learn about this computer’s addresses.", &Application::applyPreferences));
+    static constexpr const wchar_t* allowed[] = { L"Every network", L"The default network", L"The public address only", L"Relays only" };
+    setByExtension(rows.back(), { "network.webRTCIPHandlingPolicy" }, allowed[std::clamp(WebRTCIPPolicyInForce(profile, false), 0, 3)]);
     rows.push_back(action("own-connections-enabled", L"Summit’s own connections", L"Updates, filter lists and more: what Summit fetches by itself, with a switch for each.",
         { { L"Show", [&app](int) { ordinary(app)->command(OwnConnections); } } }));
     return page;
@@ -822,6 +840,7 @@ PreferencePage passwords(Application& app)
     const bool closed = app.sync && app.sync->store().Unopenable();
     rows.push_back(toggle(app, "save-passwords", L"Offer to save passwords", app.profile.savePasswords, status.connected && status.locked
         ? L"Not while Summit Sync is locked: unlock it to save and fill passwords." : L"After you sign in to a site. Never in private or Tor windows."));
+    setByExtension(rows.back(), { "services.passwordSavingEnabled" }, SavePasswordsInForce(app.profile, false) ? L"On" : L"Off");
     rows.push_back(toggle(app, "suggest-passwords", L"Suggest strong passwords", app.profile.suggestPasswords, L"Under a field for a new password. The one you take is saved when the form is sent."));
     if (closed) rows.push_back(action("saved-passwords", L"Saved sign-ins", L"Windows cannot open them any more. They were saved for another Windows account, or its password was reset.",
         { { L"Start a new list…", [&app](int) { startNewSignIns(owner(), app); } } }));
@@ -847,6 +866,7 @@ PreferencePage passwords(Application& app)
     rows.back().empty = L"None";
     rows.push_back(toggle(app, "autofill-enabled", L"Fill in addresses and cards", app.profile.autoFill, status.connected && status.locked
         ? L"Not while Summit Sync is locked." : L"Offers the saved ones in forms, and to save new ones. Never in private or Tor windows."));
+    setByExtension(rows.back(), { "services.autofillEnabled", "services.autofillAddressEnabled", "services.autofillCreditCardEnabled" }, AutoFillInForce(app.profile, false) ? L"On" : L"Off");
     rows.push_back(action("add-address", L"Saved addresses", L"Kept in the profile, as bookmarks and settings are. Windows does not encrypt them.",
         { { L"Open", [&app](int) { showAddresses(owner(), app); } } }));
     rows.push_back(action("add-card", L"Saved cards", app.sync && app.sync->cards().Unopenable() ? L"Windows cannot open them any more. They were saved for another Windows account, or its password was reset."

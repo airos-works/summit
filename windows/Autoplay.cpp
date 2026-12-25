@@ -52,6 +52,7 @@ void Application::letNavigationGo(WKPageRef page, WKNavigationActionRef action, 
             }
     // Private and Tor windows and off-the-record visits always send Global Privacy Control.
     const bool control = profile.network.gpc || (shown && shown->apart());
+    setBlockerFor(shown && shown->apart());
     const auto go = [&](const std::string& answer) {
         if (!control && answer.empty()) return WKSummitUsePolicy(page, action, listener);
         auto policies = adopt(WKWebsitePoliciesCreate());
