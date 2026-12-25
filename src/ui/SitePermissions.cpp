@@ -1,7 +1,9 @@
 #include "SitePermissions.h"
 #include "AppNetwork.h"
 #include "core/Address.h"
+#include "core/ExtensionShortcut.h"
 #include "core/Profile.h"
+#include "core/Protocol.h"
 #include "FaviconCache.h"
 #include "Location.h"
 #include "Messages.h"
@@ -445,6 +447,14 @@ SitePermissionService::PromptKey SitePermissionService::KeyForPrompt(const std::
     return {permission, origin, permission == "screen" ? identifier : 0};
 }
 
+// Who asks: a site by its whole origin, an extension by its name, as its
+// origin is a row of letters.
+std::string SitePermissionService::Asker(const std::string& origin) const
+{
+    const auto name = fExtensionNames && IsExtensionPageURL(origin + "/") ? fExtensionNames(origin) : std::string();
+    return name.empty() ? origin : "The extension “" + ExtensionDisplayText(name) + "”";
+}
+
 // The question goes to the front of the asking page's window, and does not
 // stop the user from doing something else first: it floats, it is not modal.
 void SitePermissionService::Ask(const BMessage& request)
@@ -478,7 +488,7 @@ void SitePermissionService::Ask(const BMessage& request)
     waiting.push_back(identifier);
     if (waiting.size() > 1) return;
     if (permission == "screen" || DeviceChooser(permission)) {
-        std::string question = origin + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
+        std::string question = Asker(origin) + (permission == "bluetooth" ? " wants to connect to a Bluetooth device."
             : permission == "usb" ? " wants to connect to a USB device."
             : permission == "hid" ? " wants to connect to a HID device."
             : " wants to see your screen.");
@@ -501,7 +511,7 @@ void SitePermissionService::Ask(const BMessage& request)
     }
     // The whole origin, scheme and port too (#433): http://bank.example is
     // not https://bank.example.
-    std::string text = origin + " " + Question(permission);
+    std::string text = Asker(origin) + " " + Question(permission);
     if (permission == "storage-access") {
         // A frame of another site (a sign-in or comments box) wants the
         // cookies it has on its own site (#141); as Safari asks.

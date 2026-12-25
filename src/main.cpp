@@ -725,6 +725,7 @@ public:
             });
         });
         AddHandler(fSitePermissions.get());
+        fSitePermissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         fWebKitContext->SetPermissionListener(BMessenger(fSitePermissions.get()));
         // readingList, power, system, fontSettings, browserSettings and
         // contentSettings for extensions (#394, #395); site choices as
@@ -3242,6 +3243,14 @@ private:
         if (!fPrivateContext && fOffTheRecord.empty()) end(summit::BrowsingKind::Private);
         if (!fTorContext) end(summit::BrowsingKind::Tor);
     }
+    // The name of the loaded extension with this origin, or nothing.
+    std::string ExtensionName(const std::string& origin) const
+    {
+        if (fExtensions)
+            for (const auto& entry : fExtensions->Entries())
+                if (entry.loaded && entry.baseURL == origin + "/") return entry.installation.name;
+        return {};
+    }
     // What a private session's context is given (private windows', and an
     // off-the-record visit's, #345): its downloads, the trusted
     // certificates, the profile's refusals, a prompt service of its own (the
@@ -3270,6 +3279,7 @@ private:
             });
         });
         AddHandler(permissions.get());
+        permissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         context->SetPermissionListener(BMessenger(permissions.get()));
         if (!fPrivateContext && fOffTheRecord.empty()) fPassedScripts[1].clear();
         GiveSessionSettings(*context, true, 0);
@@ -3383,6 +3393,7 @@ private:
             [](const std::string&, const std::string&, std::optional<bool>, int64) { });
         fTorSitePermissions->SetTor(true);
         AddHandler(fTorSitePermissions.get());
+        fTorSitePermissions->SetExtensionNames([this](const std::string& origin) { return ExtensionName(origin); });
         context->SetPermissionListener(BMessenger(fTorSitePermissions.get()));
         fTorContext = std::move(context);
         GivePrivateSessionsToBlocker();
