@@ -2322,6 +2322,8 @@ class Browser private constructor(private val appContext: Context) {
     it.isTrackingPreventionEnabled = true
     // The strictest fingerprinting protection, whatever the sites' shields say.
     FingerprintingNative.setSitePolicy(it.networkSessionHandle, "*", 1)
+    // Hardened mode, always.
+    hardened.torContextCreated(it)
     // The blocker, with only the sites' choices that raise protection (#463, #558).
     contentBlocker.contextCreated(it, raiseOnly = true)
     if (!torService.running) torService.start(torSettings)
@@ -2464,6 +2466,8 @@ class Browser private constructor(private val appContext: Context) {
    * (applySettings): Android would set it up outside tor.
    */
   private fun applyTorPageSettings(tab: Tab, page: WebPage) {
+    // Hardened mode, for every page.
+    page.settings.setFeatureEnabled("ForceLockdownMode", true)
     page.settings.setFeatureEnabled("PeerConnection", false)
     page.settings.setFeatureEnabled("WebTransport", false)
     page.settings.personalizedLearningEnabled = false

@@ -901,7 +901,10 @@ profile format matches the compiler's.
   mode offers only chosen sites (default), unfamiliar sites or every site.
   A bookmark or visits on two days make that host familiar (#517). Private
   tabs follow explicit saved choices without the history and bookmark
-  exceptions. The profile's `hardenedEverywhere`, `hardenUnfamiliar` and
+  exceptions. Tor tabs are always hardened: neither Settings nor a site's choice
+  reaches their context (`Hardened.torContextCreated`, `applyTorPageSettings`),
+  and the shield says so.
+  The profile's `hardenedEverywhere`, `hardenUnfamiliar` and
   each site's `hardened` / `hardenedOff` are shared
   with air/OS and Linux; `Hardened.kt` gives them to each context
   (`webkit_summit_hardened_set_site_policy`, through `FingerprintingJni.cpp`),

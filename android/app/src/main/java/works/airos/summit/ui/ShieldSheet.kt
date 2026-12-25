@@ -173,6 +173,9 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
         // As the page menu offered it (#463): the private session's own, saved nowhere. Tor tabs keep theirs.
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         FingerprintingSiteSwitch(browser, tab, onChanged = {})
+      } else if (tab.tor && site.isNotEmpty()) {
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Note("Hardened mode is always on in Tor tabs. It limits scripts, graphics and fonts, so some sites may not work.")
       }
       if (!forced) {
       HorizontalDivider(Modifier.padding(vertical = 8.dp))
