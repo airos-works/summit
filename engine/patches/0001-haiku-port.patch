@@ -7946,6 +7946,54 @@ index f7d6f527b6d08bcd333adb0ef64c415d258aa79f..21ad8a1c293e4328b1d216cd6cce0aaa
          };
          while (h --> 0) {
              Sk4px::MapDstAlpha(w, dst, mask, fn);
+diff --git a/Source/ThirdParty/skia/src/pdf/SkPDFFont.cpp b/Source/ThirdParty/skia/src/pdf/SkPDFFont.cpp
+index 8c3306e4254d92b32e938d5d861d4a930cff14c6..232ec70b9ff0e13768302e7336812c91efb21819 100644
+--- a/Source/ThirdParty/skia/src/pdf/SkPDFFont.cpp
++++ b/Source/ThirdParty/skia/src/pdf/SkPDFFont.cpp
+@@ -67,6 +67,7 @@
+ #include <cstddef>
+ #include <initializer_list>
+ #include <memory>
++#include <numeric>
+ #include <optional>
+ #include <utility>
+ 
+@@ -306,6 +307,27 @@ const SkAdvancedTypefaceMetrics* SkPDFFont::GetMetrics(const SkTypeface& typefac
+     return canon->fTypefaceMetrics.set(id, std::move(metrics))->get();
+ }
+ 
++// Summit: East Asian fonts have one glyph for a radical (U+2E80 to U+2FDF) and the
++// ideograph that looks the same, and for two middle dots. The map from glyphs to text
++// takes the lower code, but pages have the higher one, and people search for that.
++static void prefer_ideographs_to_radicals(const SkTypeface& typeface, std::vector<SkUnichar>& map) {
++    auto isLookalike = [](SkUnichar c) { return (c >= 0x2E80 && c < 0x2FE0) || c == 0x2027; };
++    if (std::none_of(map.begin(), map.end(), isLookalike)) {
++        return;
++    }
++    constexpr SkUnichar kFirst = 0x4E00, kLast = 0x9FFF; // CJK Unified Ideographs
++    std::vector<SkUnichar> characters(kLast - kFirst + 1);
++    std::iota(characters.begin(), characters.end(), kFirst);
++    characters.push_back(0x30FB); // KATAKANA MIDDLE DOT
++    std::vector<SkGlyphID> glyphs(characters.size());
++    typeface.unicharsToGlyphs(characters, glyphs);
++    for (size_t i = 0; i < glyphs.size(); ++i) {
++        if (glyphs[i] && glyphs[i] < map.size() && isLookalike(map[glyphs[i]])) {
++            map[glyphs[i]] = characters[i];
++        }
++    }
++}
++
+ const std::vector<SkUnichar>& SkPDFFont::GetUnicodeMap(const SkTypeface& typeface,
+                                                        SkPDFDocument* canon) {
+     SkASSERT(canon);
+@@ -315,6 +337,7 @@ const std::vector<SkUnichar>& SkPDFFont::GetUnicodeMap(const SkTypeface& typefac
+     }
+     std::vector<SkUnichar> buffer(typeface.countGlyphs());
+     typeface.getGlyphToUnicodeMap(buffer);
++    prefer_ideographs_to_radicals(typeface, buffer);
+     return *canon->fToUnicodeMap.set(id, std::move(buffer));
+ }
+ 
 diff --git a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml b/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
 index a08b9be4888510919f2f25f9a35bf1e9d76dd724..4e98ee43148b54f3e66b6fd4382a4c5102e12277 100644
 --- a/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml
