@@ -203,6 +203,7 @@ try {
             $summary += "| External link to second animation frame | $($linked.value.frames) ms |"
         }
     }
+    & "$PSScriptRoot\FirstSetup.ps1" -Summit "$install\Summit.exe"
     & "$PSScriptRoot\Upload.ps1" -Summit "$install\Summit.exe" -Server $server -Log $log
 } finally {
     $env:PATH = $path
