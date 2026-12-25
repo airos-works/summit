@@ -1,6 +1,7 @@
 #include "BrowserImportParts.h"
 #include "BookmarkIO.h"
 #include "ImportDatabase.h"
+#include "SidebarImport.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <set>
@@ -34,69 +35,116 @@ std::string ProfileFolder(const Json& profile)
     return Part(profile, "default").is_boolean() ? "Default" : "";
 }
 
+// The nearest of the colours that spaces have, from red, green and blue
+// between 0 and 1 (a little outside, for colours of wide screens).
+std::string ColorName(const Json& color)
+{
+    double part[3];
+    size_t n = 0;
+    for (const auto* name : { "red", "green", "blue" }) {
+        const auto& value = Part(color, name);
+        if (!value.is_number()) return {};
+        part[n++] = std::clamp(value.get<double>(), 0.0, 1.0);
+    }
+    const auto [r, g, b] = part;
+    const double most = std::max({ r, g, b }), range = most - std::min({ r, g, b });
+    if (range < 0.12 * std::max(most, 0.25)) return "grey";
+    double hue = most == r ? (g - b) / range : most == g ? 2 + (b - r) / range : 4 + (r - g) / range;
+    hue = hue < 0 ? hue * 60 + 360 : hue * 60;
+    static constexpr std::pair<double, const char*> ends[] = { { 15, "red" }, { 42, "orange" }, { 70, "yellow" }, { 160, "green" },
+        { 200, "cyan" }, { 255, "blue" }, { 290, "purple" }, { 340, "pink" }, { 361, "red" } };
+    for (const auto& [end, name] : ends) if (hue < end) return name;
+    return {};
+}
+// An emoji: as text, or in older files as the number of one character.
+std::string Emoji(const Json& icon)
+{
+    auto text = Text(icon, "emoji_v2");
+    if (text.empty()) text = Text(icon, "emoji");
+    if (const auto& number = Part(icon, "emoji"); text.empty() && number.is_number_unsigned()) {
+        const auto c = number.get<uint64_t>();
+        if (c >= 0x10000 && c <= 0x10FFFF)
+            text = { char(0xF0 | c >> 18), char(0x80 | (c >> 12 & 63)), char(0x80 | (c >> 6 & 63)), char(0x80 | (c & 63)) };
+        else if (c >= 0x2000 && c < 0xD800) text = { char(0xE0 | c >> 12), char(0x80 | (c >> 6 & 63)), char(0x80 | (c & 63)) };
+    }
+    return text.size() <= kMaxSpaceIcon ? text : std::string(); // cut, it would be another one
+}
+
 struct Reader {
     std::map<std::string, const Json*> items;
     std::map<std::string, std::vector<std::string>> inside; // by parentID, in the file's order
     std::set<std::string> used;
-    size_t left = 0;
 
     std::vector<std::string> Children(const std::string& id) const
     {
         std::vector<std::string> ids;
+        std::set<std::string> known;
         if (const auto item = items.find(id); item != items.end())
             if (const auto& list = Part(*item->second, "childrenIds"); list.is_array())
-                for (const auto& child : list) if (child.is_string()) ids.push_back(child.get<std::string>());
+                for (const auto& child : list) if (child.is_string() && known.insert(child.get<std::string>()).second) ids.push_back(child.get<std::string>());
         if (const auto own = inside.find(id); own != inside.end())
-            for (const auto& child : own->second) if (std::find(ids.begin(), ids.end(), child) == ids.end()) ids.push_back(child);
+            for (const auto& child : own->second) if (known.insert(child).second) ids.push_back(child);
         return ids;
     }
 
-    void Add(const std::string& parent, BookmarkNode& folder, int depth)
+    void Add(const std::string& parent, std::vector<SidebarNode>& into, size_t& left, int depth = 0)
     {
         for (const auto& id : Children(parent)) {
             const auto found = items.find(id);
             if (found == items.end() || !used.insert(id).second) continue;
             const auto& item = *found->second;
             const auto& data = Part(item, "data");
-            const auto name = Text(item, "title");
-            BookmarkNode node;
+            SidebarNode node;
+            node.id = id;
+            node.title = Text(item, "title");
             if (const auto& tab = Part(data, "tab"); tab.is_object()) {
                 node.url = Text(tab, "savedURL");
-                node.title = name.empty() ? Text(tab, "savedTitle") : name;
+                node.pageTitle = Text(tab, "savedTitle");
                 if (node.url.empty()) { ++left; continue; }
             } else if (data.is_object() && data.contains("list") && depth < kMaxDepth) {
                 node.folder = true;
-                node.title = name.empty() ? "Folder" : name;
-                Add(id, node, depth + 1);
-            } else if (const auto children = Children(id); !children.empty() && depth < kMaxDepth) {
-                Add(id, folder, depth + 1); // pages side by side
+                if (node.title.empty()) node.title = "Folder";
+                Add(id, node.children, left, depth + 1);
+            } else if (!Children(id).empty() && depth < kMaxDepth) {
+                Add(id, into, left, depth + 1); // pages side by side
                 continue;
             } else {
                 ++left; // a note or an easel
                 continue;
             }
-            folder.children.push_back(std::move(node));
+            into.push_back(std::move(node));
         }
     }
 };
 
-void Tabs(const BookmarkNode& folder, bool pinned, Window& window)
+std::vector<BookmarkNode> Bookmarks(const std::vector<SidebarNode>& nodes)
 {
-    for (const auto& node : folder.children) {
-        if (node.folder) Tabs(node, pinned, window);
-        else if (WebPage(node.url) && window.tabs.size() < kMaxTabs) window.tabs.push_back({ node.url, node.title, pinned });
+    std::vector<BookmarkNode> list;
+    for (const auto& node : nodes) {
+        BookmarkNode made;
+        made.folder = node.folder;
+        made.url = node.url;
+        made.title = node.title.empty() ? node.pageTitle : node.title;
+        made.children = Bookmarks(node.children);
+        list.push_back(std::move(made));
+    }
+    return list;
+}
+void Tabs(const std::vector<SidebarNode>& nodes, bool pinned, Window& window)
+{
+    for (const auto& node : nodes) {
+        if (node.folder) Tabs(node.children, pinned, window);
+        else if (WebPage(node.url) && window.tabs.size() < kMaxTabs)
+            window.tabs.push_back({ node.url, node.title.empty() ? node.pageTitle : node.title, pinned });
     }
 }
 }
 
-std::optional<ArcSidebar> ReadArcSidebar(const Source& source)
+std::optional<Sidebar> ParseSidebar(std::string_view text)
 {
-    std::string text;
-    if (source.sidebar.empty() || !ReadWhole(source.sidebar, text)) return std::nullopt;
     const auto file = Json::parse(text, nullptr, false);
     const auto& containers = Part(Part(file, "sidebar"), "containers");
     if (!containers.is_array()) return std::nullopt;
-    const auto profile = PathText(source.folder.filename());
     for (const auto& container : containers) {
         const auto &items = Part(container, "items"), &spaces = Part(container, "spaces");
         if (!items.is_array() || !spaces.is_array()) continue;
@@ -106,48 +154,87 @@ std::optional<ArcSidebar> ReadArcSidebar(const Source& source)
             if (id.empty() || reader.items.size() >= kMaxItems || !reader.items.emplace(id, &item).second) continue;
             if (const auto parent = Text(item, "parentID"); !parent.empty()) reader.inside[parent].push_back(id);
         }
-        ArcSidebar found;
-        BookmarkNode favorites;
-        favorites.folder = true;
-        favorites.title = "Favorites";
+        Sidebar found;
         if (const auto& top = Part(container, "topAppsContainerIDs"); top.is_array())
-            for (size_t i = 0; i + 1 < top.size(); ++i)
-                if (top[i].is_object() && top[i + 1].is_string() && ProfileFolder(top[i]) == profile) reader.Add(top[i + 1].get<std::string>(), favorites, 0);
-        Window first;
-        Tabs(favorites, true, first);
-        if (!favorites.children.empty()) found.bookmarks.push_back(std::move(favorites));
+            for (size_t i = 0; i + 1 < top.size(); ++i) {
+                if (!top[i].is_object() || !top[i + 1].is_string()) continue;
+                const auto profile = ProfileFolder(top[i]);
+                if (profile.empty()) continue;
+                auto& favorites = found.favorites[profile];
+                reader.Add(top[i + 1].get<std::string>(), favorites.pages, favorites.left);
+            }
         size_t number = 0;
+        std::set<std::string> known;
         for (const auto& space : spaces) {
             if (!space.is_object()) continue;
             ++number;
-            if (const auto owner = ProfileFolder(Part(space, "profile")); (owner.empty() ? "Default" : owner) != profile) continue;
-            BookmarkNode pinned, open;
-            pinned.folder = open.folder = true;
-            pinned.title = Text(space, "title");
-            if (pinned.title.empty()) pinned.title = "Space " + std::to_string(number);
+            SidebarSpace made;
+            made.id = Text(space, "id");
+            if (made.id.empty() || !known.insert(made.id).second) made.id = "number " + std::to_string(number);
+            made.name = Text(space, "title");
+            if (made.name.empty()) made.name = "Space " + std::to_string(number);
+            const auto& info = Part(space, "customInfo");
+            made.icon = Emoji(Part(info, "iconType"));
+            made.color = ColorName(Part(Part(Part(info, "windowTheme"), "primaryColorPalette"), "midTone"));
+            made.profile = ProfileFolder(Part(space, "profile"));
+            if (made.profile.empty()) made.profile = "Default";
             // The older list names the kinds as text.
             const bool newer = Part(space, "newContainerIDs").is_array();
             const auto& ids = Part(space, newer ? "newContainerIDs" : "containerIDs");
             for (size_t i = 0; ids.is_array() && i + 1 < ids.size(); ++i) {
                 if (!ids[i + 1].is_string()) continue;
                 const auto is = [&](const char* kind) { return ids[i].is_object() ? ids[i].contains(kind) : ids[i] == kind; };
-                if (is("pinned")) reader.Add(ids[i + 1].get<std::string>(), pinned, 0);
-                else if (is("unpinned")) reader.Add(ids[i + 1].get<std::string>(), open, 0);
+                if (is("pinned")) reader.Add(ids[i + 1].get<std::string>(), made.pinned, made.left);
+                else if (is("unpinned")) reader.Add(ids[i + 1].get<std::string>(), made.open, made.left);
             }
-            if (!pinned.children.empty()) found.bookmarks.push_back(std::move(pinned));
-            Window window;
-            std::swap(window, first); // the favorites, once
-            window.selected = window.tabs.size();
-            Tabs(open, false, window);
-            if (window.selected >= window.tabs.size()) window.selected = 0;
-            if (std::any_of(window.tabs.begin(), window.tabs.end(), [](const Tab& tab) { return !tab.pinned; })) found.windows.push_back(std::move(window));
-            else std::swap(window, first);
+            found.spaces.push_back(std::move(made));
         }
-        if (!first.tabs.empty()) found.windows.push_back(std::move(first));
-        found.left = reader.left;
         return found;
     }
     return std::nullopt;
+}
+
+std::optional<Sidebar> ReadSidebarFile(const std::filesystem::path& file)
+{
+    std::string text;
+    if (file.empty() || !ReadWhole(file, text)) return std::nullopt;
+    return ParseSidebar(text);
+}
+
+std::optional<ArcSidebar> ReadArcSidebar(const Source& source)
+{
+    const auto sidebar = ReadSidebarFile(source.sidebar);
+    if (!sidebar) return std::nullopt;
+    const auto profile = PathText(source.folder.filename());
+    ArcSidebar found;
+    const auto folder = [&](const std::string& title, const std::vector<SidebarNode>& nodes) {
+        if (nodes.empty()) return;
+        BookmarkNode made;
+        made.folder = true;
+        made.title = title;
+        made.children = Bookmarks(nodes);
+        found.bookmarks.push_back(std::move(made));
+    };
+    Window first;
+    if (const auto favorites = sidebar->favorites.find(profile); favorites != sidebar->favorites.end()) {
+        Tabs(favorites->second.pages, true, first);
+        folder("Favorites", favorites->second.pages);
+        found.left += favorites->second.left;
+    }
+    for (const auto& space : sidebar->spaces) {
+        if (space.profile != profile) continue;
+        folder(space.name, space.pinned);
+        found.left += space.left;
+        Window window;
+        std::swap(window, first); // the favorites, once
+        window.selected = window.tabs.size();
+        Tabs(space.open, false, window);
+        if (window.selected >= window.tabs.size()) window.selected = 0;
+        if (std::any_of(window.tabs.begin(), window.tabs.end(), [](const Tab& tab) { return !tab.pinned; })) found.windows.push_back(std::move(window));
+        else std::swap(window, first);
+    }
+    if (!first.tabs.empty()) found.windows.push_back(std::move(first));
+    return found;
 }
 
 bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, ImportedBookmarks& imported, std::string& error,

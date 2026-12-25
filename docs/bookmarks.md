@@ -1233,6 +1233,10 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   split views as single pages; the tabs below them as open tabs, a window for each
   space. Notes and easels are no web pages: the import says how many stayed.
   Written from the public description of the file, not yet tried with a real one.
+  `src/core/SidebarImport.{h,cpp}` (#1039) makes spaces, favourites, pinned tabs
+  in their folders and open tabs of a file that the user chose, once however
+  often it is imported, with Undo; no front end offers it yet
+  (`tests/SidebarImportTests.cpp`).
 - **Chromium's passwords and cookies** are encrypted. On Linux the key is fixed
   or in the desktop's keyring (Secret Service or KWallet, which may ask); on
   Windows it is in `Local State`, sealed for the user. What newer versions on
