@@ -8,6 +8,7 @@
 #include "common/Keymap.h"
 #include "common/PageDrops.h"
 #include "common/PageMouse.h"
+#include "common/PagePinch.h"
 #include "common/PageCommands.h"
 #include "core/LogText.h"
 
@@ -1746,6 +1747,17 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         sendEvent(widget, wpe_event_touch_new(wpeType, widget->view, WPE_INPUT_SOURCE_TOUCHSCREEN, time, modifiers, id, x, y));
         return TRUE;
     }
+    case GDK_TOUCHPAD_PINCH: {
+        // Zooms the page, unless the page wants it (#921).
+        if (!eventPosition(widget, event, &x, &y))
+            return FALSE;
+        using summit::desktop::PadPhase;
+        const auto phase = gdk_touchpad_event_get_gesture_phase(event);
+        summit::desktop::PadPinched(widget->webView, phase == GDK_TOUCHPAD_GESTURE_PHASE_BEGIN ? PadPhase::Begin
+            : phase == GDK_TOUCHPAD_GESTURE_PHASE_UPDATE ? PadPhase::Move : PadPhase::End,
+            phase == GDK_TOUCHPAD_GESTURE_PHASE_UPDATE ? gdk_touchpad_event_get_pinch_scale(event) : 1, x, y);
+        return TRUE;
+    }
     default:
         return FALSE;
     }
@@ -1815,6 +1827,7 @@ static void widgetFocusEnter(GtkEventControllerFocus*, SummitWebViewWidget* widg
 static void widgetFocusLeave(GtkEventControllerFocus*, SummitWebViewWidget* widget)
 {
     widgetCancelGesture(widget);
+    summit::desktop::StopPinch(widget->webView);
     if (widget->view)
         wpe_view_focus_out(widget->view);
 }
@@ -1965,6 +1978,7 @@ static void widgetMap(GtkWidget* gtkWidget)
 static void widgetUnmap(GtkWidget* gtkWidget)
 {
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(gtkWidget);
+    summit::desktop::StopPinch(widget->webView);
     widgetFlushRendered(widget);
     if (widgetOwnsView(widget))
         wpe_view_unmap(widget->view);
@@ -2160,6 +2174,7 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
     auto* widget = SUMMIT_WEB_VIEW_WIDGET(g_object_new(SUMMIT_TYPE_WEB_VIEW_WIDGET, nullptr));
     widget->webView = WEBKIT_WEB_VIEW(g_object_ref(webView));
     widget->view = webkit_web_view_get_wpe_view(webView);
+    summit::desktop::WatchPinch(webView, widget->view);
     if (widget->view && SUMMIT_IS_WPE_VIEW_GTK(widget->view)) {
         auto* view = SUMMIT_WPE_VIEW_GTK(widget->view);
         // The page's last frame, from the widget it had (still there while

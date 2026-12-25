@@ -1485,6 +1485,26 @@ group), unless the page uses the wheel itself: its listeners see a copy of the
 event first, and one that calls `preventDefault()` keeps it. Over another
 site's frame, which cannot be asked, the event goes to the frame as before.
 
+**Pinching** with two fingers on a touchpad or a touch screen enlarges the page
+about the fingers (#921), up to five times, whatever the page's viewport tag
+says. It is a zoom of its own: the menu's zoom, which lays the page out anew
+and is kept per site, stays as it is. Leaving the page, a double tap on a touch
+screen or Actual Size goes back. Two fingers or the wheel then move the enlarged
+view, as they scroll a page. The page comes first:
+
+- On a touch screen it gets the touches. One it takes (`preventDefault()`, or a
+  `touch-action` that forbids zooming) does not zoom; `common/PagePinch.cpp` is
+  WPE's gesture controller for the view and sees what the page left.
+- With a touchpad it is asked with a wheel event with Ctrl, as other browsers
+  send it, and a page that uses that gets the whole pinch in this way (maps). A
+  frame of another site cannot be asked: the page is enlarged.
+
+`core/PagePinch` works out the steps, and the engine moves and scales the picture
+it has with each (`webkit_summit_web_view_pinch`); the page is laid out and drawn
+at the new scale when the fingers leave. A pinch ends early when the window loses
+the focus or the tab is left. With an engine that lacks the function nothing
+happens.
+
 **Scroll by pressing the middle button on a page** (#718, the same group) is the
 engine's autoscroll ([scrolling.md](scrolling.md)). It is off until it is turned
 on, as other Linux browsers have it. A press in a text field does not scroll: it pastes.

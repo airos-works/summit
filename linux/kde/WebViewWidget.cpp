@@ -7,6 +7,7 @@
 #include "common/Keymap.h"
 #include "common/PageCommands.h"
 #include "common/PageDrops.h"
+#include "common/PagePinch.h"
 #include "common/PageTools.h"
 #include "core/DarkPages.h"
 
@@ -21,6 +22,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QPointer>
+#include <QNativeGestureEvent>
 #include <QTouchEvent>
 #include <QWheelEvent>
 
@@ -137,6 +139,7 @@ WebViewWidget::WebViewWidget(WebKitWebView* webView, QWidget* parent)
     , m_webView(WEBKIT_WEB_VIEW(g_object_ref(webView)))
     , m_view(webkit_web_view_get_wpe_view(webView))
 {
+    summit::desktop::WatchPinch(m_webView, m_view);
     setUp();
 }
 
@@ -795,8 +798,33 @@ bool WebViewWidget::event(QEvent* event)
             }
             if (event->type() == QEvent::TouchCancel)
                 type = WPE_EVENT_TOUCH_CANCEL;
+            const QPointF position = pagePoint(point.position());
             sendEvent(m_view, wpe_event_touch_new(type, m_view, WPE_INPUT_SOURCE_TOUCHSCREEN, time, wpeModifiers(touch->modifiers()),
-                point.id(), point.position().x(), point.position().y()));
+                point.id(), position.x(), position.y()));
+        }
+        event->accept();
+        return true;
+    }
+    case QEvent::NativeGesture: {
+        // Zooms the page, unless the page wants it (#921). Qt tells how much
+        // the scale changed; the engine's side wants the one since the start.
+        using summit::desktop::PadPhase;
+        auto* gesture = static_cast<QNativeGestureEvent*>(event);
+        const QPointF position = pagePoint(gesture->position());
+        switch (gesture->gestureType()) {
+        case Qt::BeginNativeGesture:
+            m_padScale = 1;
+            summit::desktop::PadPinched(m_webView, PadPhase::Begin, 1, position.x(), position.y());
+            break;
+        case Qt::ZoomNativeGesture:
+            m_padScale += gesture->value();
+            summit::desktop::PadPinched(m_webView, PadPhase::Move, m_padScale, position.x(), position.y());
+            break;
+        case Qt::EndNativeGesture:
+            summit::desktop::PadPinched(m_webView, PadPhase::End, m_padScale, position.x(), position.y());
+            break;
+        default:
+            return QWidget::event(event);
         }
         event->accept();
         return true;
@@ -842,6 +870,7 @@ void WebViewWidget::focusOutEvent(QFocusEvent* event)
 {
     if (m_mouse.cancel())
         showTrail();
+    summit::desktop::StopPinch(m_webView);
     if (m_view)
         wpe_view_focus_out(m_view);
     QWidget::focusOutEvent(event);
@@ -900,6 +929,7 @@ void WebViewWidget::setWindowOccluded(QWidget* window, bool occluded)
 
 void WebViewWidget::hideEvent(QHideEvent* event)
 {
+    summit::desktop::StopPinch(m_webView);
     if (m_view)
         wpe_view_unmap(m_view);
     // A frame whose fence is still waited for is kept once it is ready.
