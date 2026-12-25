@@ -11,11 +11,12 @@ namespace summit::win {
 namespace {
 constexpr routing::Match kMatches[] = { routing::Match::Site, routing::Match::Pattern, routing::Match::Contains, routing::Match::Any };
 
-// Profiles, containers and spaces, which Windows does not have, or empty.
+// Profiles and containers, which Windows does not have, and a space that is
+// not here; or empty.
 std::wstring missingPlace(const routing::Rule& rule)
 {
     std::wstring names;
-    for (const auto& [kind, name] : { std::pair<const wchar_t*, const std::string&>(L"container ", rule.container), { L"space ", rule.space }, { L"profile ", rule.profile } })
+    for (const auto& [kind, name] : { std::pair<const wchar_t*, std::string>(L"container ", rule.container), { L"space ", Application::shared->spaceNamed(rule.space) ? std::string() : rule.space }, { L"profile ", rule.profile } })
         if (!name.empty()) names += (names.empty() ? L"" : L", ") + std::wstring(kind) + wide(DisplayText(name, 60));
     return names;
 }
@@ -25,7 +26,7 @@ public:
     explicit RuleDialog(routing::Rule& rule) : rule(rule) { }
 
 private:
-    enum { Match = 10, Text, Target, Pages, Enabled, Note, Problem };
+    enum { Match = 10, Text, Target, Place, Pages, Enabled, Note, Problem };
 
     HWND choice(const wchar_t* label, int id, const std::vector<const wchar_t*>& names, int selected)
     {
@@ -45,11 +46,21 @@ private:
         const auto text = add(L"EDIT", wide(rule.text), WS_TABSTOP | ES_AUTOHSCROLL, Text, WS_EX_CLIENTEDGE);
         SendMessageW(text, EM_SETLIMITTEXT, routing::kMaxText, 0);
         choice(L"&Open in", Target, { L"A tab", L"A new window", L"A private window", L"A small window" }, std::clamp(int(rule.target) - 1, 0, 3));
+        choice(L"S&pace", Place, { L"The one on show" }, 0);
+        for (const auto& entry : Application::shared->spaces()) {
+            ComboBox_AddString(item(Place), wide(DisplayText(entry.space.name, 60)).c_str());
+            places.push_back(entry.space.name);
+        }
+        if (const auto* named = Application::shared->spaceNamed(rule.space); !rule.space.empty() && !named) {
+            ComboBox_AddString(item(Place), (wide(DisplayText(rule.space, 60)) + L" (not here)").c_str());
+            places.push_back(rule.space);
+            ComboBox_SetCurSel(item(Place), int(places.size()));
+        } else if (named) ComboBox_SetCurSel(item(Place), 1 + int(std::ranges::find(places, named->space.name) - places.begin()));
         Button_SetCheck(add(L"BUTTON", L"Also links from one &site to another", WS_TABSTOP | BS_AUTOCHECKBOX, Pages), rule.pages);
         Button_SetCheck(add(L"BUTTON", L"&Use this rule", WS_TABSTOP | BS_AUTOCHECKBOX, Enabled), rule.enabled);
         std::wstring note;
         if (!rule.source.empty()) note = L"Only for links from " + wide(DisplayText(rule.source, 80)) + L". Windows does not say which application a link comes from, so the rule is not used here.";
-        else if (const auto place = missingPlace(rule); !place.empty()) note = L"The rule also names " + place + L" of another device. Summit for Windows has none, so its links open as usual here.";
+        else if (const auto place = missingPlace(rule); !place.empty()) note = L"The rule also names " + place + L" of another device. That is not here, so its links open as usual.";
         add(L"STATIC", note, SS_NOPREFIX, Note);
         SendMessageW(add(L"STATIC", L"", SS_NOPREFIX, Problem), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE);
         add(L"BUTTON", L"&Save", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
@@ -70,7 +81,7 @@ private:
     {
         const int margin = px(16), inside = width - 2 * margin, label = px(76), bottom = height - margin - px(30);
         int y = margin;
-        for (int id : { Match, Text, Target }) {
+        for (int id : { Match, Text, Target, Place }) {
             place(GetWindow(item(id), GW_HWNDPREV), margin, y + px(5), label, px(20));
             place(id, margin + label, y, inside - label, id == Text ? px(28) : px(240));
             y += px(37);
@@ -97,6 +108,8 @@ private:
         next.match = kMatches[std::max(0, ComboBox_GetCurSel(item(Match)))];
         next.text = next.match == routing::Match::Any ? std::string() : utf8(windowText(item(Text)));
         next.target = routing::Target(ComboBox_GetCurSel(item(Target)) + 1);
+        const int at = ComboBox_GetCurSel(item(Place));
+        next.space = at > 0 && size_t(at) <= places.size() ? places[size_t(at) - 1] : std::string();
         next.pages = Button_GetCheck(item(Pages)) == BST_CHECKED;
         next.enabled = Button_GetCheck(item(Enabled)) == BST_CHECKED;
         next = routing::Cleaned(std::move(next));
@@ -111,6 +124,7 @@ private:
         finish(IDOK);
     }
     routing::Rule& rule;
+    std::vector<std::string> places; // the names after the first
 };
 static_assert(int(routing::Target::Tab) == 1 && int(routing::Target::SmallWindow) == 4);
 
@@ -137,7 +151,9 @@ private:
         const auto url = typed.find("://") == typed.npos ? "https://" + typed : typed;
         auto text = typed.empty() ? std::wstring(L"Type or paste an address to see where it opens.") : wide(routing::Explain(rules, { url, "", true }));
         const auto decision = routing::Route(rules, { url, "", true });
-        if (!typed.empty() && !(decision.container + decision.space + decision.profile).empty()) text += L" Summit for Windows has no containers, spaces or profiles, so here it opens as usual.";
+        if (typed.empty()) { }
+        else if (!(decision.container + decision.profile).empty()) text += L" Summit for Windows has no containers or profiles, so here it opens as usual.";
+        else if (!decision.space.empty() && !Application::shared->spaceNamed(decision.space)) text += L" There is no space of that name here, so it opens as usual.";
         SetWindowTextW(item(Answer), text.c_str());
         if (!typed.empty()) sayProblem(item(Answer), text);
     }
@@ -165,13 +181,14 @@ std::wstring linkRuleText(const routing::Rule& rule)
     // Short: the list can be narrow.
     if (!rule.enabled) return text + L"\tOff";
     text += std::wstring(L"\t") + places[std::clamp(int(rule.target), 0, 4)];
+    if (!rule.space.empty() && Application::shared->spaceNamed(rule.space)) text += L", space " + wide(DisplayText(rule.space, 60));
     if (const auto place = missingPlace(rule); !place.empty()) text += L", " + place;
     return text;
 }
 
 bool editLinkRule(HWND over, routing::Rule& rule, bool added)
 {
-    return RuleDialog(rule).run(over, added ? L"Add link rule" : L"Edit link rule", 440, 330) == IDOK;
+    return RuleDialog(rule).run(over, added ? L"Add link rule" : L"Edit link rule", 440, 367) == IDOK;
 }
 
 void testLinkRules(HWND over, const routing::Rules& rules) { TestDialog(rules).run(over, L"Test a link", 460, 210); }

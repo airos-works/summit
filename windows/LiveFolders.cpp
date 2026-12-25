@@ -75,10 +75,13 @@ const live::Folder* LiveFolders::find(const std::string& id) const
     return found == folders().end() ? nullptr : &*found;
 }
 
-const std::vector<live::Folder>& LiveFolders::foldersFor(const Window& window) const
+std::vector<live::Folder> LiveFolders::foldersFor(const Window& window) const
 {
-    static const std::vector<live::Folder> none;
-    return window.privateMode ? none : folders();
+    if (window.privateMode) return {};
+    auto shown = folders();
+    // Without its space it shows everywhere rather than nowhere.
+    std::erase_if(shown, [&](const auto& folder) { return !folder.space.empty() && HasSpace(app.spaces(), folder.space) && folder.space != window.activeSpace().id; });
+    return shown;
 }
 
 const live::State& LiveFolders::state(const std::string& id) const
@@ -616,7 +619,7 @@ public:
     FolderDialog(LiveFolders& live, live::Folder folder) : live(live), folder(std::move(folder)) { }
 
 private:
-    enum { Note = 10, Service, Server, Kind, Which, Query, Name, Problem };
+    enum { Note = 10, Service, Server, Kind, Which, Query, Name, Place, Problem };
 
     HWND field(const wchar_t* label, int id, const std::string& value, const wchar_t* cue)
     {
@@ -643,6 +646,13 @@ private:
         choice(L"&Which", Which, { L"Mine", L"Reviews for me", L"Assigned to me", L"A search or project" }, int(folder.list));
         field(L"&Search", Query, folder.query, L"");
         field(L"&Name", Name, folder.name, L"Optional");
+        const auto& spaces = Application::shared->spaces();
+        const auto place = choice(L"S&pace", Place, { L"Every space" }, 0);
+        for (const auto& entry : spaces) {
+            ComboBox_AddString(place, wide(DisplayText(entry.space.name, 60)).c_str());
+            if (!folder.space.empty() && entry.id == folder.space) ComboBox_SetCurSel(place, ComboBox_GetCount(place) - 1);
+        }
+        manySpaces = spaces.size() > 1;
         SendMessageW(add(L"STATIC", L"", SS_NOPREFIX, Problem), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE);
         add(L"BUTTON", folder.id.empty() ? L"&Add" : L"&Save", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
         add(L"BUTTON", L"Cancel", WS_TABSTOP, IDCANCEL);
@@ -653,11 +663,12 @@ private:
     void restyled() override { SendMessageW(item(Problem), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE); }
     bool shown(int id) const
     {
+        if (id == Place) return manySpaces;
         return id == Server ? ComboBox_GetCurSel(item(Service)) == 1 : id != Query || ComboBox_GetCurSel(item(Which)) == 3;
     }
     void update()
     {
-        for (int id : { Server, Query })
+        for (int id : { Server, Query, Place })
             for (auto control : { item(id), GetWindow(item(id), GW_HWNDPREV) }) ShowWindow(control, shown(id) ? SW_SHOWNA : SW_HIDE);
         setCue(item(Query), ComboBox_GetCurSel(item(Service)) == 1 ? L"Project, such as group/name" : L"repo:owner/name label:bug");
         SetWindowTextW(item(Problem), L"");
@@ -669,10 +680,10 @@ private:
         const int note = textHeight(font, windowText(item(Note)), inside);
         place(Note, margin, margin, inside, note);
         int y = margin + note + px(14);
-        for (int id = Service; id <= Name; ++id) {
+        for (int id = Service; id <= Place; ++id) {
             if (!shown(id)) continue;
             place(GetWindow(item(id), GW_HWNDPREV), margin, y + px(5), label, px(20));
-            const bool list = id == Service || id == Kind || id == Which;
+            const bool list = id == Service || id == Kind || id == Which || id == Place;
             place(id, margin + label, y, inside - label, list ? px(240) : px(28));
             y += px(37);
         }
@@ -692,6 +703,10 @@ private:
         next.list = live::List(ComboBox_GetCurSel(item(Which)));
         next.query = utf8(windowText(item(Query)));
         next.name = utf8(windowText(item(Name)));
+        // The first is every space. One that is gone stays named until another is chosen.
+        const auto& spaces = Application::shared->spaces();
+        if (const int at = ComboBox_GetCurSel(item(Place)); manySpaces && at > 0 && size_t(at) <= spaces.size()) next.space = spaces[size_t(at) - 1].id;
+        else if (manySpaces && HasSpace(spaces, next.space)) next.space.clear();
         if (const auto wrong = live.save(next); wrong.empty()) finish(IDOK);
         else {
             SetWindowTextW(item(Problem), wide(wrong).c_str());
@@ -701,6 +716,7 @@ private:
     }
     LiveFolders& live;
     const live::Folder folder;
+    bool manySpaces = false;
 };
 }
 
@@ -713,7 +729,7 @@ void editLiveFolder(Window& window, const std::string& id)
     }
     const auto* existing = live.find(id);
     if (!id.empty() && !existing) return;
-    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New live folder" : L"Edit live folder", 440, 350) != IDOK) return;
+    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New live folder" : L"Edit live folder", 440, window.app.spaces().size() > 1 ? 387 : 350) != IDOK) return;
     const auto& profile = window.app.profile;
     if (id.empty() && (!profile.verticalTabs || profile.verticalTabsCollapsed))
         window.showToast(L"Live folders show in the vertical tabs.", L"Show vertical tabs", [&window] {

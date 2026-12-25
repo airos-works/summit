@@ -207,8 +207,9 @@ the strip is `src/core/TabStrip`.
   **New tab** button below it has its name. A click shows the space, a right click opens its menu, and where there
   isn't room for all of them **All spaces** lists them. Showing icons only, there is one mark, which opens the list.
   The space's color tints the sidebar, except in high contrast. A sideways swipe or a tilted wheel over the sidebar
-  goes to the next space. Still missing here: a container for a space's new tabs, a space's theme, and spaces in link
-  rules, live folders and the MCP server.
+  goes to the next space. Still missing here: a container for a space's new tabs, and a space's theme. A rule for
+  links can name a space, a live folder can belong to one, and the MCP server's `tabs` says each tab's `space`,
+  whether it is `in_strip`, and the window's `spaces`.
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
 * **Mute site** in a tab's menu turns a site's sound off in every tab; Settings → Sites has the list, and the

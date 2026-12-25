@@ -1,4 +1,6 @@
 #include "Browser.h"
+#include "LiveFolders.h"
+#include "MainThread.h"
 #include "Preferences.h"
 #include "core/Pins.h"
 #include <algorithm>
@@ -73,6 +75,8 @@ void Window::followSpace()
     stripScroll = 0;
     revealSelected = true;
     closePanel();
+    // A live folder can belong to a space.
+    if (!app.profile.liveFolders.empty()) onMain([] { if (auto* app = Application::shared; app && app->live) app->live->tell(); });
     if (!privateMode) app.schedule();
 }
 
@@ -125,6 +129,7 @@ void Window::selectSpace(const std::string& id)
     space = next;
     stripScroll = 0;
     closePanel();
+    if (!app.profile.liveFolders.empty()) onMain([] { if (auto* app = Application::shared; app && app->live) app->live->tell(); });
     // Its tab used last, before the pinned ones that it shares.
     const Tab* best = nullptr;
     const auto rank = [this](const Tab& item) { return std::tuple(!strip.Find(item.id)->pinned, item.turn, item.lastUsed); };
@@ -147,6 +152,14 @@ const std::vector<SpaceEntry>& Application::spaces() const
 {
     if (spaceList.empty()) spaceList = OrderedSpaces(profile.spaces, profile.spaceContainers);
     return spaceList;
+}
+
+// A rule for links names a space, so that it means the same on every device.
+const SpaceEntry* Application::spaceNamed(std::string_view name) const
+{
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+    const auto found = std::ranges::find_if(spaces(), [&](const auto& entry) { return std::ranges::equal(entry.space.name, name, {}, lower, lower); });
+    return name.empty() || found == spaces().end() ? nullptr : &*found;
 }
 
 // The space a pin of the profile is shown in, or kFavorites; null when the

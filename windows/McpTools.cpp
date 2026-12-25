@@ -46,6 +46,10 @@ Json describe(const Tab& tab)
     Json info { { "id", tabName(tab) }, { "url", tab.record.url }, { "title", utf8(label(tab)) }, { "selected", window.tab() == &tab },
         { "loading", tab.loading }, { "pinned", entry && entry->pinned }, { "audio", tab.audible }, { "muted", tab.muted },
         { "zoom", tab.zoom }, { "reader", tab.readerActive }, { "has_page", tab.page != nullptr }, { "on_screen", window.onScreen(tab) && !window.minimized } };
+    if (window.spacesOn()) {
+        info["space"] = window.spaceOf(tab).id;
+        info["in_strip"] = window.inStrip(tab);
+    }
     if (tab.failed) info["error"] = utf8(tab.failureText());
     if (tab.page) info["web_process"] = WKPageGetProcessIdentifier(tab.page);
     if (tab.loading) info["progress"] = tab.progress;
@@ -124,6 +128,13 @@ void addTabTools(mcp::Server& server)
                 for (const auto& tab : window->tabs) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
                 Json entry { { "id", window->id }, { "private", window->privateMode }, { "tor", window->tor }, { "active", window.get() == front }, { "tabs", std::move(tabs) } };
                 if (window->preview.tab && reachable(*window->preview.tab)) entry["preview"] = { { "url", window->preview.tab->record.url }, { "title", window->preview.tab->record.title } };
+                if (window->spacesOn()) {
+                    Json spaces = Json::array();
+                    for (const auto& each : Application::shared->spaces())
+                        spaces.push_back({ { "id", each.id }, { "name", each.space.name }, { "icon", each.space.icon }, { "color", each.space.color },
+                            { "active", each.id == window->activeSpace().id } });
+                    entry["spaces"] = std::move(spaces);
+                }
                 windows.push_back(std::move(entry));
             }
             return windows;

@@ -61,17 +61,44 @@ void present(Window& window)
 std::string withoutRedirector(const std::string& url) { return linkRules().Debounce(url, false).value_or(url); }
 }
 
-// Names of another device's: Summit for Windows has no profiles or containers
-// and does not go by a rule's space yet. As if the rule were not there, except
+// Names that are not here: Summit for Windows has no profiles or containers,
+// and a space can be another device's. As if the rule were not there, except
 // that a link meant for a private window never opens in an ordinary one (#715).
 static bool elsewhere(const routing::Decision& decision)
 {
-    return decision.target != routing::Target::PrivateWindow && !(decision.profile + decision.container + decision.space).empty();
+    return decision.target != routing::Target::PrivateWindow
+        && (!(decision.profile + decision.container).empty() || (!decision.space.empty() && !Application::shared->spaceNamed(decision.space)));
 }
 
 bool Application::openRouted(const std::string& url, const routing::Decision& decision, Tab* from, bool select)
 {
     if (elsewhere(decision)) return false;
+    const auto* named = decision.target == routing::Target::Tab || decision.target == routing::Target::Window ? spaceNamed(decision.space) : nullptr;
+    // In a tab of that space, which shows with it.
+    if (named) {
+        const auto place = named->id;
+        // Where a followed link would load is right already.
+        if (from && decision.target == routing::Target::Tab && from->window.spacesOn() && from->window.spaceOf(*from).id == place) return false;
+        auto* window = decision.target == routing::Target::Window ? open(false) : from ? &from->window.tabHome() : outsideWindow();
+        if (!window || window->privateMode) return false;
+        const auto opener = from ? from->id : 0;
+        // The empty tab of the new window goes.
+        const auto blank = decision.target == routing::Target::Window ? window->tab()->id : 0;
+        const auto* made = window->open({ url }, false);
+        if (!made) return false;
+        const auto id = made->id;
+        auto* tab = window->findTab(id);
+        tab->space = place;
+        tab->opener = opener;
+        if (select) window->selectTab(id);
+        else {
+            window->follow();
+            if (tab->unloaded()) tab->load();
+        }
+        if (blank && window->findTab(blank)) window->remove({ blank }, false);
+        if (!from || (select && &from->window != window)) present(*window);
+        return true;
+    }
     switch (decision.target) {
     case routing::Target::Default: return false;
     // A link followed in a page opens in a tab anyway.
@@ -110,7 +137,7 @@ bool Application::routeFollowed(Tab& tab, const std::string& url, bool select)
     const auto address = withoutRedirector(url);
     if (linkprivacy::SameSite(address, tab.record.url)) return false;
     const auto decision = routing::Route(profile.linkRouting, { address, "", false });
-    if (decision.rule < 0 || decision.target == routing::Target::Default || decision.target == routing::Target::Tab
+    if (decision.rule < 0 || decision.target == routing::Target::Default || (decision.target == routing::Target::Tab && decision.space.empty())
         || elsewhere(decision)) return false;
     // Not a window from inside the engine's question.
     onMain([this, id = tab.id, address, decision, select] {

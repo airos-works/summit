@@ -1114,6 +1114,7 @@ struct Application {
     void startTor();
     // Spaces.cpp
     const std::vector<SpaceEntry>& spaces() const;
+    const SpaceEntry* spaceNamed(std::string_view) const; // upper or lower case; null for none
     const std::string* pinSpace(const std::string& pin) const;
     void refreshSpaces();
     bool editSpace(const std::string& id, const std::function<bool(const std::string& key)>&);
