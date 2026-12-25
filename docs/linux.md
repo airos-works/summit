@@ -440,6 +440,12 @@ hardware where the machine can:
   GStreamer's `va` decoders use it only with `GST_VA_ALL_DRIVERS=1`, then
   decode at about 200 fps, but offer system memory only (the driver reports
   no DRM PRIME surfaces), so Summit leaves VA off on NVIDIA's driver.
+  VP9 with 10 bits (profile 2, HDR videos) is decoded on the CPU on Pascal
+  cards: NVDEC gives wrong colours for it there, in GStreamer alone too
+  (Tesla P4, driver 580, GStreamer 1.28.2). VP9 with 8 bits stays on the
+  card. Newer cards were not tried and use NVDEC for both;
+  `SUMMIT_NVIDIA_VP9_8BIT_ONLY=1` puts 10 bits on the CPU there too, `=0`
+  uses NVDEC on Pascal.
 - **WebRTC** uses the same encoders and decoders, and PipeWire for cameras and
   screen sharing (through the desktop portal).
 

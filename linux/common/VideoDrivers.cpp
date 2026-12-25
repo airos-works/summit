@@ -34,6 +34,22 @@ std::string KernelDriver(const char* node)
     return driver;
 }
 
+// Whether a DRM device node is an NVIDIA card of the Pascal generation, by its
+// PCI number: GP102 to GP108 are 0x1b00 to 0x1d7f, GP100 0x15f0 to 0x15ff.
+bool IsPascal(const char* node)
+{
+    struct stat info;
+    if (!node || stat(node, &info) || !S_ISCHR(info.st_mode))
+        return false;
+    char path[64];
+    snprintf(path, sizeof(path), "/sys/dev/char/%u:%u/device/device", major(info.st_rdev), minor(info.st_rdev));
+    g_autofree char* text = nullptr;
+    if (!g_file_get_contents(path, &text, nullptr, nullptr))
+        return false;
+    const auto number = strtoul(text, nullptr, 16);
+    return (number >= 0x1b00 && number <= 0x1d7f) || (number >= 0x15f0 && number <= 0x15ff);
+}
+
 // The lowest-numbered render node: GStreamer's VA plugin names the elements of
 // the first device it finds vah264dec..., and the others varenderD129h264dec...
 std::string FirstRenderNode()
@@ -194,6 +210,11 @@ void ConfigureVideoForDisplay(WPEDisplay* display)
             g_setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", FALSE);
             g_message("Summit: %s is driven by NVIDIA's driver: pages are painted on the CPU (WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paints them on the GPU)", log::Plain(node));
         }
+        // Its decoder gives wrong colours for VP9 with 10 bits on this
+        // generation (#810): the engine leaves those videos to the CPU.
+        // SUMMIT_NVIDIA_VP9_8BIT_ONLY=0 or 1 decides for any card.
+        if (IsPascal(node))
+            g_setenv("SUMMIT_NVIDIA_VP9_8BIT_ONLY", "1", FALSE);
         return;
     }
     if (driver != "nouveau")
