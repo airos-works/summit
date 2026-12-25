@@ -42197,6 +42197,23 @@ index 5523ad633c7627dd79e7b8ae059a393ae4adeb71..3fad0570cb4241b028314687436cb133
      if (reason == ReasonForSuspension::BackForwardCache)
          protect(HTMLVideoElementPictureInPicture::from(*this))->didExitPictureInPicture();
  #endif
+diff --git a/Source/WebCore/html/InputType.cpp b/Source/WebCore/html/InputType.cpp
+index d6550717abc62cd2729473ad7e9a652746d74e15..dfce55b6d8f9d11cf8307860f641d94faf14205b 100644
+--- a/Source/WebCore/html/InputType.cpp
++++ b/Source/WebCore/html/InputType.cpp
+@@ -1034,7 +1034,12 @@ ExceptionOr<void> InputType::applyStep(int count, AnyStepHandling anyStepHandlin
+ 
+     // 10. If either the method invoked was the stepDown() method and value is greater than valueBeforeStepping, or the method invoked was the stepUp()
+     // method and value is less than valueBeforeStepping, then return.
++#if USE(SUMMIT)
++    // Zero is the stepping origin for an empty input, but it isn't a previous value.
++    if (((count < 0 && current < newValue) || (count > 0 && current > newValue)) && !element->value()->isEmpty())
++#else
+     if ((count < 0 && current < newValue) || (count > 0 && current > newValue))
++#endif
+         return { };
+     
+     // 11. Let value as string be the result of running the algorithm to convert a number to a string, as defined for the input element's type attribute's
 diff --git a/Source/WebCore/html/LabelsNodeList.cpp b/Source/WebCore/html/LabelsNodeList.cpp
 index 610feec950ca008375876b9e4e37279380044017..3c172ad48ef43913a9b6351090d451b1efced7dc 100644
 --- a/Source/WebCore/html/LabelsNodeList.cpp
