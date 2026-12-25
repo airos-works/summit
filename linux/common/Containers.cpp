@@ -256,13 +256,16 @@ void Browser::reopenInContainer(Tab& tab, int64_t choice)
     const std::string url = tab.restorableURL();
     const bool pinned = tab.fPinned;
     const std::string pinTarget = tab.fPinTarget;
+    const std::string pinID = tab.fPinID;
     Tab* opened = openInContainer(window, choice, url, &tab, &tab == window.selected());
     if (!opened)
         return;
     // Chosen by the user: a website rule does not move its first page away.
     opened->fRouted = true;
-    if (pinned)
+    if (pinned) {
         setPinned(*opened, true, pinTarget);
+        opened->fPinID = pinID;
+    }
     StripChange quiet(window, {});
     window.closeTabs({ id });
 }

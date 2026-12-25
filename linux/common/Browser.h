@@ -357,6 +357,8 @@ private:
     summit::TabFreezer fFreezer;
     std::string fPinTarget;
     std::string fPinTitle;
+    // Which of the profile's pins it is (#1030, core/Pins.h), empty for none.
+    std::string fPinID;
     // Its own name and icon (#712), and the icon drawn.
     std::string fName, fChosenIcon;
     Icon fDrawnIcon;
@@ -1319,7 +1321,7 @@ private:
         summit::PageRecord page;
         uint32_t container = 0;
         bool pinned = false, cleaned = false;
-        std::string pinTarget, pinTitle, space;
+        std::string pinTarget, pinTitle, pinID, space;
         uint64_t closedSession = 0;
     };
     // The strip before a change (#724), in memory only.
@@ -1328,7 +1330,7 @@ private:
             uint64_t key = 0;
             bool pinned = false, selected = false;
             int64_t group = 0, pinFolder = 0;
-            std::string pinTarget, pinTitle, name, icon, space;
+            std::string pinTarget, pinTitle, pinID, name, icon, space;
         };
         std::vector<Entry> tabs;
         std::vector<TabGroup> groups;

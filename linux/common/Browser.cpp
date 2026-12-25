@@ -3724,6 +3724,7 @@ void Browser::saveSession()
                 ++session.pinned;
                 session.pinTargets.push_back(tab->fOtr ? "" : tab->fPinTarget);
                 session.pinTitles.push_back(tab->fOtr ? "" : tab->fPinTitle);
+                session.pinIDs.push_back(tab->fOtr ? "" : tab->fPinID);
             }
         }
         session.tilings = window->sessionTilings();
@@ -5512,6 +5513,7 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
     tab.fPinned = pinned;
     tab.fPinTarget = pinned && !tab.fOtr ? restoredTarget.value_or(WebActionURL(tab.url())) : "";
     tab.fPinTitle.clear();
+    tab.fPinID.clear();
     // Pinned tabs are the spaces' together; unpinned, in the window's (#685).
     if (!pinned)
         tab.fSpace = window.activeSpace().id;
@@ -5539,6 +5541,8 @@ void Browser::restoreTab(Tab& tab, const summit::WindowSession& saved, size_t in
     if (index < saved.pinned) {
         setPinned(tab, true, saved.PinTarget(index));
         tab.fPinTitle = saved.PinTitle(index);
+        if (index < saved.pinIDs.size())
+            tab.fPinID = saved.pinIDs[index];
     }
     if (index < saved.tabs.size())
         restoreName(tab, saved.tabs[index]);

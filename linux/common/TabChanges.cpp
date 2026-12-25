@@ -164,7 +164,7 @@ Window::StripState Window::stripState() const
     state.tabs.reserve(fTabs.size());
     for (const auto& tab : fTabs)
         state.tabs.push_back({ tab->fStripKey, tab->fPinned, tab.get() == fSelected, tab->fGroup, tab->fPinFolder, tab->fPinTarget, tab->fPinTitle,
-            tab->fName, tab->fChosenIcon, tab->fSpace });
+            tab->fPinID, tab->fName, tab->fChosenIcon, tab->fSpace });
     state.groups = fGroups;
     state.pinFolders = fPinFolders;
     for (const auto& [key, place] : fGone)
@@ -183,6 +183,7 @@ void Window::keepGone(const Tab& tab, uint64_t closedSession)
     place.cleaned = fCleaning;
     place.pinTarget = tab.fPinTarget;
     place.pinTitle = tab.fPinTitle;
+    place.pinID = tab.fPinID;
     place.space = tab.fSpace;
     place.closedSession = closedSession;
     std::erase(fGoneOrder, tab.fStripKey);
@@ -213,6 +214,7 @@ Tab* Window::reopenGone(uint64_t key)
     if (place.pinned) {
         fBrowser->setPinned(tab, true, place.pinTarget);
         tab.fPinTitle = place.pinTitle;
+        tab.fPinID = place.pinID;
     }
     // In its space again (#685).
     if (const auto& space = summit::ResolveSpace(fBrowser->spaces(), place.space).id; spacesOn() && tab.fSpace != space) {
@@ -364,6 +366,7 @@ void Window::applyStrip(const StripState& state)
         if (tab->fPinned != entry.pinned) {
             fBrowser->setPinned(*tab, entry.pinned, entry.pinTarget);
             tab->fPinTitle = entry.pinned ? entry.pinTitle : std::string();
+            tab->fPinID = entry.pinned ? entry.pinID : std::string();
         }
         tab->fGroup = entry.pinned ? 0 : entry.group;
         tab->fPinFolder = entry.pinned ? entry.pinFolder : 0;
