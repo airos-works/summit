@@ -113,6 +113,41 @@ std::string SequenceShortcut(const QKeySequence& sequence)
     return shortcuts::Format(keys);
 }
 
+namespace {
+BrowserWindow* anyWindow()
+{
+    for (auto* widget : QApplication::topLevelWidgets())
+        if (auto* window = qobject_cast<BrowserWindow*>(widget))
+            return window;
+    return nullptr;
+}
+} // namespace
+
+bool hasShortcutRow(std::string_view id)
+{
+    auto* window = anyWindow();
+    return !window || window->hasShortcutCommand(id);
+}
+
+void showShortcutRow(QWidget* pages, std::string_view id)
+{
+    auto* tree = pages->findChild<QTreeWidget*>(QStringLiteral("shortcut-commands"));
+    if (!tree)
+        return;
+    // An older search on the page could hide it.
+    if (auto* search = pages->findChild<QLineEdit*>(QStringLiteral("shortcut-search")))
+        search->clear();
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        auto* item = tree->topLevelItem(i);
+        if (item->data(0, Qt::UserRole).toString().toStdString() != id)
+            continue;
+        tree->setCurrentItem(item);
+        tree->scrollToItem(item, QAbstractItemView::PositionAtCenter);
+        tree->setFocus(Qt::OtherFocusReason);
+        return;
+    }
+}
+
 QWidget* shortcutsPage(QWidget* parent)
 {
     auto* page = new QWidget(parent);
@@ -125,10 +160,12 @@ QWidget* shortcutsPage(QWidget* parent)
     about->setWordWrap(true);
     layout->addWidget(about);
     auto* search = new QLineEdit(page);
+    search->setObjectName(QStringLiteral("shortcut-search"));
     search->setPlaceholderText(QStringLiteral("Search commands or keys"));
     search->setClearButtonEnabled(true);
     layout->addWidget(search);
     auto* tree = new QTreeWidget(page);
+    tree->setObjectName(QStringLiteral("shortcut-commands"));
     tree->setColumnCount(2);
     tree->setHeaderLabels({ QStringLiteral("Command"), QStringLiteral("Keys") });
     tree->setRootIsDecorated(false);
@@ -176,12 +213,8 @@ QWidget* shortcutsPage(QWidget* parent)
     QObject::connect(extensions, &QPushButton::clicked, page, [page] { openExtensionKeys(page); });
 
     // The commands this interface has.
-    BrowserWindow* window = nullptr;
-    for (auto* widget : QApplication::topLevelWidgets())
-        if (auto* candidate = qobject_cast<BrowserWindow*>(widget); candidate && !window)
-            window = candidate;
     for (const auto* command : shortcuts::Editable()) {
-        if (window && !window->hasShortcutCommand(command->id))
+        if (!hasShortcutRow(command->id))
             continue;
         auto* item = new QTreeWidgetItem(tree, { qt(std::string(command->label)), QString() });
         item->setData(0, Qt::UserRole, qt(std::string(command->id)));

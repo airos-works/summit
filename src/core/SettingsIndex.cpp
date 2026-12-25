@@ -1,5 +1,6 @@
 #include "SettingsIndex.h"
 #include "Commands.h"
+#include "Shortcuts.h"
 #include <algorithm>
 
 namespace summit::settings {
@@ -333,10 +334,10 @@ void Split(std::string_view text, char separator, Visit visit)
     }
 }
 
-double Best(std::string_view typed, const Setting& setting, std::string_view row)
+double Best(std::string_view typed, std::string_view label, std::string_view row, std::string_view synonyms)
 {
-    double best = std::max(Scored(typed, setting.label), Scored(typed, row));
-    Split(setting.synonyms, ',', [&](std::string_view synonym) { best = std::max(best, Scored(typed, synonym) * 0.9); });
+    double best = std::max(Scored(typed, label), Scored(typed, row));
+    Split(synonyms, ',', [&](std::string_view synonym) { best = std::max(best, Scored(typed, synonym) * 0.9); });
     return best;
 }
 }
@@ -409,23 +410,38 @@ std::string_view SectionName(std::string_view section)
     return {};
 }
 
-std::vector<Found> Search(std::string_view typed, Platform platform, size_t limit, const std::function<bool(const Setting&)>& shown)
+namespace {
+std::string_view Trimmed(std::string_view typed)
 {
     while (!typed.empty() && typed.front() == ' ') typed.remove_prefix(1);
     while (!typed.empty() && typed.back() == ' ') typed.remove_suffix(1);
+    return typed.size() > 256 ? std::string_view() : typed;
+}
+
+template<class Item>
+void Rank(std::vector<Item>& found, size_t limit)
+{
+    std::stable_sort(found.begin(), found.end(), [](const Item& a, const Item& b) { return a.score > b.score; });
+    if (found.size() > limit) found.resize(limit);
+}
+}
+
+std::vector<Found> Search(std::string_view typed, Platform platform, size_t limit, const std::function<bool(const Setting&)>& shown)
+{
+    typed = Trimmed(typed);
     std::vector<Found> found;
-    if (typed.empty() || typed.size() > 256) return found;
+    if (typed.empty()) return found;
     std::vector<std::string_view> words;
     Split(typed, ' ', [&](std::string_view word) { words.push_back(word); });
     for (const auto& setting : kSettings) {
         if (!(setting.platforms & platform) || (shown && !shown(setting))) continue;
         const auto row = RowOn(setting, platform);
         const auto section = SectionName(SectionOn(setting, platform));
-        double score = Best(typed, setting, row);
+        double score = Best(typed, setting.label, row, setting.synonyms);
         if (score < kWordStartScore && words.size() > 1) {
             // Every word starts one of its words, in any order.
             const bool every = std::all_of(words.begin(), words.end(), [&](std::string_view word) {
-                return Best(word, setting, row) >= kWordStartScore * 0.9 || commands::Score(word, section) >= kWordStartScore;
+                return Best(word, setting.label, row, setting.synonyms) >= kWordStartScore * 0.9 || commands::Score(word, section) >= kWordStartScore;
             });
             if (every) score = std::max(score, kEveryWordScore - setting.label.size());
         }
@@ -433,8 +449,37 @@ std::vector<Found> Search(std::string_view typed, Platform platform, size_t limi
         if (score < kSectionScore && typed.size() > 1 && commands::Score(typed, section) >= kWordStartScore) score = kSectionScore;
         if (score > 0) found.push_back({&setting, score});
     }
-    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.score > b.score; });
-    if (found.size() > limit) found.resize(limit);
+    Rank(found, limit);
     return found;
+}
+
+std::vector<FoundCommand> SearchCommands(std::string_view typed, size_t limit, const std::function<bool(std::string_view)>& shown)
+{
+    typed = Trimmed(typed);
+    std::vector<FoundCommand> found;
+    if (typed.empty()) return found;
+    std::vector<std::string_view> words;
+    Split(typed, ' ', [&](std::string_view word) { words.push_back(word); });
+    for (const auto* command : shortcuts::Editable()) {
+        if (shown && !shown(command->id)) continue;
+        double score = Best(typed, command->label, command->label, command->synonyms);
+        if (score < kWordStartScore && words.size() > 1
+            && std::all_of(words.begin(), words.end(), [&](std::string_view word) {
+                return Best(word, command->label, command->label, command->synonyms) >= kWordStartScore * 0.9;
+            }))
+            score = std::max(score, kEveryWordScore - command->label.size());
+        if (score > 0) found.push_back({command, score});
+    }
+    Rank(found, limit);
+    return found;
+}
+
+std::string FoundText(size_t settings, size_t commands)
+{
+    auto count = [](size_t number, const char* what) { return std::to_string(number) + " " + what + (number == 1 ? "" : "s"); };
+    if (!settings && !commands) return "Nothing found";
+    if (!commands) return count(settings, "setting") + " found";
+    if (!settings) return count(commands, "command") + " found";
+    return count(settings, "setting") + " and " + count(commands, "command") + " found";
 }
 }

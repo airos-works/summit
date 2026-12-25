@@ -5,6 +5,7 @@
 #include "core/FilterListText.h"
 #include "core/OwnConnections.h"
 #include "core/SettingsIndex.h"
+#include "core/Shortcuts.h"
 #include "core/Wording.h"
 #include <algorithm>
 #include <cstdlib>
@@ -281,6 +282,24 @@ int main(int argc, char** argv)
         Expect(si::Search("xqzw", platform).empty() && si::Search("  ", platform).empty(), "nothing for nothing");
         Expect(si::Search("e", platform, 4).size() == 4, "limit");
     }
+    // The commands below them (#1275).
+    auto first = [](std::string_view typed, const std::function<bool(std::string_view)>& shown = {}) {
+        const auto found = si::SearchCommands(typed, 10, shown);
+        return found.empty() ? std::string("(nothing)") : std::string(found.front().command->id);
+    };
+    for (const auto& [typed, id] : std::initializer_list<std::pair<std::string_view, std::string_view>>{
+             {"next space", "next-space"}, {" Next Space ", "next-space"}, {"space next", "next-space"}, {"workspace", "next-space"},
+             {"pip", "picture-in-picture"}, {"new priv", "new-private-window"}, {"print", "print"}})
+        Expect(first(typed) == id, "command for \"" + std::string(typed) + "\": " + first(typed));
+    for (const auto* command : summit::shortcuts::Editable())
+        Expect(first(command->label) == command->id, "command by its name: " + std::string(command->label) + " gave " + first(command->label));
+    Expect(first("next space", [](std::string_view id) { return id != "next-space"; }) != "next-space", "a command without a row is left out");
+    Expect(first("xqzw") == "(nothing)" && first("  ") == "(nothing)" && first(std::string(300, 'a')) == "(nothing)", "no command for nothing");
+    Expect(si::SearchCommands("e", 4).size() == 4, "limit of commands");
+    for (const auto& found : si::SearchCommands("settings", 100))
+        Expect(!summit::commands::OpensPreferences(*found.command), "a row of Preferences is no command: " + std::string(found.command->id));
+    Expect(si::FoundText(0, 0) == "Nothing found" && si::FoundText(1, 0) == "1 setting found" && si::FoundText(0, 2) == "2 commands found"
+        && si::FoundText(2, 1) == "2 settings and 1 command found", "what is found, in words");
     Expect(First("adblock", si::kWindows) == "content-blocking", "Windows: adblock");
     Expect(Lists("filter lists", si::kGNOME, "content-blocking-lists") && !Lists("chat widgets", si::kWindows, "content-blocking-chat"), "only the platform's own settings");
     Expect(si::Search("proxy", si::kGNOME, 20, [](const si::Setting& setting) { return setting.id != "proxy-manual"; }).front().setting->id

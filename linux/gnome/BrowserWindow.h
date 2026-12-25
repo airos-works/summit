@@ -674,6 +674,9 @@ std::string_view CommandAction(std::string_view id);
 // changed nothing), and the page.
 void ApplyShortcuts(GtkApplication*);
 void AddShortcutsPage(AdwDialog*);
+// The row of a command on that page (its button "summit-record" records keys),
+// shown whatever was searched for there; null for none.
+GtkWidget* ShortcutRow(GtkWidget* page, std::string_view command);
 // Its group of the extensions' commands (#952, ExtensionKeys.cpp), and a key
 // press as such a command's keys.
 void AddExtensionKeys(AdwPreferencesPage*);

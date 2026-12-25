@@ -370,6 +370,20 @@ void ApplyShortcuts(GtkApplication* application)
     }
 }
 
+GtkWidget* ShortcutRow(GtkWidget* preferences, std::string_view id)
+{
+    auto* page = static_cast<Page*>(g_object_get_data(G_OBJECT(preferences), "summit-shortcuts"));
+    if (!page)
+        return nullptr;
+    // An older search on the page could hide it.
+    gtk_editable_set_text(GTK_EDITABLE(page->search), "");
+    Refresh(page);
+    for (const auto& [command, row] : page->rows)
+        if (command == id)
+            return row;
+    return nullptr;
+}
+
 void AddShortcutsPage(AdwDialog* dialog)
 {
     auto* preferences = adw_preferences_page_new();
@@ -411,6 +425,7 @@ void AddShortcutsPage(AdwDialog* dialog)
         }
         g_object_set_data(G_OBJECT(row), "summit-clear", clear);
         g_object_set_data(G_OBJECT(row), "summit-reset", reset);
+        g_object_set_data(G_OBJECT(row), "summit-record", record);
         g_signal_connect(record, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer data) {
             Record(static_cast<Page*>(data), static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-id")), GTK_WIDGET(button));
         }), page);

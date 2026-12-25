@@ -1,11 +1,15 @@
 // Summit for GNOME: search in Preferences (#727). core/SettingsIndex knows
 // every setting and other words for it; what matches is listed in place of
-// the pages, and choosing a row goes to the setting and highlights it.
+// the pages, and choosing a row goes to the setting and highlights it. The
+// commands that match follow, and lead to their rows in Shortcuts (#1275).
 #include "Announce.h"
+#include "BrowserWindow.h"
 #include "Preferences.h"
 
 #include "common/Browser.h"
+#include "core/Commands.h"
 #include "core/SettingsIndex.h"
+#include "core/Shortcuts.h"
 
 #include <string>
 #include <vector>
@@ -71,14 +75,20 @@ void Highlight(GtkWidget* widget)
     }, g_object_ref(widget), g_object_unref);
 }
 
+// A setting, or a command's row in Shortcuts.
 struct Goal {
     AdwDialog* dialog;
-    const settings::Setting* setting;
+    const settings::Setting* setting = nullptr;
+    const summit::commands::Command* command = nullptr;
 };
 
-void GoTo(AdwDialog* dialog, const settings::Setting& setting)
+void GoTo(AdwDialog* dialog, const settings::Setting* setting, const summit::commands::Command* command = nullptr)
 {
-    ShowPreferencesPage(dialog, std::string(desktop::preferencesPage(settings::SectionOn(setting, settings::kGNOME))));
+    ShowPreferencesPage(dialog, setting ? std::string(desktop::preferencesPage(settings::SectionOn(*setting, settings::kGNOME))) : "shortcuts");
+    // Takes an older search on that page away: its rows need their places
+    // before one can have the focus.
+    if (auto* page = command ? ShownPreferencesPage(dialog) : nullptr)
+        ShortcutRow(page, command->id);
     // Once the page has slid in (a narrow window's): focus in a page that is
     // not shown yet is lost.
     g_timeout_add_full(G_PRIORITY_DEFAULT, 300, [](gpointer data) -> gboolean {
@@ -87,14 +97,18 @@ void GoTo(AdwDialog* dialog, const settings::Setting& setting)
         if (!page || !gtk_widget_get_mapped(GTK_WIDGET(goal->dialog)))
             return G_SOURCE_REMOVE;
         Match match;
-        FindRow(page, settings::RowOn(*goal->setting, settings::kGNOME), match);
+        if (goal->command)
+            match.widget = ShortcutRow(page, goal->command->id);
+        else
+            FindRow(page, settings::RowOn(*goal->setting, settings::kGNOME), match);
         if (!match.widget)
             return G_SOURCE_REMOVE;
         for (auto* parent = gtk_widget_get_parent(match.widget); parent; parent = gtk_widget_get_parent(parent))
             if (ADW_IS_EXPANDER_ROW(parent))
                 adw_expander_row_set_expanded(ADW_EXPANDER_ROW(parent), TRUE);
         // A row passes the focus to its control, and focus scrolls it into view.
-        if (!gtk_widget_grab_focus(match.widget))
+        auto* record = goal->command ? static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(match.widget), "summit-record")) : nullptr;
+        if (!gtk_widget_grab_focus(record ? record : match.widget))
             gtk_widget_child_focus(match.widget, GTK_DIR_TAB_FORWARD);
         gtk_window_set_focus_visible(GTK_WINDOW(gtk_widget_get_root(match.widget)), TRUE);
         // All of it: a group's first control can be at its top.
@@ -102,11 +116,32 @@ void GoTo(AdwDialog* dialog, const settings::Setting& setting)
             gtk_viewport_scroll_to(GTK_VIEWPORT(viewport), match.widget, nullptr);
         Highlight(match.widget);
         return G_SOURCE_REMOVE;
-    }, new Goal { ADW_DIALOG(g_object_ref(dialog)), &setting }, [](gpointer data) {
+    }, new Goal { ADW_DIALOG(g_object_ref(dialog)), setting, command }, [](gpointer data) {
         auto* goal = static_cast<Goal*>(data);
         g_object_unref(goal->dialog);
         delete goal;
     });
+}
+
+// A name with a line below it, and what a screen reader says for both.
+GtkWidget* AddResult(GtkListBox* list, const std::string& name, const std::string& below, const std::string& spoken)
+{
+    auto* lines = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    for (const std::string& text : { name, below }) {
+        auto* label = gtk_label_new(text.c_str());
+        gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_box_append(GTK_BOX(lines), label);
+    }
+    gtk_widget_add_css_class(gtk_widget_get_last_child(lines), "caption");
+    gtk_widget_add_css_class(gtk_widget_get_last_child(lines), "dim-label");
+    gtk_widget_set_margin_top(lines, 6);
+    gtk_widget_set_margin_bottom(lines, 6);
+    auto* row = gtk_list_box_row_new();
+    gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), lines);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(row), GTK_ACCESSIBLE_PROPERTY_LABEL, spoken.c_str(), -1);
+    gtk_list_box_append(list, row);
+    return row;
 }
 
 void ShowResults(GtkEditable* entry, GtkWidget* stack)
@@ -118,30 +153,25 @@ void ShowResults(GtkEditable* entry, GtkWidget* stack)
         [](const settings::Setting& setting) { return !desktop::Browser::shared().settingHidden(setting.id); });
     for (const auto& result : found) {
         const std::string page(settings::SectionName(desktop::preferencesPage(settings::SectionOn(*result.setting, settings::kGNOME))));
-        auto* lines = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-        for (const std::string& text : { std::string(result.setting->label), page }) {
-            auto* label = gtk_label_new(text.c_str());
-            gtk_label_set_wrap(GTK_LABEL(label), TRUE);
-            gtk_label_set_xalign(GTK_LABEL(label), 0);
-            gtk_box_append(GTK_BOX(lines), label);
-        }
-        gtk_widget_add_css_class(gtk_widget_get_last_child(lines), "caption");
-        gtk_widget_add_css_class(gtk_widget_get_last_child(lines), "dim-label");
-        gtk_widget_set_margin_top(lines, 6);
-        gtk_widget_set_margin_bottom(lines, 6);
-        auto* row = gtk_list_box_row_new();
-        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), lines);
-        gtk_accessible_update_property(GTK_ACCESSIBLE(row), GTK_ACCESSIBLE_PROPERTY_LABEL,
-            (std::string(result.setting->label) + ", " + page).c_str(), -1);
+        const std::string name(result.setting->label);
+        auto* row = AddResult(list, name, page, name + ", " + page);
         g_object_set_data(G_OBJECT(row), "summit-setting", const_cast<settings::Setting*>(result.setting));
-        gtk_list_box_append(list, row);
     }
+    const auto commands = settings::SearchCommands(typed, 10, [](std::string_view id) { return !CommandAction(id).empty(); });
+    for (const auto& result : commands) {
+        const std::string name(result.command->label);
+        const auto keys = summit::shortcuts::ShortcutFor(desktop::Browser::shared().profile().shortcuts, result.command->id);
+        const std::string shown = keys.empty() ? "No keys" : ShortcutLabel(keys);
+        auto* row = AddResult(list, name, shown, name + ", command, " + shown);
+        g_object_set_data(G_OBJECT(row), "summit-command", const_cast<summit::commands::Command*>(result.command));
+    }
+    // They were made as the rows came in, before it was known which are commands.
+    gtk_list_box_invalidate_headers(list);
+    const bool nothing = found.empty() && commands.empty();
     const bool blank = typed.find_first_not_of(' ') == std::string::npos;
-    gtk_stack_set_visible_child_name(GTK_STACK(stack), blank ? "pages" : found.empty() ? "none" : "results");
+    gtk_stack_set_visible_child_name(GTK_STACK(stack), blank ? "pages" : nothing ? "none" : "results");
     if (!blank)
-        Announce(GTK_ACCESSIBLE(entry), found.empty() ? "No settings found"
-            : (std::to_string(found.size()) + (found.size() == 1 ? " setting found" : " settings found")).c_str(),
-            GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+        Announce(GTK_ACCESSIBLE(entry), settings::FoundText(found.size(), commands.size()).c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
 }
 
 void OpenSearch(AdwDialog* dialog, const std::string& typed)
@@ -171,7 +201,7 @@ void ShowSetting(AdwDialog* dialog, const std::string& id)
             return G_SOURCE_REMOVE;
         if (!page || !gtk_widget_get_mapped(GTK_WIDGET(goal->dialog)) || gtk_widget_get_height(GTK_WIDGET(goal->dialog)) <= 0)
             return G_SOURCE_CONTINUE;
-        GoTo(goal->dialog, *goal->setting);
+        GoTo(goal->dialog, goal->setting);
         return G_SOURCE_REMOVE;
     }, new Goal { ADW_DIALOG(g_object_ref(dialog)), setting }, [](gpointer data) {
         auto* goal = static_cast<Goal*>(data);
@@ -184,8 +214,8 @@ void AddPreferencesSearch(AdwDialog* dialog)
 {
     auto* sidebar = ADW_TOOLBAR_VIEW(PreferencesSidebar(dialog));
     auto* entry = gtk_search_entry_new();
-    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(entry), "Search settings");
-    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Search settings", -1);
+    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(entry), "Search settings and commands");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Search settings and commands", -1);
     gtk_widget_set_margin_start(entry, 12);
     gtk_widget_set_margin_end(entry, 12);
     gtk_widget_set_margin_bottom(entry, 6);
@@ -195,13 +225,27 @@ void AddPreferencesSearch(AdwDialog* dialog)
     auto* list = gtk_list_box_new();
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_NONE);
     gtk_widget_add_css_class(list, "navigation-sidebar");
-    gtk_accessible_update_property(GTK_ACCESSIBLE(list), GTK_ACCESSIBLE_PROPERTY_LABEL, "Settings found", -1);
+    gtk_list_box_set_header_func(GTK_LIST_BOX(list), [](GtkListBoxRow* row, GtkListBoxRow* before, gpointer) {
+        const bool first = g_object_get_data(G_OBJECT(row), "summit-command") && (!before || !g_object_get_data(G_OBJECT(before), "summit-command"));
+        GtkWidget* title = nullptr;
+        if (first) {
+            title = gtk_label_new("Commands");
+            gtk_label_set_xalign(GTK_LABEL(title), 0);
+            gtk_widget_add_css_class(title, "heading");
+            gtk_widget_set_margin_start(title, 12);
+            gtk_widget_set_margin_top(title, 12);
+            gtk_widget_set_margin_bottom(title, 6);
+        }
+        gtk_list_box_row_set_header(row, title);
+    }, nullptr, nullptr);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(list), GTK_ACCESSIBLE_PROPERTY_LABEL, "Settings and commands found", -1);
     g_signal_connect(list, "row-activated", G_CALLBACK(+[](GtkListBox*, GtkListBoxRow* row, AdwDialog* dialog) {
         auto* setting = static_cast<const settings::Setting*>(g_object_get_data(G_OBJECT(row), "summit-setting"));
+        auto* command = static_cast<const summit::commands::Command*>(g_object_get_data(G_OBJECT(row), "summit-command"));
         // Which takes the results, and the row with them, away.
         gtk_editable_set_text(GTK_EDITABLE(g_object_get_data(G_OBJECT(dialog), kSearch)), "");
-        if (setting)
-            GoTo(dialog, *setting);
+        if (setting || command)
+            GoTo(dialog, setting, command);
     }), dialog);
     auto* scroller = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
@@ -209,7 +253,7 @@ void AddPreferencesSearch(AdwDialog* dialog)
     auto* none = adw_status_page_new();
     gtk_widget_add_css_class(none, "compact");
     adw_status_page_set_icon_name(ADW_STATUS_PAGE(none), "system-search-symbolic");
-    adw_status_page_set_title(ADW_STATUS_PAGE(none), "No Settings Found");
+    adw_status_page_set_title(ADW_STATUS_PAGE(none), "Nothing Found");
     adw_status_page_set_description(ADW_STATUS_PAGE(none), "Try another word");
     auto* stack = gtk_stack_new();
     auto* pages = g_object_ref(adw_toolbar_view_get_content(sidebar));
