@@ -24,6 +24,14 @@ FORTIFIED = DEPS | {ENGINE, "libWPEWebDriver.so", "libsummit.so", "libtor.so"}
 MODULES = {"libWPEInjectedBundle.so", "libgioopenssl.so", "libgstcoreelements.so", "libgstgio.so",
            "libgstplayback.so", "libgstandroidmedia.so"}
 
+# Libraries that Android offers to apps and that Summit could ship a copy of. Its copy has another name (libZ.so), so
+# that both never work on the same memory (#508, #1141). The tor program runs in a process of its own.
+OFFERED = {"libz.so", "libicu.so", "libicuuc.so", "libicui18n.so"}
+# The rest of what a library may ask Android for (/system/etc/public.libraries.txt).
+SYSTEM = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libEGL.so", "libGLESv1_CM.so", "libGLESv2.so",
+          "libGLESv3.so", "libOpenSLES.so", "libOpenMAXAL.so", "libmediandk.so", "libjnigraphics.so", "libaaudio.so",
+          "libcamera2ndk.so", "libvulkan.so", "libnativewindow.so", "libstdc++.so", "libsync.so", "libbinder_ndk.so"}
+
 # A text only Summit's last patch of the plugin has (cerbero-recipes/
 # gst-plugins-bad-1.0). The engine must not ship with an older one (#811, #836).
 PATCHED_PLUGIN = ("libgstandroidmedia.so", b"gst_gl_display_egl_set_foreign")
@@ -76,12 +84,21 @@ def check_manifest(apk, play_bundle=None):
                     yield f"Play bundle contains a side-load installer declaration in {name}"
 
 
-def check_library(path, arm64):
+def check_library(path, arm64, shipped):
     info = subprocess.check_output(["readelf", "-Wldn", path], text=True)
     if path.name == ENGINE and "[libZ.so]" not in info:
         yield "engine does not use the bundled zlib"
     if path.name == "libZ.so" and "[libZ.so]" not in info:
         yield "incorrect bundled zlib SONAME"
+    if path.name in OFFERED:
+        yield "has the name of one of Android's own libraries"
+    needed = set(re.findall(r"\(NEEDED\).*\[(.+)\]", info))
+    if path.name != "libtor.so":
+        for name in sorted(needed & OFFERED):
+            yield f"needs Android's {name}"
+    # Summit would not start, or lose what the library is for.
+    for name in sorted(needed - shipped - SYSTEM - OFFERED):
+        yield f"needs {name}, which is neither in the APK nor offered by Android"
     if path.name == PATCHED_PLUGIN[0] and PATCHED_PLUGIN[1] not in path.read_bytes():
         yield "built without Summit's GStreamer patches"
     if "GNU_RELRO" not in info or "BIND_NOW" not in info:
@@ -121,6 +138,7 @@ def main():
         for name in sorted(required.difference(apk.namelist())):
             errors.append(f"missing {name}")
         count = 0
+        shipped = {Path(name).name for name in apk.namelist() if name.startswith(f"lib/{args.abi}/")}
         for name in apk.namelist():
             if name.startswith("assets/") and name.endswith(".so"):
                 errors.append(f"executable module shipped as an asset: {name}")
@@ -130,7 +148,7 @@ def main():
             path = Path(directory) / Path(name).name
             with apk.open(name) as src, path.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
-            errors.extend(f"{name}: {error}" for error in check_library(path, args.abi == "arm64-v8a"))
+            errors.extend(f"{name}: {error}" for error in check_library(path, args.abi == "arm64-v8a", shipped))
             path.unlink()
             count += 1
     if errors:

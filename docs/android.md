@@ -116,6 +116,8 @@ build produces one APK per staged ABI.
   `lib*.so` files. It also stages Cerbero's zlib as `libZ.so` and updates
   the engine and plugin references to it. Otherwise Android can satisfy
   those references with an already loaded system `libz.so` (#508).
+  The app's build (`checkNativeLibraries`) and `check-hardening.py` refuse
+  a library that asks for the system's copy (#1141).
   Direct HLS and DASH use the `hls` and `dash` plugins with playbin (#699).
   WebKit disables adaptivedemux2 because it handles network requests itself.
   The Android MediaCodec plugin accepts raw AAC and codec data. The

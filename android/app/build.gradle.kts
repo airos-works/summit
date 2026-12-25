@@ -1,3 +1,6 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
@@ -93,6 +96,51 @@ kotlin {
     jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
   }
 }
+
+// Android offers some of its own libraries to apps, and an already loaded one is used in place of ours of the same name.
+// Summit ships its own zlib under another name (libZ.so, tools/android/stage-engine.py). A library that asks for
+// Android's copy puts both in one process, and one then works on memory that the other laid out (#508, #1141).
+// This looks at what is staged, so it also covers a library that was put there by hand.
+abstract class CheckNativeLibraries : DefaultTask() {
+  @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val libraries: ConfigurableFileCollection
+
+  // The names in a library's dynamic section: what it needs (1) and its own (14).
+  private fun names(file: File): Map<Long, List<String>> {
+    val elf = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+    if (elf.limit() < 64 || elf.getInt(0) != 0x464c457f || elf.get(4).toInt() != 2) throw GradleException("$file is not a 64-bit library")
+    val headers = (0 until elf.getShort(56)).map { elf.getLong(32).toInt() + it * elf.getShort(54) }
+    val dynamic = headers.firstOrNull { elf.getInt(it) == 2 } ?: return emptyMap()
+    val start = elf.getLong(dynamic + 8).toInt()
+    val entries = (0 until (elf.getLong(dynamic + 32) / 16).toInt())
+      .map { elf.getLong(start + it * 16) to elf.getLong(start + it * 16 + 8) }.takeWhile { it.first != 0L }
+    val address = entries.first { it.first == 5L }.second
+    val load = headers.first { elf.getInt(it) == 1 && address - elf.getLong(it + 16) in 0 until elf.getLong(it + 32) }
+    val strings = (address - elf.getLong(load + 16) + elf.getLong(load + 8)).toInt()
+    return entries.filter { it.first == 1L || it.first == 14L }.groupBy({ it.first }) { (_, offset) ->
+      val from = strings + offset.toInt()
+      String(elf.array(), from, generateSequence(from) { it + 1 }.first { elf.get(it).toInt() == 0 } - from)
+    }
+  }
+
+  @TaskAction
+  fun check() {
+    // /system/etc/public.libraries.txt, those that Summit could ship a copy of. libtor.so is a program of its own.
+    val offered = setOf("libz.so", "libicu.so", "libicuuc.so", "libicui18n.so")
+    val wrong = libraries.files.filter { it.extension == "so" }.sorted().flatMap { file ->
+      val names = names(file)
+      val own = (names[14L].orEmpty() + file.name).filter { it in offered }.distinct().map { "$file is called $it, as Android's own" }
+      val needed = if (file.name == "libtor.so") emptyList() else names[1L].orEmpty().filter { it in offered }
+      own + needed.map { "$file needs Android's $it" }
+    }
+    if (wrong.isNotEmpty()) throw GradleException(wrong.joinToString("\n") + "\nStage it with tools/android/stage-engine.py, which gives our copy a name of its own.")
+  }
+}
+
+val checkNativeLibraries = tasks.register<CheckNativeLibraries>("checkNativeLibraries") {
+  for (folder in listOf("app/src/main/jniLibs", "wpeview/src/main/jniLibs", "wpeview/src/main/cpp/imported"))
+    libraries.from(rootProject.fileTree(folder) { include("**/*.so") })
+}
+tasks.named("preBuild") { dependsOn(checkNativeLibraries) }
 
 // The content blocker's built-in lists, scriptlets and scripts (resources/content-blocker, as air/OS's Summit.rdef
 // imports them), as assets under content-blocker/ (ContentBlockerJni.cpp reads them); and link privacy's built-in lists
