@@ -3146,7 +3146,8 @@ void BrowserWindow::tilingChanged()
 
 summit::TileRect BrowserWindow::tileAreaRect() const
 {
-    if (m_tiles->width() <= 1) {
+    // (Not laid out before it is shown for the first time.)
+    if (m_stack->currentWidget() != m_tiles || m_tiles->width() <= 1) {
         const float margin = summit::kTileMargin;
         return { margin, margin, static_cast<float>(m_stack->width() - 1) - margin, static_cast<float>(m_stack->height() - 1) - margin };
     }
