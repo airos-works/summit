@@ -27896,10 +27896,10 @@ index 0000000000000000000000000000000000000000..43cd9b632c707093072857bae227c055
 +};
 diff --git a/Source/WebCore/Modules/webbluetooth/BluetoothDevice.cpp b/Source/WebCore/Modules/webbluetooth/BluetoothDevice.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..941a5bfac1fc91922f0304d125e44b2f4081a382
+index 0000000000000000000000000000000000000000..0859640087ea8c270a04bc5edc167b0c6e9471ad
 --- /dev/null
 +++ b/Source/WebCore/Modules/webbluetooth/BluetoothDevice.cpp
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,157 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#if ENABLE(WEB_BLUETOOTH)
@@ -27915,6 +27915,10 @@ index 0000000000000000000000000000000000000000..941a5bfac1fc91922f0304d125e44b2f
 +#include "JSDOMPromiseDeferred.h"
 +#include "JSBluetoothRemoteGATTServer.h"
 +#include <wtf/TZoneMallocInlines.h>
++
++#if USE(SUMMIT)
++#include "SummitPageFreezing.h"
++#endif
 +namespace WebCore {
 +WTF_MAKE_TZONE_ALLOCATED_IMPL(BluetoothDevice);
 +Ref<BluetoothDevice> BluetoothDevice::create(Document& document, Bluetooth& bluetooth, Ref<JSON::Object>&& data)
@@ -27922,8 +27926,18 @@ index 0000000000000000000000000000000000000000..941a5bfac1fc91922f0304d125e44b2f
 +    auto result = adoptRef(*new BluetoothDevice(document, bluetooth, WTF::move(data))); result->suspendIfNeeded(); return result;
 +}
 +BluetoothDevice::BluetoothDevice(Document& document, Bluetooth& bluetooth, Ref<JSON::Object>&& data)
-+    : ActiveDOMObject(&document), m_id(data->getString("id"_s)), m_name(data->getString("name"_s)), m_bluetooth(bluetooth), m_timer(*this, &BluetoothDevice::poll) { }
-+BluetoothDevice::~BluetoothDevice() = default;
++    : ActiveDOMObject(&document), m_id(data->getString("id"_s)), m_name(data->getString("name"_s)), m_bluetooth(bluetooth), m_timer(*this, &BluetoothDevice::poll)
++{
++#if USE(SUMMIT)
++    summitNoteLiveObject(*this, "device"_s);
++#endif
++}
++BluetoothDevice::~BluetoothDevice()
++{
++#if USE(SUMMIT)
++    summitForgetLiveObject(*this);
++#endif
++}
 +Document* BluetoothDevice::document() const { return dynamicDowncast<Document>(scriptExecutionContext()); }
 +Ref<BluetoothRemoteGATTServer> BluetoothDevice::gatt()
 +{
@@ -29296,10 +29310,10 @@ index 0000000000000000000000000000000000000000..cbbbb09f5095157574bb719e92707aff
 +};
 diff --git a/Source/WebCore/Modules/webhid/HIDDevice.cpp b/Source/WebCore/Modules/webhid/HIDDevice.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..31bacf1e007ddc0921782c00c67c08384da7158f
+index 0000000000000000000000000000000000000000..54b53aecdee000139f5bf874f0571745134b581e
 --- /dev/null
 +++ b/Source/WebCore/Modules/webhid/HIDDevice.cpp
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,252 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#if ENABLE(WEBUSB)
@@ -29317,6 +29331,10 @@ index 0000000000000000000000000000000000000000..31bacf1e007ddc0921782c00c67c0838
 +#include <JavaScriptCore/ObjectConstructor.h>
 +#include <JavaScriptCore/TopExceptionScope.h>
 +#include <wtf/TZoneMallocInlines.h>
++
++#if USE(SUMMIT)
++#include "SummitPageFreezing.h"
++#endif
 +
 +namespace WebCore {
 +WTF_MAKE_TZONE_ALLOCATED_IMPL(HIDDevice);
@@ -29337,8 +29355,16 @@ index 0000000000000000000000000000000000000000..31bacf1e007ddc0921782c00c67c0838
 +        m_collections = collections->toJSONString();
 +    else
 +        m_collections = "[]"_s;
++#if USE(SUMMIT)
++    summitNoteLiveObject(*this, "device"_s);
++#endif
 +}
-+HIDDevice::~HIDDevice() = default;
++HIDDevice::~HIDDevice()
++{
++#if USE(SUMMIT)
++    summitForgetLiveObject(*this);
++#endif
++}
 +Document* HIDDevice::document() const { return dynamicDowncast<Document>(scriptExecutionContext()); }
 +
 +static uint16_t number(const JSON::Object& data, ASCIILiteral key)
@@ -29862,10 +29888,10 @@ index 0000000000000000000000000000000000000000..8c1d0ac4baf5a83835b37aedb54dd1a9
 +};
 diff --git a/Source/WebCore/Modules/webusb/USB.cpp b/Source/WebCore/Modules/webusb/USB.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9146ecb3951dc85b59329316d4a89fbe730ef807
+index 0000000000000000000000000000000000000000..3dc8ce3a281325d57713be6d2e797423ed1c7654
 --- /dev/null
 +++ b/Source/WebCore/Modules/webusb/USB.cpp
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,276 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#if ENABLE(WEBUSB)
@@ -29889,6 +29915,10 @@ index 0000000000000000000000000000000000000000..9146ecb3951dc85b59329316d4a89fbe
 +#include "USBConnectionEvent.h"
 +#include <wtf/TZoneMallocInlines.h>
 +
++#if USE(SUMMIT)
++#include "SummitPageFreezing.h"
++#endif
++
 +namespace WebCore {
 +WTF_MAKE_TZONE_ALLOCATED_IMPL(USB);
 +WTF_MAKE_TZONE_ALLOCATED_IMPL(USBConnectionEvent);
@@ -29900,8 +29930,18 @@ index 0000000000000000000000000000000000000000..9146ecb3951dc85b59329316d4a89fbe
 +    return result;
 +}
 +USB::USB(Document& document)
-+    : ActiveDOMObject(&document), m_pollTimer(*this, &USB::pollDevices) { }
-+USB::~USB() = default;
++    : ActiveDOMObject(&document), m_pollTimer(*this, &USB::pollDevices)
++{
++#if USE(SUMMIT)
++    summitNoteLiveObject(*this, "device"_s);
++#endif
++}
++USB::~USB()
++{
++#if USE(SUMMIT)
++    summitForgetLiveObject(*this);
++#endif
++}
 +Document* USB::document() const { return dynamicDowncast<Document>(scriptExecutionContext()); }
 +
 +static ExceptionCode errorCode(const String& name)
@@ -55838,10 +55878,10 @@ index 025d300f4d7bcdb7b6b9907c9af5a7f9d61e761a..11a1957a96d524df073e5497673dcfa2
  
 diff --git a/Source/WebCore/page/SummitPageFreezing.cpp b/Source/WebCore/page/SummitPageFreezing.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac1f8bb37e
+index 0000000000000000000000000000000000000000..814ca07acf120591e7c33390850d96a4ed96e3bd
 --- /dev/null
 +++ b/Source/WebCore/page/SummitPageFreezing.cpp
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,347 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -55851,11 +55891,15 @@ index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac
 +
 +#include "ActiveDOMObject.h"
 +#include "AnimationTimelinesController.h"
++#include "CachedResource.h"
++#include "CachedResourceLoader.h"
 +#include "ContextDestructionObserverInlines.h"
 +#include "Document.h"
 +#include "DocumentLoader.h"
 +#include "DocumentPage.h"
++#include "DocumentResourceLoader.h"
 +#include "Event.h"
++#include "FormData.h"
 +#include "FrameDestructionObserverInlines.h"
 +#include "FrameLoader.h"
 +#include "FrameTree.h"
@@ -55865,8 +55909,12 @@ index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac
 +#include "Page.h"
 +#include "PageInspectorController.h"
 +#include "Settings.h"
++#include "SubresourceLoader.h"
++#include <cstdlib>
++#include <cstring>
 +#include <wtf/HashMap.h>
 +#include <wtf/MainThread.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/NeverDestroyed.h>
 +#include <wtf/RunLoop.h>
 +#include <wtf/WeakHashMap.h>
@@ -55890,6 +55938,60 @@ index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac
 +{
 +    static NeverDestroyed<WeakHashMap<Page, FrozenState>> pages;
 +    return pages;
++}
++
++// A hidden page that keeps loading (summit#801): adverts that fetch each other
++// kept some awake for good. After a while, loads that nobody waits for no longer
++// count.
++struct EndlessLoading {
++    WeakPtr<Document, WeakPtrImplWithEventTargetData> document;
++    MonotonicTime since;
++    bool ignored { false };
++};
++
++WeakHashMap<Page, EndlessLoading>& endlessLoading()
++{
++    static NeverDestroyed<WeakHashMap<Page, EndlessLoading>> pages;
++    return pages;
++}
++
++constexpr Seconds loadingAfterLoadEvent = 3_min;
++constexpr Seconds loadingBeforeLoadEvent = 10_min;
++constexpr Seconds requestLeftOpen = 10_s;
++constexpr uint64_t largeTransfer = 256 * 1024;
++
++// SUMMIT_FREEZE_ENDLESS_LOADING=0: any load keeps a page awake, as before.
++bool freezesEndlessLoading()
++{
++    static const bool freezes = [] {
++        const char* value = getenv("SUMMIT_FREEZE_ENDLESS_LOADING");
++        return !value || strcmp(value, "0");
++    }();
++    return freezes;
++}
++
++// An upload, or a file a script downloads: it stops half way when the scripts
++// that take it up piece by piece do. And a request a script leaves open until
++// there is news (mail, chat). Media do not count: players stop too.
++bool isWaitedFor(Document& document, MonotonicTime now)
++{
++    Ref resourceLoader = document.cachedResourceLoader();
++    for (auto& resource : resourceLoader->allCachedResources().values()) {
++        if (!resource || !resource->isLoading() || resource->type() == CachedResource::Type::MediaResource)
++            continue;
++        RefPtr loader = resource->loader();
++        if (!loader)
++            continue;
++        if (RefPtr body = loader->request().httpBody(); body && body->lengthInBytes() >= largeTransfer)
++            return true;
++        if (resource->type() != CachedResource::Type::RawResource)
++            continue;
++        if (now - loader->loadTiming().startTime() >= requestLeftOpen)
++            return true;
++        if (resource->encodedSize() >= largeTransfer || loader->response().expectedContentLength() >= static_cast<long long>(largeTransfer))
++            return true;
++    }
++    return false;
 +}
 +
 +const AtomString& freezeEventName()
@@ -55978,6 +56080,55 @@ index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac
 +        liveObjects().remove(&object);
 +}
 +
++static bool keepsAwakeByLoading(Page& page)
++{
++    auto now = MonotonicTime::now();
++    bool loading = false;
++    bool waitedFor = false;
++    for (RefPtr frame = page.mainFrame(); frame; frame = frame->tree().traverseNext()) {
++        RefPtr localFrame = dynamicDowncast<LocalFrame>(*frame);
++        if (!localFrame || !localFrame->loader().isLoading())
++            continue;
++        loading = true;
++        if (RefPtr document = localFrame->document(); document && isWaitedFor(*document, now))
++            waitedFor = true;
++    }
++    if (!loading) {
++        // (That the page went on for too long is remembered: it does so again
++        // at the next wake.)
++        if (auto found = endlessLoading().find(page); found != endlessLoading().end() && !found->value.ignored)
++            endlessLoading().remove(page);
++        return false;
++    }
++    if (!freezesEndlessLoading())
++        return true;
++
++    RefPtr mainFrame = page.localMainFrame();
++    RefPtr document = mainFrame ? mainFrame->document() : nullptr;
++    if (!document) {
++        // The main frame is in another process: no telling how far it is.
++        return true;
++    }
++    RefPtr documentLoader = mainFrame->loader().documentLoader();
++    if (mainFrame->loader().provisionalDocumentLoader() || !documentLoader || documentLoader->isLoadingMainResource() || document->parsing())
++        return true;
++
++    auto& entry = endlessLoading().ensure(page, [&] {
++        return EndlessLoading { *document, now, false };
++    }).iterator->value;
++    if (entry.document != document.get())
++        entry = { *document, now, false };
++    if (waitedFor) {
++        // Counts anew from its end.
++        entry.since = now;
++        entry.ignored = false;
++        return true;
++    }
++    if (!entry.ignored && now - entry.since >= (document->loadEventFinished() ? loadingAfterLoadEvent : loadingBeforeLoadEvent))
++        entry.ignored = true;
++    return !entry.ignored;
++}
++
 +ASCIILiteral summitFreezeBlocker(Page& page)
 +{
 +    // Shown meanwhile (the browser asked while it was hidden).
@@ -55993,11 +56144,8 @@ index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac
 +        return "automation"_s;
 +    if (page.inspectorController().hasLocalFrontend() || page.inspectorController().hasRemoteFrontend())
 +        return "inspector"_s;
-+    for (RefPtr frame = page.mainFrame(); frame; frame = frame->tree().traverseNext()) {
-+        RefPtr localFrame = dynamicDowncast<LocalFrame>(*frame);
-+        if (localFrame && localFrame->loader().isLoading())
-+            return "loading"_s;
-+    }
++    if (keepsAwakeByLoading(page))
++        return "loading"_s;
 +    for (auto& [object, kind] : liveObjects()) {
 +        RefPtr document = dynamicDowncast<Document>(object->scriptExecutionContext());
 +        if (document && document->page() == &page && object->hasPendingActivity())
@@ -56083,10 +56231,10 @@ index 0000000000000000000000000000000000000000..fa269303400e3f369f504b99153035ac
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebCore/page/SummitPageFreezing.h b/Source/WebCore/page/SummitPageFreezing.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..3359daac88542501eca2a5627f93a9c80f481f96
+index 0000000000000000000000000000000000000000..3d4aa9f266dd8a6589e70e05ebdf6e2314d4820d
 --- /dev/null
 +++ b/Source/WebCore/page/SummitPageFreezing.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,60 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -56112,14 +56260,19 @@ index 0000000000000000000000000000000000000000..3359daac88542501eca2a5627f93a9c8
 +// they are live (ActiveDOMObject::hasPendingActivity()): "websocket",
 +// "webtransport", "webrtc", "eventsource", "xhr" (a request on its way, with
 +// listeners: an upload), "indexeddb" (a transaction not finished), "lock" (a
-+// Web Lock held or asked for). Their constructors and destructors call these.
++// Web Lock held or asked for), "device" (an open HID or Bluetooth device, or
++// WebUSB in use). Their constructors and destructors call these.
 +WEBCORE_EXPORT void summitNoteLiveObject(ActiveDOMObject&, ASCIILiteral kind);
 +WEBCORE_EXPORT void summitForgetLiveObject(ActiveDOMObject&);
 +
 +// Why the page cannot be frozen now: one of the kinds above, "audio",
 +// "capture", "automation" (WebDriver), "inspector" (Web Inspector is
 +// connected), "loading" (a frame loads its document or resources); null
-+// when it can.
++// when it can. A page that keeps loading small things is not kept awake by them
++// for good: asked again some minutes later (three after its load event, ten
++// without one) they no longer count, until it has another document. The main
++// document itself, uploads, larger downloads by scripts and requests a script
++// has left open for ten seconds or more always count.
 +WEBCORE_EXPORT ASCIILiteral summitFreezeBlocker(Page&);
 +// Freezes the page unless summitFreezeBlocker() names a reason, which it
 +// returns (null: frozen, or it was already).
