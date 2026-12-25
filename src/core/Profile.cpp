@@ -1480,6 +1480,8 @@ static std::string SiteHost(const std::string& input, bool foldWWW)
     if (!text.empty() && text.front() != '[') text = text.substr(0, text.find(':'));
     else if (const size_t close = text.find(']'); close != std::string::npos) text.erase(close + 1);
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
+    // "example.com." names the same host: a site's choices go for both.
+    if (foldWWW) text.erase(text.find_last_not_of('.') + 1);
     if (foldWWW && text.rfind("www.", 0) == 0 && text.size() > 4) text.erase(0, 4);
     return HostName(text) ? text : std::string();
 }
