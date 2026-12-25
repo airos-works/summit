@@ -1,0 +1,676 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] androidmedia: a decoder survives a seek, and gives its codec back
+
+A decoder that was set up while a seek still flushed could not negotiate GL
+memory. Its first picture then ended the output with an error, the input did
+not hear of it and waited for a free buffer without end, and the page stood
+still. It is set up with the next frame now, an output format that comes in a
+flush is taken with the next picture, and the flow result is always kept.
+
+MediaCodec was used from two threads: it was flushed while a frame was put
+in, and a picture from before a flush could give back a buffer that belonged
+to another one by then. The output loop ends first now, and such pictures
+leave the codec alone.
+
+After a final error the codec is released at once. Before, it was held until
+the page dropped the video, and all apps share a few of them.
+---
+--- a/sys/androidmedia/gstamcvideodec.c
++++ b/sys/androidmedia/gstamcvideodec.c
+@@ -245,6 +245,11 @@ static gboolean gst_amc_video_dec_src_qu
+     GstQuery * query);
+ 
+ static GstFlowReturn gst_amc_video_dec_drain (GstAmcVideoDec * self);
++static void gst_amc_video_dec_loop_once (GstAmcVideoDec * self);
++static GstFlowReturn gst_amc_video_dec_decode_frame (GstVideoDecoder * decoder,
++    GstVideoCodecFrame * frame);
++static gboolean gst_amc_video_dec_configure (GstVideoDecoder * decoder,
++    GstVideoCodecState * state);
+ static gboolean gst_amc_video_dec_check_codec_config (GstAmcVideoDec * self);
+ static void
+ gst_amc_video_dec_on_frame_available (GstAmcSurfaceTexture * texture,
+@@ -441,6 +446,8 @@ gst_amc_video_dec_init (GstAmcVideoDec *
+   g_mutex_init (&self->drain_lock);
+   g_cond_init (&self->drain_cond);
+ 
++  g_mutex_init (&self->release_lock);
++
+   g_mutex_init (&self->gl_lock);
+   g_cond_init (&self->gl_cond);
+ 
+@@ -466,12 +473,102 @@ gst_amc_video_dec_open (GstVideoDecoder
+   self->started = FALSE;
+   self->flushing = TRUE;
+   self->codec_lost = FALSE;
++  self->codec_failed = FALSE;
++  self->codec_serial++;
+ 
+   GST_DEBUG_OBJECT (self, "Opened decoder");
+ 
+   return TRUE;
+ }
+ 
++/* Call it before the codec is flushed, stopped or released, when the srcpad
++ * loop has ended: the GL thread gives no buffer back to the codec after it. */
++static void
++gst_amc_video_dec_invalidate_gl_frames (GstAmcVideoDec * self)
++{
++  g_mutex_lock (&self->gl_lock);
++  self->gl_invalid_frame_count = self->gl_pushed_frame_count;
++  g_mutex_unlock (&self->gl_lock);
++}
++
++static void
++gst_amc_video_dec_release_codec (GstAmcVideoDec * self)
++{
++  GError *err = NULL;
++
++  g_mutex_lock (&self->release_lock);
++  if (self->codec) {
++    gst_amc_codec_release (self->codec, &err);
++    if (err)
++      GST_ELEMENT_WARNING_FROM_ERROR (self, err);
++    gst_amc_codec_free (self->codec);
++    self->codec = NULL;
++  }
++  g_mutex_unlock (&self->release_lock);
++}
++
++/* With the stream lock: until the thread below has done its work */
++static void
++gst_amc_video_dec_wait_for_release (GstAmcVideoDec * self)
++{
++  while (self->releasing) {
++    GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++    g_usleep (5 * G_TIME_SPAN_MILLISECOND);
++    GST_VIDEO_DECODER_STREAM_LOCK (self);
++  }
++}
++
++static void
++gst_amc_video_dec_release_failed (GstElement * element, gpointer serial)
++{
++  GstAmcVideoDec *self = GST_AMC_VIDEO_DEC (element);
++
++  GST_VIDEO_DECODER_STREAM_LOCK (self);
++  if (!self->codec || self->codec_serial != GPOINTER_TO_UINT (serial)) {
++    GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++    return;
++  }
++  self->releasing = TRUE;
++  self->flushing = TRUE;
++  GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++
++  gst_pad_stop_task (GST_VIDEO_DECODER_SRC_PAD (self));
++
++  GST_VIDEO_DECODER_STREAM_LOCK (self);
++  while (self->codec_busy) {
++    GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++    g_mutex_lock (&self->drain_lock);
++    self->draining = FALSE;
++    g_cond_broadcast (&self->drain_cond);
++    g_mutex_unlock (&self->drain_lock);
++    g_usleep (5 * G_TIME_SPAN_MILLISECOND);
++    GST_VIDEO_DECODER_STREAM_LOCK (self);
++  }
++  gst_amc_video_dec_invalidate_gl_frames (self);
++  gst_amc_video_dec_release_codec (self);
++  /* A seek may still start a new one */
++  self->codec_lost = self->started;
++  self->flushing = !self->started;
++  if (self->codec_failed)
++    self->downstream_flow_ret = self->failed_ret;
++  self->releasing = FALSE;
++  GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++  GST_WARNING_OBJECT (self, "Released the codec after an error");
++}
++
++/* With the stream lock. Playback has ended with an error: other videos and
++ * apps get the codec back now, not when somebody drops this element. */
++static void
++gst_amc_video_dec_failed (GstAmcVideoDec * self, GstFlowReturn ret)
++{
++  if (!self->codec || self->codec_failed)
++    return;
++  self->codec_failed = TRUE;
++  self->failed_ret = ret;
++  gst_element_call_async (GST_ELEMENT (self), gst_amc_video_dec_release_failed,
++      GUINT_TO_POINTER (self->codec_serial), NULL);
++}
++
+ static gboolean
+ gst_amc_video_dec_close (GstVideoDecoder * decoder)
+ {
+@@ -479,6 +576,8 @@ gst_amc_video_dec_close (GstVideoDecoder
+ 
+   GST_DEBUG_OBJECT (self, "Closing decoder");
+ 
++  gst_amc_video_dec_invalidate_gl_frames (self);
++
+   if (self->downstream_supports_gl
+       && self->codec_config == AMC_CODEC_CONFIG_WITH_SURFACE) {
+     g_mutex_lock (&self->gl_lock);
+@@ -519,21 +618,12 @@ gst_amc_video_dec_close (GstVideoDecoder
+     self->surface = NULL;
+   }
+ 
+-  if (self->codec) {
+-    GError *err = NULL;
+-
+-    gst_amc_codec_release (self->codec, &err);
+-    if (err)
+-      GST_ELEMENT_WARNING_FROM_ERROR (self, err);
+-
+-    gst_amc_codec_free (self->codec);
+-  }
++  gst_amc_video_dec_release_codec (self);
+ 
+   self->started = FALSE;
+   self->flushing = TRUE;
+   self->downstream_supports_gl = FALSE;
+ 
+-  self->codec = NULL;
+   self->codec_config = AMC_CODEC_CONFIG_NONE;
+ 
+   GST_DEBUG_OBJECT (self, "Freeing GL context: %" GST_PTR_FORMAT,
+@@ -571,6 +661,8 @@ gst_amc_video_dec_finalize (GObject * ob
+   g_mutex_clear (&self->drain_lock);
+   g_cond_clear (&self->drain_cond);
+ 
++  g_mutex_clear (&self->release_lock);
++
+   g_mutex_clear (&self->gl_lock);
+   g_cond_clear (&self->gl_cond);
+ 
+@@ -598,7 +690,6 @@ gst_amc_video_dec_change_state (GstEleme
+ {
+   GstAmcVideoDec *self;
+   GstStateChangeReturn ret = GST_STATE_CHANGE_SUCCESS;
+-  GError *err = NULL;
+ 
+   g_return_val_if_fail (GST_IS_AMC_VIDEO_DEC (element),
+       GST_STATE_CHANGE_FAILURE);
+@@ -619,12 +710,9 @@ gst_amc_video_dec_change_state (GstEleme
+     case GST_STATE_CHANGE_PAUSED_TO_PLAYING:
+       break;
+     case GST_STATE_CHANGE_PAUSED_TO_READY:
++      /* No flush here: the streaming threads still use the codec. They see
++       * this within the 100 ms that they wait for a buffer. */
+       self->flushing = TRUE;
+-      if (self->started && !self->codec_lost) {
+-        gst_amc_codec_flush (self->codec, &err);
+-        if (err)
+-          GST_ELEMENT_WARNING_FROM_ERROR (self, err);
+-      }
+       g_mutex_lock (&self->drain_lock);
+       self->draining = FALSE;
+       g_cond_broadcast (&self->drain_cond);
+@@ -944,6 +1032,18 @@ _gl_sync_release_buffer (struct gl_sync
+   if (!sync->result->released) {
+     sync->released_ts = g_get_monotonic_time ();
+ 
++    if ((gint) (sync->gl_frame_no - sync->sink->gl_invalid_frame_count) <= 0) {
++      /* From before a flush: the codec has taken the buffer back, and its
++       * index may already belong to another picture */
++      GST_TRACE ("gl_sync %p frame %u is from before a flush", sync,
++          sync->gl_frame_no);
++      sync->sink->gl_released_frame_count++;
++      sync->sink->gl_ready_frame_count++;
++      sync->result->released = TRUE;
++      sync->result->rendered = FALSE;
++      return;
++    }
++
+     if ((gint) (sync->sink->gl_released_frame_count -
+             sync->sink->gl_ready_frame_count) > 0) {
+       guint diff =
+@@ -1330,6 +1430,17 @@ _amc_gl_free (GstGLSyncMeta * sync_meta,
+ static void
+ gst_amc_video_dec_loop (GstAmcVideoDec * self)
+ {
++  gst_amc_video_dec_loop_once (self);
++
++  GST_VIDEO_DECODER_STREAM_LOCK (self);
++  if (!self->flushing && self->downstream_flow_ret < GST_FLOW_EOS)
++    gst_amc_video_dec_failed (self, self->downstream_flow_ret);
++  GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++}
++
++static void
++gst_amc_video_dec_loop_once (GstAmcVideoDec * self)
++{
+   GstVideoCodecFrame *frame;
+   GstFlowReturn flow_ret = GST_FLOW_OK;
+   GstClockTimeDiff deadline;
+@@ -1360,6 +1471,8 @@ retry:
+ 
+   if (idx < 0) {
+     if (self->flushing) {
++      if (idx == INFO_OUTPUT_FORMAT_CHANGED)
++        self->format_pending = TRUE;
+       g_clear_error (&err);
+       goto flushing;
+     }
+@@ -1372,6 +1485,8 @@ retry:
+       case INFO_OUTPUT_FORMAT_CHANGED:{
+         GstAmcFormat *format;
+         gchar *format_string;
++        gboolean negotiated;
++        guint tries;
+ 
+         GST_DEBUG_OBJECT (self, "Output format has changed");
+ 
+@@ -1387,12 +1502,29 @@ retry:
+         GST_DEBUG_OBJECT (self, "Got new output format: %s", format_string);
+         g_free (format_string);
+ 
+-        if (!gst_amc_video_dec_set_src_caps (self, format)) {
++        /* A decoder that is plugged in during a seek finds the elements behind
++         * it still flushing, and has not seen that flush itself: try again */
++        for (tries = 0; !(negotiated = gst_amc_video_dec_set_src_caps (self,
++                        format)) && tries < 100 && !self->flushing
++            && !GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SRC_PAD (self));
++            tries++) {
++          GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++          g_usleep (20 * G_TIME_SPAN_MILLISECOND);
++          GST_VIDEO_DECODER_STREAM_LOCK (self);
++        }
++        if (tries)
++          GST_WARNING_OBJECT (self, "Format %s after %u more tries",
++              negotiated ? "accepted" : "not accepted", tries);
++
++        if (!negotiated) {
+           gst_amc_format_free (format);
+-          /* A seek: the format is negotiated again with the next frame */
++          /* A seek: the codec does not tell the format again, so take it with
++           * the next picture */
+           if (self->flushing
+-              || GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SRC_PAD (self)))
++              || GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SRC_PAD (self))) {
++            self->format_pending = TRUE;
+             goto flushing;
++          }
+           goto format_error;
+         }
+         gst_amc_format_free (format);
+@@ -1420,6 +1552,16 @@ retry:
+       " flags 0x%08x", idx, buffer_info.offset, buffer_info.size,
+       buffer_info.presentation_time_us, buffer_info.flags);
+ 
++  if (self->format_pending) {
++    GstAmcFormat *format = gst_amc_codec_get_output_format (self->codec, NULL);
++
++    GST_DEBUG_OBJECT (self, "The format came in a flush");
++    if (format && gst_amc_video_dec_set_src_caps (self, format))
++      self->format_pending = FALSE;
++    if (format)
++      gst_amc_format_free (format);
++  }
++
+   buf = gst_amc_codec_get_output_buffer (self->codec, idx, &err);
+   if (err) {
+     if (self->flushing) {
+@@ -1739,6 +1881,7 @@ flushing:
+ 
+ flow_error:
+   {
++    self->downstream_flow_ret = flow_ret;
+     if (flow_ret == GST_FLOW_EOS) {
+       GST_DEBUG_OBJECT (self, "EOS");
+       gst_pad_push_event (GST_VIDEO_DECODER_SRC_PAD (self),
+@@ -1846,16 +1989,17 @@ gst_amc_video_dec_stop (GstVideoDecoder
+   self = GST_AMC_VIDEO_DEC (decoder);
+   GST_DEBUG_OBJECT (self, "Stopping decoder");
+   self->flushing = TRUE;
+-  if (self->started && !self->codec_lost) {
+-    gst_amc_codec_flush (self->codec, &err);
+-    if (err)
+-      GST_ELEMENT_WARNING_FROM_ERROR (self, err);
++  /* The loop first, so that no thread uses the codec when it stops */
++  gst_pad_stop_task (GST_VIDEO_DECODER_SRC_PAD (decoder));
++  gst_amc_video_dec_invalidate_gl_frames (self);
++  g_mutex_lock (&self->release_lock);
++  if (self->started && !self->codec_lost && self->codec) {
+     gst_amc_codec_stop (self->codec, &err);
+     if (err)
+       GST_ELEMENT_WARNING_FROM_ERROR (self, err);
+   }
++  g_mutex_unlock (&self->release_lock);
+   self->started = FALSE;
+-  gst_pad_stop_task (GST_VIDEO_DECODER_SRC_PAD (decoder));
+ 
+   self->downstream_flow_ret = GST_FLOW_FLUSHING;
+   self->drained = TRUE;
+@@ -1870,14 +2014,49 @@ gst_amc_video_dec_stop (GstVideoDecoder
+   if (self->input_state)
+     gst_video_codec_state_unref (self->input_state);
+   self->input_state = NULL;
++  g_clear_pointer (&self->deferred_state, gst_video_codec_state_unref);
++  self->format_pending = FALSE;
+   GST_DEBUG_OBJECT (self, "Stopped decoder");
+   return TRUE;
+ }
+ 
+ static gboolean
++gst_amc_video_dec_configure_now (GstVideoDecoder * decoder,
++    GstVideoCodecState * state)
++{
++  GstAmcVideoDec *self = GST_AMC_VIDEO_DEC (decoder);
++
++  gst_amc_video_dec_wait_for_release (self);
++  if (!self->codec && !self->started && !gst_amc_video_dec_open (decoder))
++    return FALSE;
++  self->format_pending = FALSE;
++  if (gst_amc_video_dec_configure (decoder, state))
++    return TRUE;
++  gst_amc_video_dec_failed (self, GST_FLOW_NOT_NEGOTIATED);
++  return FALSE;
++}
++
++static gboolean
+ gst_amc_video_dec_set_format (GstVideoDecoder * decoder,
+     GstVideoCodecState * state)
+ {
++  GstAmcVideoDec *self = GST_AMC_VIDEO_DEC (decoder);
++
++  g_clear_pointer (&self->deferred_state, gst_video_codec_state_unref);
++  if (GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SRC_PAD (decoder))) {
++    /* Nothing can be negotiated in a flush, and the output would go without
++     * GL memory from then on: do it with the next frame */
++    GST_DEBUG_OBJECT (self, "Flushing, configuring later");
++    self->deferred_state = gst_video_codec_state_ref (state);
++    return TRUE;
++  }
++  return gst_amc_video_dec_configure_now (decoder, state);
++}
++
++static gboolean
++gst_amc_video_dec_configure (GstVideoDecoder * decoder,
++    GstVideoCodecState * state)
++{
+   GstAmcVideoDec *self;
+   GstAmcVideoDecClass *klass;
+   GstAmcFormat *format;
+@@ -2037,6 +2216,8 @@ gst_amc_video_dec_set_format (GstVideoDe
+       if (downstream_supports_gl) {
+         GstVideoCodecState *output_state = NULL;
+         GstVideoCodecState *prev_output_state = NULL;
++        gboolean negotiated;
++        guint tries;
+ 
+         prev_output_state = gst_video_decoder_get_output_state (decoder);
+ 
+@@ -2055,7 +2236,16 @@ gst_amc_video_dec_set_format (GstVideoDe
+ 
+         /* gst_amc_video_dec_decide_allocation will update
+          * self->downstream_supports_gl */
+-        if (!gst_video_decoder_negotiate (decoder)) {
++        for (tries = 0; !(negotiated = gst_video_decoder_negotiate (decoder))
++            && tries < 100 && !GST_PAD_IS_FLUSHING (src_pad)
++            && !GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SINK_PAD (decoder));
++            tries++) {
++          /* The elements behind this one may still be flushing */
++          GST_VIDEO_DECODER_STREAM_UNLOCK (self);
++          g_usleep (20 * G_TIME_SPAN_MILLISECOND);
++          GST_VIDEO_DECODER_STREAM_LOCK (self);
++        }
++        if (!negotiated) {
+           GST_ERROR_OBJECT (self, "Failed to negotiate");
+ 
+           /* Rollback output state changes */
+@@ -2074,6 +2264,15 @@ gst_amc_video_dec_set_format (GstVideoDe
+ 
+       gst_caps_unref (downstream_caps);
+     }
++
++    if (downstream_supports_gl && !self->downstream_supports_gl
++        && GST_PAD_IS_FLUSHING (src_pad)) {
++      /* The flush came just now */
++      GST_DEBUG_OBJECT (self, "Flushed while negotiating, configuring later");
++      gst_amc_format_free (format);
++      self->deferred_state = gst_video_codec_state_ref (state);
++      return TRUE;
++    }
+   }
+ 
+   GST_INFO_OBJECT (self, "GL output: %s",
+@@ -2163,8 +2362,10 @@ gst_amc_video_dec_flush (GstVideoDecoder
+     return TRUE;
+   }
+ 
+-  if (self->codec_lost) {
++  if (self->codec_lost || self->codec_failed) {
+     GST_DEBUG_OBJECT (self, "Codec lost, nothing to flush");
++    self->codec_lost = TRUE;
++    self->codec_failed = FALSE;
+     self->last_upstream_ts = 0;
+     self->drained = TRUE;
+     self->downstream_flow_ret = GST_FLOW_OK;
+@@ -2179,14 +2380,22 @@ gst_amc_video_dec_flush (GstVideoDecoder
+   GST_PAD_STREAM_LOCK (GST_VIDEO_DECODER_SRC_PAD (self));
+   GST_PAD_STREAM_UNLOCK (GST_VIDEO_DECODER_SRC_PAD (self));
+   GST_VIDEO_DECODER_STREAM_LOCK (self);
+-  gst_amc_codec_flush (self->codec, &err);
+-  if (err)
+-    GST_ELEMENT_WARNING_FROM_ERROR (self, err);
++  gst_amc_video_dec_invalidate_gl_frames (self);
++  self->last_upstream_ts = 0;
++  self->drained = TRUE;
++  if (!gst_amc_codec_flush (self->codec, &err)) {
++    /* It does not work any more: the next frame starts a new codec */
++    GST_WARNING_OBJECT (self, "Lost the codec in a flush: %s",
++        err ? err->message : "no reason given");
++    g_clear_error (&err);
++    self->codec_lost = TRUE;
++    self->flushing = FALSE;
++    self->downstream_flow_ret = GST_FLOW_OK;
++    return TRUE;
++  }
+   self->flushing = FALSE;
+ 
+   /* Start the srcpad loop again */
+-  self->last_upstream_ts = 0;
+-  self->drained = TRUE;
+   self->downstream_flow_ret = GST_FLOW_OK;
+   gst_pad_start_task (GST_VIDEO_DECODER_SRC_PAD (self),
+       (GstTaskFunction) gst_amc_video_dec_loop, decoder, NULL);
+@@ -2262,6 +2471,7 @@ gst_amc_video_dec_restart (GstAmcVideoDe
+ 
+   GST_WARNING_OBJECT (self, "Starting a new codec");
+ 
++  gst_amc_video_dec_wait_for_release (self);
+   self->codec_lost = TRUE;
+   self->flushing = TRUE;
+   GST_VIDEO_DECODER_STREAM_UNLOCK (self);
+@@ -2279,6 +2489,7 @@ gst_amc_video_dec_restart (GstAmcVideoDe
+   g_list_free (frames);
+ 
+   gst_amc_video_dec_close (decoder);
++  g_clear_error (&self->gl_error);
+   /* close() is not the end here: until the new codec runs, this one is lost */
+   self->started = TRUE;
+   self->flushing = FALSE;
+@@ -2302,13 +2513,18 @@ gst_amc_video_dec_restart (GstAmcVideoDe
+ 
+   self->started = FALSE;
+   self->codec_lost = FALSE;
++  self->codec_failed = FALSE;
++  self->format_pending = FALSE;
++  self->codec_serial++;
+   gst_amc_video_dec_start (decoder);
+ 
+   state = gst_video_codec_state_ref (self->input_state);
+-  ret = gst_amc_video_dec_set_format (decoder, state);
++  ret = gst_amc_video_dec_configure (decoder, state);
+   gst_video_codec_state_unref (state);
+   if (!ret)
+     return GST_FLOW_ERROR;
++  if (self->deferred_state)
++    return GST_FLOW_FLUSHING;
+ 
+   self->needs_parameter_sets = TRUE;
+   GST_WARNING_OBJECT (self, "New codec after %u more tries", tries);
+@@ -2316,9 +2532,50 @@ gst_amc_video_dec_restart (GstAmcVideoDe
+ }
+ 
+ static GstFlowReturn
++gst_amc_video_dec_drop_after_failure (GstAmcVideoDec * self,
++    GstVideoCodecFrame * frame)
++{
++  gst_video_codec_frame_unref (frame);
++  return self->failed_ret;
++}
++
++static GstFlowReturn
+ gst_amc_video_dec_handle_frame (GstVideoDecoder * decoder,
+     GstVideoCodecFrame * frame)
+ {
++  GstAmcVideoDec *self = GST_AMC_VIDEO_DEC (decoder);
++  GstFlowReturn ret;
++
++  if (self->deferred_state) {
++    GstVideoCodecState *state;
++
++    if (GST_PAD_IS_FLUSHING (GST_VIDEO_DECODER_SRC_PAD (decoder))) {
++      gst_video_codec_frame_unref (frame);
++      return GST_FLOW_FLUSHING;
++    }
++    state = g_steal_pointer (&self->deferred_state);
++    if (!gst_amc_video_dec_configure_now (decoder, state)) {
++      gst_video_codec_state_unref (state);
++      gst_video_codec_frame_unref (frame);
++      return GST_FLOW_NOT_NEGOTIATED;
++    }
++    gst_video_codec_state_unref (state);
++    if (self->deferred_state) {
++      gst_video_codec_frame_unref (frame);
++      return GST_FLOW_FLUSHING;
++    }
++  }
++  ret = gst_amc_video_dec_decode_frame (decoder, frame);
++
++  if (ret < GST_FLOW_EOS && !self->flushing)
++    gst_amc_video_dec_failed (self, ret);
++  return ret;
++}
++
++static GstFlowReturn
++gst_amc_video_dec_decode_frame (GstVideoDecoder * decoder,
++    GstVideoCodecFrame * frame)
++{
+   GstAmcVideoDec *self;
+   gint idx;
+   GstAmcBuffer *buf;
+@@ -2341,6 +2598,9 @@ gst_amc_video_dec_handle_frame (GstVideo
+     return GST_FLOW_NOT_NEGOTIATED;
+   }
+ 
++  if (self->codec_failed)
++    return gst_amc_video_dec_drop_after_failure (self, frame);
++
+   if (self->codec_lost)
+     goto codec_lost;
+ 
+@@ -2375,11 +2635,13 @@ again:
+     /* Make sure to release the base class stream lock, otherwise
+      * _loop() can't call _finish_frame() and we might block forever
+      * because no input buffers are released */
++    self->codec_busy = TRUE;
+     GST_VIDEO_DECODER_STREAM_UNLOCK (self);
+     /* Wait at most 100ms here, some codecs don't fail dequeueing if
+      * the codec is flushing, causing deadlocks during shutdown */
+     idx = gst_amc_codec_dequeue_input_buffer (self->codec, 100000, &err);
+     GST_VIDEO_DECODER_STREAM_LOCK (self);
++    self->codec_busy = FALSE;
+ 
+     if (idx < 0) {
+       if (self->flushing || self->downstream_flow_ret == GST_FLOW_FLUSHING) {
+@@ -2390,6 +2652,15 @@ again:
+       if (self->codec_lost || (idx == G_MININT && self->got_output))
+         goto codec_lost;
+ 
++      /* The srcpad loop has ended, for example with EOS: no output is
++       * taken any more, so no input buffer will become free */
++      if (self->downstream_flow_ret != GST_FLOW_OK) {
++        GST_WARNING_OBJECT (self, "No input buffer after %s",
++            gst_flow_get_name (self->downstream_flow_ret));
++        g_clear_error (&err);
++        goto downstream_error;
++      }
++
+       switch (idx) {
+         case INFO_TRY_AGAIN_LATER:
+           GST_DEBUG_OBJECT (self, "Dequeueing input buffer timed out");
+@@ -2591,7 +2862,7 @@ gst_amc_video_dec_drain (GstAmcVideoDec
+     return GST_FLOW_OK;
+   }
+ 
+-  if (self->codec_lost) {
++  if (self->codec_lost || self->codec_failed) {
+     GST_DEBUG_OBJECT (self, "Codec lost, nothing to drain");
+     self->drained = TRUE;
+     return GST_FLOW_OK;
+@@ -2603,6 +2874,14 @@ gst_amc_video_dec_drain (GstAmcVideoDec
+     return GST_FLOW_OK;
+   }
+ 
++  /* The srcpad loop has ended: nobody would tell when it is drained */
++  if (self->downstream_flow_ret != GST_FLOW_OK) {
++    GST_DEBUG_OBJECT (self, "Not drained after %s",
++        gst_flow_get_name (self->downstream_flow_ret));
++    return self->downstream_flow_ret;
++  }
++
++  self->codec_busy = TRUE;
+   /* Make sure to release the base class stream lock, otherwise
+    * _loop() can't call _finish_frame() and we might block forever
+    * because no input buffers are released */
+@@ -2638,7 +2917,7 @@ gst_amc_video_dec_drain (GstAmcVideoDec
+               &err)) {
+         GST_DEBUG_OBJECT (self, "Waiting until codec is drained");
+         /* The loop can have ended just before this */
+-        while (self->draining && !self->codec_lost
++        while (self->draining && !self->codec_lost && !self->flushing
+             && self->downstream_flow_ret == GST_FLOW_OK)
+           g_cond_wait_until (&self->drain_cond, &self->drain_lock,
+               g_get_monotonic_time () + 100 * G_TIME_SPAN_MILLISECOND);
+@@ -2672,6 +2951,7 @@ gst_amc_video_dec_drain (GstAmcVideoDec
+     ret = GST_FLOW_ERROR;
+   }
+ 
++  self->codec_busy = FALSE;
+   return ret;
+ }
+ 
+--- a/sys/androidmedia/gstamcvideodec.h
++++ b/sys/androidmedia/gstamcvideodec.h
+@@ -84,6 +84,17 @@ struct _GstAmcVideoDec
+   gboolean got_output;
+   /* TRUE if the codec failed after that: the next frame starts a new one */
+   gboolean codec_lost;
++
++  /* After a final error the codec is released at once, by a thread of its own */
++  GMutex release_lock;          /* while the codec is stopped or released */
++  guint codec_serial;           /* which codec this is */
++  gboolean codec_failed;        /* its release is asked for */
++  gboolean releasing;           /* that thread is at work */
++  gboolean codec_busy;          /* used without the stream lock */
++  GstFlowReturn failed_ret;
++
++  GstVideoCodecState *deferred_state;   /* came in a flush: for the next frame */
++  gboolean format_pending;      /* the codec's output format came in a flush */
+   /* H.264 and H.265: the parameter sets last seen, for a new codec */
+   GstBuffer *parameter_sets;
+   gboolean needs_parameter_sets;
+@@ -114,6 +125,7 @@ struct _GstAmcVideoDec
+   GCond gl_cond;
+   guint gl_last_rendered_frame;
+   guint gl_pushed_frame_count; /* n buffers pushed */
++  guint gl_invalid_frame_count; /* the codec took back the buffers up to this one */
+   guint gl_ready_frame_count;  /* n buffers ready for GL access */
+   guint gl_released_frame_count;  /* n buffers released */
+   GQueue *gl_queue;
+-- 
+2.43.0
