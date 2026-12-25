@@ -587,6 +587,12 @@ public final class WebPage {
         webKitWebView.setMuted(muted);
     }
 
+    /** Ends the page's use of devices: 1 the camera, 2 the microphone, 3 both. The page sees that the track ended. */
+    public void stopCapture(int devices) {
+        checkThread();
+        webKitWebView.stopCapture(devices);
+    }
+
     /** The process that shows the page, or 0 when there is none yet or the engine does not tell. */
     public int getWebProcessId() {
         checkThread();
@@ -1432,6 +1438,12 @@ public final class WebPage {
         }
 
         @Override
+        public void onCaptureChanged(int devices) {
+            if (!destroyed)
+                chromeClient.onCaptureChanged(WebPage.this, devices);
+        }
+
+        @Override
         public void onWebProcessResponsiveChanged(boolean isResponsive) {
             if (destroyed || webProcessResponsive == isResponsive)
                 return;
@@ -1617,6 +1629,10 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_LOCAL_NETWORK);
         if ((resources & WebKitWebView.PERMISSION_LOOPBACK) != 0)
             names.add(WPEPermissionRequest.RESOURCE_LOOPBACK);
+        if ((resources & WebKitWebView.PERMISSION_CAMERA) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_CAMERA);
+        if ((resources & WebKitWebView.PERMISSION_MICROPHONE) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_MICROPHONE);
         return names.toArray(new String[0]);
     }
 

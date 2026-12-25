@@ -25,6 +25,10 @@ interface IWPEServiceHost {
     // Output only. The host supplies the socket, never the renderer.
     @nullable ParcelFileDescriptor openAudioStream(boolean decodeAAC);
 
+    // The camera and the microphone (RendererCapture.java): the devices, and the socket with a device's pictures or sound.
+    @nullable String captureDevices();
+    @nullable ParcelFileDescriptor openCapture(String kind, String device, int width, int height, int rate);
+
     void notifyCleanExit();
 
     // Android 17 blocked a connection of the network process to the local network, as the app does not have the

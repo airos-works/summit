@@ -17,6 +17,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include "CaptureDevices.h"
 #include "Environment.h"
 #include "Init.h"
 #include "LocalNetwork.h"
@@ -128,6 +129,8 @@ void initializeNativeMain(JNIEnv* /*env*/, jclass /*klass*/, jlong pid, jint typ
         Environment::loadMediaPlugins();
         if (isolated)
             RendererAudio::registerElements();
+        else // Isolated web processes get no camera and no microphone yet (#708).
+            CaptureDevices::registerProvider();
         tuneJavaScriptHeap();
         MainThreadPlacement::start();
     }

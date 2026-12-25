@@ -117,7 +117,8 @@ public class AuxiliaryProcessesContainerTest {
         sockets.add(socketPair[1]);
         AtomicReference<WPEServiceConnection> connection = new AtomicReference<>();
         onMainThread(() -> {
-            connection.set(new WPEServiceConnection(pid, WPEProcessType.WebProcess, socketPair[0], listener));
+            connection.set(new WPEServiceConnection(InstrumentationRegistry.getInstrumentation().getTargetContext(), pid, WPEProcessType.WebProcess,
+                                                       socketPair[0], listener));
             container.register(pid, connection.get());
         });
         return connection.get();

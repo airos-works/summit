@@ -85,6 +85,9 @@ public class WebPageChromeClient {
     /** Tells the app that the page started or stopped playing sound, as {@link WebPage#isPlayingAudio()} returns it. */
     public void onPlayingAudioChanged(@NonNull WebPage page, boolean isPlayingAudio) {}
 
+    /** Tells the app which devices the page uses now, also while it is muted: 1 the camera, 2 the microphone, 3 both. */
+    public void onCaptureChanged(@NonNull WebPage page, int devices) {}
+
     /**
      * Tells the app that the icon of the page changed, as {@link WebPage#getFavicon} returns it: the page loaded its
      * icons, or got those kept for its address, or a new page committed. It comes again when a page loads the same

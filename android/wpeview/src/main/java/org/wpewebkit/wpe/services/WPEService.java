@@ -111,6 +111,29 @@ public abstract class WPEService extends Service {
         }
     }
 
+    // Called from native code (CaptureDevices.cpp).
+    @Keep
+    private static @NonNull String captureDevices() {
+        IWPEServiceHost host = currentServiceHost;
+        try {
+            String devices = host == null ? null : host.captureDevices();
+            return devices == null ? "" : devices;
+        } catch (RemoteException e) {
+            return "";
+        }
+    }
+
+    @Keep
+    private static int openCapture(@NonNull String kind, @NonNull String device, int width, int height, int rate) {
+        IWPEServiceHost host = currentServiceHost;
+        try {
+            ParcelFileDescriptor socket = host == null ? null : host.openCapture(kind, device, width, height, rate);
+            return socket == null ? -1 : socket.detachFd();
+        } catch (RemoteException e) {
+            return -1;
+        }
+    }
+
     protected static native void setupNativeEnvironment(@NonNull String[] envStringsArray);
     protected static native void initializeNativeMain(long pid, int processType, int fd);
 

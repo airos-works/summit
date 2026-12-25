@@ -1038,6 +1038,29 @@ profile format matches the compiler's.
   of timed ones, and has Allow/Block, Remove and Remove All. Screen sharing
   and clipboard answers are never saved (the profile takes only
   `SitePermissionNames()`).
+- **Camera and microphone** (#832): the app's own process opens them
+  (`RendererCapture.java`: Camera2, and `AudioRecord` with the voice
+  communication source, which takes the sound of the speaker out) and writes
+  the pictures and the sound to a socket for the web process of the page
+  (`IWPEServiceHost.openCapture`). There `CaptureDevices.cpp` has them as
+  GStreamer elements and devices, so the engine's capture code is Linux's.
+  The page is asked about first: site permission, then Android's own.
+  - Cameras are listed front ones first, with their side in the name and in
+    `facingMode` (`"user"`, `"environment"`), at the sizes that the camera has
+    up to 1920 x 1088. Pictures turn with the device. The picture's turn
+    goes beside it as a number; nothing is copied to turn it.
+  - Android gives a camera to one client. The page that asked last has it; the
+    one before continues when that one ends.
+  - While Summit is in the background no page has the camera or the
+    microphone: the devices are closed, the page's tracks stay without
+    pictures and silent, and go on when Summit is back. A call that shall
+    keep its microphone in the background needs a foreground service with a
+    notification, which Summit doesn't have. Picture in Picture counts as the
+    foreground.
+  - A mark in the address field and in the tab lists says that a page uses
+    them; pressing it in the address field stops both at once.
+  - Web processes in Android's isolated mode get neither: the app can't
+    tell yet whether the page that asks has the permission.
 - **Preloading** (#416): `<a ping>` is off for every page (the engine's
   `SummitWebPagePreferences`, shared with air/OS). Settings › *Preload pages
   and connect to sites ahead of time* (the profile's `preloadPages`) turns
@@ -1551,9 +1574,8 @@ sooner.
 Downloads, file uploads (picked in Android's document picker), a
 WebExtension (content script, background messages, storage) and Tor
 tabs worked in isolated renderers. Printing is not available on
-Android in either mode. Camera and microphone could not be checked:
-the engine has no capture devices on Android in either mode
-(`enumerateDevices()` is empty and `getUserMedia()` never answers).
+Android in either mode. Isolated renderers have no camera and no
+microphone (#832).
 
 Engine changes for isolated renderers, all Android only:
 

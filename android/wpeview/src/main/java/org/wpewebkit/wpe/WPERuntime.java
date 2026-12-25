@@ -197,7 +197,7 @@ public final class WPERuntime {
             Intent intent = new Intent(applicationContext, serviceClass);
 
             WPEServiceConnection serviceConnection =
-                new WPEServiceConnection(pid, processType, parcelFd, serviceConnectionDelegate);
+                new WPEServiceConnection(applicationContext, pid, processType, parcelFd, serviceConnectionDelegate);
             serviceConnection.setLockdown(lockdown);
             int flags = Context.BIND_AUTO_CREATE | Context.BIND_IMPORTANT;
             boolean bound = isolate

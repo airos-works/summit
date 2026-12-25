@@ -104,7 +104,7 @@ class AutomationActivity : Activity() {
     try {
       val type = WPEProcessType.WebDriverProcess
       val service = Class.forName("org.wpewebkit.wpe.services." + type.name + "Service")
-      val connection = WPEServiceConnection(inspectorPort.toLong(), type, ParcelFileDescriptor.fromFd(0), connectionListener)
+      val connection = WPEServiceConnection(applicationContext, inspectorPort.toLong(), type, ParcelFileDescriptor.fromFd(0), connectionListener)
       applicationContext.bindService(Intent(applicationContext, service), connection,
         Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
     } catch (e: Exception) {

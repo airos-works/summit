@@ -73,6 +73,15 @@ public abstract class WPEPermissionRequest {
     /** This site's permission to connect to servers on the device itself. */
     public static final String RESOURCE_LOOPBACK = "org.wpewebkit.resource.LOOPBACK";
 
+    /**
+     * The camera, for {@code getUserMedia()}, alone or in one request with the microphone. The app must hold Android's
+     * {@code CAMERA} permission when it grants the request, or the page gets no pictures.
+     */
+    public static final String RESOURCE_CAMERA = "org.wpewebkit.resource.CAMERA";
+
+    /** The microphone, as {@link #RESOURCE_CAMERA}; it needs Android's {@code RECORD_AUDIO}. */
+    public static final String RESOURCE_MICROPHONE = "org.wpewebkit.resource.MICROPHONE";
+
     // Only WPEView makes requests.
     WPEPermissionRequest() {}
 

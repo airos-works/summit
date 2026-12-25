@@ -64,6 +64,8 @@ public final class WebKitWebView {
     public static final int PERMISSION_NOTIFICATIONS = 1 << 1;
     public static final int PERMISSION_LOCAL_NETWORK = 1 << 2;
     public static final int PERMISSION_LOOPBACK = 1 << 3;
+    public static final int PERMISSION_CAMERA = 1 << 4;
+    public static final int PERMISSION_MICROPHONE = 1 << 5;
 
     // Mirrors WebKitPermissionState.
     public static final int PERMISSION_STATE_GRANTED = 0;
@@ -259,6 +261,12 @@ public final class WebKitWebView {
     public int getWebProcessId() { return mNativePtr != 0 ? nativeGetWebProcessId(mNativePtr) : 0; }
 
     public boolean isMuted() { return mNativePtr != 0 && nativeIsMuted(mNativePtr); }
+
+    /** Ends the page's use of devices: 1 the camera, 2 the microphone, 3 both. */
+    public void stopCapture(int devices) {
+        if (mNativePtr != 0)
+            nativeStopCapture(mNativePtr, devices);
+    }
 
     /**
      * Highlights the matches of {@code text} in the page, counting up to {@code maxMatchCount} of them, and selects the
@@ -521,6 +529,9 @@ public final class WebKitWebView {
         void onHttpAuthRequestCancelled(long requestId);
 
         void onPlayingAudioChanged(boolean isPlayingAudio);
+
+        /** The page started or stopped using devices: 1 the camera, 2 the microphone, 3 both. */
+        void onCaptureChanged(int devices);
 
         /**
          * The web process of the page stopped answering in time, or answers again. WebKit makes it responsive again
@@ -960,6 +971,13 @@ public final class WebKitWebView {
     }
 
     @Keep
+    private void onCaptureChanged(int devices) {
+        Listener currentListener = listener;
+        if (currentListener != null)
+            MainLooperDispatcher.post(() -> currentListener.onCaptureChanged(devices));
+    }
+
+    @Keep
     private void onIsWebProcessResponsiveChanged(boolean isResponsive) {
         Listener currentListener = listener;
         if (currentListener != null)
@@ -1178,6 +1196,7 @@ public final class WebKitWebView {
     private native void nativeAuthenticationCancel(long nativePtr, long requestId);
     private native void nativeSetIsMuted(long nativePtr, boolean muted);
     private native boolean nativeIsMuted(long nativePtr);
+    private native void nativeStopCapture(long nativePtr, int devices);
     private native int nativeGetWebProcessId(long nativePtr);
     private native void nativeFindSearch(long nativePtr, @NonNull String text, int options, int maxMatchCount);
     private native void nativeFindFinish(long nativePtr);

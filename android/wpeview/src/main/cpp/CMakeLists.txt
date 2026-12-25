@@ -170,7 +170,7 @@ target_link_libraries(
     WPEAndroidCommon)
 
 # libWPEAndroidService
-add_library(WPEAndroidService SHARED Service/EntryPoint.cpp Service/LocalNetwork.cpp Service/MainThreadPlacement.cpp
+add_library(WPEAndroidService SHARED Service/CaptureDevices.cpp Service/EntryPoint.cpp Service/LocalNetwork.cpp Service/MainThreadPlacement.cpp
     Service/Multicast.cpp Service/RendererSandbox.cpp Service/RendererAudio.cpp)
 target_configure_quality(WPEAndroidService)
 target_link_libraries(

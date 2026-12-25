@@ -72,6 +72,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The mediaDocument of the page that is shown: a load that has only started has its own already. */
   internal var committedDocument = 0
   var playingAudio by mutableStateOf(false)
+  /** The devices the page uses: 1 the camera, 2 the microphone, 3 both (#832). */
+  var capture by mutableIntStateOf(0)
   /** The page's web process ended while the tab was shown. */
   var crashed by mutableStateOf(false)
   /**

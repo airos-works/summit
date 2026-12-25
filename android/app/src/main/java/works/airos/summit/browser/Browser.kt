@@ -488,6 +488,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The app went to the background: save, and let go of pages after a while. */
   fun onBackground() {
+    WebContext.setCaptureForeground(false)
     updateCheck.pause()
     archive.pause()
     energySaver.foreground(false)
@@ -568,6 +569,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun onForeground() {
     transfers.returned()
+    WebContext.setCaptureForeground(true)
     translation.background(false)
     syncForeground = true
     tellSaving()
@@ -1853,6 +1855,10 @@ class Browser private constructor(private val appContext: Context) {
         scheduleBudgetCheck()
       }
 
+      override fun onCaptureChanged(page: WebPage, devices: Int) {
+        if (page === tab.page) tab.capture = devices
+      }
+
       override fun onCloseWindow(page: WebPage) {
         if (tab === preview) handler.post { finishPreview(tab) } else close(tab)
       }
@@ -2400,6 +2406,7 @@ class Browser private constructor(private val appContext: Context) {
     tab.askedToUnload = false
     tab.formKeptUntil = 0
     tab.playingAudio = false
+    tab.capture = 0
     tab.loading = false
     page.destroy()
     Log.i(TAG, "discarded tab ${tab.id}")
@@ -2640,6 +2647,8 @@ class Browser private constructor(private val appContext: Context) {
         WPEPermissionRequest.RESOURCE_NOTIFICATIONS -> "notifications"
         WPEPermissionRequest.RESOURCE_LOCAL_NETWORK -> "local-network"
         WPEPermissionRequest.RESOURCE_LOOPBACK -> "loopback-network"
+        WPEPermissionRequest.RESOURCE_CAMERA -> "camera"
+        WPEPermissionRequest.RESOURCE_MICROPHONE -> "microphone"
         else -> it
       }
     }

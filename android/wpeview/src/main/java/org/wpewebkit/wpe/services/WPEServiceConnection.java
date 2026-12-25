@@ -23,6 +23,7 @@
 package org.wpewebkit.wpe.services;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.Handler;
@@ -44,6 +45,7 @@ import java.io.IOException;
 public final class WPEServiceConnection implements ServiceConnection {
     private static final String LOGTAG = "WPEServiceConnection";
 
+    private final Context context;
     private final long pid;
     private final WPEProcessType processType;
     private ParcelFileDescriptor parcelFd;
@@ -56,8 +58,12 @@ public final class WPEServiceConnection implements ServiceConnection {
     protected final WPEServiceConnectionListener listener;
     protected final Handler handler = new Handler(Looper.myLooper());
 
-    public WPEServiceConnection(long pid, @NonNull WPEProcessType processType, @NonNull ParcelFileDescriptor parcelFd,
-                                @NonNull WPEServiceConnectionListener listener) {
+    /** See WebContext.setCaptureForeground(). */
+    public static void setCaptureForeground(boolean foreground) { RendererCapture.setForeground(foreground); }
+
+    public WPEServiceConnection(@NonNull Context context, long pid, @NonNull WPEProcessType processType,
+                                @NonNull ParcelFileDescriptor parcelFd, @NonNull WPEServiceConnectionListener listener) {
+        this.context = context;
         this.pid = pid;
         this.processType = processType;
         this.parcelFd = parcelFd;
@@ -114,7 +120,20 @@ public final class WPEServiceConnection implements ServiceConnection {
 
         RendererAudio audio = name.getClassName().equals(IsolatedWebProcessService.class.getName())
             ? new RendererAudio() : null;
+        // Isolated web processes get no camera and no microphone yet (#708): the app would have to know that the page
+        // that asks has the permission. The others have the app's own rights.
+        RendererCapture capture = audio == null && processType == WPEProcessType.WebProcess ? new RendererCapture(context) : null;
         IWPEServiceHost serviceHost = new IWPEServiceHost.Stub() {
+            @Override
+            public String captureDevices() {
+                return capture == null ? null : capture.devices();
+            }
+
+            @Override
+            public ParcelFileDescriptor openCapture(String kind, String device, int width, int height, int rate) {
+                return capture == null ? null : capture.open(kind, device, width, height, rate);
+            }
+
             @Override
             public ParcelFileDescriptor openAudioStream(boolean decodeAAC) {
                 return audio == null ? null : audio.open(decodeAAC);

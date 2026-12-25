@@ -1056,6 +1056,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
           tint = if (tab.readerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
+    if (!focused && tab != null) CaptureButton(tab)
     if (!focused && tab != null && url.startsWith("http")) ShieldButton(browser, tab)
     if (focused && value.text.isNotEmpty()) {
       IconButton(onClick = {
@@ -1325,6 +1326,7 @@ private fun TabStrip(browser: Browser) {
             if (tab.emblem.isNotEmpty()) TabEmblem(tab.emblem, 16.dp, Modifier.padding(end = 4.dp))
             Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
               modifier = Modifier.weight(1f))
+            CaptureMark(tab, Modifier.size(14.dp))
             if (tab.playingAudio) Icon(SummitIcons.Audio, "Playing audio", Modifier.size(14.dp))
             IconButton(onClick = { browser.close(tab) }, modifier = Modifier.size(28.dp)) {
               Icon(SummitIcons.Close, "Close tab", Modifier.size(14.dp))

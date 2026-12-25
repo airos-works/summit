@@ -196,7 +196,7 @@ private fun AllTabsButton(browser: Browser) {
               fontWeight = if (current) FontWeight.Bold else null)
           },
           leadingIcon = { TabGlyph(tab, (index + 1).toString()) },
-          trailingIcon = if (tab.playingAudio) ({ Icon(SummitIcons.Audio, "Playing audio", Modifier.size(16.dp)) }) else null,
+          trailingIcon = if (tab.capture != 0) ({ CaptureMark(tab, Modifier.size(16.dp)) }) else if (tab.playingAudio) ({ Icon(SummitIcons.Audio, "Playing audio", Modifier.size(16.dp)) }) else null,
           onClick = {
             open = false
             browser.select(tab)
@@ -294,7 +294,8 @@ private fun PinnedTile(browser: Browser, tab: Tab, current: Boolean, modifier: M
       contentAlignment = Alignment.Center,
     ) {
       TabGlyph(tab, tab.displayTitle.take(1).uppercase())
-      if (tab.playingAudio) {
+      if (tab.capture != 0) CaptureMark(tab, Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
+      else if (tab.playingAudio) {
         Icon(SummitIcons.Audio, "Playing audio", Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
       }
     }
@@ -324,7 +325,8 @@ private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean,
     ) {
       Box(Modifier.width(if (narrow) 48.dp else 36.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
         TabGlyph(tab, number)
-        if (narrow && tab.playingAudio) {
+        if (narrow && tab.capture != 0) CaptureMark(tab, Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).size(12.dp))
+        else if (narrow && tab.playingAudio) {
           Icon(SummitIcons.Audio, "Playing audio", Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 6.dp).size(12.dp))
         }
       }
@@ -332,6 +334,7 @@ private fun TabRow(browser: Browser, tab: Tab, number: String, current: Boolean,
         GroupChip(browser, tab, Modifier.padding(end = 6.dp))
         Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
           style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        CaptureMark(tab, Modifier.size(16.dp))
         if (tab.playingAudio) Icon(SummitIcons.Audio, "Playing audio", Modifier.size(16.dp))
         IconButton(onClick = { browser.close(tab) }) {
           Icon(SummitIcons.Close, "Close ${tab.displayTitle}", Modifier.size(18.dp))

@@ -172,6 +172,14 @@ public class WebContext {
     }
 
     /**
+     * The app tells when it goes to the background and comes back: meanwhile no page has pictures of the camera or
+     * sound of the microphone. Their tracks stay, without pictures and silent, and go on when the app is back.
+     */
+    public static void setCaptureForeground(boolean foreground) {
+        org.wpewebkit.wpe.services.WPEServiceConnection.setCaptureForeground(foreground);
+    }
+
+    /**
      * Enable WebKit's remote inspector server. Must be called before any {@link WebContext} is created.
      * Delegates to {@link WPERuntime#enableRemoteInspector(int, boolean)}.
      */
