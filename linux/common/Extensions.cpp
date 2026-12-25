@@ -5,6 +5,7 @@
 #include "common/Extensions.h"
 #include "OtherPrograms.h"
 #include "RecentFiles.h"
+#include "ScriptCache.h"
 
 #include "common/Browser.h"
 #include "WorldScripts.h"
@@ -13,6 +14,7 @@
 #include "core/ExtensionBlocklist.h"
 #include "core/LogText.h"
 #include "core/OwnConnections.h"
+#include "core/PrivacyStats.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionIdentity.h"
 #include <fstream>
@@ -3817,6 +3819,19 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
     for (auto* session : sessions) {
         auto* manager = webkit_network_session_get_website_data_manager(session);
         auto* removal = new Removal { answer, static_cast<WebKitWebsiteDataTypes>(types), hosts, excluded };
+        if (types & WEBKIT_WEBSITE_DATA_DISK_CACHE) {
+            // The compiled scripts, with the cache: whole, or by site.
+            auto sitesOf = [](const std::vector<std::string>& list) {
+                std::set<std::string> sites;
+                for (const auto& entry : list)
+                    sites.insert(summit::RegistrableDomain(entry));
+                sites.erase("");
+                return sites;
+            };
+            const auto only = sitesOf(hosts);
+            if (hosts.empty() || !only.empty())
+                scriptcache::Remove({ Browser::containerOf(session), only, sitesOf(excluded), 0 });
+        }
         if (!filtered) {
             // The cache goes whole, as in Browser::clearBrowsingData.
             constexpr unsigned kCache = WEBKIT_WEBSITE_DATA_DISK_CACHE | WEBKIT_WEBSITE_DATA_MEMORY_CACHE;

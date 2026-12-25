@@ -12,6 +12,7 @@
 #include "PlayerPicture.h"
 #include "DesktopProxy.h"
 #include "core/HttpSignIn.h"
+#include "ScriptCache.h"
 #include "Secrets.h"
 #include "ShowInFolder.h"
 #include "SiteIconStore.h"
@@ -2230,6 +2231,8 @@ std::string Browser::open(WPEDisplay* display)
         if (!lstat(dir->c_str(), &info) && S_ISDIR(info.st_mode) && info.st_uid == geteuid() && (info.st_mode & 077))
             chmod(dir->c_str(), 0700);
     }
+    // Before the engine's first process, which inherits it (#1074).
+    scriptcache::Start(fCacheDir);
     fProfilePath = fConfigDir / "profile.json";
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(fProfilePath);
     fProfile = std::move(load.profile);
@@ -9635,6 +9638,8 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     // The profile's session and every container's (#528, as Firefox).
     for (auto* each : types ? sessionsForClearing() : std::vector<WebKitNetworkSession*>()) {
         auto* manager = webkit_network_session_get_website_data_manager(each);
+        if (choices.cache)
+            scriptcache::Remove({ containerOf(each), { }, { }, since });
         auto cleared = [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<std::shared_ptr<Pending>> pending(static_cast<std::shared_ptr<Pending>*>(data));
             GError* error = nullptr;
@@ -9986,6 +9991,9 @@ void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::
 void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
 {
     auto* manager = webkit_network_session_get_website_data_manager(session);
+    // The engine's clearing does not know the compiled scripts.
+    if (types & WEBKIT_WEBSITE_DATA_DISK_CACHE)
+        scriptcache::Remove({ containerOf(session), { sites.begin(), sites.end() }, kept, 0 });
     auto* callback = new std::function<void()>([done = std::move(done), held = holdQuit()] {
         if (done)
             done();
@@ -10237,6 +10245,9 @@ void Browser::clearOnQuit()
     const auto closed = fSiteForgetting ? fSiteForgetting->closing() : std::vector<std::string>();
     if (work.choices.empty() && closed.empty())
         return;
+    // Forgotten sites and the cache: no compiled script is written any more.
+    if (work.choices.contains("cache") || !closed.empty())
+        scriptcache::Seal();
     // What the engine has not finished when Summit is gone is cleared at the
     // next start, and so is what this start still clears.
     if (fQuitNote)
