@@ -123,12 +123,13 @@ diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCo
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
+index 4456182db5fb4e6940f74c8e7655476e544baf75..8dd2fb9a3bd8102e7522f13c909d84728e3d5b9b 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
-@@ -106,6 +106,10 @@
-     // Processing for DidReceiveResponse
-     WEBCORE_EXPORT void completeDidReceiveResponse();
- 
+@@ -115,6 +115,10 @@ public:
+     void setLocalNetworkGuardHaiku(IPAddressSpace leastPublicAllowed) { m_localNetworkGuardHaiku = leastPublicAllowed; }
+     static constexpr ASCIILiteral localNetworkStoppedErrorDomainHaiku = "SummitLocalNetwork"_s;
+ #endif
 +#if PLATFORM(WIN) && USE(SUMMIT)
 +    // The session and top-level site whose HTTP/3 memory the request uses.
 +    void setHttp3ScopeHaiku(const String& scope) { m_http3ScopeHaiku = scope.isolatedCopy(); }
@@ -136,9 +137,9 @@ diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore
  #if PLATFORM(HAIKU)
      // Connects (DNS, TCP, TLS) and stops before sending the request: libcurl
      // keeps an HTTP/2 connection stopped that way in its pool for the loads
-@@ -301,6 +305,9 @@
- #if USE(SUMMIT)
-     std::atomic<bool> m_mayHaveSentRequestSummit { true };
+@@ -313,6 +317,9 @@ private:
+     IPAddressSpace m_localNetworkGuardHaiku { IPAddressSpace::Loopback };
+     std::optional<IPAddressSpace> m_localNetworkStoppedHaiku;
  #endif
 +#if PLATFORM(WIN) && USE(SUMMIT)
 +    String m_http3ScopeHaiku;

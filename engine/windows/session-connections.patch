@@ -213,21 +213,17 @@ diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCor
      // .onion only in a Tor session (#331).
      if (network.refused || !CurlNetworkSettingsHaiku::allowsHost(network.settings.get(), originalURL)
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.h b/Source/WebCore/platform/network/curl/CurlStream.h
+index 2fd3fc21280d2bc686c70f8a6c2eb310d732bc9c..b52181c962a65c33deaca2e78703a1cc3381f0d3 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.h
 +++ b/Source/WebCore/platform/network/curl/CurlStream.h
-@@ -84,7 +84,11 @@
-         bool refused; // Value-initialized (false) by the aggregate initializations.
+@@ -90,6 +90,7 @@ public:
+     };
+ #elif PLATFORM(WIN) && USE(SUMMIT)
+     struct NetworkHaiku {
++        String sessionShare; // CurlSessionShareWin's scope.
+         std::optional<IPAddressSpace> allowedSpace;
      };
  #else
--    struct NetworkHaiku { };
-+    struct NetworkHaiku {
-+#if PLATFORM(WIN) && USE(SUMMIT)
-+        String sessionShare; // CurlSessionShareWin's scope.
-+#endif
-+    };
- #endif
- 
-     static std::unique_ptr<CurlStream> create(CurlStreamScheduler& scheduler, CurlStreamID streamID, URL&& url, ServerTrustEvaluation serverTrustEvaluation, LocalhostAlias localhostAlias, NetworkHaiku&& network = { })
 diff --git a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
 --- a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp
@@ -241,6 +237,7 @@ diff --git a/Source/WebCore/platform/network/curl/CurlStreamScheduler.cpp b/Sour
      callOnWorkerThread([this, streamID, url = URL { url }, serverTrustEvaluation, localhostAlias, network = WTF::move(network)] mutable {
          m_streamList.add(streamID, CurlStream::create(*this, streamID, WTF::move(url), serverTrustEvaluation, localhostAlias, WTF::move(network)));
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
+index a4271ae7c1de9870d915c8a95fbb3ec90494db4a..9753274db37da7e2f738acbe71b39609743240ca 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 @@ -35,6 +35,7 @@
@@ -251,7 +248,16 @@ diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/We
  #include <WebCore/CookieUtil.h>
  #include <WebCore/HTTPParsers.h>
  #include <WebCore/CurlStreamScheduler.h>
-@@ -171,6 +172,14 @@
+@@ -122,6 +123,8 @@ void WebSocketTask::createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation
+     else
+         network.refused = networkSession() && networkSession()->sessionID().isEphemeral();
+     network.pinnedCertificate = WTF::move(pinnedCertificate);
++#elif PLATFORM(WIN)
++    network.sessionShare = m_sessionShareWin;
+ #endif
+     network.allowedSpace = m_allowedSpaceHaiku;
+     m_streamID = m_scheduler.createStream(m_request.url(), *this, serverTrustEvaluation, localhostAlias, WTF::move(network));
+@@ -145,6 +148,14 @@ WebCore::CurlStream::NetworkHaiku WebSocketTask::streamNetworkHaiku([[maybe_unus
          topSite = WebCore::CurlNetworkSettingsHaiku::isolationSiteFor(m_request.url(), clientOrigin.topOrigin.isNull() ? URL() : clientOrigin.topOrigin.toURL());
      m_topSiteHaiku = topSite;
      return { WTF::move(settings), m_partitionHaiku, WTF::move(topSite) };
@@ -266,19 +272,6 @@ diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/We
  #else
      return { };
  #endif
-@@ -443,8 +452,12 @@
-             network.pinnedCertificate = WTF::move(pinnedCertificate);
-             m_triedPinnedCertificateHaiku = true;
-             m_streamID = m_scheduler.createStream(m_request.url(), *this, WebCore::CurlStream::ServerTrustEvaluation::Enable, localhostAlias, WTF::move(network));
-+#else
-+#if PLATFORM(WIN) && USE(SUMMIT)
-+            m_streamID = m_scheduler.createStream(m_request.url(), *this, WebCore::CurlStream::ServerTrustEvaluation::Disable, localhostAlias, WebCore::CurlStream::NetworkHaiku { m_sessionShareWin });
- #else
-             m_streamID = m_scheduler.createStream(m_request.url(), *this, WebCore::CurlStream::ServerTrustEvaluation::Disable, localhostAlias);
-+#endif
- #endif
-         } else
-             didFail(WTF::move(errorReason));
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
