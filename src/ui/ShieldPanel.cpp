@@ -235,8 +235,10 @@ void ShieldButton::Draw(BRect update)
         SetLowColor(colors.control);
         ink = colors.controlText;
     } else {
-        SetHighColor(colors.panel);
-        FillRect(Bounds());
+        if (!ThemeBehind(this)) {
+            SetHighColor(colors.panel);
+            FillRect(Bounds());
+        }
         if (Value() || IsFocus() || fHover) {
             SetHighColor(Mix(colors.panel, colors.text, Value() ? 0.16f : 0.09f));
             FillRoundRect(Bounds().InsetByCopy(2, 2), 5, 5);

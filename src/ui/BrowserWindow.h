@@ -2758,6 +2758,9 @@ private:
 #if SUMMIT_MODERN_WEBKIT
     BMessage fExtensionColors;
     void ApplyExtensionColors();
+    void ThemeAddressRow();
+    bool fAddressRowThemed = false;
+    uint32 fAddressRowTheme = 0;
 #endif
     BGroupView* fToolbar = nullptr;
     BStatusBar* fStatusProgress = nullptr;

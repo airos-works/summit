@@ -94,12 +94,21 @@ ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor = false);
 // The toolbar's icons at the plain font's size: 20 points at 12, in steps of
 // four, which are whole pixels at every scale of the screen.
 float ToolIconSize();
-// What is over the tabs of a sidebar (#1036), with the sidebar's edge.
+class TabStripView;
+// What is over the tabs of a sidebar (#1036), with the sidebar's edge. A
+// space's theme runs over both (#1035): this draws it under its children,
+// which then have a transparent view colour.
 class SidebarTop final : public BGroupView {
 public:
-    explicit SidebarTop(const char* name) : BGroupView(name, B_VERTICAL, 0) { SetFlags(Flags() | B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE); }
+    explicit SidebarTop(const char* name, TabStripView* strip) : BGroupView(name, B_VERTICAL, 0), fStrip(strip) { SetFlags(Flags() | B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE | B_DRAW_ON_CHILDREN); }
     void Draw(BRect update) override;
+    TabStripView* Strip() const { return fStrip; }
+private:
+    TabStripView* fStrip;
 };
+// The strip whose theme is behind a view in the row over it, and the theme's
+// colour there; null on a plain ground.
+const TabStripView* ThemeBehind(const BView*, rgb_color* color = nullptr);
 class ToolButton : public BButton {
 public:
     ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message);
@@ -455,6 +464,16 @@ public:
     // Spaces (#629): the marks at the sidebar's foot, which also takes the
     // active one's colour; empty: no foot (one space, private windows).
     void SetSpaces(std::vector<SpaceLabel> spaces);
+    // The row over the tabs, which the active space's theme takes in too.
+    void SetTop(BView* top) { fTop = top; }
+    // Whether a theme is shown now, its text's colour, its colour at a point
+    // of this view, and drawing it on the row.
+    bool ThemeShown() { return PrepareTheme(); }
+    // Another one with each change of what is shown.
+    uint32 ThemeSerial() const { return fThemeSerial; }
+    rgb_color ThemeText() const { return fPaint.text; }
+    rgb_color ThemeAt(BPoint) const;
+    void DrawThemeOnTop();
     // Media and call cards (#646) above the foot of the expanded sidebar;
     // empty: none.
     void SetMediaCards(std::vector<MediaCardLabel> cards);
@@ -733,7 +752,13 @@ private:
     // The active space's theme (#1035), kept until it or the colours change.
     SidebarColors fPaintColors {};
     SidebarPaint fPaint;
-    bool PrepareTheme(const SidebarColors&);
+    BView* fTop = nullptr;
+    uint32 fThemeSerial = 0;
+    // The colours without a theme.
+    SidebarColors PlainColors() const;
+    bool PrepareTheme();
+    // The whole sidebar's, with the row over the tabs.
+    BRect ThemeArea() const;
     bool Themed() const { return fVertical && fPaint.Shown(); }
     // The background behind the middle of a rectangle, `base` without a theme.
     rgb_color Behind(BRect, rgb_color base) const;

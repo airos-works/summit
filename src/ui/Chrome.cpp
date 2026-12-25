@@ -14,6 +14,7 @@
 #include <TranslationUtils.h>
 #include "core/Bookmarks.h"
 #include "core/BookmarkQueries.h"
+#include <TextControl.h>
 #include <Window.h>
 #include <Message.h>
 #include <Bitmap.h>
@@ -130,7 +131,38 @@ ChromeColors ChromeColorsFor(const BView* view)
     colors.panel = ThemeColorFor(view, "toolbar", colors.panel);
     colors.text = ThemeColorFor(view, "toolbar_text", colors.text);
     colors.controlText = ThemeColorFor(view, "icons", ThemeColorFor(view, "toolbar_text", colors.controlText));
+    // The buttons of the Haiku look have a face of their own.
+    if (const auto* strip = ThemeBehind(view, &colors.panel)) {
+        colors.text = strip->ThemeText();
+        if (!HaikuInterfaceStyle()) colors.controlText = colors.text;
+    }
     return colors;
+}
+
+const TabStripView* ThemeBehind(const BView* view, rgb_color* color)
+{
+    if (!view) return nullptr;
+    const BRect bounds = view->Bounds();
+    BPoint where((bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2);
+    for (const BView* up = view->Parent(); up; view = up, up = up->Parent()) {
+        // The address field's own buttons are on the field.
+        if (dynamic_cast<const BTextControl*>(up)) return nullptr;
+        where = view->ConvertToParent(where);
+        const auto* top = dynamic_cast<const SidebarTop*>(up);
+        if (!top) continue;
+        if (!top->Strip()->ThemeShown()) return nullptr;
+        if (color) *color = top->Strip()->ThemeAt(BPoint(where.x, where.y - top->Bounds().Height() - 1));
+        return top->Strip();
+    }
+    return nullptr;
+}
+
+// A view's own ground, before what it draws.
+static void FillGround(BView* view, rgb_color panel)
+{
+    if (ThemeBehind(view)) return;
+    view->SetHighColor(panel);
+    view->FillRect(view->Bounds());
 }
 
 // A real Haiku push button: frame and background from BControlLook.
@@ -155,7 +187,10 @@ float ToolIconSize() { return 4 * std::round(5 * FontScale()); }
 void SidebarTop::Draw(BRect)
 {
     // The line that TabStripView draws at its own edge.
-    SetHighColor(Mix(ThemeColorFor(this, "tab_background_text", ChromeColorsFor(this).text), ViewColor(), 0.82f));
+    if (fStrip->ThemeShown()) {
+        fStrip->DrawThemeOnTop();
+        SetHighColor(Mix(fStrip->ThemeText(), fStrip->ThemeAt(BPoint(Bounds().right, -Bounds().Height() / 2)), 0.82f));
+    } else SetHighColor(Mix(ThemeColorFor(this, "tab_background_text", ChromeColorsFor(this).text), ViewColor(), 0.82f));
     StrokeLine(Bounds().RightTop(), Bounds().RightBottom());
 }
 ToolButton::ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message)
@@ -225,8 +260,7 @@ void ToolButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 // The Safari-like look's flat button: a rounded highlight when pressed or focused.
 static void DrawFlatButton(BView* view, bool pressed, bool focused, const ChromeColors& colors)
 {
-    view->SetHighColor(colors.panel);
-    view->FillRect(view->Bounds());
+    FillGround(view, colors.panel);
     if (pressed || focused) {
         view->SetHighColor(Mix(colors.panel, colors.text, pressed ? 0.16f : 0.09f));
         view->FillRoundRect(view->Bounds().InsetByCopy(2, 2), 5, 5);
@@ -477,8 +511,7 @@ void ZoomButton::Draw(BRect update)
         ink = colors.controlText;
     } else {
         // A pill, like Firefox's zoom indicator in the address bar.
-        SetHighColor(colors.panel);
-        FillRect(Bounds());
+        FillGround(this, colors.panel);
         SetHighColor(colors.privateBrowsing ? Mix(colors.panel, colors.control, Value() ? 1.0f : 0.7f)
             : colors.Dark() ? Mix(colors.panel, colors.text, Value() ? 0.24f : fHover ? 0.18f : 0.12f)
             : Value() ? rgb_color{200, 216, 212, 255} : fHover ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
@@ -555,14 +588,16 @@ void VpnButton::Draw(BRect update)
     pill.left = std::floor(pill.left) + 0.5f;
     pill.right = std::floor(pill.right) - 0.5f;
     const float radius = pill.Height() / 2;
+    // Not a theme's colour on the Haiku look's button.
+    const rgb_color face = HaikuInterfaceStyle() && ThemeBehind(this) ? colors.control : colors.panel;
     rgb_color fill, ink;
     switch (fConnection) {
     case VpnState::Connected: fill = { 46, 150, 92, 255 }; ink = { 255, 255, 255, 255 }; break;
     case VpnState::Connecting: case VpnState::Disconnecting: fill = { 222, 152, 30, 255 }; ink = { 255, 255, 255, 255 }; break;
     case VpnState::Error: fill = { 200, 60, 50, 255 }; ink = { 255, 255, 255, 255 }; break;
     default:
-        fill = Mix(colors.panel, colors.controlText, fHover ? 0.16f : 0.08f);
-        ink = Mix(colors.panel, colors.controlText, 0.8f);
+        fill = Mix(face, colors.controlText, fHover ? 0.16f : 0.08f);
+        ink = Mix(face, colors.controlText, 0.8f);
         break;
     }
     if (fHover && fConnection != VpnState::Disconnected) fill = Mix(fill, rgb_color{ 0, 0, 0, 255 }, 0.12f);
@@ -570,7 +605,7 @@ void VpnButton::Draw(BRect update)
     SetHighColor(fill);
     FillRoundRect(pill, radius, radius);
     if (fConnection == VpnState::Disconnected) {
-        SetHighColor(Mix(colors.panel, colors.controlText, 0.45f));
+        SetHighColor(Mix(face, colors.controlText, 0.45f));
         StrokeRoundRect(pill, radius, radius);
     }
     BFont font(be_bold_font);
@@ -778,7 +813,8 @@ void ExtensionActionButton::Draw(BRect update)
     if (!IsEnabled() && fBitmap) {
         SetDrawingMode(B_OP_ALPHA);
         SetBlendingMode(B_CONSTANT_ALPHA, B_ALPHA_OVERLAY);
-        auto color = ui_color(HaikuInterfaceStyle() ? B_CONTROL_BACKGROUND_COLOR : B_PANEL_BACKGROUND_COLOR); color.alpha = 160;
+        auto color = HaikuInterfaceStyle() ? ui_color(B_CONTROL_BACKGROUND_COLOR) : colors.panel;
+        color.alpha = 160;
         SetHighColor(color);
         FillRect(icon);
         SetDrawingMode(B_OP_COPY);
@@ -2335,8 +2371,29 @@ rgb_color TabStripView::SidebarTint(rgb_color base) const
         if (space.active && space.color.alpha && !space.theme) return Mix(base, space.color, 0.13f);
     return base;
 }
-bool TabStripView::PrepareTheme(const SidebarColors& colors)
+SidebarColors TabStripView::PlainColors() const
 {
+    const auto colors = ChromeColorsFor(this);
+    const rgb_color frame = ThemeColorFor(this, "frame", colors.panel);
+    // A selected tab of an extension's theme has that colour, not the accent.
+    return { SidebarTint(Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frame) : frame),
+        ThemeColorFor(this, "tab_background_text", colors.text), ThemeColorFor(this, "tab_text", colors.text),
+        ui_color(B_CONTROL_HIGHLIGHT_COLOR), ThemeColorFor(this, "tab_selected", rgb_color {0, 0, 0, 0}) };
+}
+BRect TabStripView::ThemeArea() const
+{
+    BRect area = Bounds();
+    if (fTop && !fTop->IsHidden(fTop)) area.top -= fTop->Bounds().Height() + 1;
+    return area;
+}
+rgb_color TabStripView::ThemeAt(BPoint where) const { return SidebarPaintAt(ThemeArea(), fPaint, where); }
+void TabStripView::DrawThemeOnTop()
+{
+    DrawSidebarPaint(fTop, ThemeArea().OffsetByCopy(0, fTop->Bounds().Height() + 1), fPaint);
+}
+bool TabStripView::PrepareTheme()
+{
+    const auto colors = PlainColors();
     const auto active = std::find_if(fSpaces.begin(), fSpaces.end(), [](const SpaceLabel& space) { return space.active; });
     if (!fVertical || active == fSpaces.end() || !active->theme) {
         fPaint = {};
@@ -2345,12 +2402,13 @@ bool TabStripView::PrepareTheme(const SidebarColors& colors)
     if (fPaint.theme != *active->theme || !(fPaintColors == colors)) {
         fPaint = PaintSidebar(*active->theme, colors);
         fPaintColors = colors;
+        ++fThemeSerial;
     }
     return fPaint.Shown();
 }
 rgb_color TabStripView::Behind(BRect rect, rgb_color base) const
 {
-    return Themed() ? SidebarPaintAt(Bounds(), fPaint, BPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)) : base;
+    return Themed() ? ThemeAt(BPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)) : base;
 }
 void TabStripView::FillRow(BRect rect, float radius, rgb_color color, float amount, rgb_color base)
 {
@@ -2493,16 +2551,14 @@ void TabStripView::DrawThemeFrame()
 void TabStripView::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
-    const rgb_color frameColor = ThemeColorFor(this, "frame", colors.panel);
-    const rgb_color stripColor = SidebarTint(Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frameColor) : frameColor);
-    const rgb_color text = ThemeColorFor(this, "tab_background_text", colors.text);
-    const rgb_color selectedText = ThemeColorFor(this, "tab_text", colors.text);
-    // A selected tab of an extension's theme has that colour, not the accent.
-    const rgb_color selectedRow = ThemeColorFor(this, "tab_selected", rgb_color {0, 0, 0, 0});
-    const bool themed = PrepareTheme({ stripColor, text, selectedText, ui_color(B_CONTROL_HIGHLIGHT_COLOR) });
+    const auto plain = PlainColors();
+    const bool themed = PrepareTheme();
+    const rgb_color stripColor = plain.background, selectedRow = plain.selectedRow;
+    const rgb_color text = themed ? fPaint.text : plain.text;
+    const rgb_color selectedText = themed && !selectedRow.alpha ? fPaint.text : plain.selectedText;
     const uint32 borders = BControlLook::B_TOP_BORDER | BControlLook::B_BOTTOM_BORDER;
     BRect frame = Bounds();
-    if (themed) DrawSidebarPaint(this, frame, fPaint);
+    if (themed) DrawSidebarPaint(this, ThemeArea(), fPaint);
     else if (fVertical) {
         SetHighColor(stripColor);
         FillRect(frame);
@@ -3699,6 +3755,8 @@ void TabStripView::FrameResized(float, float)
     fScroll = offset;
     UpdateAttention();
     Invalidate();
+    // Its theme runs over a longer or shorter column.
+    if (fTop && ThemeShown()) fTop->Invalidate();
 }
 
 // ---- The keyboard in the strip (#1049) ----

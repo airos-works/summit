@@ -287,8 +287,10 @@ BSize ProfileBadge::PreferredSize() { return MinSize(); }
 void ProfileBadge::Draw(BRect)
 {
     const auto colors = ChromeColorsFor(this);
-    SetHighColor(colors.panel);
-    FillRect(Bounds());
+    if (!ThemeBehind(this)) {
+        SetHighColor(colors.panel);
+        FillRect(Bounds());
+    }
     const BRect pill = Bounds().InsetByCopy(1, 3);
     SetHighColor(fLabel.color);
     FillRoundRect(pill, pill.Height() / 2, pill.Height() / 2);

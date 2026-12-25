@@ -74,8 +74,9 @@ SidebarPaint PaintSidebar(const SpaceTheme& theme, const SidebarColors& colors)
 {
     SidebarPaint result;
     result.theme = theme;
-    const uint32_t text = Packed(colors.text), selected = Packed(colors.selectedText), accent = Packed(colors.accent);
-    if (ColorContrast(Packed(colors.background), text) >= kHighContrast) return result;
+    if (ColorContrast(Packed(colors.background), Packed(colors.text)) >= kHighContrast) return result;
+    if (colors.text.Brightness() > colors.background.Brightness()) result.text = { 255, 255, 255, 255 };
+    const uint32_t text = Packed(result.text), selected = colors.selectedRow.alpha ? Packed(colors.selectedText) : text, accent = Packed(colors.accent);
     // A tab that is not on show lies on the background, on the accent colour
     // while it is marked, and on a little of the text's colour in a tiling.
     ThemeSurface surface { Packed(colors.background), {
@@ -213,7 +214,7 @@ private:
                 SetDrawingMode(B_OP_ALPHA);
             }
             SetFont(top == area.top + 6 ? be_bold_font : be_plain_font);
-            rgb_color ink = colors.text;
+            rgb_color ink = paint.Shown() ? paint.text : colors.text;
             ink.alpha = uint8(std::lround(255 * alpha));
             SetHighColor(ink);
             BString shown(words);

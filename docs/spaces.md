@@ -37,7 +37,8 @@ Front ends: air/OS, GNOME and KDE (#685).
   your own, which run over the vertical tabs' sidebar in the angle you choose,
   with a strength and a grain. The dialog shows the sidebar in light and in
   dark colours beside each other, as it will be: where a theme would make text
-  hard to read it is shown weaker, and a line under the picture says so. No
+  hard to read it is shown weaker, and a line under the picture says so. With
+  the address field in the sidebar the theme runs behind its row too. No
   Theme takes it off again, and so does choosing a colour. With a high
   contrast setting no theme shows.
 - **Tab menu › Move ▸ To Space ▸** (Linux: **Move Tab to ▸**, with the

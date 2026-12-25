@@ -1009,7 +1009,7 @@ public:
         }
         if (!HasButton(fSiteSearch) && !HasButton(fRemoteControl) && !HasButton(fOffTheRecord) && !HasButton(fShield) && !HasButton(fCertificate)
             && !HasButton(fReader) && !HasButton(fTranslate) && !HasButton(fFeed) && !HasButton(fOnionLocation)
-            && !HasButton(fCamera) && !HasButton(fMicrophone) && !HasButton(fScreen)) {
+            && !HasButton(fCamera) && !HasButton(fMicrophone) && !HasButton(fScreen) && !ThemeBehind(this)) {
             BTextControl::Draw(update);
             return;
         }
@@ -1020,7 +1020,7 @@ public:
         if (TextView()->IsFocus() && Window()->IsActive()) flags |= BControlLook::B_FOCUSED;
         SetHighColor(TextView()->ViewColor());
         FillRect(frame.InsetByCopy(2, 2));
-        be_control_look->DrawTextControlBorder(this, frame, update, ViewColor(), flags);
+        be_control_look->DrawTextControlBorder(this, frame, update, ThemeBehind(this) ? ChromeColorsFor(this).panel : ViewColor(), flags);
     }
     void DrawAfterChildren(BRect) override
     {
@@ -2015,7 +2015,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fMediaButton->Hide();
     fLiveFolders = new LiveFoldersView(fShared, [this] { return OrdinaryPage(); });
     static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(1, fLiveFolders, 0);
-    fAddressRow = new SidebarTop("address-row");
+    fAddressRow = new SidebarTop("address-row", fTabStrip);
+    fTabStrip->SetTop(fAddressRow);
     fAddressRow->GroupLayout()->SetInsets(Scaled(4), Scaled(4), Scaled(4), Scaled(4));
     fAddressExtras = new BGroupView("address-extras", B_HORIZONTAL, Scaled(3));
     fExtensionRow = new BGroupView("address-extensions", B_HORIZONTAL, 0);
@@ -6176,6 +6177,34 @@ void BrowserWindow::ApplyExtensionColors()
         if (child->Name() && !std::strcmp(child->Name(), "toolbar-glue")) tint(child, bar);
     }
     static_cast<AddressControl*>(fAddress)->ApplyMobileColors();
+    ThemeAddressRow();
+}
+
+// The space's theme is behind what is in the row over the tabs (#1035).
+void BrowserWindow::ThemeAddressRow()
+{
+    const bool themed = AddressInSidebar() && fTabStrip->ThemeShown();
+    if (!themed && !fAddressRowThemed) return;
+    if (themed) {
+        const std::function<void(BView*)> clear = [&](BView* view) {
+            if (view->ViewColor() != B_TRANSPARENT_COLOR) {
+                view->SetViewColor(B_TRANSPARENT_COLOR);
+                view->Invalidate();
+            }
+            // The field's own buttons are on the field.
+            if (view == fAddress) return;
+            for (int32 i = 0; i < view->CountChildren(); ++i) clear(view->ChildAt(i));
+        };
+        for (int32 i = 0; i < fAddressRow->CountChildren(); ++i) clear(fAddressRow->ChildAt(i));
+        // Called for every change of a title: drawn again when it looks different.
+        if (std::exchange(fAddressRowTheme, fTabStrip->ThemeSerial()) != fTabStrip->ThemeSerial()) fAddressRow->Invalidate();
+    } else {
+        fAddressRowTheme = 0;
+        // Every other view has its colour by ApplyExtensionColors.
+        fAddressRowThemed = false;
+        ApplyExtensionColors();
+    }
+    fAddressRowThemed = themed;
 }
 #endif
 

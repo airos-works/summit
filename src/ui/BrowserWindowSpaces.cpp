@@ -219,6 +219,9 @@ void BrowserWindow::UpdateSpaceFoot()
         labels.push_back({only.id, only.space.name, SpaceMark(only.space), SpaceColor(only.space.color), true, only.space.theme});
     }
     fTabStrip->SetSpaces(std::move(labels));
+#if SUMMIT_MODERN_WEBKIT
+    ThemeAddressRow();
+#endif
 }
 
 void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
