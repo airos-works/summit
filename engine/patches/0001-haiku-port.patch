@@ -38926,7 +38926,7 @@ index 55e9f954ac055a0d743f3a15519c518b958d78aa..ddd93d52c5b0ec3bc2a4509a432084d8
      const unsigned char* inSalt, size_t inSaltSize,
      const unsigned char* inInfo, size_t inInfoSize)
 diff --git a/Source/WebCore/css/CSSFontFace.cpp b/Source/WebCore/css/CSSFontFace.cpp
-index 60e054eb06f95a5489093921e466ca854bef8107..fbb32678b430a776ca2599ca8a33130bd3f4c7c4 100644
+index 60e054eb06f95a5489093921e466ca854bef8107..bc228d0db27d5103299dcac9993e839bb223d109 100644
 --- a/Source/WebCore/css/CSSFontFace.cpp
 +++ b/Source/WebCore/css/CSSFontFace.cpp
 @@ -26,6 +26,8 @@
@@ -38938,7 +38938,21 @@ index 60e054eb06f95a5489093921e466ca854bef8107..fbb32678b430a776ca2599ca8a33130b
  #include "CSSFontFaceSource.h"
  #include "CSSFontFaceSrcValue.h"
  #include "CSSFontFamilyNameValue.h"
-@@ -98,6 +100,16 @@ Ref<CSSFontFace> CSSFontFace::create(CSSFontSelector& fontSelector, StyleRuleFon
+@@ -85,6 +87,13 @@ void CSSFontFace::appendSources(CSSFontFace& fontFace, CSSValueList& srcList, Sc
+                 fontFace.adoptSource(makeUniqueWithoutRefCountedCheck<CSSFontFaceSource>(fontFace, local->fontFaceName(),  CheckedRef { *local->svgFontFaceElement() }));
+         } else {
+             if (allowDownloading) {
++#if USE(SUMMIT)
++                Ref resource = downcast<CSSFontFaceSrcResourceValue>(const_cast<CSSValue&>(src.get()));
++                if (resource->canDeferFontLoadRequestSummit(*context)) {
++                    fontFace.adoptSource(makeUniqueWithoutRefCountedCheck<CSSFontFaceSource>(fontFace, protect(*context->cssFontSelector()), WTF::move(resource), isInitiatingElementInUserAgentShadowTree));
++                    continue;
++                }
++#endif
+                 if (auto request = downcast<CSSFontFaceSrcResourceValue>(const_cast<CSSValue&>(src.get())).fontLoadRequest(*context, isInitiatingElementInUserAgentShadowTree))
+                     fontFace.adoptSource(makeUniqueWithoutRefCountedCheck<CSSFontFaceSource>(fontFace, protect(*context->cssFontSelector()), request.releaseNonNull()));
+             }
+@@ -98,6 +107,16 @@ Ref<CSSFontFace> CSSFontFace::create(CSSFontSelector& fontSelector, StyleRuleFon
      RefPtr context = fontSelector.scriptExecutionContext();
      const auto* settings = context ? &context->settingsValues() : nullptr;
      auto result = adoptRef(*new CSSFontFace(settings, cssConnection, wrapper, isLocalFallback));
@@ -38955,6 +38969,26 @@ index 60e054eb06f95a5489093921e466ca854bef8107..fbb32678b430a776ca2599ca8a33130b
      result->addClient(fontSelector);
      return result;
  }
+@@ -734,6 +753,9 @@ size_t CSSFontFace::pump(ExternalResourceDownloadPolicy policy)
+     for (i = 0; i < m_sources.size(); ++i) {
+         auto& source = m_sources[i];
+ 
++#if USE(SUMMIT)
++        source->makeDeferredRequestSummit();
++#endif
+         if (source->status() == CSSFontFaceSource::Status::Pending) {
+             ASSERT(m_status == Status::Pending || m_status == Status::Loading || m_status == Status::TimedOut);
+             // This is a little tricky. After calling CSSFontFace::font(Forbid), a font must never fail later in
+@@ -821,6 +843,9 @@ RefPtr<Font> CSSFontFace::font(const FontDescription& fontDescription, bool synt
+ 
+     for (size_t i = startIndex; i < m_sources.size(); ++i) {
+         auto& source = m_sources[i];
++#if USE(SUMMIT)
++        source->makeDeferredRequestSummit();
++#endif
+         if (source->status() == CSSFontFaceSource::Status::Pending && (policy == ExternalResourceDownloadPolicy::Allow || !source->requiresExternalResource()))
+             source->load(m_trustedType, protect(document()).get());
+ 
 diff --git a/Source/WebCore/css/CSSFontFaceSet.cpp b/Source/WebCore/css/CSSFontFaceSet.cpp
 index 01bc118d152e85369f953079923275097562fc20..f6f6465ddf1958f84276a13b0db0b4168806f39a 100644
 --- a/Source/WebCore/css/CSSFontFaceSet.cpp
@@ -39033,6 +39067,178 @@ index 01bc118d152e85369f953079923275097562fc20..f6f6465ddf1958f84276a13b0db0b416
      
      if (auto family = face.familyCSSValue())
          removeFromFacesLookupTable(face, *family);
+diff --git a/Source/WebCore/css/CSSFontFaceSource.cpp b/Source/WebCore/css/CSSFontFaceSource.cpp
+index 369b6426ac96c3713fd37f1f22467b5f478ded3e..41a84d636ad6cf6d5289a6f6cd71d519a5d2f250 100644
+--- a/Source/WebCore/css/CSSFontFaceSource.cpp
++++ b/Source/WebCore/css/CSSFontFaceSource.cpp
+@@ -27,6 +27,7 @@
+ #include "CSSFontFaceSource.h"
+ 
+ #include "CSSFontFace.h"
++#include "CSSFontFaceSrcValue.h"
+ #include "CSSFontSelector.h"
+ #include "CachedFontLoadRequest.h"
+ #include "CachedSVGFont.h"
+@@ -44,6 +45,7 @@
+ #include "SVGToOTFFontConversion.h"
+ #include "SVGURIReference.h"
+ #include "SharedBuffer.h"
++#include <wtf/SetForScope.h>
+ 
+ namespace WebCore {
+ 
+@@ -108,6 +110,49 @@ CSSFontFaceSource::CSSFontFaceSource(CSSFontFace& owner, Ref<JSC::ArrayBufferVie
+ {
+ }
+ 
++#if USE(SUMMIT)
++CSSFontFaceSource::CSSFontFaceSource(CSSFontFace& owner, CSSFontSelector& fontSelector, Ref<CSSFontFaceSrcResourceValue>&& value, bool isInitiatingElementInUserAgentShadowTree)
++    : m_owningCSSFontFace(owner)
++    , m_fontSelector(fontSelector)
++    , m_isInitiatingElementInUserAgentShadowTreeSummit(isInitiatingElementInUserAgentShadowTree)
++    , m_deferredValueSummit(WTF::move(value))
++{
++}
++
++// Pages declare hundreds of font faces and use a few. Making a source's request
++// runs its address through the content blocker's lists, so it waits until
++// something asks for the face, if only for its metrics. From then on the source
++// is as if it had been made with the request.
++void CSSFontFaceSource::makeDeferredRequestSummit()
++{
++    RefPtr value = std::exchange(m_deferredValueSummit, nullptr);
++    if (!value)
++        return;
++
++    RefPtr<FontLoadRequest> request;
++    if (m_fontSelector) {
++        if (RefPtr context = m_fontSelector->scriptExecutionContext())
++            request = value->fontLoadRequest(*context, m_isInitiatingElementInUserAgentShadowTreeSummit);
++    }
++    if (!request) {
++        setStatus(Status::Loading);
++        setStatus(Status::Failure);
++        return;
++    }
++    lazyInitialize(m_fontRequest, request.releaseNonNull());
++
++    // This may synchronously call fontLoaded(). The face is asking for this
++    // source's status right now, so it isn't told.
++    SetForScope makingRequest(m_isMakingDeferredRequestSummit, true);
++    m_fontRequest->setClient(this);
++    if (status() == Status::Pending && !m_fontRequest->isPending()) {
++        setStatus(Status::Loading);
++        if (!shouldIgnoreFontLoadCompletions())
++            setStatus(m_fontRequest->errorOccurred() ? Status::Failure : Status::Success);
++    }
++}
++#endif
++
+ CSSFontFaceSource::~CSSFontFaceSource()
+ {
+     if (m_fontRequest)
+@@ -156,6 +201,10 @@ void CSSFontFaceSource::fontLoaded(FontLoadRequest& fontRequest)
+     else
+         setStatus(Status::Success);
+ 
++#if USE(SUMMIT)
++    if (m_isMakingDeferredRequestSummit)
++        return;
++#endif
+     protect(cssFontFace())->fontLoaded(*this);
+ }
+ 
+diff --git a/Source/WebCore/css/CSSFontFaceSource.h b/Source/WebCore/css/CSSFontFaceSource.h
+index f1e512acde7fa74e8028f3165e02f9ba1804fc42..3bdba0d2a52f304d5d422e4d40f71853856873fd 100644
+--- a/Source/WebCore/css/CSSFontFaceSource.h
++++ b/Source/WebCore/css/CSSFontFaceSource.h
+@@ -34,6 +34,7 @@
+ namespace WebCore {
+ 
+ class CSSFontFace;
++class CSSFontFaceSrcResourceValue;
+ class CSSFontSelector;
+ class SharedBuffer;
+ class Document;
+@@ -53,6 +54,10 @@ public:
+     CSSFontFaceSource(CSSFontFace& owner, const AtomString& fontFaceName, SVGFontFaceElement&);
+     CSSFontFaceSource(CSSFontFace& owner, CSSFontSelector&, Ref<FontLoadRequest>&&);
+     CSSFontFaceSource(CSSFontFace& owner, Ref<JSC::ArrayBufferView>&&);
++#if USE(SUMMIT)
++    CSSFontFaceSource(CSSFontFace& owner, CSSFontSelector&, Ref<CSSFontFaceSrcResourceValue>&&, bool isInitiatingElementInUserAgentShadowTree);
++    void makeDeferredRequestSummit();
++#endif
+     virtual ~CSSFontFaceSource();
+ 
+     // FontLoadRequestClient.
+@@ -78,7 +83,11 @@ public:
+     RefPtr<Font> font(const FontDescription&, bool syntheticBold, bool syntheticItalic, const FontCreationContext&);
+ 
+     FontLoadRequest* fontLoadRequest() const LIFETIME_BOUND { return m_fontRequest.get(); }
++#if USE(SUMMIT)
++    bool requiresExternalResource() const { return m_fontRequest.get() || m_deferredValueSummit; }
++#else
+     bool requiresExternalResource() const { return m_fontRequest.get(); }
++#endif
+ 
+     NODELETE bool isSVGFontFaceSource() const;
+     SVGFontFaceElement* svgFontFaceElement() const;
+@@ -108,6 +117,11 @@ private:
+ 
+     Status m_status { Status::Pending };
+     bool m_hasSVGFontFaceElement { false };
++#if USE(SUMMIT)
++    bool m_isInitiatingElementInUserAgentShadowTreeSummit { false };
++    bool m_isMakingDeferredRequestSummit { false };
++    RefPtr<CSSFontFaceSrcResourceValue> m_deferredValueSummit; // A remote font nothing has asked for yet.
++#endif
+ };
+ 
+ } // namespace WebCore
+diff --git a/Source/WebCore/css/CSSFontFaceSrcValue.cpp b/Source/WebCore/css/CSSFontFaceSrcValue.cpp
+index e84ec98c9aba3b8b505fee71cff3916aad876407..e9116445986a194b4f99137278cd95aac4d0ca7e 100644
+--- a/Source/WebCore/css/CSSFontFaceSrcValue.cpp
++++ b/Source/WebCore/css/CSSFontFaceSrcValue.cpp
+@@ -119,6 +119,25 @@ RefPtr<FontLoadRequest> CSSFontFaceSrcResourceValue::fontLoadRequest(ScriptExecu
+     return request;
+ }
+ 
++#if USE(SUMMIT)
++// Whether making the request can wait until something asks for the face:
++// not for what has a font already, fontLoadRequest() turns down by its format,
++// or needs no loader.
++bool CSSFontFaceSrcResourceValue::canDeferFontLoadRequestSummit(ScriptExecutionContext& context) const
++{
++    if (m_cachedFont || !is<Document>(context) || !m_location.resolved.protocolIsInHTTPFamily())
++        return false;
++    if (m_format.isEmpty()) {
++        if (m_location.resolved.lastPathComponent().endsWithIgnoringASCIICase(".eot"_s))
++            return false;
++    } else if (equalLettersIgnoringASCIICase(m_format, "svg"_s) || !FontCustomPlatformData::supportsFormat(m_format))
++        return false;
++    return std::ranges::all_of(m_technologies, [](auto technology) {
++        return FontCustomPlatformData::supportsTechnology(technology);
++    });
++}
++#endif
++
+ bool CSSFontFaceSrcResourceValue::customTraverseSubresources(NOESCAPE const Function<bool(const CachedResource&)>& handler) const
+ {
+     RefPtr cachedFont = m_cachedFont;
+diff --git a/Source/WebCore/css/CSSFontFaceSrcValue.h b/Source/WebCore/css/CSSFontFaceSrcValue.h
+index ed92a7d0368d870ccfbd853f9687b127dd1cabb3..e95d7e659262095e2b420c73cf1fe839c2ad9546 100644
+--- a/Source/WebCore/css/CSSFontFaceSrcValue.h
++++ b/Source/WebCore/css/CSSFontFaceSrcValue.h
+@@ -97,6 +97,9 @@ public:
+ 
+     bool isEmpty() const { return m_location.specified.isEmpty(); }
+     RefPtr<FontLoadRequest> fontLoadRequest(ScriptExecutionContext&, bool isInitiatingElementInUserAgentShadowTree);
++#if USE(SUMMIT)
++    bool canDeferFontLoadRequestSummit(ScriptExecutionContext&) const;
++#endif
+ 
+     String customCSSText(const CSS::SerializationContext&) const;
+     bool customTraverseSubresources(NOESCAPE const Function<bool(const CachedResource&)>&) const;
 diff --git a/Source/WebCore/css/CSSFontSelector.cpp b/Source/WebCore/css/CSSFontSelector.cpp
 index 08337405b9191f230f99ac980180a24b5e931039..0fe53913ade4c8fbc077cc4f2cabf6b352f940bb 100644
 --- a/Source/WebCore/css/CSSFontSelector.cpp
