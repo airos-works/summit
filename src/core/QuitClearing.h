@@ -11,9 +11,12 @@
 //   running: note.Keep(profile) with every save (writes only a change)
 //   quit:    clear, then note.End() when all is gone
 //
-// With nothing chosen there is no file.
+// With nothing chosen there is no file. When three starts in a row did not get
+// it done (the engine fails, or does not answer), the next one does not try
+// again: GivenUp() says what stayed, for the front end to tell the person.
 #include "Profile.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -21,9 +24,13 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace summit::quitclearing {
+
+// So many starts try a clearing that does not get done.
+inline constexpr int kStarts = 3;
 
 struct Work {
     std::set<std::string> choices;  // Profile::clearOnQuit's
@@ -51,12 +58,18 @@ public:
     {
         fLeft = Read();
         if (fLeft && fLeft->choices.empty()) fLeft.reset();
+        if (fLeft && fTries >= kStarts) fGivenUp = std::exchange(fLeft, std::nullopt);
+        fTries = fLeft ? fTries + 1 : 0;
         Keep(profile);
         return fLeft;
     }
+    // After Begin: what is not tried any more.
+    const std::optional<Work>& GivenUp() const { return fGivenUp; }
     void Cleared(const Profile& profile)
     {
         fLeft.reset();
+        fTries = 0;
+        fWritten.reset();
         Keep(profile);
     }
     void Keep(const Profile& profile)
@@ -78,7 +91,7 @@ public:
     }
 
 private:
-    std::optional<Work> Read() const
+    std::optional<Work> Read()
     {
         std::ifstream file(fPath, std::ios::binary);
         if (!file) return std::nullopt;
@@ -88,6 +101,8 @@ private:
             if (json.is_object() && json.contains(name) && json[name].is_array())
                 for (const auto& item : json[name])
                     if (item.is_string()) into->insert(item.get<std::string>());
+        if (json.is_object() && json.contains("tries") && json["tries"].is_number_unsigned())
+            fTries = static_cast<int>(std::min<uint64_t>(json["tries"].get<uint64_t>(), kStarts));
         return work;
     }
     // Whole or not at all: a half file would lose what is to be cleared.
@@ -102,7 +117,9 @@ private:
         temporary += ".new";
         {
             std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-            file << nlohmann::json { { "choices", work.choices }, { "kept", work.kept } }.dump();
+            nlohmann::json json { { "choices", work.choices }, { "kept", work.kept } };
+            if (fTries) json["tries"] = fTries;
+            file << json.dump();
             file.flush();
             if (!file) return false;
         }
@@ -111,7 +128,8 @@ private:
     }
 
     std::filesystem::path fPath;
-    std::optional<Work> fLeft, fWritten;
+    std::optional<Work> fLeft, fWritten, fGivenUp;
+    int fTries = 0;     // starts that tried what is left over, this one too
     bool fEnded = false;
 };
 
@@ -124,6 +142,10 @@ private:
 //            then Finished(its number)
 //   running: number = Started(clearing); clear; Finished(number)
 //   quit:    wait for the answers for a moment. What is left stays noted.
+//
+// A clearing that fails, or gets no answer, is not Finished: the next start
+// tries it again, three times at most. GivenUp() is what is not tried any
+// more, for the front end to tell the person.
 //
 // Not for private windows: their data is in no file, and neither is this.
 class Pending {
@@ -146,12 +168,25 @@ public:
         if (!file) return;
         const auto json = nlohmann::json::parse(file, nullptr, false);
         if (json.is_array())
-            for (const auto& item : json)
-                if (auto clearing = Read(item)) fAll[++fLast] = std::move(*clearing);
+            for (const auto& item : json) {
+                int tries = 0;
+                auto clearing = Read(item, tries);
+                if (!clearing) continue;
+                if (tries >= kStarts) {
+                    fGivenUp.push_back(std::move(*clearing));
+                    continue;
+                }
+                fAll[++fLast] = std::move(*clearing);
+                fTries[fLast] = tries + 1;
+            }
         fLeft = fAll;
+        // Counted before it is tried: that may end the browser too.
+        if (!fLeft.empty() || !fGivenUp.empty()) Write();
     }
     // What another run left over. It stays noted until Finished.
     const Clearings& Left() const { return fLeft; }
+    // What three starts could not clear. It is noted no longer.
+    const std::vector<Clearing>& GivenUp() const { return fGivenUp; }
     // When the note cannot be written, the clearing goes on all the same.
     uint64_t Started(Clearing clearing)
     {
@@ -168,7 +203,7 @@ public:
 private:
     // A damaged entry is dropped: without its sites, say, it would clear more
     // than was asked for.
-    static std::optional<Clearing> Read(const nlohmann::json& item)
+    static std::optional<Clearing> Read(const nlohmann::json& item, int& tries)
     {
         if (!item.is_object()) return std::nullopt;
         Clearing clearing;
@@ -176,6 +211,7 @@ private:
             if (name == "forget" && value.is_boolean()) clearing.forget = value.get<bool>();
             else if (name == "since" && value.is_number_integer()) clearing.since = value.get<int64_t>();
             else if (name == "until" && value.is_number_integer()) clearing.until = value.get<int64_t>();
+            else if (name == "tries" && value.is_number_unsigned()) tries = static_cast<int>(std::min<uint64_t>(value.get<uint64_t>(), kStarts));
             else if (auto* into = name == "kinds" ? &clearing.kinds : name == "sites" ? &clearing.sites : name == "kept" ? &clearing.kept
                     : name == "visited" ? &clearing.visited : nullptr; into && value.is_array() && !value.empty()) {
                 for (const auto& string : value) {
@@ -203,6 +239,7 @@ private:
                 if (!strings->empty()) item[name] = *strings;
             for (const auto& [name, time] : { std::pair { "since", clearing.since }, { "until", clearing.until } })
                 if (time) item[name] = time;
+            if (const auto tries = fTries.find(number); tries != fTries.end()) item["tries"] = tries->second;
             json.push_back(std::move(item));
         }
         auto temporary = fPath;
@@ -221,6 +258,8 @@ private:
 
     std::filesystem::path fPath;
     Clearings fAll, fLeft;
+    std::map<uint64_t, int> fTries;     // of what is left over: the starts that tried it, this one too
+    std::vector<Clearing> fGivenUp;
     uint64_t fLast = 0;
 };
 

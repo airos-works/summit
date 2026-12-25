@@ -816,6 +816,12 @@ public:
 #endif
             OpenStartupWindows({});
 #if SUMMIT_MODERN_WEBKIT
+        if (fPermissionPrompts && std::exchange(fClearingGivenUp, false)) {
+            (new BAlert("Clear data", "Some website data you asked Summit to clear is still there.\n\n"
+                "Summit tried again at its last three starts and could not finish. To try once more, open "
+                "Preferences, choose History and Data, and clear it there.", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
+                B_WARNING_ALERT))->Go(nullptr);
+        }
         if (fPermissionPrompts) {
             fExtensions = std::make_unique<summit::ExtensionController>(fWebKitContext, fProfile / "Extensions",
                 [this] { RefreshExtensions(); });
@@ -2288,7 +2294,10 @@ public:
                 const uint32 kind = request->second;
                 fDataRequests.erase(request);
                 if (kind == kSiteForget && !answered->error.empty() && !fSitesToStop.empty()) fSiteNotes.erase(fSitesToStop.front());
-                if (kind == kQuitClearing) QuitClearingAnswered();
+                if (kind == kQuitClearing) {
+                    if (!answered->error.empty()) fQuitClearFailed = true;
+                    QuitClearingAnswered();
+                }
                 if (kind == kSiteForget) NextSiteStep();
                 return;
             }
@@ -5045,7 +5054,10 @@ private:
         std::vector<std::string> sites = pending.value("sites", std::vector<std::string>());
         std::set<std::string> kept = pending.value("kept", std::set<std::string>());
         // A quit right after the start: what that clears counts too.
-        if (!fLeftOver) fQuitClearRemaining = 0;
+        if (!fLeftOver) {
+            fQuitClearRemaining = 0;
+            fQuitClearFailed = false;
+        }
         if (!sites.empty()) {
             ++fQuitClearRemaining;
             ForgetSitesData(sites, kQuitClearing);
@@ -5077,16 +5089,33 @@ private:
     }
     void ClearingDone()
     {
+        // What failed stays noted: the next start tries it again.
+        const bool failed = std::exchange(fQuitClearFailed, false);
         std::error_code ignored;
-        std::filesystem::remove(fProfile / kSitesToForget, ignored);
+        if (failed && fPendingClears) {
+            // The next starts try these with the other clearings, and count.
+            const auto sites = nlohmann::json::parse(ReadSmallFile(fProfile / kSitesToForget), nullptr, false);
+            summit::quitclearing::Pending::Clearing clearing;
+            clearing.forget = true;
+            if (sites.is_array())
+                for (const auto& site : sites)
+                    if (site.is_string() && !site.get_ref<const std::string&>().empty()) clearing.sites.insert(site.get<std::string>());
+            if (!clearing.sites.empty()) fPendingClears->Started(std::move(clearing));
+        }
+        if (!failed || fPendingClears) std::filesystem::remove(fProfile / kSitesToForget, ignored);
         fLeftOver = false;
         if (fQuitClearing != QuitClearing::None) {
+            if (failed) {
+                fSiteNotes.clear();
+                fQuitClearing = QuitClearing::Done;
+                return;
+            }
             if (fQuitNote) fQuitNote->End();
             while (!fSiteNotes.empty()) SiteForgotten(std::string(fSiteNotes.begin()->first));
             fQuitClearing = QuitClearing::Done;
             return;
         }
-        fShared->Read([this](const summit::Profile& profile) { if (fQuitNote) fQuitNote->Cleared(profile); });
+        if (!failed) fShared->Read([this](const summit::Profile& profile) { if (fQuitNote) fQuitNote->Cleared(profile); });
         StopHolding();
     }
     // At the start: the note of what is to be cleared, from here on, and what
@@ -5115,6 +5144,7 @@ private:
         // What it was asked to clear, and ended before that was done.
         fPendingClears.emplace(fProfile / "clear-at-start.json");
         const auto unfinished = fPendingClears->Left();
+        fClearingGivenUp = fQuitNote->GivenUp() || !fPendingClears->GivenUp().empty();
         if (!left && waiting.empty() && unfinished.empty()) return;
         std::fprintf(stderr, "Summit: clearing what the last run was to clear\n");
         fLeftOver = true;
@@ -5156,7 +5186,7 @@ private:
     std::optional<summit::quitclearing::Pending> fPendingClears;
     std::map<uint64, uint64> fClearings;            // a request -> its note
     std::map<std::string, uint64> fSiteNotes;       // Forget This Site, until its pages load again
-    bool fLeftOver = false, fHoldForClearing = false;
+    bool fLeftOver = false, fHoldForClearing = false, fQuitClearFailed = false, fClearingGivenUp = false;
     std::unique_ptr<BMessageRunner> fLeftOverDue;
     std::vector<BMessage*> fHeldMessages;
     enum class QuitClearing { None, Started, Done };

@@ -124,6 +124,51 @@ int main()
     // One damaged entry does not take the others with it.
     std::ofstream(asked, std::ios::binary) << "[{\"forget\":true},{\"forget\":true,\"sites\":[\"a.example\"]}]";
     CHECK(Pending(asked).Left().size() == 1 && Pending(asked).Left().begin()->second == site);
+    // The engine answers with an error, or its network process ends and no
+    // answer comes: nothing is Finished. Three starts try it, the fourth does
+    // not; it says so once, and nothing stays noted.
+    std::filesystem::remove(asked);
+    Pending(asked).Started(site);
+    for (int start = 0; start < quitclearing::kStarts; ++start) {
+        Pending pending(asked);
+        CHECK(pending.Left().size() == 1 && pending.Left().begin()->second == site && pending.GivenUp().empty());
+    }
+    {
+        Pending pending(asked);
+        CHECK(pending.Left().empty() && (pending.GivenUp() == std::vector { site }));
+        CHECK(std::filesystem::is_empty(folder));
+        CHECK(Pending(asked).GivenUp().empty());
+    }
+    {
+        // Each one counts for itself: asked for later, tried from the start.
+        Pending(asked).Started(site);
+        Pending { asked };
+        Pending(asked).Started(hour);
+        Pending { asked };
+        Pending pending(asked);
+        CHECK((pending.GivenUp() == std::vector { site }) && pending.Left().size() == 1 && pending.Left().begin()->second == hour);
+        pending.Finished(pending.Left().begin()->first);
+        CHECK(std::filesystem::is_empty(folder));
+    }
+    {
+        // The same for what goes when Summit quits. Cleared once, it counts
+        // from the start again; given up, today's choices are noted anew.
+        Profile profile;
+        profile.clearOnQuit = { "cookies" };
+        const auto file = folder / "clear-on-quit.json";
+        CHECK(!Note(file).Begin(profile));
+        for (int round = 0; round < 2; ++round) {
+            for (int start = 1; start < quitclearing::kStarts; ++start) CHECK(Note(file).Begin(profile));
+            Note note(file);
+            CHECK(note.Begin(profile) && !note.GivenUp());
+            if (round == 0) note.Cleared(profile);
+        }
+        Note note(file);
+        CHECK(!note.Begin(profile) && note.GivenUp() && note.GivenUp()->Has("cookies"));
+        CHECK(Note(file).Begin(profile));
+        note.End();
+        CHECK(std::filesystem::is_empty(folder));
+    }
     // No room for the note: the clearing goes on.
     Pending nowhere(folder / "missing" / "clear-at-start.json");
     nowhere.Finished(nowhere.Started(site));
