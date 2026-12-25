@@ -173809,7 +173809,7 @@ index 0000000000000000000000000000000000000000..6b5d02a6575f88c37652129def37e82d
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810d3c9e929 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..56fe1bf9ff5b3d582a960a7e48fd745a4e6fa4dc 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -173987,13 +173987,16 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
          return;
      }
  
-@@ -220,8 +328,16 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -220,8 +328,19 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      if (blockCookies)
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
      m_isBlockingCookies = blockCookies;
 +#if USE(SUMMIT)
 +    if (!blockCookies && m_checksCloakSummit && RegistrableDomain(m_currentRequest.firstPartyForCookies()).matches(m_currentRequest.url()))
 +        SummitSecureDNS::limitCloakedCookies(soupSession(), m_soupMessage.get());
++    // Also where the site's other cookies are blocked. After limitCloakedCookies(), which shortens their lifetime.
++    if (CheckedPtr storageSession = m_session->networkStorageSession(); storageSession && m_storedCredentialsPolicy != StoredCredentialsPolicy::EphemeralStateless)
++        storageSession->attachPartitionedCookiesSummit(m_soupMessage.get(), m_currentRequest, isTopLevelNavigation());
 +#endif
  
 +#if USE(SUMMIT)
@@ -174004,7 +174007,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
          soup_message_disable_feature(m_soupMessage.get(), SOUP_TYPE_HSTS_ENFORCER);
      else
          g_signal_connect(m_soupMessage.get(), "hsts-enforced", G_CALLBACK(hstsEnforced), this);
-@@ -244,10 +360,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
+@@ -244,10 +363,30 @@ void NetworkDataTaskSoup::createRequest(ResourceRequest&& request, WasBlockingCo
      g_signal_connect(m_soupMessage.get(), "request-certificate-password", G_CALLBACK(requestCertificatePasswordCallback), this);
      g_signal_connect(m_soupMessage.get(), "restarted", G_CALLBACK(restartedCallback), this);
      g_signal_connect(m_soupMessage.get(), "starting", G_CALLBACK(startingCallback), this);
@@ -174035,7 +174038,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
  void NetworkDataTaskSoup::clearRequest()
  {
      if (m_state == State::Completed)
-@@ -256,6 +392,9 @@ void NetworkDataTaskSoup::clearRequest()
+@@ -256,6 +395,9 @@ void NetworkDataTaskSoup::clearRequest()
      m_state = State::Completed;
  
      stopTimeout();
@@ -174045,7 +174048,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
      m_pendingResult = nullptr;
      m_file = nullptr;
      m_inputStream = nullptr;
-@@ -291,13 +430,48 @@ void NetworkDataTaskSoup::resume()
+@@ -291,13 +433,48 @@ void NetworkDataTaskSoup::resume()
      if (m_soupMessage && !m_cancellable) {
          m_cancellable = adoptGRef(g_cancellable_new());
          if (m_shouldPreconnectOnly == PreconnectOnly::Yes) {
@@ -174096,7 +174099,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
                  reinterpret_cast<GAsyncReadyCallback>(sendRequestCallback), new SendRequestData({ m_soupMessage, WTF::move(protectedThis) }));
              if (!g_cancellable_is_cancelled(protectCancellable.get()) && !m_networkLoadMetrics.fetchStart) {
                  auto* metrics = soup_message_get_metrics(m_soupMessage.get());
-@@ -305,6 +479,20 @@ void NetworkDataTaskSoup::resume()
+@@ -305,6 +482,20 @@ void NetworkDataTaskSoup::resume()
                  if (!m_networkLoadMetrics.redirectStart)
                      m_networkLoadMetrics.redirectStart = m_networkLoadMetrics.fetchStart;
              }
@@ -174117,7 +174120,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
          }
          return;
      }
-@@ -312,9 +500,15 @@ void NetworkDataTaskSoup::resume()
+@@ -312,9 +503,15 @@ void NetworkDataTaskSoup::resume()
      if (m_file && !m_cancellable) {
          m_networkLoadMetrics.fetchStart = MonotonicTime::now();
          m_cancellable = adoptGRef(g_cancellable_new());
@@ -174133,7 +174136,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
      }
  
      if (m_pendingResult) {
-@@ -324,7 +518,7 @@ void NetworkDataTaskSoup::resume()
+@@ -324,7 +521,7 @@ void NetworkDataTaskSoup::resume()
          else if (m_multipartInputStream)
              requestNextPartCallback(m_multipartInputStream.get(), pendingResult.get(), protectedThis.leakRef());
          else if (m_soupMessage) {
@@ -174142,7 +174145,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
                  static_cast<SendRequestData*>(g_object_steal_data(G_OBJECT(pendingResult.get()), "wk-send-request-data")));
          } else if (m_file) {
              if (m_response.expectedContentLength() == -1)
-@@ -336,6 +530,42 @@ void NetworkDataTaskSoup::resume()
+@@ -336,6 +533,42 @@ void NetworkDataTaskSoup::resume()
      }
  }
  
@@ -174185,7 +174188,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
  void NetworkDataTaskSoup::cancel()
  {
      if (m_state == State::Canceling || m_state == State::Completed)
-@@ -362,6 +592,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
+@@ -362,6 +595,14 @@ NetworkDataTask::State NetworkDataTaskSoup::state() const
  
  void NetworkDataTaskSoup::timeoutFired()
  {
@@ -174200,7 +174203,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
      if (m_state == State::Canceling || m_state == State::Completed || !m_client) {
          clearRequest();
          return;
-@@ -374,6 +612,10 @@ void NetworkDataTaskSoup::timeoutFired()
+@@ -374,6 +615,10 @@ void NetworkDataTaskSoup::timeoutFired()
  
  void NetworkDataTaskSoup::startTimeout()
  {
@@ -174211,7 +174214,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
      if (m_firstRequest.timeoutInterval() > 0)
          m_timeoutSource.startOneShot(1_s * m_firstRequest.timeoutInterval());
  }
-@@ -416,12 +658,194 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +661,194 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -174406,7 +174409,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -442,6 +866,7 @@ static ShouldStartHTTPRedirection shouldStartHTTPRedirection(const WebCore::Reso
+@@ -442,6 +869,7 @@ static ShouldStartHTTPRedirection shouldStartHTTPRedirection(const WebCore::Reso
      return ShouldStartHTTPRedirection::Yes;
  }
  
@@ -174414,7 +174417,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
  static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
  {
      auto* address = soup_message_get_remote_address(message);
-@@ -465,12 +890,24 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -465,12 +893,24 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      }
      return std::nullopt;
  }
@@ -174439,7 +174442,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +934,47 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +937,41 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -174450,13 +174453,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
 +static void holdOffTheRecordCookies(SoupMessage* message)
 +{
 +    auto* headers = soup_message_get_response_headers(message);
-+    if (g_strcmp0(soup_message_headers_get_one(headers, "Request-OTR"), "1")
-+        || g_strcmp0(g_uri_get_scheme(soup_message_get_uri(message)), "https")
-+        || !soup_message_headers_get_one(headers, "Set-Cookie"))
-+        return;
-+    // A redirect is followed without a document response policy decision.
-+    const char* location = soup_message_headers_get_one(headers, "Location");
-+    if (SOUP_STATUS_IS_REDIRECTION(soup_message_get_status(message)) && location && *location)
++    if (!NetworkStorageSession::isHeldOffTheRecordSummit(message) || !soup_message_headers_get_one(headers, "Set-Cookie"))
 +        return;
 +
 +    auto* cookies = soup_cookies_from_response(message);
@@ -174487,13 +174484,16 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..c7b2bbf3c404b940803afa6c1758e810
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +988,10 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +985,13 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
 +#if USE(SUMMIT)
-+        if (isTopLevelNavigation() && m_soupMessage && (policyAction == PolicyAction::Use || policyAction == PolicyAction::Download))
++        if (isTopLevelNavigation() && m_soupMessage && (policyAction == PolicyAction::Use || policyAction == PolicyAction::Download)) {
 +            acceptOffTheRecordCookies(m_soupMessage.get(), soupSession());
++            if (CheckedPtr storageSession = m_session ? m_session->networkStorageSession() : nullptr)
++                storageSession->acceptHeldPartitionedCookiesSummit(m_soupMessage.get());
++        }
 +#endif
          switch (policyAction) {
          case PolicyAction::Use:
@@ -175056,7 +175056,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..74327540ee220804ca1cc97c025d98ba
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b4343a63b 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..bbf52d19feffc99ded0f390651040fd6daa726ef 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,17 +26,38 @@
@@ -175238,7 +175238,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b
  void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, SoupCookiePersistentStorageType storageType)
  {
      CheckedPtr storageSession = networkStorageSession();
-@@ -86,7 +223,18 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -86,18 +223,63 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
          jar = adoptGRef(soup_cookie_jar_text_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      case SoupCookiePersistentStorageType::SQLite:
@@ -175257,7 +175257,12 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b
          break;
      }
      storageSession->setCookieStorage(WTF::move(jar));
-@@ -96,8 +244,39 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
++#if USE(SUMMIT)
++    storageSession->setPartitionedCookieStorageSummit(storagePath);
++#endif
+ 
+     m_networkSession->setCookieJar(storageSession->cookieStorage());
+ }
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -175297,14 +175302,14 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b
  
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  {
-@@ -108,8 +287,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +290,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
 -RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& request, const String& protocol, const ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
 +#if USE(SUMMIT)
 +Seconds NetworkSessionSoup::connectLimitSummit(const URL& url) const
- {
++{
 +    // Tor builds a circuit first. A SOCKS proxy on this computer is most likely Tor's.
 +    if (isTorSummit() || isOnionHostSummit(url.host()))
 +        return ConnectLimitSummit::throughTor;
@@ -175326,7 +175331,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b
 +#endif
 +
 +RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& originalRequest, const String& protocol, const ClientOrigin& clientOrigin, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
-+{
+ {
 +#if USE(SUMMIT)
 +    // Onion names only through tor (#357); no Referer from an onion page to
 +    // another host.
@@ -175342,7 +175347,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +342,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +345,18 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -175351,6 +175356,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b
 +    if (!shouldBlockCookies && SummitSecureDNS::uncloakingEnabled() && NetworkProcess::singleton().checksCloakedTrackersSoup(webPageProxyID)
 +        && RegistrableDomain(topURL).matches(request.url()))
 +        SummitSecureDNS::limitCloakedCookies(session, soupMessage.get());
++    protect(networkStorageSession())->attachPartitionedCookiesSummit(soupMessage.get(), request, false);
 +    Ref task = WebSocketTask::create(channel, request, session, soupMessage.get(), protocol);
 +    task->startConnectLimitSummit(connectLimitSummit(request.url()));
 +    return task;
@@ -175360,7 +175366,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +367,384 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +371,384 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -175906,11 +175912,18 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..1e7aa7f1837863fe9fc7b7838723347b
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
-index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa526a1adf6 100644
+index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..a16f5ebe37eca98f7ed6db6d8872cd002c79b1f6 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkStorageSessionSoup.cpp
-@@ -41,9 +41,11 @@
+@@ -39,11 +39,18 @@
+ #include <WebCore/SameSiteInfo.h>
+ #include <WebCore/SoupNetworkSession.h>
  #include <WebCore/URLSoup.h>
++#if USE(SUMMIT)
++#include "PartitionedCookiesSummit.h"
++#include <WebCore/ResourceRequest.h>
++#include <WebCore/Site.h>
++#endif
  #include <libsoup/soup.h>
  #include <optional>
 +#include <sqlite3.h>
@@ -175921,8 +175934,289 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
  #include <wtf/Vector.h>
  #include <wtf/glib/GLibExtras.h>
  #include <wtf/glib/GUniquePtr.h>
-@@ -126,6 +128,39 @@ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, Sou
+@@ -78,10 +85,235 @@ NetworkStorageSession::NetworkStorageSession(PAL::SessionID sessionID, IsInMemor
+     , m_cookieAcceptPolicy(HTTPCookieAcceptPolicy::ExclusivelyFromMainDocumentDomain)
+     , m_cookieStorage(adoptGRef(soup_cookie_jar_new()))
  {
++#if USE(SUMMIT)
++    m_partitionedCookiesSummit = makeUnique<PartitionedCookiesSummit>([this](SoupCookie* oldCookie, SoupCookie* newCookie, const String& partition) {
++        didChangeCookieSummit(oldCookie, newCookie, partition);
++    });
++#endif
+     setCookieAcceptPolicy(m_cookieAcceptPolicy);
+     g_signal_connect_swapped(m_cookieStorage.get(), "changed", G_CALLBACK(cookiesDidChange), this);
+ }
+ 
++static Cookie cookieOfPartition(SoupCookie* soupCookie, const String& partition)
++{
++    Cookie cookie(soupCookie);
++    if (!partition.isEmpty())
++        cookie.partitionKey = partition;
++    return cookie;
++}
++
++static String hostOfPartition(const String& partition)
++{
++    return URL { String { partition }.releaseImpl() }.host().toString();
++}
++
++#if USE(SUMMIT)
++void NetworkStorageSession::setPartitionedCookieStorageSummit(const String& path)
++{
++    ASSERT(!isInMemoryCookieStore());
++    if (!sessionID().isEphemeral())
++        m_partitionedCookiesSummit->setCookieStoragePath(path);
++}
++
++bool NetworkStorageSession::acceptsPartitionedCookiesSummit(const URL& firstParty, const URL& url) const
++{
++    return url.protocolIs("https"_s) && firstParty.protocolIsInHTTPFamily() && !firstParty.host().isEmpty()
++        && soup_cookie_jar_get_accept_policy(cookieStorage()) != SOUP_COOKIE_JAR_ACCEPT_NEVER;
++}
++
++GSList* NetworkStorageSession::partitionedCookiesSummit(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, bool isForHTTP) const
++{
++    if (!acceptsPartitionedCookiesSummit(firstParty, url))
++        return nullptr;
++    auto* jar = m_partitionedCookiesSummit->jar(cookiePartitionIdentifier(firstParty));
++    if (!jar)
++        return nullptr;
++    auto uri = urlToSoupURI(url);
++    auto firstPartyURI = urlToSoupURI(firstParty);
++    if (!uri || !firstPartyURI)
++        return nullptr;
++    auto cookieURI = sameSiteInfo.isSameSite ? urlToSoupURI(url) : nullptr;
++    return soup_cookie_jar_get_cookie_list_with_same_site_info(jar, uri.get(), firstPartyURI.get(), cookieURI.get(), isForHTTP, sameSiteInfo.isSafeHTTPMethod, sameSiteInfo.isTopSite);
++}
++
++// Set-Cookie or document.cookie with the attribute Partitioned.
++bool NetworkStorageSession::setPartitionedCookieSummit(const URL& firstParty, const SameSiteInfo& sameSiteInfo, const URL& url, const String& line, bool isFromScript, std::optional<Seconds> cappedLifetime) const
++{
++    if (!acceptsPartitionedCookiesSummit(firstParty, url))
++        return false;
++    auto uri = urlToSoupURI(url);
++    if (!uri)
++        return false;
++    auto dayFirst = CookieUtil::cookieStringWithDayFirstExpires(line);
++    auto utf8Line = makeUTF8CString(dayFirst ? *dayFirst : line);
++    GUniquePtr<SoupCookie> cookie(soup_cookie_parse(utf8Line.legacyCStringPointer(), uri.get()));
++    if (!cookie || !soup_cookie_get_secure(cookie.get()))
++        return false;
++
++    // libsoup takes a cookie that does not say it for Lax, which a frame of another site never gets.
++    if (!PartitionedCookiesSummit::hasAttribute(line, "samesite"_s))
++        soup_cookie_set_same_site_policy(cookie.get(), SOUP_SAME_SITE_POLICY_NONE);
++    bool maySetSameSite = sameSiteInfo.isSameSite || (!isFromScript && sameSiteInfo.isTopSite);
++    if (!maySetSameSite && soup_cookie_get_same_site_policy(cookie.get()) != SOUP_SAME_SITE_POLICY_NONE)
++        return false;
++
++    auto partition = cookiePartitionIdentifier(firstParty);
++    if (partition.isEmpty())
++        return false;
++    if (isFromScript) {
++        if (soup_cookie_get_http_only(cookie.get()))
++            return false;
++        if (auto* jar = m_partitionedCookiesSummit->jar(partition)) {
++            CookieList existing(soup_cookie_jar_get_cookie_list(jar, uri.get(), TRUE));
++            for (auto* item = existing.get(); item; item = g_slist_next(item)) {
++                auto* other = static_cast<SoupCookie*>(item->data);
++                if (soup_cookie_get_http_only(other) && String::fromUTF8(soup_cookie_get_name(other)) == String::fromUTF8(soup_cookie_get_name(cookie.get()))
++                    && String::fromUTF8(soup_cookie_get_path(other)) == String::fromUTF8(soup_cookie_get_path(cookie.get())))
++                    return false;
++            }
++        }
++        if (auto* expires = soup_cookie_get_expires(cookie.get()); expires && cappedLifetime
++            && Seconds(static_cast<double>(g_date_time_to_unix(expires))) - WallTime::now().secondsSinceEpoch() > *cappedLifetime)
++            soup_cookie_set_max_age(cookie.get(), cappedLifetime->secondsAs<int>());
++    }
++    m_partitionedCookiesSummit->add(partition, WTF::move(cookie), uri.get());
++    return true;
++}
++
++// Kept with a message, for its signal handlers.
++struct PartitionedCookiesOfMessage {
++    WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(PartitionedCookiesOfMessage);
++
++    static PartitionedCookiesOfMessage* of(SoupMessage* message) { return static_cast<PartitionedCookiesOfMessage*>(g_object_get_data(G_OBJECT(message), "summit-partitioned-cookies")); }
++
++    WeakPtr<NetworkStorageSession> session;
++    URL firstParty;
++    URL url;
++    SameSiteInfo sameSiteInfo;
++    bool isTopLevelNavigation { false };
++    // The Cookie header without them, and with them.
++    String ordinaryHeader;
++    String sentHeader;
++    Vector<String> lines;
++    Vector<String> heldLines;
++};
++
++// A site asked for a private window ("Request-OTR") and the browser has not answered yet.
++bool NetworkStorageSession::isHeldOffTheRecordSummit(SoupMessage* message)
++{
++    auto* headers = soup_message_get_response_headers(message);
++    if (g_strcmp0(soup_message_headers_get_one(headers, "Request-OTR"), "1") || g_strcmp0(g_uri_get_scheme(soup_message_get_uri(message)), "https"))
++        return false;
++    // A redirect is followed without a document response policy decision.
++    const char* location = soup_message_headers_get_one(headers, "Location");
++    return !(SOUP_STATUS_IS_REDIRECTION(soup_message_get_status(message)) && location && *location);
++}
++
++void NetworkStorageSession::attachPartitionedCookiesSummit(SoupMessage* message, const ResourceRequest& request, bool isTopLevelNavigation)
++{
++    // The handshake of a secure WebSocket gets the cookies of its https address.
++    URL url = request.url();
++    if (url.protocolIs("wss"_s))
++        url.setProtocol("https"_s);
++    if (!request.allowCookies() || !acceptsPartitionedCookiesSummit(request.firstPartyForCookies(), url))
++        return;
++
++    auto data = makeUnique<PartitionedCookiesOfMessage>();
++    data->session = *this;
++    data->firstParty = request.firstPartyForCookies();
++    data->url = WTF::move(url);
++    data->sameSiteInfo = SameSiteInfo::create(request);
++    data->isTopLevelNavigation = isTopLevelNavigation;
++    g_object_set_data_full(G_OBJECT(message), "summit-partitioned-cookies", data.release(), [](gpointer data) {
++        delete static_cast<PartitionedCookiesOfMessage*>(data);
++    });
++
++    // After the session's jar, which writes the header anew.
++    g_signal_connect_after(message, "starting", G_CALLBACK(+[](SoupMessage* message, gpointer) {
++        auto* data = PartitionedCookiesOfMessage::of(message);
++        CheckedPtr session = data ? data->session.get() : nullptr;
++        if (!session)
++            return;
++        auto* headers = soup_message_get_request_headers(message);
++        auto current = String::fromUTF8(soup_message_headers_get_one(headers, "Cookie"));
++        // A message that is sent again still has them when the session's jar is off for it.
++        if (current.isNull() || current != data->sentHeader)
++            data->ordinaryHeader = current;
++        CookieList cookies(session->partitionedCookiesSummit(data->firstParty, data->sameSiteInfo, data->url, true));
++        String header = data->ordinaryHeader;
++        if (cookies) {
++            GUniquePtr<char> partitioned(soup_cookies_to_cookie_header(cookies.get()));
++            auto text = String::fromUTF8(partitioned.get());
++            header = header.isEmpty() ? text : makeString(header, "; "_s, text);
++        }
++        data->sentHeader = header;
++        if (header == current)
++            return;
++        if (header.isEmpty())
++            soup_message_headers_remove(headers, "Cookie");
++        else
++            soup_message_headers_replace(headers, "Cookie", makeUTF8CString(header).legacyCStringPointer());
++    }), nullptr);
++
++    // Before the session's jar, which would take them for ordinary ones.
++    auto take = +[](SoupMessage* message, gpointer) {
++        auto* data = PartitionedCookiesOfMessage::of(message);
++        CheckedPtr session = data ? data->session.get() : nullptr;
++        if (!session)
++            return;
++        data->lines.clear();
++        auto* headers = soup_message_get_response_headers(message);
++        Vector<GUniquePtr<char>> others;
++        SoupMessageHeadersIter iterator;
++        soup_message_headers_iter_init(&iterator, headers);
++        const char* name;
++        const char* value;
++        while (soup_message_headers_iter_next(&iterator, &name, &value)) {
++            if (g_ascii_strcasecmp(name, "Set-Cookie"))
++                continue;
++            auto line = String::fromUTF8WithLatin1Fallback(unsafeSpan(value));
++            if (PartitionedCookiesSummit::isPartitioned(line))
++                data->lines.append(WTF::move(line));
++            else
++                others.append(GUniquePtr<char>(g_strdup(value)));
++        }
++        if (data->lines.isEmpty())
++            return;
++        bool isHeld = data->isTopLevelNavigation && isHeldOffTheRecordSummit(message);
++        soup_message_headers_remove(headers, "Set-Cookie");
++        for (auto& other : others)
++            soup_message_headers_append(headers, "Set-Cookie", other.get());
++        if (isHeld) {
++            data->heldLines = data->lines;
++            return;
++        }
++        for (auto& line : data->lines)
++            session->setPartitionedCookieSummit(data->firstParty, data->sameSiteInfo, data->url, line, false, std::nullopt);
++    };
++    // The response keeps its headers: the developer tools show them.
++    auto giveBack = +[](SoupMessage* message, gpointer) {
++        auto* data = PartitionedCookiesOfMessage::of(message);
++        if (!data)
++            return;
++        for (auto& line : std::exchange(data->lines, { }))
++            soup_message_headers_append(soup_message_get_response_headers(message), "Set-Cookie", makeUTF8CString(line).legacyCStringPointer());
++    };
++    g_signal_connect(message, "got-headers", G_CALLBACK(take), nullptr);
++    g_signal_connect_after(message, "got-headers", G_CALLBACK(giveBack), nullptr);
++    // The answer to a WebSocket's handshake.
++    soup_message_add_status_code_handler(message, "got-informational", SOUP_STATUS_SWITCHING_PROTOCOLS, G_CALLBACK(take), nullptr);
++}
++
++void NetworkStorageSession::acceptHeldPartitionedCookiesSummit(SoupMessage* message)
++{
++    auto* data = PartitionedCookiesOfMessage::of(message);
++    if (!data)
++        return;
++    for (auto& line : std::exchange(data->heldLines, { }))
++        setPartitionedCookieSummit(data->firstParty, data->sameSiteInfo, data->url, line, false, std::nullopt);
++}
++#endif
++
+ NetworkStorageSession::~NetworkStorageSession()
+ {
+     clearCookiesVersionChangeCallbacks();
+@@ -89,7 +321,7 @@ NetworkStorageSession::~NetworkStorageSession()
+ }
+ 
+ #if HAVE(COOKIE_CHANGE_LISTENER_API)
+-void NetworkStorageSession::notifyCookie(SoupCookie* cookie, bool added)
++void NetworkStorageSession::notifyCookie(SoupCookie* cookie, bool added, const String& partition)
+ {
+     if (soup_cookie_get_http_only(cookie))
+         return;
+@@ -97,6 +329,11 @@ void NetworkStorageSession::notifyCookie(SoupCookie* cookie, bool added)
+     for (const auto& host : m_cookieChangeObservers.keys()) {
+         if (!soup_cookie_domain_matches(cookie, makeUTF8CString(host).legacyCStringPointer()))
+             continue;
++#if USE(SUMMIT)
++        // Only the host's own pages listen.
++        if (!partition.isEmpty() && partition != cookiePartitionIdentifier(URL { makeString("https://"_s, host, '/').releaseImpl() }))
++            continue;
++#endif
+ 
+         auto observers = m_cookieChangeObservers.getOptional(host);
+         if (!observers)
+@@ -104,9 +341,9 @@ void NetworkStorageSession::notifyCookie(SoupCookie* cookie, bool added)
+ 
+         for (auto& observer : *observers) {
+             if (added)
+-                observer.cookiesAdded(host, { Cookie(cookie) });
++                observer.cookiesAdded(host, { cookieOfPartition(cookie, partition) });
+             else
+-                observer.cookiesDeleted(host, { Cookie(cookie) });
++                observer.cookiesDeleted(host, { cookieOfPartition(cookie, partition) });
+         }
+     }
+ }
+@@ -124,8 +361,51 @@ void NetworkStorageSession::notifyCookieDeleted(SoupCookie* oldCookie)
+ 
+ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, SoupCookie* oldCookie, SoupCookie* newCookie, SoupCookieJar*)
+ {
++#if USE(SUMMIT)
++    session->didChangeCookieSummit(oldCookie, newCookie, { });
++}
++
++void NetworkStorageSession::didChangeCookieSummit(SoupCookie* oldCookie, SoupCookie* newCookie, const String& partition)
++{
++    auto* session = this;
++#else
++    String partition;
++#endif
      if (session->m_cookieObserverHandler)
          session->m_cookieObserverHandler();
 +#if USE(SUMMIT_COOKIE_CHANGES)
@@ -175951,9 +176245,9 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
 +            return hasExpired(oldCookie) ? CookieChangeCause::Expired : CookieChangeCause::ExpiredOverwrite;
 +        };
 +        if (oldCookie)
-+            changes.append({ Cookie(oldCookie), true, removal() });
++            changes.append({ cookieOfPartition(oldCookie, partition), true, removal() });
 +        if (newCookie)
-+            changes.append({ Cookie(newCookie), false, CookieChangeCause::Explicit });
++            changes.append({ cookieOfPartition(newCookie, partition), false, CookieChangeCause::Explicit });
 +        if (!changes.isEmpty())
 +            session->m_cookieChangesHandler(WTF::move(changes));
 +    }
@@ -175961,7 +176255,22 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
      if (session->m_cookieChangeObservers.isEmpty())
-@@ -174,6 +209,45 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
+@@ -136,12 +416,12 @@ void NetworkStorageSession::cookiesDidChange(NetworkStorageSession* session, Sou
+     // In the case of a new cookie *or* an updated cookie we notify the observer.
+     // Adding a cookie that matches (name & path) the old one to the cookie-jar replaces it.
+     if (newCookie) {
+-        session->notifyCookieAdded(newCookie);
++        session->notifyCookie(newCookie, true, partition);
+         return;
+     }
+ 
+     if (oldCookie) {
+-        session->notifyCookieDeleted(oldCookie);
++        session->notifyCookie(oldCookie, false, partition);
+         return;
+     }
+ 
+@@ -174,6 +454,45 @@ void NetworkStorageSession::setCookieStorage(GRefPtr<SoupCookieJar>&& jar)
  #endif
  }
  
@@ -176007,16 +176316,95 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
  void NetworkStorageSession::setCookieObserverHandler(Function<void ()>&& handler)
  {
      m_cookieObserverHandler = WTF::move(handler);
-@@ -542,7 +616,7 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
+@@ -411,8 +730,24 @@ static inline bool httpOnlyCookieExists(const GSList* cookies, const gchar* name
+ }
+ IGNORE_CLANG_WARNINGS_END
+ 
+-void NetworkStorageSession::setCookiesFromDOM(const URL& firstParty, const SameSiteInfo&, const URL& url, std::optional<FrameIdentifier> frameID, std::optional<WebPageProxyIdentifier> webPageProxyID, ApplyTrackingPrevention applyTrackingPrevention, RequiresScriptTrackingPrivacy requiresScriptTrackingPrivacy, const String& value, ShouldRelaxThirdPartyCookieBlocking relaxThirdPartyCookieBlocking, IsKnownCrossSiteTracker isKnownCrossSiteTracker) const
++void NetworkStorageSession::setCookiesFromDOM(const URL& firstParty, [[maybe_unused]] const SameSiteInfo& partitionedSameSiteInfo, const URL& url, std::optional<FrameIdentifier> frameID, std::optional<WebPageProxyIdentifier> webPageProxyID, ApplyTrackingPrevention applyTrackingPrevention, RequiresScriptTrackingPrivacy requiresScriptTrackingPrivacy, const String& value, ShouldRelaxThirdPartyCookieBlocking relaxThirdPartyCookieBlocking, IsKnownCrossSiteTracker isKnownCrossSiteTracker) const
+ {
++#if USE(SUMMIT)
++    if (value.containsIgnoringASCIICase("partitioned"_s)) {
++        StringBuilder others;
++        for (auto& cookieString : value.split('\n')) {
++            if (PartitionedCookiesSummit::isPartitioned(cookieString))
++                setPartitionedCookieSummit(firstParty, partitionedSameSiteInfo, url, cookieString, true, clientSideCookieCap(RegistrableDomain { firstParty }, requiresScriptTrackingPrivacy, webPageProxyID));
++            else
++                others.append(others.isEmpty() ? ""_s : "\n"_s, cookieString);
++        }
++        if (auto rest = others.toString(); rest != value) {
++            if (!rest.isEmpty())
++                setCookiesFromDOM(firstParty, partitionedSameSiteInfo, url, frameID, webPageProxyID, applyTrackingPrevention, requiresScriptTrackingPrivacy, rest, relaxThirdPartyCookieBlocking, isKnownCrossSiteTracker);
++            return;
++        }
++    }
++#endif
+     if (applyTrackingPrevention == ApplyTrackingPrevention::Yes && shouldBlockCookies(firstParty, url, frameID, webPageProxyID, relaxThirdPartyCookieBlocking, isKnownCrossSiteTracker))
+         return;
+ 
+@@ -499,6 +834,12 @@ bool NetworkStorageSession::setCookieFromDOM(const URL& firstParty, const SameSi
+ void NetworkStorageSession::setCookies(const Vector<Cookie>& cookies, const URL& url, const URL& firstParty)
+ {
+     for (auto cookie : cookies) {
++#if USE(SUMMIT)
++        if (!cookie.partitionKey.isEmpty()) {
++            setCookie(cookie);
++            continue;
++        }
++#endif
+         auto origin = urlToSoupURI(url);
+         auto firstPartyURI = urlToSoupURI(firstParty);
+         soup_cookie_jar_add_cookie_full(cookieStorage(), cookie.toSoupCookie(), origin.get(), firstPartyURI.get());
+@@ -507,6 +848,15 @@ void NetworkStorageSession::setCookies(const Vector<Cookie>& cookies, const URL&
+ 
+ void NetworkStorageSession::setCookie(const Cookie& cookie)
+ {
++#if USE(SUMMIT)
++    if (!cookie.partitionKey.isEmpty()) {
++        URL partition { String { cookie.partitionKey }.releaseImpl() };
++        GUniquePtr<SoupCookie> soupCookie(cookie.toSoupCookie());
++        if (soupCookie && cookie.secure && partition.protocolIsInHTTPFamily() && cookiePartitionIdentifier(partition) == cookie.partitionKey)
++            m_partitionedCookiesSummit->add(cookie.partitionKey, WTF::move(soupCookie), nullptr);
++        return;
++    }
++#endif
+     soup_cookie_jar_add_cookie(cookieStorage(), cookie.toSoupCookie());
+ }
+ 
+@@ -528,8 +878,15 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
+     g_signal_handler_block(jar, handler);
+ 
+     deleteAllCookies([] { });
+-    for (const auto& cookie : cookies)
++    for (const auto& cookie : cookies) {
++#if USE(SUMMIT)
++        if (!cookie.partitionKey.isEmpty()) {
++            setCookie(cookie);
++            continue;
++        }
++#endif
+         soup_cookie_jar_add_cookie(jar, cookie.toSoupCookie());
++    }
+ 
+     g_signal_handler_unblock(jar, handler);
+ 
+@@ -542,7 +899,14 @@ void NetworkStorageSession::replaceCookies(const Vector<Cookie>& cookies)
  void NetworkStorageSession::deleteCookie(const Cookie& cookie, CompletionHandler<void()>&& completionHandler)
  {
      GUniquePtr<SoupCookie> targetCookie(cookie.toSoupCookie());
 -    soup_cookie_jar_delete_cookie(cookieStorage(), targetCookie.get());
++#if USE(SUMMIT)
++    if (!cookie.partitionKey.isEmpty()) {
++        if (auto* jar = m_partitionedCookiesSummit->jar(cookie.partitionKey); jar && targetCookie)
++            deleteCookieExplicitlySummit(jar, targetCookie.get());
++        return completionHandler();
++    }
++#endif
 +    deleteCookieExplicitlySummit(cookieStorage(), targetCookie.get());
      completionHandler();
  }
  
-@@ -562,7 +636,7 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
+@@ -562,7 +926,7 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
      for (GSList* iter = cookies.get(); iter; iter = g_slist_next(iter)) {
          SoupCookie* cookie = static_cast<SoupCookie*>(iter->data);
          if (!wasDeleted && cookieName == UTF8CStringView::unsafeFromUTF8(soup_cookie_get_name(cookie))) {
@@ -176025,7 +176413,7 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
              wasDeleted = true;
          }
      }
-@@ -575,8 +649,11 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+@@ -575,8 +939,17 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
      CookieList cookies(soup_cookie_jar_all_cookies(cookieJar));
      for (GSList* item = cookies.get(); item; item = g_slist_next(item)) {
          auto* cookie = static_cast<SoupCookie*>(item->data);
@@ -176033,12 +176421,18 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
 +        deleteCookieExplicitlySummit(cookieJar, cookie);
      }
 +#if USE(SUMMIT)
++    m_partitionedCookiesSummit->forEachCookie([this](const String&, SoupCookieJar* jar, SoupCookie* cookie) {
++        deleteCookieExplicitlySummit(jar, cookie);
++    });
++    m_partitionedCookiesSummit->emptyLog();
++#endif
++#if USE(SUMMIT)
 +    emptyCookieLogSummit(cookieJar);
 +#endif
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
      for (auto& [host, observers] : m_cookieChangeObservers) {
-@@ -590,6 +667,23 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+@@ -590,6 +963,28 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
  
  void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, CompletionHandler<void()>&& completionHandler)
  {
@@ -176057,12 +176451,17 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
 +            deleteCookieExplicitlySummit(jar, cookie);
 +    }
 +    emptyCookieLogSummit(jar);
++    m_partitionedCookiesSummit->forEachCookie([&](const String&, SoupCookieJar* jar, SoupCookie* cookie) {
++        if (soup_cookie_get_last_modified(cookie) >= since)
++            deleteCookieExplicitlySummit(jar, cookie);
++    });
++    m_partitionedCookiesSummit->emptyLog();
 +    completionHandler();
 +#else
      // FIXME: Add support for deleting cookies modified since the given timestamp. It should probably be added to libsoup.
      if (timestamp == WallTime::fromRawSeconds(0))
          deleteAllCookies(WTF::move(completionHandler));
-@@ -597,6 +691,7 @@ void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, Co
+@@ -597,6 +992,7 @@ void NetworkStorageSession::deleteAllCookiesModifiedSince(WallTime timestamp, Co
          g_warning("Deleting cookies modified since a given time span is not supported yet");
          completionHandler();
      }
@@ -176070,21 +176469,446 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..37178f3946846dbf6ab22b6adc193fa5
  }
  
  void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> hostnames, IncludeHttpOnlyCookies includeHttpOnlyCookies, ScriptWrittenCookiesOnly, ExemptAllowlistedCookies, CompletionHandler<void()>&& completionHandler)
-@@ -612,9 +707,13 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
+@@ -612,9 +1008,23 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> ho
                  continue;
  
              if (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer()))
 -                soup_cookie_jar_delete_cookie(cookieJar, cookie);
 +                deleteCookieExplicitlySummit(cookieJar, cookie);
          }
-     }
 +#if USE(SUMMIT)
-+    if (!hostnames.empty())
++        // Also what embedded sites kept under this one.
++        m_partitionedCookiesSummit->forEachCookie([&](const String& partition, SoupCookieJar* jar, SoupCookie* cookie) {
++            if ((includeHttpOnlyCookies == IncludeHttpOnlyCookies::Yes || !soup_cookie_get_http_only(cookie))
++                && (soup_cookie_domain_matches(cookie, hostNameString.legacyCStringPointer()) || hostOfPartition(partition) == hostname))
++                deleteCookieExplicitlySummit(jar, cookie);
++        });
++#endif
++    }
++#if USE(SUMMIT)
++    if (!hostnames.empty()) {
 +        emptyCookieLogSummit(cookieJar);
++        m_partitionedCookiesSummit->emptyLog();
+     }
 +#endif
      completionHandler();
  }
  
+@@ -626,6 +1036,12 @@ void NetworkStorageSession::getHostnamesWithCookies(HashSet<String>& hostnames)
+         if (const char* domain = soup_cookie_get_domain(cookie))
+             hostnames.add(String::fromUTF8(domain));
+     }
++#if USE(SUMMIT)
++    m_partitionedCookiesSummit->forEachCookie([&](const String& partition, SoupCookieJar*, SoupCookie* cookie) {
++        hostnames.add(String::fromUTF8(soup_cookie_get_domain(cookie)));
++        hostnames.add(hostOfPartition(partition));
++    });
++#endif
+ }
+ 
+ Vector<Cookie> NetworkStorageSession::getAllCookies()
+@@ -636,6 +1052,11 @@ Vector<Cookie> NetworkStorageSession::getAllCookies()
+         auto* soupCookie = static_cast<SoupCookie*>(item->data);
+         cookies.insert(0, WebCore::Cookie(soupCookie));
+     }
++#if USE(SUMMIT)
++    m_partitionedCookiesSummit->forEachCookie([&](const String& partition, SoupCookieJar*, SoupCookie* cookie) {
++        cookies.append(cookieOfPartition(cookie, partition));
++    });
++#endif
+     return cookies;
+ }
+ 
+@@ -651,6 +1072,12 @@ Vector<Cookie> NetworkStorageSession::getCookies(const URL& url)
+         auto* soupCookie = static_cast<SoupCookie*>(item->data);
+         cookies.append(WebCore::Cookie(soupCookie));
+     }
++#if USE(SUMMIT)
++    // Those the site's own pages have.
++    CookieList partitioned(partitionedCookiesSummit(url, SameSiteInfo { .isSameSite = true, .isTopSite = true, .isSafeHTTPMethod = true }, url, true));
++    for (auto* item = partitioned.get(); item; item = g_slist_next(item))
++        cookies.append(cookieOfPartition(static_cast<SoupCookie*>(item->data), cookiePartitionIdentifier(url)));
++#endif
+ 
+     return cookies;
+ }
+@@ -733,8 +1160,20 @@ static std::pair<String, bool> lookupCookiesHeaders(const NetworkStorageSession&
+         includeSecureCookies,
+         &didAccessSecureCookies);
+ 
++#if USE(SUMMIT)
++    // They are all Secure.
++    if (CookieList partitioned { session.partitionedCookiesSummit(firstParty, sameSiteInfo, url, forHTTPHeader == ForHTTPHeader::Yes) }) {
++        didAccessSecureCookies = true;
++        if (includeSecureCookies == IncludeSecureCookies::Yes) {
++            if (!cookies)
++                cookies = CookieList { };
++            cookies = CookieList { g_slist_concat(cookies->release(), partitioned.release()) };
++        }
++    }
++#endif
++
+     if (!cookies || !*cookies)
+-        return { { }, false };
++        return { { }, didAccessSecureCookies };
+ 
+     GUniquePtr<char> cookieHeader(soup_cookies_to_cookie_header(cookies->get()));
+ 
+@@ -765,6 +1204,11 @@ bool NetworkStorageSession::getRawCookies(const URL& firstParty, const SameSiteI
+         auto* cookie = static_cast<SoupCookie*>(iter->data);
+         rawCookies.append(Cookie(cookie));
+     }
++#if USE(SUMMIT)
++    CookieList partitioned(partitionedCookiesSummit(firstParty, sameSiteInfo, url, true));
++    for (auto* item = partitioned.get(); item; item = g_slist_next(item))
++        rawCookies.append(cookieOfPartition(static_cast<SoupCookie*>(item->data), cookiePartitionIdentifier(firstParty)));
++#endif
+ 
+     return true;
+ }
+@@ -785,6 +1229,12 @@ Vector<Cookie> NetworkStorageSession::domCookiesForHost(const URL& url)
+             cookies.insert(0, Cookie(soupCookie));
+         }
+     }
++#if USE(SUMMIT)
++    m_partitionedCookiesSummit->forEachCookie([&](const String& partition, SoupCookieJar*, SoupCookie* cookie) {
++        if (!soup_cookie_get_http_only(cookie) && partition == cookiePartitionIdentifier(url) && soup_cookie_domain_matches(cookie, host.legacyCStringPointer()))
++            cookies.append(cookieOfPartition(cookie, partition));
++    });
++#endif
+ 
+     return cookies;
+ }
+@@ -832,6 +1282,14 @@ std::optional<Vector<Cookie>> NetworkStorageSession::cookiesForDOMAsVector(const
+ 
+         cookies.append(Cookie(cookie));
+     }
++#if USE(SUMMIT)
++    CookieList partitioned(partitionedCookiesSummit(firstParty, sameSiteInfo, url, false));
++    for (auto* item = includeSecureCookies == IncludeSecureCookies::Yes ? partitioned.get() : nullptr; item; item = g_slist_next(item)) {
++        auto cookie = cookieOfPartition(static_cast<SoupCookie*>(item->data), cookiePartitionIdentifier(firstParty));
++        if (options.name.isNull() || options.name == cookie.name)
++            cookies.append(WTF::move(cookie));
++    }
++#endif
+ 
+     return cookies;
+ }
+diff --git a/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.cpp b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae17b4ecc2
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.cpp
+@@ -0,0 +1,237 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#include "config.h"
++#include "PartitionedCookiesSummit.h"
++
++#if USE(SOUP) && USE(SUMMIT)
++
++#include <WebCore/SQLiteStatement.h>
++#include <WebCore/SQLiteTransaction.h>
++#include <wtf/FileSystem.h>
++#include <wtf/SetForScope.h>
++#include <wtf/TZoneMallocInlines.h>
++#include <wtf/WallTime.h>
++#include <wtf/text/MakeString.h>
++#include <wtf/text/UTF8CStringView.h>
++
++namespace WebKit {
++using namespace WebCore;
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(PartitionedCookiesSummit);
++
++// As Chrome: a site keeps at most this many cookies under one top-level site.
++static constexpr unsigned maximumCookiesPerDomain = 180;
++
++using CookieList = std::unique_ptr<GSList, decltype([](GSList* list) { soup_cookies_free(list); })>;
++
++PartitionedCookiesSummit::PartitionedCookiesSummit(ChangeHandler&& handler)
++    : m_changeHandler(WTF::move(handler))
++{
++}
++
++PartitionedCookiesSummit::~PartitionedCookiesSummit()
++{
++    for (auto& jar : m_jars.values())
++        g_signal_handlers_disconnect_by_data(jar.get(), this);
++}
++
++bool PartitionedCookiesSummit::hasAttribute(StringView line, ASCIILiteral name)
++{
++    bool isAttribute = false;
++    for (auto part : line.split(';')) {
++        // The first part is the cookie's own name and value.
++        if (!std::exchange(isAttribute, true))
++            continue;
++        auto equals = part.find('=');
++        auto attribute = (equals == notFound ? part : part.left(equals)).trim(isASCIIWhitespace<char16_t>);
++        if (equalIgnoringASCIICase(attribute, name))
++            return true;
++    }
++    return false;
++}
++
++bool PartitionedCookiesSummit::isPartitioned(StringView line)
++{
++    return hasAttribute(line, "partitioned"_s);
++}
++
++SoupCookieJar* PartitionedCookiesSummit::ensureJar(const String& partition)
++{
++    return m_jars.ensure(partition, [&] {
++        auto jar = adoptGRef(soup_cookie_jar_new());
++        // Whether a site may set cookies here is decided before.
++        soup_cookie_jar_set_accept_policy(jar.get(), SOUP_COOKIE_JAR_ACCEPT_ALWAYS);
++        g_signal_connect(jar.get(), "changed", G_CALLBACK(jarDidChange), this);
++        return jar;
++    }).iterator->value.get();
++}
++
++void PartitionedCookiesSummit::add(const String& partition, GUniquePtr<SoupCookie>&& cookie, GUri* uri)
++{
++    ASSERT(!partition.isEmpty());
++    auto* jar = ensureJar(partition);
++    auto domain = String::fromUTF8(soup_cookie_get_domain(cookie.get()));
++    soup_cookie_jar_add_cookie_full(jar, cookie.release(), uri, nullptr);
++
++    CookieList cookies(soup_cookie_jar_all_cookies(jar));
++    SoupCookie* oldest = nullptr;
++    unsigned count = 0;
++    for (auto* item = cookies.get(); item; item = g_slist_next(item)) {
++        auto* other = static_cast<SoupCookie*>(item->data);
++        if (domain != String::fromUTF8(soup_cookie_get_domain(other)))
++            continue;
++        ++count;
++        if (!oldest || soup_cookie_get_last_modified(other) < soup_cookie_get_last_modified(oldest))
++            oldest = other;
++    }
++    if (count > maximumCookiesPerDomain)
++        soup_cookie_jar_delete_cookie(jar, oldest);
++}
++
++void PartitionedCookiesSummit::forEachCookie(NOESCAPE const Function<void(const String&, SoupCookieJar*, SoupCookie*)>& function) const
++{
++    for (auto& partition : copyToVector(m_jars.keys())) {
++        GRefPtr jar = m_jars.get(partition);
++        CookieList cookies(soup_cookie_jar_all_cookies(jar.get()));
++        for (auto* item = cookies.get(); item; item = g_slist_next(item))
++            function(partition, jar.get(), static_cast<SoupCookie*>(item->data));
++    }
++}
++
++void PartitionedCookiesSummit::jarDidChange(SoupCookieJar* jar, SoupCookie* oldCookie, SoupCookie* newCookie, PartitionedCookiesSummit* self)
++{
++    if (self->m_isLoading) {
++        // The jar gives a cookie the time at which it was added.
++        if (newCookie && self->m_loadedDate)
++            soup_cookie_set_last_modified(newCookie, *self->m_loadedDate);
++        return;
++    }
++    for (auto& [partition, partitionJar] : self->m_jars) {
++        if (partitionJar.get() != jar)
++            continue;
++        String name = partition;
++        self->write(name, oldCookie, newCookie);
++        self->m_changeHandler(oldCookie, newCookie, name);
++        return;
++    }
++}
++
++void PartitionedCookiesSummit::setCookieStoragePath(const String& path)
++{
++    if (m_database.isOpen())
++        m_database.close();
++    for (auto& jar : m_jars.values())
++        g_signal_handlers_disconnect_by_data(jar.get(), this);
++    m_jars.clear();
++    m_databasePath = path.isEmpty() ? String() : makeString(path, "-partitioned"_s);
++    if (!m_databasePath.isEmpty() && FileSystem::fileExists(m_databasePath.impl()))
++        load();
++}
++
++bool PartitionedCookiesSummit::openDatabase()
++{
++    if (m_database.isOpen())
++        return true;
++    if (m_databasePath.isEmpty())
++        return false;
++    if (!m_database.open(m_databasePath)
++        || !m_database.executeCommand("CREATE TABLE IF NOT EXISTS cookies (partition TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, domain TEXT NOT NULL, path TEXT NOT NULL, expires INTEGER NOT NULL, modified INTEGER NOT NULL, httponly INTEGER NOT NULL, samesite INTEGER NOT NULL, PRIMARY KEY (partition, name, domain, path))"_s)) {
++        // They last as long as the session then.
++        LOG_ERROR("The database of partitioned cookies could not be opened: %s", m_database.lastErrorMsg());
++        m_database.close();
++        m_databasePath = { };
++        return false;
++    }
++    // What is deleted leaves no bytes in the file.
++    if (auto statement = m_database.prepareStatement("PRAGMA secure_delete = 1"_s))
++        statement->step();
++    return true;
++}
++
++void PartitionedCookiesSummit::deleteExpiredRows()
++{
++    auto now = static_cast<int64_t>(WallTime::now().secondsSinceEpoch().seconds());
++    if (auto statement = m_database.prepareStatement("DELETE FROM cookies WHERE expires <= ?"_s); statement && statement->bindInt64(1, now) == SQLITE_OK)
++        statement->step();
++}
++
++void PartitionedCookiesSummit::emptyLog()
++{
++    if (!m_database.isOpen())
++        return;
++    deleteExpiredRows();
++    m_database.checkpoint(SQLiteDatabase::CheckpointMode::Truncate);
++}
++
++void PartitionedCookiesSummit::load()
++{
++    if (!openDatabase())
++        return;
++    SetForScope loading { m_isLoading, true };
++    deleteExpiredRows();
++    auto rows = m_database.prepareStatement("SELECT partition, name, value, domain, path, expires, modified, httponly, samesite FROM cookies ORDER BY rowid"_s);
++    if (!rows)
++        return;
++    while (rows->step() == SQLITE_ROW) {
++        auto partition = rows->columnText(0);
++        if (partition.isEmpty())
++            continue;
++        auto name = makeUTF8CString(rows->columnText(1));
++        auto value = makeUTF8CString(rows->columnText(2));
++        auto domain = makeUTF8CString(rows->columnText(3));
++        auto path = makeUTF8CString(rows->columnText(4));
++        GUniquePtr<SoupCookie> cookie(soup_cookie_new(name.legacyCStringPointer(), value.legacyCStringPointer(), domain.legacyCStringPointer(), path.legacyCStringPointer(), -1));
++        if (!cookie)
++            continue;
++        GRefPtr<GDateTime> expires = adoptGRef(g_date_time_new_from_unix_utc(rows->columnInt64(5)));
++        if (!expires)
++            continue;
++        soup_cookie_set_expires(cookie.get(), expires.get());
++        soup_cookie_set_secure(cookie.get(), TRUE);
++        soup_cookie_set_http_only(cookie.get(), !!rows->columnInt(7));
++        soup_cookie_set_same_site_policy(cookie.get(), rows->columnInt(8) == SOUP_SAME_SITE_POLICY_STRICT ? SOUP_SAME_SITE_POLICY_STRICT
++            : rows->columnInt(8) == SOUP_SAME_SITE_POLICY_LAX ? SOUP_SAME_SITE_POLICY_LAX : SOUP_SAME_SITE_POLICY_NONE);
++        m_loadedDate = rows->columnInt64(6);
++        soup_cookie_jar_add_cookie(ensureJar(partition), cookie.release());
++    }
++    m_loadedDate = std::nullopt;
++}
++
++void PartitionedCookiesSummit::write(const String& partition, SoupCookie* oldCookie, SoupCookie* newCookie)
++{
++    // A session cookie is not written down.
++    auto* expires = newCookie ? soup_cookie_get_expires(newCookie) : nullptr;
++    bool wasWritten = oldCookie && soup_cookie_get_expires(oldCookie);
++    if ((!expires && !wasWritten) || !openDatabase())
++        return;
++
++    if (!expires) {
++        auto statement = m_database.prepareStatement("DELETE FROM cookies WHERE partition = ? AND name = ? AND domain = ? AND path = ?"_s);
++        if (!statement
++            || statement->bindText(1, partition) != SQLITE_OK
++            || statement->bindText(2, String::fromUTF8(soup_cookie_get_name(oldCookie))) != SQLITE_OK
++            || statement->bindText(3, String::fromUTF8(soup_cookie_get_domain(oldCookie))) != SQLITE_OK
++            || statement->bindText(4, String::fromUTF8(soup_cookie_get_path(oldCookie))) != SQLITE_OK
++            || statement->step() != SQLITE_DONE)
++            LOG_ERROR("A partitioned cookie could not be deleted: %s", m_database.lastErrorMsg());
++        return;
++    }
++
++    auto statement = m_database.prepareStatement("INSERT OR REPLACE INTO cookies (partition, name, value, domain, path, expires, modified, httponly, samesite) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"_s);
++    if (!statement
++        || statement->bindText(1, partition) != SQLITE_OK
++        || statement->bindText(2, String::fromUTF8(soup_cookie_get_name(newCookie))) != SQLITE_OK
++        || statement->bindText(3, String::fromUTF8(soup_cookie_get_value(newCookie))) != SQLITE_OK
++        || statement->bindText(4, String::fromUTF8(soup_cookie_get_domain(newCookie))) != SQLITE_OK
++        || statement->bindText(5, String::fromUTF8(soup_cookie_get_path(newCookie))) != SQLITE_OK
++        || statement->bindInt64(6, g_date_time_to_unix(expires)) != SQLITE_OK
++        || statement->bindInt64(7, soup_cookie_get_last_modified(newCookie)) != SQLITE_OK
++        || statement->bindInt(8, soup_cookie_get_http_only(newCookie)) != SQLITE_OK
++        || statement->bindInt(9, soup_cookie_get_same_site_policy(newCookie)) != SQLITE_OK
++        || statement->step() != SQLITE_DONE)
++        LOG_ERROR("A partitioned cookie could not be written: %s", m_database.lastErrorMsg());
++}
++
++} // namespace WebKit
++
++#endif // USE(SOUP) && USE(SUMMIT)
+diff --git a/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.h b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..97b3d69c0ddb14bcd5d459f905951d9af3eb2436
+--- /dev/null
++++ b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.h
+@@ -0,0 +1,66 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SOUP) && USE(SUMMIT)
++
++#include <WebCore/GUniquePtrSoup.h>
++#include <WebCore/SQLiteDatabase.h>
++#include <libsoup/soup.h>
++#include <wtf/Function.h>
++#include <wtf/HashMap.h>
++#include <wtf/Noncopyable.h>
++#include <wtf/TZoneMalloc.h>
++#include <wtf/glib/GRefPtr.h>
++#include <wtf/text/StringHash.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebKit {
++
++// Cookies marked Partitioned (CHIPS, #780) for the libsoup ports: libsoup does
++// not know the attribute. Each top-level site ("https://site.example") has a
++// jar of its own here, next to the session's jar, and libsoup's rules for
++// domains, paths, prefixes, expiry and SameSite hold in each. Cookies with an
++// expiry date are kept in one database beside the session's cookie database,
++// which is made when the first one comes. Used on the main run loop.
++class PartitionedCookiesSummit {
++    WTF_MAKE_TZONE_ALLOCATED(PartitionedCookiesSummit);
++    WTF_MAKE_NONCOPYABLE(PartitionedCookiesSummit);
++public:
++    using ChangeHandler = Function<void(SoupCookie* oldCookie, SoupCookie* newCookie, const String& partition)>;
++    explicit PartitionedCookiesSummit(ChangeHandler&&);
++    ~PartitionedCookiesSummit();
++
++    // The session's cookie database is at this path from now on.
++    void setCookieStoragePath(const String&);
++
++    // Whether a Set-Cookie line or a document.cookie string has the attribute.
++    static bool isPartitioned(StringView line);
++    static bool hasAttribute(StringView line, ASCIILiteral name);
++
++    void add(const String& partition, GUniquePtr<SoupCookie>&&, GUri*);
++    SoupCookieJar* jar(const String& partition) const { return m_jars.get(partition); }
++    // After cookies were cleared: the files keep no bytes of theirs, nor of expired ones.
++    void emptyLog();
++    // The cookies are copies: the handler may change the jar.
++    void forEachCookie(NOESCAPE const Function<void(const String& partition, SoupCookieJar*, SoupCookie*)>&) const;
++
++private:
++    SoupCookieJar* ensureJar(const String& partition);
++    static void jarDidChange(SoupCookieJar*, SoupCookie* oldCookie, SoupCookie* newCookie, PartitionedCookiesSummit*);
++    bool openDatabase();
++    void deleteExpiredRows();
++    void load();
++    void write(const String& partition, SoupCookie* oldCookie, SoupCookie* newCookie);
++
++    ChangeHandler m_changeHandler;
++    HashMap<String, GRefPtr<SoupCookieJar>> m_jars;
++    String m_databasePath;
++    WebCore::SQLiteDatabase m_database;
++    std::optional<int64_t> m_loadedDate;
++    bool m_isLoading { false };
++};
++
++} // namespace WebKit
++
++#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp b/Source/WebKit/NetworkProcess/soup/SummitSecureDNSSoup.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..8fc7f79f6a0b4db2c6fd49f5e0fbb784f572e4b2
@@ -190013,7 +190837,7 @@ index 0000000000000000000000000000000000000000..1bdbfd2efdb174eb1e559269af6583c9
 +    set_source_files_properties(NetworkProcess/webtransport/haiku/WebTransportQuicConnectionHaiku.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 +endif ()
 diff --git a/Source/WebKit/PlatformWPE.cmake b/Source/WebKit/PlatformWPE.cmake
-index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..4e6d5073dc92cbf42b6a09a05f2e903e179bfe12 100644
+index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..eecf6a2b1ad4f931342a1d4d7c1111805a16bc37 100644
 --- a/Source/WebKit/PlatformWPE.cmake
 +++ b/Source/WebKit/PlatformWPE.cmake
 @@ -8,6 +8,11 @@ include(InspectorGResources.cmake)
@@ -190028,7 +190852,7 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..4e6d5073dc92cbf42b6a09a05f2e903e
  if (ENABLE_PDFJS)
      include(PdfJSGResources.cmake)
  endif ()
-@@ -447,6 +452,143 @@ endif ()
+@@ -447,6 +452,145 @@ endif ()
  
  if (ANDROID)
      list(APPEND WebKit_PRIVATE_LIBRARIES Intl::Intl)
@@ -190129,6 +190953,8 @@ index 6ea2ea1999ac27cadef881b9a3be8605fd55e272..4e6d5073dc92cbf42b6a09a05f2e903e
 +    list(APPEND WebKit_SOURCES NetworkProcess/soup/SummitSecureDNSSoup.cpp)
 +    # TLS session resumption per top-level site (#515).
 +    list(APPEND WebKit_SOURCES NetworkProcess/soup/SummitTLSSessionsSoup.cpp)
++    # Partitioned cookies (#780).
++    list(APPEND WebKit_SOURCES NetworkProcess/soup/PartitionedCookiesSummit.cpp)
 +    # The spare web process's warm-up and Android's spare-process policy, shared
 +    # with air/OS.
 +    list(APPEND WebKit_SOURCES Platform/summit/SummitSpareProcess.cpp)
@@ -196635,7 +197461,7 @@ index 265a4593339d4faa6e357454ce457266b81689bd..4b8e669781786663194035dc5ccadfbf
      const auto decideThirdPartyCookieBlocking = [isOptInCookiePartitioningEnabled = isOptInCookiePartitioningEnabled()] (bool shouldAllowUnpartitionedCookies) {
          if (shouldAllowUnpartitionedCookies)
 diff --git a/Source/WebKit/Shared/NetworkStorageSession.h b/Source/WebKit/Shared/NetworkStorageSession.h
-index 1911644de571af7059b61d5b1f9fa779b3faede3..92535f52c7f6521d461b1e9953bf606da96a8543 100644
+index 1911644de571af7059b61d5b1f9fa779b3faede3..325a3c83b6b3d9ea9ce50da1e8dd611563ad7f18 100644
 --- a/Source/WebKit/Shared/NetworkStorageSession.h
 +++ b/Source/WebKit/Shared/NetworkStorageSession.h
 @@ -26,6 +26,9 @@
@@ -196648,8 +197474,40 @@ index 1911644de571af7059b61d5b1f9fa779b3faede3..92535f52c7f6521d461b1e9953bf606d
  #include <WebCore/CookieChangeObserver.h>
  #include <WebCore/CookieStorageSession.h>
  #include <WebCore/FrameIdentifier.h>
-@@ -128,6 +131,10 @@ public:
+@@ -59,6 +62,7 @@
+ #include <wtf/glib/GRefPtr.h>
+ typedef struct _SoupCookieJar SoupCookieJar;
+ typedef struct _SoupCookie SoupCookie;
++typedef struct _SoupMessage SoupMessage;
+ #endif
+ 
+ #if USE(CURL)
+@@ -99,6 +103,9 @@ enum class ShouldPartitionCookie : bool;
+ namespace WebKit {
+ 
+ enum class ExemptAllowlistedCookies : bool { No, Yes };
++#if USE(SOUP) && USE(SUMMIT)
++class PartitionedCookiesSummit;
++#endif
+ 
+ class NetworkStorageSession
+     : public WebCore::CookieStorageSession
+@@ -126,8 +133,24 @@ public:
+ 
+     SoupCookieJar* cookieStorage() const { return m_cookieStorage.get(); }
      void setCookieStorage(GRefPtr<SoupCookieJar>&&);
++#if USE(SUMMIT)
++    // Partitioned cookies (#780), also where the site's other cookies are
++    // blocked. The path is that of the session's cookie database.
++    void setPartitionedCookieStorageSummit(const String& cookieStoragePath);
++    // The message sends and stores them. Call it before the message is queued.
++    void attachPartitionedCookiesSummit(SoupMessage*, const WebCore::ResourceRequest&, bool isTopLevelNavigation);
++    // Those of a response that was held off the record.
++    void acceptHeldPartitionedCookiesSummit(SoupMessage*);
++    static bool isHeldOffTheRecordSummit(SoupMessage*);
++    // The caller frees the list and its cookies.
++    GSList* partitionedCookiesSummit(const URL& firstParty, const WebCore::SameSiteInfo&, const URL&, bool isForHTTP) const;
++#endif
      void setCookieAcceptPolicy(WebCore::HTTPCookieAcceptPolicy);
      void setCookieObserverHandler(Function<void ()>&&);
 +#if USE(SUMMIT_COOKIE_CHANGES)
@@ -196659,7 +197517,7 @@ index 1911644de571af7059b61d5b1f9fa779b3faede3..92535f52c7f6521d461b1e9953bf606d
      void getCredentialFromPersistentStorage(const WebCore::ProtectionSpace&, GCancellable*, Function<void (WebCore::Credential&&)>&& completionHandler);
      void saveCredentialToPersistentStorage(const WebCore::ProtectionSpace&, const WebCore::Credential&);
      void replaceCookies(const Vector<WebCore::Cookie>&);
-@@ -137,6 +144,7 @@ public:
+@@ -137,6 +160,7 @@ public:
  
      WebCore::CookieJarDB& cookieDatabase() const;
      void setCookieDatabase(UniqueRef<WebCore::CookieJarDB>&&);
@@ -196667,11 +197525,18 @@ index 1911644de571af7059b61d5b1f9fa779b3faede3..92535f52c7f6521d461b1e9953bf606d
      void setCookiesFromHTTPResponse(const URL& firstParty, const URL&, const String&) const;
      void setCookieAcceptPolicy(WebCore::CookieAcceptPolicy) const;
      void setProxySettings(const WebCore::CurlProxySettings&);
-@@ -267,12 +275,24 @@ private:
+@@ -267,12 +291,31 @@ private:
  
  #if USE(SOUP)
      static void cookiesDidChange(NetworkStorageSession*, SoupCookie* oldCookie, SoupCookie* newCookie, SoupCookieJar*);
 +    void deleteCookieExplicitlySummit(SoupCookieJar*, SoupCookie*) const;
++#if USE(SUMMIT)
++    void didChangeCookieSummit(SoupCookie* oldCookie, SoupCookie* newCookie, const String& partition);
++    bool acceptsPartitionedCookiesSummit(const URL& firstParty, const URL&) const;
++    bool setPartitionedCookieSummit(const URL& firstParty, const WebCore::SameSiteInfo&, const URL&, const String& line, bool isFromScript, std::optional<Seconds> cappedLifetime) const;
++
++    std::unique_ptr<PartitionedCookiesSummit> m_partitionedCookiesSummit;
++#endif
  
      WebCore::HTTPCookieAcceptPolicy m_cookieAcceptPolicy;
      GRefPtr<SoupCookieJar> m_cookieStorage;
@@ -196692,6 +197557,15 @@ index 1911644de571af7059b61d5b1f9fa779b3faede3..92535f52c7f6521d461b1e9953bf606d
  #endif
  
  #if HAVE(COOKIE_CHANGE_LISTENER_API)
+@@ -280,7 +323,7 @@ private:
+     const RetainPtr<NSMutableSet> m_subscribedDomainsForCookieChanges;
+     bool m_didRegisterCookieListeners { false };
+ #elif USE(SOUP)
+-    void notifyCookie(SoupCookie*, bool added);
++    void notifyCookie(SoupCookie*, bool added, const String& partition = { });
+     void notifyCookieAdded(SoupCookie*);
+     void notifyCookieDeleted(SoupCookie*);
+ #endif
 diff --git a/Source/WebKit/Shared/ResourceLoadInfo.h b/Source/WebKit/Shared/ResourceLoadInfo.h
 index 697e9973af33a9c9c2b37a46bac679cc0cf5b399..84e7af0aa1e61d07f26f9389c03ea54a99570a54 100644
 --- a/Source/WebKit/Shared/ResourceLoadInfo.h
@@ -201930,7 +202804,7 @@ index 8ad6c11c1ee5a181fe034c5c7af331c4357fa20b..4c4b74e4aaad647a565887e073924835
  };
  
 diff --git a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
-index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98cb0566a36 100644
+index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..612c611aadc6180d687ce2c8e9c658d10383109f 100644
 --- a/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIHTTPCookieStore.cpp
 @@ -35,6 +35,7 @@
@@ -201941,7 +202815,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98c
  
  #if PLATFORM(IOS_FAMILY)
  #include "DefaultWebBrowserChecks.h"
-@@ -173,6 +174,71 @@ void HTTPCookieStore::deleteAllCookies(CompletionHandler<void()>&& completionHan
+@@ -173,6 +174,81 @@ void HTTPCookieStore::deleteAllCookies(CompletionHandler<void()>&& completionHan
          networkProcess->sendWithAsyncReply(Messages::WebCookieManager::DeleteAllCookies(m_sessionID), [callbackAggregator] { });
  }
  
@@ -201968,13 +202842,23 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98c
 +// or delete, then read the store back.
 +static bool summitSameCookie(const WebCore::Cookie& a, const WebCore::Cookie& b)
 +{
-+    return a.name == b.name && a.domain == b.domain && a.path == b.path;
++    auto partitionOf = [](const WebCore::Cookie& cookie) { return cookie.partitionKey.isEmpty() ? emptyString() : cookie.partitionKey; };
++    return a.name == b.name && a.domain == b.domain && a.path == b.path && partitionOf(a) == partitionOf(b);
 +}
 +
 +static WTF::URL summitCookieURL(const WebCore::Cookie& cookie)
 +{
 +    auto host = cookie.domain.startsWith('.') ? cookie.domain.substring(1) : cookie.domain;
 +    return WTF::URL { makeString(cookie.secure ? "https://"_s : "http://"_s, host, cookie.path.isEmpty() ? "/"_s : cookie.path).releaseImpl() };
++}
++
++static void summitReadBack(HTTPCookieStore& store, const WebCore::Cookie& cookie, CompletionHandler<void(Vector<WebCore::Cookie>&&)>&& completionHandler)
++{
++    // Those for an address leave out what the site keeps under other top-level sites (#780).
++    if (cookie.partitionKey.isEmpty())
++        store.cookiesForURL(summitCookieURL(cookie), WTF::move(completionHandler));
++    else
++        store.cookies(WTF::move(completionHandler));
 +}
 +
 +void HTTPCookieStore::setCookieWithResult(const WebCore::Cookie& requested, CompletionHandler<void(bool, std::optional<WebCore::Cookie>&&)>&& completionHandler)
@@ -201987,7 +202871,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98c
 +    if (cookie.sameSite == WebCore::Cookie::SameSitePolicy::None && !cookie.secure)
 +        cookie.sameSite = WebCore::Cookie::SameSitePolicy::Lax;
 +    setCookies({ cookie }, [this, protectedThis = Ref { *this }, cookie, completionHandler = WTF::move(completionHandler)]() mutable {
-+        cookiesForURL(summitCookieURL(cookie), [cookie, completionHandler = WTF::move(completionHandler)](Vector<WebCore::Cookie>&& cookies) mutable {
++        summitReadBack(*this, cookie, [cookie, completionHandler = WTF::move(completionHandler)](Vector<WebCore::Cookie>&& cookies) mutable {
 +            for (auto& stored : cookies) {
 +                if (summitSameCookie(stored, cookie)) {
 +                    completionHandler(true, WebCore::Cookie { stored });
@@ -202003,7 +202887,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98c
 +void HTTPCookieStore::deleteCookieWithResult(const WebCore::Cookie& cookie, CompletionHandler<void(bool)>&& completionHandler)
 +{
 +    deleteCookie(cookie, [this, protectedThis = Ref { *this }, cookie, completionHandler = WTF::move(completionHandler)]() mutable {
-+        cookiesForURL(summitCookieURL(cookie), [cookie, completionHandler = WTF::move(completionHandler)](Vector<WebCore::Cookie>&& cookies) mutable {
++        summitReadBack(*this, cookie, [cookie, completionHandler = WTF::move(completionHandler)](Vector<WebCore::Cookie>&& cookies) mutable {
 +            completionHandler(std::ranges::none_of(cookies, [&](auto& stored) { return summitSameCookie(stored, cookie); }));
 +        });
 +    });
@@ -202013,7 +202897,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98c
  void HTTPCookieStore::deleteCookiesForHostnames(const Vector<WTF::String>& hostnames, CompletionHandler<void()>&& completionHandler)
  {
      if (RefPtr networkProcess = networkProcessIfExists())
-@@ -212,8 +278,13 @@ void HTTPCookieStore::registerObserver(HTTPCookieStoreObserver& observer)
+@@ -212,8 +288,13 @@ void HTTPCookieStore::registerObserver(HTTPCookieStoreObserver& observer)
      if (wasObserving)
          return;
  
@@ -202028,7 +202912,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98c
  }
  
  void HTTPCookieStore::unregisterObserver(HTTPCookieStoreObserver& observer)
-@@ -222,8 +293,13 @@ void HTTPCookieStore::unregisterObserver(HTTPCookieStoreObserver& observer)
+@@ -222,8 +303,13 @@ void HTTPCookieStore::unregisterObserver(HTTPCookieStoreObserver& observer)
      if (!m_observers.computeIsEmpty())
          return;
  
@@ -202043,7 +202927,7 @@ index 97568fec0660f200909b4fd6a5ef2decc9a1fcbe..1e45409b04c7e483128ac927b786b98c
  }
  
  bool HTTPCookieStore::isOptInCookiePartitioningEnabled() const
-@@ -241,6 +317,22 @@ void HTTPCookieStore::cookiesDidChange()
+@@ -241,6 +327,22 @@ void HTTPCookieStore::cookiesDidChange()
          observer->cookiesDidChange(*this);
  }
  
