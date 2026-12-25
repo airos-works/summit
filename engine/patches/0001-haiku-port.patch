@@ -150639,7 +150639,7 @@ index 7c1cbc4fb03da59bd0e5e5efc38a0f586f4a69ae..de3bab08e5b7102ae69841364bca1432
 +#endif
  }
 diff --git a/Source/WebCore/platform/sql/SQLiteDatabase.cpp b/Source/WebCore/platform/sql/SQLiteDatabase.cpp
-index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..3cc7c785630ecbac7e498e7f7e891e0ba1e5afd7 100644
+index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..e07eb3e8ac9b1005823d8e8738af9a5e660be504 100644
 --- a/Source/WebCore/platform/sql/SQLiteDatabase.cpp
 +++ b/Source/WebCore/platform/sql/SQLiteDatabase.cpp
 @@ -37,6 +37,7 @@
@@ -150845,7 +150845,15 @@ index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..3cc7c785630ecbac7e498e7f7e891e0b
  bool SQLiteDatabase::open(const String& filename, OpenMode openMode, OptionSet<OpenOptions> options)
  {
      initializeSQLiteIfNecessary();
-@@ -189,6 +364,19 @@ bool SQLiteDatabase::open(const String& filename, OpenMode openMode, OptionSet<O
+@@ -186,9 +361,27 @@ bool SQLiteDatabase::open(const String& filename, OpenMode openMode, OptionSet<O
+         SQLiteTransactionInProgressAutoCounter transactionCounter;
+         if (!executeCommand("PRAGMA temp_store = MEMORY;"_s))
+             LOG_ERROR("SQLite database could not set temp_store to memory");
++#if USE(SUMMIT)
++        // Not every system's SQLite is built with it: what is deleted is overwritten.
++        if (auto statement = prepareStatement("PRAGMA secure_delete = ON;"_s))
++            statement->step();
++#endif
      }
  
      if (filename != inMemoryPath()) {
@@ -150865,7 +150873,7 @@ index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..3cc7c785630ecbac7e498e7f7e891e0b
          if (openMode != OpenMode::ReadOnly && !useWALJournalMode())
              return false;
  
-@@ -291,8 +479,40 @@ bool SQLiteDatabase::useWALJournalMode()
+@@ -291,8 +484,40 @@ bool SQLiteDatabase::useWALJournalMode()
      return true;
  }
  
@@ -182309,8 +182317,41 @@ index fe9cafd6daad096b5e4b5609140f9b07f813a8af..4fa91563b498b50f526530e10dae56da
  
      void openDatabase(WebCore::IDBServer::IDBConnectionToClient&, const WebCore::IDBOpenRequestData&);
      void openDBRequestCancelled(const WebCore::IDBOpenRequestData&);
+diff --git a/Source/WebKit/NetworkProcess/storage/LocalStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/LocalStorageManager.cpp
+index e5861b58720864d858a2edcfb2c2b95874ce91fd..9241a0cefb08744befe0180eac27498e962f0885 100644
+--- a/Source/WebKit/NetworkProcess/storage/LocalStorageManager.cpp
++++ b/Source/WebKit/NetworkProcess/storage/LocalStorageManager.cpp
+@@ -157,6 +157,14 @@ void LocalStorageManager::syncLocalStorage()
+         storage->commitTransactionIfNecessary();
+ }
+ 
++#if USE(SUMMIT)
++void LocalStorageManager::emptyLogSummit()
++{
++    if (RefPtr storage = dynamicDowncast<SQLiteStorageArea>(m_localStorageArea))
++        storage->emptyLogSummit();
++}
++#endif
++
+ void LocalStorageManager::connectionClosed(IPC::Connection::UniqueID connection)
+ {
+     connectionClosedForLocalStorageArea(connection);
+diff --git a/Source/WebKit/NetworkProcess/storage/LocalStorageManager.h b/Source/WebKit/NetworkProcess/storage/LocalStorageManager.h
+index 1d9d9e54e11c9558c58fb1f1c4bd73967bb806be..009034b6941bc390de892280dbb4cef81ab675f9 100644
+--- a/Source/WebKit/NetworkProcess/storage/LocalStorageManager.h
++++ b/Source/WebKit/NetworkProcess/storage/LocalStorageManager.h
+@@ -57,6 +57,9 @@ public:
+     void close();
+     void handleLowMemoryWarning();
+     void syncLocalStorage();
++#if USE(SUMMIT)
++    void emptyLogSummit();
++#endif
+     void connectionClosed(IPC::Connection::UniqueID);
+ 
+     StorageAreaIdentifier connectToLocalStorageArea(IPC::Connection::UniqueID, StorageAreaMapIdentifier, const WebCore::ClientOrigin&, Ref<WorkQueue>&&);
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
-index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9f0f5156a 100644
+index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668bd5856f0 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 @@ -25,6 +25,12 @@
@@ -182334,7 +182375,15 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9
  #include "FileSystemStorageHandleRegistry.h"
  #include "FileSystemStorageManager.h"
  #include "IDBStorageConnectionToClient.h"
-@@ -275,6 +282,8 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
+@@ -57,6 +64,7 @@
+ #include <WebCore/DOMCacheEngine.h>
+ #include <WebCore/FileSystemHandleRecord.h>
+ #include <WebCore/IDBRequestData.h>
++#include <WebCore/SQLiteDatabase.h>
+ #include <WebCore/SWRegistrationDatabase.h>
+ #include <WebCore/SecurityOriginData.h>
+ #include <WebCore/ServiceWorkerContextData.h>
+@@ -275,11 +283,75 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
  #endif
  
          IDBStorageManager::createVersionDirectoryIfNeeded(protectedThis->m_customIDBStoragePath);
@@ -182342,8 +182391,75 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9
 +        std::call_once(oldFilesRemoved, [] { FileSystemStorageHandle::removeOldWritableFiles(); });
          if (timeBasedEvictionMode != TimeBasedEvictionMode::Disabled)
              protectedThis->performTimeBasedEviction(timeBasedEvictionMode, timeBasedEvictionThreshold, timeBasedEvictionIntervalOverride);
++#if USE(SUMMIT)
++        // Not in the way of the first pages.
++        if (!protectedThis->m_path.isEmpty()) {
++            protectedThis->workQueue().dispatchAfter(10_s, [weakThis] {
++                RefPtr protectedThis = weakThis;
++                if (!protectedThis)
++                    return;
++                assertIsCurrent(protectedThis->workQueue());
++                Vector<String> topOrigins;
++                for (auto& topOrigin : FileSystem::listDirectory(protectedThis->m_path.impl()))
++                    topOrigins.append(topOrigin.get());
++                protectedThis->emptyLeftOverLogsSummit(WTF::move(topOrigins), { });
++            });
++        }
++#endif
      });
-@@ -810,7 +819,12 @@ CheckedRef<OriginStorageManager> NetworkStorageManager::originStorageManager(con
+ }
+ 
++#if USE(SUMMIT)
++static void appendIfLogIsLeftOverSummit(Vector<String>& databases, String&& path)
++{
++    // SQLite throws the log of an empty file away.
++    if (FileSystem::fileSize(path.impl()).value_or(0) && FileSystem::fileSize(makeString(path, "-wal"_s).impl()).value_or(0))
++        databases.append(WTF::move(path));
++}
++
++// A process that was ended leaves the logs of its databases, with entries that were
++// deleted since. A database's next use empties its log; this does it for the others.
++// One site or one database per turn of the queue, and a rest for the disk after each
++// database: what pages ask for goes in between.
++void NetworkStorageManager::emptyLeftOverLogsSummit(Vector<String>&& topOrigins, Vector<String>&& databases)
++{
++    assertIsCurrent(workQueue());
++
++    // close() takes it away.
++    if (!m_fileSystemStorageHandleRegistry)
++        return;
++
++    auto rest = 0_s;
++    if (!databases.isEmpty()) {
++        rest = 100_ms;
++        // Opening takes the log into the file. A file that can't be opened stays as it is.
++        WebCore::SQLiteDatabase database;
++        if (database.open(databases.takeLast(), WebCore::SQLiteDatabase::OpenMode::ReadWrite))
++            database.close();
++    } else if (!topOrigins.isEmpty()) {
++        forEachClientOriginDirectoryUnderTopOrigin(topOrigins.takeLast(), [&databases](const String& directory) {
++            String localStorage = FileSystem::pathByAppendingComponent(directory, "LocalStorage"_s);
++            appendIfLogIsLeftOverSummit(databases, FileSystem::pathByAppendingComponent(localStorage, "localstorage.sqlite3"_s));
++            String indexedDB = FileSystem::pathByAppendingComponent(directory, "IndexedDB"_s);
++            for (auto& name : FileSystem::listDirectory(indexedDB.impl())) {
++                String database = FileSystem::pathByAppendingComponent(indexedDB, name.get());
++                appendIfLogIsLeftOverSummit(databases, FileSystem::pathByAppendingComponent(database, "IndexedDB.sqlite3"_s));
++            }
++        });
++    } else
++        return;
++
++    workQueue().dispatchAfter(rest, [weakThis = ThreadSafeWeakPtr { *this }, topOrigins = crossThreadCopy(WTF::move(topOrigins)), databases = crossThreadCopy(WTF::move(databases))]() mutable {
++        if (RefPtr protectedThis = weakThis)
++            protectedThis->emptyLeftOverLogsSummit(WTF::move(topOrigins), WTF::move(databases));
++    });
++}
++#endif
++
+ NetworkStorageManager::~NetworkStorageManager()
+ {
+     ASSERT(RunLoop::isMain());
+@@ -810,7 +882,12 @@ CheckedRef<OriginStorageManager> NetworkStorageManager::originStorageManager(con
  
      CheckedRef originStorageManager = *m_originStorageManagers.ensure(origin, [&] {
          auto originDirectory = originDirectoryPath(m_path, origin, m_salt);
@@ -182356,7 +182472,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9
          auto idbStoragePath = IDBStorageManager::idbStorageOriginDirectory(m_customIDBStoragePath, origin);
          auto cacheStoragePath = CacheStorageManager::cacheStorageOriginDirectory(m_customCacheStoragePath, origin);
          CacheStorageManager::copySaltFileToOriginDirectory(m_customCacheStoragePath, cacheStoragePath);
-@@ -1571,6 +1585,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+@@ -1571,6 +1648,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
      });
  }
  
@@ -182679,7 +182795,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9
  void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
  {
      ASSERT(RunLoop::isMain());
-@@ -1633,8 +1963,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
+@@ -1633,8 +2026,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -182694,10 +182810,25 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9
          }
      }, WTF::move(completionHandler));
  }
-@@ -1697,6 +2032,11 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+@@ -1694,9 +2092,24 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+ 
+     workQueue().dispatch([this, protectedThis = Ref { *this }, completionHandler = WTF::move(completionHandler)]() mutable {
+         assertIsCurrent(workQueue());
++#if USE(SUMMIT)
++        // Two seconds at most, for the end of the process: the next start empties the logs that are left.
++        auto deadline = MonotonicTime::now() + 2_s;
++#endif
          for (auto& manager : borrow(m_originStorageManagers).values()) {
-             if (auto localStorageManager = manager->existingLocalStorageManager())
-                 localStorageManager->syncLocalStorage();
+-            if (auto localStorageManager = manager->existingLocalStorageManager())
+-                localStorageManager->syncLocalStorage();
++            if (auto localStorageManager = manager->existingLocalStorageManager()) {
++#if USE(SUMMIT)
++                if (MonotonicTime::now() < deadline)
++                    localStorageManager->emptyLogSummit();
++                else
++#endif
++                    localStorageManager->syncLocalStorage();
++            }
 +#if USE(SUMMIT)
 +            // The network process also comes here before it ends: what pages stored goes to the disk (#886).
 +            if (CheckedPtr idbStorageManager = manager->existingIDBStorageManager())
@@ -182707,7 +182838,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9
  
          RunLoop::mainSingleton().dispatch(WTF::move(completionHandler));
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
-index 600aac3ce7d6fc68515062ef01c9ba4da71226a8..dd3bc805b946398acdbb52817929578b6652a0d1 100644
+index 600aac3ce7d6fc68515062ef01c9ba4da71226a8..94a44fcf1d5bbf3dc300f752876da22ce3274f27 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.h
 @@ -135,6 +135,10 @@ public:
@@ -182721,6 +182852,16 @@ index 600aac3ce7d6fc68515062ef01c9ba4da71226a8..dd3bc805b946398acdbb52817929578b
      void moveData(OptionSet<WebsiteDataType>, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&&);
      void getOriginDirectory(WebCore::ClientOrigin&&, WebsiteDataType, CompletionHandler<void(const String&)>&&);
      void suspend(CompletionHandler<void()>&&);
+@@ -189,6 +193,9 @@ private:
+ 
+     void forEachClientOriginDirectoryUnderTopOrigin(const String& encodedTopOrigin, NOESCAPE const Function<void(const String&)>&);
+     void forEachOriginDirectory(NOESCAPE const Function<void(const String&)>&);
++#if USE(SUMMIT)
++    void emptyLeftOverLogsSummit(Vector<String>&& topOrigins, Vector<String>&& databases);
++#endif
+     HashSet<WebCore::ClientOrigin> getAllOrigins();
+     Vector<WebsiteData::Entry> fetchDataFromDisk(OptionSet<WebsiteDataType>, ShouldComputeSize);
+     HashSet<WebCore::ClientOrigin> deleteDataOnDisk(OptionSet<WebsiteDataType>, WallTime, NOESCAPE const Function<bool(const WebCore::ClientOrigin&)>&);
 diff --git a/Source/WebKit/NetworkProcess/storage/OriginStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/OriginStorageManager.cpp
 index efc4f9f461010ec50e02d8d14be00280b490f59c..098ebe8d9d33b672822c082b9c95f53054b12923 100644
 --- a/Source/WebKit/NetworkProcess/storage/OriginStorageManager.cpp
@@ -182735,6 +182876,43 @@ index efc4f9f461010ec50e02d8d14be00280b490f59c..098ebe8d9d33b672822c082b9c95f530
          m_resolvedLocalStoragePath = m_customLocalStoragePath;
      } else if (!m_rootPath.isEmpty()) {
          auto localStorageDirectory = typeStoragePath(StorageType::LocalStorage);
+diff --git a/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.cpp b/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.cpp
+index 336f218c5ddbeeae49138ec6bea922f556877222..3cf3c3e23fab562e8e6f1271e227843b405af4f8 100644
+--- a/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.cpp
++++ b/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.cpp
+@@ -515,6 +515,17 @@ void SQLiteStorageArea::commitTransactionIfNecessary()
+         transaction->commit();
+ }
+ 
++#if USE(SUMMIT)
++void SQLiteStorageArea::emptyLogSummit()
++{
++    assertIsCurrent(m_queue.get());
++
++    commitTransactionIfNecessary();
++    if (CheckedPtr database = m_database.get(); database && database->isOpen())
++        database->checkpoint(WebCore::SQLiteDatabase::CheckpointMode::Truncate);
++}
++#endif
++
+ void SQLiteStorageArea::handleLowMemoryWarning()
+ {
+     assertIsCurrent(m_queue.get());
+diff --git a/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.h b/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.h
+index ead135745f6ce45806e61842055ebe5b31a30f91..49b3af1e764b260d75a0859e212b8cb8c3497663 100644
+--- a/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.h
++++ b/Source/WebKit/NetworkProcess/storage/SQLiteStorageArea.h
+@@ -46,6 +46,10 @@ public:
+     void close();
+     void handleLowMemoryWarning();
+     void commitTransactionIfNecessary();
++#if USE(SUMMIT)
++    // Takes the log into the file, so that no log stays when the process ends.
++    void emptyLogSummit();
++#endif
+     void clear() final;
+ 
+     void ref() const final { RefCounted::ref(); }
 diff --git a/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..0c354922db36b3c149516353596ccefb39e5cb89
@@ -206671,7 +206849,7 @@ index e78fae27ce9e85c80768b0adf0a2cbd0aa7bf8bd..e26b82ef9b3efcac7fdc5d74e7a49a9b
  #endif
  
 diff --git a/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp b/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp
-index 5e894dbc4867b7981ac92f7b15287d23c68fb9cb..53c6dc04bc7103384e5c7cbfcbc742b06a1aa7ba 100644
+index 5e894dbc4867b7981ac92f7b15287d23c68fb9cb..e1869c4fcd0b3bcf60e6a2041b5197a4f38f0175 100644
 --- a/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/IconDatabase.cpp
 @@ -55,9 +55,17 @@ IconDatabase::IconDatabase(const String& path, AllowDatabaseWrite allowDatabaseW
@@ -206692,6 +206870,16 @@ index 5e894dbc4867b7981ac92f7b15287d23c68fb9cb..53c6dc04bc7103384e5c7cbfcbc742b0
          if (allowDatabaseWrite == AllowDatabaseWrite::No && (path.isNull() || !FileSystem::fileExists(path.impl())))
              return;
  
+@@ -704,6 +712,9 @@ void IconDatabase::clear(CompletionHandler<void()>&& completionHandler)
+             m_db->clearAllTables();
+             m_db->runVacuumCommand();
+             createTablesIfNeeded();
++#if USE(SUMMIT)
++            m_db->checkpoint(WebCore::SQLiteDatabase::CheckpointMode::Truncate);
++#endif
+         }
+ 
+         RunLoop::mainSingleton().dispatch([completionHandler = WTF::move(completionHandler), protectedThis = WTF::move(protectedThis)]() mutable {
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp
 index cfd60b91989f00d7f8d306a58465b4711e286efd..13f3d2496b797c98e038f665f7d36008ac1a3dbf 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitAutomationSession.cpp
