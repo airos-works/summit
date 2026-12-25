@@ -42104,7 +42104,7 @@ index 71c4d2e83215eca0b81064a646378b47c7621572..59a640622fbc62dd9f20c17e10035381
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a8f33b278 100644
+index 97b7db6d9779be24efde944d74778642f68e6007..e93c9c75184de178385c6bb3bffc870d11d98b1d 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -394,6 +394,7 @@
@@ -42605,7 +42605,19 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
      for (auto element : copyToVectorOf<Ref<Element>>(m_documentSuspensionCallbackElements))
          element->resumeFromDocumentSuspension();
  
-@@ -9679,6 +9931,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
+@@ -9156,6 +9408,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
+     setIsOriginKeyed(ownerDocument->isOriginKeyed());
+     m_isSecureContext = ownerDocument->m_isSecureContext;
+     setAgentClusterIdentifier(ownerDocument->agentClusterIdentifier());
++#if USE(SUMMIT)
++    // The rest of the policy container too: a frame's address that comes from the history is loaded in the name of its
++    // empty document, and a page of this computer or the local network was asked as if it came from the Internet.
++    setIPAddressSpace(ownerDocument->ipAddressSpace());
++#endif
+ 
+     // https://html.spec.whatwg.org/multipage/browsers.html#creating-a-new-browsing-context (Step 12)
+     // If creator is non-null and creator's origin is same origin with creator's relevant settings object's top-level origin, then set coop
+@@ -9679,6 +9936,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
      if (hidden())
          return SkipTransition { };
  
@@ -42620,7 +42632,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
      RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
      if (rule && rule->computedNavigation() == ViewTransitionNavigation::Auto)
          return rule->types();
-@@ -11284,21 +11544,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
+@@ -11284,21 +11549,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
  static void updateAndNotifyIntersectionObservers(const Vector<WeakPtr<IntersectionObserver>>& intersectionObservers, const Frame& hostFrame)
  {
      Vector<WeakPtr<IntersectionObserver>> intersectionObserversWithPendingNotifications;
@@ -42675,7 +42687,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -11540,9 +11833,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11540,9 +11838,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      case MediaProducerMediaCaptureKind::Camera:
          return source.deviceType() == CaptureDevice::DeviceType::Camera;
      case MediaProducerMediaCaptureKind::Display: {
@@ -42693,7 +42705,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
          return source.deviceType() == CaptureDevice::DeviceType::SystemAudio;
      case MediaProducerMediaCaptureKind::EveryKind:
          return true;
-@@ -11551,6 +11852,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11551,6 +11857,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      return false;
  }
  
@@ -42713,7 +42725,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
  void Document::stopMediaCapture(MediaProducerMediaCaptureKind kind)
  {
      bool didEndCapture = false;
-@@ -12449,6 +12763,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+@@ -12449,6 +12768,16 @@ const Style::ComputedStyle& Document::initialStyle() const
          auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueID::Medium, false, *this);
          auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
@@ -42730,7 +42742,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
  
          FontCascadeDescription fontDescription;
          fontDescription.setComputedLocale(contentLanguage());
-@@ -13000,6 +13324,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+@@ -13000,6 +13329,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
  {
      if (!page() || !noiseInjectionPolicies())
          return std::nullopt;
@@ -42747,7 +42759,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
      return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
  }
  
-@@ -13133,6 +13467,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -13133,6 +13472,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -42764,7 +42776,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -13157,7 +13501,7 @@ void Document::performPendingViewTransitions()
+@@ -13157,7 +13506,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -42773,7 +42785,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..ea49a842726bb74aafcd8aaf8eadde3a
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -13339,7 +13683,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -13339,7 +13688,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  
