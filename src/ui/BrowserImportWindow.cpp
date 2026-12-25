@@ -8,13 +8,20 @@
 #include "SharedProfile.h"
 #include "core/Address.h"
 #include "core/BrowserImport.h"
+#include "core/SidebarImport.h"
 #include <Application.h>
 #include <Button.h>
+#include <CardLayout.h>
 #include <CheckBox.h>
+#include <Entry.h>
+#include <FilePanel.h>
 #include <LayoutBuilder.h>
 #include <ListView.h>
 #include <Looper.h>
 #include <OS.h>
+#include <Path.h>
+#include <MessageRunner.h>
+#include <Screen.h>
 #include <ScrollView.h>
 #include <StringItem.h>
 #include <StringView.h>
@@ -32,7 +39,8 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kSourceChosen = 'bisc', kKindChanged = 'bikc', kImport = 'biim', kDone = 'bidn', kSecretGiven = 'bisg', kUseEngine = 'bise';
+constexpr uint32 kSourceChosen = 'bisc', kKindChanged = 'bikc', kImport = 'biim', kDone = 'bidn', kSecretGiven = 'bisg', kUseEngine = 'bise',
+    kChooseFile = 'bicf', kFileChosen = 'bifc', kFileRead = 'bifr', kPartChanged = 'bipc', kStored = 'bist', kUndoImport = 'biun';
 constexpr importing::Kind kKinds[] = {importing::Passwords, importing::Cookies, importing::OpenTabs, importing::BookmarksAndHistory};
 
 std::string Counted(size_t count, const char* singular, const char* plural)
@@ -243,54 +251,81 @@ public:
             fList->AddItem(new BStringItem(fSources[i].Label().c_str()));
             if (fSources[i].lastUsed && !first) first = int32(i);
         }
+        // Arc runs on Macs and on Windows only: its file comes from there.
+        if (PinsWanted()) fList->AddItem(new BStringItem((std::string("Arc, from a file (") + importing::kSidebarFile + ")").c_str()));
         auto* scroll = new BScrollView("import-sources-scroll", fList, 0, false, true);
-        fList->SetExplicitMinSize(BSize(28 * be_plain_font->Size(), 4 * 1.5f * be_plain_font->Size()));
+        // What the other controls leave of the screen: the buttons stay on it
+        // with large fonts, and else where Arc's file is, or what an import
+        // left out, can be read without scrolling.
+        const float size = be_plain_font->Size(), room = BScreen(this).Frame().Height() / size - 26.5f;
+        const float rows = std::min(std::clamp(room / 3, 2.4f, 6.0f), 1.6f * std::clamp<int32>(fList->CountItems(), 2, 4));
+        fList->SetExplicitMinSize(BSize(28 * size, rows * size));
         auto* kinds = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
         for (size_t i = 0; i < std::size(kKinds); ++i) {
             fKinds[i] = new BCheckBox(("import-kind-" + std::to_string(kKinds[i])).c_str(), importing::KindName(kKinds[i]), new BMessage(kKindChanged));
             kinds->AddChild(fKinds[i]);
         }
         fReplace = new BCheckBox("import-replace", "Replace the passwords of accounts that are saved already", nullptr);
+        kinds->AddChild(fReplace);
+        // Arc's file: its profiles, when there are more, and what to take.
+        auto* parts = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
+        for (size_t i = 0; i < std::size(fProfiles); ++i) {
+            fProfiles[i] = new BCheckBox(("import-profile-" + std::to_string(i + 1)).c_str(), "", new BMessage(kPartChanged));
+            parts->AddChild(fProfiles[i]);
+            fProfiles[i]->Hide();
+        }
+        for (size_t i = 0; i < std::size(fParts); ++i) {
+            fParts[i] = new BCheckBox(kParts[i][0], kParts[i][1], new BMessage(kPartChanged));
+            parts->AddChild(fParts[i]);
+        }
+        fChoose = new BButton("import-choose", "Choose file…", new BMessage(kChooseFile));
+        BLayoutBuilder::Group<>(parts->GroupLayout()).AddGroup(B_HORIZONTAL).Add(fChoose).AddGlue().End();
+        auto* what = new BView("import-parts", 0);
+        fWhat = new BCardLayout;
+        what->SetLayout(fWhat);
+        fWhat->AddView(kinds);
+        fWhat->AddView(parts);
         fResult = new BTextView("import-result");
         fResult->MakeEditable(false);
         fResult->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
         fResult->SetInsets(5, 5, 5, 5);
         fResultScroll = new BScrollView("import-result-scroll", fResult, 0, false, true);
-        fResult->SetExplicitMinSize(BSize(28 * be_plain_font->Size(), 7 * be_plain_font->Size()));
+        fResult->SetExplicitMinSize(BSize(28 * size, std::clamp(room - rows - 8, 4.0f, 20.0f) * size));
         // The search engine of the browser that was read (#827).
         fEngineText = new BStringView("import-engine-text", "");
         fEngineText->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
         fUseEngine = new BButton("import-engine-use", "Use", new BMessage(kUseEngine));
+        fUndo = new BButton("import-undo", "Undo import", new BMessage(kUndoImport));
         fClose = new BButton("import-close", "Close", new BMessage(B_QUIT_REQUESTED));
         fImport = new BButton("import-start", "Import", new BMessage(kImport));
         BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
             .SetInsets(B_USE_WINDOW_SPACING)
-            .Add(new BStringView("import-from", fSources.empty() ? "No other browser's profile was found on this computer."
+            .Add(new BStringView("import-from", !fList->CountItems() ? "No other browser's profile was found on this computer."
                 : "Import from:"))
-            .Add(scroll, 1)
+            .Add(scroll, 0)
             .Add(new BStringView("import-what", "What to bring:"))
             .AddGroup(B_VERTICAL, B_USE_SMALL_SPACING)
                 .SetInsets(B_USE_DEFAULT_SPACING, 0, 0, 0)
-                .Add(kinds)
-                .Add(fReplace)
+                .Add(what)
             .End()
-            .Add(fResultScroll, 2)
+            .Add(fResultScroll, 1)
             .AddGroup(B_HORIZONTAL)
                 .Add(fEngineText)
                 .Add(fUseEngine)
             .End()
             .AddGroup(B_HORIZONTAL)
+                .Add(fUndo)
                 .AddGlue()
                 .Add(fClose)
                 .Add(fImport)
             .End();
         fEngineText->Hide();
         fUseEngine->Hide();
+        fUndo->Hide();
         fImport->MakeDefault(true);
-        if (!fSources.empty()) fList->Select(first);
+        if (fList->CountItems()) fList->Select(first);
         fList->MakeFocus();
-        ShowKinds(true);
-        Say(kIntroduction);
+        SourceChosen();
         CenterIn(owner);
     }
     ~ImportWindow() override
@@ -302,17 +337,39 @@ public:
     void MessageReceived(BMessage* message) override
     {
         switch (message->what) {
-        case kSourceChosen:
-            // What the last import said is not about this one.
-            if (!fBusy) {
-                Say(kIntroduction);
-                OfferEngine({}, {});
-            }
-            ShowKinds(true);
+        case kSourceChosen: SourceChosen(); break;
+        case kChooseFile: ChooseFile(); break;
+        case kFileChosen:
+        case B_SIMPLE_DATA: {
+            entry_ref ref;
+            if (!PinsWanted() || fBusy || message->FindRef("refs", &ref) != B_OK) break;
+            fList->Select(fList->CountItems() - 1);
+            ReadFile(ref);
             break;
+        }
+        case kFileRead:
+            if (fWorker.joinable()) fWorker.join();
+            fBusy = false;
+            FileRead();
+            break;
+        case kPartChanged: ShowParts(); break;
+        case kStored:
+            if (fWorker.joinable()) fWorker.join();
+            if (fFile->stored.tabs.empty()) fWindowsLeft = 0;
+            fAsked = true;
+            WindowsDone();
+            break;
+        case kImportedTabsDone:
+            if (!fBusy || !fFile || message->GetInt64("import", 0) != fFile->import) break;
+            if (message->GetBool("late", false)) fWindowsLeft = 0;
+            else fWindowsLeft += message->GetInt32("windows", -1);
+            fAsked = fAsked || message->HasInt32("windows");
+            WindowsDone();
+            break;
+        case kUndoImport: UndoImport(); break;
         case kOpenImportedWindow: Activate(); break;
         case kKindChanged: ShowKinds(false); break;
-        case kImport: Start(); break;
+        case kImport: FromFile() ? Store() : Start(); break;
         case kDone:
             if (fWorker.joinable()) fWorker.join();
             fBusy = false;
@@ -327,6 +384,258 @@ public:
     }
 
 private:
+    // What Arc's file has, by the check boxes' order in fParts.
+    static constexpr const char* kParts[][2] = { { "import-favorites", "Favorites" },
+        { "import-spaces", "Spaces with their pinned tabs and folders" }, { "import-open", "Open tabs, loaded when you select them" } };
+    struct File {
+        std::optional<importing::Sidebar> sidebar;
+        std::vector<std::string> profiles; // for each box; what is left of a long list is in the last one
+        importing::StoredSidebar stored;
+        int64 import = 0; // its tabs' mark, when it is done
+        std::string said;
+        bool failed = false, opened = false; // opened: a browser window for its tabs
+    };
+    bool FromFile() const { return PinsWanted() && fList->CurrentSelection() == int32(fSources.size()); }
+    void SourceChosen()
+    {
+        fWhat->SetVisibleItem(int32(FromFile() ? 1 : 0));
+        // What the last import said is not about this one.
+        if (!fBusy) {
+            OfferEngine({}, {});
+            if (FromFile()) ShowFile();
+            else Say(kIntroduction);
+        }
+        ShowKinds(true);
+    }
+    static std::string FilePlaces()
+    {
+        return std::string("Choose Arc’s file ") + importing::kSidebarFile + ", or drop it on this window. Nothing changes before you press Import.\n\n"
+            + importing::kSidebarPlaceOnMac + ".\n" + importing::kSidebarPlaceOnWindows + ".";
+    }
+    // The file that was read, or where one is.
+    void ShowFile()
+    {
+        const bool read = fFile && fFile->sidebar;
+        for (size_t i = 0; i < std::size(fProfiles); ++i) ShowView(fProfiles[i], read && fFile->profiles.size() > 1 && i < fFile->profiles.size());
+        fChoose->SetLabel(read ? "Choose another file…" : "Choose file…");
+        ShowView(fUndo, fFile && fFile->import && !fFile->stored.Summary().empty());
+        if (!read) Say(FilePlaces());
+        else if (fFile->import) Say(fFile->said);
+        ShowParts();
+    }
+    importing::SidebarChoice Choice() const
+    {
+        importing::SidebarChoice choice;
+        const auto parts = importing::ListSidebar(*fFile->sidebar, {}).parts;
+        for (size_t i = 0; i < parts.size(); ++i)
+            if (fFile->profiles.size() < 2 || fProfiles[std::min(i, std::size(fProfiles) - 1)]->Value() == B_CONTROL_ON) choice.profiles.insert(parts[i].profile);
+        // Also one that is off because it has nothing: what is left out of it
+        // is counted.
+        const auto on = [&](size_t part) { return fParts[part]->Value() == B_CONTROL_ON; };
+        choice.favorites = on(0);
+        choice.spaces = on(1);
+        choice.open = on(2);
+        return choice;
+    }
+    bool Ticked(size_t part) const { return fParts[part]->IsEnabled() && fParts[part]->Value() == B_CONTROL_ON; }
+    void ShowParts()
+    {
+        if (!FromFile()) return;
+        const bool read = fFile && fFile->sidebar;
+        size_t count[] = { 0, 0, 0 };
+        if (read) {
+            auto choice = Choice();
+            choice.favorites = choice.spaces = choice.open = true;
+            const auto all = importing::ListSidebar(importing::ChooseSidebar(*fFile->sidebar, choice), {});
+            count[0] = all.Favorites();
+            count[1] = all.Spaces();
+            count[2] = all.Open();
+        }
+        for (size_t i = 0; i < std::size(fParts); ++i) {
+            fParts[i]->SetLabel((kParts[i][1] + (read ? " (" + std::to_string(count[i]) + ")" : std::string())).c_str());
+            fParts[i]->SetEnabled(count[i] && !fBusy && !fFile->import);
+        }
+        for (auto* box : fProfiles) box->SetEnabled(!fBusy && !(fFile && fFile->import));
+        fChoose->SetEnabled(!fBusy);
+        fUndo->SetEnabled(!fBusy);
+        const bool any = Ticked(0) || Ticked(1) || Ticked(2);
+        // What was imported is there: Import again has something else to bring.
+        if (read && !fFile->import && !fBusy) {
+            const auto mine = fShared->Read([](const Profile& profile) { return profile.spaces; });
+            const auto text = importing::ListSidebar(importing::ChooseSidebar(*fFile->sidebar, Choice()), mine).Text();
+            Say(text.empty() ? "Nothing is chosen." : text);
+        }
+        fImport->SetEnabled(any && !fBusy && !fFile->import);
+        fImport->SetLabel(fBusy && read && !fUndoing ? "Importing…" : "Import");
+        // Return does what comes next.
+        auto* next = !read ? fChoose : fFile->import ? fClose : fImport;
+        if (DefaultButton() != next) next->MakeDefault(true);
+    }
+    void ChooseFile()
+    {
+        if (fBusy) return;
+        if (!fPanel) {
+            BMessenger target(this);
+            BMessage chosen(kFileChosen);
+            fPanel = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_FILE_NODE, false, &chosen);
+            fPanel->Window()->SetTitle("Choose Arc’s StorableSidebar.json");
+        }
+        fPanel->Show();
+    }
+    // Once, to read; neither its name nor what is in it is logged.
+    void ReadFile(const entry_ref& ref)
+    {
+        BPath path;
+        if (BEntry entry(&ref, true); entry.InitCheck() != B_OK || entry.GetPath(&path) != B_OK) return;
+        fFile = std::make_shared<File>();
+        ShowFile();
+        fBusy = true;
+        ShowParts();
+        Say("Reading the file…");
+        fWorker = std::thread([file = fFile, path = std::string(path.Path()), target = BMessenger(this)] {
+            file->sidebar = importing::ReadSidebarFile(path);
+            target.SendMessage(kFileRead);
+        });
+    }
+    void FileRead()
+    {
+        const auto contents = fFile->sidebar ? importing::ListSidebar(*fFile->sidebar, {}) : importing::SidebarContents();
+        if (contents.parts.empty()) {
+            fFile->sidebar.reset();
+            ShowFile();
+            const std::string said = "This is no sidebar file of Arc’s, or there is nothing in it. Nothing was changed.";
+            Say(said + "\n\n" + importing::kSidebarPlaceOnMac + ".\n" + importing::kSidebarPlaceOnWindows + ".");
+            AnnounceText(said);
+            return;
+        }
+        const size_t most = std::size(fProfiles);
+        for (size_t i = 0; i < contents.parts.size() && i < most; ++i) {
+            const bool rest = i + 1 == most && contents.parts.size() > most;
+            fFile->profiles.push_back(rest ? "The other " + std::to_string(contents.parts.size() - i) + " profiles" : "Profile “" + contents.parts[i].profile + "”");
+            fProfiles[i]->SetLabel(fFile->profiles.back().c_str());
+            fProfiles[i]->SetValue(B_CONTROL_ON);
+        }
+        for (auto* box : fParts) {
+            box->SetEnabled(true);
+            box->SetValue(B_CONTROL_ON);
+        }
+        ShowFile();
+        AnnounceText("The file was read. " + contents.SpacesText() + ".");
+        fImport->MakeFocus();
+    }
+    void Store()
+    {
+        if (fBusy || !fFile || !fFile->sidebar || fFile->import) return;
+        const auto chosen = importing::ChooseSidebar(*fFile->sidebar, Choice());
+        fBusy = true;
+        // The browser window that gets the tabs; the worker is not through yet.
+        fWindowsLeft = 1;
+        fAsked = false;
+        ShowParts();
+        Say("Importing…");
+        fWorker = std::thread([file = fFile, chosen, shared = fShared, target = BMessenger(this)] {
+            // The space on show, for open tabs without theirs, and how many
+            // tabs the window still takes.
+            std::string shown;
+            size_t room = importing::kMaxSidebarTabs;
+            BMessage ask(kImportPlace), reply, place;
+            BMessenger window;
+            ask.AddBool("open", importing::ListSidebar(chosen, {}).Open() > 0);
+            if (be_app_messenger.SendMessage(&ask, &reply, 2000000, 10000000) == B_OK && reply.FindMessenger("window", &window) == B_OK
+                && window.IsValid() && window.SendMessage(&ask, &place, 2000000, 10000000) == B_OK) {
+                file->opened = reply.GetBool("opened", false);
+                shown = place.GetString("space", "");
+                room = size_t(std::max<int32>(0, place.GetInt32("room", int32(room))));
+            }
+            shared->Change([&](Profile& profile) -> uint32 {
+                file->failed = !profile.pinsKept;
+                file->stored = importing::StoreSidebar(profile, chosen, importing::TabsOpenIn(profile), shown, room);
+                return file->stored.spaces.empty() && file->stored.pins.empty() ? 0 : uint32(SharedProfile::kSettingsChanged);
+            });
+            file->import = system_time();
+            if (!file->stored.tabs.empty()) {
+                BMessage open(kImportedTabs);
+                open.AddInt64("import", file->import);
+                open.AddMessenger("done", target);
+                for (const auto& tab : file->stored.tabs) {
+                    open.AddString("url", tab.url.c_str());
+                    open.AddString("title", tab.title.c_str());
+                    open.AddString("space", tab.space.c_str());
+                }
+                be_app_messenger.SendMessage(&open);
+            }
+            target.SendMessage(kStored);
+        });
+    }
+    // Busy until the browser's windows have the tabs, or have closed them.
+    void WindowsDone()
+    {
+        if (!fAsked || fWindowsLeft > 0) {
+            // One that closes meanwhile does not answer.
+            BMessage late(kImportedTabsDone);
+            late.AddInt64("import", fFile->import);
+            late.AddBool("late", true);
+            if (!fLate) fLate = std::make_unique<BMessageRunner>(BMessenger(this), &late, 60000000, 1);
+            return;
+        }
+        fLate.reset();
+        fBusy = false;
+        if (std::exchange(fUndoing, false)) {
+            Undone();
+            return;
+        }
+        Stored();
+        // The new window came to the front.
+        if (fFile->opened) Activate();
+    }
+    void Stored()
+    {
+        const auto summary = fFile->stored.Summary();
+        std::string text = fFile->failed ? "Summit could not keep pinned tabs. Nothing was changed."
+            : summary.empty() ? "There was nothing new to bring over." : "Brought over " + summary + ".";
+        AnnounceText(text);
+        for (const auto& note : fFile->stored.notes) text += "\n" + note;
+        fFile->said = text;
+        ShowFile();
+        fClose->MakeFocus();
+    }
+    void UndoImport()
+    {
+        if (fBusy || !fFile || !fFile->import) return;
+        fBusy = fUndoing = true;
+        fWindowsLeft = 0;
+        fAsked = fFile->stored.tabs.empty();
+        ShowParts();
+        Say("Undoing…");
+        AnnounceText("Undoing…");
+        UpdateIfNeeded();
+        if (!fAsked) {
+            BMessage close(kImportedTabs);
+            close.AddInt64("import", fFile->import);
+            close.AddMessenger("done", BMessenger(this));
+            be_app_messenger.SendMessage(&close);
+        }
+        bool kept = false;
+        fShared->Change([&](Profile& profile) -> uint32 {
+            const bool changed = importing::UndoSidebar(profile, fFile->stored);
+            for (const auto& [id, pin] : fFile->stored.pins) kept = kept || profile.pins.contains(id);
+            return changed ? uint32(SharedProfile::kSettingsChanged) : 0;
+        });
+        fKept = kept;
+        WindowsDone();
+    }
+    void Undone()
+    {
+        const std::string said = fKept ? "The import was undone, except for what you changed or used since."
+            : fFile->stored.tabs.empty() ? "The import was undone." : "The import was undone. Its open tabs were closed, except any that you selected since.";
+        // The file can be imported again.
+        fFile->import = 0;
+        fFile->stored = {};
+        ShowFile();
+        Say(said);
+        AnnounceText(said);
+        fClose->MakeFocus();
+    }
     const importing::Source* Chosen() const
     {
         const int32 index = fList->CurrentSelection();
@@ -336,6 +645,9 @@ private:
     // and passwords, which the person asks for.
     void ShowKinds(bool reset)
     {
+        if (FromFile()) return;
+        ShowView(fUndo, false);
+        if (DefaultButton() != fImport) fImport->MakeDefault(true);
         const auto* source = Chosen();
         bool any = false;
         for (size_t i = 0; i < std::size(kKinds); ++i) {
@@ -451,12 +763,21 @@ private:
     BCheckBox* fReplace;
     BTextView* fResult;
     BScrollView* fResultScroll;
-    BButton *fClose, *fImport, *fUseEngine;
+    BButton *fClose, *fImport, *fUseEngine, *fChoose, *fUndo;
+    BCardLayout* fWhat;
+    BCheckBox* fProfiles[5];
+    BCheckBox* fParts[3];
+    std::shared_ptr<File> fFile;
+    std::unique_ptr<BFilePanel> fPanel;
     BStringView* fEngineText;
     importing::FoundEngine fEngine;
     std::thread fWorker;
     std::shared_ptr<std::atomic<bool>> fCancelled = std::make_shared<std::atomic<bool>>(false);
     bool fBusy = false;
+    // Browser windows that are still at the tabs; whether their number is known.
+    int32 fWindowsLeft = 0;
+    bool fAsked = false, fUndoing = false, fKept = false;
+    std::unique_ptr<BMessageRunner> fLate;
 };
 
 std::mutex sWindowLock;

@@ -2884,7 +2884,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
 #if SUMMIT_MODERN_WEBKIT
     if (fPreviewPage) ++count;
 #endif
-    if (count >= 512) { fail("The session has reached its 512-tab limit."); return; }
+    if (count >= kMaxTabs) { fail("The session has reached its 512-tab limit."); return; }
 #if SUMMIT_MODERN_WEBKIT
     // The engine loads a page another page opened; its address is only shown.
     auto address = newPage ? Address { input, "", false } : ResolveAddress(input);
@@ -3211,6 +3211,7 @@ void BrowserWindow::UpdateSessionState(Tab& tab)
 void BrowserWindow::LoadDeferredTab(Tab& tab)
 {
     RemoveUnloadedPage(tab);
+    tab.imported = 0;
     // Wanted soon after Memory Saver unloaded it: it stays longer (#735).
     if (const bigtime_t saved = std::exchange(tab.savedAt, 0); saved && system_time() - saved < 1800000000LL) tab.reopenedAt = system_time();
     const std::string url = std::exchange(tab.deferredURL, {});
@@ -3898,16 +3899,23 @@ void BrowserWindow::ContinueTabCloses()
     if (std::any_of(fTabs.begin(), fTabs.end(), [](const Tab& tab) { return tab.closeRequested; })) return;
     // A page can request window.close while another approval is committing.
     // Keep that completed approval queued instead of requesting it again.
+    // Those that an import's Undo closes have no page to ask: all at once.
     for (const auto& tab : fTabs) {
         if (!tab.closeApproved) continue;
-        CommitTabCloses({ tab.id }, false);
+        std::vector<int64> together { tab.id };
+        if (tab.imported < 0)
+            for (const auto& other : fTabs) if (other.id != tab.id && other.closeApproved && other.imported < 0) together.push_back(other.id);
+        CommitTabCloses(together, false);
         return;
     }
     for (auto& tab : fTabs) {
         if (!tab.closeQueued) continue;
-        StartCloseRequest(tab);
+        if (tab.imported < 0) {
+            for (auto& other : fTabs) if (other.closeQueued && other.imported < 0) StartCloseRequest(other);
+        } else StartCloseRequest(tab);
         return;
     }
+    if (fImportUndone.IsValid()) TellImportDone(std::exchange(fImportUndone, {}));
 }
 
 BrowserWindow::CloseFocusState BrowserWindow::CaptureCloseFocus() const
@@ -4116,6 +4124,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
         be_app->PostMessage(&ready);
         return;
     }
+    fManyTabs = identifiers.size() > 1;
     for (auto id : identifiers) {
         auto found = std::find_if(fTabs.begin(), fTabs.end(), [id](const Tab& tab) { return tab.id == id; });
         if (found == fTabs.end()) continue;
@@ -4128,11 +4137,16 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
         else {
             found->closeApproved = found->closeRequested = found->closeQueued = false;
             found->closeRepeats = 0;
+            found->imported = 0;
             found->closeFocus.reset();
             found->view->ResetCloseRequest();
             TabCloseSettled(id, false);
         }
         if (restoreFocus) RestoreCloseFocus(*focus);
+    }
+    if (std::exchange(fManyTabs, false)) {
+        SyncBrowserWindow();
+        RefreshChrome();
     }
     if (!closed) { SaveSession(); fStatus->SetText("Close cancelled"); }
     if (fWindowCloseQueued) BeginWindowClose();
@@ -4971,6 +4985,7 @@ bool BrowserWindow::AddressKey(char key)
 #if SUMMIT_MODERN_WEBKIT
 void BrowserWindow::SyncBrowserWindow(const std::vector<int64>& moved)
 {
+    if (fManyTabs) return;
     NormalizeTabGroups();
     // Tabs on their way to another window: extensions know a tab by the same
     // identifier only when that window has it before it is gone from here.
@@ -6287,6 +6302,7 @@ void BrowserWindow::SetLocked(bool locked)
 void BrowserWindow::RefreshChrome()
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (fManyTabs) return;
     PublishOpenTabs();
     PlaceLiveFolders();
     if (fPreviewPage) {
@@ -9640,6 +9656,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         }
         case kTabHygiene: TabHygieneCommand(*message); break;
+        case kImportedTabs: ImportedTabs(*message); break;
+        case kImportPlace: {
+            BMessage reply(B_REPLY);
+            reply.AddString("space", SpacesOn() ? ActiveSpace().id.c_str() : "");
+            reply.AddInt32("room", int32(kMaxTabs - std::min(kMaxTabs, fTabs.size() + (fPreviewPage ? 1 : 0))));
+            message->SendReply(&reply);
+            break;
+        }
         case kRenameTab: case kChangeTabIcon: ShowRenameTab(message->GetInt64("id", 0), message->what == kChangeTabIcon); break;
         case kTabNamed: TabNamed(*message); break;
         case kTabHover: case kTabCardTimer: case kTabCardClosed: case kShowTabCard: case kTabSwitcherTimer: case kTabSwitcherPick:

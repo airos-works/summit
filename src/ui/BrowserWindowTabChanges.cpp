@@ -3,6 +3,7 @@
 // docs/tabs-and-links.md.
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
+#include "BrowserImportWindow.h"
 #include "core/Wording.h"
 #include "Chrome.h"
 #include "Containers.h"
@@ -230,6 +231,66 @@ struct OpenWindowTabs {
 };
 std::mutex sOpenTabsLock;
 std::map<uint64, OpenWindowTabs> sOpenTabs;
+}
+
+// An imported sidebar's open tabs (#1039): unloaded, in their spaces, behind
+// the page on show. Nothing is asked for until one is selected.
+void BrowserWindow::ImportedTabs(const BMessage& message)
+{
+    const int64 import = message.GetInt64("import", 0);
+    if (!import || fPrivate) return;
+    BMessenger waiting;
+    message.FindMessenger("done", &waiting);
+    fImportUndoneID = import;
+    if (!message.HasString("url")) {
+        std::vector<int64> unused;
+        for (auto& tab : fTabs)
+            if (tab.imported == import && !tab.deferredURL.empty() && !tab.pinned && tab.id != fSelected) {
+                unused.push_back(tab.id);
+                // Out of the strip at once: hundreds take a while to close.
+                tab.imported = -1;
+            }
+        for (const auto id : unused) {
+            // The import's Undo, not a change of the tabs to undo or to reopen.
+            fRedoneCloses.insert(id);
+            fForgottenCloses.insert(id);
+            if (auto* tab = FindTabByID(id)) tab->closeQueued = true;
+        }
+        fImportUndone = waiting;
+        RefreshChrome();
+        ContinueTabCloses();
+        return;
+    }
+    RefreshSpaces();
+    const char* url = nullptr;
+    fManyTabs = true;
+    fOpenDiscarded = true;
+    for (int32 i = 0; message.FindString("url", i, &url) == B_OK; ++i) {
+        const std::string space = message.GetString("space", i, "");
+        const auto& place = ResolveSpace(fSpaceList, space);
+        const uint32 container = fSpaceList.empty() || !ContainerContext(place.container) ? 0 : place.container;
+        fDiscardedTitle = message.GetString("title", i, "");
+        const int64 before = fNextID;
+        CreateTab(url, false, nullptr, -1, 0, 0, 0, container);
+        auto* tab = fNextID == before ? nullptr : FindTabByID(fNextID - 1);
+        if (!tab || tab->deferredURL.empty()) continue;
+        tab->space = space;
+        tab->imported = import;
+    }
+    fOpenDiscarded = false;
+    fDiscardedTitle.clear();
+    fManyTabs = false;
+    SyncBrowserWindow();
+    RefreshChrome();
+    SaveSession();
+    TellImportDone(waiting);
+}
+
+void BrowserWindow::TellImportDone(BMessenger window)
+{
+    BMessage done(kImportedTabsDone);
+    done.AddInt64("import", fImportUndoneID);
+    window.SendMessage(&done);
 }
 
 void BrowserWindow::PublishOpenTabs()

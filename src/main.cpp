@@ -1448,6 +1448,41 @@ public:
             return;
         }
 #endif
+#if SUMMIT_MODERN_WEBKIT
+        if (message->what == summit::kImportPlace) {
+            const bool open = message->GetBool("open", false) && !fQuitting && !FrontNormalWindow().IsValid();
+            if (open) {
+                summit::BrowserWindowOptions options;
+                options.frame = CascadedFrame();
+                OpenWindow(options);
+            }
+            BMessage reply(B_REPLY);
+            reply.AddMessenger("window", FrontNormalWindow());
+            reply.AddBool("opened", open);
+            message->SendReply(&reply);
+            return;
+        }
+        // Arc's open tabs (#1039), or taking them back out of every window.
+        if (message->what == summit::kImportedTabs) {
+            if (fQuitting) return;
+            if (!message->HasString("url")) {
+                BMessage asked(summit::kImportedTabsDone);
+                BMessenger waiting;
+                asked.AddInt64("import", message->GetInt64("import", 0));
+                asked.AddInt32("windows", int32(std::count_if(fWindows.begin(), fWindows.end(), [](const auto& window) { return !window.privateBrowsing; })));
+                if (message->FindMessenger("done", &waiting) == B_OK) waiting.SendMessage(&asked);
+                for (const auto& window : fWindows) if (!window.privateBrowsing) window.messenger.SendMessage(message);
+                return;
+            }
+            if (!FrontNormalWindow().IsValid()) {
+                summit::BrowserWindowOptions options;
+                options.frame = CascadedFrame();
+                OpenWindow(options);
+            }
+            FrontNormalWindow().SendMessage(message);
+            return;
+        }
+#endif
         if (message->what == summit::kShowPreferences) {
             // An alert's other buttons ("which" above 0) only close it (OwnConnectionsUI.h).
             if (message->GetInt32("which", 0) == 0) ShowPreferences(message->GetString("tab", nullptr), message->GetString("setting", nullptr));

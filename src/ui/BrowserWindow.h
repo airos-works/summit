@@ -519,6 +519,9 @@ private:
         // asked about its form, when it was needed again soon after that,
         // and when it was selected lately.
         bigtime_t audibleAt = 0, savedAt = 0, saveAsked = 0, reopenedAt = 0;
+        // The import that brought it (#1039), until it is loaded; below 0
+        // while its Undo closes the tab, which is out of the strip already.
+        int64 imported = 0;
         std::vector<bigtime_t> selections;
         // Why the page's process ended ("crash", "memory"...), the view that
         // says so in place of the page, and whether that happened while the
@@ -1941,6 +1944,7 @@ private:
     // Switch to the open tab (#731, core FindOpenTab): what each ordinary
     // window has open is known to the others while the setting asks for it.
     void PublishOpenTabs();
+    void ImportedTabs(const BMessage&);
     // True when a tab that shows url was selected, here or in its window,
     // instead of opening it. except: the tab the link is on.
     bool GoToOpenTab(const std::string& url, uint32 container, int64 except = 0);
@@ -2295,6 +2299,14 @@ private:
     bool fOpenDiscarded = false;
     bool fWindowAttention = false;
     std::string fDiscardedTitle;
+    // Hundreds of tabs come or go (ImportedTabs): the strip and the engine's
+    // list of tabs are brought up to date once, at the end.
+    bool fManyTabs = false;
+    static constexpr size_t kMaxTabs = 512;
+    // The import window that waits for its Undo here.
+    BMessenger fImportUndone;
+    int64 fImportUndoneID = 0;
+    void TellImportDone(BMessenger window);
     uint64 fPDFCommand = 0, fPDFCommandRequest = 0;
     bool fPDFCommandChosen = false, fPDFCommandReplaces = false;
     // Its pageSettings: paper (points, 0: the default), margins, scale.

@@ -118,7 +118,7 @@ const SpaceEntry& BrowserWindow::ActiveSpace() const
 bool BrowserWindow::InStrip(const Tab& tab) const
 {
     if (tab.id == fSelected) return true;
-    if (tab.hidden) return false;
+    if (tab.hidden || tab.imported < 0) return false;
     if (!SpacesKept() || fSpaceList.size() < 2) return true;
     if (!tab.pinID.empty() && PinsOn()) return tab.space == kFavorites || tab.space == ActiveSpace().id;
     return TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container);
