@@ -5527,7 +5527,8 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
         window.normalizeGroups();
     if (window.fDelegate)
         window.fDelegate->tabPinnedChanged(tab);
-    if (window.spacesOn() && spaces().size() > 1)
+    // (A saved window's strip is made once, by restoreSpaces.)
+    if (window.spacesOn() && spaces().size() > 1 && !window.fRestoring)
         window.stripChanged();
     if (fExtensions)
         fExtensions->tabPinnedChanged(tab);

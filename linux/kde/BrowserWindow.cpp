@@ -144,6 +144,9 @@ public:
     };
     std::function<Row(int index)> rowOf;
     std::function<void()> laidOut;
+    // Many tabs are being changed: Qt lays all of them out for each one, so
+    // their looks wait until they are drawn (#1233).
+    bool many = false;
     std::function<void(int index)> pressed; // a drag may begin
     Row rowInfo(int index) const { return vertical() && rowOf ? rowOf(index) : Row(); }
     QRect rowRect(int index) const
@@ -177,6 +180,8 @@ protected:
     // West stacks the tabs, but each label should read horizontally.
     void initStyleOption(QStyleOptionTab* option, int index) const override
     {
+        if (many)
+            return;
         // Qt asks for every row, the hidden ones too, whenever it places their
         // buttons: without the text then, whose shaping took most of the time
         // that a window with many tabs needs to open (#1233). While a button
@@ -230,6 +235,8 @@ protected:
     }
     void paintEvent(QPaintEvent* event) override
     {
+        if (std::exchange(many, false))
+            setIconSize(iconSize()); // lays them out
         if (!m_frame.isNull()) {
             QPainter painter(this);
             painter.drawPixmap(width() - m_frame.width(), 0, m_frame);
@@ -4174,6 +4181,8 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     tab.interfaceData = box;
     m_stack->addWidget(box);
     m_updatingTabs = true;
+    if (m_model->restoring())
+        m_tabBar->many = true;
     int at = m_tabBar->insertTab(static_cast<int>(index), QString());
     m_tabBar->setTabData(at, QVariant::fromValue<qulonglong>(tab.id()));
     auto* close = new QToolButton(m_tabBar);
@@ -4770,6 +4779,7 @@ void BrowserWindow::showTabMenu(Tab* tab, const QPoint& global)
 void BrowserWindow::showStripTabs()
 {
     m_updatingTabs = true;
+    m_tabBar->many = true;
     for (int i = 0; i < m_tabBar->count(); ++i)
         if (Tab* tab = tabAt(i)) {
             // Only a change: Qt's setTabVisible forgets a pending layout
