@@ -242,6 +242,15 @@ bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, I
 {
     error.clear();
     imported = {};
+    if (source.family == Family::Ardia) {
+        imported.source = source.browser;
+        std::error_code ec;
+        std::string data;
+        if (std::filesystem::is_regular_file(std::filesystem::symlink_status(source.bookmarks, ec)) && ReadWhole(source.bookmarks, data)
+            && ParseArdiaBookmarks(data, imported.bookmarks)) return true;
+        error = "Ardia's bookmark cache could not be read.";
+        return false;
+    }
     const bool read = source.bookmarks.empty() || ReadImport(source.bookmarks, options, imported, error);
     imported.source = source.browser;
     if (source.zen && (source.kinds & OpenTabs)) {

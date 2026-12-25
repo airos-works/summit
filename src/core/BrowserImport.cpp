@@ -498,6 +498,10 @@ std::vector<Source> FindSources(const Folders& folders)
         source.family = Family::Ardia;
         source.folder = folder;
         if (Has(folder, "session.db") || Has(folder, "session.json")) source.kinds |= OpenTabs;
+        if (Has(folder, "bookmarks-cache.json")) {
+            source.bookmarks = folder / "bookmarks-cache.json";
+            source.kinds |= BookmarksAndHistory;
+        }
         if (source.kinds) found.push_back(std::move(source));
     };
     if (!folders.data.empty()) ardia(folders.data / "ardia-gpui");

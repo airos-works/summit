@@ -52,6 +52,8 @@ void Bookmarks(std::string_view input)
     ParseNetscapeBookmarks(input, html, error);
     NetscapeBookmarksSource(input);
     ParseChromeBookmarks(input, json, error);
+    BookmarkNode ardia;
+    importing::ParseArdiaBookmarks(input, ardia);
 }
 
 void Sessions(std::string_view input)

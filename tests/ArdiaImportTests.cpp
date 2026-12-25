@@ -106,6 +106,66 @@ void Database(const Source& source, const Json& session)
     Check(empty.windows.empty() && empty.notes.empty(), "a readable empty database never restores an older file");
 }
 
+void Bookmarks(const fs::path& home)
+{
+    Folders folders;
+    folders.home = home;
+    const auto cache = home / ".local/share/ardia-gpui/bookmarks-cache.json";
+    const char* trees = R"({"version":1,"trees":{
+       "":[
+         {"kind":"url","id":"b","parentId":"bar@default","url":"https://second.example/","title":"Second"},
+         {"kind":"folder","id":"bar@default","parentId":null,"children":["a","b","lost","a","bad","else"]},
+         {"kind":"folder","id":"a","parentId":"bar@default","children":["first","a","bar@default"],"title":"Reading","addedAt":1780000000001},
+         {"kind":"url","id":"first","parentId":"a","url":"https://first.example/","title":"First","addedAt":1795525598667},
+         {"kind":"url","id":"bad","parentId":"bar@default","url":"file:///skip"},
+         {"kind":"url","id":"else","parentId":"missing","url":"https://elsewhere.example/"},
+         {"kind":"url","id":"lost-parent","parentId":"discarded","url":"https://orphan.example/"}
+       ],
+       "Work":[
+         {"kind":"folder","id":"other@Work","children":["b"],"title":"Links"},
+         {"kind":"url","id":"b","parentId":"other@Work","url":"https://work.example/"}
+       ],
+       "incognito:w@Work":[
+         {"kind":"folder","id":"bar@incognito:w@Work","children":["private"]},
+         {"kind":"url","id":"private","parentId":"bar@incognito:w@Work","url":"https://private.example/"}
+       ]}})";
+    Write(cache, trees);
+    const auto sources = FindSources(folders);
+    Check(sources.size() == 1 && sources.front().kinds == BookmarksAndHistory, "discover a standalone bookmark cache");
+    if (sources.empty()) return;
+    summit::ImportedBookmarks imported;
+    std::string error;
+    std::vector<std::string> notes;
+    const auto read = [&] { return ReadBookmarks(sources.front(), {}, imported, error, notes); };
+    Check(read() && error.empty() && imported.source == "Ardia" && imported.history.empty(), "read bookmarks without a session");
+    const auto& roots = imported.bookmarks.children;
+    Check(roots.size() == 2 && roots[0].children.size() == 1 && roots[1].children.size() == 1, "only ordinary profiles");
+    if (roots.size() == 2 && roots[0].children.size() == 1 && roots[1].children.size() == 1) {
+        const auto& bar = roots.front().children.front();
+        const auto& links = roots.back().children.front();
+        Check(bar.folder && bar.title == "Bookmarks Bar" && bar.children.size() == 2, "skip duplicate, missing and unrelated id references");
+        if (bar.children.size() == 2) {
+            const auto& folder = bar.children[0];
+            Check(folder.folder && folder.children.size() == 1 && folder.title == "Reading" && folder.added == 1780000000,
+                "retain the folder and date in child order");
+            Check(folder.children.size() == 1 && folder.children[0].url == "https://first.example/"
+                && folder.children[0].added == 1795525598 && bar.children[1].title == "Second", "dates are in milliseconds");
+        }
+        Check(roots.back().title == "Work" && links.title == "Links" && links.children.size() == 1
+            && links.children[0].url == "https://work.example/", "same id in a different tree refers to another page");
+    }
+    Write(cache.parent_path() / "session.db", "bad");
+    const auto both = FindSources(folders);
+    Check(both.size() == 1 && both[0].kinds == (OpenTabs | BookmarksAndHistory)
+        && Read(both[0], BookmarksAndHistory, {}).notes.empty() && read(), "bookmarks do not require or open tabs");
+    Write(cache, R"({"version":2,"trees":{}})");
+    Check(!read() && !error.empty() && roots.empty(), "reject an unfamiliar format and clear the previous import");
+    Write(cache, R"({"version":1,"trees":[]})");
+    Check(!read() && !error.empty(), "malformed tree map");
+    Write(cache, R"({"version":1,"trees":{}})");
+    Check(read() && roots.empty() && error.empty(), "an empty cache is valid");
+}
+
 void Test(const fs::path& home)
 {
     Folders folders;
@@ -171,6 +231,7 @@ int main()
     const auto home = summit::MakeTestFolder("summit-ardia-import");
     if (home.empty()) return 1;
     Test(home);
+    Bookmarks(fs::path(home) / "bookmarks");
     fs::remove_all(home);
     return failures ? 1 : 0;
 }

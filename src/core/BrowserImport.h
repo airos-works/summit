@@ -17,8 +17,8 @@
 //     its text, and a check box for each kind in `kinds` (KindName). Finding
 //     them reads names only. Nothing else is read before the user chose a
 //     profile, chose what to bring and pressed Import.
-//  2. For Bookmarks, call ReadBookmarks(), or ReadImport(source.bookmarks, …)
-//     of BookmarkIO as for a chosen file, with imported.source = source.browser.
+//  2. For bookmarks from a browser call ReadBookmarks(). For a file picked
+//     by the user call BookmarkIO's ReadImport().
 //  3. For the rest, call Read(source, kinds, helpers) in a thread of its
 //     own: it copies databases and derives keys, and a helper may wait for
 //     the user. The helpers are called in that thread.
@@ -125,8 +125,8 @@ struct Imported {
     ~Imported();
 };
 Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers);
-// Step 2 for a browser's profile: ReadImport() of source.bookmarks, and what
-// Arc or Zen pins, a folder for each space. Lines for the user go into notes.
+// Step 2 for a browser's profile, including Ardia's bookmark cache and
+// Arc's and Zen's pins. Lines for the user go into notes.
 bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, ImportedBookmarks& imported, std::string& error,
     std::vector<std::string>& notes);
 

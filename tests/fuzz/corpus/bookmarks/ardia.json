@@ -1,0 +1,1 @@
+{"version":1,"trees":{"":[{"id":"bar@default","kind":"folder","children":["f"]},{"kind":"folder","id":"f","parentId":"bar@default","children":["f","p"]},{"kind":"url","id":"p","title":"First","addedAt":1795525598667,"url":"https://example.org/","parentId":"f"}]}}

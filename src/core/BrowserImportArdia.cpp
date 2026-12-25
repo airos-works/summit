@@ -1,4 +1,5 @@
 #include "BrowserImportParts.h"
+#include "Address.h"
 #include "ImportDatabase.h"
 #include "TabOrganizer.h"
 
@@ -135,6 +136,71 @@ bool Database(Job& job, const fs::path& path, std::string& error)
     }
     return !job.Cancelled() && Windows(data, job.out.windows);
 }
+
+struct BookmarkReader {
+    size_t pages = 0, folders = 0;
+
+    // Each data profile has its own id namespace. Follow the two visible
+    // roots in child order, checking both ends of every link. Removing each
+    // row on use also stops duplicate references and folder cycles.
+    void Add(Table& table, BookmarkNode& parent, std::string_view parentId, std::string_view id, size_t depth)
+    {
+        auto pos = table.byId.find(id);
+        if (pos == table.byId.end()) return;
+        const auto& row = *pos->second;
+        if (Text(row, "parentId") != parentId) return;
+        table.byId.erase(pos);
+        BookmarkNode item;
+        item.title = Trim(Text(row, "title"));
+        const auto& added = Field(row, "addedAt");
+        if (added.is_number_integer() && added.get<int64_t>() > 0) item.added = added.get<int64_t>() / 1000;
+        if (Text(row, "kind") == "url") {
+            const auto url = Text(row, "url");
+            if (parentId.empty() || pages >= kMaxBookmarks || !WebPage(url)) return;
+            ++pages;
+            item.url = url;
+            if (item.title.empty()) item.title = item.url;
+        } else if (Text(row, "kind") == "folder") {
+            const auto& children = Field(row, "children");
+            if (depth >= kMaxBookmarkDepth || folders >= kMaxBookmarkFolders || !children.is_array()) return;
+            ++folders;
+            item.folder = true;
+            if (item.title.empty()) {
+                if (!parentId.empty()) item.title = "Folder";
+                else item.title = id.starts_with("bar@") ? "Bookmarks Bar" : "Other Bookmarks";
+            }
+            for (const auto& child : children) Add(table, item, id, Text(child), depth + 1);
+            if (parentId.empty() && item.children.empty()) {
+                --folders;
+                return;
+            }
+        } else return;
+        parent.children.push_back(std::move(item));
+    }
+};
+}
+
+bool ParseArdiaBookmarks(std::string_view input, BookmarkNode& root)
+{
+    const auto data = Json::parse(input, nullptr, false);
+    const auto& trees = Field(data, "trees");
+    if (Field(data, "version") != 1 || !trees.is_object()) return false;
+    BookmarkReader reader;
+    for (const auto& [key, rows] : trees.items()) {
+        if (!rows.is_array() || key.starts_with("incognito:") || reader.folders >= kMaxBookmarkFolders) continue;
+        Table table(rows);
+        BookmarkNode group;
+        group.folder = true;
+        group.title = CleanTabName(key);
+        if (group.title.empty()) group.title = "Default";
+        ++reader.folders;
+        const std::string profile = key.empty() ? "default" : key;
+        for (const auto* prefix : { "bar@", "other@" })
+            reader.Add(table, group, {}, prefix + profile, 1);
+        if (group.children.empty()) --reader.folders;
+        else root.children.push_back(std::move(group));
+    }
+    return true;
 }
 
 bool ParseArdiaSession(std::string_view input, std::vector<Window>& windows)

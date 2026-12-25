@@ -1249,6 +1249,10 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   pages in order, active tab, pins and custom names. The visible space comes
   first. Private windows, previews, closed tabs and non-web pages stay out.
   Separate website storage, tab groups and split layouts do not transfer.
+  Bookmarks and History (#1161) reads just the bookmarks in
+  `bookmarks-cache.json`. Each data profile gets a folder named for its
+  saved key (Default for the main profile), with the bookmark bar and
+  other bookmarks in their saved order. The cache has no visit history.
 - **Arc** (#827, Windows; `src/core/BrowserImportArc.cpp`) is a Chromium, but its
   favorites, pinned tabs and folders are in `StorableSidebar.json` beside its
   `User Data`, for all profiles. They come as bookmarks, a folder for each space,
