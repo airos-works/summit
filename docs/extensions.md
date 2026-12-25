@@ -225,7 +225,7 @@ fields were read after each fill.
 | Menu inside the login field | Yes, it appears and fills |
 | Fill by shortcut (Ctrl+Shift+L) or context menu | Yes, both |
 | Open the popup by shortcut (Ctrl+Shift+U) | Yes |
-| Offer to save a new login | **Mostly**: when the page after the sign-in took a second to load, 15 of 15 times; when it was there at once, 29 of 41 times. A saved one is in the vault afterwards. |
+| Offer to save a new login | **Mostly**: when the page after the sign-in took a second to load, 22 of 22 times; when it was there at once, 35 of 48 times. A saved one is in the vault afterwards. |
 | After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
 
 | uBlock Origin Lite 2026.1223.54 | GNOME and KDE |
@@ -239,7 +239,7 @@ fields were read after each fill.
 | Dark Reader 4.9.138 | GNOME and KDE |
 | --- | --- |
 | Install from its store page | Yes |
-| Makes a white page dark | **Mostly**: the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)`. On a very busy computer 6 of 100 new tabs stayed as they were, because Summit named a new tab to extensions too late. |
+| Makes a white page dark | **Mostly**: the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)`. On a very busy computer some new tabs stayed as they were, because Summit named a new tab to extensions too late: 12 of 272 with fewer than 100 tabs open, 73 of 119 with hundreds. |
 | Popup, and change its settings | Yes: Light, Off and On each change the page |
 | After a restart | Yes, the chosen settings are kept |
 
