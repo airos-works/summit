@@ -2024,9 +2024,11 @@ Done:
       memory fails in a flush, and its first picture stopped the page for good
       (recipe patch 0011, #1190). GStreamer's core checks for a flush after a
       pad probe as well (`gstreamer-1.0/0001`). The codec is used by one
-      thread at a time: the output loop ends before a flush or a stop. After a
-      final error it is released at once, because all apps share the few that
-      a device has (#1251).
+      thread at a time: the output loop ends before a flush or a stop. All apps
+      share the few codecs that a device has (#1251), so the decoder gives its
+      codec back at once after a final error. That is seen on the emulator
+      when a codec cannot start because no more are free; an error in the
+      middle of a video has not been provoked yet.
       WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
       0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
       HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).
