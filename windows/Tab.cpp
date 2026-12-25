@@ -409,6 +409,7 @@ void Tab::navigate(std::string url, bool forPage)
         error.clear();
         window.invalidate();
         window.focusAddress();
+        changed(); // the window's title too
         return;
     }
     if (window.tor && !window.app.torReady()) {
