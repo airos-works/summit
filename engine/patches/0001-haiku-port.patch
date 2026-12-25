@@ -239348,10 +239348,10 @@ index 0000000000000000000000000000000000000000..8a3972020185217c05fb50d314efebe8
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fca4d016357d099d34393e75aae47523336791df
+index 0000000000000000000000000000000000000000..694b727136df858c9e1780bfe2bcb4ac3e4f91a5
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp
-@@ -0,0 +1,1099 @@
+@@ -0,0 +1,1100 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -239817,7 +239817,8 @@ index 0000000000000000000000000000000000000000..fca4d016357d099d34393e75aae47523
 +
 +void WebExtensionContext::scriptingRemoveCSS(const WebExtensionScriptInjectionParameters& parameters, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
 +{
-+    if (m_dynamicallyInjectedUserStyleSheets.isEmpty()) {
++    // CSS of single frames is kept by their documents, not in this list (changeNativeCSSInFrames()).
++    if (m_dynamicallyInjectedUserStyleSheets.isEmpty() && !targetsSpecificFrames(parameters)) {
 +        completionHandler({ });
 +        return;
 +    }
