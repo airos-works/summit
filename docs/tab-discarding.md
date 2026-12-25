@@ -136,8 +136,8 @@ event (on `document`) before it stops and `resume` when it goes on.
   before it is drawn; a navigation wakes it too.
 - **Never frozen** (the browser's rules, `BrowserWindow::FreezeExempt` on
   air/OS): tabs on screen (selected, in a shown Split View, previewed),
-  pinned tabs (#801), tabs playing sound, capturing the camera, microphone or
-  screen or keeping the screen on, Summit's own and extension pages, tabs with Developer Tools, a
+  pinned tabs (#801), tabs playing sound, capturing the camera, microphone or screen or keeping the
+  screen on, Summit's own and extension pages, tabs with Developer Tools, a
   waiting dialog, Reader view, Picture in Picture or full screen, and pages
   of sites allowed to send notifications. Linux's `Browser::freezeExempt`
   checks what its front ends know: sound, capture, Summit's own and
@@ -148,7 +148,16 @@ event (on `document`) before it stops and `resume` when it goes on.
   and uploads included), hold a WebSocket, WebTransport, WebRTC or
   EventSource connection, have an XMLHttpRequest under way, hold or wait for
   a Web Lock, have an IndexedDB transaction open, are inspected (Web
-  Inspector, MCP page tools) or driven by WebDriver.
+  Inspector, MCP page tools), use a device (WebHID, Web Bluetooth, WebUSB)
+  or are driven by WebDriver.
+- **Pages that never finish loading** (#801): small requests alone keep a
+  page awake for three minutes in the background, or ten when its `load`
+  event has not come yet; after that it freezes with them open. A page is
+  still loading, however long it takes, while its own document arrives,
+  while it sends 256 KB or more, or while a script's `fetch()` has brought
+  256 KB or more or is ten seconds old, so an upload, a download and a page
+  that waits for news (long polling) go on.
+  `SUMMIT_FREEZE_ENDLESS_LOADING=0` turns this rule off.
 
 Preferences › Browsing › Memory has the switch ("Freeze tabs left in the
 background for 5 minutes", on by default; the profile's `freezeHiddenTabs`),
