@@ -3000,45 +3000,35 @@ void Browser::loadContainers()
     fContainers.clear();
     if (const char* off = g_getenv("SUMMIT_CONTAINERS"); off && !strcmp(off, "0"))
         return;
+    const auto read = [](const std::filesystem::path& path) {
+        std::string text;
+        if (std::ifstream in(path, std::ios::binary); in)
+            text.assign(std::istreambuf_iterator<char>(in), { });
+        auto list = nlohmann::json::parse(text, nullptr, false);
+        return list.is_object() && list.contains("identities") && list["identities"].is_array() ? list : nlohmann::json();
+    };
+    // The engine keeps the last good list beside it (#1056). It alone writes
+    // them: only it knows which numbers have data.
     const auto directory = fDataDir / "containers";
-    const auto path = directory / "containers.json";
-    std::string text;
-    if (std::ifstream in(path, std::ios::binary); in)
-        text.assign(std::istreambuf_iterator<char>(in), { });
-    auto list = nlohmann::json::parse(text, nullptr, false);
-    if (list.is_object() && list.contains("identities") && list["identities"].is_array()) {
-        for (const auto& entry : list["identities"]) {
-            if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_number_unsigned())
-                continue;
-            Container container;
-            container.id = entry["id"].get<uint32_t>();
-            container.name = entry.value("name", std::string());
-            container.color = entry.value("color", std::string("blue"));
-            container.icon = entry.value("icon", std::string("circle"));
-            if (container.id && !container.name.empty() && !findContainer(container.id) && fContainers.size() < 1000)
-                fContainers.push_back(std::move(container));
-        }
+    auto list = read(directory / "containers.json");
+    if (list.is_null())
+        list = read(directory / "containers.json.good");
+    if (list.is_null()) {
+        fContainers = { { 1, "Personal", "blue", "fingerprint" }, { 2, "Work", "orange", "briefcase" },
+            { 3, "Banking", "green", "dollar" }, { 4, "Shopping", "pink", "cart" } };
         return;
     }
-    if (!text.empty()) {
-        std::error_code ignored;
-        std::filesystem::rename(path, path.string() + ".bad", ignored);
+    for (const auto& entry : list["identities"]) {
+        if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_number_unsigned())
+            continue;
+        Container container;
+        container.id = entry["id"].get<uint32_t>();
+        container.name = entry.value("name", std::string());
+        container.color = entry.value("color", std::string("blue"));
+        container.icon = entry.value("icon", std::string("circle"));
+        if (container.id && !container.name.empty() && !findContainer(container.id) && fContainers.size() < 1000)
+            fContainers.push_back(std::move(container));
     }
-    fContainers = { { 1, "Personal", "blue", "fingerprint" }, { 2, "Work", "orange", "briefcase" },
-        { 3, "Banking", "green", "dollar" }, { 4, "Shopping", "pink", "cart" } };
-    nlohmann::json identities = nlohmann::json::array();
-    for (const auto& container : fContainers)
-        identities.push_back({ { "id", container.id }, { "name", container.name }, { "color", container.color }, { "icon", container.icon } });
-    std::error_code ignored;
-    std::filesystem::create_directories(directory, ignored);
-    const auto temporary = directory / "containers.json.new";
-    {
-        std::ofstream out(temporary, std::ios::trunc);
-        out << nlohmann::json { { "next", 5 }, { "identities", identities } }.dump();
-        if (!out.good())
-            return;
-    }
-    std::filesystem::rename(temporary, path, ignored);
 }
 
 void Browser::containersChanged(const std::string& event, uint32_t container)

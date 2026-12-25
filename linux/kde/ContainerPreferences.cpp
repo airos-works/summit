@@ -323,7 +323,9 @@ QWidget* containersPage(QWidget* parent)
         const std::string name = page->name->text().trimmed().toStdString();
         if (!id || name.empty())
             return;
-        Browser::shared().updateContainer(id, name, kColors[std::max(0, page->colors->currentIndex())], kIcons[std::max(0, page->icons->currentIndex())]);
+        std::string error;
+        if (!Browser::shared().updateContainer(id, name, kColors[std::max(0, page->colors->currentIndex())], kIcons[std::max(0, page->icons->currentIndex())], &error) && !error.empty())
+            QMessageBox::warning(page->widget, QStringLiteral("Containers"), QStringLiteral("Summit could not change the container: %1").arg(qt(error)));
         page->fill();
     });
     QObject::connect(page->remove, &QPushButton::clicked, widget, [page] {
@@ -335,7 +337,9 @@ QWidget* containersPage(QWidget* parent)
             QStringLiteral("Delete the container “%1”? Its tabs close, and its cookies and website data are deleted.").arg(qt(container->name)),
             QStringLiteral("Delete Container")))
             return;
-        Browser::shared().removeContainer(id);
+        std::string error;
+        if (!Browser::shared().removeContainer(id, &error) && !error.empty())
+            QMessageBox::warning(page->widget, QStringLiteral("Containers"), QStringLiteral("Summit could not delete the container: %1").arg(qt(error)));
         page->fill();
         page->measure();
     });

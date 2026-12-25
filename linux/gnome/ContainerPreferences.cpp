@@ -141,12 +141,24 @@ void Measure(Page* page)
     });
 }
 
+// What could not be done, over Preferences.
+void Tell(GtkWidget* widget, const char* what, const std::string& why)
+{
+    if (why.empty() || !gtk_widget_get_root(widget))
+        return;
+    auto* dialog = adw_alert_dialog_new("Containers", (std::string(what) + ": " + why).c_str());
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "close", "_Close");
+    adw_dialog_present(ADW_DIALOG(dialog), widget);
+}
+
 void Change(GtkWidget* from, const std::string& name, const std::string& color, const std::string& icon)
 {
     auto* page = PageOf(from);
     if (!page || page->filling)
         return;
-    Browser::shared().updateContainer(ContainerOf(from), name, color, icon);
+    std::string error;
+    if (!Browser::shared().updateContainer(ContainerOf(from), name, color, icon, &error))
+        Tell(page->widget, "Summit could not change the container", error);
     FillLater(page);
 }
 
@@ -158,9 +170,13 @@ void ConfirmDelete(GtkButton* button, gpointer)
         return;
     ConfirmLoss(GTK_WIDGET(button), "Delete the container “" + container->name + "”?",
         "Its tabs close, and its cookies and website data are deleted.", "_Delete", [button, id] {
-        Browser::shared().removeContainer(id);
-        if (auto* page = PageOf(GTK_WIDGET(button)))
+        std::string error;
+        const bool removed = Browser::shared().removeContainer(id, &error);
+        if (auto* page = PageOf(GTK_WIDGET(button))) {
+            if (!removed)
+                Tell(page->widget, "Summit could not delete the container", error);
             FillLater(page, true);
+        }
     });
 }
 
@@ -199,10 +215,14 @@ void ShowNewContainer(GtkButton* button, gpointer)
         const guint color = gtk_drop_down_get_selected(GTK_DROP_DOWN(g_object_get_data(G_OBJECT(dialog), "summit-color")));
         const guint icon = gtk_drop_down_get_selected(GTK_DROP_DOWN(g_object_get_data(G_OBJECT(dialog), "summit-icon")));
         std::string error;
-        if (!browser.createContainer(name, kColors[std::min<guint>(color, std::size(kColors) - 1)], kIcons[std::min<guint>(icon, std::size(kIcons) - 1)], &error))
+        const bool made = browser.createContainer(name, kColors[std::min<guint>(color, std::size(kColors) - 1)], kIcons[std::min<guint>(icon, std::size(kIcons) - 1)], &error);
+        if (!made)
             g_warning("Summit: containers: could not make \"%s\": %s", log::Private(name), log::Private(error));
-        if (auto* page = PageOf(button))
+        if (auto* page = PageOf(button)) {
+            if (!made)
+                Tell(page->widget, "Summit could not make the container", error);
             FillLater(page, true);
+        }
     }), button, G_CONNECT_DEFAULT);
     adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(button));
 }

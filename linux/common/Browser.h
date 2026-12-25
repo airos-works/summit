@@ -1685,11 +1685,12 @@ public:
     static std::string containerRuleSite(const Tab&);
     // Preferences › Containers (#634, #635). Through the engine
     // (contextualIdentities events follow). create: the new id, 0 when it
-    // could not be made; error: why.
+    // could not be made; error: why (the disk may be full, #1056: nothing
+    // changed then).
     uint32_t createContainer(const std::string& name, const std::string& color, const std::string& icon, std::string* error = nullptr);
-    bool updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon);
+    bool updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon, std::string* error = nullptr);
     // Its tabs close, its data goes.
-    void removeContainer(uint32_t id);
+    bool removeContainer(uint32_t id, std::string* error = nullptr);
     // A site (a host name, ContainerRuleHost) that always opens in container
     // (0: the rule goes); false when nothing changed or host is not usable.
     bool setContainerRule(const std::string& host, uint32_t container);

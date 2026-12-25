@@ -39,6 +39,13 @@ int64_t MonotonicSeconds()
     return g_get_monotonic_time() / G_USEC_PER_SEC;
 }
 
+// Why the engine could not do it.
+std::string Problem(const nlohmann::json& answer)
+{
+    auto why = answer.find("error");
+    return why != answer.end() && why->is_string() ? why->get<std::string>() : std::string("no answer");
+}
+
 bool sSafeModeRequested = false;
 
 // A closed tab's key in Browser::fClosedContainers: a closed window's tabs
@@ -96,10 +103,8 @@ uint32_t Browser::createContainer(const std::string& name, const std::string& co
         && found->get<int64_t>() <= UINT32_MAX)
         id = static_cast<uint32_t>(found->get<int64_t>());
     if (!id) {
-        if (error) {
-            auto why = answer.find("error");
-            *error = why != answer.end() && why->is_string() ? why->get<std::string>() : std::string("no answer");
-        }
+        if (error)
+            *error = Problem(answer);
         return 0;
     }
     // The list now (its event may still be on its way): a tab can open in it at once.
@@ -107,7 +112,7 @@ uint32_t Browser::createContainer(const std::string& name, const std::string& co
     return id;
 }
 
-bool Browser::updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon)
+bool Browser::updateContainer(uint32_t id, const std::string& name, const std::string& color, const std::string& icon, std::string* error)
 {
     if (!fExtensions || !findContainer(id))
         return false;
@@ -121,6 +126,8 @@ bool Browser::updateContainer(uint32_t id, const std::string& name, const std::s
     const auto answer = fExtensions->hostRequest(request);
     if (!answer.contains("container")) {
         g_warning("Summit: containers: could not change container %u: %s", id, log::Private(answer.dump()));
+        if (error)
+            *error = Problem(answer);
         return false;
     }
     // A temporary container the user changed is kept, as air/OS's.
@@ -133,21 +140,26 @@ bool Browser::updateContainer(uint32_t id, const std::string& name, const std::s
     return true;
 }
 
-void Browser::removeContainer(uint32_t id)
+bool Browser::removeContainer(uint32_t id, std::string* error)
 {
     if (!id || !fExtensions)
-        return;
+        return false;
     const auto answer = fExtensions->hostRequest({ { "op", "removeContainer" }, { "container", id } });
     if (!answer.contains("container")) {
         g_warning("Summit: containers: could not remove container %u: %s", id, log::Private(answer.dump()));
         // One the engine no longer has: the browser forgets it too.
-        if (!findContainer(id))
+        if (!findContainer(id)) {
             forgetContainer(id);
-        return;
+            return true;
+        }
+        if (error)
+            *error = Problem(answer);
+        return false;
     }
     // Its event closes its tabs and forgets it; here too if it is still on its way.
     if (findContainer(id))
         containersChanged("removed", id);
+    return true;
 }
 
 void Browser::forgetContainer(uint32_t id)
