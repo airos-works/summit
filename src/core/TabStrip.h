@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -136,8 +137,10 @@ public:
     // What a tab is in, for Reopen Closed Tab (#818; the front end adds a
     // pin's address and name), and a new tab back there at `index`: into the
     // group or folder of that name where there is one, else into a new one.
+    // here: which groups count as there, all without it (a front end with
+    // spaces takes those of the tab's space).
     ClosedPlace PlaceOf(int64_t id) const;
-    void PutBack(int64_t id, const ClosedPlace&, size_t index);
+    void PutBack(int64_t id, const ClosedPlace&, size_t index, const std::function<bool(int64_t group)>& here = {});
 
     static int64_t NewGroupID();
     bool operator==(const TabStrip&) const = default;

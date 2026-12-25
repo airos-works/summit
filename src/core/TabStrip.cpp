@@ -382,7 +382,7 @@ ClosedPlace TabStrip::PlaceOf(int64_t id) const
     return place;
 }
 
-void TabStrip::PutBack(int64_t id, const ClosedPlace& place, size_t index)
+void TabStrip::PutBack(int64_t id, const ClosedPlace& place, size_t index, const std::function<bool(int64_t group)>& here)
 {
     if (!Find(id)) return;
     SetPinned(id, place.pinned);
@@ -408,7 +408,7 @@ void TabStrip::PutBack(int64_t id, const ClosedPlace& place, size_t index)
     int64_t inside = 0;
     for (const auto& wanted : place.groups) {
         const auto same = std::find_if(groups.begin(), groups.end(), [&](const Group& group) {
-            return group.parent == inside && group.title == wanted.title && group.color == wanted.color;
+            return group.parent == inside && group.title == wanted.title && group.color == wanted.color && (!here || here(group.id));
         });
         inside = AddToGroup({ id }, same == groups.end() ? 0 : same->id, wanted.title, wanted.color, inside);
         if (!inside) return;

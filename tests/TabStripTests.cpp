@@ -281,6 +281,14 @@ int main()
         
         Expect(now.groups.size() == 2 && now.folders.size() == 1 && now.Pins(now.folders[0].id) == std::vector<int64_t> { 1, 2 }
             && now.PlaceOf(5) == bugs && now.PlaceOf(6).groups.size() == 1 && now.PlaceOf(4).groups.size() == 1, "one group, its inner one and one folder");
+        // Not into a group the front end leaves out (another space's): a new one of that name.
+        now = full;
+        const auto work = now.PlaceOf(4);
+        now.Remove(4);
+        now.Insert(4, now.tabs.size());
+        now.PutBack(4, work, 3, [&](int64_t group) { return group != outer; });
+        Expect(now.groups.size() == 3 && now.Find(4)->group != outer && now.Members(outer) == std::vector<int64_t> { 5, 6 }
+            && now.FindGroup(now.Find(4)->group)->title == "Work", "a group of the same name beside the one left out");
         // A tab of no group stays out of one that is around its place now.
         auto loose = Six();
         const auto place = loose.PlaceOf(3);
