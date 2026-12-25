@@ -295,6 +295,41 @@ std::string SHA256(HANDLE file)
     return result;
 }
 
+// Installer.nsi's exit codes. `again`: may be gone after a while.
+struct Reason {
+    const char* text;
+    bool again;
+};
+Reason SetupReason(DWORD status)
+{
+    switch (status) {
+    case 0: return { "the new version is not in place", false };
+    case 1: return { "it was cancelled", false };
+    case 10: return { "another setup is running", true };
+    case 11: return { "Summit needs 64-bit Windows 10 or later", false };
+    case 12: return { "a newer version is already installed", false };
+    case 13: case 15: return { "a file could not be written", true };
+    case 14: return { "the new version did not start", true };
+    case 16: return { "Windows did not keep the new version's number", true };
+    default: return { "it stopped", true };
+    }
+}
+
+DWORD RunSetup(const fs::path& path)
+{
+    auto command = L"\"" + path.wstring() + L"\" /S";
+    STARTUPINFOW startup { sizeof(STARTUPINFOW) };
+    PROCESS_INFORMATION process {};
+    Require(CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, path.parent_path().c_str(),
+        &startup, &process), "Could not start Summit Setup.");
+    CloseHandle(process.hThread);
+    Handle setup(process.hProcess, CloseHandle);
+    DWORD status = 1;
+    Require(WaitForSingleObject(setup.get(), INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(setup.get(), &status),
+        "Could not wait for Summit Setup.");
+    return status;
+}
+
 void Install(const Source& source, const summit::WindowsInstaller& next, const fs::path& path,
     const std::wstring& current, Progress* progress)
 {
@@ -322,17 +357,16 @@ void Install(const Source& source, const summit::WindowsInstaller& next, const f
     Require(SHA256(file.get()) == next.sha256, "The installer does not match the signed SHA-256 checksum.");
     Require(InstalledVersion() == current, "The installation changed during the download.");
     if (progress) progress->phase = Progress::Installing;
-    auto command = L"\"" + path.wstring() + L"\" /S";
-    STARTUPINFOW startup { sizeof(STARTUPINFOW) };
-    PROCESS_INFORMATION process {};
-    Require(CreateProcessW(path.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, path.parent_path().c_str(),
-        &startup, &process), "Could not start Summit Setup.");
-    CloseHandle(process.hThread);
-    Handle setup(process.hProcess, CloseHandle);
-    DWORD status = 1;
-    Require(WaitForSingleObject(setup.get(), INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(setup.get(), &status)
-        && status == 0 && InstalledVersion() == std::wstring(next.version.begin(), next.version.end()),
-        "Setup did not finish installing the update.");
+    // Once more after a while: another program can hold a file that setup
+    // writes, or another setup may be at work (#1270).
+    auto status = RunSetup(path);
+    if (const auto reason = SetupReason(status); reason.again) {
+        Sleep(20000);
+        status = RunSetup(path);
+    }
+    Require(status == 0 && InstalledVersion() == std::wstring(next.version.begin(), next.version.end()),
+        ("Setup did not finish installing the update: " + std::string(SetupReason(status).text)
+            + " (code " + std::to_string(status) + ").").c_str());
 }
 
 void Check(Progress* progress)

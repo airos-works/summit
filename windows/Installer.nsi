@@ -37,6 +37,13 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Why setup stopped, as its exit code: SetupReason() in Update.cpp has the words.
+; NSIS itself uses 1 (cancelled) and 2 (stopped by the script).
+!macro Stop code text
+    SetErrorLevel ${code}
+    Abort "${text}"
+!macroend
+
 !macro SetupLock
     SetShellVarContext current
     SetRegView 64
@@ -45,6 +52,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
     ${If} $0 == 0
     ${OrIf} $1 == 183
         MessageBox MB_ICONSTOP "Summit Setup is already running." /SD IDOK
+        SetErrorLevel 10
         Abort
     ${EndIf}
 !macroend
@@ -55,12 +63,14 @@ Function .onInit
     ${IfNot} ${RunningX64}
     ${OrIfNot} ${AtLeastWin10}
         MessageBox MB_ICONSTOP "Summit needs 64-bit Windows 10 or later." /SD IDOK
+        SetErrorLevel 11
         Abort
     ${EndIf}
     ReadRegStr $0 HKCU "${KEY}" "Version"
     ${VersionCompare} "$0" "${VERSION}" $1
     ${If} $1 == 1
         MessageBox MB_ICONSTOP "A newer version of Summit is already installed." /SD IDOK
+        SetErrorLevel 12
         Abort
     ${EndIf}
 FunctionEnd
@@ -96,7 +106,7 @@ Section "Summit"
     SetOverwrite on
     File /r "${PAYLOAD}/*"
     ${If} ${Errors}
-        Abort "Setup could not write the browser files."
+        !insertmacro Stop 13 "Setup could not write the browser files."
     ${EndIf}
     ; Check the actual program and its imports before switching Version.
     ; Windows can then reuse the mapped engine pages on the first launch.
@@ -104,7 +114,7 @@ Section "Summit"
     ExecWait '"$OUTDIR\Summit.exe" --check-runtime' $0
     ${If} ${Errors}
     ${OrIf} $0 != 0
-        Abort "Summit could not load its browser engine. Run Setup again to repair this copy."
+        !insertmacro Stop 14 "Summit could not load its browser engine. Run Setup again to repair this copy."
     ${EndIf}
     ; A new profile starts with the default filter lists compiled. They are
     ; in the package (#802); a build that could not fetch them compiles them
@@ -121,7 +131,7 @@ Section "Summit"
     File /oname=Summit.exe "${LAUNCHER}"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     ${If} ${Errors}
-        Abort "Setup could not write the browser files."
+        !insertmacro Stop 15 "Setup could not write the browser files."
     ${EndIf}
     ; The command line tool. A script that uses it keeps the old one.
     SetOverwrite try
@@ -130,7 +140,7 @@ Section "Summit"
     ClearErrors
     WriteRegStr HKCU "${KEY}" "Version" "${VERSION}"
     ${If} ${Errors}
-        Abort "Setup could not activate this version."
+        !insertmacro Stop 16 "Setup could not activate this version."
     ${EndIf}
     WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Summit"
     WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
