@@ -288,6 +288,12 @@ LRESULT CALLBACK LiveList::proc(HWND tree, UINT message, WPARAM w, LPARAM l, UIN
         RemoveWindowSubclass(tree, proc, 1);
         self.tree = nullptr;
     }
+    // A theme stays where it is while the rows move over it.
+    if ((message == WM_VSCROLL || message == WM_MOUSEWHEEL || message == WM_KEYDOWN) && self.window.sideTheme()) {
+        const auto answer = DefSubclassProc(tree, message, w, l);
+        InvalidateRect(tree, nullptr, FALSE);
+        return answer;
+    }
     return DefSubclassProc(tree, message, w, l);
 }
 
@@ -444,6 +450,8 @@ void LiveList::place(const RECT& area)
     const bool show = !IsRectEmpty(&area), was = on();
     if (!show && GetFocus() == tree) SetFocus(window.hwnd);
     if (show) SetWindowPos(tree, nullptr, area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    // Its part of the theme is another one at another place.
+    if (show && window.sideTheme()) InvalidateRect(tree, nullptr, FALSE);
     if (show == was) return;
     ShowWindow(tree, show ? SW_SHOWNA : SW_HIDE);
     // Later: the window is still being laid out.
@@ -502,19 +510,33 @@ bool LiveList::notify(const NMHDR& header, LRESULT& result)
 
 LRESULT LiveList::draw(NMTVCUSTOMDRAW& drawing)
 {
-    if (drawing.nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+    if (drawing.nmcd.dwDrawStage == CDDS_PREPAINT) {
+        if (window.sideTheme()) {
+            // Under the rows and where there are none.
+            RECT area {}, behind;
+            GetClientRect(tree, &area);
+            behind = area;
+            MapWindowPoints(tree, window.hwnd, reinterpret_cast<POINT*>(&behind), 2);
+            window.paintSide({ drawing.nmcd.hdc }, behind, { area.left - behind.left, area.top - behind.top });
+        }
+        return CDRF_NOTIFYITEMDRAW;
+    }
     const auto* line = at(reinterpret_cast<HTREEITEM>(drawing.nmcd.dwItemSpec));
     if (drawing.nmcd.dwDrawStage != CDDS_ITEMPREPAINT || !line) return CDRF_DODEFAULT;
     // It also asks for rows out of view.
     if (IsRectEmpty(&drawing.nmcd.rc)) return CDRF_SKIPDEFAULT;
-    const auto color = window.sideColors();
+    // On a theme a link has the ink's color: the accent may not be readable on it.
+    RECT behind = drawing.nmcd.rc;
+    MapWindowPoints(tree, window.hwnd, reinterpret_cast<POINT*>(&behind), 2);
+    auto color = window.sideColors(&behind);
+    if (window.sideTheme()) color.accent = color.ink;
     const Painter paint { drawing.nmcd.hdc };
     SetBkMode(paint.dc, TRANSPARENT);
     const auto px = [this](int n) { return window.px(n); };
     RECT area = drawing.nmcd.rc;
     const bool here = (drawing.nmcd.uItemState & CDIS_SELECTED) && GetFocus() == tree, hot = (drawing.nmcd.uItemState & CDIS_HOT) && line->kind != Line::Note;
     const auto back = here || hot ? color.over : color.strip;
-    paint.fill(area, color.strip);
+    window.paintSide(paint, behind, { drawing.nmcd.rc.left - behind.left, drawing.nmcd.rc.top - behind.top });
     area.left += px(6);
     area.right -= px(6);
     if (back != color.strip) paint.fill(area, back, px(6));

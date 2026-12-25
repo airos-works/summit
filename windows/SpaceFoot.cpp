@@ -1,8 +1,8 @@
 #include "Browser.h"
 #include "DialogLook.h"
 #include "Menu.h"
+#include "SpaceThemes.h"
 #include "core/SpaceSwipe.h"
-#include "core/SpaceTheme.h"
 
 // The spaces in the tab sidebar (#1033): their marks at its foot, its tint and
 // the sideways swipe over it. docs/spaces.md.
@@ -69,7 +69,11 @@ void Window::paintSpace(const Painter& paint, const Colors& color, const Button&
     const auto& space = all[i].space;
     const bool here = all[i].id == activeSpace().id, hot = hover == button.id;
     const auto tint = highContrast ? color.ink : edgeOf(space.color.empty() ? color.soft : tintOf(space.color), color.ink, color.strip);
-    const auto within = highContrast ? here ? color.accent : hot ? color.over : color.strip : mix(color.strip, tint, here ? 35 : hot ? 18 : 0);
+    // Its letter stays readable on a theme's colors too.
+    int share = here ? 35 : hot ? 18 : 0;
+    while (share > 0 && ColorContrast(rgbOf(color.ink), rgbOf(mix(color.strip, tint, share))) < 4.5) share -= 5;
+    share = std::max(share, 0);
+    const auto within = highContrast ? here ? color.accent : hot ? color.over : color.strip : mix(color.strip, tint, share);
     const int line = px(here ? 2 : 1);
     paint.fill(button.rect, tint, px(8));
     RECT inside = button.rect;
@@ -84,9 +88,15 @@ void Window::paintSpace(const Painter& paint, const Colors& color, const Button&
 }
 
 // The colors of the sidebar, tinted with the space's.
-Colors Window::sideColors() const
+Colors Window::sideColors(const RECT* where) const
 {
     auto color = colors();
+    if (const auto* theme = sideTheme()) {
+        const auto& area = where ? *where : sideRect;
+        color.strip = theme->at(sideRect, { (area.left + area.right) / 2, (area.top + area.bottom) / 2 });
+        color.soft = mix(color.strip, color.ink, theme->title());
+        return color;
+    }
     if (highContrast || !vertical() || !spacesOn()) return color;
     const auto& space = activeSpace().space;
     if (space.color.empty()) return color;

@@ -30,6 +30,8 @@ protected:
     virtual void timer(UINT_PTR) { }
     // What a control says (WM_NOTIFY); true when that is all.
     virtual bool notify(const NMHDR&) { return false; }
+    // After a slider moved.
+    virtual void scrolled() { }
     // After the scale or the colours changed.
     virtual void restyled() { }
     virtual void draw(const DRAWITEMSTRUCT&) { }

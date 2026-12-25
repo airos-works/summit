@@ -10,6 +10,8 @@ struct Colors {
     COLORREF ink, soft, faint, bar, input, strip, over, accent, page;
 };
 
+Colors usualColors(bool dark, COLORREF accent);
+
 // GDI helpers for the double-buffered chrome. Sizes are device pixels.
 struct Painter {
     HDC dc;

@@ -173,6 +173,7 @@ class TabCard;
 class GroupPanel;
 class ReplaceBar;
 class ResponsiveBar;
+struct SideTheme;
 class PageCaptures;
 class SignIns;
 class TabSwitcher;
@@ -912,7 +913,13 @@ struct Window {
     int spaceFoot() const; // the height of the marks' row
     void layoutSpaces(RECT, bool narrow, const std::function<void(Button)>& place);
     void paintSpace(const Painter&, const Colors&, const Button&);
-    Colors sideColors() const;
+    // At the middle of `where`: a theme's colors differ from place to place.
+    Colors sideColors(const RECT* where = nullptr) const;
+    // SpaceThemes.cpp
+    SideTheme* sideTheme() const;
+    void paintSide(const Painter&, const RECT& area, POINT shift = {}) const;
+    void themeSpace(const std::string& id);
+    mutable std::shared_ptr<SideTheme> themeShown;
     void spaceButton(unsigned id);
     bool spaceContextMenu(POINT client, bool keyboard);
     bool swipeSpaces(int delta, POINT screen);

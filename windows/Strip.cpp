@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "core/SpaceTheme.h"
+#include "SpaceThemes.h"
 #include <windowsx.h>
 #include <WebKit/WKPage.h>
 
@@ -295,7 +296,10 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
     // A sleeping tab: its icon is faded, its title only as far as it can be
     // read on what is behind it (#1252); not at all in high contrast.
     const auto behind = here ? color.bar : hoverItem == item.key ? color.over : together ? mix(color.strip, color.bar, 60) : color.strip;
+    const auto* theme = side && !here && hoverItem != item.key ? sideTheme() : nullptr;
     const auto sleeping = [&](COLORREF ink) {
+        // On a theme what can be read is known for the whole sidebar.
+        if (faded && theme) return mix(behind, color.ink, theme->sleeping());
         const auto rgb = [](COLORREF each) { return uint32_t(GetRValue(each) << 16 | GetGValue(each) << 8 | GetBValue(each)); };
         return faded && !highContrast ? mix(ink, behind, int((1 - ReadableFade({ rgb(ink), .6 }, rgb(behind))) * 100)) : ink;
     };
@@ -356,19 +360,21 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
 void Window::paintStrip(const Painter& paint, const Colors& color)
 {
     if (!IsRectEmpty(&sideRect)) {
-        paint.fill(sideRect, color.strip);
+        paintSide(paint, sideRect);
         paint.fill({ sideRect.right - 1, sideRect.top, sideRect.right, sideRect.bottom }, mix(color.strip, color.ink, 14));
         if (!IsRectEmpty(&liveLine)) paint.fill(liveLine, mix(color.strip, color.ink, 14));
     }
     const int saved = SaveDC(paint.dc);
     IntersectClipRect(paint.dc, stripRect.left, stripRect.top - px(1), stripRect.right, stripRect.bottom + px(vertical() ? 0 : 1));
+    const auto* themed = vertical() ? sideTheme() : nullptr;
     for (const auto& item : stripItems) {
         if (!vertical() && (item.rect.right < stripRect.left || item.rect.left > stripRect.right)) continue;
         if (vertical() && (item.rect.bottom < stripRect.top || item.rect.top > stripRect.bottom)) continue;
-        if (item.folder) paintFolder(paint, color, item);
+        const auto here = themed ? sideColors(&item.rect) : color;
+        if (item.folder) paintFolder(paint, here, item);
         else if (item.group()) {
-            if (const auto* group = strip.FindGroup(-item.key)) paintGroup(paint, color, item, *group);
-        } else if (auto* shown = findTab(item.key)) paintTab(paint, color, item, *shown);
+            if (const auto* group = strip.FindGroup(-item.key)) paintGroup(paint, here, item, *group);
+        } else if (auto* shown = findTab(item.key)) paintTab(paint, here, item, *shown);
     }
     // Also while something from another application is over it.
     if (drag.moving || !IsRectEmpty(&drag.marker)) paint.fill(drag.marker, color.accent, px(1));

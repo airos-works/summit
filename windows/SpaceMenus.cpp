@@ -155,6 +155,7 @@ void Window::spaceMenu(PopupMenu& menu, const std::string& id)
     for (const auto& each : GroupColors()) color(wide(each.label), each.name);
     colors.separator();
     color(L"&None", {});
+    menu.add(L"&Theme…", [this, id] { themeSpace(id); });
     menu.separator();
     const auto move = [this, id](int by) { return [this, id, by] { app.editSpace(id, [&](const std::string& key) { return MoveSpace(app.profile.spaces, key, by); }); }; };
     menu.add(L"Move &earlier", move(-1), all.front().id != entry.id);

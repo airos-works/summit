@@ -184,6 +184,9 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
     case WM_DRAWITEM:
         self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         return TRUE;
+    case WM_HSCROLL:
+        self->scrolled();
+        return TRUE;
     case WM_NOTIFY: {
         if (self->notify(*reinterpret_cast<const NMHDR*>(l))) return TRUE;
         // The dark theme leaves the text of check boxes and radio buttons black: drawn here.

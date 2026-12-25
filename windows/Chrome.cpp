@@ -434,7 +434,8 @@ void Window::chrome()
     if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);
 }
 
-Colors Window::colors() const
+// Of an ordinary window.
+Colors usualColors(bool dark, COLORREF accent)
 {
     Colors color;
     color.ink = dark ? RGB(233, 242, 242) : RGB(25, 44, 46);
@@ -443,12 +444,17 @@ Colors Window::colors() const
     color.bar = dark ? RGB(40, 46, 52) : RGB(242, 246, 247);
     color.input = dark ? RGB(31, 35, 42) : RGB(255, 255, 255);
     color.strip = dark ? RGB(22, 33, 40) : RGB(220, 230, 234);
-    color.over = dark ? RGB(60, 74, 80) : RGB(213, 225, 231);
-    color.accent = accentShown;
+    color.over = dark ? RGB(60, 74, 80) : RGB(204, 218, 225);
+    color.accent = accent;
     color.page = dark ? RGB(23, 29, 34) : RGB(251, 252, 251);
+    return color;
+}
+
+Colors Window::colors() const
+{
+    auto color = usualColors(dark, accentShown);
     if (privateMode) { color.strip = RGB(41, 32, 62); color.bar = RGB(57, 47, 77); color.accent = RGB(197, 171, 255); }
     if (tor) { color.strip = RGB(36, 16, 52); color.bar = RGB(60, 28, 86); color.accent = RGB(214, 160, 255); }
-    if (!dark) color.over = RGB(204, 218, 225);
     if (highContrast) {
         // Private and Tor windows too: their names are in the title.
         color.bar = color.input = color.strip = color.page = GetSysColor(COLOR_WINDOW);
@@ -706,7 +712,7 @@ void Window::paint(HDC target, RECT dirty)
             text({ px(14), toastRect.top, toastRect.right - px(140), toastRect.bottom }, smallFont, ink, toast.c_str(), DT_LEFT);
         }
         paintStrip(painter, vertical() ? sideColors() : color);
-        paintSideMedia(painter, sideColors());
+        paintSideMedia(painter, sideColors(&sideMediaRect));
         auto inside = addressRect;
         const bool asksOffTheRecord = tab()->warning && tab()->warning->offTheRecord;
         if (webApp.empty()) {
@@ -746,7 +752,7 @@ void Window::paint(HDC target, RECT dirty)
             return r.top >= row.top - px(4) && r.bottom <= row.bottom + px(4) && !IntersectRect(&both, &r, &addressRect);
         };
         for (auto& b : buttons) {
-            const auto color = onBar(b.rect) ? own : !IsRectEmpty(&sideRect) && b.rect.right <= sideRect.right && b.rect.top >= sideRect.top ? sideColors() : colors();
+            const auto color = onBar(b.rect) ? own : !IsRectEmpty(&sideRect) && b.rect.right <= sideRect.right && b.rect.top >= sideRect.top ? sideColors(&b.rect) : colors();
             const auto [ink, soft, faint, bar, input, strip, over, accent, page_] = color;
             auto* glyph = b.glyph;
             bool selected = false;

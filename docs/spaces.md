@@ -30,13 +30,13 @@ Front ends: air/OS, GNOME and KDE (#685), Windows (#1033).
 - **A sideways swipe** (two fingers on a touchpad, a tilted wheel) over the
   sidebar goes to the next or previous space, one space per swipe.
 - **The space menu**: Rename… (name and icon: an emoji or a letter or two),
-  Colour ▸ (the nine tab group colours, or none), Theme… (below; not on Windows yet),
+  Colour ▸ (the nine tab group colours, or none), Theme… (below),
   Container for New Tabs ▸
   (no container or one of the containers), Move Space Left / Right, and
   Delete Space. The last space cannot be deleted; a deleted space's tabs go
   to the first space. On Linux a notice offers Undo, which brings the space
   back at its place with its tabs.
-- **Theme…** (air/OS, GNOME and KDE, #1035) gives a space one to three colours of
+- **Theme…** (#1035) gives a space one to three colours of
   your own, which run over the vertical tabs' sidebar in the angle you choose,
   with a strength and a grain. The dialog shows the sidebar in light and in
   dark colours beside each other, as it will be: where a theme would make text
@@ -103,8 +103,8 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   (`ClosedPlace::space`), and Reopen Closed Tab brings it back there. Its
   group is looked for in that space only: one with the same name in another
   space is another group.
-- **Themes** (#1035, `src/core/SpaceTheme.{h,cpp}`; air/OS, GNOME and KDE show them,
-  `src/ui/SpaceThemes.cpp`, `linux/{gnome,kde}/SpaceThemes.cpp`): one to three colours, an angle, a strength and a grain.
+- **Themes** (#1035, `src/core/SpaceTheme.{h,cpp}`; each platform shows them,
+  `src/ui/SpaceThemes.cpp`, `linux/{gnome,kde}/SpaceThemes.cpp`, `windows/SpaceThemes.cpp`): one to three colours, an angle, a strength and a grain.
   In memory a theme is part of its space (`Space::theme`, `SetSpaceTheme`),
   so deleting, undoing and renaming take it along. `PaintTheme` turns it into
   the gradient that a sidebar in given colours shows: every text on it has a
