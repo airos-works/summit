@@ -44612,7 +44612,7 @@ index a9fbbce2092bc854d3dd72e278353e3b7ca93530..377e5f695860354e908b89fbd6f458ae
  private:
      PDFJSDocument(LocalFrame&, const URL&);
 diff --git a/Source/WebCore/html/PermissionsPolicy.cpp b/Source/WebCore/html/PermissionsPolicy.cpp
-index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe88fc93b63 100644
+index 0e885e4c2bc7608df22d167332791ae47ce4087e..0ead50884ecd4bbd9c506224cb1efd89de066125 100644
 --- a/Source/WebCore/html/PermissionsPolicy.cpp
 +++ b/Source/WebCore/html/PermissionsPolicy.cpp
 @@ -28,13 +28,24 @@
@@ -44976,7 +44976,51 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe8
      }
  
      return enabled;
-@@ -416,10 +650,13 @@ PermissionsPolicy::PolicyDirective PermissionsPolicy::processPermissionsPolicyAt
+@@ -388,17 +622,43 @@ static Allowlist parseAllowlist(StringView value, const SecurityOriginData& cont
+     return Allowlist { WTF::move(allowedOrigins) };
+ }
+ 
++#if USE(SUMMIT)
++// The name Chrome gave both features before it split them, and still takes for
++// the two together. A page may list it beside the new names, which then count.
++constexpr auto localNetworkAccessAlias { "local-network-access"_s };
++
++static void addLocalNetworkAccessAlias(PermissionsPolicy::PolicyDirective& directive, const Allowlist& allowlist)
++{
++    directive.add(PermissionsPolicy::Feature::LocalNetwork, allowlist);
++    directive.add(PermissionsPolicy::Feature::LoopbackNetwork, allowlist);
++}
++#endif
++
+ // https://w3c.github.io/webappsec-permissions-policy/#algo-parse-policy-directive
+ static PermissionsPolicy::PolicyDirective parsePolicyDirective(StringView value, const SecurityOriginData& containerOrigin, const SecurityOriginData& targetOrigin)
+ {
+     PermissionsPolicy::PolicyDirective result;
++#if USE(SUMMIT)
++    std::optional<Allowlist> localNetworkAccessAllowlist;
++#endif
+     for (auto item : value.split(';')) {
++#if USE(SUMMIT)
++        if (auto [name, allowlist] = splitOnAsciiWhiteSpace(item); name == localNetworkAccessAlias) {
++            if (!localNetworkAccessAllowlist)
++                localNetworkAccessAllowlist = parseAllowlist(allowlist, containerOrigin, targetOrigin);
++            continue;
++        }
++#endif
+         auto [feature, remainingItem] = readFeatureIdentifier(item);
+         if (feature == PermissionsPolicy::Feature::Invalid)
+             continue;
+ 
+         result.add(feature, parseAllowlist(remainingItem, containerOrigin, targetOrigin));
+     }
++#if USE(SUMMIT)
++    if (localNetworkAccessAllowlist)
++        addLocalNetworkAccessAlias(result, *localNetworkAccessAllowlist);
++#endif
+ 
+     return result;
+ }
+@@ -416,10 +676,13 @@ PermissionsPolicy::PolicyDirective PermissionsPolicy::processPermissionsPolicyAt
  }
  
  // https://w3c.github.io/webappsec-permissions-policy/#algo-get-feature-value-for-origin
@@ -44993,7 +45037,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe8
  }
  
  // https://w3c.github.io/webappsec-permissions-policy/#algo-define-inherited-policy-in-container
-@@ -439,7 +676,7 @@ bool PermissionsPolicy::computeInheritedPolicyValueInContainer(Feature feature,
+@@ -439,7 +702,7 @@ bool PermissionsPolicy::computeInheritedPolicyValueInContainer(Feature feature,
      auto containerPolicy = ownerPermissionsPolicy->containerPolicy;
      Borrow borrowedContainerPolicy { containerPolicy };
      if (auto iterator = borrowedContainerPolicy->find(feature); iterator != borrowedContainerPolicy->end())
@@ -45002,7 +45046,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe8
  
      return isFeatureAllowedByDefaultAllowlist(feature, origin, documentOrigin);
  }
-@@ -451,8 +688,63 @@ bool PermissionsPolicy::inheritedPolicyValueForFeature(Feature feature) const
+@@ -451,8 +714,70 @@ bool PermissionsPolicy::inheritedPolicyValueForFeature(Feature feature) const
      return m_inheritedPolicy.get(static_cast<size_t>(feature));
  }
  
@@ -45018,10 +45062,10 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe8
 +    auto dictionary = RFC8941::parseDictionaryStructuredFieldValue(loader->response().httpHeaderField("Permissions-Policy"_s));
 +    if (!dictionary)
 +        return result;
-+    for (auto entry : headerPolicyFeatures) {
-+        auto iterator = dictionary->find(entry.first);
++    auto allowlistForDirective = [&](ASCIILiteral name) -> std::optional<Allowlist> {
++        auto iterator = dictionary->find(name);
 +        if (iterator == dictionary->end())
-+            continue;
++            return std::nullopt;
 +        auto& value = iterator->value.first;
 +        HashSet<SecurityOriginData> origins;
 +        bool allOrigins = false;
@@ -45054,9 +45098,16 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe8
 +            if (std::holds_alternative<RFC8941::Token>(item))
 +                append(item);
 +        }
-+        result.add(entry.second,
-+            allOrigins ? Allowlist { Allowlist::AllowAllOrigins { } } : Allowlist { WTF::move(origins) });
++        return allOrigins ? Allowlist { Allowlist::AllowAllOrigins { } } : Allowlist { WTF::move(origins) };
++    };
++    for (auto entry : headerPolicyFeatures) {
++        if (auto allowlist = allowlistForDirective(entry.first))
++            result.add(entry.second, WTF::move(*allowlist));
 +    }
++#if USE(SUMMIT)
++    if (auto allowlist = allowlistForDirective(localNetworkAccessAlias))
++        addLocalNetworkAccessAlias(result, *allowlist);
++#endif
 +    return result;
 +}
 +
@@ -45066,7 +45117,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe8
  {
      auto ownerPermissionsPolicy = document.ownerPermissionsPolicy();
      forEachFeature([&](auto feature) {
-@@ -477,7 +769,7 @@ std::array<uint64_t, PermissionsPolicy::ipcWordCount> PermissionsPolicy::enabled
+@@ -477,7 +802,7 @@ std::array<uint64_t, PermissionsPolicy::ipcWordCount> PermissionsPolicy::enabled
      return words;
  }
  
@@ -45075,7 +45126,7 @@ index 0e885e4c2bc7608df22d167332791ae47ce4087e..887b770caaff3343ae0b206e81c70fe8
  {
      InheritedPolicy inheritedPolicy;
      for (size_t index = 0; index < ipcWordCount * 64; ++index) {
-@@ -488,7 +780,7 @@ std::optional<PermissionsPolicy> PermissionsPolicy::fromEnabledFeaturesForIPC(st
+@@ -488,7 +813,7 @@ std::optional<PermissionsPolicy> PermissionsPolicy::fromEnabledFeaturesForIPC(st
              return std::nullopt;
          inheritedPolicy.set(index);
      }
