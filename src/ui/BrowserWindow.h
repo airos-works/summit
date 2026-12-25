@@ -2268,6 +2268,14 @@ private:
     uint64 fAuthenticationShown = 0;
     // The name last signed in with, by protection space (AuthenticationSpace).
     std::map<std::string, std::string> fAuthenticationUsers;
+    // Typed with "Remember this password", not refused so far.
+    struct SignInToSave {
+        std::string space, origin, user, password;
+        int64 tab = 0;
+        int32 looks = 0;
+    };
+    std::vector<SignInToSave> fSignInsToSave;
+    void SaveWorkingSignIns();
     // Passkeys (#111, BrowserWindowAuthentication.cpp): requests of Summit's
     // own authenticator (B_WEBKIT_PASSKEY_REQUESTED) that wait for the user,
     // in the order they came, and the sheet showing one of the selected tab's.

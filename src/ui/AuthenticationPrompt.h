@@ -24,6 +24,7 @@ constexpr uint32 kAuthenticationLate = 'aula';
 // A proxy's request that waits while another tries the saved account:
 // "identifier", to look again.
 constexpr uint32 kAuthenticationWaits = 'auwa';
+constexpr uint32 kAuthenticationWorked = 'auwk';
 
 // A site's own text (a realm, an account name) as a prompt may show it: no
 // control or direction characters, cut at limit bytes with an ellipsis.

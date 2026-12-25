@@ -9551,6 +9551,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kAuthenticationLate: AuthenticationLate(*message); break;
         case kAuthenticationWaits: ProxyAuthentication(message->GetUInt64("identifier", 0)); break;
         case kAuthenticationAnswer: AuthenticationAnswered(*message); break;
+        case kAuthenticationWorked: SaveWorkingSignIns(); break;
         case B_WEBKIT_PASSKEY_REQUESTED: PasskeyRequested(*message); break;
         case kPasskeyAnswer: PasskeyAnswered(*message); break;
         case kPasskeyConditionalChosen: ConditionalPasskeyChosen(*message); break;

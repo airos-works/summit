@@ -57,6 +57,9 @@ template<typename Request> std::string ProxySpace(const Request& request, bool u
 
 // How long the key store may take before the sheet is shown without it.
 constexpr bigtime_t kKeyStoreWait = 2000000;
+// How long a typed name and password may be refused before they are saved.
+constexpr bigtime_t kSignInLook = 3000000;
+constexpr int32 kSignInLooks = 10;
 constexpr char kKeyStoreSignature[] = "application/x-vnd.Haiku-keystore_server";
 
 // The key store is asking the user something (to allow Summit, or the
@@ -112,6 +115,9 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
     if (request.user.empty())
         if (auto known = fAuthenticationUsers.find(AuthenticationSpace(request)); known != fAuthenticationUsers.end())
             request.user = known->second;
+    // Refused: it does not replace the saved one (#882).
+    if (request.failures)
+        std::erase_if(fSignInsToSave, [&](const SignInToSave& typed) { return typed.space == AuthenticationSpace(request); });
     std::fprintf(stderr, "Summit: %s asks for a name and password (%s, realm \"%s\", %d refused)\n",
         LogAddress(DisplayHost(request), Unrecorded(tab)).c_str(), request.scheme.c_str(), LogAddress(request.realm, Unrecorded(tab)).c_str(),
         static_cast<int>(request.failures));
@@ -336,14 +342,37 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
     if (!cancel) {
         fAuthenticationUsers[space] = user;
         if (message.GetBool("remember", false) && !Unrecorded(FindTabByID(answered.tab)) && !answered.origin.empty() && !password.empty()) {
-            std::thread([window = BMessenger(this), origin = answered.origin, user, password] {
-                BMessage saved(kPasswordSaved);
-                saved.AddString("error", PasswordStore::Save(origin, user, password).c_str());
-                window.SendMessage(&saved);
-            }).detach();
+            // Saved once it has worked: a wrong one must not replace the saved one.
+            std::erase_if(fSignInsToSave, [&](const SignInToSave& typed) { return typed.space == space; });
+            fSignInsToSave.push_back({ space, answered.origin, user, password, answered.tab, 0 });
+            BMessage look(kAuthenticationWorked);
+            BMessageRunner::StartSending(BMessenger(this), &look, kSignInLook, 1);
         }
     }
     ShowAuthenticationPrompt();
+}
+
+// Typed names and passwords that the server has not refused since: saved when
+// the page has loaded.
+void BrowserWindow::SaveWorkingSignIns()
+{
+    bool waits = false;
+    std::erase_if(fSignInsToSave, [&](SignInToSave& typed) {
+        const auto* tab = FindTabByID(typed.tab);
+        if (tab && tab->loading && ++typed.looks < kSignInLooks) {
+            waits = true;
+            return false;
+        }
+        std::thread([window = BMessenger(this), typed] {
+            BMessage saved(kPasswordSaved);
+            saved.AddString("error", PasswordStore::Save(typed.origin, typed.user, typed.password).c_str());
+            window.SendMessage(&saved);
+        }).detach();
+        return true;
+    });
+    if (!waits) return;
+    BMessage look(kAuthenticationWorked);
+    BMessageRunner::StartSending(BMessenger(this), &look, kSignInLook, 1);
 }
 
 void BrowserWindow::DropTabAuthentications(int64 tab)
