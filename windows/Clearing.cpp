@@ -34,10 +34,14 @@ bool removeSiteData(bool siteData, bool caches, const std::set<std::string>& kep
     if (!remove) return false;
     auto sites = adopt(WKMutableArrayCreate());
     for (const auto& site : kept) WKArrayAppendItem(sites.get(), adopt(WKStringCreateWithUTF8CString(site.c_str())).get());
+    Application::shared->clearBegins();
     remove(Application::shared->dataStore(false), siteData, caches, sites.get(), new std::function<void()>(std::move(done)), [](void* context) {
         const std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(context));
         // Not from inside the engine's answer.
-        onMain(std::move(*done));
+        onMain([done = std::move(*done)] {
+            if (Application::shared) Application::shared->clearEnds();
+            done();
+        });
     });
     return true;
 }
@@ -137,6 +141,24 @@ void Application::clearLeftOver()
         quitNote->Cleared(profile);
     });
     if (!clearing) quitNote->Cleared(profile);
+}
+
+void Application::clearEnds()
+{
+    if (--clearsUnderWay > 0) return;
+    if (auto call = std::exchange(cleared, {})) call();
+}
+
+void Application::whenCleared(std::function<void()> done)
+{
+    if (clearsUnderWay <= 0) return done();
+    // Set already: the timer of the first runs.
+    if (std::exchange(cleared, std::move(done))) return;
+    SetTimer(nullptr, 0, 2000, [](HWND, UINT, UINT_PTR timer, DWORD) {
+        KillTimer(nullptr, timer);
+        if (!shared) return;
+        if (auto call = std::exchange(shared->cleared, {})) call();
+    });
 }
 
 void Application::clearAtQuit(std::function<void()> done)

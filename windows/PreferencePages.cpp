@@ -1366,6 +1366,7 @@ void Application::clearSiteData(bool everything)
 {
     if (!store) return;
     removeSiteData(everything, true, {}, [everything] {
+        if (!shared || shared->windows.empty()) return; // Summit quits
         MessageBoxW(preferencesWindow(), everything ? L"Cookies and site data are deleted." : L"The cache is cleared.", L"Summit", MB_ICONINFORMATION);
     });
 }

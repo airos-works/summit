@@ -553,7 +553,7 @@ void Application::closed(Window* window)
     if (wasPrivate) privateSessionEnded();
     if (wasPrivate) watchPrivateWindows();
     if (windows.empty()) closeTaskManager();
-    if (windows.empty()) clearAtQuit([this] { downloads->quit(); });
+    if (windows.empty()) whenCleared([this] { clearAtQuit([this] { downloads->quit(); }); });
     else schedule();
 }
 
@@ -968,14 +968,18 @@ static int launch(bool& again)
     std::unique_ptr<void, decltype(&CloseHandle)> lock(
         CreateMutexW(nullptr, FALSE, browserMutex), CloseHandle);
     if (!lock) return 1;
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        HWND existing = nullptr;
-        for (int i = 0; !existing && i < 100; ++i) {
-            existing = FindWindowW(windowClass, nullptr);
-            if (!existing) Sleep(30);
-        }
-        return existing && forwardLaunch(existing, request) ? 0 : 1;
+    bool running = GetLastError() == ERROR_ALREADY_EXISTS;
+    // One without a window is starting, or finishes its work after the last
+    // one closed: this start takes over when it is gone.
+    for (int i = 0; running && i < 300; ++i) {
+        if (HWND existing = FindWindowW(windowClass, nullptr)) return forwardLaunch(existing, request) ? 0 : 1;
+        Sleep(50);
+        lock.reset();
+        lock.reset(CreateMutexW(nullptr, FALSE, browserMutex));
+        if (!lock) return 1;
+        running = GetLastError() == ERROR_ALREADY_EXISTS;
     }
+    if (running) return 1;
     if (!removes.empty()) return WebApps::removeAlone(removes);
     std::unique_ptr<void, decltype(&CloseHandle)> inUse(
         CreateMutexW(nullptr, FALSE, L"Local\\SummitUsing-app-" SUMMIT_WVERSION), CloseHandle);

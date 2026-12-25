@@ -1128,6 +1128,13 @@ struct Application {
     // last end left over; pages wait (holdNavigation) until it is gone.
     std::unique_ptr<quitclearing::Note> quitNote;
     bool clearing = false, picturesLeftOver = false;
+    // Clears that the engine has not finished: the last window's end waits
+    // for them, up to two seconds.
+    void clearBegins() { ++clearsUnderWay; }
+    void clearEnds();
+    void whenCleared(std::function<void()> done);
+    int clearsUnderWay = 0;
+    std::function<void()> cleared;
     void clearLeftOver();
     void clearAtQuit(std::function<void()> done);
     // Navigations wait until the content blocker's lists are in use (#599).
