@@ -149,7 +149,7 @@ ExtensionPermissionState extensionPermissionState(const std::string& name)
 {
     static const std::set<std::string> works {
         "activeTab", "alarms", "bookmarks", "clipboardRead", "clipboardWrite", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
-        "declarativeNetRequestWithHostAccess", "fontSettings", "history", "idle", "menus", "nativeMessaging", "notifications", "offscreen", "privacy", "scripting", "search",
+        "declarativeNetRequestWithHostAccess", "fontSettings", "history", "idle", "menus", "nativeMessaging", "notifications", "offscreen", "privacy", "scripting", "search", "sidePanel",
         "storage", "tabs", "unlimitedStorage", "userScripts", "webNavigation", "webRequest", "webRequestAuthProvider", "webRequestBlocking"
     };
     static const std::set<std::string> withheld { "debugger", "desktopCapture", "geolocation", "proxy", "tabCapture" };

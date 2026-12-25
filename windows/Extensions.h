@@ -4,6 +4,7 @@
 
 namespace summit::win {
 class ExtensionCommands;
+class ExtensionSidebars;
 constexpr UINT syncExtensionTabs = WM_APP + 3;
 
 class WinExtensions final {
@@ -21,6 +22,8 @@ public:
     std::string describe() const;
     // What they ask of the browser, their menu items and keys (#946); null while none runs.
     ExtensionCommands* commands() const;
+    // Their panels beside the page (#1086).
+    ExtensionSidebars& sidebars() const;
     // The next page is for this address, which may be an extension's (true);
     // empty: for no extension.
     bool prepare(const std::string& url);

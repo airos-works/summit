@@ -390,6 +390,9 @@ struct Profile {
     // interface scale); 0 for the front end's own default. Dragging the
     // sidebar under its minimum collapses it instead (verticalTabsCollapsed).
     int verticalTabsWidth = 0;
+    // The width of the panel an extension shows beside the page (#1086), in
+    // points; 0 for the usual one.
+    int extensionSidebarWidth = 0;
     // The address field at the top of the sidebar, and not in the toolbar
     // (#1036). Only with vertical tabs that are not collapsed.
     bool addressInSidebar = false;

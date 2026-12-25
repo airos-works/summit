@@ -684,9 +684,11 @@ and the [reading light test](windows.md#testing-extensions).
   The manifest and the program have to be on a local drive. Summit asks before
   an extension starts a program the first time, and again when the program's
   path changes.
+* The panel of an extension (`side_panel`, `sidebar_action`) stands between the
+  vertical tabs and the page ([Extension sidebars](webextensions-sidebar.md)).
 * There is no folder import, private access switch or local file access.
   Windows has no extension integration for downloads,
-  sidebars, browsing data, sessions, tab groups or management.
+  browsing data, sessions, tab groups or management.
   Browser commands without a Windows implementation return an error.
   Treat the namespace table above as a guide to the shared engine. A name
   visible in JavaScript does not guarantee a Windows implementation.

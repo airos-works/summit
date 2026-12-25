@@ -22,6 +22,7 @@
 #include "core/OwnConnections.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
+#include "ExtensionSidebar.h"
 #include "ExtensionCommands.h"
 #include "LiveFolders.h"
 #include "Sync.h"
@@ -187,6 +188,7 @@ bool Window::create(const WindowSession* session)
     UpdateWindow(hwnd);
     if (!tab()->page || tab()->failed) focusAddress();
     else tab()->focus();
+    if (session && app.extensions) app.extensions->sidebars().restore(*this, session->sidebar);
     return true;
 }
 
@@ -210,6 +212,7 @@ WindowSession Window::session() const
     result.selected = active;
     result.compact = compactMode;
     result.focus = focusMode;
+    if (app.extensions) result.sidebar = app.extensions->sidebars().session(*this);
     WINDOWPLACEMENT position { sizeof(position) };
     if (GetWindowPlacement(hwnd, &position)) {
         const auto& kept = fullscreen ? placement : position;
@@ -757,6 +760,9 @@ void Window::command(unsigned id)
             else app.extensions->manage(*this);
         }
         break;
+    case CloseExtensionPanel:
+        if (app.extensions) app.extensions->sidebars().toggle(*this, app.extensions->sidebars().session(*this));
+        break;
     case Downloads: toggleDownloads(); break;
     case ClearHistory:
         if (const auto chosen = askWhatToClear(hwnd)) {
@@ -819,6 +825,11 @@ void Window::command(unsigned id)
     default:
         if (id >= BarEntry && id < BarEntryEnd) {
             openBarEntry(id, GetKeyState(VK_CONTROL) < 0);
+            break;
+        }
+        if (id >= ExtensionPanel && id < ExtensionPanel + ExtensionPanelLimit) {
+            const auto panels = app.extensions ? app.extensions->sidebars().choices(*this) : std::vector<ExtensionSidebars::Choice>();
+            if (id - ExtensionPanel < panels.size()) app.extensions->sidebars().toggle(*this, panels[id - ExtensionPanel].extension);
             break;
         }
         if (pageCommand(id)) break;
@@ -910,6 +921,7 @@ bool Window::handle(MSG& msg)
     if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && commands->pressed(*this, msg)) return true;
     if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;
     if (liveList && liveList->key(msg)) return true;
+    if (app.extensions && app.extensions->sidebars().key(*this, msg)) return true;
     // In a new tab, and with www. and .com around one word (#824).
     if (key == VK_RETURN && (ctrl || alt) && msg.hwnd == address) {
         palette->accept(alt ? Palette::Where::NewTab : Palette::Where::Here, ctrl);

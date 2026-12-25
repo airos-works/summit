@@ -1,5 +1,6 @@
 #include "ExtensionCommands.h"
 #include "ExtensionDesk.h"
+#include "ExtensionSidebar.h"
 #include "ExtensionsWin.h"
 #include "Extensions.h"
 #include "MainThread.h"
@@ -352,7 +353,15 @@ void ExtensionCommands::data(int command, const json& fields)
         }
         if (method.starts_with("omnibox.")) return respond(id, "B_OK", {}, {}, "null");
         break;
-    case Sidebar: return respond(id, "B_NOT_SUPPORTED", {}, "This browser has no side panel for extensions.");
+    case Sidebar: {
+        auto* window = windowNamed(fields, "window");
+        if (!window) {
+            const auto* tab = tabNamed(identifier(fields, "page_identifier"));
+            window = tab ? &tab->window : current();
+        }
+        const auto answer = fApp.extensions->sidebars().command(window, ExtensionField(fields, "extension_identifier"), method, arguments);
+        return respond(id, answer.status, {}, answer.error, answer.data);
+    }
     case Namespace:
         if (ExtensionField(fields, "namespace") == "fontSettings" && method == "getFontList") return respond(id, "B_OK", {}, {}, ExtensionDesk::fonts());
         break;

@@ -4,6 +4,7 @@
 #include "ExtensionDesk.h"
 #include "DialogLook.h"
 #include "MenuLook.h"
+#include "ExtensionSidebar.h"
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
@@ -207,6 +208,7 @@ struct WinExtensions::Impl {
     std::unique_ptr<ExtensionCommands> commands; // of a started engine
     std::unique_ptr<ExtensionAccess> rights; // the same
     std::unique_ptr<ExtensionDesk> desk; // the same
+    ExtensionSidebars sidebars { app, [this](json request) { return call(std::move(request)); } };
     // Updates from the stores: one round of questions at a time, then what it
     // found is installed one after the other. A version that wants more access
     // waits for the person's Review update.
@@ -429,6 +431,7 @@ struct WinExtensions::Impl {
                     call(snapshot.LoadRequest("startup"), [this, entry, done](const json& reply) {
                         if (!ExtensionReplySucceeded(reply)) return done(ExtensionReplyError(reply));
                         ran(entry.identifier, true);
+                        sidebars.loaded(entry.identifier, entry.name, reply);
                         failures.erase(entry.identifier);
                         done({});
                     });
@@ -587,6 +590,7 @@ struct WinExtensions::Impl {
                 return fail(ExtensionReplyError(reply));
             }
             ran(entry.identifier, true);
+            sidebars.loaded(entry.identifier, entry.name, reply);
             std::string error;
             auto kept = entry;
             // From a store, updates come from there too, unless turned off.
@@ -1154,6 +1158,7 @@ struct WinExtensions::Impl {
         else {
             running.erase(identifier);
             desk->forget(identifier);
+            sidebars.unloaded(identifier);
         }
         watchIdle();
         commands->refreshKeys(refreshPreferences);
@@ -1168,6 +1173,7 @@ struct WinExtensions::Impl {
             if (owner) owner->open({ url });
             return;
         }
+        if (sidebars.leave(id, url)) return;
         for (const auto& window : app.windows)
             for (const auto& tab : window->tabs)
                 if (tab->page && std::to_string(WKSummitExtensionsPageIdentifier(tab->page)) == id) return tab->navigate(url);
@@ -1504,6 +1510,7 @@ void WinExtensions::closed(Window& window)
 {
     if (window.privateMode) return;
     if (m_impl->popup && GetWindow(m_impl->popup, GW_OWNER) == window.hwnd) m_impl->closePopup();
+    m_impl->sidebars.closed(window);
     m_impl->actions.erase(window.hwnd);
     m_impl->looks.erase(window.hwnd);
     m_impl->orders.erase(window.hwnd);
@@ -1513,6 +1520,7 @@ void WinExtensions::closed(Window& window)
 
 void WinExtensions::menu(Window& window) { m_impl->menu(window); }
 bool WinExtensions::prepare(const std::string& url) { return m_impl->prepare(url); }
+ExtensionSidebars& WinExtensions::sidebars() const { return m_impl->sidebars; }
 ExtensionCommands* WinExtensions::commands() const { return m_impl->running.empty() ? nullptr : m_impl->commands.get(); }
 void WinExtensions::manage(Window& window) { m_impl->manage(window); }
 void WinExtensions::update() { if (!m_impl->off()) m_impl->round(false); }

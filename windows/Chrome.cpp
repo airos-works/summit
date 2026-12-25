@@ -1,5 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
+#include "Extensions.h"
+#include "ExtensionSidebar.h"
 #include "SiteWarnings.h"
 #include "WebsiteColors.h"
 #include "DialogLook.h"
@@ -105,7 +107,9 @@ void Window::layout()
     // from the start of their going to the end of their coming.
     const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen && !reveal.hides() ? std::max(0, bars - lift) : 0)), column = sideWidth();
     sideRect = side ? RECT { 0, bottom, column, std::max<LONG>(bottom, client.bottom) } : RECT {};
-    pageRect = { column, bottom, std::max(column, width), below };
+    // An extension's panel stands between the tabs and the page (#1086).
+    const int beside = app.extensions ? column + app.extensions->sidebars().place(*this, column, bottom, below) : column;
+    pageRect = { beside, bottom, std::max(beside, width), below };
     showPages();
     layoutPreview();
     dismiss();
@@ -966,6 +970,12 @@ void Window::menu(unsigned kind)
             unsigned choice = CloseUnused;
             for (int one : kCloseUnusedChoices)
                 add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
+        }
+        if (const auto panels = app.extensions ? app.extensions->sidebars().choices(*this) : std::vector<ExtensionSidebars::Choice>(); !panels.empty()) {
+            auto sidebars = submenu(L"S&idebar");
+            for (size_t i = 0; i < panels.size() && i < ExtensionPanelLimit; ++i) add(sidebars, ExtensionPanel + unsigned(i), escape(panels[i].title).c_str(), true, panels[i].shown);
+            separator(sidebars);
+            add(sidebars, CloseExtensionPanel, L"&Close sidebar", std::ranges::any_of(panels, &ExtensionSidebars::Choice::shown));
         }
         auto bookmarks = submenu(L"&Bookmarks");
         const auto* marked = profile.bookmarks.FindURL(tab()->record.url);

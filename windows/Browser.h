@@ -134,6 +134,7 @@ enum Command : unsigned {
     AddReading = 337, ShowReading = 338, ShowFeeds = 339, FeedButton = 340, ShowPrivacyReport = 341, RunSetup = 342, // OwnPages.h, FirstRun.cpp
     InstallApp = 343, RemoveApp = 344, // WebApps.cpp
     OffTheRecordMark = 345, GoOffTheRecord = 346, EndOffTheRecord = 347, // OffTheRecord.cpp
+    CloseExtensionPanel = 348, ExtensionPanel = 350, ExtensionPanelLimit = 40, // ExtensionSidebar.cpp
     PrintPage = 319, SavePDF = 320, // Print.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
