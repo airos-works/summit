@@ -1,0 +1,194 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patrick Griffis <pgriffis@igalia.com>
+Date: Fri, 04 Sep 2026 19:49:38 +0000
+Subject: websocket: Cap the number of queued unsolicited pongs
+
+Every incoming ping queued a pong at the front of priv->outgoing, and the
+urgent-insert walk is O(queue depth). A peer that floods pings while not
+draining our pongs made the queue grow without bound, so pong production
+cost O(n^2) CPU and unbounded memory, stalling the main loop.
+
+Skip generating a pong once too many are already queued, which RFC 6455
+5.5.3 explicitly permits. This bounds both the queue depth and the per-
+insert cost under a flood.
+
+Fixes #528
+
+(cherry picked from commit 02e33515c89933e3df3102295e4c7e5964ba1abe)
+---
+ .../soup-websocket-connection-private.h       |  2 +
+ libsoup/websocket/soup-websocket-connection.c | 37 ++++++++++
+ tests/websocket-test.c                        | 69 +++++++++++++++++++
+ 3 files changed, 108 insertions(+)
+
+diff --git a/libsoup/websocket/soup-websocket-connection-private.h b/libsoup/websocket/soup-websocket-connection-private.h
+index bf7a8eb5..fbcd543f 100644
+--- a/libsoup/websocket/soup-websocket-connection-private.h
++++ b/libsoup/websocket/soup-websocket-connection-private.h
+@@ -11,4 +11,6 @@
+ void soup_websocket_connection_set_suppress_pongs_for_tests (SoupWebsocketConnection *self,
+                                                              gboolean suppress);
+ 
++guint soup_websocket_connection_get_pending_pong_count_for_tests (SoupWebsocketConnection *self);
++
+ #endif /* __SOUP_WEBSOCKET_CONNECTION_PRIVATE_H__ */
+diff --git a/libsoup/websocket/soup-websocket-connection.c b/libsoup/websocket/soup-websocket-connection.c
+index e8c6c429..46193d7b 100644
+--- a/libsoup/websocket/soup-websocket-connection.c
++++ b/libsoup/websocket/soup-websocket-connection.c
+@@ -193,6 +193,12 @@ static void too_big_outgoing_payload_error_and_close (SoupWebsocketConnection *s
+  */
+ #define KEEPALIVE_PAYLOAD_PREFIX "libsoup-keepalive-"
+ 
++/* RFC 6455 5.5.3 allows an endpoint to skip responding to a ping if it is
++ * already flooded. Cap how many unsolicited pongs may sit unsent so a ping
++ * flood cannot grow priv->outgoing (and its per-insert cost) without bound.
++ */
++#define MAX_PENDING_PONGS 64
++
+ G_DEFINE_FINAL_TYPE_WITH_PRIVATE (SoupWebsocketConnection, soup_websocket_connection, G_TYPE_OBJECT)
+ 
+ static void queue_frame (SoupWebsocketConnection *self, SoupWebsocketQueueFlags flags,
+@@ -901,6 +907,24 @@ receive_close (SoupWebsocketConnection *self,
+ 	}
+ }
+ 
++static guint
++count_pending_pongs (SoupWebsocketConnectionPrivate *priv)
++{
++        guint n = 0;
++        GList *l;
++
++        for (l = g_queue_peek_head_link (&priv->outgoing); l != NULL; l = l->next) {
++                Frame *frame = l->data;
++                const guint8 *bytes = g_bytes_get_data (frame->data, NULL);
++
++                /* The opcode is the low nibble of the first header byte */
++                if ((bytes[0] & 0x0f) == 0x0A)
++                        n++;
++        }
++
++        return n;
++}
++
+ static void
+ receive_ping (SoupWebsocketConnection *self,
+                       const guint8 *data,
+@@ -909,6 +933,11 @@ receive_ping (SoupWebsocketConnection *self,
+         SoupWebsocketConnectionPrivate *priv = soup_websocket_connection_get_instance_private (self);
+ 
+         if (!priv->suppress_pongs_for_tests) {
++                if (count_pending_pongs (priv) >= MAX_PENDING_PONGS) {
++                        g_debug ("received ping, but too many pongs are already queued; dropping");
++                        return;
++                }
++
+                 /* Send back a pong with same data */
+                 g_debug ("received ping, responding");
+                 send_message (self, SOUP_WEBSOCKET_QUEUE_URGENT, 0x0A, data, len);
+@@ -2597,3 +2626,11 @@ soup_websocket_connection_set_suppress_pongs_for_tests (SoupWebsocketConnection
+ 
+         priv->suppress_pongs_for_tests = suppress;
+ }
++
++guint
++soup_websocket_connection_get_pending_pong_count_for_tests (SoupWebsocketConnection *self)
++{
++        SoupWebsocketConnectionPrivate *priv = soup_websocket_connection_get_instance_private (self);
++
++        return count_pending_pongs (priv);
++}
+diff --git a/tests/websocket-test.c b/tests/websocket-test.c
+index 822bd1de..ac594c07 100644
+--- a/tests/websocket-test.c
++++ b/tests/websocket-test.c
+@@ -25,6 +25,7 @@
+ #include <zlib.h>
+ #ifdef G_OS_UNIX
+ #include <sys/mman.h>
++#include <sys/socket.h>
+ #endif
+ 
+ typedef struct {
+@@ -1517,6 +1518,70 @@ close_after_close_server_thread (gpointer user_data)
+ 	return NULL;
+ }
+ 
++#define PING_FLOOD_COUNT 20000
++#define MAX_PENDING_PONGS_EXPECTED 64
++
++static gpointer
++ping_flood_server_thread (gpointer user_data)
++{
++	Test *test = user_data;
++	/* Unmasked empty ping frames (server -> client) */
++	GByteArray *frames = g_byte_array_new ();
++	gsize written;
++	int i;
++	GError *error = NULL;
++
++	for (i = 0; i < PING_FLOOD_COUNT; i++)
++		g_byte_array_append (frames, (const guint8 *)"\x89\x00", 2);
++
++	g_mutex_lock (&test->mutex);
++	g_mutex_unlock (&test->mutex);
++
++	g_output_stream_write_all (g_io_stream_get_output_stream (test->raw_server),
++				   frames->data, frames->len, &written, NULL, &error);
++	g_byte_array_unref (frames);
++
++	return NULL;
++}
++
++/* A ping flood from a peer that does not drain our pongs must not let the
++ * outgoing queue (and the O(n) urgent-insert walk per pong) grow without
++ * bound. See issue #528.
++ */
++static void
++test_ping_flood (Test *test,
++		 gconstpointer data)
++{
++	GThread *thread;
++	GIOStream *client_stream;
++	GSocket *socket;
++	guint pending;
++	guint idle = 0;
++
++	/* Force the client's pong writes to block by shrinking its socket send
++	 * buffer; this peer never reads, so the pongs pile up in priv->outgoing.
++	 */
++	client_stream = soup_websocket_connection_get_io_stream (test->client);
++	g_assert_true (G_IS_SOCKET_CONNECTION (client_stream));
++	socket = g_socket_connection_get_socket (G_SOCKET_CONNECTION (client_stream));
++	g_socket_set_option (socket, SOL_SOCKET, SO_SNDBUF, 2048, NULL);
++
++	g_mutex_lock (&test->mutex);
++	thread = g_thread_new ("ping-flood-thread", ping_flood_server_thread, test);
++	g_mutex_unlock (&test->mutex);
++
++	/* All ping bytes are now buffered in the socket; wait for them to be
++	 * written, then drain every ready event so the client reads all pings
++	 * and queues (or drops) the resulting pongs.
++	 */
++	g_thread_join (thread);
++	while (g_main_context_iteration (NULL, FALSE))
++		idle++;
++
++	pending = soup_websocket_connection_get_pending_pong_count_for_tests (test->client);
++	g_assert_cmpuint (pending, <=, MAX_PENDING_PONGS_EXPECTED);
++}
++
+ static void
+ test_close_after_close (Test *test,
+ 			gconstpointer data)
+@@ -3119,6 +3184,10 @@ main (int argc,
+ 		    test_message_after_closing,
+ 		    teardown_soup_connection);
+ 
++	g_test_add ("/websocket/direct/ping-flood", Test, NULL,
++		    setup_half_direct_connection,
++		    test_ping_flood,
++		    teardown_direct_connection);
+ 	g_test_add ("/websocket/direct/close-after-close", Test, NULL,
+ 		    setup_half_direct_connection,
+ 		    test_close_after_close,
