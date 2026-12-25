@@ -1,4 +1,5 @@
 #include "PictureInPicture.h"
+#include "DialogLook.h"
 #include "PageTools.h"
 #include "Script.h"
 #include "core/SyncVault.h"
@@ -464,7 +465,7 @@ void PictureInPicture::paintButton(const DRAWITEMSTRUCT& item)
     auto brush = CreateSolidBrush(item.itemState & ODS_SELECTED ? RGB(80, 86, 90) : over ? kOver : kBack);
     FillRect(item.hDC, &item.rcItem, brush);
     DeleteObject(brush);
-    if (!fIcons) fIcons = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe MDL2 Assets");
+    if (!fIcons) fIcons = CreateFontW(-px(15), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, iconFace());
     const wchar_t* glyph = id == Rewind ? L"\uEB9E" : id == Play ? fPaused ? L"\uE768" : L"\uE769" : id == Skip ? L"\uEB9D"
         : id == Mute ? fMuted ? L"\uE74F" : L"\uE767" : id == Back ? L"\uE8A7" : L"\uE8BB";
     SelectObject(item.hDC, fIcons);

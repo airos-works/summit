@@ -56,7 +56,7 @@ std::optional<ClearQuestion> askWhatToClear(HWND owner)
     constexpr int firstRange = 100;
     std::vector<TASKDIALOG_BUTTON> choices;
     for (const auto& [label, seconds] : ranges) choices.push_back({ firstRange + int(choices.size()), label });
-    const TASKDIALOG_BUTTON clear { IDOK, L"Clear History" };
+    const TASKDIALOG_BUTTON clear { IDOK, L"Clear history" };
     TASKDIALOGCONFIG config { sizeof(config) };
     config.hwndParent = owner;
     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;

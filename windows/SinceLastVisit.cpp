@@ -165,7 +165,7 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
     };
     auto root = CreatePopupMenu();
     AppendMenuW(settings, MF_POPUP, reinterpret_cast<UINT_PTR>(root), L"Since &Last Visit");
-    add(root, SinceLastVisitToggle, L"Offer Track changes in the page menu", enabled, preferences.enabled);
+    add(root, SinceLastVisitToggle, L"Offer Track Changes in the page menu", enabled, preferences.enabled);
     auto styles = CreatePopupMenu();
     for (size_t i = 0; i < std::size(sincelastvisit::kStyles); ++i)
         add(styles, SinceLastVisitStyle + unsigned(i), wide(sincelastvisit::kStyles[i].label), true,
@@ -193,7 +193,7 @@ void WinSinceLastVisit::menu(HMENU settings, bool enabled)
     }
     AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(tracked), L"Tracked pages");
     AppendMenuW(root, MF_SEPARATOR, 0, nullptr);
-    add(root, SinceLastVisitStopAll, L"Stop tracking all pages…", enabled && !pages.empty());
+    add(root, SinceLastVisitStopAll, L"Stop tracking all pages", enabled && !pages.empty());
 }
 
 std::vector<std::string> WinSinceLastVisit::tracked() const

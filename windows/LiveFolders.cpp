@@ -713,7 +713,7 @@ void editLiveFolder(Window& window, const std::string& id)
     }
     const auto* existing = live.find(id);
     if (!id.empty() && !existing) return;
-    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New Live Folder" : L"Edit Live Folder", 440, 350) != IDOK) return;
+    if (FolderDialog(live, existing ? *existing : live::Folder {}).run(window.hwnd, id.empty() ? L"New live folder" : L"Edit live folder", 440, 350) != IDOK) return;
     const auto& profile = window.app.profile;
     if (id.empty() && (!profile.verticalTabs || profile.verticalTabsCollapsed))
         window.showToast(L"Live folders show in the vertical tabs.", L"Show vertical tabs", [&window] {

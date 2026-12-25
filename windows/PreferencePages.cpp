@@ -234,7 +234,7 @@ void linkRows(Application& app, std::vector<Row>& rows)
         const bool added = item < 0;
         auto& list = app.profile.linkRouting.rules;
         if (added && list.size() >= routing::kMaxRules) {
-            showMessage(owner(), L"There can be 100 rules.", L"Preferences", MB_ICONINFORMATION);
+            showMessage(owner(), L"There can be 100 rules.", L"Settings", MB_ICONINFORMATION);
             return;
         }
         auto rule = added ? routing::Rule {} : list[size_t(item)];
@@ -262,7 +262,7 @@ void linkRows(Application& app, std::vector<Row>& rows)
     rows.push_back(list("link-rewrites", L"Sites to replace", L"Another site opens instead, with the rest of the address.", sites, {
         { L"Add…", [&app](int) {
             routing::HostRewrite rewrite;
-            if (!askForm(owner(), L"Add Site to Replace", { { L"Instead of", {}, L"www.example.com" }, { L"Open", {}, L"old.example.com" } }, L"Add", {}, nullptr,
+            if (!askForm(owner(), L"Add site to replace", { { L"Instead of", {}, L"www.example.com" }, { L"Open", {}, L"old.example.com" } }, L"Add", {}, nullptr,
                     [&](const std::vector<std::wstring>& values) -> FormProblem {
                         rewrite = routing::Cleaned(routing::HostRewrite { true, utf8(values[0]), utf8(values[1]) });
                         if (const auto problem = routing::Problem(rewrite); !problem.empty())
@@ -354,7 +354,7 @@ PreferencePage general(Application& app)
         return {};
     }, L"The Home button opens it. Leave it empty for the start page."));
     rows.push_back(action("make-default-browser", L"Default browser", L"Open links from other apps in Summit.",
-        { { L"Choose default browser…", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
+        { { L"Choose default browser", [](int) { ShellExecuteW(owner(), L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); } } }));
     linkRows(app, rows);
     bool tabs = app.profile.PopUpsAsTabs(true);
     auto popUps = toggle(app, "pop-ups-tabs", L"Open pop-up windows as tabs", tabs, L"Otherwise a window that a page opens with a size of its own is a small window. In Tor windows they are always tabs.");
@@ -373,7 +373,7 @@ PreferencePage general(Application& app)
     rows.push_back(toggle(app, "ask-quit-downloads", L"Quitting while files download", profile.closeWarnings.downloads));
     rows.push_back(heading(L"Updates"));
     rows.push_back(toggle(app, "check-for-updates", L"Automatically install updates", profile.checkForUpdates, L"Checked once a day while a window is open. Every update is signed."));
-    rows.push_back(action("check-now", L"This version", L"Summit " SUMMIT_WVERSION, { { L"Check for updates…", [](int) { update(owner(), false); } } }));
+    rows.push_back(action("check-now", L"This version", L"Summit " SUMMIT_WVERSION, { { L"Check for updates", [](int) { update(owner(), false); } } }));
     rows.back().words = L"about summit, version, upgrade";
     rows.push_back(heading(L"After a crash"));
     rows.push_back(toggle(app, "ask-after-crash", L"Ask to send a report after a crash", profile.askAfterCrash, L"The next start shows the report and asks. Nothing is sent without you."));
@@ -407,7 +407,7 @@ PreferencePage searchPage(Application& app)
         app.profile.ApplySearchSettings();
         app.schedule();
     }, L"Tor windows always use DuckDuckGo’s onion service."));
-    rows.push_back(toggle(app, "open-tab-first", L"Return goes to an open tab first", profile.openTabFirst, L"When the typed address is open in this window, Enter shows that tab instead of loading it again."));
+    rows.push_back(toggle(app, "open-tab-first", L"Enter goes to an open tab first", profile.openTabFirst, L"When the typed address is open in this window, Enter shows that tab instead of loading it again."));
     rows.back().words = L"switch to tab, open tab first";
     rows.push_back(toggle(app, "search-suggestions", L"Show suggestions from the search engine", profile.searchSuggestions, wide(SearchSuggestionsNote(SuggestionSearchEngine(false, false))).c_str()));
     rows.back().words = L"search suggestions, autocomplete, typed text";
@@ -624,14 +624,14 @@ PreferencePage privacy(Application& app)
         rows.push_back(std::move(row));
         rows.push_back(action("safe-browsing-update", L"Lists of fraudulent and malicious websites",
             wide(safebrowsing::Updater::Describe(state, utf8(dayText(state.lastUpdate, true)))).c_str(),
-            { { L"Update Now", [&app](int) { app.siteWarnings->UpdateNow(); } } }));
+            { { L"Update now", [&app](int) { app.siteWarnings->UpdateNow(); } } }));
     }
     rows.push_back(heading(L"Connections"));
     rows.push_back(names(app, "webrtc-ip-policy-field", L"WebRTC may use", profile.webrtcIPPolicy, {
         { "default", L"Every network" }, { "default_public_and_private_interfaces", L"The default network" },
         { "default_public_interface_only", L"The public address only" }, { "disable_non_proxied_udp", L"Relays only" } }, L"What calls in pages can learn about this computer’s addresses.", &Application::applyPreferences));
     rows.push_back(action("own-connections-enabled", L"Summit’s own connections", L"Updates, filter lists and more: what Summit fetches by itself, with a switch for each.",
-        { { L"Show…", [&app](int) { ordinary(app)->command(OwnConnections); } } }));
+        { { L"Show", [&app](int) { ordinary(app)->command(OwnConnections); } } }));
     return page;
 }
 
@@ -808,7 +808,7 @@ PreferencePage passwords(Application& app)
     if (closed) rows.push_back(action("saved-passwords", L"Saved sign-ins", L"Windows cannot open them any more. They were saved for another Windows account, or its password was reset.",
         { { L"Start a new list…", [&app](int) { startNewSignIns(owner(), app); } } }));
     else rows.push_back(action("saved-passwords", L"Saved sign-ins", L"The passwords and passkeys on this computer. They are as safe as your Windows account: Windows protects them for it, and asks who you are before a password is shown or copied.",
-        { { L"Open…", [&app](int) { showSignIns(owner(), app); } } }));
+        { { L"Open", [&app](int) { showSignIns(owner(), app); } } }));
     rows.back().enabled = !!app.sync;
     rows.push_back(action("check-passwords", L"Check passwords", L"Finds weak and reused ones and, if you want, those known from data breaches.",
         { { L"Check…", [&app](int) { checkPasswords(owner(), app); } } }));
@@ -830,10 +830,10 @@ PreferencePage passwords(Application& app)
     rows.push_back(toggle(app, "autofill-enabled", L"Fill in addresses and cards", app.profile.autoFill, status.connected && status.locked
         ? L"Not while Summit Sync is locked." : L"Offers the saved ones in forms, and to save new ones. Never in private or Tor windows."));
     rows.push_back(action("add-address", L"Saved addresses", L"Kept in the profile, as bookmarks and settings are. Windows does not encrypt them.",
-        { { L"Open…", [&app](int) { showAddresses(owner(), app); } } }));
+        { { L"Open", [&app](int) { showAddresses(owner(), app); } } }));
     rows.push_back(action("add-card", L"Saved cards", app.sync && app.sync->cards().Unopenable() ? L"Windows cannot open them any more. They were saved for another Windows account, or its password was reset."
             : L"Protected by Windows for your account, only on this computer, and filled in on secure pages only. The security code is never saved.",
-        { { L"Open…", [&app](int) { showCards(owner(), app); } } }));
+        { { L"Open", [&app](int) { showCards(owner(), app); } } }));
     rows.back().enabled = !!app.sync;
     rows.push_back(toggle(app, "form-history-enabled", L"Remember what you type into forms", app.profile.formHistory, L"Names, searches and other text, offered under the same field again. Never in private or Tor windows."));
     const auto typed = app.sync ? app.sync->forms().Count() : 0;
@@ -844,7 +844,7 @@ PreferencePage passwords(Application& app)
         } } }));
     rows.back().enabled = typed > 0;
     rows.push_back(action("sync-settings", L"Summit Sync", L"Bookmarks, settings, open tabs and sign-ins on your devices, encrypted in cloud storage you choose.",
-        { { L"Open…", [&app](int) { app.sync->settings(owner()); } } }));
+        { { L"Open", [&app](int) { app.sync->settings(owner()); } } }));
     rows.back().enabled = !!app.sync;
     rows.back().words = L"cloud, devices, vault";
     return page;
@@ -855,7 +855,7 @@ PreferencePage lastVisit(Application& app)
     auto& preferences = app.profile.sinceLastVisit;
     PreferencePage page { "since-last-visit", L"Since Last Visit", L"\uE823" };
     auto& rows = page.rows;
-    rows.push_back(toggle(app, "since-last-visit", L"Offer Track changes in the page menu", preferences.enabled, L"A tracked page shows what changed since you last read it."));
+    rows.push_back(toggle(app, "since-last-visit", L"Offer Track Changes in the page menu", preferences.enabled, L"A tracked page shows what changed since you last read it."));
     std::vector<std::wstring> styles, keeps;
     int style = 0, keep = 0;
     for (size_t i = 0; i < std::size(sincelastvisit::kStyles); ++i) {
@@ -874,7 +874,7 @@ PreferencePage lastVisit(Application& app)
     for (const auto& key : tracked) items.push_back(wide(std::string(sincelastvisit::KeyPage(key))));
     rows.push_back(list("since-last-visit-stop-all", L"Tracked pages", L"", items, {
         { L"Stop tracking", [&app, tracked](int item) { app.sinceLastVisit->stop(tracked[size_t(item)]); }, true },
-        { L"Stop tracking all pages…", [&app](int) { app.sinceLastVisit->command(SinceLastVisitStopAll, nullptr); } } }));
+        { L"Stop tracking all pages", [&app](int) { app.sinceLastVisit->command(SinceLastVisitStopAll, nullptr); } } }));
     return page;
 }
 
@@ -913,13 +913,13 @@ PreferencePage shortcutsPage(Application& app)
                 if (!keys) return;
                 const auto result = shortcuts::Assign(app.profile.shortcuts, id, *keys);
                 if (result.ok) break;
-                showMessage(owner(), wide(result.error).c_str(), L"Preferences", MB_ICONWARNING);
+                showMessage(owner(), wide(result.error).c_str(), L"Settings", MB_ICONWARNING);
             }
             keysChanged(app);
         }, true },
         { L"Remove keys", [&app, ids](int item) { shortcuts::Assign(app.profile.shortcuts, ids[size_t(item)], ""); keysChanged(app); }, true },
         { L"Reset", [&app, ids](int item) { shortcuts::Reset(app.profile.shortcuts, ids[size_t(item)]); keysChanged(app); }, true },
-        { L"Reset All", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); keysChanged(app); } } }));
+        { L"Reset all", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); keysChanged(app); } } }));
     if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && !commands->keys().empty()) {
         // As they are now: the list may change while a dialog is open.
         const auto keys = commands->keys();
@@ -933,7 +933,7 @@ PreferencePage shortcutsPage(Application& app)
             // The extension may be gone meanwhile.
             if (auto* commands = app.extensions ? app.extensions->commands() : nullptr)
                 commands->setKeys(command, wanted, [](const std::wstring& error) {
-                    if (!error.empty()) showMessage(owner(), error.c_str(), L"Preferences", MB_ICONWARNING);
+                    if (!error.empty()) showMessage(owner(), error.c_str(), L"Settings", MB_ICONWARNING);
                     refreshPreferences();
                 });
         };
@@ -955,7 +955,7 @@ PreferencePage shortcutsPage(Application& app)
                     if (!typed) return;
                     const auto why = problem(*typed);
                     if (why.empty()) return change(command, typed);
-                    showMessage(owner(), wide(why).c_str(), L"Preferences", MB_ICONWARNING);
+                    showMessage(owner(), wide(why).c_str(), L"Settings", MB_ICONWARNING);
                 }
             }, true },
             { L"Remove keys", [keys, change](int item) { change(keys[size_t(item)], std::string()); }, true },
@@ -1007,7 +1007,7 @@ PreferencePage shortcutsPage(Application& app)
             GetWindowRect(GetFocus() ? GetFocus() : owner(), &button);
             menu.show(owner(), { button.left, button.bottom });
         }, true },
-        { L"Reset All", [&app](int) {
+        { L"Reset all", [&app](int) {
             app.profile.mouse.strokes.clear();
             app.profile.mouse.buttons.clear();
             app.schedule();
@@ -1020,7 +1020,7 @@ PreferencePage data(Application& app)
     PreferencePage page { "data", L"History and data", L"\uE81C" };
     auto& rows = page.rows;
     rows.push_back(action("clear-history", L"Clear history", L"The pages you visited and recently closed tabs, of the last hour up to everything, and the downloads list. Bookmarks and files stay.", { { L"Clear history…", [&app](int) { ordinary(app)->command(ClearHistory); } } }));
-    rows.push_back(action("clear-cache", L"Clear the cache", L"Files kept from sites to show them faster.", { { L"Clear Cache", [&app](int) { app.clearSiteData(false); } } }));
+    rows.push_back(action("clear-cache", L"Clear the cache", L"Files kept from sites to show them faster.", { { L"Clear cache", [&app](int) { app.clearSiteData(false); } } }));
     rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Signs you out of every site and deletes what sites keep here, offline pages too.", { { L"Clear…", [&app](int) {
         if (askQuestion(owner(), L"Clear cookies and site data", L"This signs you out of every site and deletes what sites keep on this computer. It cannot be undone.", L"Clear")) app.clearSiteData(true);
     } } }));
@@ -1141,7 +1141,7 @@ PreferencePage compatibility(Application& app)
     }
     page.rows.push_back(choice("user-agent", L"Compatibility (user agent)", labels, chosen, [&app](int index) { ordinary(app)->command(AgentProvider + unsigned(index)); },
         L"What Summit tells sites it is. Change it only when a site turns Summit away."));
-    page.rows.push_back(action("manage-extensions", L"Manage extensions", L"Install, update and remove extensions, and their developer mode.", { { L"Manage extensions…", [&app](int) { ordinary(app)->command(ManageExtensions); } } }));
+    page.rows.push_back(action("manage-extensions", L"Manage extensions", L"Install, update and remove extensions, and their developer mode.", { { L"Manage extensions", [&app](int) { ordinary(app)->command(ManageExtensions); } } }));
     page.rows.back().enabled = !!app.extensions;
     return page;
 }

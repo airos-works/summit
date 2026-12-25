@@ -37,12 +37,12 @@ The browser checks for updates once a day while regular windows are open.
 It waits a random 2 to 60 minutes after startup and checks the saved time
 every 60 to 70 minutes. A failed check can retry at the next interval.
 Use the toolbar menu's **Check for
-updates…** to see progress and the result of a manual check. Choosing
+updates** to see progress and the result of a manual check. Choosing
 **Continue in background** or closing the progress window lets the update
 finish silently. **Settings → Automatically install updates** controls
 background checks.
 
-**Preferences → Summit’s own connections** has a switch for each thing Summit
+**Settings → Summit’s own connections** has a switch for each thing Summit
 fetches by itself, with where it goes and what stops without it, and one for
 all of them. Automatic requests for updates
 and lists use Summit’s shared generic user agent (#417).
@@ -73,7 +73,7 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
 ## Using the preview
 
 * Ctrl+L selects the address bar. Type a URL or a search, or choose a
-  suggestion from your bookmarks and history. [Preferences](#preferences) has
+  suggestion from your bookmarks and history. [Settings](#settings) has
   the search engines.
 * Opening a link from another Windows application sends it to the running
   browser. The launcher can do this without loading WebKit again. If the
@@ -84,12 +84,12 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
   too; `--private-window` opens the private window alone, and the tabs from
   last time open with the first regular window.
 * Ctrl+T opens a tab, Ctrl+W closes it and Ctrl+Shift+T reopens it. Turn
-  on **Preferences → General → Restore tabs on startup** to remember windows between runs.
+  on **Settings → General → Restore tabs on startup** to remember windows between runs.
   Restored background tabs wait until you select them to create a WebKit view.
 * A tab you have not used for five minutes is [frozen](tab-discarding.md)
   until you select it: its page stops working in the background, unless it
   plays sound, captures, holds a connection, loads or may send
-  notifications. **Preferences → Tabs → Freeze tabs left in the background for 5
+  notifications. **Settings → Tabs → Freeze tabs left in the background for 5
   minutes** turns this off. A window that other windows hide completely
   stops drawing its page after a second and starts again when any part of
   it shows ([how](#hidden-tabs-and-covered-windows-692)).
@@ -121,13 +121,13 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
 * Ctrl+Shift+A opens [Manage extensions](#extensions) in a regular window
   (Ctrl+Shift+X until December 2026: 1Password and Proton Pass open with it).
   Alt+X opens the toolbar menu with actions for the current tab.
-* **Summit Sync…** in the toolbar menu connects your normal profile to an
+* **Summit Sync** in the toolbar menu connects your normal profile to an
   [encrypted vault on your drive](sync.md). You can opt in to addresses,
   form history, website passwords and eligible Summit passkeys. Hardware
   keys and credentials from other managers stay outside Summit Sync.
 * Summit offers to [save passwords](#saved-passwords) and fills them, with
   or without Sync.
-* **Preferences → Privacy → Block ads and trackers** switches between standard
+* **Settings → Privacy → Block ads and trackers** switches between standard
   and aggressive rules. **Compatibility** offers the shared presets for sites that
   gate access on the browser name. This changes how the browser identifies
   itself. It cannot supply a missing web API.
@@ -200,24 +200,24 @@ the strip is `src/core/TabStrip`.
   next cross comes under it (#930).
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
-* **Mute site** in a tab's menu turns a site's sound off in every tab; Preferences → Sites has the list, and the
+* **Mute site** in a tab's menu turns a site's sound off in every tab; Settings → Sites has the list, and the
   default for media that play by themselves (#730). **Media that play by themselves** in the same menu is the site's own
   answer, which goes before the default, holds for the frames in its pages and is listed under **Site permissions**
   (`windows/Autoplay.cpp`). Private tabs keep only a site's refusal, Tor tabs no answer.
-* **Preferences → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
+* **Settings → Tabs → Go to the tab that already shows a link** (off, this window, all windows) counts for plain
   clicks and for links from other apps, never for private windows (#731).
 * **Move tab to new window**, **Move tab to window** (by the page each shows) and **Merge all windows** take tabs along
   with their page, back list, groups, folders and split views; so does dragging a tab out of the window or onto another. Tabs
   never go between ordinary, private and Tor windows (#733). Tabs that are not loaded stay so, and extensions keep
   knowing a tab by the same id: the window that gets it tells them first.
-* **Preferences → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in
+* **Settings → Browsing → Memory Saver** unloads the heaviest unused tabs by this computer's memory (#735, rules in
   [tabs-and-links.md](tabs-and-links.md)). It counts all that each process has allocated, in RAM or not; a tab's card shows what is in RAM, as Task Manager does.
   `SUMMIT_MEMORY_MIB` pretends to have that much, for tests. A group's menu has **Unload tabs**.
 * Resting on a tab shows its card (#713) and holding Ctrl+Tab the tabs as cards (#714), as on air/OS and Linux
   ([browser-ui.md](browser-ui.md)): `TabCards.cpp`. **Show tab details** in a tab's menu opens the card with the focus.
   Pictures of pages come from the engine's `WKSummitTakeSnapshot` when a card needs one, 480 x 300 pixels, 8 MB in all,
   in memory only; with an engine that lacks it the cards show the site's icon.
-* **Preferences → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
+* **Settings → Shortcuts → Mouse** has mouse gestures (off by default), what each gesture and the two side buttons
   do, zooming with Ctrl and the wheel (#717, #740), and scrolling by pressing the middle button on a page (#718, on by
   default: [scrolling.md](scrolling.md)). While the right button is held the page gets nothing; a plain click is passed
   on when it is released.
@@ -247,7 +247,7 @@ count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
 
 ### Downloads
 
-Files go to the Downloads folder of Windows, or the one chosen in **Preferences
+Files go to the Downloads folder of Windows, or the one chosen in **Settings
 → General → Downloads** (#954); a second file of a name becomes "name (2)". With
 **Ask where to save each file** a dialog comes first. A chosen folder that is
 gone or cannot be written to is said, and the usual one is taken. Names that
@@ -304,7 +304,7 @@ double-click it for equal sizes. The menu's **Split view** has the arrangements,
 
 Shift+click on a link shows its page over the current one. **Open as Tab** (Ctrl+Enter) and **Split**
 (Ctrl+Shift+Enter) keep the page without loading it again; **Close**, Escape or a click beside it end the preview.
-Preferences › Tabs › **Preview links with** changes the click or turns it off.
+Settings › Tabs › **Preview links with** changes the click or turns it off.
 
 The code is in `windows/Split.cpp` (over `src/core/TabTiling`), `windows/Preview.cpp` and `windows/PageMenu.cpp` (the
 page's menu).
@@ -326,7 +326,7 @@ Link previews do not ask.
 A link for another program (`mailto:`, `tel:`, the ones that start a meeting) opens that program after a question (#815,
 `windows/ExternalLinks.cpp`), with the rules and words of `src/core/ExternalLinks.h`. The question names the site that
 asks and the program Windows has for the link. **Always allow** holds for that site and kind of link, only after a
-click, and is listed in **Preferences › Sites › Site permissions**; private and Tor windows do not offer it, and neither
+click, and is listed in **Settings › Sites › Site permissions**; private and Tor windows do not offer it, and neither
 does a frame of another site, whose question names that site. A page that tries by itself gets one question. Schemes
 whose programs take instructions (`search-ms:`, `ms-msdt:` and the like) are never handed on. The address goes to
 `ShellExecuteEx` as one argument with everything escaped that could end it, up to 2048 characters. Without a program a
@@ -352,7 +352,7 @@ dump go on as before. The next start makes a report of the note (`src/core/Crash
 under the address field that Summit ended unexpectedly. **See Report…** shows the whole report; **Open the Form…** there opens
 GitHub's form for a new issue with it filled in. GitHub gets the report with that address, and it is public once the form is
 submitted. Nothing is sent before that button. The report has no memory, no addresses or titles of pages and no folders of the
-computer. It is asked about once, never in a private or Tor window, and **Ask to send a report after a crash** in Preferences →
+computer. It is asked about once, never in a private or Tor window, and **Ask to send a report after a crash** in Settings →
 General switches it off. There is no note when Windows ends the program at once (a failed stack or call check), and none of a
 page that crashes: that one says so in its tab.
 
@@ -388,7 +388,7 @@ icon is a button with a name for screen readers. The rules and words are `src/co
 
 The icon opens the site's panel (`windows/SitePanel.cpp`):
 
-* what the connection is, and **Certificate…** with whom it was issued to and by, its dates and its SHA-256 fingerprint;
+* what the connection is, and **Certificate** with whom it was issued to and by, its dates and its SHA-256 fingerprint;
 * how many trackers and ads were blocked on the page, which goes on counting while the page loads;
 * the site's own choices: **Compatibility mode** (nothing is blocked and no extension runs there), the shields, the level
   of the blocker, cross-site cookies, cookie notices, Only HTTPS, media that play by themselves, Reader view, and staying signed in
@@ -406,13 +406,13 @@ A page on the lists of fraudulent and malicious sites, and one that the filter l
 its place says why, with **Go Back** and **Visit This Site Anyway** in the bar above it. The address is looked up before
 the engine has it, so nothing is asked of its server or of a name server first: for typed addresses, links, redirects,
 Back, restored tabs and links from other programs. A listed frame is not loaded, and a listed download is stopped.
-**Preferences → Privacy** has the switch, the age of the lists and **Update Now**.
+**Settings → Privacy** has the switch, the age of the lists and **Update now**.
 
 When a site's certificate could not be verified, a page in place of the site says what is wrong with it (#938,
 `windows/Certificates.cpp`; the rule and the words are `src/core/CertificateWarning.h`). **Continue…** in the bar above
 it asks once more and then loads the site, for a router or a network drive at home; **Show Certificate…** shows what the
 site sent. This counts for that host and exactly that certificate: in ordinary windows for a week, with a list under
-**Preferences → History and data → Accepted certificates** to take it back; in private and in Tor windows until the last of them
+**Settings → History and data → Accepted certificates** to take it back; in private and in Tor windows until the last of them
 closes, and only in memory. Another certificate for the host asks again and says that it changed. The address field
 shows **Not secure** on such a page. There is no way on where the site allows none (HSTS), for a revoked certificate or a
 distrusted issuer; frames and what a page embeds never ask, and fail unless that certificate was accepted before.
@@ -421,7 +421,7 @@ The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick
 create rows, [!bangs](bangs.md), and last a search with another engine for once. A command chosen for some text before
-is first the next time, and Enter runs it. With **Show suggestions from the search engine** on (Preferences, Search; off
+is first the next time, and Enter runs it. With **Show suggestions from the search engine** on (Settings, Search; off
 at first), the engine's own suggestions come at the end ([the rules](browser-ui.md), #825;
 `windows/SearchSuggestions.cpp`).
 
@@ -445,7 +445,7 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
 
 ## Link rules and small windows
 
-**Preferences › General › Links** says where links open (#715). The rules are the shared ones of `src/core/LinkRouting.h`
+**Settings › General › Links** says where links open (#715). The rules are the shared ones of `src/core/LinkRouting.h`
 ([tabs-and-links.md](tabs-and-links.md)) and are synced; `windows/Links.cpp` carries them out.
 
 * A link of another application asks the rules, then the tab that shows it, then the browser window used last. **Open
@@ -464,8 +464,8 @@ tab goes to the browser window used last. **Open in main window**, the button be
 it is. Small windows do not come back at the next start. The code is `Window::compact`.
 
 **Keep above other windows** (#841), the pin beside it and in the Summit menu, makes this small window topmost
-(`Window::setAbove`). "Keep small windows above other windows" in Preferences › General (`Profile::smallWindowsAbove`,
-off) does it for new ones. A small window and Preferences opened from such a window are topmost too, or they would open
+(`Window::setAbove`). "Keep small windows above other windows" in Settings › General (`Profile::smallWindowsAbove`,
+off) does it for new ones. A small window and Settings opened from such a window are topmost too, or they would open
 behind it; menus, dialogs and extensions' pop-ups belong to the window and are above it anyway. In a very narrow window
 the pin is only in the menu.
 
@@ -478,7 +478,7 @@ pages before or after this one (#829), nearest first, with their icons (`Window:
 
 With **Open tabs** on in [Summit Sync](sync.md#open-tabs-725) and the vault unlocked (#725):
 
-* **History › Tabs from other devices…** in the Summit menu, or the command in the address field, lists each device's
+* **History › Tabs from other devices** in the Summit menu, or the command in the address field, lists each device's
   tabs. Type to search, choose with the arrow keys, and open with Enter. **Remove from list** takes a device you no
   longer use out of the vault's list.
 * **Send to device** is under **Page** in the Summit menu, in a tab's menu and in a link's.
@@ -518,7 +518,7 @@ Bookmarks are in folders, **Bookmarks Bar** and **Other Bookmarks** at the top, 
 * The **bookmarks bar** under the toolbar shows the folder of that name once there is something in it. A click opens an
   entry; Ctrl or the middle button opens it in a new tab; a folder opens as a menu; what does not fit is behind the arrow
   at the end. Drag entries to move them or put them into a folder, and drop tabs and links on the bar to bookmark them.
-  A right click has open, edit, move and delete. Ctrl+Shift+B, **Bookmarks › Bookmarks bar** and Preferences › Tabs
+  A right click has open, edit, move and delete. Ctrl+Shift+B, **Bookmarks › Bookmarks bar** and Settings › Tabs
   show or hide it.
 * With the keyboard: F6 to the toolbar and the arrow keys to an entry; Enter opens it, Shift+F10 has its menu, with
   **Move left** and **Move right**, and Delete deletes it.
@@ -567,7 +567,7 @@ Start menu with its own icon, and opens in a window of its own:
   last time; these come with the next browser window.
 * It uses the profile's sign-ins. Private and Tor windows can't install apps.
 
-Its menu, Preferences › Browsing › Web apps and Windows' Settings › Apps remove it,
+Its menu, Settings › Browsing › Web apps and Windows' Settings › Apps remove it,
 with its shortcut and icon; what the site keeps on the computer stays. The
 uninstaller of Summit removes the shortcuts of all apps.
 
@@ -601,7 +601,7 @@ above, can read (#823).
 
 The Summit menu's **Page** has what can be done with the page shown (#745).
 
-* **Find and replace…** (#710, `windows/ReplaceBar.cpp`) in the Summit menu opens a bar for the text field of the page
+* **Find and replace** (#710, `windows/ReplaceBar.cpp`) in the Summit menu opens a bar for the text field of the page
   that has the focus: Enter for the next match, Shift+Enter for the previous one, and in the lower field Enter to replace.
   **Match case**, **Whole words**, **Replace all** and its **Undo** have Alt keys. The page's own undo takes
   replacements back too. Password fields and fields in frames of other sites are left alone.
@@ -635,10 +635,16 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 * **Dark pages** shows sites without a dark version dark while Windows' app mode is dark:
   [page-tweaks.md](page-tweaks.md#dark-pages-every-site-without-a-dark-version-739).
 * Pages follow Windows' dark mode (`prefers-color-scheme`), except in Tor windows.
+* Windows, lists and dialogs follow it too. With a contrast theme they take the system's colours, private and Tor
+  windows included; otherwise the accent colour chosen in Windows marks what is selected, made darker or lighter
+  where it could not be read (`src/core/ReadableColor.h`). `windows/DialogLook.cpp` has the message boxes and
+  questions: use `showMessage` and `showTaskDialog`, as Windows' own stay light in dark mode.
+* A toolbar menu opens at its button. Each letter is underlined once in a menu (`src/core/AccessKeys.h`), and menus and
+  tips show the keys chosen under Settings → Shortcuts (`windows/MenuLook.cpp`).
 
-## Preferences
+## Settings
 
-Ctrl+comma, **Preferences…** in the toolbar menu or a settings row of the address field opens the window (#746). It
+Ctrl+comma, **Settings** in the toolbar menu or a settings row of the address field opens the window (#746). It
 has the sections of the other desktops for what Windows has: General, Search (default and private engine, !bangs, your
 own engines), Tabs, Browsing (the toolbar that hides while scrolling, the
 Search button at selected text, dark pages, automatic Picture in Picture, text size, text cursor, reduced motion, more contrast), Privacy (blocker and
@@ -677,10 +683,10 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy
   is the server and the exceptions of Settings → Network & internet → Proxy; a change there
-  counts at once, whichever program made it and whether or not Summit is in front. A set-up script there is not followed yet (#879): Summit says so in the window and in Preferences, and
+  counts at once, whichever program made it and whether or not Summit is in front. A set-up script there is not followed yet (#879): Summit says so in the window and in Settings, and
   loads nothing until the person goes on without it or gives a server. That holds for this script only: another one is
-  asked about, a proxy set in Windows is followed, and Preferences take the choice back. Tor windows always use Tor.
-  A proxy from Preferences also keeps calls behind relays; Windows' own does not.
+  asked about, a proxy set in Windows is followed, and Settings takes the choice back. Tor windows always use Tor.
+  A proxy from Settings also keeps calls behind relays; Windows' own does not.
   `SummitUpdate.exe` reads the choice from the profile and goes through WinHTTP only with **Windows' proxy**, a script too.
 
 `windows/Preferences.cpp` is the window: rows of ordinary Win32 controls, so that screen readers and high contrast
@@ -745,7 +751,7 @@ before that, and a frame of another site or a page without https never does. Pri
 Tor windows neither save nor fill. All of this works without Summit Sync. If Sync is connected and locked, passwords
 wait until you unlock it.
 
-**Preferences → Autofill and sync** has the switch, the sites you never want to be asked about, and:
+**Settings → Autofill and sync** has the switch, the sites you never want to be asked about, and:
 
 * **Saved sign-ins**, also in the toolbar menu: search, show, copy, edit and remove passwords, and remove passkeys.
 * **Check passwords** finds weak and reused ones. If you tick it, it also asks Have I Been Pwned which are known from
@@ -763,7 +769,7 @@ command for saved passwords.
 
 **When Windows cannot open them any more.** The key belongs to the account, so a profile copied to another
 computer, or a Windows password that was reset from outside, leaves a file that nobody can open. Summit never
-overwrites it. Preferences says so and offers **Start a new list**, which keeps the old file as `sign-ins-old-1.bin`.
+overwrites it. Settings says so and offers **Start a new list**, which keeps the old file as `sign-ins-old-1.bin`.
 With Sync the passwords come back, and nothing is deleted on your other devices (#961).
 
 ### Addresses and cards
@@ -795,11 +801,11 @@ is a voice for it; the same command, another page or closing the tab stops it.
 A field for a new password gets **Use a strong password** there (#953, `src/core/PasswordSuggestion`): 20 characters, or
 what the site's `passwordrules`, `minlength` and `maxlength` allow. It goes into the field and its repetition and is saved
 without a question when the form is sent. Not in sign-in forms, in private windows, where saving is off or on sites never
-to be asked about; **Suggest strong passwords** in Preferences switches it off.
+to be asked about; **Suggest strong passwords** in Settings switches it off.
 
 ## Debugging tools and summit-cli
 
-Preferences > Developer turns on the same MCP server as on air/OS and Linux
+Settings > Developer turns on the same MCP server as on air/OS and Linux
 ([mcp.md](mcp.md)): the switch, the port, **Only from this computer** (on),
 **Also in private and Tor windows** (off), **Ask before a new client acts**
 (on), the clients allowed always, a new access token, and **Copy client
@@ -1376,7 +1382,7 @@ preview reports `NotSigned` and cannot satisfy the rollout check.
 
 Record the OS build, installer version, hash, publisher, timestamp result
 and any SmartScreen warning separately. Test a fresh install. In another
-account with the previous version, save a bookmark, run **Check for updates…**,
+account with the previous version, save a bookmark, run **Check for updates**,
 restart and verify the new version and saved bookmark. Keep the results
 for both systems on [#602](https://github.com/airos-works/summit/issues/602).
 

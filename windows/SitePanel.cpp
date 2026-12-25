@@ -7,6 +7,7 @@
 #include <ws2tcpip.h>
 #include "Browser.h"
 #include "Certificates.h"
+#include "DialogLook.h"
 #include "Downloads.h"
 #include "MainThread.h"
 #include "OwnPages.h"
@@ -101,7 +102,7 @@ std::string blockedText(const Tab& tab, const std::string& site)
     if (choices.shields.compatibility) return "Compatibility mode: nothing is blocked and no extension runs on this site.";
     if (choices.shields.off) return "Shields are down: nothing is blocked on this site.";
     if (choices.blockerOff) return "Trackers and ads are not blocked on this site.";
-    if (blockingOff(tab.window.app, !ordinary)) return "Blocking trackers and ads is off in Preferences.";
+    if (blockingOff(tab.window.app, !ordinary)) return "Blocking trackers and ads is off in Settings.";
     const auto& seen = tab.protections;
     const auto count = seen.Stopped();
     std::string text = !count ? "Nothing was blocked on this page."
@@ -246,7 +247,7 @@ private:
         add(L"STATIC", wide(words.text), SS_NOPREFIX, Text);
         const auto* shown = tab();
         chain = shown ? chainOf(*shown) : decltype(chain) {};
-        if (!chain.empty()) add(L"BUTTON", L"&Certificate…", WS_TABSTOP, Certificate);
+        if (!chain.empty()) add(L"BUTTON", L"&Certificate", WS_TABSTOP, Certificate);
         if (!site.empty() && shown) add(L"STATIC", wide(blockedText(*shown, site)), SS_NOPREFIX, Blocked);
         if (editable) {
             const auto now = choices();
@@ -616,7 +617,7 @@ void Window::showSiteInfo()
     config.pButtons = &button;
     config.nDefaultButton = IDCANCEL;
     int answer = 0;
-    if (SUCCEEDED(TaskDialogIndirect(&config, &answer, nullptr, nullptr)) && answer == IDYES) app.forgetSite(site);
+    if (SUCCEEDED(showTaskDialog(&config, &answer, nullptr, nullptr)) && answer == IDYES) app.forgetSite(site);
 }
 
 void showCertificates(HWND owner, const std::string& url, const CertificateChain& chain, bool verified)

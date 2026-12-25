@@ -113,7 +113,7 @@ bool PreferencesWindow::open()
     GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &monitor);
     const auto& work = monitor.rcWork;
     const int width = std::min<int>(px(940), work.right - work.left), tall = std::min<int>(px(700), work.bottom - work.top);
-    if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"SummitPreferences", L"Preferences — Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+    if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"SummitPreferences", L"Settings — Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             work.left + (work.right - work.left - width) / 2, work.top + (work.bottom - work.top - tall) / 2, width, tall,
             nullptr, nullptr, instance, this)) return false;
     return true;
@@ -157,7 +157,7 @@ void PreferencesWindow::theme()
     little = face(12, FW_NORMAL);
     strong = face(12, FW_SEMIBOLD);
     title = face(24, FW_SEMIBOLD);
-    icons = face(16, FW_NORMAL, L"Segoe MDL2 Assets");
+    icons = face(16, FW_NORMAL, iconFace());
     backBrush = CreateSolidBrush(color.back);
     cardBrush = CreateSolidBrush(color.card);
     fieldBrush = CreateSolidBrush(color.field);
@@ -1066,9 +1066,9 @@ LRESULT PreferencesWindow::message(UINT msg, WPARAM w, LPARAM l)
     switch (msg) {
     case WM_CREATE:
         // A hidden label names the field for screen readers.
-        CreateWindowExW(0, L"STATIC", L"Search preferences", WS_CHILD, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
+        CreateWindowExW(0, L"STATIC", L"Search settings", WS_CHILD, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
         searchField = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(INT_PTR(kSearch)), instance, nullptr);
-        setCue(searchField, L"Search preferences");
+        setCue(searchField, L"Search settings");
         CreateWindowExW(0, L"STATIC", L"Sections", WS_CHILD, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
         list = CreateWindowExW(0, L"LISTBOX", L"Sections", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(INT_PTR(kPages)), instance, nullptr);
         SetWindowSubclass(list, sideProc, 1, reinterpret_cast<DWORD_PTR>(this));

@@ -179,7 +179,7 @@ void Palette::build(bool complete)
         const bool settings = known && commands::OpensPreferences(*known);
         row.kind = settings ? PaletteRow::Kind::Settings : PaletteRow::Kind::Command;
         row.title = wide(item.title);
-        row.detail = settings ? L"Preferences" : L"";
+        row.detail = settings ? L"Settings" : L"";
         row.shortcut = wide(item.label);
         row.text = text;
         row.command = item.command;

@@ -100,7 +100,7 @@ bool Window::previewLink(Tab& source, const std::string& link)
     for (auto popup : { preview.shade, preview.frame }) SetWindowLongPtrW(popup, GWLP_USERDATA, LONG_PTR(this));
     const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
     DwmSetWindowAttribute(preview.frame, 33, &corner, sizeof(corner));
-    for (auto [id, name] : { std::pair { KeepTab, L"&Open as Tab" }, { KeepSplit, L"&Split" }, { ClosePreview, L"&Close" } }) {
+    for (auto [id, name] : { std::pair { KeepTab, L"&Open as tab" }, { KeepSplit, L"&Split" }, { ClosePreview, L"&Close" } }) {
         preview.buttons[id - 1] = CreateWindowExW(0, L"BUTTON", name, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0,
             preview.frame, HMENU(INT_PTR(id)), instance, nullptr);
         SendMessageW(preview.buttons[id - 1], WM_SETFONT, WPARAM(smallFont), FALSE);

@@ -446,13 +446,13 @@ std::wstring lastStatus;
 
 void showFilterLists(HWND over)
 {
-    ListsDialog().run(over, L"Filter Lists", 760, 560, true);
+    ListsDialog().run(over, L"Filter lists", 760, 560, true);
     refreshPreferences();
 }
 
 void showMyFilters(HWND over)
 {
-    FiltersDialog().run(over, L"My Filters", 700, 520, true);
+    FiltersDialog().run(over, L"My filters", 700, 520, true);
     refreshPreferences();
 }
 

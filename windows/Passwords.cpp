@@ -410,7 +410,7 @@ void showSignIns(HWND owner, Application& app)
         showMessage(owner, kNoStore, L"Summit", MB_ICONWARNING);
         return;
     }
-    dialog.run(owner, L"Saved Sign-ins", 640, 480, true);
+    dialog.run(owner, L"Saved sign-ins", 640, 480, true);
 }
 
 void startNewSignIns(HWND owner, Application& app)

@@ -5,8 +5,10 @@
 
 // How a platform writes the names that all of them share (#1049): menus and
 // buttons of air/OS and Haiku are in sentence case ("Close other tabs"), and
-// their programs call the window with a program's choices Settings.
-#if defined(__HAIKU__)
+// their programs call the window with a program's choices Settings, as those
+// of Windows do.
+#ifdef SUMMIT_SETTINGS // a test of its own
+#elif defined(__HAIKU__) || defined(_WIN32)
 #define SUMMIT_SETTINGS "Settings"
 #else
 #define SUMMIT_SETTINGS "Preferences"

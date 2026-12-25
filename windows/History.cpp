@@ -2,7 +2,6 @@
 #include "DialogLook.h"
 #include "core/InternalPages.h"
 #include <commctrl.h>
-#include <ctime>
 
 namespace summit::win {
 namespace {
@@ -14,6 +13,19 @@ std::string lower(const std::string& text)
     auto value = wide(text);
     if (!value.empty()) CharLowerBuffW(value.data(), static_cast<DWORD>(value.size()));
     return utf8(value);
+}
+
+// As the person writes dates and times.
+std::wstring visitTime(int64_t seconds)
+{
+    const auto ticks = uint64_t(seconds + 11644473600) * 10000000;
+    const FILETIME time { DWORD(ticks), DWORD(ticks >> 32) };
+    SYSTEMTIME utc, here;
+    if (!FileTimeToSystemTime(&time, &utc) || !SystemTimeToTzSpecificLocalTime(nullptr, &utc, &here)) return {};
+    wchar_t day[80] {}, clock[40] {};
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &here, nullptr, day, int(std::size(day)), nullptr);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &here, nullptr, clock, int(std::size(clock)));
+    return std::wstring(day) + L" " + clock;
 }
 
 struct History {
@@ -32,17 +44,13 @@ struct History {
         ListView_DeleteAllItems(list);
         int index = 0;
         for (const auto& row : page.rows) {
-            wchar_t when[40] {};
-            std::tm local {};
-            std::time_t time = row.visited;
-            if (time > 0 && !localtime_s(&local, &time))
-                std::wcsftime(when, std::size(when), L"%Y-%m-%d %H:%M", &local);
+            auto when = row.visited > 0 ? visitTime(row.visited) : std::wstring();
             auto title = label(row);
             auto url = wide(DisplayText(row.url, 512));
             LVITEMW item {};
             item.mask = LVIF_TEXT;
             item.iItem = index;
-            item.pszText = when;
+            item.pszText = when.data();
             ListView_InsertItem(list, &item);
             ListView_SetItemText(list, index, 1, title.data());
             ListView_SetItemText(list, index, 2, url.data());

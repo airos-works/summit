@@ -77,7 +77,7 @@ private:
                 L"It makes a few connections of its own (updates, filter lists, safety lists)" + std::wstring(first ? L"; none is made before you choose here." : L"."), SS_NOPREFIX, Intro));
             on(Welcome, add(L"STATIC", first
                 ? L"Use recommended settings keeps exactly these defaults. Customise lets you choose the connections, the search engine, the protection level, importing, passwords and the default browser. "
-                  L"You can change everything later in Preferences, or with Run setup again in the Summit menu."
+                  L"You can change everything later in Settings, or with Run setup again in the Summit menu."
                 : L"Keep current settings leaves everything as it is. Customise shows your current choices for the connections, the search engine, the protection level, passwords and the default browser, to change them.", SS_NOPREFIX, More));
         }
         lead(Connections, L"Summit’s own connections", L"Requests Summit makes by itself, not for a page you open.");

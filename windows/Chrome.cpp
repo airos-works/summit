@@ -68,9 +68,9 @@ void Window::theme()
         if (item) DeleteObject(item);
     smallFont = make(13, FW_NORMAL, L"Segoe UI");
     largeFont = make(36, FW_SEMIBOLD, L"Segoe UI");
-    icons = make(16, FW_NORMAL, L"Segoe MDL2 Assets");
+    icons = make(16, FW_NORMAL, iconFace());
     tinyFont = make(10, FW_SEMIBOLD, L"Segoe UI");
-    tinyIcons = make(12, FW_NORMAL, L"Segoe MDL2 Assets");
+    tinyIcons = make(12, FW_NORMAL, iconFace());
     field = CreateSolidBrush(colors().input);
     palette->theme();
     if (liveList) liveList->restyle();
@@ -883,10 +883,10 @@ void Window::menu(unsigned kind)
         }
     };
     auto history = [&](HMENU menu) {
-        add(menu, HistoryMenu, L"Search &history…\tCtrl+H");
+        add(menu, HistoryMenu, L"Search &history\tCtrl+H");
         add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
         cleanedMenu(menu);
-        if (!privateMode) add(menu, OtherDevicesTabs, L"Tabs from other de&vices…");
+        if (!privateMode) add(menu, OtherDevicesTabs, L"Tabs from other de&vices");
         add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty() || !profile.recentlyCleaned.empty() || !app.downloads->items().empty());
         separator(menu);
         pages(menu, profile.history, 30);
@@ -1014,7 +1014,7 @@ void Window::menu(unsigned kind)
             separator(page);
             add(page, DarkPages, L"&Dark pages", true, profile.darkPages.enabled);
             if (!unrecorded()) add(page, DarkPage, L"Dar&k page on this site", web && app.tools->darkPages(*tab()), web && app.tools->darkens(*tab()));
-            add(page, ShowPageTweaks, L"Page t&weaks…", web && !PageTweakHost(tab()->record.url).empty());
+            add(page, ShowPageTweaks, L"Page t&weaks", web && !PageTweakHost(tab()->record.url).empty());
         }
         separator(page);
         add(page, CaptureVisible, L"Capture &visible page", web);
@@ -1028,9 +1028,9 @@ void Window::menu(unsigned kind)
         add(page, SharePage, L"S&hare…", web);
         if (!privateMode && webApp.empty()) add(page, InstallApp, L"&Install as app…", available("install-app"));
         add(page, EmailPage, L"&E-mail page address", web);
-        add(root, MediaMenu, L"&Media controls…");
+        add(root, MediaMenu, L"&Media controls");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
-        add(root, FindReplace, L"Fin&d and replace…", tab()->page && !tab()->popped);
+        add(root, FindReplace, L"Fin&d and replace", tab()->page && !tab()->popped);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         if (!compact) {
             add(root, CompactModeOn, (L"C&ompact mode\t" + shortcutFor("compact-mode")).c_str(), true, compactMode);
@@ -1044,15 +1044,15 @@ void Window::menu(unsigned kind)
         if (tab()->captureChoiceSaved()) add(root, ForgetCapture, L"Forget camera and microphone choice for this site");
         separator(root);
         if (!privateMode) {
-            add(root, ManageExtensions, (L"E&xtensions…\t" + shortcutFor("extensions")).c_str(), !!app.extensions);
-            add(root, SavedSignIns, L"Saved sign-&ins…", !!app.sync);
-            add(root, CloudSync, L"Summit S&ync…", !!app.sync);
+            add(root, ManageExtensions, (L"E&xtensions\t" + shortcutFor("extensions")).c_str(), !!app.extensions);
+            add(root, SavedSignIns, L"Saved sign-&ins", !!app.sync);
+            add(root, CloudSync, L"Summit S&ync", !!app.sync);
         }
-        add(root, Preferences, L"P&references…\tCtrl+,");
+        add(root, Preferences, L"&Settings\tCtrl+,");
         add(root, ShowPrivacyReport, L"Privacy repor&t");
         add(root, ShowTasks, L"Tas&k manager\tShift+Esc");
-        if (!privateMode) add(root, RunSetup, L"Run setu&p again…");
-        add(root, CheckUpdates, L"Check for &updates…");
+        if (!privateMode) add(root, RunSetup, L"Run setu&p again");
+        add(root, CheckUpdates, L"Check for &updates");
         add(root, About, L"&About Summit");
         if (!webApp.empty()) add(root, RemoveApp, (L"Remove “" + wide(webAppName) + L"”…").c_str());
         add(root, Exit, L"Close window\tAlt+F4");

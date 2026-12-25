@@ -406,6 +406,24 @@ COLORREF accentOn(COLORREF back, COLORREF otherwise)
 
 COLORREF inkOn(COLORREF back) { return COLORREF(swapped(TextOn(swapped(back)))); }
 
+const wchar_t* iconFace()
+{
+    static const bool fluent = [] {
+        LOGFONTW wanted {};
+        wanted.lfCharSet = DEFAULT_CHARSET;
+        wcscpy_s(wanted.lfFaceName, L"Segoe Fluent Icons");
+        bool found = false;
+        auto dc = GetDC(nullptr);
+        EnumFontFamiliesExW(dc, &wanted, [](const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM out) {
+            *reinterpret_cast<bool*>(out) = true;
+            return 0;
+        }, reinterpret_cast<LPARAM>(&found), 0);
+        ReleaseDC(nullptr, dc);
+        return found;
+    }();
+    return fluent ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
+}
+
 void followTheme(HWND dialog)
 {
     const bool dark = darkMode();

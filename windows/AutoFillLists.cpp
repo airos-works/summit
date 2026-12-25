@@ -268,14 +268,14 @@ private:
 
 void showAddresses(HWND owner, Application& app)
 {
-    AddressesDialog(app).run(owner, L"Saved Addresses", 620, 380, true);
+    AddressesDialog(app).run(owner, L"Saved addresses", 620, 380, true);
 }
 
 void showCards(HWND owner, Application& app)
 {
     auto& cards = app.sync->cards();
     if (!cards.Unopenable()) {
-        CardsDialog(cards).run(owner, L"Saved Cards", 560, 340, true);
+        CardsDialog(cards).run(owner, L"Saved cards", 560, 340, true);
         return;
     }
     if (!askQuestion(owner, L"Windows cannot open the saved cards any more", L"They are protected for a Windows account, and this is another one: the profile came from another computer or account, or the Windows password was reset from outside.\n\n"

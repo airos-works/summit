@@ -25,7 +25,7 @@ const std::vector<Setting> kSettings {
     {"home-url", "Home page", "general", "homepage, start page, home button", All4, "", "Home page (empty for a blank page)"},
     {"search-engine", "Search engine", "general", "default search, google, duckduckgo, bing, kagi", All4, "", "", "", "", "browsing"},
     {"private-search-engine", "Search engine in private windows", "general", "private search, incognito search", All4, "Private windows", "", "Private windows", "Private windows", "browsing"},
-    {"open-tab-first", "Return goes to an open tab first", "general", "switch to tab, address field, enter key, already open", All4, "", "", "", "", "browsing"},
+    {"open-tab-first", "Return goes to an open tab first", "general", "switch to tab, address field, enter key, already open", All4, "", "", "", "Enter goes to an open tab first", "browsing"},
     {"search-suggestions", "Show suggestions from the search engine", "general", "search suggestions, autocomplete, address field, typed text", A | L | W, "", "", "", "", "browsing"},
     {"own-search-engines", "Your own search engines and site searches", "general",
         "custom search engine, add search engine, keyword search, site search, opensearch, tab to search", All4, "", "Your Search Engines", "Your Search Engines", "Search engines and site searches", "browsing"},
@@ -163,7 +163,7 @@ const std::vector<Setting> kSettings {
     {"download-pack", "Language packs", "languages", "download languages, offline translation, translate without a connection", D, "", "", "Language Packs"},
 
     {"since-last-visit", "Offer Track Changes in the page menu", "since-last-visit", "since last visit, tracked pages, changed pages, diff, watch page", All4,
-        "Offer Track changes in the page menu", "", "", "Offer Track changes in the page menu"},
+        "Offer Track changes in the page menu"},
     {"since-last-visit-style", "Show changes on tracked pages", "since-last-visit", "track changes, highlight, marks", All4, "Show changes", "Show changes", "Show changes", "Show changes"},
     {"since-last-visit-keep", "Stop tracking pages not visited for", "since-last-visit", "track changes, forget tracked pages", All4},
     {"since-last-visit-stop-all", "Stop tracking every page", "since-last-visit", "track changes, tracked pages, remove", All4,
@@ -172,7 +172,7 @@ const std::vector<Setting> kSettings {
     {"shortcuts-search", "Keyboard shortcuts", "shortcuts", "keys, hotkeys, key bindings, record keys", All4, "", "Keyboard Shortcuts", "Reset All"},
     {"shortcuts-policy", "When a page uses the keys", "shortcuts", "shortcut conflict, press again", A},
     {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys, extension keys, commands of extensions", All4, "Extension shortcuts", "Extension Shortcuts", "Extension Shortcuts"},
-    {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", All4, "Reset all", "Reset All", "Reset All", "Reset All"},
+    {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", All4, "Reset all", "Reset All", "Reset All", "Reset all"},
 
     {"user-agent", "Browser identity (user agent)", "compatibility", "identify as, website compatibility, chrome, safari, firefox", All4,
         "User agent", "Identify as", "Identify as", "Compatibility (user agent)"},

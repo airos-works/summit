@@ -138,7 +138,7 @@ void Tab::configureMenu()
                 auto* visits = tab.window.app.sinceLastVisit.get();
                 if (const auto tracked = visits ? visits->tracks(tab) : std::nullopt) {
                     Items changes { tab, {} };
-                    changes.add(*tracked ? L"Stop tracking changes" : L"Track changes", [tracked = *tracked](Tab& tab) {
+                    changes.add(*tracked ? L"Stop Tracking Changes" : L"Track Changes", [tracked = *tracked](Tab& tab) {
                         tab.window.app.sinceLastVisit->command(tracked ? SinceLastVisitUntrack : SinceLastVisitTrack, &tab);
                     });
                     append(changes.list);

@@ -85,7 +85,7 @@ Tab& resolveTab(const std::string& name)
     if (name.empty()) {
         auto* window = frontWindow();
         if (!window || !window->tab()) throw mcp::ToolError("There is no window with a tab open.");
-        if (!reachable(*window->tab())) throw mcp::ToolError("The shown tab is off the record, which the tools do not reach (Preferences > Developer).");
+        if (!reachable(*window->tab())) throw mcp::ToolError("The shown tab is off the record, which the tools do not reach (Settings > Developer).");
         return acted(*window->tab());
     }
     const auto dot = name.find('.');
@@ -99,8 +99,8 @@ Tab& resolveTab(const std::string& name)
     for (const auto& window : Application::shared->windows) {
         if (window->closing || (windowID && window->id != windowID)) continue;
         if (auto* tab = window->findTab(id)) {
-            if (!reachable(*window)) throw mcp::ToolError("That tab is in a private window, which the tools do not reach (Preferences > Developer).");
-            if (!reachable(*tab)) throw mcp::ToolError("That tab is off the record, which the tools do not reach (Preferences > Developer).");
+            if (!reachable(*window)) throw mcp::ToolError("That tab is in a private window, which the tools do not reach (Settings > Developer).");
+            if (!reachable(*tab)) throw mcp::ToolError("That tab is off the record, which the tools do not reach (Settings > Developer).");
             return acted(*tab);
         }
     }

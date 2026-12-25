@@ -17,7 +17,7 @@ std::wstring named(const BookmarkNode& node)
 {
     if (node.separator) return L"Separator";
     if (!node.title.empty()) return wide(DisplayText(node.title, 140));
-    return node.folder ? L"Untitled Folder" : wide(DisplayText(ShortAddress(node.url), 140));
+    return node.folder ? L"Untitled folder" : wide(DisplayText(ShortAddress(node.url), 140));
 }
 bool opensMenu(const BookmarkNode& node) { return node.folder || IsBookmarkQueryURL(node.url); }
 }
@@ -164,7 +164,7 @@ void Window::barMenu(int64_t id, POINT point)
         menu.add(L"Move &left", move(parent->id, at ? at - 1 : 0, L""), at > 0);
         menu.add(L"Move &right", move(parent->id, at + 2, L""), at + 1 < parent->children.size());
         if (!node->separator) menu.add(L"Move to Ot&her Bookmarks", move(kOtherBookmarksFolder, kBookmarkEnd, L"Moved to Other Bookmarks"));
-        menu.add(node->folder ? L"&Delete folder…" : node->separator ? L"&Delete separator" : L"&Delete bookmark", [this, id] { deleteBookmark(*this, id); });
+        menu.add(node->folder ? L"&Delete folder" : node->separator ? L"&Delete separator" : L"&Delete bookmark", [this, id] { deleteBookmark(*this, id); });
         menu.separator();
     }
     menu.add(L"&New folder on the bar…", [this] { makeBookmarkFolder(*this, kBookmarksBarFolder); });

@@ -21,6 +21,9 @@ COLORREF accentOn(COLORREF back, COLORREF otherwise);
 // Black or white, for text on a colour.
 COLORREF inkOn(COLORREF);
 
+// The icons of Windows 11, or those of Windows 10 with the same numbers.
+const wchar_t* iconFace();
+
 // For a dialog made from Prompt.rc: light or dark as Windows' apps are, also
 // when that changes while it is open. Call it in WM_INITDIALOG, and again after
 // controls were added.

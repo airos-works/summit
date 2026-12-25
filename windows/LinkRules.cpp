@@ -171,9 +171,9 @@ std::wstring linkRuleText(const routing::Rule& rule)
 
 bool editLinkRule(HWND over, routing::Rule& rule, bool added)
 {
-    return RuleDialog(rule).run(over, added ? L"Add Link Rule" : L"Edit Link Rule", 440, 330) == IDOK;
+    return RuleDialog(rule).run(over, added ? L"Add link rule" : L"Edit link rule", 440, 330) == IDOK;
 }
 
-void testLinkRules(HWND over, const routing::Rules& rules) { TestDialog(rules).run(over, L"Test a Link", 460, 210); }
+void testLinkRules(HWND over, const routing::Rules& rules) { TestDialog(rules).run(over, L"Test a link", 460, 210); }
 
 } // namespace summit::win

@@ -835,7 +835,7 @@ void Window::tabMenu(Tab& target, POINT screen)
         auto add = [&](const std::wstring& label, std::optional<bool> value) {
             media.add(label, on([this, value](Tab& t) { app.setSiteAutoplay(t.record.url, value); }), true, answer == value, true);
         };
-        add(profile.autoplay == "allow" ? L"As in Preferences (allow)" : profile.autoplay == "block" ? L"As in Preferences (block)" : L"As in Preferences (only without sound)", std::nullopt);
+        add(profile.autoplay == "allow" ? L"As in Settings (allow)" : profile.autoplay == "block" ? L"As in Settings (block)" : L"As in Settings (only without sound)", std::nullopt);
         add(L"Allow on this site", true);
         add(L"Block on this site", false);
     }

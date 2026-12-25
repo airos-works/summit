@@ -492,7 +492,7 @@ void showImport(Window& window)
         window.showToast(L"Nothing can be imported: Summit can’t save to its profile now.");
         return;
     }
-    ImportDialog(app).run(window.hwnd, L"Import from Another Browser", 460, 380);
+    ImportDialog(app).run(window.hwnd, L"Import from another browser", 460, 380);
 }
 
 } // namespace summit::win

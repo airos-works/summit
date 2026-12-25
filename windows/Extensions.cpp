@@ -467,7 +467,7 @@ struct WinExtensions::Impl {
         EnableWindow(GetDlgItem(manager, enableID), available && entry);
         EnableWindow(GetDlgItem(manager, updateID), available && enabled);
         EnableWindow(GetDlgItem(manager, accessID), available && enabled);
-        SetDlgItemTextW(manager, updateID, entry && waiting.contains(entry->identifier) ? L"Review &update..." : L"&Update from file...");
+        SetDlgItemTextW(manager, updateID, entry && waiting.contains(entry->identifier) ? L"Review &update…" : L"&Update from file…");
         const bool stores = std::ranges::any_of(entries, [](const auto& one) { return !one.source.empty(); });
         EnableWindow(GetDlgItem(manager, checkID), available && stores && !checking);
         ShowWindow(GetDlgItem(manager, automaticID), entry && !entry->source.empty() ? SW_SHOW : SW_HIDE);

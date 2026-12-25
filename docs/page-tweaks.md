@@ -2,7 +2,7 @@
 
 A site's own look, chosen by the user and kept for that site: the
 paintbrush button after the address field (air/OS; next to Shields on GNOME
-and KDE) or **View › Page Tweaks…** (Windows: **Page › Page tweaks…** in the menu)
+and KDE) or **View › Page Tweaks…** (Windows: **Page › Page tweaks** in the menu)
 opens a panel for the current site.
 The ideas come from Orion's Page Tweaks and Arc's Boosts; the code is
 Summit's own.

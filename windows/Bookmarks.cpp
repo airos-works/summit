@@ -325,7 +325,7 @@ void BookmarkPages::act(Tab& tab, const BookmarkPageLink& link)
         const bool folder = node->folder;
         bool changed = false;
         changeBookmarks(window, [&](Bookmarks& all) {
-            changed = all.Edit(link.id, title.empty() ? (folder ? "Untitled Folder" : address) : title, address);
+            changed = all.Edit(link.id, title.empty() ? (folder ? "Untitled folder" : address) : title, address);
             if (link.hasDescription || link.hasTags || link.hasKeywords) {
                 auto metadata = all.Find(link.id)->metadata;
                 if (link.hasDescription) metadata.description = link.description;
@@ -416,7 +416,7 @@ void editBookmark(Window& window, int64_t id)
         if (!now) return false;
         auto title = Trim(utf8(dialog.fields[0].value));
         const auto address = folder ? std::string() : NormalizeBookmarkAddress(utf8(dialog.fields[1].value));
-        if (title.empty()) title = folder ? "Untitled Folder" : address;
+        if (title.empty()) title = folder ? "Untitled folder" : address;
         auto metadata = now->metadata;
         bool changed = all.Edit(id, title, address);
         if (!folder) {
@@ -464,7 +464,7 @@ void makeBookmarkFolder(Window& window, int64_t parent)
     auto& app = window.app;
     BookmarkDialog dialog;
     dialog.accept = L"&Add";
-    dialog.fields = { { L"&Name", L"New Folder" } };
+    dialog.fields = { { L"&Name", L"New folder" } };
     dialog.folders = app.profile.bookmarks.Folders();
     if (parent) dialog.folder = parent;
     const auto owner = window.id;
@@ -486,7 +486,7 @@ void Window::bookmarkItems(HMENU menu, const BookmarkNode& folder)
     size_t shown = 0, pages = 0;
     for (const auto& node : folder.children) {
         if (shown++ >= kInMenu || menuURLs.size() >= 5000) {
-            AppendMenuW(menu, MF_STRING, ShowBookmarks, L"More on the bookmarks page…");
+            AppendMenuW(menu, MF_STRING, ShowBookmarks, L"More on the bookmarks page");
             break;
         }
         if (node.separator) {

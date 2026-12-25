@@ -48,7 +48,7 @@ private:
         add(L"STATIC", L"", SS_NOPREFIX | SS_CENTER, Note);
         add(L"LISTBOX", L"Tabs from other devices", WS_TABSTOP | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS, List);
         add(L"BUTTON", L"&Remove from list", WS_TABSTOP, Remove);
-        add(L"BUTTON", L"Sync se&ttings…", WS_TABSTOP, Settings);
+        add(L"BUTTON", L"Sync se&ttings", WS_TABSTOP, Settings);
         add(L"BUTTON", L"&Open", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
         add(L"BUTTON", L"Close", WS_TABSTOP, IDCANCEL);
         SendMessageW(hwnd, DM_SETDEFID, IDOK, 0);
@@ -323,7 +323,7 @@ void showDeviceTabs(Window& window)
     }
     DeviceTabsDialog dialog(app);
     const auto handle = window.hwnd;
-    if (dialog.run(handle, L"Tabs from Other Devices", 520, 520, true) != IDOK) return;
+    if (dialog.run(handle, L"Tabs from other devices", 520, 520, true) != IDOK) return;
     // The dialog's loop may have closed the window.
     for (const auto& one : app.windows) {
         if (one->hwnd != handle || one->closing) continue;

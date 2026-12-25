@@ -91,7 +91,7 @@ Window* windowWith(int64_t id)
 {
     for (const auto& window : Application::shared->windows)
         if (window->id == id && !window->closing) {
-            if (!reachable(*window)) throw ToolError("That window is private (Preferences > Developer).");
+            if (!reachable(*window)) throw ToolError("That window is private (Settings > Developer).");
             return window.get();
         }
     throw ToolError("There is no window " + std::to_string(id) + " (tabs lists them).");
@@ -114,7 +114,7 @@ void addTabTools(mcp::Server& server)
     } });
 
     server.Add({ "tabs", "The windows and their tabs: ids (\"WINDOW.TAB\" for the other tools), addresses, titles, loading, the shown tab. "
-                         "Private windows only when Preferences > Developer allows them.", Schema(), [](const Json&) {
+                         "Private windows only when Settings > Developer allows them.", Schema(), [](const Json&) {
         return ToolResult::Data(sync([] {
             const auto* front = frontWindow();
             Json windows = Json::array();
@@ -159,7 +159,7 @@ void addTabTools(mcp::Server& server)
         }, false });
 
     server.Add({ "open_window", "Opens a new window, with an address.",
-        Schema().String("url", "The address.").Boolean("private", "A private window (only when Preferences > Developer allows them).")
+        Schema().String("url", "The address.").Boolean("private", "A private window (only when Settings > Developer allows them).")
             .Boolean("tor", "A private window with Tor (as private)."),
         [](const Json& arguments) {
             const auto text = StringArgument(arguments, "url");
@@ -167,7 +167,7 @@ void addTabTools(mcp::Server& server)
             return ToolResult::Data(sync([=] {
                 auto& app = *Application::shared;
                 if (hidden && !app.profile.mcpPrivateWindows)
-                    throw ToolError("Private windows are left to the person (Preferences > Developer, Also in private and Tor windows).");
+                    throw ToolError("Private windows are left to the person (Settings > Developer, Also in private and Tor windows).");
                 auto* window = app.open(hidden, nullptr, tor);
                 if (!window || !window->tab()) throw ToolError("The window could not be opened.");
                 if (!text.empty()) load(*window->tab(), addressFor(*window, text));

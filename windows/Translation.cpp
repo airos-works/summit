@@ -412,7 +412,7 @@ void Translation::sampled(Tab& tab, State& state, bool manual, const json& resul
         state.phase = "error";
         state.dismissed = false;
         state.message = !detected.reliable ? "There is not enough text to determine this page’s language."
-            : target.empty()               ? "Choose the language to translate to in Preferences first."
+            : target.empty()               ? "Choose the language to translate to in Settings first."
             : detected.code == target      ? "This page is already in " + TranslationLanguageName(target) + "."
                                            : "Translation from " + TranslationLanguageName(detected.code) + " to " + TranslationLanguageName(target)
                                                  + " is not available.";

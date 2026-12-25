@@ -363,7 +363,7 @@ void Tab::configureSiteQuestions(WKPageUIClientV13& ui)
         if (known) return *known ? WKNotificationPermissionRequestAllow(request) : WKNotificationPermissionRequestDeny(request);
         WKRetain(request);
         askSite(tab.id, { "notifications", origin, L"Allow " + siteInQuestion(origin) + L" to show you notifications?",
-            L"They appear as Windows notifications while Summit runs. You can change your answer in Preferences, under Sites.", true, true,
+            L"They appear as Windows notifications while Summit runs. You can change your answer in Settings, under Sites.", true, true,
             [held = std::make_shared<Owned<WKNotificationPermissionRequestRef>>(adopt(request)), id = tab.id](bool allowed) {
                 if (auto* app = Application::shared) app->syncNotificationSites();
                 if (!allowed) return WKNotificationPermissionRequestDeny(held->get());

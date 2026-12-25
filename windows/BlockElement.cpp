@@ -97,7 +97,7 @@ private:
     HWND create() override
     {
         picking.dialog = this;
-        add(L"STATIC", L"Choose what the rule matches, or edit it. It goes to My filters (Preferences, Privacy), and can be taken out there.", SS_NOPREFIX, Text);
+        add(L"STATIC", L"Choose what the rule matches, or edit it. It goes to My filters (Settings, Privacy), and can be taken out there.", SS_NOPREFIX, Text);
         add(L"STATIC", L"&Matches", 0, -1);
         const auto list = add(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | WS_BORDER | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_USETABSTOPS, Rules);
         for (const auto& [selector, count] : state.candidates)
@@ -136,7 +136,7 @@ private:
         EnableWindow(item(IDOK), wrong.empty());
         const auto selector = wrong.empty() && Button_GetCheck(item(Preview)) == BST_CHECKED ? blockelement::Selector(now) : std::string();
         auto idle = ContentBlockerService::Shared().CurrentLevel() == contentblocker::Level::Off
-            ? std::string("Blocking is off (Preferences, Privacy): the rule counts once it is on.") : std::string();
+            ? std::string("Blocking is off (Settings, Privacy): the rule counts once it is on.") : std::string();
         if (selector.empty()) note(!wrong.empty() ? wrong : idle);
         if (selector == shown) return;
         shown = selector;
@@ -206,7 +206,7 @@ void picked(Tab& tab, blockelement::State state)
     const auto session = picking.session;
     RuleDialog dialog(blockelement::RuleHost(picking.url), std::move(state));
     hideHint();
-    const bool create = dialog.run(tab.window.hwnd, L"Block Element", 480, 380, true) == IDOK;
+    const bool create = dialog.run(tab.window.hwnd, L"Block element", 480, 380, true) == IDOK;
     if (picking.session != session || !picking.tab) return;
     std::string keep;
     if (create) {
