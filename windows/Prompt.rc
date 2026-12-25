@@ -84,6 +84,7 @@ BEGIN
     LISTBOX 530, 11, 25, 298, 118, LBS_NOINTEGRALHEIGHT | WS_TABSTOP | WS_VSCROLL | WS_HSCROLL
     LTEXT "It asks again when it needs what you take back. Reload open tabs to clear existing page changes.", -1, 11, 147, 298, 11
     PUSHBUTTON "&Take back", 531, 11, 165, 70, 17
+    AUTOCHECKBOX "&Run user scripts you add", 532, 91, 167, 140, 13, WS_TABSTOP | NOT WS_VISIBLE
     DEFPUSHBUTTON "Close", IDCANCEL, 239, 165, 70, 17
 END
 

@@ -1,6 +1,7 @@
 #include "Extensions.h"
 #include "ExtensionCommands.h"
 #include "ExtensionAccess.h"
+#include "ExtensionDesk.h"
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
@@ -31,7 +32,7 @@ using nlohmann::json;
 namespace {
 constexpr unsigned managerID = 106, reviewID = 107, listID = 510, detailsID = 511,
     installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517, linkID = 518,
-    automaticID = 519, checkID = 520, accessID = 522, accessDialogID = 108, itemsID = 530, takeBackID = 531;
+    automaticID = 519, checkID = 520, accessID = 522, accessDialogID = 108, itemsID = 530, takeBackID = 531, userScriptsID = 532;
 constexpr UINT_PTR stageTimer = 1;
 
 // The browser-command bridge uses four-character message codes on each port.
@@ -80,6 +81,10 @@ std::wstring permissionLabel(const std::string& permission)
     static const std::map<std::string, const char*> additional {
         { "activeTab", "Access the current tab when you use the extension" },
         { "alarms", "Schedule background tasks" },
+        { "clipboardWrite", "Change what you copied" },
+        { "fontSettings", "See the names of your fonts" },
+        { "idle", "Know whether you are at the computer" },
+        { "webRequestAuthProvider", "Answer when a site or a proxy asks for a name and password" },
         { "declarativeNetRequest", "Block or change network requests" },
         { "declarativeNetRequestFeedback", "See which requests matched the extension's rules" },
         { "declarativeNetRequestWithHostAccess", "Block or change requests to permitted sites" },
@@ -185,6 +190,7 @@ struct WinExtensions::Impl {
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     std::unique_ptr<ExtensionCommands> commands; // of a started engine
     std::unique_ptr<ExtensionAccess> rights; // the same
+    std::unique_ptr<ExtensionDesk> desk; // the same
     // Updates from the stores: one round of questions at a time, then what it
     // found is installed one after the other. A version that wants more access
     // waits for the person's Review update.
@@ -220,6 +226,7 @@ struct WinExtensions::Impl {
             for (const auto& window : app.windows) sync(*window);
         });
         rights = std::make_unique<ExtensionAccess>(app, [this](json request, Reply reply) { return call(std::move(request), std::move(reply)); }, root);
+        desk = std::make_unique<ExtensionDesk>([this](json request, Reply reply) { return call(std::move(request), std::move(reply)); });
         if (!catalog.Load(entries, error)) {
             status = wide(error);
             ready = false;
@@ -283,6 +290,9 @@ struct WinExtensions::Impl {
                 else if (what == code("wxpc")) {
                     if (self.popup && self.popupDetails.value("context", "") == ExtensionField(fields, "context_identifier"))
                         self.closePopup(false);
+                } else if (what == code("wxno")) {
+                    // Not from inside the engine's call: an answer goes back to it.
+                    onMain([fields, alive = std::weak_ptr(self.alive), &self] { if (!alive.expired()) self.desk->notify(fields); });
                 } else self.refreshActions();
             } else if (target == "1") {
                 // At once: its question may be open, which holds up what comes later.
@@ -459,6 +469,7 @@ struct WinExtensions::Impl {
             ready = false;
             message = wide(error);
         }
+        watchIdle(); // one just installed is in the list only now
         status = std::move(message);
         redraw(id);
         for (const auto& window : app.windows) {
@@ -496,6 +507,7 @@ struct WinExtensions::Impl {
     void apply(ExtensionArchiveReview review, std::optional<ExtensionUpdateGrants> grants)
     {
         auto load = review.LoadRequest(grants ? "extensionUpdate" : "approved", grants ? &*grants : nullptr);
+        if (!grants) load["permissions"] = ExtensionStartupPermissions(review.entry.permissions); // without userScripts (#446)
         call(std::move(load), [this, entry = review.entry](const json& reply) {
             if (!ExtensionReplySucceeded(reply)) {
                 if (updating) return recover(*updating, ExtensionReplyError(reply));
@@ -518,7 +530,11 @@ struct WinExtensions::Impl {
             failures.erase(entry.identifier);
             waiting.erase(entry.identifier);
             failedUpdates.erase(entry.identifier);
-            auto message = updating && silent ? line(entry.name) + L" was updated to version " + line(entry.version) + L". Reload open tabs to use it." : updating ? L"Updated. Reload open tabs to use this version." : L"Installed. Reload open tabs to use the extension.";
+            // User scripts have a switch of their own, off at first.
+            const bool scripts = !updating && std::ranges::find(entry.permissions, "userScripts") != entry.permissions.end();
+            if (scripts) rights->setUserScripts(entry.identifier, false);
+            auto message = updating && silent ? line(entry.name) + L" was updated to version " + line(entry.version) + L". Reload open tabs to use it." : updating ? L"Updated. Reload open tabs to use this version." : scripts ? L"Installed. Reload open tabs to use the extension. It runs user scripts only after you allow them under Access."
+                : L"Installed. Reload open tabs to use the extension.";
             if (updating && !catalog.RemovePackage(updating->package, error))
                 return finish(L"Updated. Could not delete the previous package. " + wide(error), entry.identifier);
             finish(message, entry.identifier);
@@ -535,9 +551,9 @@ struct WinExtensions::Impl {
                 throw std::runtime_error("The store sent a package of another extension.");
             for (const auto& permission : review.entry.permissions) {
                 static const std::set<std::string> supported {
-                    "activeTab", "alarms", "bookmarks", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
-                    "declarativeNetRequestWithHostAccess", "history", "menus", "nativeMessaging", "offscreen", "privacy", "scripting", "search", "storage", "tabs",
-                    "unlimitedStorage", "webNavigation", "webRequest", "webRequestBlocking"
+                    "activeTab", "alarms", "bookmarks", "clipboardRead", "clipboardWrite", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
+                    "declarativeNetRequestWithHostAccess", "fontSettings", "history", "idle", "menus", "nativeMessaging", "notifications", "offscreen", "privacy", "scripting", "search", "storage",
+                    "tabs", "unlimitedStorage", "userScripts", "webNavigation", "webRequest", "webRequestAuthProvider", "webRequestBlocking"
                 };
                 if (!supported.contains(permission) && !permission.starts_with("data_collection:"))
                     throw std::runtime_error("This extension needs something that Summit for Windows does not have yet (" + permission + "). It was not installed.");
@@ -897,9 +913,14 @@ struct WinExtensions::Impl {
 
         void fill()
         {
-            self.rights->list(entry.identifier, entry.permissions, [this, alive = std::weak_ptr<bool>(alive)](std::optional<std::vector<ExtensionAccess::Item>> now) {
+            self.rights->list(entry.identifier, entry.permissions, [this, alive = std::weak_ptr<bool>(alive)](std::optional<ExtensionAccess::State> now) {
                 if (alive.expired() || !hwnd) return;
-                items = std::move(now).value_or(std::vector<ExtensionAccess::Item>());
+                auto state = std::move(now).value_or(ExtensionAccess::State());
+                items = std::move(state.items);
+                const auto scripts = GetDlgItem(hwnd, userScriptsID);
+                ShowWindow(scripts, state.userScripts ? SW_SHOW : SW_HIDE);
+                EnableWindow(scripts, state.userScripts.has_value());
+                CheckDlgButton(hwnd, userScriptsID, state.userScripts.value_or(false) ? BST_CHECKED : BST_UNCHECKED);
                 const auto list = GetDlgItem(hwnd, itemsID);
                 const auto index = std::max<LRESULT>(SendMessageW(list, LB_GETCURSEL, 0, 0), 0);
                 SendMessageW(list, LB_RESETCONTENT, 0, 0);
@@ -928,14 +949,19 @@ struct WinExtensions::Impl {
                 EndDialog(hwnd, 0);
                 return TRUE;
             }
+            const auto changed = [list, alive = std::weak_ptr<bool>(list->alive)](bool ok) {
+                if (alive.expired() || !list->hwnd) return;
+                if (!ok) MessageBoxW(list->hwnd, L"This could not be changed.", L"Extensions", MB_ICONWARNING);
+                list->fill();
+            };
+            if (LOWORD(w) == userScriptsID) {
+                list->self.rights->setUserScripts(list->entry.identifier, IsDlgButtonChecked(hwnd, userScriptsID) == BST_CHECKED, changed);
+                return TRUE;
+            }
             const auto index = SendDlgItemMessageW(hwnd, itemsID, LB_GETCURSEL, 0, 0);
             if (LOWORD(w) != takeBackID || index < 0 || size_t(index) >= list->items.size()) return FALSE;
             EnableWindow(GetDlgItem(hwnd, takeBackID), FALSE);
-            list->self.rights->takeBack(list->entry.identifier, list->items[index], [list, alive = std::weak_ptr<bool>(list->alive)](bool ok) {
-                if (alive.expired() || !list->hwnd) return;
-                if (!ok) MessageBoxW(list->hwnd, L"This could not be taken back.", L"Extensions", MB_ICONWARNING);
-                list->fill();
-            });
+            list->self.rights->takeBack(list->entry.identifier, list->items[index], changed);
             return TRUE;
         }
     };
@@ -1049,10 +1075,21 @@ struct WinExtensions::Impl {
         });
     }
 
+    void watchIdle()
+    {
+        desk->watchIdle(std::ranges::any_of(entries, [this](const auto& entry) {
+            return running.contains(entry.identifier) && std::ranges::find(entry.permissions, "idle") != entry.permissions.end();
+        }));
+    }
+
     void ran(const std::string& identifier, bool runs)
     {
         if (runs) running.insert(identifier);
-        else running.erase(identifier);
+        else {
+            running.erase(identifier);
+            desk->forget(identifier);
+        }
+        watchIdle();
         commands->refreshKeys(refreshPreferences);
     }
 

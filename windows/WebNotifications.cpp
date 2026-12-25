@@ -2,6 +2,7 @@
 // showNotification() as Windows notifications with the site's name. A click
 // goes back to the tab. The engine refuses them in private and Tor windows.
 #include "SiteQuestions.h"
+#include "ExtensionDesk.h"
 #include "MainThread.h"
 #include <WebKit/WKArray.h>
 #include <WebKit/WKContext.h>
@@ -150,6 +151,48 @@ void clicked(uint64_t id)
     if (posted.contains(id)) hide(id, true);
 }
 
+// Makes the notification and hears of it, on the main thread: activated with
+// the button's arguments, and dismissed when the person took it away.
+ComPtr<ui::IToastNotification> make(const std::wstring& content, std::function<void(std::wstring)> activated, std::function<void()> dismissed)
+{
+    ComPtr<IInspectable> made;
+    ComPtr<xml::IXmlDocumentIO> io;
+    ComPtr<xml::IXmlDocument> document;
+    ComPtr<ui::IToastNotificationFactory> factory;
+    ComPtr<ui::IToastNotification> toast;
+    if (FAILED(RoActivateInstance(HStringReference(RuntimeClass_Windows_Data_Xml_Dom_XmlDocument).Get(), &made)) || FAILED(made.As(&io))
+        || FAILED(made.As(&document)) || FAILED(io->LoadXml(HStringReference(content.c_str(), UINT32(content.size())).Get()))
+        || FAILED(RoGetActivationFactory(HStringReference(RuntimeClass_Windows_UI_Notifications_ToastNotification).Get(), IID_PPV_ARGS(&factory)))
+        || FAILED(factory->CreateToastNotification(document.Get(), &toast))) return {};
+    EventRegistrationToken token {};
+    toast->add_Activated(agile<Activated>([activated](ui::IToastNotification*, IInspectable* event) {
+        std::wstring arguments;
+        ComPtr<ui::IToastActivatedEventArgs> details;
+        HSTRING text = nullptr;
+        if (event && SUCCEEDED(event->QueryInterface(IID_PPV_ARGS(&details))) && SUCCEEDED(details->get_Arguments(&text))) {
+            UINT32 length = 0;
+            const auto* start = WindowsGetStringRawBuffer(text, &length);
+            arguments.assign(start, length);
+            WindowsDeleteString(text);
+        }
+        onMain([activated, arguments] { activated(arguments); });
+        return S_OK;
+    }).Get(), &token);
+    toast->add_Dismissed(agile<Dismissed>([dismissed](ui::IToastNotification*, ui::IToastDismissedEventArgs* event) {
+        ui::ToastDismissalReason reason = ui::ToastDismissalReason_TimedOut;
+        if (event && SUCCEEDED(event->get_Reason(&reason)) && reason == ui::ToastDismissalReason_UserCanceled) onMain(dismissed);
+        return S_OK;
+    }).Get(), &token);
+    return toast;
+}
+
+// Those of extensions.
+struct Desk {
+    ComPtr<ui::IToastNotification> toast;
+    DeskNotification what;
+};
+std::map<uint64_t, Desk> desks;
+
 // The person took it away. One that only moved to the notification center can
 // still be clicked there.
 void dismissed(uint64_t id)
@@ -196,29 +239,53 @@ void show(WKPageRef page, WKNotificationRef notification, const void* info)
     if (WKNotificationGetAlert(notification) & kWKNotificationAlertSilent) content += L"<audio silent=\"true\"/>";
     content += L"</toast>";
 
-    ComPtr<IInspectable> made;
-    ComPtr<xml::IXmlDocumentIO> io;
-    ComPtr<xml::IXmlDocument> document;
-    ComPtr<ui::IToastNotificationFactory> factory;
-    if (FAILED(RoActivateInstance(HStringReference(RuntimeClass_Windows_Data_Xml_Dom_XmlDocument).Get(), &made)) || FAILED(made.As(&io))
-        || FAILED(made.As(&document)) || FAILED(io->LoadXml(HStringReference(content.c_str(), UINT32(content.size())).Get()))
-        || FAILED(RoGetActivationFactory(HStringReference(RuntimeClass_Windows_UI_Notifications_ToastNotification).Get(), IID_PPV_ARGS(&factory)))
-        || FAILED(factory->CreateToastNotification(document.Get(), &one.toast))) return refuse();
-    EventRegistrationToken token {};
-    one.toast->add_Activated(agile<Activated>([id](ui::IToastNotification*, IInspectable*) {
-        onMain([id] { clicked(id); });
-        return S_OK;
-    }).Get(), &token);
-    one.toast->add_Dismissed(agile<Dismissed>([id](ui::IToastNotification*, ui::IToastDismissedEventArgs* event) {
-        ui::ToastDismissalReason reason = ui::ToastDismissalReason_TimedOut;
-        if (event && SUCCEEDED(event->get_Reason(&reason)) && reason == ui::ToastDismissalReason_UserCanceled) onMain([id] { dismissed(id); });
-        return S_OK;
-    }).Get(), &token);
-    if (FAILED(notifier->Show(one.toast.Get()))) return refuse();
+    one.toast = make(content, [id](std::wstring) { clicked(id); }, [id] { dismissed(id); });
+    if (!one.toast || FAILED(notifier->Show(one.toast.Get()))) return refuse();
     posted[id] = std::move(one);
     WKNotificationManagerProviderDidShowNotification(manager, id);
 }
 
+}
+
+uint64_t showDeskNotification(DeskNotification what)
+{
+    static uint64_t last = 0;
+    if (!open()) return 0;
+    if (desks.size() >= kMost) hideDeskNotification(desks.begin()->first);
+    const auto id = ++last;
+    std::wstring content = L"<toast launch=\"self\"><visual><binding template=\"ToastGeneric\"><text>" + escaped(what.title.empty() ? what.source : what.title) + L"</text>";
+    if (!what.text.empty()) content += L"<text>" + escaped(what.text) + L"</text>";
+    content += L"<text placement=\"attribution\">" + escaped(what.source) + L"</text></binding></visual>";
+    std::wstring buttons;
+    for (size_t i = 0; i < what.buttons.size(); ++i)
+        if (!what.buttons[i].empty()) buttons += L"<action content=\"" + escaped(what.buttons[i]) + L"\" arguments=\"" + std::to_wstring(i) + L"\"/>";
+    if (!buttons.empty()) content += L"<actions>" + buttons + L"</actions>";
+    if (what.silent) content += L"<audio silent=\"true\"/>";
+    content += L"</toast>";
+    // Windows takes it away with a click and when the person does.
+    const auto gone = [id](bool byPerson) {
+        const auto one = desks.extract(id);
+        if (!one.empty()) one.mapped().what.closed(byPerson);
+    };
+    auto toast = make(content, [id, gone](std::wstring arguments) {
+        const auto found = desks.find(id);
+        if (found == desks.end()) return;
+        const auto clicked = found->second.what.clicked;
+        clicked(arguments == L"self" || arguments.empty() ? -1 : _wtoi(arguments.c_str()));
+        gone(true);
+    }, [gone] { gone(true); });
+    if (!toast || FAILED(notifier->Show(toast.Get()))) return 0;
+    desks[id] = { std::move(toast), std::move(what) };
+    return id;
+}
+
+void hideDeskNotification(uint64_t id)
+{
+    const auto one = desks.extract(id);
+    if (!one.empty() && notifier) notifier->Hide(one.mapped().toast.Get());
+}
+
+namespace {
 // The answers a new web process starts with.
 WKDictionaryRef permissions(const void*)
 {
@@ -279,6 +346,9 @@ void endWebNotifications()
     for (const auto& [id, one] : posted)
         if (notifier) notifier->Hide(one.toast.Get());
     posted.clear();
+    for (const auto& [id, one] : desks)
+        if (notifier) notifier->Hide(one.toast.Get());
+    desks.clear();
     notifier.Reset();
 }
 

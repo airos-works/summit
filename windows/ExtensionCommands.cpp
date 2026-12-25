@@ -1,4 +1,5 @@
 #include "ExtensionCommands.h"
+#include "ExtensionDesk.h"
 #include "ExtensionsWin.h"
 #include "Extensions.h"
 #include "MainThread.h"
@@ -352,6 +353,7 @@ void ExtensionCommands::data(int command, const json& fields)
             showPreferences("shortcuts", "shortcuts-extensions");
             return respond(id, "B_OK", {}, {}, "null");
         }
+        if (method == "fontSettings.getFontList") return respond(id, "B_OK", {}, {}, ExtensionDesk::fonts());
         if (method.starts_with("omnibox.")) return respond(id, "B_OK", {}, {}, "null");
         [[fallthrough]];
     default: return respond(id, "B_NOT_SUPPORTED", {}, "This command is unavailable on Windows.");

@@ -598,10 +598,11 @@ and the [reading light test](windows.md#testing-extensions).
   and stored grants. The browser checks enabled packages before navigating
   regular tabs at startup. Private windows have no extension controller.
 * The installer accepts required permissions for `activeTab`, `alarms`,
-  `bookmarks`, `contextMenus` and `menus`, `cookies`,
-  `declarativeNetRequest` (including `Feedback` and `WithHostAccess`),
-  `history`, `nativeMessaging`, `offscreen`, `privacy`, `scripting`, `search`, `storage`,
-  `tabs`, `unlimitedStorage`, `webNavigation`, `webRequest` and
+  `bookmarks`, `clipboardRead`, `clipboardWrite`, `contextMenus` and `menus`,
+  `cookies`, `declarativeNetRequest` (including `Feedback` and `WithHostAccess`),
+  `fontSettings`, `history`, `idle`, `nativeMessaging`, `notifications`, `offscreen`,
+  `privacy`, `scripting`, `search`, `storage`, `tabs`, `unlimitedStorage`,
+  `userScripts`, `webNavigation`, `webRequest`, `webRequestAuthProvider` and
   `webRequestBlocking`. It also displays Firefox data collection
   declarations. It rejects other required permissions before installation.
   Permission approval alone doesn't implement every method in a namespace.
@@ -623,6 +624,12 @@ and the [reading light test](windows.md#testing-extensions).
 * `permissions.request` asks the person. What an extension got that way, its
   sites and its programs are listed under **Extensions › Access…**, where each
   can be taken back (`windows/ExtensionAccess.cpp`).
+* `userScripts` is off when an extension is installed; **Access…** has the
+  switch, as on the other systems.
+* `notifications` appear as Windows notifications with the extension's name and
+  up to two buttons. `idle` goes by the input of the whole computer and by the
+  lock of the session. `fontSettings` only gives the list of fonts; its other
+  methods return an error (`windows/ExtensionDesk.cpp`).
 * Native messaging: a program registers its manifest as the default value of
   `Software\airOS\Summit\NativeMessagingHosts\<name>`, under
   `HKEY_CURRENT_USER` or `HKEY_LOCAL_MACHINE`. Packages made for Chrome are
@@ -633,7 +640,7 @@ and the [reading light test](windows.md#testing-extensions).
   path changes.
 * There is no folder import, private access switch or local file access.
   Windows has no extension integration for downloads,
-  sidebars, notifications, browsing data, sessions, tab groups or management.
+  sidebars, browsing data, sessions, tab groups or management.
   Browser commands without a Windows implementation return an error.
   Treat the namespace table above as a guide to the shared engine. A name
   visible in JavaScript does not guarantee a Windows implementation.

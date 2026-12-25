@@ -100,23 +100,34 @@ void ExtensionAccess::forget(const std::string& extension)
     if (fPrograms.erase(extension)) save();
 }
 
-void ExtensionAccess::list(const std::string& extension, const std::vector<std::string>& installedWith, std::function<void(std::optional<std::vector<Item>>)> done)
+void ExtensionAccess::list(const std::string& extension, const std::vector<std::string>& installedWith, std::function<void(std::optional<State>)> done)
 {
     fCall({ { "op", "setHostAccess" }, { "extension", extension }, { "changes", "{}" } },
         [this, extension, installedWith, done = std::move(done)](const json& reply) {
             const auto state = ExtensionReplySucceeded(reply) ? json::parse(ExtensionField(reply, "json"), nullptr, false) : json();
             if (!state.is_object()) return done(std::nullopt);
-            std::vector<Item> items;
-            for (const auto& name : texts(state, "permissions"))
-                if (std::ranges::find(installedWith, name) == installedWith.end()) items.push_back({ Item::Kind::Permission, name, extensionPermission(name) });
+            State result;
+            auto& items = result.items;
+            const auto now = texts(state, "permissions");
+            if (state.value("userScriptsRequested", std::ranges::find(installedWith, "userScripts") != installedWith.end()))
+                result.userScripts = std::ranges::find(now, "userScripts") != now.end();
+            for (const auto& name : now)
+                if (name != "userScripts" && std::ranges::find(installedWith, name) == installedWith.end()) items.push_back({ Item::Kind::Permission, name, extensionPermission(name) });
             if (const auto granted = state.find("granted"); granted != state.end() && granted->is_array())
                 for (const auto& one : *granted)
                     if (const auto origin = one.is_object() ? one.value("origin", std::string()) : std::string(); !origin.empty())
                         items.push_back({ Item::Kind::Site, origin, L"Site: " + extensionSite(origin) });
             if (const auto known = fPrograms.find(extension); known != fPrograms.end())
                 for (const auto& [name, file] : known->second) items.push_back({ Item::Kind::Program, name, L"Program: " + extensionLine(file) });
-            done(std::move(items));
+            done(std::move(result));
         });
+}
+
+void ExtensionAccess::setUserScripts(const std::string& extension, bool on, std::function<void(bool)> done)
+{
+    const auto changes = json { { on ? "grantPermissions" : "revokePermissions", json::array({ "userScripts" }) } };
+    fCall({ { "op", "setHostAccess" }, { "extension", extension }, { "changes", changes.dump() } },
+        [done = std::move(done)](const json& reply) { if (done) done(ExtensionReplySucceeded(reply)); });
 }
 
 void ExtensionAccess::takeBack(const std::string& extension, const Item& item, std::function<void(bool)> done)

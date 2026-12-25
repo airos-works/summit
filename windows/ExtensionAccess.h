@@ -26,7 +26,13 @@ public:
         std::string value;
         std::wstring text;
     };
-    void list(const std::string& extension, const std::vector<std::string>& installedWith, std::function<void(std::optional<std::vector<Item>>)> done);
+    struct State {
+        std::vector<Item> items;
+        std::optional<bool> userScripts; // whether they run, when it asked for that
+    };
+    void list(const std::string& extension, const std::vector<std::string>& installedWith, std::function<void(std::optional<State>)> done);
+    // User scripts are off until the person turns them on (#446).
+    void setUserScripts(const std::string& extension, bool on, std::function<void(bool)> done = {});
     void takeBack(const std::string& extension, const Item&, std::function<void(bool)> done);
 
 private:
