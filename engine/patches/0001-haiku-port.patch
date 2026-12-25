@@ -8259,6 +8259,37 @@ index cc783ad74ec66b12e29a25fe75e85eaa6d389222..1d917615467d5ea23fa6046aad9dc4e9
  } // namespace WTF
  
  #endif // USE(PTHREADS)
+diff --git a/Source/WTF/wtf/text/Base64.cpp b/Source/WTF/wtf/text/Base64.cpp
+index 7ac3eb802d0ed924562c52fd5495bce103505540..1db762a1c663e94b2bcfa6f3f91da817e466180a 100644
+--- a/Source/WTF/wtf/text/Base64.cpp
++++ b/Source/WTF/wtf/text/Base64.cpp
+@@ -351,6 +351,26 @@ static std::tuple<FromBase64ShouldThrowError, size_t, size_t> fromBase64Impl(std
+             return span;
+     }();
+     auto [result, outputLength] = simdutf::base64_to_binary_safe(simdutfSpan, output, toSIMDUTFDecodeOptions(alphabet), toSIMDUTFLastChunkHandling(lastChunkHandling), decodeUpToBadChar);
++#if USE(SUMMIT)
++    // FromBase64 stops immediately when a complete quartet fills the destination.
++    // simdutf may also consume whitespace or report a bad character past that point.
++    if (outputSizeIsMaxLength == OutputSizeIsMaxLength::Yes && outputLength == output.size() && !(outputLength % 3)) {
++        if (result.error == simdutf::error_code::SUCCESS || result.error == simdutf::error_code::OUTPUT_BUFFER_TOO_SMALL) {
++            while (result.count && isASCIIWhitespace(span[result.count - 1]))
++                --result.count;
++        } else {
++            // On error the reported offset belongs to the invalid input. Recover
++            // the end of the last decoded quartet, including any embedded spaces.
++            size_t remaining = outputLength / 3 * 4;
++            size_t read = 0;
++            for (auto character : span) {
++                ++read;
++                if (!isASCIIWhitespace(character) && !--remaining)
++                    return { FromBase64ShouldThrowError::No, read, outputLength };
++            }
++        }
++    }
++#endif
+     switch (result.error) {
+     case simdutf::error_code::OUTPUT_BUFFER_TOO_SMALL:
+     case simdutf::error_code::SUCCESS:
 diff --git a/Source/WTF/wtf/text/WTFString.h b/Source/WTF/wtf/text/WTFString.h
 index 3de3f5948c5376a98d62f874ae5c12cc6a88084c..03e08d8b257fbe5a3d6a33d37221d2931aa96e21 100644
 --- a/Source/WTF/wtf/text/WTFString.h
