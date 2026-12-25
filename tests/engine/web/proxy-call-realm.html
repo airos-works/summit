@@ -1,0 +1,53 @@
+<!doctype html>
+<title>Testing the realm of proxy calls and construction</title>
+<iframe></iframe>
+<script>
+try {
+    const other = frames[0];
+    function check(condition, message) {
+        if (!condition)
+            throw new Error(message);
+    }
+    function throws(Type, operation, message) {
+        try {
+            operation();
+        } catch (error) {
+            check(Object.getPrototypeOf(error) === Type.prototype, message);
+            return;
+        }
+        throw new Error(message + " did not throw");
+    }
+    function traps() {
+        return new Proxy(function () {}, {
+            apply(target, receiver, args) { return args; },
+            construct(target, args) { return args; }
+        });
+    }
+    const remote = other.eval("(" + traps + ")()");
+    const local = traps();
+    function array(value, Type, message) {
+        check(Object.getPrototypeOf(value) === Type.prototype && value.join() === "1,2", message);
+    }
+    for (const proxy of [remote, new other.Proxy(remote, {}), remote.bind(null)]) {
+        array(proxy(1, 2), Array, "direct call");
+        array(new proxy(1, 2), Array, "construction");
+    }
+    array(other.eval("p => p(1, 2)")(local), other.Array, "iframe call");
+    array(other.eval("p => new p(1, 2)")(local), other.Array, "iframe construction");
+    array(other.Reflect.construct(local, [1, 2]), other.Array, "Reflect.construct");
+    const bad = new other.Proxy(function () {}, { apply: 1, construct: {} });
+    throws(TypeError, () => bad(), "invalid apply");
+    throws(TypeError, () => new bad(), "invalid construct");
+    const revoked = other.Proxy.revocable(function () {}, {});
+    revoked.revoke();
+    throws(TypeError, () => revoked.proxy(), "revoked call");
+    throws(TypeError, () => new revoked.proxy(), "revoked construction");
+    const primitive = new other.Proxy(function () {}, { construct() { return 1; } });
+    throws(TypeError, () => new primitive(), "invalid result");
+    const throwing = other.eval("new Proxy(function () {}, { apply() { throw new TypeError(); } })");
+    throws(other.TypeError, () => throwing(), "handler exception");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>
