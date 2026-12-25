@@ -3677,6 +3677,39 @@ index f64716150c5d2d59738431b18788b525014afa64..105e63bf95acbca8285ddf88128a25b8
      }
      // Steps 2-3: unknown era in a known calendar → undefined; unknown calendar → implementation-defined (both nullopt).
      return std::nullopt;
+diff --git a/Source/JavaScriptCore/runtime/temporal/core/DurationArithmetic.cpp b/Source/JavaScriptCore/runtime/temporal/core/DurationArithmetic.cpp
+index 0a63f39e979b38949ac3984b35301c5e2da6656c..89d2ac88db868388c07eaecdb2c33d467d2189dd 100644
+--- a/Source/JavaScriptCore/runtime/temporal/core/DurationArithmetic.cpp
++++ b/Source/JavaScriptCore/runtime/temporal/core/DurationArithmetic.cpp
+@@ -554,8 +554,15 @@ static TemporalResult<std::optional<NudgeWindow>> computeNudgeWindow(
+         if (!startResult) [[unlikely]]
+             return makeUnexpected(startResult.error());
+         auto start = *startResult;
++#if USE(SUMMIT)
++        // These are calendar dates. As in CalendarDateFromFields, check
++        // noon so that the first valid day is included. Zoned instants
++        // are checked separately in epochNanosecondsForDateAndTime.
++        if (!ISO8601::isDateTimeWithinLimits(start.year(), start.month(), start.day(), 12, 0, 0, 0, 0, 0))
++#else
+         double startDayCount = dateToDaysFrom1970(start.year(), static_cast<int>(start.month()) - 1, static_cast<int>(start.day()));
+         if (std::abs(startDayCount) > 1e8)
++#endif
+             return makeUnexpected(rangeError("date is outside the representable range"_s));
+         auto startNsResult = epochNanosecondsForDateAndTime(start, isoTime, timeZone);
+         if (!startNsResult)
+@@ -567,8 +574,12 @@ static TemporalResult<std::optional<NudgeWindow>> computeNudgeWindow(
+     if (!endResult) [[unlikely]]
+         return makeUnexpected(endResult.error());
+     auto end = *endResult;
++#if USE(SUMMIT)
++    if (!ISO8601::isDateTimeWithinLimits(end.year(), end.month(), end.day(), 12, 0, 0, 0, 0, 0))
++#else
+     double endDayCount = dateToDaysFrom1970(end.year(), static_cast<int>(end.month()) - 1, static_cast<int>(end.day()));
+     if (std::abs(endDayCount) > 1e8)
++#endif
+         return makeUnexpected(rangeError("date is outside the representable range"_s));
+     // Steps 10-12: CombineISODateAndTimeRecord (step 10) + GetUTCEpochNanoseconds/GetEpochNanosecondsFor
+     //              (steps 11/12) fused into epochNanosecondsForDateAndTime — avoids an intermediate endDateTime record.
 diff --git a/Source/JavaScriptCore/wasm/WasmMemory.cpp b/Source/JavaScriptCore/wasm/WasmMemory.cpp
 index 41b5fdccf02664e909e289619d220b877e88f1e2..d2a7f17a040194570c72d9825a9015a65ad222b6 100644
 --- a/Source/JavaScriptCore/wasm/WasmMemory.cpp
