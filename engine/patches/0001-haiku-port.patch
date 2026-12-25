@@ -3505,6 +3505,24 @@ index eb166c4b626aba5d3e0c12b6d926032b920ea3a0..f355b817ec9bdeb9b4f0f35e8fdf0b55
  
      // Step 12: Let largestUnit be DefaultTemporalLargestUnit(duration).
      auto largestUnit = TemporalCore::largestSubduration(m_duration);
+diff --git a/Source/JavaScriptCore/runtime/TemporalPlainDateTime.cpp b/Source/JavaScriptCore/runtime/TemporalPlainDateTime.cpp
+index 6cba6607cac25050d032f96a091221ff1b111c89..2437a2eb456f448491397d0832a4e4c951f456ed 100644
+--- a/Source/JavaScriptCore/runtime/TemporalPlainDateTime.cpp
++++ b/Source/JavaScriptCore/runtime/TemporalPlainDateTime.cpp
+@@ -194,7 +194,13 @@ TemporalPlainDateTime* TemporalPlainDateTime::from(JSGlobalObject* globalObject,
+             toTemporalOverflow(globalObject, optionsValue);
+             RETURN_IF_EXCEPTION(scope, { });
+             auto* pd = uncheckedDowncast<TemporalPlainDate>(itemValue);
++#if USE(SUMMIT)
++            // The first representable PlainDate starts before the first
++            // representable PlainDateTime, so midnight needs a range check.
++            return createTemporalDateTime(globalObject, pd->plainDate(), { }, pd->calendarID());
++#else
+             return TemporalPlainDateTime::create(vm, globalObject->plainDateTimeStructure(), pd->plainDate(), { }, pd->calendarID());
++#endif
+         }
+         if (itemValue.inherits<TemporalZonedDateTime>()) {
+             // Step 2.b.i: GetISODateTimeFor FIRST (before options — spec step order).
 diff --git a/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp b/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp
 index 646ee216906a26a7db949ed6cf7c481706af6296..9943692a6618e01b34f2fc41ffdb6c906d1301f1 100644
 --- a/Source/JavaScriptCore/runtime/TemporalPlainDateTimePrototype.cpp
