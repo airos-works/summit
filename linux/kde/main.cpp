@@ -842,6 +842,7 @@ int main(int argc, char** argv)
     app.installEventFilter(colors);
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
+    Browser::shared().fontFamilies = summit::kde::FontFamilies;
     Browser::shared().preferencesOpener = [](const std::string& page) { summit::kde::showPreferences(activeWindow(), page); };
     // Safe Mode's Restore Last Session (#628).
     Browser::shared().sessionWindowsOpener = [](const std::vector<summit::WindowSession>& session) { openSessionWindows(session); };

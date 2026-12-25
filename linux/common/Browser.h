@@ -1521,6 +1521,9 @@ public:
     // "privacy"; the command palette's settings rows, #631; see
     // preferencesPage).
     std::function<void(const std::string& page)> preferencesOpener;
+    // The names of the desktop's font families, sorted, each once (the shells
+    // set it).
+    std::function<std::vector<std::string>()> fontFamilies;
     // Dismiss the initiating settings dialog when the sign-in tab is ready.
     std::function<void()> syncSignInReady;
     // Called whenever a window is made (the KDE interface leaves running

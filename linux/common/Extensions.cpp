@@ -92,7 +92,7 @@ enum : int {
     OpenTab = 1, CloseTabs, ActivateTab, NavigateTab, ReloadTab, GoBack, GoForward, OpenWindow, CloseWindow,
     FocusWindow, SetWindowState, MoveTab, SetZoom, SetPinned, SetWindowFrame, History, Bookmarks, Search,
     BrowsingData, Sessions, DiscardTab, SetReader, DetectLanguage, Sidebar, DownloadsUI, DevTools, TabGroups, Favicon,
-    Management, Tabs, ExtensionUI
+    Management, Tabs, ExtensionUI, Namespace
 };
 }
 static_assert(kBrowserCommand == 2002936685);
@@ -3382,6 +3382,18 @@ void Extensions::browserCommand(const json& fields)
         // tools window to host extensions' pages; Summit on Linux has none, so a
         // devtools_page is never opened and any command is refused at once.
         respond("B_NOT_SUPPORTED", { }, "Summit on Linux has no developer tools window for extensions");
+        return;
+    case command::Namespace:
+        // The desktop's fonts, by name (chrome.fontSettings). Dark Reader's
+        // popup waits for this list before it shows anything (#1045).
+        if (Text(fields, "namespace") == "fontSettings" && Text(fields, "method") == "getFontList" && fBrowser.fontFamilies) {
+            json list = json::array();
+            for (const auto& family : fBrowser.fontFamilies())
+                list.push_back({ { "fontId", family }, { "displayName", family } });
+            respond("B_OK", { }, { }, list.dump(-1, ' ', false, json::error_handler_t::replace));
+            return;
+        }
+        respond("B_NOT_SUPPORTED", { }, "not supported on Linux yet");
         return;
     case command::ExtensionUI: {
         auto method = Text(fields, "method");

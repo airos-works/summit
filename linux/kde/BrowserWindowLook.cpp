@@ -33,6 +33,22 @@ using summit::desktop::Tab;
 
 namespace summit::kde {
 
+std::vector<std::string> FontFamilies()
+{
+    std::vector<std::string> names;
+    for (const QString& family : QFontDatabase::families()) {
+        if (QFontDatabase::isPrivateFamily(family))
+            continue;
+        // A family of several foundries is "Nimbus Sans [urw]" to Qt; pages
+        // and extensions know it as "Nimbus Sans".
+        const auto foundry = family.endsWith(QLatin1Char(']')) ? family.lastIndexOf(QStringLiteral(" [")) : -1;
+        names.push_back((foundry > 0 ? family.left(foundry) : family).toStdString());
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
 namespace {
 
 Browser& browser()
@@ -143,10 +159,9 @@ void BrowserWindow::showTweaksPanel()
     fontRow->addWidget(new QLabel(QStringLiteral("Font:"), panel));
     auto* font = new QComboBox(panel);
     font->addItem(QStringLiteral("The page's own"));
-    QStringList families = QFontDatabase::families();
-    families.removeDuplicates();
-    for (int i = 0; i < families.size() && i < 400; ++i)
-        font->addItem(families[i]);
+    const auto families = FontFamilies();
+    for (size_t i = 0; i < families.size() && i < 400; ++i)
+        font->addItem(qt(families[i]));
     if (!tweak.font.empty())
         font->setCurrentIndex(std::max(0, font->findText(qt(tweak.font))));
     font->setEnabled(saved);

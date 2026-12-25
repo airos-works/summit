@@ -204,6 +204,7 @@ void Startup(GApplication* application, gpointer)
         follow(style, nullptr, nullptr);
         g_signal_connect(style, "notify::dark", G_CALLBACK(follow), nullptr);
     }
+    Browser::shared().fontFamilies = summit::gnome::FontFamilies;
     Browser::shared().preferencesOpener = [application](const std::string& page) { ShowPreferences(GTK_APPLICATION(application), page); };
     // Safe Mode's Restore Last Session (#628).
     Browser::shared().sessionWindowsOpener = [application](const std::vector<summit::WindowSession>& session) {

@@ -26,5 +26,7 @@ come back in `DispatchHistoryEventHaiku`, so no new IPC messages
 Not provided: `webAuthenticationProxy`, `printerProvider`, `gcm`, `instanceID`,
 `ttsEngine`, `accessibilityFeatures`, Firefox's `pkcs11`.
 
-Linux and Android answer the NAMESPACE browser command with B_NOT_SUPPORTED
+Linux answers `fontSettings.getFontList` with the desktop's fonts: Dark
+Reader's popup stays at "Loading, please wait" until it has that list. For the
+rest Linux and Android answer the NAMESPACE browser command with B_NOT_SUPPORTED
 (Linux and Android answer `topSites`, which is part of HISTORY).

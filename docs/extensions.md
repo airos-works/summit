@@ -507,9 +507,11 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   their events, and each tab's `groupId`).
 - **Refused with an error extensions can catch:** the sidebar and
   `sidePanel`, developer tools pages, `contextualIdentities` (Firefox's
-  "containers disabled" error), `tabs.hide`/`show` and split views, `commands.openShortcutSettings`, and the browser-answered namespaces
-  of #393-#395 (`readingList`, `power`, `system.*`, `fontSettings`,
-  `browserSettings`, `contentSettings`).
+  "containers disabled" error), `tabs.hide`/`show` and split views,
+  `commands.openShortcutSettings`, and the browser-answered namespaces of
+  #393-#395 (`readingList`, `power`, `system.*`, `fontSettings`,
+  `browserSettings`, `contentSettings`). One call of these works:
+  `fontSettings.getFontList` gives the names of the desktop's fonts.
 - GNOME and KDE apply global and per-window extension colours to the toolbar,
   address field and tab bar. A packaged frame image is drawn behind the tabs.
   Resetting restores the inherited or system appearance.

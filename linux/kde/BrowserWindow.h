@@ -41,6 +41,9 @@ class QToolButton;
 
 namespace summit::kde {
 
+// The names of the desktop's font families as CSS takes them, sorted, each once.
+std::vector<std::string> FontFamilies();
+
 class ThemeTabBar;
 class GroupButton;
 

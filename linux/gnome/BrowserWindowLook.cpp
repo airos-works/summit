@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <pango/pangocairo.h>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,20 @@ using summit::desktop::MediaCard;
 using summit::desktop::Tab;
 
 namespace summit::gnome {
+
+std::vector<std::string> FontFamilies()
+{
+    PangoFontFamily** families = nullptr;
+    int count = 0;
+    pango_font_map_list_families(pango_cairo_font_map_get_default(), &families, &count);
+    std::vector<std::string> names;
+    for (int i = 0; i < count; ++i)
+        names.emplace_back(pango_font_family_get_name(families[i]));
+    g_free(families);
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
 
 namespace {
 
@@ -296,17 +311,9 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     auto* fonts = gtk_string_list_new(nullptr);
     gtk_string_list_append(fonts, "The page's own");
     {
-        PangoFontFamily** families = nullptr;
-        int count = 0;
-        pango_context_list_families(gtk_widget_get_pango_context(fWindow), &families, &count);
-        std::vector<std::string> names;
-        for (int i = 0; i < count && names.size() < 400; ++i)
-            names.emplace_back(pango_font_family_get_name(families[i]));
-        g_free(families);
-        std::sort(names.begin(), names.end());
-        names.erase(std::unique(names.begin(), names.end()), names.end());
-        for (const auto& name : names)
-            gtk_string_list_append(fonts, name.c_str());
+        const auto names = FontFamilies();
+        for (size_t i = 0; i < names.size() && i < 400; ++i)
+            gtk_string_list_append(fonts, names[i].c_str());
     }
     auto* font = adw_combo_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(font), "Font");

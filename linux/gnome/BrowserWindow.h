@@ -9,6 +9,9 @@
 
 namespace summit::gnome {
 
+// The names of the desktop's font families, sorted, each once.
+std::vector<std::string> FontFamilies();
+
 class BrowserWindow final : public summit::desktop::WindowDelegate {
 public:
     // A window with no tabs yet (the caller opens them on window()).
