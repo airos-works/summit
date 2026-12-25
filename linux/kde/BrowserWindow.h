@@ -202,7 +202,8 @@ public:
     bool showOptionMenu(summit::desktop::Tab&, WebKitOptionMenu*, const WebKitRectangle&) override;
     bool showContextMenu(summit::desktop::ContextMenuInfo&) override;
     bool showColorChooser(summit::desktop::Tab&, WebKitColorChooserRequest*) override;
-    bool authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void authenticate(summit::desktop::Tab&, WebKitAuthenticationRequest*) override;
+    void signInHidden(WebKitAuthenticationRequest*) override;
     void offerToSavePassword(const summit::desktop::PasswordSaveOffer&) override;
     void focusAddressField() override;
     bool windowIsActive() const override;

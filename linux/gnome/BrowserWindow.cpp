@@ -4658,22 +4658,6 @@ void BrowserWindow::tabRemoving(Tab& tab)
 {
     tabCardRemoved(tab);
     updateSidebarRowsSoon();
-    // Its sign-in question goes with it; that of a tab which moves to another
-    // window (the model has let go of it) waits for its answer.
-    if (fModel->indexOf(tab)) {
-        GListModel* dialogs = adw_application_window_get_dialogs(ADW_APPLICATION_WINDOW(fWindow));
-        for (guint i = g_list_model_get_n_items(dialogs); i--;) {
-            auto* dialog = static_cast<AdwDialog*>(g_list_model_get_item(dialogs, i));
-            const auto* asking = static_cast<const uint64_t*>(g_object_get_data(G_OBJECT(dialog), "summit-asking-tab"));
-            if (asking && *asking == tab.id()) {
-                // Nobody said no.
-                g_object_set_data(static_cast<GObject*>(g_object_get_data(G_OBJECT(dialog), "summit-request")), "summit-withdrawn", GINT_TO_POINTER(1));
-                adw_dialog_force_close(dialog);
-            }
-            g_object_unref(dialog);
-        }
-        g_object_unref(dialogs);
-    }
     // Moved to another window by its tab bar: the page is gone from here.
     if (gAdoptedContainer && tabContainer(tab) == gAdoptedContainer) {
         tab.interfaceData = nullptr;
@@ -6205,7 +6189,7 @@ bool BrowserWindow::showColorChooser(Tab&, WebKitColorChooserRequest* request)
     return true;
 }
 
-bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
+void BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
 {
     std::string host = webkit_authentication_request_get_host(request);
     const char* realm = webkit_authentication_request_get_realm(request);
@@ -6221,6 +6205,8 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     auto* user = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(user), "User Name");
+    // The keyring fills in both fields: Enter signs in from here too.
+    gtk_entry_set_activates_default(GTK_ENTRY(user), TRUE);
     NameField(user, "User Name");
     auto* password = gtk_password_entry_new();
     gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY(password), TRUE);
@@ -6247,6 +6233,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
         summit::desktop::LookUpSignIn(*signIn, [dialog, user, password, remember, failed = asked.failed](const std::string& name, const std::string& secret) {
             if (!name.empty() && !*gtk_editable_get_text(GTK_EDITABLE(password))) {
                 gtk_editable_set_text(GTK_EDITABLE(user), name.c_str());
+                gtk_editable_select_region(GTK_EDITABLE(user), 0, -1); // Another name is typed over it.
                 // Not a password that was just refused.
                 if (!failed)
                     gtk_editable_set_text(GTK_EDITABLE(password), secret.c_str());
@@ -6264,8 +6251,10 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     g_object_set_data(G_OBJECT(dialog), "summit-password", password);
     g_object_set_data(G_OBJECT(dialog), "summit-remember", remember);
     g_object_set_data_full(G_OBJECT(dialog), "summit-request", g_object_ref(request), g_object_unref);
-    g_object_set_data_full(G_OBJECT(dialog), "summit-asking-tab", new uint64_t(tab.id()), [](gpointer data) { delete static_cast<uint64_t*>(data); });
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, gpointer) {
+        // The answer goes nowhere now.
+        if (g_object_get_data(G_OBJECT(dialog), "summit-hidden"))
+            return;
         auto* request = WEBKIT_AUTHENTICATION_REQUEST(g_object_get_data(G_OBJECT(dialog), "summit-request"));
         if (g_strcmp0(response, "sign-in")) {
             Browser::shared().cancelSignIn(request);
@@ -6281,10 +6270,29 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
             summit::desktop::SaveSignIn(*signIn, { }, { });
         Browser::shared().signIn(request, gtk_editable_get_text(GTK_EDITABLE(user)), gtk_editable_get_text(GTK_EDITABLE(password)));
     }), nullptr);
-    // The page went before an answer.
-    g_signal_connect_object(request, "cancelled", G_CALLBACK(adw_dialog_force_close), dialog, G_CONNECT_SWAPPED);
+    // A click or Enter meant for the page answers nothing.
+    for (const char* response : { "sign-in", "cancel" })
+        adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, FALSE);
+    g_timeout_add_full(G_PRIORITY_DEFAULT, summit::desktop::kPromptSettles, [](gpointer dialog) -> gboolean {
+        for (const char* response : { "sign-in", "cancel" })
+            adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, TRUE);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(dialog), g_object_unref);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
-    return true;
+}
+
+void BrowserWindow::signInHidden(WebKitAuthenticationRequest* request)
+{
+    GListModel* dialogs = adw_application_window_get_dialogs(ADW_APPLICATION_WINDOW(fWindow));
+    for (guint i = g_list_model_get_n_items(dialogs); i--;) {
+        auto* dialog = static_cast<AdwDialog*>(g_list_model_get_item(dialogs, i));
+        if (g_object_get_data(G_OBJECT(dialog), "summit-request") == request) {
+            g_object_set_data(G_OBJECT(dialog), "summit-hidden", GINT_TO_POINTER(1));
+            adw_dialog_force_close(dialog);
+        }
+        g_object_unref(dialog);
+    }
+    g_object_unref(dialogs);
 }
 
 void BrowserWindow::showHistoryList(GtkWidget* button)

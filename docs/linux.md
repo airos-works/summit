@@ -1417,6 +1417,15 @@ A site's question for a permission belongs to its tab (`Browser::updatePrompts`,
 otherwise. When the page goes, the answer is no and nothing is kept. Its buttons
 take no answer for the first half second (`kPromptSettles`).
 
+The question for a server's or proxy's name and password does the same
+(`SignInQuestion`, #1022). libsoup gives an answer to all tabs that wait for the
+same server and realm; their questions then go unasked. The engine has six
+connections to a server, and each page that asks keeps one. A seventh tab
+never gets as far as asking, so after two seconds it shows the question of
+another one of the same session, if its own page comes from that very server
+and the address bar says so (`Browser::waitsBehind`). Cancel shows the site's own page about it, as other browsers do; a
+proxy's Cancel is described under Proxies.
+
 ## Memory Saver (#735)
 
 `linux/common/MemorySaver.cpp` gives core's `MemorySaver.h` the tabs and the

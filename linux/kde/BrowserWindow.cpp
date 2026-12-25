@@ -4381,18 +4381,6 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
 void BrowserWindow::tabRemoving(Tab& tab)
 {
     tabCardRemoved(tab);
-    // Its sign-in question goes with it; that of a tab which moves to another
-    // window (the model has let go of it) waits for its answer.
-    if (m_model->indexOf(tab)) {
-        for (auto* dialog : findChildren<QDialog*>(Qt::FindDirectChildrenOnly)) {
-            const auto asking = dialog->property("summitAskingTab");
-            if (asking.isValid() && asking.toULongLong() == tab.id()) {
-                // Nobody said no.
-                g_object_set_data(static_cast<GObject*>(dialog->property("summitRequest").value<void*>()), "summit-withdrawn", GINT_TO_POINTER(1));
-                dialog->reject();
-            }
-        }
-    }
     // A tile's page goes with its tab.
     if (auto* page = pageWidget(tab); page && page->parentWidget() == m_tiles)
         delete page;
@@ -6394,7 +6382,7 @@ bool BrowserWindow::showColorChooser(Tab&, WebKitColorChooserRequest* request)
     return true;
 }
 
-bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
+void BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
 {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -6443,6 +6431,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
             if (!dialog || name.empty() || !password->text().isEmpty())
                 return;
             user->setText(QString::fromStdString(name));
+            user->selectAll(); // Another name is typed over it.
             // Not a password that was just refused.
             if (!failed)
                 password->setText(QString::fromStdString(secret));
@@ -6456,12 +6445,12 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     g_object_ref(request);
-    gulong cancelledId = g_signal_connect_swapped(request, "cancelled", G_CALLBACK(+[](QDialog* dialog) { dialog->reject(); }), dialog);
-    dialog->setProperty("summitAskingTab", qulonglong(tab.id()));
     dialog->setProperty("summitRequest", QVariant::fromValue(static_cast<void*>(request)));
-    connect(dialog, &QDialog::finished, this, [request, user, password, cancelledId, remember, saved, signIn](int result) {
-        g_signal_handler_disconnect(request, cancelledId);
-        if (result == QDialog::Accepted) {
+    connect(dialog, &QDialog::finished, this, [dialog, request, user, password, remember, saved, signIn](int result) {
+        // Hidden: the answer goes nowhere now.
+        if (dialog->property("summitHidden").toBool())
+            ;
+        else if (result == QDialog::Accepted) {
             if (remember && remember->isChecked())
                 summit::desktop::SaveSignInWhenAccepted(request, signIn, user->text().toStdString(), password->text().toStdString());
             else if (remember && *saved)
@@ -6471,8 +6460,20 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
             Browser::shared().cancelSignIn(request);
         g_object_unref(request);
     });
+    // A click or key meant for the page answers nothing.
+    buttons->setEnabled(false);
+    QTimer::singleShot(summit::desktop::kPromptSettles, buttons, [buttons] { buttons->setEnabled(true); });
     dialog->open();
-    return true;
+}
+
+void BrowserWindow::signInHidden(WebKitAuthenticationRequest* request)
+{
+    for (auto* dialog : findChildren<QDialog*>(Qt::FindDirectChildrenOnly)) {
+        if (dialog->property("summitRequest").value<void*>() != request)
+            continue;
+        dialog->setProperty("summitHidden", true);
+        dialog->reject();
+    }
 }
 
 namespace {

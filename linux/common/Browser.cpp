@@ -4878,7 +4878,37 @@ void Browser::refreshNetworkSettings()
 // The session whose page a sign-in dialog is for.
 static constexpr const char* kAskingSession = "summit-session";
 static constexpr const char* kAskingTab = "summit-tab";
-static constexpr const char* kWithdrawn = "summit-withdrawn";
+
+// The sign-in questions that another tab's answer settled. WebKit cancels a
+// request that is let go without an answer, and libsoup then forgets the
+// sign-in for the whole server, so that the next page would ask again. The
+// session has them: they go when it ends, or when its sign-ins are cleared.
+static constexpr const char* kServedSignIns = "summit-served-sign-ins";
+using ServedSignIns = std::vector<std::shared_ptr<WebKitAuthenticationRequest>>;
+
+static void KeepServedSignIn(const std::shared_ptr<WebKitAuthenticationRequest>& request)
+{
+    auto* session = static_cast<GObject*>(g_object_get_data(G_OBJECT(request.get()), kAskingSession));
+    if (!session)
+        return;
+    auto* served = static_cast<ServedSignIns*>(g_object_get_data(session, kServedSignIns));
+    if (!served) {
+        served = new ServedSignIns;
+        g_object_set_data_full(session, kServedSignIns, served, [](gpointer data) { delete static_cast<ServedSignIns*>(data); });
+    }
+    served->push_back(request);
+    // It would keep the session alive.
+    g_object_set_data(G_OBJECT(request.get()), kAskingSession, nullptr);
+}
+
+// Empty: every site's.
+static void DropServedSignIns(WebKitNetworkSession* session, const std::string& site = { })
+{
+    if (auto* served = static_cast<ServedSignIns*>(g_object_get_data(G_OBJECT(session), kServedSignIns)))
+        std::erase_if(*served, [&](const auto& request) {
+            return site.empty() || summit::RegistrableDomain(webkit_authentication_request_get_host(request.get())) == site;
+        });
+}
 
 // Summit's own requests go the way of the profile's pages.
 void Browser::giveOwnRequestWay()
@@ -4958,6 +4988,7 @@ summit::httpsignin::Request Browser::signInRequest(WebKitAuthenticationRequest* 
 
 void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& user, const std::string& password)
 {
+    signInClosed(request);
     auto* session = static_cast<WebKitNetworkSession*>(g_object_get_data(G_OBJECT(request), kAskingSession));
     if (session && webkit_authentication_request_is_for_proxy(request)) {
         // Summit's own requests get it once the page has come with it: a wrong
@@ -4978,6 +5009,39 @@ void Browser::signIn(WebKitAuthenticationRequest* request, const std::string& us
         tab->fProxyAnswer = Tab::ProxyAnswer { { WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)), g_object_unref }, credential, summit::linkprivacy::HostOf(uri ? uri : "") };
     }
     webkit_authentication_request_authenticate(request, credential.get());
+    dropSignIns([request](const SignInQuestion& question) { return question.request.get() == request; });
+}
+
+void Browser::signInClosed(WebKitAuthenticationRequest* request)
+{
+    for (auto& question : fSignIns) {
+        if (question->request.get() != request)
+            continue;
+        // A page in front that showed it has a connection soon, and asks itself.
+        if (question->shownIn)
+            for (const auto& tab : question->shownIn->fTabs)
+                if (tab.get() != question->tab && question->shownIn->onScreen(*tab))
+                    tab->fLoadStartedAt = g_get_monotonic_time();
+        question->shownIn = nullptr;
+    }
+}
+
+void Browser::dropSignIns(const std::function<bool(const SignInQuestion&)>& gone)
+{
+    std::vector<std::unique_ptr<SignInQuestion>> dropped;
+    for (auto it = fSignIns.begin(); it != fSignIns.end();) {
+        if (gone(**it)) {
+            dropped.push_back(std::move(*it));
+            it = fSignIns.erase(it);
+        } else
+            ++it;
+    }
+    if (dropped.empty())
+        return;
+    for (auto& question : dropped)
+        if (question->shownIn && question->shownIn->fDelegate)
+            question->shownIn->fDelegate->signInHidden(question->request.get());
+    updatePrompts();
 }
 
 // The engine says "authenticated" at the end of the load that asked. When
@@ -5013,10 +5077,13 @@ void Browser::proveProxyAnswer(Tab& tab)
 
 void Browser::cancelSignIn(WebKitAuthenticationRequest* request)
 {
-    // The page that asked is gone (another address, or http after https did
-    // not answer): nobody said no.
-    if (g_object_get_data(G_OBJECT(request), kWithdrawn))
+    signInClosed(request);
+    if (!webkit_authentication_request_is_for_proxy(request)) {
+        // The site's own page about it shows, as in other browsers.
+        webkit_authentication_request_authenticate(request, nullptr);
+        dropSignIns([request](const SignInQuestion& question) { return question.request.get() == request; });
         return;
+    }
     webkit_authentication_request_cancel(request);
     const auto* id = static_cast<const uint64_t*>(g_object_get_data(G_OBJECT(request), kAskingTab));
     auto* tab = id ? findTab(*id) : nullptr;
@@ -8428,22 +8495,85 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     updatePrompts();
 }
 
+// The engine has a few connections to a server, and a page that asks for a
+// sign-in keeps its own. With enough of them behind it, the page in front never
+// gets as far as asking: it shows the question of one of them. Only a page that
+// comes from that very server, as the address bar says too, and only in the
+// same session.
+const Tab* Browser::waitsBehind(const Window& window, const SignInQuestion& question)
+{
+    auto* request = question.request.get();
+    if (webkit_authentication_request_is_for_proxy(request))
+        return nullptr;
+    auto fromItsServer = [request](const std::string& address) {
+        const auto flags = static_cast<GUriFlags>(G_URI_FLAGS_ENCODED | G_URI_FLAGS_SCHEME_NORMALIZE); // The latter gives the scheme's port.
+        g_autoptr(GUri) url = g_uri_parse(address.c_str(), flags, nullptr);
+        if (!url || !g_uri_get_host(url))
+            return false;
+        auto* asks = webkit_authentication_request_get_security_origin(request);
+        const bool same = !g_strcmp0(g_uri_get_scheme(url), webkit_security_origin_get_protocol(asks))
+            && !g_ascii_strcasecmp(g_uri_get_host(url), webkit_authentication_request_get_host(request))
+            && g_uri_get_port(url) == static_cast<int>(webkit_authentication_request_get_port(request));
+        webkit_security_origin_unref(asks);
+        return same;
+    };
+    for (const auto& tab : window.fTabs) {
+        if (tab.get() == question.tab || !tab->fView || !tab->fLoading || tab->fCommitted || tab->fAsked || !window.onScreen(*tab)
+            || session(*tab) != session(*question.tab))
+            continue;
+        const char* uri = webkit_web_view_get_uri(tab->fView);
+        if (uri && fromItsServer(uri) && fromItsServer(tab->entering() ? tab->fAddress.EnteredAddress() : tab->fUrl))
+            return tab.get();
+    }
+    return nullptr;
+}
+
 void Browser::updatePrompts()
 {
     // (A link preview's page is on screen, though in no tab.)
-    auto visible = [](const PermissionPrompt& prompt) {
+    auto visible = [](const auto& prompt) {
         const Window& window = prompt.tab->window();
         return window.onScreen(*prompt.tab) || prompt.tab == window.fPreview.get();
     };
     for (auto& prompt : fPrompts)
         if (prompt->shownIn && !visible(*prompt))
             hidePrompts(*prompt->tab);
+    for (auto& question : fSignIns)
+        if (question->shownIn && !(visible(*question) && &question->tab->window() == question->shownIn) && !waitsBehind(*question->shownIn, *question))
+            hidePrompts(*question->tab);
     for (auto& window : fWindows) {
         auto here = [&](auto& prompt) { return prompt->shownIn == window.get(); };
-        if (!window->fDelegate || std::any_of(fPrompts.begin(), fPrompts.end(), here))
+        if (!window->fDelegate || std::any_of(fPrompts.begin(), fPrompts.end(), here) || std::any_of(fSignIns.begin(), fSignIns.end(), here))
             continue;
-        auto next = std::find_if(fPrompts.begin(), fPrompts.end(),
-            [&](auto& prompt) { return !prompt->shownIn && &prompt->tab->window() == window.get() && visible(*prompt); });
+        auto waits = [&](auto& prompt) { return !prompt->shownIn && &prompt->tab->window() == window.get() && visible(*prompt); };
+        // Without the sign-in the page does not come: it goes first.
+        if (auto question = std::find_if(fSignIns.begin(), fSignIns.end(), waits); question != fSignIns.end()) {
+            (*question)->shownIn = window.get();
+            window->fDelegate->authenticate(*(*question)->tab, (*question)->request.get());
+            continue;
+        }
+        const Tab* behind = nullptr;
+        auto question = std::find_if(fSignIns.begin(), fSignIns.end(), [&](auto& question) {
+            return !question->shownIn && (behind = waitsBehind(*window, *question));
+        });
+        if (question != fSignIns.end()) {
+            // Usually its own question comes in a moment.
+            static constexpr gint64 patience = 2 * G_USEC_PER_SEC;
+            if (const gint64 left = behind->fLoadStartedAt + patience - g_get_monotonic_time(); left > 0) {
+                if (!fPromptsSource)
+                    fPromptsSource = g_timeout_add(static_cast<guint>(left / 1000 + 1), +[](gpointer data) -> gboolean {
+                        auto* browser = static_cast<Browser*>(data);
+                        browser->fPromptsSource = 0;
+                        browser->updatePrompts();
+                        return G_SOURCE_REMOVE;
+                    }, this);
+            } else {
+                (*question)->shownIn = window.get();
+                window->fDelegate->authenticate(*(*question)->tab, (*question)->request.get());
+                continue;
+            }
+        }
+        auto next = std::find_if(fPrompts.begin(), fPrompts.end(), waits);
         if (next == fPrompts.end())
             continue;
         (*next)->shownIn = window.get();
@@ -8459,19 +8589,38 @@ void Browser::hidePrompts(const Tab& tab)
         if (Window* window = std::exchange(prompt->shownIn, nullptr); window && window->fDelegate)
             window->fDelegate->permissionPromptCancelled(*prompt);
     }
+    for (auto& question : fSignIns) {
+        if (question->tab != &tab)
+            continue;
+        if (Window* window = std::exchange(question->shownIn, nullptr); window && window->fDelegate)
+            window->fDelegate->signInHidden(question->request.get());
+    }
 }
 
-void Browser::refusePrompts(const Tab& tab)
+void Browser::refusePrompts(const Tab& tab, bool committed)
 {
     hidePrompts(tab);
-    if (!std::erase_if(fPrompts, [&](auto& prompt) {
-            if (prompt->tab != &tab)
-                return false;
-            webkit_permission_request_deny(prompt->request);
-            g_object_unref(prompt->request);
-            return true;
-        }))
-        return;
+    // WebKit withdraws only the question of the page itself.
+    std::vector<std::unique_ptr<SignInQuestion>> signIns;
+    for (auto it = fSignIns.begin(); it != fSignIns.end();) {
+        if ((*it)->tab == &tab && committed && !(*it)->ofPart) {
+            KeepServedSignIn((*it)->request);
+            it = fSignIns.erase(it);
+        } else if ((*it)->tab == &tab) {
+            signIns.push_back(std::move(*it));
+            it = fSignIns.erase(it);
+        } else
+            ++it;
+    }
+    for (auto& question : signIns)
+        webkit_authentication_request_cancel(question->request.get());
+    std::erase_if(fPrompts, [&](auto& prompt) {
+        if (prompt->tab != &tab)
+            return false;
+        webkit_permission_request_deny(prompt->request);
+        g_object_unref(prompt->request);
+        return true;
+    });
     updatePrompts();
 }
 
@@ -8624,11 +8773,15 @@ void Browser::configurePage(Tab& tab)
             // CNAME uncloaking's hosts are looked for once a load started (#484).
             summit::ContentBlockerService::Shared().PageLoadStarted();
             tab->fLoading = true;
+            tab->fLoadStartedAt = g_get_monotonic_time();
+            tab->fAsked = false;
             tab->fProxyAttempt = nullptr;
             // The engine's http after https, for one.
             if (tab->fProxyAnswer)
                 tab->fProxyAnswer->restarted = true;
             tab->fCommitted = false;
+            if (!browser.fSignIns.empty())
+                browser.updatePrompts();
             tab->fStoppedUnshown = false;
             if (const bool entered = tab->entering(); tab->fAddress.Started(), entered != tab->entering())
                 changes |= AddressChanged;
@@ -8652,10 +8805,7 @@ void Browser::configurePage(Tab& tab)
             // The page that shows from now on.
             tab->fCommitted = true;
             tab->fNetworkAnswers.clear();
-            browser.refusePrompts(*tab);
-            // WebKit withdraws only the question of the page itself.
-            if (const auto question = std::exchange(tab->fPageQuestion, nullptr))
-                webkit_authentication_request_cancel(question.get());
+            browser.refusePrompts(*tab, true);
             tab->fHttpsOnlyRounds.Reset();
             {
                 const bool entered = tab->entering();
@@ -8717,6 +8867,13 @@ void Browser::configurePage(Tab& tab)
         }
         case WEBKIT_LOAD_FINISHED: {
             tab->fLoading = false;
+            // A load that ended without a page of its own, as a download's.
+            for (const auto& question : browser.fSignIns)
+                if (question->tab == tab && !question->ofPart)
+                    KeepServedSignIn(question->request);
+            browser.dropSignIns([tab](const SignInQuestion& question) { return question.tab == tab && !question.ofPart; });
+            if (!browser.fSignIns.empty())
+                browser.updatePrompts(); // one of another tab may have shown here
             browser.proveProxyAnswer(*tab);
             tab->fLoadStart = summit::LoadStart::Page;
             tab->fProgress = 1;
@@ -9056,16 +9213,19 @@ void Browser::configurePage(Tab& tab)
             webkit_authentication_request_authenticate(request, nullptr);
             return TRUE;
         }
-        auto* delegate = tab->window().delegate();
+        if (!tab->window().delegate())
+            return FALSE;
         g_object_set_data_full(G_OBJECT(request), kAskingSession, g_object_ref(Browser::shared().session(*tab)), g_object_unref);
         g_object_set_data_full(G_OBJECT(request), kAskingTab, new uint64_t(tab->id()), [](gpointer data) { delete static_cast<uint64_t*>(data); });
-        // Before the dialog's own handler, which closes it as Cancel does.
+        // The page went before an answer.
         g_signal_connect(request, "cancelled", G_CALLBACK(+[](WebKitAuthenticationRequest* request, gpointer) {
-            g_object_set_data(G_OBJECT(request), kWithdrawn, GINT_TO_POINTER(1));
+            Browser::shared().dropSignIns([request](const SignInQuestion& question) { return question.request.get() == request; });
         }), nullptr);
-        if (!delegate || !delegate->authenticate(*tab, request))
-            return FALSE;
-        tab->fPageQuestion = tab->fCommitted ? std::shared_ptr<WebKitAuthenticationRequest>(WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)), g_object_unref) : nullptr;
+        auto& browser = Browser::shared();
+        tab->fAsked = tab->fAsked || !tab->fCommitted;
+        browser.fSignIns.push_back(std::make_unique<SignInQuestion>(SignInQuestion {
+            tab, { WEBKIT_AUTHENTICATION_REQUEST(g_object_ref(request)), g_object_unref }, tab->fCommitted }));
+        browser.updatePrompts();
         return TRUE;
     }));
     connect("context-menu", G_CALLBACK(+[](WebKitWebView*, WebKitContextMenu* menu, WebKitHitTestResult* hit, Tab* tab) -> gboolean {
@@ -9622,8 +9782,10 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     // proxies with the cookies; Summit's own requests do as well. What the
     // person chose to remember stays in the keyring.
     if (choices.cookies) {
-        for (auto* each : sessionsForClearing())
+        for (auto* each : sessionsForClearing()) {
             ForgetProxySignIns(each);
+            DropServedSignIns(each);
+        }
         // Also an answer that waits for its page (#1002).
         for (auto& window : fWindows)
             for (auto& tab : window->tabs())
@@ -9979,8 +10141,10 @@ void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::
     for (auto* each : sessions) {
         // What was typed for the sites' sign-in questions goes with the cookies.
         if (types & WEBKIT_WEBSITE_DATA_COOKIES)
-            for (const auto& site : sites)
+            for (const auto& site : sites) {
+                DropServedSignIns(each, site);
                 webkit_summit_network_session_forget_site_sign_ins(each, site.c_str());
+            }
         clearWebsiteDataOf(each, types, kept, sites, [remaining, shared] {
             if (--*remaining == 0 && *shared)
                 (*shared)();
@@ -10010,8 +10174,10 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
             (*done)();
     };
     if (sites.empty() && kept.empty()) {
-        if (types & WEBKIT_WEBSITE_DATA_COOKIES)
+        if (types & WEBKIT_WEBSITE_DATA_COOKIES) {
             ForgetProxySignIns(session);
+            DropServedSignIns(session);
+        }
         webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), 0, nullptr, finished, callback);
         return;
     }

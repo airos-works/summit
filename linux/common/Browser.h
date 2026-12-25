@@ -404,12 +404,11 @@ private:
     bool fScriptNoAnswer = false; // the page is for an error of the script in use
     // The load that runs has its page already (WEBKIT_LOAD_COMMITTED).
     bool fCommitted = false;
+    gint64 fLoadStartedAt = 0; // g_get_monotonic_time()
+    bool fAsked = false; // for a sign-in, since that load started
     // What the person answered about the local network without "Remember", by
     // permission: it holds for the page that asked.
     std::map<std::string, bool> fNetworkAnswers;
-    // The sign-in question of a part of the page that shows (a picture, a
-    // frame): it goes with the page.
-    std::shared_ptr<WebKitAuthenticationRequest> fPageQuestion;
     // A proxy's question that was answered while a page loaded, until the
     // proxy has let a page through (#1002): the page's host, and whether
     // another load started since.
@@ -491,6 +490,16 @@ struct PermissionPrompt {
     Window* shownIn = nullptr;
 };
 
+// A server's or proxy's question for a name and password.
+struct SignInQuestion {
+    Tab* tab = nullptr;
+    std::shared_ptr<WebKitAuthenticationRequest> request;
+    // Of a picture or frame of the page that shows: it goes with the page.
+    bool ofPart = false;
+    // The window that shows it now (Browser::updatePrompts).
+    Window* shownIn = nullptr;
+};
+
 // A question of a page that has just come up takes no answer for this long, in
 // milliseconds: a click or key meant for the page must not grant anything.
 constexpr unsigned kPromptSettles = 500;
@@ -559,7 +568,11 @@ public:
     virtual bool showOptionMenu(Tab&, WebKitOptionMenu*, const WebKitRectangle&) = 0;
     virtual bool showContextMenu(ContextMenuInfo&) = 0;
     virtual bool showColorChooser(Tab&, WebKitColorChooserRequest*) = 0;
-    virtual bool authenticate(Tab&, WebKitAuthenticationRequest*) = 0;
+    // A server or proxy asks for a name and password (Browser::updatePrompts).
+    virtual void authenticate(Tab&, WebKitAuthenticationRequest*) = 0;
+    // Its dialog goes without an answer: another tab is in front, or nobody
+    // waits for the answer any more.
+    virtual void signInHidden(WebKitAuthenticationRequest*) = 0;
     // Ask whether to save a password the person signed in with (#487); call
     // the offer's answer once (the offer itself goes after this returns).
     virtual void offerToSavePassword(const PasswordSaveOffer&) { }
@@ -2672,9 +2685,17 @@ private:
     // A page's question shows with its tab only, one at a time in a window; it
     // waits while the tab is not on screen.
     void updatePrompts();
+    // The tab on screen in this window that waits for the question's server
+    // behind other tabs, or null (updatePrompts).
+    const Tab* waitsBehind(const Window&, const SignInQuestion&);
     void hidePrompts(const Tab&);
+    // Sign-in questions that need no answer any more.
+    void dropSignIns(const std::function<bool(const SignInQuestion&)>& gone);
+    // Its dialog was answered and closes by itself.
+    void signInClosed(WebKitAuthenticationRequest*);
     // The page that asked is gone: refused, and nothing is kept.
-    void refusePrompts(const Tab&);
+    // committed: another page shows, whose own sign-in was answered.
+    void refusePrompts(const Tab&, bool committed = false);
     // A site's saved answer, if it has one that is still valid.
     std::optional<bool> savedPermission(const std::string& permission, const std::string& origin);
     void updateIcon(Tab&);
@@ -2839,6 +2860,8 @@ private:
     WebKitSettings* fPrivateScriptsOffSettings = nullptr;
     std::vector<std::unique_ptr<Window>> fWindows;
     std::vector<std::unique_ptr<PermissionPrompt>> fPrompts;
+    std::vector<std::unique_ptr<SignInQuestion>> fSignIns;
+    guint fPromptsSource = 0;
     uint64_t fNextTabId = 1;
     guint fSaveSource = 0;
     bool fQuitting = false;
