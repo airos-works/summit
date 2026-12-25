@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>FAIL</title>
+<script>
+function check(count, mutate, expected) {
+    const headers = new Headers({a: "1", x: "2", y: "3", z: "4"});
+    for (let i = 0; i < count; ++i)
+        headers.append("Set-Cookie", "id=" + i);
+    const entries = headers.entries();
+    for (let i = 0; i < count + 2; ++i)
+        entries.next();
+    mutate(headers);
+    const rest = Array.from(entries, ([name, value]) => name + "=" + value).join(",");
+    if (rest !== expected)
+        throw new Error("Expected " + expected + ", got " + rest);
+}
+try {
+    check(1, h => h.delete("set-cookie"), "z=4");
+    check(2, h => h.delete("set-cookie"), "");
+    check(2, h => h.set("y", "5"), "y=5,z=4");
+    check(1, h => h.append("set-cookie", "extra"), "x=2,y=3,z=4");
+    check(0, h => h.append("set-cookie", "new"), "x=2,y=3,z=4");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error.message;
+}
+</script>
