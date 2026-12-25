@@ -1279,10 +1279,24 @@ index 03a4fef8a5946d35ed87e64d6e94d2c9d9f48fca..248e9745fad814fd6f791c17a40bc10f
  
  const Vector<StackFrame>& Exception::stackForReporting(VM& vm)
 diff --git a/Source/JavaScriptCore/runtime/IntlLocale.cpp b/Source/JavaScriptCore/runtime/IntlLocale.cpp
-index 71c1998a203fee812f945ef6637db181e6c62e9a..b3558ffe475478ff45883f0e1b38da05c7bb6720 100644
+index 71c1998a203fee812f945ef6637db181e6c62e9a..2af56b5728dd38597b000b02212e918983cb9ee7 100644
 --- a/Source/JavaScriptCore/runtime/IntlLocale.cpp
 +++ b/Source/JavaScriptCore/runtime/IntlLocale.cpp
-@@ -896,7 +896,29 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
+@@ -239,7 +239,13 @@ String IntlLocale::keywordValue(ASCIILiteral key, bool isBoolean) const
+     const char* value = uloc_toUnicodeLocaleType(key.characters(), buffer.span().data());
+     if (!value)
+         return nullString();
++#if USE(SUMMIT)
++    // ICU leaves unrecognized option values in their original case. The
++    // corresponding Unicode locale extension is ASCII-lowercase even then.
++    auto result = String::fromLatin1(value).convertToASCIILowercase();
++#else
+     auto result = String::fromLatin1(value);
++#endif
+     if (result == "true"_s)
+         return emptyString();
+     return result;
+@@ -896,7 +902,29 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
      }
  
      UErrorCode status = U_ZERO_ERROR;
