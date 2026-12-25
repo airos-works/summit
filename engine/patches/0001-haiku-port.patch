@@ -137224,7 +137224,7 @@ index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c15f3333c2 100644
+index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65180ad43d 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -137268,7 +137268,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
  CURLMcode CurlMultiHandle::wakeUp()
  {
      return curl_multi_wakeup(m_multiHandle);
-@@ -289,6 +316,140 @@ CURLMsg* CurlMultiHandle::readInfo(int& messagesInQueue)
+@@ -289,6 +316,141 @@ CURLMsg* CurlMultiHandle::readInfo(int& messagesInQueue)
      return curl_multi_info_read(m_multiHandle, &messagesInQueue);
  }
  
@@ -137299,7 +137299,8 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
 +    return base > 60207 || (base == 60207 && count >= 2648);
 +}
 +
-+static curl_socket_t openSocketHaiku(void*, curlsocktype purpose, struct curl_sockaddr* address)
++// Also CurlStream.cpp's, once it has looked at the address.
++curl_socket_t openSocketHaiku(void*, curlsocktype purpose, struct curl_sockaddr* address)
 +{
 +    // As libcurl opens them, not inherited by programs started.
 +    curl_socket_t socket = ::socket(address->family, address->socktype, address->protocol);
@@ -137409,7 +137410,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
  // CurlHandle -------------------------------------------------
  
  CurlHandle::CurlHandle()
-@@ -297,6 +458,10 @@ CurlHandle::CurlHandle()
+@@ -297,6 +459,10 @@ CurlHandle::CurlHandle()
      curl_easy_setopt(m_handle, CURLOPT_ERRORBUFFER, m_errorBuffer);
      curl_easy_setopt(m_handle, CURLOPT_NOSIGNAL, 1L);
      curl_easy_setopt(m_handle, CURLOPT_COOKIEFILE, nullptr);
@@ -137420,7 +137421,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
  
      enableShareHandle();
      enableAcceptEncoding();
-@@ -359,11 +524,44 @@ void CurlHandle::disableServerTrustEvaluation()
+@@ -359,11 +525,44 @@ void CurlHandle::disableServerTrustEvaluation()
      setSslVerifyHost(CurlHandle::VerifyHost::LooseNameCheck);
  }
  
@@ -137465,7 +137466,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
      if (!m_sslVerifier)
          lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx));
  
-@@ -457,6 +655,24 @@ void CurlHandle::removeRequestHeader(const String& name)
+@@ -457,6 +656,24 @@ void CurlHandle::removeRequestHeader(const String& name)
      appendRequestHeader(WTF::move(header));
  }
  
@@ -137490,7 +137491,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
  void CurlHandle::appendRequestHeader(const String& header)
  {
      if (startsWithLettersIgnoringASCIICase(header, "proxy-"_s)) {
-@@ -494,16 +710,120 @@ void CurlHandle::enableProxyRequestHeaders()
+@@ -494,16 +711,120 @@ void CurlHandle::enableProxyRequestHeaders()
      const struct curl_slist* headers = m_proxyRequestHeaders.head();
      curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, headers);
  }
@@ -137611,7 +137612,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
  #if LIBCURL_VERSION_NUM <= 0x075500
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_ALPN, 1L);
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_NPN, 0L);
-@@ -563,6 +883,25 @@ void CurlHandle::enableAltSvc()
+@@ -563,6 +884,25 @@ void CurlHandle::enableAltSvc()
      if (CurlContext::singleton().alternativeServicesStorageFile().isEmpty())
          return;
  
@@ -137637,7 +137638,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
      long altSvcCtrl = CURLALTSVC_H1;
      altSvcCtrl |= CurlContext::singleton().isHttp2Enabled() ? CURLALTSVC_H2 : 0;
      altSvcCtrl |= CurlContext::singleton().isHttp3Enabled() ? CURLALTSVC_H3 : 0;
-@@ -648,6 +987,62 @@ static CURLoption safeTimeValue(double time)
+@@ -648,6 +988,62 @@ static CURLoption safeTimeValue(double time)
      return static_cast<CURLoption>(value);
  }
  
@@ -137700,7 +137701,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
  void CurlHandle::setDnsCacheTimeout(Seconds timeout)
  {
      curl_easy_setopt(m_handle, CURLOPT_DNS_CACHE_TIMEOUT, safeTimeValue(timeout.seconds()));
-@@ -688,6 +1083,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
+@@ -688,6 +1084,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
      curl_easy_setopt(m_handle, CURLOPT_READDATA, userData);
  }
  
@@ -137713,7 +137714,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..09844fdc57562591134e20d3fcd812c1
  void CurlHandle::setSslCtxCallbackFunction(curl_ssl_ctx_callback callbackFunc, void* userData)
  {
      curl_easy_setopt(m_handle, CURLOPT_SSL_CTX_DATA, userData);
-@@ -709,6 +1110,10 @@ void CurlHandle::enableConnectionOnly()
+@@ -709,6 +1111,10 @@ void CurlHandle::enableConnectionOnly()
  
  std::optional<String> CurlHandle::getProxyUrl()
  {
@@ -140835,10 +140836,10 @@ index 0000000000000000000000000000000000000000..6127000bc7fda2ac9c3e8a68b070ef8f
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb46342c23b 100644
+index 6f34cfb3d6ed016a19258a41816e11aa0f952187..a9f74e38bcb0fc10a7a4ee6ccc744742beff7026 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-@@ -25,30 +25,479 @@
+@@ -25,30 +25,522 @@
  
  #include "config.h"
  #include "CurlRequest.h"
@@ -140866,6 +140867,15 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
  
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++#if PLATFORM(WIN)
++#include <ws2tcpip.h>
++#else
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#endif
++#endif
++
 +#if PLATFORM(HAIKU)
 +#include <atomic>
 +#include <cstdio>
@@ -141210,6 +141220,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
 +// When the network went away (NetworkStateNotifierHaiku.cpp), 0 while it is there.
 +extern std::atomic<double> networkLostAtHaiku;
 +extern std::atomic<double> networkChangedAtHaiku;
++curl_socket_t openSocketHaiku(void*, curlsocktype, struct curl_sockaddr*);
 +// From NetworkStateNotifierHaiku.cpp and CurlContext.cpp.
 +bool isGoneLocalAddressHaiku(const String&);
 +bool closeConnectionFromHaiku(const String& address, int port);
@@ -141282,7 +141293,10 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
 +    }
 +    return CURL_PREREQFUNC_OK;
 +}
++#endif
++#endif
 +
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +// Local Network Access (#340): the address the connection reached, as
 +// ResourceResponse classifies it (through a proxy, the URL's host).
 +bool CurlRequest::stopsForLocalNetworkHaiku(const char* primaryIP)
@@ -141299,10 +141313,40 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
 +        connected.setPort(m_request.url().port()); // For SUMMIT_LNA_PUBLIC_FOR_TESTING (#551).
 +        space = determineIPAddressSpace(connected);
 +    }
-+    if (space == IPAddressSpace::Unknown || !isLessPublicThan(space, m_localNetworkGuardHaiku))
++    if (space == IPAddressSpace::Unknown || !isLessPublicThan(space, m_localNetworkGuardHaiku)) {
++        // Connected, after all, to another address of the host.
++        m_localNetworkStoppedHaiku = std::nullopt;
 +        return false;
++    }
 +    m_localNetworkStoppedHaiku = space;
 +    return true;
++}
++
++// The address is known, the connection is not made yet. libcurl goes on to the
++// host's next address, if there is one. A preconnect does not ask, it ends.
++curl_socket_t CurlRequest::openSocketIfAllowedHaiku(void* userData, curlsocktype purpose, struct curl_sockaddr* address)
++{
++    auto& request = *static_cast<CurlRequest*>(userData);
++    char text[INET6_ADDRSTRLEN] = { };
++    if (address->family == AF_INET6)
++        inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(&address->addr)->sin6_addr, text, sizeof(text));
++    else if (address->family == AF_INET)
++        inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&address->addr)->sin_addr, text, sizeof(text));
++    if (request.stopsForLocalNetworkHaiku(text))
++        return CURL_SOCKET_BAD;
++#if PLATFORM(HAIKU)
++    return openSocketHaiku(nullptr, purpose, address);
++#else
++    UNUSED_PARAM(purpose);
++    return ::socket(address->family, address->socktype, address->protocol);
++#endif
++}
++
++#if PLATFORM(WIN)
++// A connection that is reused opens no socket.
++int CurlRequest::localNetworkCheckCallbackHaiku(void* userData, char* primaryIP, char*, int, int)
++{
++    return static_cast<CurlRequest*>(userData)->stopsForLocalNetworkHaiku(primaryIP) ? CURL_PREREQFUNC_ABORT : CURL_PREREQFUNC_OK;
 +}
 +#endif
 +#endif
@@ -141318,7 +141362,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      , m_formDataStream(m_request.httpBody())
      , m_captureExtraMetrics(captureExtraMetrics == CaptureNetworkLoadMetrics::Extended)
  {
-@@ -95,7 +544,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
+@@ -95,7 +587,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
      m_password = password.isolatedCopy();
  }
  
@@ -141327,7 +141371,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  {
      // The pausing of transfer does not work with protocols, like file://.
      // Therefore, PAUSE can not be done in didReceiveData().
-@@ -108,10 +557,26 @@ void CurlRequest::resume()
+@@ -108,10 +600,26 @@ void CurlRequest::resume()
  
      ASSERT(isMainThread());
  
@@ -141356,7 +141400,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
      if (m_request.url().protocolIsFile())
          invokeDidReceiveResponseForFile(m_request.url());
-@@ -119,11 +584,35 @@ void CurlRequest::resume()
+@@ -119,11 +627,35 @@ void CurlRequest::resume()
          startWithJobManager();
  }
  
@@ -141393,7 +141437,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  }
  
  void CurlRequest::cancel()
-@@ -137,6 +626,11 @@ void CurlRequest::cancel()
+@@ -137,6 +669,11 @@ void CurlRequest::cancel()
  
          m_cancelled = true;
      }
@@ -141405,7 +141449,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
      auto& scheduler = CurlContext::singleton().scheduler();
  
-@@ -144,7 +638,7 @@ void CurlRequest::cancel()
+@@ -144,7 +681,7 @@ void CurlRequest::cancel()
          runOnWorkerThreadIfRequired([this, protectedThis = Ref { *this }]() {
              didCancelTransfer();
          });
@@ -141414,7 +141458,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
          scheduler.cancel(this);
  
      invalidateClient();
-@@ -162,6 +656,41 @@ bool CurlRequest::isCompletedOrCancelled()
+@@ -162,6 +699,41 @@ bool CurlRequest::isCompletedOrCancelled()
      return m_completed || m_cancelled;
  }
  
@@ -141456,14 +141500,14 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +702,195 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +745,211 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
 -    ensureOnMainThread(WTF::move(task));
 +    ensureOnMainThread(std::move(task));
- }
- 
++}
++
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void CurlRequest::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
 +{
@@ -141507,9 +141551,9 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
 +        if (!isCompletedOrCancelled() && m_curlHandle)
 +            m_curlHandle->setTimeout(stallTimeout);
 +    });
-+}
+ }
 +#endif
-+
+ 
  void CurlRequest::runOnWorkerThreadIfRequired(Function<void()>&& task)
  {
      if (isMainThread())
@@ -141534,6 +141578,22 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
 +        m_pausedHaiku = true;
 +        return nullptr;
 +    }
++#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    // Local Network Access: a preconnect does not ask, it ends. A name that
++    // says it is local (an address literal, localhost, .local) is not even
++    // looked up.
++#if PLATFORM(HAIKU)
++    if (m_preconnectOnlyHaiku)
++        m_localNetworkGuardHaiku = IPAddressSpace::Public;
++#endif
++    if (auto space = determineIPAddressSpace(m_request.url()); m_localNetworkGuardHaiku != IPAddressSpace::Loopback && m_request.url().protocolIsInHTTPFamily()
++        && space != IPAddressSpace::Unknown && isLessPublicThan(space, m_localNetworkGuardHaiku)) {
++        m_localNetworkStoppedHaiku = space;
++        return nullptr;
++    }
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // A tracker behind an alias of the host (#341): not top documents (as
 +    // uBlock Origin), nor preconnects (nothing is sent).
 +    m_checksCloakAtConnectionHaiku = false;
@@ -141654,7 +141714,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -211,18 +910,104 @@ CURL* CurlRequest::setupTransfer()
+@@ -211,18 +969,117 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -141679,6 +141739,19 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      m_curlHandle->setHeaderCallbackFunction(didReceiveHeaderCallback, this);
      m_curlHandle->setWriteCallbackFunction(didReceiveDataCallback, this);
      m_curlHandle->setDebugCallbackFunction(didReceiveDebugInfoCallback, this);
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    // A proxy's own address does not count: the check before sending sees to it.
++    if (m_localNetworkGuardHaiku != IPAddressSpace::Loopback && !m_curlHandle->getProxyUrl()) {
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_OPENSOCKETFUNCTION, openSocketIfAllowedHaiku);
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_OPENSOCKETDATA, this);
++    }
++#if PLATFORM(WIN)
++    if (m_localNetworkGuardHaiku != IPAddressSpace::Loopback) {
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQFUNCTION, localNetworkCheckCallbackHaiku);
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQDATA, this);
++    }
++#endif
++#endif
 +#if PLATFORM(HAIKU)
 +    if (m_preconnectOnlyHaiku) {
 +        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQFUNCTION, willSendRequestCallbackHaiku);
@@ -141760,7 +141833,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -264,6 +1049,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -264,6 +1121,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -141771,7 +141844,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -272,6 +1061,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -272,6 +1133,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -141799,7 +141872,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -296,12 +1106,32 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -296,12 +1178,32 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -141832,7 +141905,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -335,6 +1165,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -335,6 +1237,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -141845,7 +141918,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -345,6 +1181,51 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -345,6 +1253,51 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -141897,7 +141970,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -370,15 +1251,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -370,15 +1323,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -141931,7 +142004,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -395,7 +1294,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -395,7 +1366,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -141940,7 +142013,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -448,16 +1347,89 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -448,16 +1419,95 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          return;
      }
  
@@ -141957,10 +142030,14 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
 +        m_completed = true;
 +        return;
 +    }
++#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +    if (m_localNetworkStoppedHaiku) {
 +        // Stopped at a local address before sending (stopsForLocalNetworkHaiku).
++#if PLATFORM(HAIKU)
 +        if (netTraceHaiku())
 +            fprintf(stderr, "Summit net: stopped at a local address id=%p %s\n", this, netTraceURLHaiku(m_request.url()).legacyCStringPointer());
++#endif
 +        finalizeTransfer();
 +        callClient([error = ResourceError { localNetworkStoppedErrorDomainHaiku, static_cast<int>(*m_localNetworkStoppedHaiku), m_request.url(), "Waiting for permission to reach the local network"_s }](CurlRequest& request, CurlRequestClient& client) mutable {
 +            client.curlDidFailWithError(request, WTF::move(error), CertificateInfo { });
@@ -141969,6 +142046,8 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
 +        m_completed = true;
 +        return;
 +    }
++#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    if (!m_cloakedByHaiku.isEmpty()) {
 +        // Stopped as a cloaked tracker (setupTransfer, cloakCheckCallbackHaiku).
 +        if (netTraceHaiku())
@@ -142032,7 +142111,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      if (needToInvokeDidReceiveResponse() && (result == CURLE_OK || isProxyAuthenticationRequired || isConnectionCloseEndOfBody)) {
          // Processing of didReceiveResponse() has not been completed. (For example, HEAD Method, Proxy authentication, etc.)
          m_mustInvokeCancelTransfer = true;
-@@ -477,6 +1449,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -477,6 +1527,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -142052,7 +142131,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -486,8 +1471,56 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -486,8 +1549,56 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -142109,7 +142188,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -505,13 +1538,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -505,13 +1616,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -142241,7 +142320,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -555,10 +1706,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -555,10 +1784,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -142256,7 +142335,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -566,10 +1720,11 @@ void CurlRequest::setupPUT()
+@@ -566,10 +1798,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -142269,7 +142348,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -634,6 +1789,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -634,6 +1867,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -142358,7 +142437,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -655,6 +1892,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -655,6 +1970,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -142416,7 +142495,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -670,6 +1958,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -670,6 +2036,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -142435,7 +142514,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..2791d36c74b0483a2fe5fb719bdecfb4
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e50481c7c84f 100644
+index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e544baf75 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -28,20 +28,35 @@
@@ -142507,10 +142586,19 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
      bool isCancelled();
      bool isCompletedOrCancelled();
      Seconds timeoutInterval() const;
-@@ -81,6 +106,62 @@ public:
+@@ -81,6 +106,64 @@ public:
      // Processing for DidReceiveResponse
      WEBCORE_EXPORT void completeDidReceiveResponse();
  
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    // Local Network Access (#340): no connection is made to an address less
++    // public than this (Public: local and loopback addresses; Local:
++    // loopback), and nothing is sent on one that is open already. The load then
++    // fails with localNetworkStoppedErrorDomainHaiku (error code: the address
++    // space) so that the loader can ask and retry.
++    void setLocalNetworkGuardHaiku(IPAddressSpace leastPublicAllowed) { m_localNetworkGuardHaiku = leastPublicAllowed; }
++    static constexpr ASCIILiteral localNetworkStoppedErrorDomainHaiku = "SummitLocalNetwork"_s;
++#endif
 +#if PLATFORM(HAIKU)
 +    // Connects (DNS, TCP, TLS) and stops before sending the request: libcurl
 +    // keeps an HTTP/2 connection stopped that way in its pool for the loads
@@ -142538,13 +142626,6 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
 +    void setProxyOverrideHaiku(std::optional<String>&& proxy) { m_proxyOverrideHaiku = proxy ? std::optional { proxy->isolatedCopy() } : std::nullopt; }
 +    // The canonical name of the tracker the request was stopped for.
 +    const String& cloakedByHaiku() const LIFETIME_BOUND { return m_cloakedByHaiku; }
-+    // Local Network Access before the request is sent (#340): a connection
-+    // to an address less public than this (Public: local and loopback
-+    // addresses; Local: loopback) is stopped once it is up, nothing sent,
-+    // and the load fails with localNetworkStoppedErrorDomainHaiku (error
-+    // code: the address space) so that the loader can ask and retry.
-+    void setLocalNetworkGuardHaiku(IPAddressSpace leastPublicAllowed) { m_localNetworkGuardHaiku = leastPublicAllowed; }
-+    static constexpr ASCIILiteral localNetworkStoppedErrorDomainHaiku = "SummitLocalNetwork"_s;
 +#endif
 +    // Whether connecting ahead of a load to this URL's server can help: it
 +    // uses https, and its connections have not been seen to be HTTP/1.1 (a
@@ -142570,7 +142651,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
  private:
      WEBCORE_EXPORT CurlRequest(const ResourceRequest&, CurlRequestClient*, CaptureNetworkLoadMetrics);
  
-@@ -113,6 +194,7 @@ private:
+@@ -113,6 +196,7 @@ private:
      void didCompleteTransfer(CURLcode) override;
      void didCancelTransfer() override;
      void finalizeTransfer();
@@ -142578,7 +142659,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
  
      int didReceiveDebugInfo(curl_infotype, std::span<const char>);
  
-@@ -126,15 +208,38 @@ private:
+@@ -126,15 +210,44 @@ private:
      bool needToInvokeDidCancelTransfer() const { return m_didNotifyResponse && !m_didReturnFromNotify && m_mustInvokeCancelTransfer; }
      void invokeDidReceiveResponseForFile(const URL&);
      void invokeDidReceiveResponse(const CurlResponse&, Function<void()>&& completionHandler = { });
@@ -142605,11 +142686,17 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
      static size_t didReceiveHeaderCallback(char*, size_t, size_t, void*);
      static size_t didReceiveDataCallback(char*, size_t, size_t, void*);
      static int didReceiveDebugInfoCallback(CURL*, curl_infotype, char*, size_t, void*);
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    bool stopsForLocalNetworkHaiku(const char* primaryIP);
++    static curl_socket_t openSocketIfAllowedHaiku(void*, curlsocktype, struct curl_sockaddr*);
++#if PLATFORM(WIN)
++    static int localNetworkCheckCallbackHaiku(void*, char*, char*, int, int);
++#endif
++#endif
 +#if PLATFORM(HAIKU)
 +    static int willSendRequestCallbackHaiku(void*, char*, char*, int, int);
 +#if USE(SUMMIT)
 +    static int cloakCheckCallbackHaiku(void*, char*, char*, int, int);
-+    bool stopsForLocalNetworkHaiku(const char* primaryIP);
 +#endif
 +    static int progressCallbackHaiku(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t);
 +    bool retryOnFreshConnectionHaiku(CURLcode);
@@ -142617,7 +142704,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
  
  
      CurlRequestClient* m_client { };
-@@ -147,25 +252,98 @@ private:
+@@ -147,25 +260,100 @@ private:
      String m_password;
      unsigned long m_authType { CURLAUTH_ANY };
      bool m_shouldDisableServerTrustEvaluation { false };
@@ -142671,6 +142758,10 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
 +#if USE(SUMMIT)
 +    std::atomic<bool> m_mayHaveSentRequestSummit { true };
 +#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    IPAddressSpace m_localNetworkGuardHaiku { IPAddressSpace::Loopback };
++    std::optional<IPAddressSpace> m_localNetworkStoppedHaiku;
++#endif
 +#if PLATFORM(HAIKU)
 +    MonotonicTime m_netTraceQueuedAtHaiku;
 +    bool m_preconnectOnlyHaiku { false };
@@ -142685,8 +142776,6 @@ index 3b060605bbff32f845804a848610eca23dea834c..402e66b6e43f30bd71218b24c826e504
 +    bool m_withoutECHHaiku { false };
 +    String m_cloakedByHaiku;
 +    bool m_checksCloakAtConnectionHaiku { false };
-+    IPAddressSpace m_localNetworkGuardHaiku { IPAddressSpace::Loopback };
-+    std::optional<IPAddressSpace> m_localNetworkStoppedHaiku;
 +    // A .onion address outside a Tor session (#331): refused before any lookup.
 +    bool m_onionBlockedHaiku { false };
 +    bool m_pausedHaiku { false };
@@ -143998,10 +144087,10 @@ index 0dc0ea7f528e6c82a7cb16a0429ea8b1ac495043..9878cce0b2dcd5d260ce51a73dbda8f4
  
  } // namespace WebCore
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCore/platform/network/curl/CurlStream.cpp
-index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8a7d09ca2 100644
+index e7708fd8bf2a6a759976953050c4ac007c36f06f..e419e681a41d380c2ee96928d8f7b4b59777d6df 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
-@@ -27,6 +27,10 @@
+@@ -27,17 +27,35 @@
  #include "CurlStream.h"
  
  #include "CurlStreamScheduler.h"
@@ -144012,8 +144101,25 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8
  #include "SharedBuffer.h"
  #include "SocketStreamError.h"
  #include <wtf/TZoneMallocInlines.h>
-@@ -37,7 +41,7 @@ namespace WebCore {
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++#if PLATFORM(WIN)
++#include <ws2tcpip.h>
++#else
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#endif
++#include <wtf/text/MakeString.h>
++#endif
  
+ #if USE(CURL)
+ 
+ namespace WebCore {
+ 
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++curl_socket_t openSocketHaiku(void*, curlsocktype, struct curl_sockaddr*); // CurlContext.cpp
++#endif
++
  WTF_MAKE_TZONE_ALLOCATED_IMPL(CurlStream);
  
 -CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, URL&& url, ServerTrustEvaluation serverTrustEvaluation, LocalhostAlias localhostAlias)
@@ -144021,7 +144127,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8
      : m_scheduler(scheduler)
      , m_streamID(streamID)
  {
-@@ -45,9 +49,34 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
+@@ -45,15 +63,69 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
  
      m_curlHandle = makeUnique<CurlHandle>();
  
@@ -144031,8 +144137,10 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8
 +    // ws to an HSTS host goes over TLS (#407).
 +    if (url.protocolIs("ws"_s) && network.settings && CurlHSTSHaiku::isHSTSHost(network.settings->sessionKeyHaiku(), url))
 +        url = CurlHSTSHaiku::upgradedURL(url);
-+    URL originalURL = url;
 +    m_networkSettingsHaiku = network.settings;
++#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    URL originalURL = url;
 +    m_urlHaiku = originalURL;
 +#endif
      url.setProtocol(url.protocolIs("wss"_s) ? "https"_s : "http"_s);
@@ -144056,32 +144164,69 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8
      if (serverTrustEvaluation == ServerTrustEvaluation::Disable)
          m_curlHandle->disableServerTrustEvaluation();
  
-@@ -59,9 +88,21 @@ CurlStream::CurlStream(CurlStreamScheduler& scheduler, CurlStreamID streamID, UR
-         return;
-     }
+     m_curlHandle->enableConnectionOnly();
  
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+    char* primaryIP = nullptr;
-+    String connectedIP;
-+    if (curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_PRIMARY_IP, &primaryIP) == CURLE_OK && primaryIP && *primaryIP)
-+        connectedIP = String::fromLatin1(primaryIP);
-+    bool viaProxy = !!m_curlHandle->getProxyUrl();
-+    m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, connectedIP = WTF::move(connectedIP).isolatedCopy(), viaProxy](Client& client) {
-+        client.didConnectHaiku(streamID, connectedIP, viaProxy);
-+        client.didOpen(streamID);
-+    });
-+#else
-     m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID](Client& client) {
-         client.didOpen(streamID);
-     });
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    auto stopped = [this](IPAddressSpace space) {
++        m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, space](Client& client) {
++            client.didStopHaiku(streamID, space);
++        });
++        destroyHandle();
++    };
++    if (m_curlHandle->getProxyUrl()) {
++        // A proxy connects: what the URL itself says counts.
++        auto space = determineIPAddressSpace(originalURL);
++        if (space != IPAddressSpace::Public && space != IPAddressSpace::Unknown && space != network.allowedSpace) {
++            stopped(space);
++            return;
++        }
++    } else {
++        m_allowedSpaceHaiku = network.allowedSpace;
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_OPENSOCKETFUNCTION, openSocketIfAllowedHaiku);
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_OPENSOCKETDATA, this);
++    }
 +#endif
- }
- 
- CurlStream::~CurlStream()
-@@ -70,6 +111,19 @@ CurlStream::~CurlStream()
++
+     auto errorCode = m_curlHandle->perform();
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    if (m_stoppedAtHaiku && errorCode != CURLE_OK) {
++        stopped(*m_stoppedAtHaiku);
++        return;
++    }
++#endif
+     if (errorCode != CURLE_OK) {
+         notifyFailure(errorCode);
+         return;
+@@ -70,6 +142,45 @@ CurlStream::~CurlStream()
      destroyHandle();
  }
  
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++curl_socket_t CurlStream::openSocketIfAllowedHaiku(void* data, curlsocktype purpose, struct curl_sockaddr* address)
++{
++    auto& stream = *static_cast<CurlStream*>(data);
++    char text[INET6_ADDRSTRLEN] = { };
++    bool v6 = address->family == AF_INET6;
++    if (v6)
++        inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(&address->addr)->sin6_addr, text, sizeof(text));
++    else
++        inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(&address->addr)->sin_addr, text, sizeof(text));
++    URL connected { makeString("http://"_s, v6 ? "["_s : ""_s, String::fromLatin1(text), v6 ? "]"_s : ""_s, '/').releaseImpl() };
++    connected.setPort(stream.m_urlHaiku.port()); // For SUMMIT_LNA_PUBLIC_FOR_TESTING (#551).
++    auto space = determineIPAddressSpace(connected);
++    if (space != IPAddressSpace::Public && space != stream.m_allowedSpaceHaiku) {
++        stream.m_stoppedAtHaiku = space;
++        return CURL_SOCKET_BAD;
++    }
++#if PLATFORM(HAIKU)
++    return openSocketHaiku(nullptr, purpose, address);
++#else
++    UNUSED_PARAM(purpose);
++    return ::socket(address->family, address->socktype, address->protocol);
++#endif
++}
++#endif
++
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void CurlStream::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
 +{
@@ -144098,7 +144243,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8
  void CurlStream::destroyHandle()
  {
      if (!m_curlHandle)
-@@ -88,6 +142,7 @@ void CurlStream::send(UniqueArray<uint8_t>&& buffer, size_t length)
+@@ -88,6 +199,7 @@ void CurlStream::send(UniqueArray<uint8_t>&& buffer, size_t length)
      m_sendBuffers.append(std::make_pair(WTF::move(buffer), length));
  }
  
@@ -144106,7 +144251,7 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8
  void CurlStream::appendMonitoringFd(fd_set& readfds, fd_set& writefds, fd_set& exceptfds, int& maxfd)
  {
      ASSERT(!isMainThread());
-@@ -124,36 +179,83 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
+@@ -124,36 +236,83 @@ void CurlStream::tryToTransfer(const fd_set& readfds, const fd_set& writefds, co
          return;
      }
  
@@ -144209,16 +144354,18 @@ index e7708fd8bf2a6a759976953050c4ac007c36f06f..d131a4d90db930abcbc47027e8ad83f8
  
  void CurlStream::tryToSend()
 diff --git a/Source/WebCore/platform/network/curl/CurlStream.h b/Source/WebCore/platform/network/curl/CurlStream.h
-index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..9010226e4d894e42c6d6d11fccf6fc93eb399935 100644
+index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..2fd3fc21280d2bc686c70f8a6c2eb310d732bc9c 100644
 --- a/Source/WebCore/platform/network/curl/CurlStream.h
 +++ b/Source/WebCore/platform/network/curl/CurlStream.h
-@@ -26,13 +26,23 @@
+@@ -26,13 +26,25 @@
  #pragma once
  
  #include "CurlContext.h"
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +#include "CurlNetworkSettingsHaiku.h"
 +#endif
++#include "IPAddressSpace.h"
++#include <optional>
  #include <wtf/TZoneMalloc.h>
  #include <wtf/URL.h>
  #include <wtf/UniqueArray.h>
@@ -144236,14 +144383,14 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..9010226e4d894e42c6d6d11fccf6fc93
  class CurlStreamScheduler;
  class SharedBuffer;
  class SocketStreamError;
-@@ -54,20 +64,56 @@ public:
+@@ -54,20 +66,63 @@ public:
          virtual void didSendData(CurlStreamID, size_t) = 0;
          virtual void didReceiveData(CurlStreamID, const SharedBuffer&) = 0;
          virtual void didFail(CurlStreamID, CURLcode, CertificateInfo&&) = 0;
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+        // Just before didOpen: the address connected to, and whether that
-+        // is a proxy's (Local Network Access, #340).
-+        virtual void didConnectHaiku(CurlStreamID, const String& /* primaryIP */, bool /* viaProxy */) { }
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++        // It would have connected to an address of this space, and did not
++        // (Local Network Access, #340).
++        virtual void didStopHaiku(CurlStreamID, IPAddressSpace) { }
 +#endif
 +    };
 +
@@ -144258,6 +144405,13 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..9010226e4d894e42c6d6d11fccf6fc93
 +        Vector<uint8_t> pinnedCertificate;
 +        // A session that should have settings has none: nothing connects.
 +        bool refused; // Value-initialized (false) by the aggregate initializations.
++        // Local Network Access: the stream connects to public addresses, and
++        // to those of this space.
++        std::optional<IPAddressSpace> allowedSpace;
++    };
++#elif PLATFORM(WIN) && USE(SUMMIT)
++    struct NetworkHaiku {
++        std::optional<IPAddressSpace> allowedSpace;
      };
 +#else
 +    struct NetworkHaiku { };
@@ -144296,7 +144450,7 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..9010226e4d894e42c6d6d11fccf6fc93
  
  private:
      void destroyHandle();
-@@ -78,14 +124,23 @@ private:
+@@ -78,14 +133,30 @@ private:
      void notifyFailure(CURLcode);
  
      static const size_t kReceiveBufferSize = 16 * 1024;
@@ -144309,7 +144463,14 @@ index af04c9f7ac0333ffdb5c6638eb6b1ae20ab8104e..9010226e4d894e42c6d6d11fccf6fc93
      std::unique_ptr<CurlHandle> m_curlHandle;
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    RefPtr<const CurlNetworkSettingsHaiku> m_networkSettingsHaiku;
++#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +    URL m_urlHaiku;
++    // Local Network Access: no socket is opened to an address that is neither
++    // public nor of the allowed space.
++    static curl_socket_t openSocketIfAllowedHaiku(void*, curlsocktype, struct curl_sockaddr*);
++    std::optional<IPAddressSpace> m_allowedSpaceHaiku;
++    std::optional<IPAddressSpace> m_stoppedAtHaiku;
 +#endif
  
      Vector<std::pair<UniqueArray<uint8_t>, size_t>> m_sendBuffers;
@@ -165206,7 +165367,7 @@ index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..dcd7867a9d356d4c052cb81dad952352
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e17631fdda3c6 100644
+index 5991e1079177cde6c2a15e9a770e9c155a976d7b..f2735fd6ea7237a881fd313ef6f8957780ad242a 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 @@ -26,9 +26,21 @@
@@ -165319,11 +165480,11 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
  }
  
 -void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& request, const String& protocol, WebSocketIdentifier identifier, WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, IPC::Untrusted<WebCore::ClientOrigin>&& untrustedClientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections, WebCore::StoredCredentialsPolicy storedCredentialsPolicy, WebCore::IsInitiatedByWorker isInitiatedByWorker)
-+void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& request, const String& protocol, WebSocketIdentifier identifier, WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, IPC::Untrusted<WebCore::ClientOrigin>&& untrustedClientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections, WebCore::StoredCredentialsPolicy storedCredentialsPolicy, WebCore::IsInitiatedByWorker isInitiatedByWorker, const WebCore::FetchingWorkerIdentifier& workerIdentifier)
++void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& request, const String& protocol, WebSocketIdentifier identifier, WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, IPC::Untrusted<WebCore::ClientOrigin>&& untrustedClientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections, WebCore::StoredCredentialsPolicy storedCredentialsPolicy, WebCore::IsInitiatedByWorker isInitiatedByWorker, const WebCore::FetchingWorkerIdentifier& workerIdentifier, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy)
  {
      auto clientOrigin = WTF::move(untrustedClientOrigin).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
-@@ -600,9 +645,137 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -600,10 +645,142 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -165344,25 +165505,25 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +    loadInfo.originURL = URL { clientOrigin.clientOrigin.toString().releaseImpl() };
 +    loadInfo.documentURL = loadInfo.originURL;
 +    loadInfo.thirdParty = !RegistrableDomain { request.url() }.matches(clientOrigin.topOrigin);
-+    consultWebSocketWebRequestHaiku(webExtensionWebRequestBeforeRequestPhaseHaiku, WTF::move(loadInfo), ResourceRequest { request }, protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier);
++    consultWebSocketWebRequestHaiku(webExtensionWebRequestBeforeRequestPhaseHaiku, WTF::move(loadInfo), ResourceRequest { request }, protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier, clientAddressSpace, localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +}
 +
-+void NetworkConnectionToWebProcess::consultWebSocketWebRequestHaiku(uint8_t phase, ResourceLoadInfo&& loadInfo, ResourceRequest&& request, const String& protocol, WebSocketIdentifier identifier, WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, const ClientOrigin& clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections, WebCore::StoredCredentialsPolicy storedCredentialsPolicy, WebCore::IsInitiatedByWorker isInitiatedByWorker, const WebCore::FetchingWorkerIdentifier& workerIdentifier)
++void NetworkConnectionToWebProcess::consultWebSocketWebRequestHaiku(uint8_t phase, ResourceLoadInfo&& loadInfo, ResourceRequest&& request, const String& protocol, WebSocketIdentifier identifier, WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, const ClientOrigin& clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections, WebCore::StoredCredentialsPolicy storedCredentialsPolicy, WebCore::IsInitiatedByWorker isInitiatedByWorker, const WebCore::FetchingWorkerIdentifier& workerIdentifier, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy)
 +{
 +    if (phase > webExtensionWebRequestBeforeSendHeadersPhaseHaiku) {
-+        addSocketChannelHaiku(WTF::move(loadInfo), request, protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier);
++        addSocketChannelHaiku(WTF::move(loadInfo), request, protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier, clientAddressSpace, localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +        return;
 +    }
 +    RefPtr parent = NetworkProcess::singleton().parentProcessConnection();
 +    if (!parent || !(NetworkProcess::singleton().webRequestBlockingPhasesHaiku() & webExtensionWebRequestPhaseBitHaiku(phase))) {
-+        consultWebSocketWebRequestHaiku(phase + 1, WTF::move(loadInfo), WTF::move(request), protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier);
++        consultWebSocketWebRequestHaiku(phase + 1, WTF::move(loadInfo), WTF::move(request), protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier, clientAddressSpace, localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +        return;
 +    }
 +    loadInfo.originalURL = request.url();
 +    m_pendingSocketChannelsHaiku.add(identifier);
 +    auto decisionInfo = loadInfo;
 +    parent->sendWithAsyncReply(Messages::NetworkProcessProxy::ResourceLoadWebRequestDecisionHaiku(webPageProxyID, phase, decisionInfo, request, std::nullopt, std::nullopt, std::nullopt),
-+        [weakThis = WeakPtr { *this }, phase, loadInfo = WTF::move(loadInfo), request = WTF::move(request), protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier](WebExtensionWebRequestGateResultHaiku&& result) mutable {
++        [weakThis = WeakPtr { *this }, phase, loadInfo = WTF::move(loadInfo), request = WTF::move(request), protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier, clientAddressSpace, localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy](WebExtensionWebRequestGateResultHaiku&& result) mutable {
 +            RefPtr protectedThis = weakThis.get();
 +            // The page may have closed the socket meanwhile.
 +            if (!protectedThis || !protectedThis->m_pendingSocketChannelsHaiku.remove(identifier))
@@ -165383,16 +165544,18 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +                    headers.add(header.first, header.second);
 +                request.setHTTPHeaderFields(WTF::move(headers));
 +            }
-+            protectedThis->consultWebSocketWebRequestHaiku(phase + 1, WTF::move(loadInfo), WTF::move(request), protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier);
++            protectedThis->consultWebSocketWebRequestHaiku(phase + 1, WTF::move(loadInfo), WTF::move(request), protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker, workerIdentifier, clientAddressSpace, localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +        });
 +}
 +
-+void NetworkConnectionToWebProcess::addSocketChannelHaiku(ResourceLoadInfo&& loadInfo, const ResourceRequest& request, const String& protocol, WebSocketIdentifier identifier, WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, const ClientOrigin& clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections, WebCore::StoredCredentialsPolicy storedCredentialsPolicy, WebCore::IsInitiatedByWorker isInitiatedByWorker, const WebCore::FetchingWorkerIdentifier& workerIdentifier)
++void NetworkConnectionToWebProcess::addSocketChannelHaiku(ResourceLoadInfo&& loadInfo, const ResourceRequest& request, const String& protocol, WebSocketIdentifier identifier, WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, const ClientOrigin& clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<AdvancedPrivacyProtections> advancedPrivacyProtections, WebCore::StoredCredentialsPolicy storedCredentialsPolicy, WebCore::IsInitiatedByWorker isInitiatedByWorker, const WebCore::FetchingWorkerIdentifier& workerIdentifier, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy)
 +{
 +    if (RefPtr channel = NetworkSocketChannel::create(*this, m_sessionID, request, protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker)) {
 +        channel->setWebRequestLoadInfoHaiku(WTF::move(loadInfo));
 +#if USE(SUMMIT)
 +        channel->setWorkerIdentifierSummit(workerIdentifier);
++        channel->setClientAddressSpaceSummit(clientAddressSpace);
++        channel->setPermissionsPolicySummit(localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +#endif
          m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
@@ -165411,8 +165574,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +    MESSAGE_CHECK(command <= static_cast<uint8_t>(StreamFilterCommandHaiku::Resume));
 +    if (RefPtr loader = NetworkProcess::singleton().streamFilterLoaderHaiku(m_webProcessIdentifier, filterIdentifier))
 +        loader->streamFiltersHaiku()->command(m_webProcessIdentifier, filterIdentifier, static_cast<StreamFilterCommandHaiku>(command));
-+}
-+
+ }
+ 
 +void NetworkConnectionToWebProcess::streamFilterAcknowledgeHaiku(uint64_t filterIdentifier, uint64_t bytes)
 +{
 +    if (RefPtr loader = NetworkProcess::singleton().streamFilterLoaderHaiku(m_webProcessIdentifier, filterIdentifier))
@@ -165422,6 +165585,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +    if (RefPtr channel = NetworkSocketChannel::create(*this, m_sessionID, request, protocol, identifier, webPageProxyID, frameID, pageID, clientOrigin, hadMainFrameMainResourcePrivateRelayed, allowPrivacyProxy, advancedPrivacyProtections, storedCredentialsPolicy, isInitiatedByWorker)) {
 +#if USE(SUMMIT)
 +        channel->setWorkerIdentifierSummit(workerIdentifier);
++        channel->setClientAddressSpaceSummit(clientAddressSpace);
++        channel->setPermissionsPolicySummit(localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +#endif
 +        m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
@@ -165457,12 +165622,13 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +        return;
 +    }
 +    SummitBytecodeCache::write(m_sessionID, site, name, replacing, WTF::move(data));
- }
++}
 +#endif
- 
++
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
-@@ -664,6 +837,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
+     ASSERT(m_networkSocketChannels.contains(identifier));
+@@ -664,6 +841,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
          RELEASE_LOG_ERROR(Loading, "scheduleResourceLoad: dropping load from process %" PRIu64 " for pageID not in allow-list", m_webProcessIdentifier.toUInt64());
          return;
      }
@@ -165475,7 +165641,24 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
  
      CONNECTION_RELEASE_LOG(Loading, "scheduleResourceLoad: (parentPID=%d, pageProxyID=%" PRIu64 ", webPageID=%" PRIu64 ", frameID=%" PRIu64 ", resourceID=%" PRIu64 ", existingLoaderToResume=%" PRIu64 ")", loadParameters.parentPID, loadParameters.webPageProxyID.toUInt64(), loadParameters.webPageID.toUInt64(), loadParameters.webFrameID.toUInt64(), loadParameters.identifier ? loadParameters.identifier->toUInt64() : 0, existingLoaderToResume ? existingLoaderToResume->toUInt64() : 0);
  
-@@ -958,10 +1137,282 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -946,6 +1129,16 @@ void NetworkConnectionToWebProcess::browsingContextRemoved(WebPageProxyIdentifie
+ 
+ void NetworkConnectionToWebProcess::recordLocalNetworkAccessFrame(FrameIdentifier frameID, LocalNetworkAccessFrameRecord&& record)
+ {
++#if USE(SUMMIT)
++    // The document the frame has until now can stay: kept for Back, or because the new response becomes a download.
++    // Keep what is known of its origin, the most public address of it.
++    if (auto previous = m_localNetworkAccessFrameRecords.getOptional(frameID); previous && previous->origin != record.origin && !previous->origin.isNull() && !previous->origin.isOpaque()) {
++        auto space = previous->addressSpace == IPAddressSpace::Unknown ? IPAddressSpace::Public : previous->addressSpace;
++        auto result = m_earlierLocalNetworkAccessSpacesSummit.add(previous->origin, space);
++        if (!result.isNewEntry && isLessPublicThan(result.iterator->value, space))
++            result.iterator->value = space;
++    }
++#endif
+     m_localNetworkAccessFrameRecords.set(frameID, WTF::move(record));
+ }
+ 
+@@ -958,10 +1151,284 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
      return m_localNetworkAccessFrameRecords.getOptional(*parentFrameID);
  }
  
@@ -165494,6 +165677,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +        if (!mostPublic || isLessPublicThan(mostPublic->addressSpace, other.addressSpace))
 +            mostPublic = other;
 +    }
++    if (auto space = m_earlierLocalNetworkAccessSpacesSummit.getOptional(origin); space && (!mostPublic || isLessPublicThan(mostPublic->addressSpace, *space)))
++        mostPublic = LocalNetworkAccessFrameRecord { *space, origin };
 +    return mostPublic ? mostPublic : record;
 +}
 +
@@ -165611,10 +165796,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +    prefetchDNSForHeldRequestSummit(url, firstPartyForCookies);
 +}
 +
- void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
- {
--    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
--        WebCore::prefetchDNS(hostname);
++void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
++{
 +    prefetchDNSSummit(hostname, { });
 +}
 +
@@ -165729,9 +165912,11 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
 +
 +bool NetworkConnectionToWebProcess::mayPrefetchDNSSummit(const String& hostname)
 +#else
-+void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
+ void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
 +#endif
-+{
+ {
+-    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
+-        WebCore::prefetchDNS(hostname);
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // Prefetching looks names up as the profile's session does: only its
 +    // pages prefetch. A Tor session's names go only to tor (#330); a private
@@ -165760,7 +165945,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
  }
  
  void NetworkConnectionToWebProcess::sendH2Ping(URL&& url, WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, std::optional<NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections, CompletionHandler<void(std::expected<Seconds, ResourceError>&&)>&& completionHandler)
-@@ -1009,7 +1460,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -1009,7 +1476,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -165769,7 +165954,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1354,8 +1805,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1354,8 +1821,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -165791,7 +165976,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
      if (access != CookieAccess::Allow)
          return;
  
-@@ -1538,7 +2000,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+@@ -1538,7 +2016,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
          path = parentPath;
          parentPath = FileSystem::parentPath(path.impl());
      }
@@ -165805,7 +165990,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
  }
  
  static bool shouldCheckBlobFileAccess()
-@@ -1572,6 +2040,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
+@@ -1572,6 +2056,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
  #endif
  
      m_blobURLs.add({ url, std::nullopt });
@@ -165818,7 +166003,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
      session->blobRegistry().registerInternalFileBlobURL(url, BlobDataFileReferenceWithSandboxExtension::create(path, replacementPath, SandboxExtension::create(WTF::move(extensionHandle))), contentType);
  }
  
-@@ -1615,7 +2089,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
+@@ -1615,7 +2105,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
  
      RefPtr<BlobDataFileReference> file;
      if (!blobFileAccessEnforcementEnabled() || !shouldCheckBlobFileAccess() || isFilePathAllowed(fileBackedPath))
@@ -165834,7 +166019,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
      else if (!session->blobRegistry().blobDataFromURL(srcURL)) {
          CONNECTION_RELEASE_LOG_ERROR(Loading, "registerInternalBlobURLOptionallyFileBacked: refusing to back a blob with a file path this process is not allowed, and srcURL is not registered");
          return;
-@@ -1781,6 +2263,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
+@@ -1781,6 +2279,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
      m_allowedFilePaths.add(FileSystem::lexicallyNormal(path.impl()));
  }
  
@@ -165875,7 +166060,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
  void NetworkConnectionToWebProcess::setCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  {
      m_captureExtraNetworkLoadMetricsEnabled = enabled;
-@@ -2530,6 +3046,21 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
+@@ -2530,6 +3062,21 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
      m_networkTransportSessions.set(identifier, session.releaseNonNull());
  }
  
@@ -165898,7 +166083,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..17bdad1995d82754f36c1cddc97e1763
  {
      m_networkTransportSessions.remove(identifier);
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd0436fb6bba 100644
+index 86dfeddd555338b7979b9b22096a8d4f836f598a..d2e4fcb9628dcdd11310d80d8bdf5f405c1ff4ba 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -25,6 +25,7 @@
@@ -165975,14 +166160,15 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd04
      bool compressionDictionaryEnabled();
      bool localNetworkAccessEnabled() const { return m_sharedPreferencesForWebProcess.localNetworkAccessEnabled; }
      NODELETE WebCore::CredentiallessSupport credentiallessSupport() const;
-@@ -222,6 +250,28 @@ public:
+@@ -222,6 +250,29 @@ public:
      };
      void recordLocalNetworkAccessFrame(WebCore::FrameIdentifier, LocalNetworkAccessFrameRecord&&);
      std::optional<LocalNetworkAccessFrameRecord> localNetworkAccessFrameRecord(WebCore::FrameIdentifier, std::optional<WebCore::FrameIdentifier> parentFrameID) const;
 +#if USE(SUMMIT)
 +    // The record for a frame's document of the given origin. A document without an address (srcdoc, about:blank, blob:)
 +    // has none of its own, and its frame may still have that of an earlier one: it counts as the documents of its
-+    // origin in this process, the most public of them, as it got the origin from one of those (#1013).
++    // origin in this process, the most public of them, as it got the origin from one of those (#1013). So does a document
++    // whose frame got the response of another one since: it is back from the back/forward cache, or that was a download.
 +    std::optional<LocalNetworkAccessFrameRecord> localNetworkAccessFrameRecordSummit(WebCore::FrameIdentifier, std::optional<WebCore::FrameIdentifier> parentFrameID, const WebCore::SecurityOriginData&) const;
 +    // Local Network Access for service workers and shared workers, which have
 +    // no frame record: their loads (#551) and WebSockets (#555).
@@ -166004,7 +166190,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd04
  
      void didCleanupResourceLoader(NetworkResourceLoader&);
      void transferKeptAliveLoad(NetworkResourceLoader&);
-@@ -317,6 +367,9 @@ public:
+@@ -317,6 +368,9 @@ public:
      WebSWServerToContextConnection* swContextConnection() LIFETIME_BOUND { return m_swContextConnection.get(); }
      void clearFrameLoadRecordsForStorageAccess(WebCore::FrameIdentifier);
      void allowAccessToFile(const String& path);
@@ -166014,7 +166200,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd04
      void loadCancelledDownloadRedirectRequestInFrame(const WebCore::ResourceRequest&, const WebCore::FrameIdentifier&, const WebCore::PageIdentifier&);
  
      NODELETE bool isAlwaysOnLoggingAllowed() const;
-@@ -355,6 +408,23 @@ private:
+@@ -355,6 +409,23 @@ private:
      void removeDeferredFetch(WebCore::DeferredFetchIdentifier);
      void sendAllDeferredFetches();
      void prefetchDNS(const String&);
@@ -166038,12 +166224,12 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd04
      void sendH2Ping(URL&&, WebPageProxyIdentifier, WebCore::PageIdentifier, WebCore::FrameIdentifier, std::optional<NavigatingToAppBoundDomain>, OptionSet<WebCore::AdvancedPrivacyProtections>, CompletionHandler<void(std::expected<WTF::Seconds, WebCore::ResourceError>&&)>&&);
      void preconnectTo(PreconnectRequest&&);
      void isResourceLoadFinished(WebCore::ResourceLoaderIdentifier, CompletionHandler<void(bool)>&&);
-@@ -416,7 +486,19 @@ private:
+@@ -416,7 +487,19 @@ private:
  
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
 -    void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker);
-+    void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&);
++    void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
 +#if USE(SUMMIT)
 +    void openBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&&);
 +    void writeBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, uint64_t replacing, WebCore::SharedMemory::Handle&&);
@@ -166053,13 +166239,13 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd04
 +    void streamFilterWriteHaiku(uint64_t filterIdentifier, IPC::SharedBufferReference&&);
 +    void streamFilterCommandHaiku(uint64_t filterIdentifier, uint8_t command);
 +    void streamFilterAcknowledgeHaiku(uint64_t filterIdentifier, uint64_t bytes);
-+    void consultWebSocketWebRequestHaiku(uint8_t phase, ResourceLoadInfo&&, WebCore::ResourceRequest&&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, const WebCore::ClientOrigin&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&);
-+    void addSocketChannelHaiku(ResourceLoadInfo&&, const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, const WebCore::ClientOrigin&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&);
++    void consultWebSocketWebRequestHaiku(uint8_t phase, ResourceLoadInfo&&, WebCore::ResourceRequest&&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, const WebCore::ClientOrigin&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
++    void addSocketChannelHaiku(ResourceLoadInfo&&, const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, const WebCore::ClientOrigin&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
 +#endif
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -600,11 +682,21 @@ private:
+@@ -600,11 +683,22 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -166076,12 +166262,13 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd04
      HashMap<WebCore::PageIdentifier, NetworkActivityTracker::CompletionCode> m_lastRootActivityCompletionCodesForTesting;
      HashMap<WebCore::FrameIdentifier, LocalNetworkAccessFrameRecord> m_localNetworkAccessFrameRecords;
 +#if USE(SUMMIT)
++    HashMap<WebCore::SecurityOriginData, WebCore::IPAddressSpace> m_earlierLocalNetworkAccessSpacesSummit;
 +    Vector<WebCore::UserContentURLPattern> m_extensionHostPatternsSummit;
 +#endif
  
      HashMap<WebCore::ResourceLoaderIdentifier, std::unique_ptr<WebCore::NetworkLoadInformation>> m_networkLoadInformationByID;
      HashSet<WebCore::DeferredFetchIdentifier> m_deferredFetchQuotaReservations;
-@@ -660,6 +752,13 @@ private:
+@@ -660,6 +754,13 @@ private:
      const std::optional<audit_token_t> m_webProcessAuditToken;
  #endif
      HashSet<String> m_allowedFilePaths;
@@ -166096,7 +166283,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..91cc981dd91555531f0d758f38fdcd04
      const Ref<IPCTester> m_ipcTester;
  #endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..84917bbfc4d5d507e47409d61f8281c623fba43a 100644
+index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..fdd5f6060d9e56f1c24199120e4d51aaca3d5cb6 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 @@ -42,6 +42,9 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
@@ -166114,7 +166301,7 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..84917bbfc4d5d507e47409d61f8281c6
      SetCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  
 -    [EnabledBy=WebSocketEnabled] CreateSocketChannel(WebCore::ResourceRequest request, String protocol, WebCore::WebSocketIdentifier identifier, WebKit::WebPageProxyIdentifier webPageProxyID, std::optional<WebCore::FrameIdentifier> frameID, std::optional<WebCore::PageIdentifier> pageID, struct IPC::Untrusted<WebCore::ClientOrigin> clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections> protections, enum:uint8_t WebCore::StoredCredentialsPolicy storedCredentialsPolicy, enum:bool WebCore::IsInitiatedByWorker isInitiatedByWorker)
-+    [EnabledBy=WebSocketEnabled] CreateSocketChannel(WebCore::ResourceRequest request, String protocol, WebCore::WebSocketIdentifier identifier, WebKit::WebPageProxyIdentifier webPageProxyID, std::optional<WebCore::FrameIdentifier> frameID, std::optional<WebCore::PageIdentifier> pageID, struct IPC::Untrusted<WebCore::ClientOrigin> clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections> protections, enum:uint8_t WebCore::StoredCredentialsPolicy storedCredentialsPolicy, enum:bool WebCore::IsInitiatedByWorker isInitiatedByWorker, WebCore::FetchingWorkerIdentifier workerIdentifier)
++    [EnabledBy=WebSocketEnabled] CreateSocketChannel(WebCore::ResourceRequest request, String protocol, WebCore::WebSocketIdentifier identifier, WebKit::WebPageProxyIdentifier webPageProxyID, std::optional<WebCore::FrameIdentifier> frameID, std::optional<WebCore::PageIdentifier> pageID, struct IPC::Untrusted<WebCore::ClientOrigin> clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections> protections, enum:uint8_t WebCore::StoredCredentialsPolicy storedCredentialsPolicy, enum:bool WebCore::IsInitiatedByWorker isInitiatedByWorker, WebCore::FetchingWorkerIdentifier workerIdentifier, enum:uint8_t WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy)
  
      CountWebSocketChannelsForTesting() -> (uint32_t count)
  
@@ -169926,7 +170113,7 @@ index 7530328af8692091f4c1cc74ecf4c1207ea5702f..7ee2dc674ece785ab18bb6c94bf43c51
      void addLoaderAwaitingWebProcessTransfer(Ref<NetworkResourceLoader>&&);
      void setParkedLoaderDestinationAndResolvePendingClaims(NetworkResourceLoadIdentifier, WebCore::ProcessIdentifier destinationWebProcess);
 diff --git a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp b/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
-index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb80f5901b6 100644
+index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..84638040ad9f0997c7fffd56612acb2e228411fb 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
 @@ -30,8 +30,18 @@
@@ -169959,7 +170146,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb8
  {
      if (!session)
          return;
-@@ -110,11 +124,84 @@ void NetworkSocketChannel::close(int32_t code, const String& reason)
+@@ -110,11 +124,88 @@ void NetworkSocketChannel::close(int32_t code, const String& reason)
      finishClosingIfPossible();
  }
  
@@ -169978,6 +170165,10 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb8
 +    if (record && record->origin == sourceOrigin) {
 +        if (record->addressSpace != IPAddressSpace::Unknown)
 +            clientSpace = record->addressSpace;
++        // The record is that of the last response for the frame. The page can
++        // be from before it: what it says of itself counts when more public.
++        if (isLessPublicThan(clientSpace, m_clientAddressSpaceSummit))
++            clientSpace = m_clientAddressSpaceSummit;
 +    } else if (auto worker = connection->localNetworkAccessWorkerSummit(m_workerIdentifierSummit)) {
 +        // A service worker or shared worker has no frame record (#551, #555).
 +        sourceOrigin = worker->origin;
@@ -169989,7 +170180,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb8
 +        return std::nullopt;
 +    bool secureClient = !sourceOrigin.isOpaque() && shouldTreatAsPotentiallyTrustworthy(sourceOrigin.toURL());
 +    ClientOrigin clientOrigin { topOrigin, sourceOrigin };
-+    auto requirement = checkLocalNetworkAccess(request, url, space, clientSpace, secureClient, clientOrigin, true, true);
++    auto requirement = checkLocalNetworkAccess(request, url, space, clientSpace, secureClient, clientOrigin, m_localNetworkAllowedByPermissionsPolicySummit, m_loopbackNetworkAllowedByPermissionsPolicySummit);
 +    if (requirement && *requirement == LocalNetworkAccessRequirement::None)
 +        return std::nullopt;
 +    if (NetworkConnectionToWebProcess::isExtensionOriginSummit(sourceOrigin))
@@ -170044,7 +170235,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb8
  void NetworkSocketChannel::didReceiveText(const String& text)
  {
      send(Messages::WebSocketChannel::DidReceiveText { text });
-@@ -127,6 +214,14 @@ void NetworkSocketChannel::didReceiveBinaryData(std::span<const uint8_t> data)
+@@ -127,6 +218,14 @@ void NetworkSocketChannel::didReceiveBinaryData(std::span<const uint8_t> data)
  
  void NetworkSocketChannel::didClose(unsigned short code, const String& reason)
  {
@@ -170059,7 +170250,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb8
      if (m_errorTimer.isActive()) {
          m_closeInfo = std::make_pair(code, reason);
          return;
-@@ -152,11 +247,32 @@ void NetworkSocketChannel::sendDelayedError()
+@@ -152,11 +251,32 @@ void NetworkSocketChannel::sendDelayedError()
  
  void NetworkSocketChannel::didSendHandshakeRequest(ResourceRequest&& request)
  {
@@ -170093,7 +170284,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..c0b690cbff207d028c1606e1afe6bfb8
      send(Messages::WebSocketChannel::DidReceiveHandshakeResponse { response });
  }
 diff --git a/Source/WebKit/NetworkProcess/NetworkSocketChannel.h b/Source/WebKit/NetworkProcess/NetworkSocketChannel.h
-index bc6bb2f7a7c41191103b875f0e53c4f06864347d..f595470cdf7ddc26161d1e005b27e3915f9cb3d5 100644
+index bc6bb2f7a7c41191103b875f0e53c4f06864347d..e41b47d2d676a940244034f11772cbbb2555d02a 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSocketChannel.h
 +++ b/Source/WebKit/NetworkProcess/NetworkSocketChannel.h
 @@ -29,10 +29,14 @@
@@ -170128,7 +170319,7 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..f595470cdf7ddc26161d1e005b27e391
  class WebSocketTask;
  class NetworkConnectionToWebProcess;
  class NetworkProcess;
-@@ -74,6 +81,25 @@ public:
+@@ -74,6 +81,35 @@ public:
  
      friend class WebSocketTask;
  
@@ -170142,6 +170333,16 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..f595470cdf7ddc26161d1e005b27e391
 +    // Network Access (#555): it has no frame record.
 +    void setWorkerIdentifierSummit(const WebCore::FetchingWorkerIdentifier& identifier) { m_workerIdentifierSummit = identifier; }
 +    const WebCore::FetchingWorkerIdentifier& workerIdentifierSummit() const LIFETIME_BOUND { return m_workerIdentifierSummit; }
++    // The address space of the page that opened the socket, as it says itself
++    // (NetworkResourceLoadParameters has the same).
++    void setClientAddressSpaceSummit(WebCore::IPAddressSpace space) { m_clientAddressSpaceSummit = space; }
++    // Whether the page's permissions policy lets it use "local-network" and
++    // "loopback-network", as NetworkResourceLoadParameters has for a fetch.
++    void setPermissionsPolicySummit(bool localNetworkAllowed, bool loopbackNetworkAllowed)
++    {
++        m_localNetworkAllowedByPermissionsPolicySummit = localNetworkAllowed;
++        m_loopbackNetworkAllowedByPermissionsPolicySummit = loopbackNetworkAllowed;
++    }
 +    // Local Network Access (#340), as NetworkResourceLoader::checkLocalNetworkAccess
 +    // for a fetch: may the socket go on to an address of this space? Nothing: yes.
 +    // An origin: when the person allows it to that one. Else the error.
@@ -170154,7 +170355,7 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..f595470cdf7ddc26161d1e005b27e391
  private:
      NetworkSocketChannel(NetworkConnectionToWebProcess&, NetworkSession*, const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, const WebCore::ClientOrigin&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker);
  
-@@ -82,6 +108,9 @@ private:
+@@ -82,6 +118,9 @@ private:
      void didReceiveBinaryData(std::span<const uint8_t>);
      void didClose(unsigned short code, const String& reason);
      void didReceiveMessageError(String&&);
@@ -170164,7 +170365,7 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..f595470cdf7ddc26161d1e005b27e391
      void didSendHandshakeRequest(WebCore::ResourceRequest&&);
      void didReceiveHandshakeResponse(WebCore::ResourceResponse&&);
  
-@@ -108,6 +137,18 @@ private:
+@@ -108,6 +147,21 @@ private:
      String m_errorMessage;
      std::optional<std::pair<unsigned short, String>> m_closeInfo;
      WebPageProxyIdentifier m_webPageProxyID;
@@ -170172,6 +170373,9 @@ index bc6bb2f7a7c41191103b875f0e53c4f06864347d..f595470cdf7ddc26161d1e005b27e391
 +    WebCore::FetchingWorkerIdentifier m_workerIdentifierSummit;
 +    std::optional<WebCore::FrameIdentifier> m_frameIDSummit;
 +    WebCore::ClientOrigin m_clientOriginSummit;
++    WebCore::IPAddressSpace m_clientAddressSpaceSummit { WebCore::IPAddressSpace::Public };
++    bool m_localNetworkAllowedByPermissionsPolicySummit { false };
++    bool m_loopbackNetworkAllowedByPermissionsPolicySummit { false };
 +#endif
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    void sendWebRequestCompletionHaiku(const WebCore::ResourceError&);
@@ -171654,7 +171858,7 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..1aaff7400e507343f2281e56891a7358
              }
              FileSystem::deleteFile(filePath.impl());
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532ebd1842d 100644
+index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee70789982b6ad50 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,34 @@
@@ -171728,11 +171932,11 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
          blockCookies();
      restrictRequestReferrerToOriginIfNeeded(request);
  
-+#if PLATFORM(HAIKU)
-+    m_preconnectOnlyHaiku = parameters.shouldPreconnectOnly == PreconnectOnly::Yes;
-+#if USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +    m_localNetworkGuardHaiku = parameters.localNetworkGuardSummit;
 +#endif
++#if PLATFORM(HAIKU)
++    m_preconnectOnlyHaiku = parameters.shouldPreconnectOnly == PreconnectOnly::Yes;
 +    // Nothing to gain (plain http, or a server seen to use HTTP/1.1): the
 +    // preconnect completes as soon as it is resumed.
 +    if (m_preconnectOnlyHaiku && !CurlRequest::canPreconnectHaiku(request.url()))
@@ -171860,7 +172064,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  
      // Creates a CurlRequest in suspended state.
      // Then, NetworkDataTaskCurl::resume() will be called and communication resumes.
-@@ -142,10 +270,84 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
+@@ -142,10 +270,86 @@ Ref<CurlRequest> NetworkDataTaskCurl::createCurlRequest(ResourceRequest&& reques
  
      if (protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(curlRequest->resourceRequest().url().host()))
          curlRequest->enableLocalhostAlias();
@@ -171868,9 +172072,11 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
 +    if (preconnectOnly)
 +        curlRequest->setPreconnectOnly();
 +#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    curlRequest->setLocalNetworkGuardHaiku(m_localNetworkGuardHaiku);
++#endif
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    curlRequest->setChecksCloakedTrackersHaiku(NetworkProcess::singleton().checksCloakedTrackersHaiku(m_webPageProxyID.asOptional()));
-+    curlRequest->setLocalNetworkGuardHaiku(m_localNetworkGuardHaiku);
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +    // The proxy an extension's proxy.onRequest chose for it (#352).
 +    if (m_client && !preconnectOnly)
@@ -171945,7 +172151,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long totalBytesSent, unsigned long long totalBytesExpectedToSend)
  {
      Ref protectedThis { *this };
-@@ -155,6 +357,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
+@@ -155,6 +359,16 @@ void NetworkDataTaskCurl::curlDidSendData(CurlRequest&, unsigned long long total
      m_client->didSendData(totalBytesSent, totalBytesExpectedToSend);
  }
  
@@ -171962,7 +172168,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlResponse&& receivedResponse)
  {
      Ref protectedThis { *this };
-@@ -162,28 +374,93 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
+@@ -162,28 +376,93 @@ void NetworkDataTaskCurl::curlDidReceiveResponse(CurlRequest& request, CurlRespo
          return;
  
      m_response = ResourceResponse(receivedResponse);
@@ -172059,7 +172265,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
      invokeDidReceiveResponse();
  }
  
-@@ -193,6 +470,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
+@@ -193,6 +472,15 @@ void NetworkDataTaskCurl::curlDidReceiveData(CurlRequest&, Ref<SharedBuffer>&& b
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -172075,7 +172281,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -218,6 +504,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
+@@ -218,6 +506,15 @@ void NetworkDataTaskCurl::curlDidComplete(CurlRequest&, NetworkLoadMetrics&& net
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -172091,7 +172297,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
      if (isDownload()) {
          auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
          RELEASE_ASSERT(download);
-@@ -236,13 +531,51 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -236,13 +533,51 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      if (state() == State::Canceling || state() == State::Completed || (!m_client && !isDownload()))
          return;
  
@@ -172144,7 +172350,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
          if (m_client)
              m_client->didCompleteWithError(resourceError);
          else {
-@@ -256,22 +589,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
+@@ -256,22 +591,6 @@ void NetworkDataTaskCurl::curlDidFailWithError(CurlRequest& request, ResourceErr
      m_client->didCompleteWithError(resourceError);
  }
  
@@ -172167,7 +172373,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bool crossOrigin)
  {
      if (request.httpMethod() == "GET"_s || request.httpMethod() == "HEAD"_s)
-@@ -295,11 +612,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
+@@ -295,11 +614,23 @@ bool NetworkDataTaskCurl::shouldRedirectAsGET(const ResourceRequest& request, bo
  void NetworkDataTaskCurl::invokeDidReceiveResponse()
  {
      didReceiveResponse(ResourceResponse(m_response), NegotiatedLegacyTLS::No, PrivateRelayed::No, std::nullopt, [this, protectedThis = Ref { *this }](PolicyAction policyAction) {
@@ -172191,7 +172397,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -307,6 +636,40 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -307,6 +638,40 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              invalidateAndCancel();
              break;
          case PolicyAction::Download: {
@@ -172232,7 +172438,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
              m_downloadDestinationFile = FileSystem::openFile(m_pendingDownloadLocation.impl(), FileSystem::FileOpenMode::Truncate, FileSystem::FileAccessPermission::All, { }, !m_allowOverwriteDownload);
              if (!m_downloadDestinationFile) {
                  if (m_client)
-@@ -319,6 +682,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -319,6 +684,23 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
              Ref download = Download::create(downloadManager, *m_pendingDownloadID, *this, *m_session, suggestedFilename());
              downloadManager->dataTaskBecameDownloadTask(*m_pendingDownloadID, download.copyRef());
              download->didCreateDestination(m_pendingDownloadLocation);
@@ -172256,7 +172462,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
              if (m_curlRequest)
                  m_curlRequest->completeDidReceiveResponse();
              break;
-@@ -330,6 +710,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
+@@ -330,6 +712,118 @@ void NetworkDataTaskCurl::invokeDidReceiveResponse()
      });
  }
  
@@ -172375,7 +172581,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  void NetworkDataTaskCurl::willPerformHTTPRedirection()
  {
      static const int maxRedirects = 20;
-@@ -346,6 +838,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -346,6 +840,12 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
      }
  
      ResourceRequest request = m_firstRequest;
@@ -172388,7 +172594,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +900,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,6 +902,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -172403,7 +172609,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +915,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -409,6 +917,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -172411,7 +172617,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -476,9 +983,117 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
+@@ -476,9 +985,117 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
      });
  }
  
@@ -172531,7 +172737,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
          if (m_state == State::Canceling || m_state == State::Completed)
              return;
  
-@@ -489,11 +1104,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,11 +1106,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -172556,7 +172762,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
              return;
          }
  
-@@ -501,6 +1125,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +1127,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -172596,7 +172802,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +1180,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +1182,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -172637,7 +172843,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1221,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1223,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -172711,7 +172917,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1296,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1298,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -172791,7 +172997,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1381,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1383,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -172816,7 +173022,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532
      if (shouldBlockCookies)
          return true;
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
-index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..f3740fc31543b725409bdd7039ff4e50cc7f07d6 100644
+index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..05880aad9c49caf529acfc0f1a9f55562bd950e9 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.h
 @@ -32,6 +32,11 @@
@@ -172935,12 +173141,12 @@ index 34a4d1cd69624e0f86025f8ee86667dffd0646dc..f3740fc31543b725409bdd7039ff4e50
      FileSystem::FileHandle m_downloadDestinationFile;
  
      bool m_blockingCookies { false };
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    WebCore::IPAddressSpace m_localNetworkGuardHaiku { WebCore::IPAddressSpace::Loopback };
++#endif
 +#if PLATFORM(HAIKU)
 +    // A preconnect (PreconnectTask): connect and stop before the request.
 +    bool m_preconnectOnlyHaiku { false };
-+#if USE(SUMMIT)
-+    WebCore::IPAddressSpace m_localNetworkGuardHaiku { WebCore::IPAddressSpace::Loopback };
-+#endif
 +
 +    // A navigation's response without a Content-Type is typed from its first
 +    // bytes (MIME Sniffing, "rules for identifying an unknown MIME type"), as
@@ -173743,7 +173949,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..44aa4f9b693d74dbba685c31fa2bf77e
  
  void NetworkStorageSession::setProxySettings(const CurlProxySettings& proxySettings)
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
-index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b314e625ac 100644
+index 7e5950fd8a266c007da3c9004230035c29fdabd5..a4271ae7c1de9870d915c8a95fbb3ec90494db4a 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
 @@ -31,23 +31,36 @@
@@ -173758,7 +173964,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
 +#include <WebCore/HTTPParsers.h>
  #include <WebCore/CurlStreamScheduler.h>
  #include <WebCore/WebSocketHandshake.h>
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +#include "NetworkConnectionToWebProcess.h"
 +#include <WebCore/IPAddressSpace.h>
 +#include <WebCore/LocalNetworkAccess.h>
@@ -173786,7 +173992,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
      , m_request(request.isolatedCopy())
      , m_protocol(protocol)
      , m_scheduler(WebCore::CurlContext::singleton().streamScheduler())
-@@ -61,9 +74,117 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, WebPageProxyIdentifi
+@@ -61,9 +74,91 @@ WebSocketTask::WebSocketTask(NetworkSocketChannel& channel, WebPageProxyIdentifi
      if (networkSession() && protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(m_request.url().host()))
          localhostAlias = WebCore::CurlStream::LocalhostAlias::Enable;
  
@@ -173796,78 +174002,52 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
 +    if (RefPtr settings = networkSettingsHaiku(); settings && settings->sendsGlobalPrivacyControl())
 +        m_request.setHTTPHeaderField(WebCore::HTTPHeaderName::SecGPC, "1"_s);
 +#endif
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+    m_clientOriginHaiku = clientOrigin.clientOrigin;
-+    m_clientTopOriginHaiku = clientOrigin.topOrigin;
-+#endif
 +    m_streamID = m_scheduler.createStream(request.url(), *this, WebCore::CurlStream::ServerTrustEvaluation::Enable, localhostAlias, streamNetworkHaiku(clientOrigin));
  }
  
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+void WebSocketTask::didConnectHaiku(WebCore::CurlStreamID, const String& primaryIP, bool viaProxy)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++void WebSocketTask::didStopHaiku(WebCore::CurlStreamID, WebCore::IPAddressSpace space)
 +{
-+    m_connectedIPHaiku = primaryIP;
-+    m_connectedViaProxyHaiku = viaProxy;
-+}
-+
-+// As NetworkResourceLoader::checkLocalNetworkAccess for a fetch: the client is
-+// the frame or worker that opened the socket (its address space as the network
-+// process recorded it, else public); a socket to a less public address than its
-+// client's waits for the site's local network permission. Nothing has been
-+// sent yet.
-+void WebSocketTask::checkLocalNetworkAccessHaiku(WebCore::CurlStreamID streamID)
-+{
-+    m_localNetworkCheckedHaiku = true;
++    destructStream();
 +    RefPtr channel = m_channel.get();
 +    CheckedPtr session = networkSession();
-+    if (!channel || !session || !WebCore::canDetermineConnectionAddressSpace() || !channel->connectionToWebProcessHaiku().localNetworkAccessEnabled())
-+        return didOpen(streamID);
-+    auto httpURL = m_request.url();
-+    httpURL.setProtocol(httpURL.protocolIs("wss"_s) ? "https"_s : "http"_s);
-+    auto space = WebCore::IPAddressSpace::Unknown;
-+    if (m_connectedViaProxyHaiku || m_connectedIPHaiku.isEmpty())
-+        space = WebCore::determineIPAddressSpace(httpURL);
-+    else {
-+        bool v6 = m_connectedIPHaiku.contains(':');
-+        space = WebCore::determineIPAddressSpace(URL { makeString("http://"_s, v6 ? "["_s : ""_s, m_connectedIPHaiku, v6 ? "]"_s : ""_s, '/').releaseImpl() });
-+    }
-+    auto& connection = channel->connectionToWebProcessHaiku();
-+    auto sourceOrigin = m_clientOriginHaiku;
-+    auto topOrigin = m_clientTopOriginHaiku;
-+    auto record = m_frameID ? connection.localNetworkAccessFrameRecordSummit(*m_frameID, std::nullopt, sourceOrigin) : std::nullopt;
-+    // A service worker or shared worker has no frame record: use what the
-+    // network process knows of the worker, as for its loads (#551, #555).
-+    if (!(record && record->origin == sourceOrigin)) {
-+        if (auto worker = connection.localNetworkAccessWorkerSummit(channel->workerIdentifierSummit())) {
-+            record = NetworkConnectionToWebProcess::LocalNetworkAccessFrameRecord { worker->addressSpace, worker->origin };
-+            sourceOrigin = worker->origin;
-+            topOrigin = worker->topOrigin;
-+        }
-+    }
-+    if (connection.extensionMayReachSummit(sourceOrigin, httpURL))
-+        return didOpen(streamID);
-+    auto clientSpace = WebCore::IPAddressSpace::Public;
-+    if (record && record->origin == sourceOrigin && record->addressSpace != WebCore::IPAddressSpace::Unknown)
-+        clientSpace = record->addressSpace;
-+    bool secureClient = !sourceOrigin.isOpaque() && WebCore::shouldTreatAsPotentiallyTrustworthy(sourceOrigin.toURL());
-+    WebCore::ClientOrigin clientOrigin { topOrigin, sourceOrigin };
-+    auto requirement = WebCore::checkLocalNetworkAccess(m_request, httpURL, space, clientSpace, secureClient, clientOrigin, true, true);
-+    auto finish = [this, protectedThis = Ref { *this }, streamID](std::optional<WebCore::ResourceError> error) {
-+        if (isStreamInvalidated() || m_state != State::Connecting)
++    if (!channel || !session || m_state != State::Connecting)
++        return;
++    auto finish = [this, protectedThis = Ref { *this }, space](std::optional<WebCore::ResourceError> error) {
++        // Closed meanwhile, or the page's process went.
++        if (m_state != State::Connecting || !m_channel || !isStreamInvalidated())
 +            return;
-+        if (error) {
-+            didFail(makeString("Blocked a local network connection: "_s, error->localizedDescription()));
-+            return;
-+        }
-+        didOpen(streamID);
++        if (error)
++            return didFail(makeString("Blocked a local network connection: "_s, error->localizedDescription()));
++        m_allowedSpaceHaiku = space;
++        createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation::Enable);
 +    };
-+    if (!requirement)
-+        return finish(WTF::move(requirement.error()));
-+    if (*requirement == WebCore::LocalNetworkAccessRequirement::None)
++    auto access = channel->localNetworkAccessSummit(m_request, space);
++    if (!access)
++        return finish(WTF::move(access.error()));
++    if (!*access)
 +        return finish(std::nullopt);
-+    session->requestLocalNetworkAccessPermission(m_webProxyPageID, clientOrigin, space, [finish = WTF::move(finish), url = m_request.url()](WebCore::PermissionState state) mutable {
++    session->requestLocalNetworkAccessPermission(m_webProxyPageID, **access, space, [finish = WTF::move(finish), url = m_request.url()](WebCore::PermissionState state) mutable {
 +        finish(WebCore::localNetworkAccessPermissionError(url, state));
 +    });
++}
++
++// Another stream for the task, the way the first one went.
++void WebSocketTask::createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation serverTrustEvaluation, [[maybe_unused]] Vector<uint8_t>&& pinnedCertificate)
++{
++    auto localhostAlias = WebCore::CurlStream::LocalhostAlias::Disable;
++    if (networkSession() && protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(m_request.url().host()))
++        localhostAlias = WebCore::CurlStream::LocalhostAlias::Enable;
++    WebCore::CurlStream::NetworkHaiku network { };
++#if PLATFORM(HAIKU)
++    if (RefPtr settings = networkSettingsHaiku())
++        network = { WTF::move(settings), m_partitionHaiku, m_topSiteHaiku };
++    else
++        network.refused = networkSession() && networkSession()->sessionID().isEphemeral();
++    network.pinnedCertificate = WTF::move(pinnedCertificate);
++#endif
++    network.allowedSpace = m_allowedSpaceHaiku;
++    m_streamID = m_scheduler.createStream(m_request.url(), *this, serverTrustEvaluation, localhostAlias, WTF::move(network));
 +}
 +#endif
 +
@@ -173905,20 +174085,8 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
  WebSocketTask::~WebSocketTask()
  {
      destructStream();
-@@ -115,13 +236,25 @@ NetworkSessionCurl* WebSocketTask::networkSession()
-     return static_cast<NetworkSessionCurl*>(protect(m_channel)->session());
- }
+@@ -122,6 +217,14 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
  
--void WebSocketTask::didOpen(WebCore::CurlStreamID)
-+void WebSocketTask::didOpen([[maybe_unused]] WebCore::CurlStreamID streamID)
- {
-     if (m_state != State::Connecting)
-         return;
- 
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+    if (!m_localNetworkCheckedHaiku)
-+        return checkLocalNetworkAccessHaiku(streamID);
-+#endif
      m_state = State::Handshaking;
  
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
@@ -173932,7 +174100,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
      m_handshake = makeUnique<WebCore::WebSocketHandshake>(m_request.url(), m_protocol, m_request.httpUserAgent(), m_request.httpHeaderField(WebCore::HTTPHeaderName::Origin), m_request.allowCookies(), false);
      m_handshake->reset();
      m_handshake->addExtensionProcessor(m_deflateFramer.createExtensionProcessor());
-@@ -131,7 +264,19 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
+@@ -131,7 +234,19 @@ void WebSocketTask::didOpen(WebCore::CurlStreamID)
      if (m_request.allowCookies()) {
          if (CheckedPtr storageSession = networkSession() ? networkSession()->networkStorageSession() : nullptr) {
              auto includeSecureCookies = m_request.url().protocolIs("wss"_s) ? WebCore::IncludeSecureCookies::Yes : WebCore::IncludeSecureCookies::No;
@@ -173953,7 +174121,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
          }
      }
  
-@@ -271,13 +416,36 @@ void WebSocketTask::didFail(WebCore::CurlStreamID, CURLcode errorCode, WebCore::
+@@ -271,13 +386,32 @@ void WebSocketTask::didFail(WebCore::CurlStreamID, CURLcode errorCode, WebCore::
  
  void WebSocketTask::tryServerTrustEvaluation(WebCore::AuthenticationChallenge&& challenge, String&& errorReason)
  {
@@ -173971,26 +174139,22 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
      networkSession()->didReceiveChallenge(*this, WTF::move(challenge), [this, errorReason = WTF::move(errorReason)](WebKit::AuthenticationChallengeDisposition disposition, const WebCore::Credential& credential) mutable {
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
 +#endif
++#if PLATFORM(HAIKU) && USE(SUMMIT)
++            m_triedPinnedCertificateHaiku = true;
++            createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation::Enable, WTF::move(pinnedCertificate));
++#elif PLATFORM(WIN) && USE(SUMMIT)
++            createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation::Disable);
++#else
              auto localhostAlias = WebCore::CurlStream::LocalhostAlias::Disable;
              if (networkSession() && protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(m_request.url().host()))
                  localhostAlias = WebCore::CurlStream::LocalhostAlias::Enable;
  
-+#if PLATFORM(HAIKU) && USE(SUMMIT)
-+            WebCore::CurlStream::NetworkHaiku network { };
-+            if (RefPtr settings = networkSettingsHaiku())
-+                network = { WTF::move(settings), m_partitionHaiku, m_topSiteHaiku };
-+            else
-+                network.refused = networkSession() && networkSession()->sessionID().isEphemeral();
-+            network.pinnedCertificate = WTF::move(pinnedCertificate);
-+            m_triedPinnedCertificateHaiku = true;
-+            m_streamID = m_scheduler.createStream(m_request.url(), *this, WebCore::CurlStream::ServerTrustEvaluation::Enable, localhostAlias, WTF::move(network));
-+#else
              m_streamID = m_scheduler.createStream(m_request.url(), *this, WebCore::CurlStream::ServerTrustEvaluation::Disable, localhostAlias);
 +#endif
          } else
              didFail(WTF::move(errorReason));
      });
-@@ -326,6 +494,18 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
+@@ -326,6 +460,18 @@ std::expected<bool, String> WebSocketTask::validateOpeningHandshake()
      }
  
      auto serverSetCookie = m_handshake->serverSetCookie();
@@ -174010,7 +174174,7 @@ index 7e5950fd8a266c007da3c9004230035c29fdabd5..4327a80e57a45db7a8f9b380247797b3
          if (CheckedPtr storageSession = networkSession() ? networkSession()->networkStorageSession() : nullptr)
              storageSession->setCookiesFromHTTPResponse(m_request.firstPartyForCookies(), m_request.url(), serverSetCookie);
 diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
-index ed515ef168044269fe14d343e628f57246ebec6e..8b70bfc95c4156d3593eb12d6b63c09b8f160a30 100644
+index ed515ef168044269fe14d343e628f57246ebec6e..71d6badfc06dab3f8f35e182bd6e4057d1e631a4 100644
 --- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
 +++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
 @@ -55,7 +55,7 @@ struct SessionSet;
@@ -174022,7 +174186,7 @@ index ed515ef168044269fe14d343e628f57246ebec6e..8b70bfc95c4156d3593eb12d6b63c09b
      virtual ~WebSocketTask();
  
      void sendString(std::span<const uint8_t>, CompletionHandler<void()>&&);
-@@ -73,7 +73,24 @@ public:
+@@ -73,7 +73,22 @@ public:
      const WebCore::SecurityOriginData& topOrigin() const LIFETIME_BOUND { return m_topOrigin; }
  
  private:
@@ -174033,22 +174197,20 @@ index ed515ef168044269fe14d343e628f57246ebec6e..8b70bfc95c4156d3593eb12d6b63c09b
 +    String m_partitionHaiku;
 +    String m_topSiteHaiku;
 +    bool m_triedPinnedCertificateHaiku { false };
-+    // Local Network Access (#340): checked once the stream connects,
-+    // before the handshake goes out.
-+    void didConnectHaiku(WebCore::CurlStreamID, const String& primaryIP, bool viaProxy) final;
-+    void checkLocalNetworkAccessHaiku(WebCore::CurlStreamID);
-+    WebCore::SecurityOriginData m_clientOriginHaiku;
-+    WebCore::SecurityOriginData m_clientTopOriginHaiku;
-+    String m_connectedIPHaiku;
-+    bool m_connectedViaProxyHaiku { false };
-+    bool m_localNetworkCheckedHaiku { false };
++#endif
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    // Local Network Access (#340): a stream stops before it connects to an
++    // address that is not public. Another one goes there when the page may.
++    void didStopHaiku(WebCore::CurlStreamID, WebCore::IPAddressSpace) final;
++    std::optional<WebCore::IPAddressSpace> m_allowedSpaceHaiku;
++    void createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation, Vector<uint8_t>&& pinnedCertificate = { });
 +#endif
 +
 +    WebSocketTask(NetworkSocketChannel&, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, const WebCore::ResourceRequest&, const String& protocol, const WebCore::ClientOrigin&, WebCore::IsInitiatedByWorker);
  
      enum class State : uint8_t {
          Connecting,
-@@ -108,6 +125,9 @@ private:
+@@ -108,6 +123,9 @@ private:
  
      WeakPtr<NetworkSocketChannel> m_channel;
      WebPageProxyIdentifier m_webProxyPageID;
@@ -342283,12 +342445,14 @@ index 75460ad92b1c7548c47fd1fabbbdf4763e2eda87..2eff60c78e69d897b6adda4192a8ccb9
  
      WebCore::ResourceResponse responseFromResourceLoadIdentifier(WebCore::ResourceLoaderIdentifier) final;
 diff --git a/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp b/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
-index 41e9b91295349712a2bdaf5285d9267659f6b567..664803aab9ecdfb5b3cfbad1aba89771f65c2c5f 100644
+index 41e9b91295349712a2bdaf5285d9267659f6b567..f948c3a33c8e5d406ba13635d335d33dc8e89e32 100644
 --- a/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
 +++ b/Source/WebKit/WebProcess/Network/WebSocketChannel.cpp
-@@ -44,12 +44,19 @@
+@@ -43,13 +43,21 @@
+ #include <WebCore/FrameDestructionObserverInlines.h>
  #include <WebCore/LocalFrameInlines.h>
  #include <WebCore/MixedContentChecker.h>
++#include <WebCore/PermissionsPolicy.h>
  #include <WebCore/ScriptExecutionContext.h>
 +#if USE(SUMMIT)
 +#include <WebCore/ServiceWorkerThread.h>
@@ -342306,7 +342470,7 @@ index 41e9b91295349712a2bdaf5285d9267659f6b567..664803aab9ecdfb5b3cfbad1aba89771
  #include <wtf/URLParser.h>
  #include <wtf/text/MakeString.h>
  
-@@ -98,6 +105,15 @@ Ref<NetworkSendQueue> WebSocketChannel::createMessageQueue(ScriptExecutionContex
+@@ -98,6 +106,15 @@ Ref<NetworkSendQueue> WebSocketChannel::createMessageQueue(ScriptExecutionContex
      });
  }
  
@@ -342322,7 +342486,7 @@ index 41e9b91295349712a2bdaf5285d9267659f6b567..664803aab9ecdfb5b3cfbad1aba89771
  WebSocketChannel::WebSocketChannel(WebPageProxyIdentifier webPageProxyID, ScriptExecutionContext& context, WebSocketChannelClient& client, IsInitiatedByWorker isInitiatedByWorker, RefPtr<IPC::Connection>&& connection)
      : m_context(context)
      , m_connection(WTF::move(connection))
-@@ -108,8 +124,40 @@ WebSocketChannel::WebSocketChannel(WebPageProxyIdentifier webPageProxyID, Script
+@@ -108,8 +125,40 @@ WebSocketChannel::WebSocketChannel(WebPageProxyIdentifier webPageProxyID, Script
      , m_webPageProxyID(webPageProxyID)
      , m_isInitiatedByWorker(isInitiatedByWorker)
  {
@@ -342363,7 +342527,7 @@ index 41e9b91295349712a2bdaf5285d9267659f6b567..664803aab9ecdfb5b3cfbad1aba89771
  
  WebSocketChannel::~WebSocketChannel()
  {
-@@ -128,6 +176,10 @@ WebSocketChannel::~WebSocketChannel()
+@@ -128,6 +177,10 @@ WebSocketChannel::~WebSocketChannel()
      removeMessageReceiverIfNeeded();
  
      WebProcess::singleton().webSocketChannelManager().removeChannel(*this);
@@ -342374,28 +342538,42 @@ index 41e9b91295349712a2bdaf5285d9267659f6b567..664803aab9ecdfb5b3cfbad1aba89771
  }
  
  void WebSocketChannel::addMessageReceiverIfNeeded(ScriptExecutionContextIdentifier workerContextIdentifier)
-@@ -310,7 +362,7 @@ void WebSocketChannel::connectWithParameters(ConnectParameters&& parameters, con
+@@ -209,7 +262,10 @@ auto WebSocketChannel::createConnectParameters(Document& document, const URL& ur
+         policySourceFrame->advancedPrivacyProtections(),
+         WebProcess::singleton().hadMainFrameMainResourcePrivateRelayed(),
+         policySourceFrame->allowPrivacyProxy(),
+-        didUpgradeURL
++        didUpgradeURL,
++        document.ipAddressSpace(),
++        PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::LocalNetwork, document, PermissionsPolicy::ShouldReportViolation::No),
++        PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::LoopbackNetwork, document, PermissionsPolicy::ShouldReportViolation::No)
+     };
+ }
+ 
+@@ -310,7 +366,7 @@ void WebSocketChannel::connectWithParameters(ConnectParameters&& parameters, con
  
      m_url = parameters.request.url();
  
 -    MessageSender::send(Messages::NetworkConnectionToWebProcess::CreateSocketChannel { parameters.request, protocol, identifier(), m_webPageProxyID, parameters.frameIdentifier, parameters.pageIdentifier, parameters.clientOrigin, parameters.hadMainFrameMainResourcePrivateRelayed, parameters.allowPrivacyProxy, parameters.advancedPrivacyProtections, parameters.storedCredentialsPolicy, m_isInitiatedByWorker });
-+    MessageSender::send(Messages::NetworkConnectionToWebProcess::CreateSocketChannel { parameters.request, protocol, identifier(), m_webPageProxyID, parameters.frameIdentifier, parameters.pageIdentifier, parameters.clientOrigin, parameters.hadMainFrameMainResourcePrivateRelayed, parameters.allowPrivacyProxy, parameters.advancedPrivacyProtections, parameters.storedCredentialsPolicy, m_isInitiatedByWorker, m_workerIdentifier });
++    MessageSender::send(Messages::NetworkConnectionToWebProcess::CreateSocketChannel { parameters.request, protocol, identifier(), m_webPageProxyID, parameters.frameIdentifier, parameters.pageIdentifier, parameters.clientOrigin, parameters.hadMainFrameMainResourcePrivateRelayed, parameters.allowPrivacyProxy, parameters.advancedPrivacyProtections, parameters.storedCredentialsPolicy, m_isInitiatedByWorker, m_workerIdentifier, parameters.clientAddressSpace, parameters.localNetworkAllowedByPermissionsPolicy, parameters.loopbackNetworkAllowedByPermissionsPolicy });
      m_needsToCallClose = true;
  }
  
 diff --git a/Source/WebKit/WebProcess/Network/WebSocketChannel.h b/Source/WebKit/WebProcess/Network/WebSocketChannel.h
-index fdafc6f4951624423c4dca7b3d068461404c546d..27a85f6ab454ab1679608d52caa5d4aab25be3fd 100644
+index fdafc6f4951624423c4dca7b3d068461404c546d..a5b11c97df06b347190861871f2f04e250df9122 100644
 --- a/Source/WebKit/WebProcess/Network/WebSocketChannel.h
 +++ b/Source/WebKit/WebProcess/Network/WebSocketChannel.h
-@@ -30,6 +30,7 @@
+@@ -30,7 +30,9 @@
  #include "WebPageProxyIdentifier.h"
  #include <WebCore/AdvancedPrivacyProtections.h>
  #include <WebCore/ClientOrigin.h>
 +#include <WebCore/FetchingWorkerIdentifier.h>
  #include <WebCore/FrameIdentifier.h>
++#include <WebCore/IPAddressSpace.h>
  #include <WebCore/NetworkSendQueue.h>
  #include <WebCore/PageIdentifier.h>
-@@ -67,6 +68,10 @@ public:
+ #include <WebCore/ResourceRequest.h>
+@@ -67,6 +69,10 @@ public:
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&);
  
      void networkProcessCrashed();
@@ -342406,7 +342584,29 @@ index fdafc6f4951624423c4dca7b3d068461404c546d..27a85f6ab454ab1679608d52caa5d4aa
  
  private:
      WebSocketChannel(WebPageProxyIdentifier, WebCore::ScriptExecutionContext&, WebCore::WebSocketChannelClient&, WebCore::IsInitiatedByWorker, RefPtr<IPC::Connection>&&);
-@@ -161,6 +166,16 @@ private:
+@@ -100,7 +106,10 @@ private:
+                 advancedPrivacyProtections,
+                 hadMainFrameMainResourcePrivateRelayed,
+                 allowPrivacyProxy,
+-                didUpgradeURL
++                didUpgradeURL,
++                clientAddressSpace,
++                localNetworkAllowedByPermissionsPolicy,
++                loopbackNetworkAllowedByPermissionsPolicy
+             };
+         }
+ 
+@@ -113,6 +122,9 @@ private:
+         bool hadMainFrameMainResourcePrivateRelayed { false };
+         bool allowPrivacyProxy { true };
+         bool didUpgradeURL { false };
++        WebCore::IPAddressSpace clientAddressSpace { WebCore::IPAddressSpace::Public };
++        bool localNetworkAllowedByPermissionsPolicy { false };
++        bool loopbackNetworkAllowedByPermissionsPolicy { false };
+     };
+     static std::optional<ConnectParameters> createConnectParameters(WebCore::Document&, const URL&, WebCore::WebSocketChannelIdentifier);
+     void connectWithParameters(ConnectParameters&&, const String& protocol);
+@@ -161,6 +173,16 @@ private:
      WebCore::ResourceResponse m_handshakeResponse;
      WebPageProxyIdentifier m_webPageProxyID;
      WebCore::IsInitiatedByWorker m_isInitiatedByWorker { WebCore::IsInitiatedByWorker::No };
