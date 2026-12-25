@@ -74,6 +74,8 @@ object ExtensionsNative {
   @JvmStatic external fun replaceInstalled(identifier: String, entry: String): String
   @JvmStatic external fun modifyInstalled(identifier: String, changes: String): String
   @JvmStatic external fun siteAccessMode(requested: String, granted: String): String
+  @JvmStatic external fun permissionText(permission: String): String
+  @JvmStatic external fun displayText(text: String): String
   @JvmStatic external fun siteGrantPatterns(requested: String, host: String): String
 
   /** Engine events (JSON), on the main thread. */
@@ -110,12 +112,15 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // Extensions' downloads (ExtensionActionPopupWPE.h: downloadsTargetWPE, summitDownloadOpenWPE 'wxdo').
     private const val DOWNLOADS_TARGET = "4"
     private val DOWNLOAD_OPEN = fourCharCode("wxdo")
+    // permissions.request() (WebKitExtensionPermission.h).
+    private const val PERMISSION_TARGET = "5"
     // downloads.cancel() of a page's download (summitDownloadCancelWPE), and proxy.settings changed
     // (summitProxyChangedWPE, to the browser target).
     private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
     private val PROXY_CHANGED = fourCharCode("wxpx")
     private val PRIVACY_CHANGED = fourCharCode("wxpv")
     private const val STARTUP_LOADS_AT_ONCE = 4
+    private val everySite = setOf("<all_urls>", "*://*/*", "http://*/*", "https://*/*")
     // Regular and private tab lists have separate window IDs. Each popup has its own ID.
     const val WINDOW = 1L
     private const val PRIVATE_WINDOW = 2L
@@ -286,6 +291,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val catalog = File(Profiles.files(context), "extensions/catalog").apply { mkdirs() }
     ready = ExtensionsNative.initialize(sessionHandle, storage.absolutePath, catalog.absolutePath)
     if (!ready) return
+    call(JSONObject().put("op", "askPermissions"))
     updateWebRTCPolicy()
     if (privateSession != 0L) ExtensionsNative.attachPrivateSession(privateSession)
     watchScreenLock()
@@ -1244,6 +1250,39 @@ class Extensions(private val context: Context, private val browser: Browser) {
     }
   }
 
+  private val accessQuestions = HashMap<String, Browser.Question>()
+
+  /** permissions.request() (#1134): the person decides, for all of it at once. */
+  private fun askForAccess(fields: JSONObject) {
+    val request = fields.string("identifier").ifEmpty { return }
+    val extension = fields.string("extension_identifier")
+    fun respond(allowed: Boolean) {
+      call(JSONObject().put("op", "respondPermission").put("identifier", request).put("allowed", allowed))
+      // For its section in the extension list, once the engine has kept it.
+      if (allowed) handler.postDelayed({ changeSiteAccess(extension) }, 500)
+    }
+    val permissions = fields.strings("permission")
+    val (all, sites) = fields.strings("origin").partition { it in everySite }
+    if (permissions.isEmpty() && all.isEmpty() && sites.isEmpty()) return respond(false)
+    val lines = (if (all.isEmpty()) emptyList() else listOf("Read and change your data on all websites")) +
+      sites.map { "Read and change your data on ${ExtensionsNative.displayText(it)}" } + permissions.map { ExtensionsNative.permissionText(it) }
+    val question = Browser.Question("Give “${ExtensionsNative.displayText(fields.string("extension_name"))}” more access?",
+      lines.joinToString("\n", "It could also:\n") { "• $it" }, "Allow", "Don’t Allow") { allowed ->
+      if (accessQuestions.remove(request) != null) respond(allowed)
+    }
+    accessQuestions[request] = question
+    browser.ask(question)
+  }
+
+  /** What it asked for later and got, beside its sites. userScripts has a switch of its own. */
+  fun allowedLater(extension: Installed): List<String> {
+    val installed = extension.entry.optJSONArray("permissions")?.let { list -> (0 until list.length()).map { list.optString(it) } }.orEmpty()
+    return siteAccess[extension.identifier]?.permissions.orEmpty().filter { it != "userScripts" && it !in installed }
+  }
+
+  fun revokePermission(identifier: String, permission: String) =
+    changeSiteAccess(identifier, JSONObject().put("revokePermissions", JSONArray().put(permission)))
+
   fun setSiteAccessMode(identifier: String, mode: String) {
     val state = siteAccess[identifier] ?: return
     // Every choice starts from no sites.
@@ -1920,6 +1959,12 @@ class Extensions(private val context: Context, private val browser: Browser) {
             if (fields.string("operation") == "open") browser.downloads.open(File(path)) else browser.downloads.showAll()
           }
           DOWNLOAD_CANCEL -> handler.post { browser.downloads.cancel(fields.string("download").toLongOrNull() ?: 0) }
+        }
+      }
+      PERMISSION_TARGET -> when (event.optLong("what")) {
+        BrowserCodes.EXTENSION_PERMISSION_REQUESTED.toLong() -> handler.post { askForAccess(fields) }
+        BrowserCodes.EXTENSION_PERMISSION_CANCELLED.toLong() -> handler.post {
+          accessQuestions.remove(fields.string("identifier"))?.let { browser.withdraw(it) }
         }
       }
       BROWSER_TARGET -> when (event.optLong("what")) {

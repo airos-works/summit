@@ -2593,6 +2593,12 @@ class Browser private constructor(private val appContext: Context) {
     if (question?.closed?.invoke(tab) == true) question = questions.removeFirstOrNull()
   }
 
+  /** Whoever asked no longer wants the answer. */
+  fun withdraw(gone: Question) {
+    questions.remove(gone)
+    if (question === gone) question = questions.removeFirstOrNull()
+  }
+
   /** The interface answered [question]. */
   fun answerQuestion(yes: Boolean) {
     val current = question ?: return

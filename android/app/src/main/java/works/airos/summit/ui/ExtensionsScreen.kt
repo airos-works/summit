@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.wpewebkit.wpeview.WebView
 import works.airos.summit.extensions.Extensions
+import works.airos.summit.extensions.ExtensionsNative
 
 /**
  * Installed extensions: Firefox (.xpi), Chrome (.crx) and unpacked (.zip)
@@ -171,12 +172,13 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
       }
     }
     Text(problem ?: state.note ?: when {
-        !asks -> "It asks for no sites."
+        !asks && state.granted.isEmpty() -> "It asks for no sites."
+        !asks -> "Only on the sites you allowed when it asked."
         mode == "click" -> "It gets a site when you tap its button there, until you leave the site."
         mode == "sites" -> "Only on the sites listed. On others, tap its button to let it in."
         else -> "On every site it asks for."
       }, style = small, color = if (problem != null) MaterialTheme.colorScheme.error else muted)
-    if (asks) {
+    if (asks || state.granted.isNotEmpty()) {
       val now = System.currentTimeMillis()
       for ((origin, expires) in state.granted) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -190,6 +192,8 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
           TextButton(onClick = { extensions.revokeSite(extension.identifier, origin) }) { Text("Remove") }
         }
       }
+    }
+    if (asks) {
       var site by remember(extension.identifier) { mutableStateOf("") }
       var oneDay by remember(extension.identifier) { mutableStateOf(false) }
       val refusal = remember(extension.identifier) { Refusal() }
@@ -201,6 +205,15 @@ private fun SiteAccessSection(extensions: Extensions, extension: Extensions.Inst
         TextButton(onClick = {
           if (refusal.check(extensions.allowSite(extension.identifier, site, oneDay).orEmpty())) site = ""
         }) { Text("Allow") }
+      }
+    }
+    for (permission in extensions.allowedLater(extension)) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+          Text(ExtensionsNative.permissionText(permission), style = MaterialTheme.typography.bodyMedium)
+          Text("Allowed when it asked", style = small, color = muted)
+        }
+        TextButton(onClick = { extensions.revokePermission(extension.identifier, permission) }) { Text("Remove") }
       }
     }
     // userScripts: off until the person turns it on, as in Chrome and Firefox.
@@ -231,7 +244,7 @@ fun ExtensionApprovalDialog(extensions: Extensions) {
           if (pending.startupURL.isNotEmpty()) Text("Open ${pending.startupURL} when Summit starts", style = MaterialTheme.typography.bodySmall)
           if (pending.permissions.isNotEmpty() || pending.origins.isNotEmpty()) {
             Text("It can:", modifier = Modifier.padding(top = 8.dp))
-            for (p in pending.permissions) Text("• $p", style = MaterialTheme.typography.bodySmall)
+            for (p in pending.permissions) Text("• ${ExtensionsNative.permissionText(p)}", style = MaterialTheme.typography.bodySmall)
             for (o in pending.origins.take(20)) Text("• Use $o", style = MaterialTheme.typography.bodySmall)
             if (pending.origins.size > 20) Text("• …and ${pending.origins.size - 20} more sites", style = MaterialTheme.typography.bodySmall)
           }

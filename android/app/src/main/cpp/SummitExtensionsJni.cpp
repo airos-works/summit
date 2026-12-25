@@ -8,6 +8,7 @@
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPackage.h"
+#include "core/ExtensionShortcut.h"
 #include "core/NetworkSettings.h"
 #include "core/RequestRoute.h"
 #include "core/ExtensionStore.h"
@@ -614,6 +615,20 @@ SUMMIT_EXT_JNI(jstring, updateGrants)(JNIEnv* env, jclass, jstring identifier, j
 SUMMIT_EXT_JNI(jstring, siteAccessMode)(JNIEnv* env, jclass, jstring requestedJson, jstring grantedJson)
 {
     return ToJava(env, summit::ExtensionSiteAccessMode(StringList(env, requestedJson), StringList(env, grantedJson)));
+}
+
+// What a permission lets an extension do, in words; its name when there are none.
+SUMMIT_EXT_JNI(jstring, permissionText)(JNIEnv* env, jclass, jstring permission)
+{
+    const auto name = ToString(env, permission);
+    const char* words = summit::ExtensionPermissionDescription(name.c_str());
+    return ToJava(env, words ? std::string(words) : summit::ExtensionDisplayText(name));
+}
+
+// Text of an extension in Summit's own words: nothing in it turns their direction or breaks the line.
+SUMMIT_EXT_JNI(jstring, displayText)(JNIEnv* env, jclass, jstring text)
+{
+    return ToJava(env, summit::ExtensionDisplayText(ToString(env, text)));
 }
 
 // The patterns to grant for a host the person typed (JSON array, empty when
