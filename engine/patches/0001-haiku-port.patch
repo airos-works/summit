@@ -33915,10 +33915,10 @@ index 6b884b257953dc67da8f86ca346e3b761200754c..e46a793536488fba63653ef489808f67
          , m_cachedScript(cachedScript)
 diff --git a/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb2258e8d0
+index 0000000000000000000000000000000000000000..165211a6a24ef0e75d6bb6eac7a5cfac13100501
 --- /dev/null
 +++ b/Source/WebCore/bindings/js/CachedScriptSourceProviderHaiku.cpp
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,377 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "CachedScriptSourceProvider.h"
@@ -33936,6 +33936,7 @@ index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb
 +#include <JavaScriptCore/UnlinkedFunctionExecutable.h>
 +#include <limits>
 +#include <algorithm>
++#include <array>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
@@ -34002,6 +34003,29 @@ index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb
 +// once, this long after the script first ran.
 +static constexpr Seconds commitDelayHaiku = 5_s;
 +
++// The last bytes of every file (summit#1071): JavaScriptCore checks only the
++// start of what it decodes, and a file whose end is missing or empty (a
++// failing disk, a full one) crashed the page on every visit. The end says how
++// long the file is; a file that doesn't end so is not used, and is written
++// anew. It costs one page to read, where a checksum would read the whole file
++// (YouTube's is 44 MB, and most of it is never decoded). Damage in the middle
++// is not noticed. Sixteen bytes, as the data's own alignment.
++struct FileEndHaiku {
++    std::array<char, 8> mark { 'S', 'u', 'm', 'm', 'i', 't', 'J', 'S' };
++    uint64_t length { 0 };
++    friend bool operator==(const FileEndHaiku&, const FileEndHaiku&) = default;
++};
++static_assert(sizeof(FileEndHaiku) == 16);
++
++static bool endsAsWrittenHaiku(std::span<const uint8_t> file)
++{
++    if (file.size() <= sizeof(FileEndHaiku))
++        return false;
++    FileEndHaiku end;
++    memcpySpan(asMutableByteSpan(end), file.last(sizeof(FileEndHaiku)));
++    return end == FileEndHaiku { .length = file.size() };
++}
++
 +static bool traceHaiku()
 +{
 +    static bool trace = [] {
@@ -34056,6 +34080,11 @@ index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb
 +    auto data = handle->map(FileSystem::MappedFileMode::Private);
 +    if (!data || !data->size())
 +        return nullptr;
++    if (!endsAsWrittenHaiku(data->span())) {
++        if (traceHaiku())
++            fprintf(stderr, "bytecode cache: %zu bytes without their end not used for %s\n", data->size(), makeUTF8CString(sourceURL()).legacyCStringPointer());
++        return nullptr;
++    }
 +    m_cachedBytecodeFileSizeHaiku = data->size();
 +    m_cachedBytecodeHaiku = JSC::CachedBytecode::create(WTF::move(*data));
 +    if (traceHaiku())
@@ -34215,7 +34244,8 @@ index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb
 +    // mapped: the whole new file is put together here, and the network
 +    // process writes it beside the old one, then replaces it, unless another
 +    // process replaced the file since this one read it.
-+    size_t size = bytecode->sizeForUpdate();
++    size_t dataSize = bytecode->sizeForUpdate();
++    size_t size = dataSize + sizeof(FileEndHaiku);
 +    // A visit that compiled little that was not in the file already: not
 +    // worth rewriting it (YouTube's is 44 MB, 30 ms to put together).
 +    if (m_cachedBytecodeFileSizeHaiku && (size - m_cachedBytecodeFileSizeHaiku) * 20 < m_cachedBytecodeFileSizeHaiku) {
@@ -34230,7 +34260,7 @@ index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb
 +    memcpySpan(file, bytecode->span());
 +    bool fits = true;
 +    bytecode->commitUpdates([&](off_t offset, std::span<const uint8_t> update) {
-+        if (offset < 0 || static_cast<size_t>(offset) > size || update.size() > size - offset) {
++        if (offset < 0 || static_cast<size_t>(offset) > dataSize || update.size() > dataSize - offset) {
 +            fits = false;
 +            return;
 +        }
@@ -34238,6 +34268,8 @@ index 0000000000000000000000000000000000000000..e979d1ba919b0e2071416bff7c0bbabb
 +    });
 +    if (!fits)
 +        return;
++    FileEndHaiku end { .length = size };
++    memcpySpan(file.subspan(dataSize), asByteSpan(end));
 +    if (traceHaiku())
 +        fprintf(stderr, "bytecode cache: %zu bytes (%zu read, %zu functions, %.1f ms encoding) ready in %.1f ms for %s\n", size, m_cachedBytecodeFileSizeHaiku, functions, m_encodeMillisecondsHaiku, (MonotonicTime::now() - start).milliseconds(), makeUTF8CString(sourceURL()).legacyCStringPointer());
 +    storeHaiku()->write(key->site, key->name, m_cachedBytecodeFileSizeHaiku, memory.releaseNonNull());
