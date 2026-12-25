@@ -56,23 +56,33 @@ inline LaunchRequest launchRequest(int count, wchar_t** arguments)
 }
 
 // A Summit from before the windows of their own refuses those.
-// A window's answer while it has no tab yet: the browser is still starting.
+// A window's answer while it has no tab yet, as the browser is still starting,
+// and while it closes.
 constexpr LRESULT launchLater = 2;
 
-inline bool forwardLaunch(HWND window, const LaunchRequest& request)
+// Gone: the window closed meanwhile, so another one or a new start takes over.
+enum class Forward { Refused, Taken, Gone };
+
+inline Forward forwardLaunch(HWND window, const LaunchRequest& request)
 {
     DWORD id = 0;
-    if (!GetWindowThreadProcessId(window, &id)) return false;
+    if (!GetWindowThreadProcessId(window, &id)) return Forward::Gone;
     AllowSetForegroundWindow(id);
     DWORD size = static_cast<DWORD>(lstrlenW(request.address) * sizeof(wchar_t));
     COPYDATASTRUCT data { static_cast<ULONG_PTR>(request.kind), size, const_cast<wchar_t*>(request.address) };
     DWORD_PTR result = 0;
     for (int i = 0; i < 100; ++i) {
-        if (!SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 5000, &result)) return false;
-        if (result != launchLater) return result;
+        if (!SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 5000, &result))
+            return IsWindow(window) ? Forward::Refused : Forward::Gone;
+        if (!result) {
+            // Also the answer of a window that goes away while it is asked.
+            Sleep(200);
+            return IsWindow(window) ? Forward::Refused : Forward::Gone;
+        }
+        if (result != launchLater) return Forward::Taken;
         Sleep(100);
     }
-    return false;
+    return Forward::Refused;
 }
 
 }

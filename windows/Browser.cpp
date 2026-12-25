@@ -980,7 +980,8 @@ static int launch(bool& again)
     // One without a window is starting, or finishes its work after the last
     // one closed: this start takes over when it is gone.
     for (int i = 0; running && i < 300; ++i) {
-        if (HWND existing = FindWindowW(windowClass, nullptr)) return forwardLaunch(existing, request) ? 0 : 1;
+        if (HWND existing = FindWindowW(windowClass, nullptr))
+            if (const auto answer = forwardLaunch(existing, request); answer != Forward::Gone) return answer == Forward::Taken ? 0 : 1;
         Sleep(50);
         lock.reset();
         lock.reset(CreateMutexW(nullptr, FALSE, browserMutex));

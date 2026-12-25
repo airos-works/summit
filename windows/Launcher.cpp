@@ -60,9 +60,10 @@ extern "C" __declspec(noreturn) void WINAPI SummitLaunch()
         if (HWND window = FindWindowW(windowClass, nullptr)) {
             int count = 0;
             if (auto args = CommandLineToArgvW(GetCommandLineW(), &count)) {
-                bool sent = forwardLaunch(window, launchRequest(count, args));
+                const auto answer = forwardLaunch(window, launchRequest(count, args));
                 LocalFree(args);
-                ExitProcess(sent ? 0 : 1);
+                // Its last window closed meanwhile: a start like any other.
+                if (answer != Forward::Gone) ExitProcess(answer == Forward::Taken ? 0 : 1);
             }
         }
     }
