@@ -1921,8 +1921,18 @@ void TabStripView::DrawFolders(const Layout& layout, rgb_color stripColor, rgb_c
         StrokeRoundRect(rect, 5, 5);
         SetPenSize(1);
         const float size = std::floor(std::min(12 * Scale(), (rect.Height() - 6) / 2));
-        const float left = std::floor((rect.left + rect.right) / 2 - size) - 1, top = std::floor((rect.top + rect.bottom) / 2 - size) - 1;
-        for (size_t k = 0; k < std::min<size_t>(4, folder.pins.size()); ++k) {
+        const size_t shown = std::min<size_t>(4, folder.pins.size());
+        if (shown == 1) {
+            // One alone, as large as in a tile of its own.
+            const auto& only = fTabs[folder.pins[0]];
+            const rgb_color ink = Mix(text, base, only.unloaded ? 0.6f : 0.25f);
+            DrawSiteIcon(this, only.icon.get(), BPoint(std::floor((rect.left + rect.right) / 2) - 8, std::floor((rect.top + rect.bottom) / 2) - 8),
+                only.unloaded, Themed() ? &ink : nullptr);
+        }
+        // Two beside each other, more in two rows.
+        const float left = std::floor((rect.left + rect.right) / 2 - size) - 1,
+            top = std::floor((rect.top + rect.bottom) / 2 - (shown > 2 ? size + 1 : size / 2));
+        for (size_t k = 0; shown > 1 && k < shown; ++k) {
             const BPoint at(left + (k % 2) * (size + 2), top + (k / 2) * (size + 2));
             const BRect cell(at.x, at.y, at.x + size - 1, at.y + size - 1);
             if (const auto& icon = fTabs[folder.pins[k]].icon) {
