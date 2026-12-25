@@ -1225,6 +1225,11 @@ go (#1135). After five minutes
 in the background, Summit discards that one too, so an idle Summit holds no
 page processes.
 
+When the web process of the shown page ends unexpectedly, the tab says "This
+page stopped". WebKit then reports the progress 0, which is not a load: the
+button offers Reload, not Stop. The notice goes with Reload and as soon as
+another address is entered (#1284).
+
 **Memory Saver** (#735, Settings › Tabs and appearance) unloads tabs sooner,
 by the shared rules ([tab discarding](tab-discarding.md)) with a phone's
 numbers (`PhoneBudgetFor`): the pages kept and the minutes unused depend on

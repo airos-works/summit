@@ -1381,6 +1381,8 @@ class Browser private constructor(private val appContext: Context) {
     if (target.tor && !torState.ready) return waitForTor(target, url)
     pictures.invalidate(target)
     target.url = url
+    // The notice that its page stopped goes now, as with Reload; the load may have to wait.
+    target.crashed = false
     target.appLoad = true
     target.connection = null
     target.awaitingResponse = url.startsWith("https://")
@@ -1943,8 +1945,9 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onProgressChanged(page: WebPage, newProgress: Int) {
         tab.progress = newProgress
-        // A stopped page (its warning shows) reports the start of its load, but never the end.
-        tab.loading = newProgress in 0..99 && tab.safetyWarning == null
+        // A stopped page (its warning shows) reports the start of its load, but never the end. One whose web process
+        // ended reports 0 after that, and nothing loads: the button said Stop.
+        tab.loading = newProgress in 0..99 && tab.safetyWarning == null && !tab.crashed
       }
 
       override fun onReceivedTitle(page: WebPage, title: String) {
