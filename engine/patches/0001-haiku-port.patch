@@ -1640,6 +1640,90 @@ index 64060f66dae92432486672c649b7abc60edefd9d..a36cbef1d60e7e35be57d26112b11fe8
              ASSERT_UNUSED(status, U_SUCCESS(status));
          }
          if (U_SUCCESS(status)) {
+diff --git a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
+index 19a7dc868e4c3f3d5eca7cbe0d85b7775c38bc4e..d76b6d74fbc34151e513ee6887376c15288fe178 100644
+--- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
++++ b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
+@@ -1030,6 +1030,26 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncFilter(VM& vm, JSGlob
+         return { };
+     }
+ 
++#if USE(SUMMIT)
++    // A resize or detachment can make a later read yield undefined. The
++    // source's native representation loses this distinction (e.g. 0n).
++    // Track only the suffix starting at the first selected undefined.
++    Vector<uint8_t, 16> missing;
++    auto keepIfSelected = [&](JSValue selected, JSValue element, auto nativeValue) ALWAYS_INLINE_LAMBDA {
++        if (!selected.toBoolean(globalObject))
++            return IterationStatus::Continue;
++        if (element.isUndefined() || !missing.isEmpty()) [[unlikely]] {
++            if (!missing.tryAppend(static_cast<uint8_t>(element.isUndefined()))) [[unlikely]] {
++                auto scope = DECLARE_THROW_SCOPE(vm);
++                throwOutOfMemoryError(globalObject, scope);
++                return IterationStatus::Done;
++            }
++        }
++        kept.append(nativeValue);
++        return IterationStatus::Continue;
++    };
++#endif
++
+     if (callData.type == CallData::Type::JS) [[likely]] {
+         CachedCall cachedCall(globalObject, uncheckedDowncast<JSFunction>(functorValue), 3);
+         RETURN_IF_EXCEPTION(scope, { });
+@@ -1041,9 +1061,13 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncFilter(VM& vm, JSGlob
+             RETURN_IF_EXCEPTION_WITH_TRAPS_DEFERRED(scope, IterationStatus::Done);
+ 
+             scope.release();
++#if USE(SUMMIT)
++            return keepIfSelected(result, element, nativeValue);
++#else
+             if (result.toBoolean(globalObject))
+                 kept.append(nativeValue);
+             return IterationStatus::Continue;
++#endif
+         });
+         RETURN_IF_EXCEPTION(scope, { });
+     } else {
+@@ -1060,9 +1084,13 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncFilter(VM& vm, JSGlob
+             RETURN_IF_EXCEPTION_WITH_TRAPS_DEFERRED(scope, IterationStatus::Done);
+ 
+             scope.release();
++#if USE(SUMMIT)
++            return keepIfSelected(result, element, nativeValue);
++#else
+             if (result.toBoolean(globalObject))
+                 kept.append(nativeValue);
+             return IterationStatus::Continue;
++#endif
+         });
+         RETURN_IF_EXCEPTION(scope, { });
+     }
+@@ -1081,6 +1109,24 @@ ALWAYS_INLINE EncodedJSValue genericTypedArrayViewProtoFuncFilter(VM& vm, JSGlob
+     auto from = kept.span();
+     ASSERT(from.size() == length);
+ 
++#if USE(SUMMIT)
++    if (!missing.isEmpty()) [[unlikely]] {
++        // Species construction precedes conversion. Write in order so that
++        // even a throwing BigInt conversion leaves the earlier writes visible.
++        size_t suffixStart = length - missing.size();
++        for (size_t index = 0; index < length; ++index) {
++            JSValue value = jsUndefined();
++            if (index < suffixStart || !missing[index - suffixStart]) {
++                value = ViewClass::Adaptor::toJSValue(globalObject, from[index]);
++                RETURN_IF_EXCEPTION(scope, { });
++            }
++            result->putByIndexInline(globalObject, index, value, true);
++            RETURN_IF_EXCEPTION(scope, { });
++        }
++        return JSValue::encode(result);
++    }
++#endif
++
+     switch (result->type()) {
+     FOR_EACH_TYPED_ARRAY_TYPE_EXCLUDING_DATA_VIEW(JSC_DISPATCH_TYPED_ARRAY)
+     default:
 diff --git a/Source/JavaScriptCore/runtime/JSLock.cpp b/Source/JavaScriptCore/runtime/JSLock.cpp
 index bfaaf1a7f86e01038e62b4e83302b9dd23592a19..719cfd5d15b793eeb6d1f726660fcf6b5336d8e7 100644
 --- a/Source/JavaScriptCore/runtime/JSLock.cpp
