@@ -15840,7 +15840,7 @@ index f444d17a399c1b278eca030ad4a2cde3d8cc3fb3..8b883f5b71258a3c7948535ff12f8dd7
 +#endif
  };
 diff --git a/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp b/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
-index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..9248e42068497759a7d6ed8444534c4be2696765 100644
+index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..782d528d1805f770097c7123b6c0b16df0199fda 100644
 --- a/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
 +++ b/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
 @@ -43,6 +43,9 @@
@@ -15853,7 +15853,19 @@ index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..9248e42068497759a7d6ed8444534c4b
  #include "ResourceError.h"
  #include "ResourceResponse.h"
  #include "Settings.h"
-@@ -393,6 +396,29 @@ void FetchBodyOwner::BlobLoader::didReceiveData(const SharedBuffer& buffer)
+@@ -260,7 +263,11 @@ void FetchBodyOwner::json(Ref<DeferredPromise>&& promiseMoveIn)
+     }
+ 
+     if (isBodyNullOrOpaque()) {
++#if USE(SUMMIT)
++        promise->reject(ExceptionCode::JSSyntaxError, "Invalid JSON"_s);
++#else
+         promise->reject(ExceptionCode::SyntaxError);
++#endif
+         return;
+     }
+     if (isDisturbedOrLocked()) {
+@@ -393,6 +400,29 @@ void FetchBodyOwner::BlobLoader::didReceiveData(const SharedBuffer& buffer)
          owner->blobChunk(buffer);
  }
  
@@ -32751,6 +32763,22 @@ index 312fb7c4fe1a7f21b96ec2fe49ea9e2e1d0b5d47..cd47e5943d517ad882ef9926e439d1bd
  }
  
  bool BindingSecurity::shouldAllowAccessToDOMWindow(JSC::JSGlobalObject* lexicalGlobalObject, LocalDOMWindow* target, SecurityReportingOption reportingOption)
+diff --git a/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp b/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp
+index 2d162195ff5018074d04e44ab6f3bea42a5ea54e..db35a80fbb818cc5973d29f07196aeac916b775b 100644
+--- a/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp
++++ b/Source/WebCore/bindings/js/JSDOMPromiseDeferred.cpp
+@@ -310,7 +310,11 @@ void fulfillPromiseWithJSON(Ref<DeferredPromise>&& promiseMoveIn, const String&
+     const Ref promise = WTF::move(promiseMoveIn);
+     JSC::JSValue value = parseAsJSON(promise->globalObject(), data);
+     if (!value)
++#if USE(SUMMIT)
++        promise->reject(ExceptionCode::JSSyntaxError, "Invalid JSON"_s);
++#else
+         promise->reject(ExceptionCode::SyntaxError);
++#endif
+     else
+         promise->resolve<IDLAny>(value);
+ }
 diff --git a/Source/WebCore/bindings/js/JSEventCustom.h b/Source/WebCore/bindings/js/JSEventCustom.h
 index 58336992bdf6b77267d8e99d6870cc83a5b20970..0567dd1c01a40a6bf95d2d088488d79fbf946d9b 100644
 --- a/Source/WebCore/bindings/js/JSEventCustom.h
