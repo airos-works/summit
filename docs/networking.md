@@ -332,6 +332,25 @@ partition fields fail explicitly instead of silently broadening a query.
 The legacy loader uses the same CHIPS database for opt-in cookies but still
 rejects separate tracking-prevention requests for automatic partitioning.
 
+### Linux (#780)
+
+libsoup 3.6 does not know `Partitioned`: it kept such cookies as ordinary
+ones, or refused them where cross-site cookies are blocked. The engine now
+keeps them itself (`PartitionedCookiesSummit`): one libsoup jar for each
+top-level site, so libsoup's rules for domains, paths, name prefixes, expiry
+and SameSite hold in each. They need `Secure` and an HTTPS setter and are
+selected as in the Curl store: request headers, WebSocket handshakes and
+`document.cookie` get ordinary cookies, unless those are blocked, plus the
+partition of the current top-level site.
+
+Cookies with an expiry date are kept in a database of their own beside the
+cookie database (its name plus `-partitioned`), which is made with the first
+one. A private window keeps them in memory. Clearing website data, for one
+site, a time range or all, clears them too. A cookie that was stored before
+as an ordinary one stays ordinary until the site sets it again.
+
+Extensions read, set and remove them with `partitionKey` (`cookies` API).
+
 ### Validation
 
 On 21 October 2026, the original browser sent a third-party frame's server and
