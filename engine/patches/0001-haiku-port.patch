@@ -33961,7 +33961,7 @@ index b6c24e619a3f0a8db081578e9fe7fbc8524e30b7..9f93ed0f00d0d4b198119e18cfcaa54a
 +    )
 +endif ()
 diff --git a/Source/WebCore/PlatformWPE.cmake b/Source/WebCore/PlatformWPE.cmake
-index e93453006a316a6e85462bd71aa2b7303836de76..19480b6bf65a92828339214324de00f388b6798a 100644
+index e93453006a316a6e85462bd71aa2b7303836de76..bd24dace0482950225382954dba1d8db000b1803 100644
 --- a/Source/WebCore/PlatformWPE.cmake
 +++ b/Source/WebCore/PlatformWPE.cmake
 @@ -18,6 +18,23 @@ if (USE_EXTERNAL_HOLEPUNCH)
@@ -33988,6 +33988,15 @@ index e93453006a316a6e85462bd71aa2b7303836de76..19480b6bf65a92828339214324de00f3
  list(APPEND WebCore_UNIFIED_SOURCE_LIST_FILES
      "SourcesWPE.txt"
  
+@@ -53,6 +70,8 @@ list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
+     accessibility/atspi/AccessibilityObjectAtspi.h
+     accessibility/atspi/AccessibilityRootAtspi.h
+ 
++    platform/audio/glib/PlayerPictureGLib.h
++
+     platform/glib/ApplicationGLib.h
+     platform/glib/SelectionData.h
+     platform/glib/SystemSettings.h
 diff --git a/Source/WebCore/Sources.txt b/Source/WebCore/Sources.txt
 index 4b6879d20fb7d2ac4a9706d8a4a7d6c131c39029..c3397c519446058268fb0107a1473d8499cb3c61 100644
 --- a/Source/WebCore/Sources.txt
@@ -63314,21 +63323,255 @@ index 08a4f6c8141b5c4c9376eb37ed48dea73992d0a5..4be3ec7f3af23cb2d3ff0a63ddadc760
  {
      notImplemented();
 diff --git a/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp b/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
-index 4b0830fb7f7e4819681503c701f085ffd9b6874c..b27595d3877019c616f4d5ee0c447b1be44947af 100644
+index 4b0830fb7f7e4819681503c701f085ffd9b6874c..d983c49ef37f78525bc39209517587176bd7836f 100644
 --- a/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
 +++ b/Source/WebCore/platform/audio/glib/MediaSessionGLib.cpp
-@@ -316,8 +316,11 @@ GVariant* MediaSessionGLib::getMetadataAsGVariant(std::optional<NowPlayingInfo>
+@@ -23,7 +23,17 @@
+ 
+ #include "ApplicationGLib.h"
+ #include "MediaSessionManagerGLib.h"
++#if USE(SUMMIT)
++#include "GraphicsContext.h"
++#include "ImageBuffer.h"
++#include "ImageUtilities.h"
++#include "NativeImage.h"
++#include "PlayerPictureGLib.h"
++#endif
+ #include <gio/gio.h>
++#if USE(SUMMIT)
++#include <wtf/NeverDestroyed.h>
++#endif
+ #include <wtf/SortedArrayMap.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/glib/GLibExtras.h>
+@@ -216,6 +226,77 @@ MediaSessionGLib::~MediaSessionGLib()
+     unregisterMprisSession();
+ }
+ 
++#if USE(SUMMIT)
++static PlayerPictureKeeper& playerPictureKeeper()
++{
++    static NeverDestroyed<PlayerPictureKeeper> keeper;
++    return keeper;
++}
++
++void setPlayerPictureKeeper(PlayerPictureKeeper&& keeper)
++{
++    playerPictureKeeper() = WTF::move(keeper);
++}
++
++// The picture as the page has loaded it, no larger than a desktop shows it.
++static Vector<uint8_t> playerPicture(const NativeImage& image)
++{
++    constexpr float longestSide = 512;
++    FloatSize size = image.size();
++    if (size.isEmpty())
++        return { };
++    if (auto longest = std::max(size.width(), size.height()); longest > longestSide)
++        size.scale(longestSide / longest);
++    size = expandedIntSize(size);
++    RefPtr buffer = ImageBuffer::create(size, RenderingMode::Unaccelerated, RenderingPurpose::Unspecified, 1, ColorSpace::SRGB(), PixelFormat::BGRA8);
++    if (!buffer)
++        return { };
++    buffer->context().drawNativeImage(image, FloatRect { { }, size }, FloatRect { { }, image.size() }, { InterpolationQuality::High });
++    return encodeData(WTF::move(buffer), "image/png"_s);
++}
++
++void MediaSessionGLib::updatePicture(const NowPlayingInfo& info)
++{
++    // Nothing is told in private windows: they have no title either.
++    if (!playerPictureKeeper() || !m_manager.pageIdentifier() || !ensureMprisSessionRegistered())
++        return;
++    const auto& artwork = info.metadata.artwork;
++    if (!artwork || !artwork->image) {
++        dropPicture();
++        return;
++    }
++    if (artwork->src == m_pictureSource)
++        return;
++    m_pictureSource = artwork->src;
++    m_pictureFile = { };
++    auto number = ++m_pictureNumber;
++    // An empty one, when it cannot be made, takes the last one away.
++    playerPictureKeeper()(*m_manager.pageIdentifier(), m_identifier.toUInt64(), playerPicture(*artwork->image), [manager = ThreadSafeWeakPtr { m_manager }, identifier = m_identifier, number](String&& file) {
++        if (RefPtr protectedManager = manager.get())
++            protectedManager->pictureKept(identifier, number, WTF::move(file));
++    });
++}
++
++void MediaSessionGLib::pictureKept(uint64_t number, String&& file)
++{
++    if (number != m_pictureNumber || file.isEmpty())
++        return;
++    m_pictureFile = WTF::move(file);
++    emitMetadataChanged({ });
++}
++
++void MediaSessionGLib::dropPicture()
++{
++    if (m_pictureSource.isNull())
++        return;
++    m_pictureSource = { };
++    m_pictureFile = { };
++    ++m_pictureNumber;
++    if (playerPictureKeeper() && m_manager.pageIdentifier())
++        playerPictureKeeper()(*m_manager.pageIdentifier(), m_identifier.toUInt64(), { }, [](String&&) { });
++}
++#endif
++
+ bool MediaSessionGLib::ensureMprisSessionRegistered()
+ {
+     if (!m_connection || mprisRegistrationEligibility() == MediaSessionGLibMprisRegistrationEligiblilty::NotEligible)
+@@ -256,6 +337,9 @@ bool MediaSessionGLib::ensureMprisSessionRegistered()
+ 
+ void MediaSessionGLib::unregisterMprisSession()
+ {
++#if USE(SUMMIT)
++    dropPicture();
++#endif
+     if (m_connection) {
+         if (m_rootRegistrationId && !g_dbus_connection_unregister_object(m_connection.get(), m_rootRegistrationId))
+             g_warning("Unable to unregister MPRIS D-Bus object.");
+@@ -293,6 +377,14 @@ void MediaSessionGLib::updateNowPlaying(NowPlayingInfo& nowPlayingInfo)
+     if (!m_connection)
+         return;
+ 
++#if USE(SUMMIT)
++    updatePicture(nowPlayingInfo);
++    emitMetadataChanged(nowPlayingInfo);
++}
++
++void MediaSessionGLib::emitMetadataChanged(std::optional<NowPlayingInfo> nowPlayingInfo)
++{
++#endif
+     GVariantBuilder propertiesBuilder;
+     g_variant_builder_init(&propertiesBuilder, G_VARIANT_TYPE("a{sv}"));
+     g_variant_builder_add(&propertiesBuilder, "{sv}", "Metadata", getMetadataAsGVariant(nowPlayingInfo));
+@@ -316,8 +408,14 @@ GVariant* MediaSessionGLib::getMetadataAsGVariant(std::optional<NowPlayingInfo>
      g_variant_builder_add(&builder, "{sv}", "mpris:length", g_variant_new_int64(info->duration * 1000000));
      g_variant_builder_add(&builder, "{sv}", "xesam:title", gVariantNewString(makeUTF8CString(info->metadata.title)));
      g_variant_builder_add(&builder, "{sv}", "xesam:album", gVariantNewString(makeUTF8CString(info->metadata.album)));
-+#if !USE(SUMMIT)
-+    // Summit names title, artist and album only.
++#if USE(SUMMIT)
++    // A copy of the picture that Summit keeps as a file.
++    if (!m_pictureFile.isEmpty())
++        g_variant_builder_add(&builder, "{sv}", "mpris:artUrl", gVariantNewString(makeUTF8CString(m_pictureFile)));
++#else
      if (info->metadata.artwork)
          g_variant_builder_add(&builder, "{sv}", "mpris:artUrl", gVariantNewString(makeUTF8CString(info->metadata.artwork->src)));
 +#endif
  
      GVariantBuilder artistBuilder;
      g_variant_builder_init(&artistBuilder, G_VARIANT_TYPE("as"));
+diff --git a/Source/WebCore/platform/audio/glib/MediaSessionGLib.h b/Source/WebCore/platform/audio/glib/MediaSessionGLib.h
+index 999c04cce2eac33fff2c71be1487aecc75904f5f..0516837f579b5b6824edbdad16aadb5fd9dc2de6 100644
+--- a/Source/WebCore/platform/audio/glib/MediaSessionGLib.h
++++ b/Source/WebCore/platform/audio/glib/MediaSessionGLib.h
+@@ -56,6 +56,9 @@ public:
+     void playbackStatusChanged(PlatformMediaSessionInterface&);
+ 
+     void unregisterMprisSession();
++#if USE(SUMMIT)
++    void pictureKept(uint64_t number, String&& file);
++#endif
+ 
+     using MprisRegistrationEligiblilty = MediaSessionGLibMprisRegistrationEligiblilty;
+     void setMprisRegistrationEligibility(MprisRegistrationEligiblilty eligibility) { m_registrationEligibility = eligibility; }
+@@ -64,6 +67,15 @@ private:
+     void emitPropertiesChanged(GRefPtr<GVariant>&&);
+     std::optional<NowPlayingInfo> nowPlayingInfo();
+     bool ensureMprisSessionRegistered();
++#if USE(SUMMIT)
++    void updatePicture(const NowPlayingInfo&);
++    void dropPicture();
++    void emitMetadataChanged(std::optional<NowPlayingInfo>);
++
++    String m_pictureSource;
++    String m_pictureFile;
++    uint64_t m_pictureNumber { 0 };
++#endif
+ 
+     MediaSessionIdentifier m_identifier;
+     MediaSessionManagerGLib& m_manager;
+diff --git a/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.cpp b/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.cpp
+index 6e557b63dee9556b073264e8f20a8c1ef9eb15fb..ef45779cfeb9a94ecac9e1ed579ee96a28fc52d3 100644
+--- a/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.cpp
++++ b/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.cpp
+@@ -299,6 +299,14 @@ WeakPtr<PlatformMediaSession> MediaSessionManagerGLib::nowPlayingEligibleSession
+     }, PlatformMediaSession::PlaybackControlsPurpose::NowPlaying);
+ }
+ 
++#if USE(SUMMIT)
++void MediaSessionManagerGLib::pictureKept(MediaSessionIdentifier identifier, uint64_t number, String&& file)
++{
++    if (auto* session = m_sessions.get(identifier))
++        session->pictureKept(number, WTF::move(file));
++}
++#endif
++
+ void MediaSessionManagerGLib::updateNowPlayingInfo()
+ {
+     std::optional<NowPlayingInfo> nowPlayingInfo;
+diff --git a/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.h b/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.h
+index 6c4594622f60d817fb1447a16e2b15160d5c37ad..23663a1ed83ac9e4d71af8e138b9da524b4c361b 100644
+--- a/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.h
++++ b/Source/WebCore/platform/audio/glib/MediaSessionManagerGLib.h
+@@ -60,6 +60,10 @@ public:
+     void setPrimarySessionIfNeeded(PlatformMediaSessionInterface&);
+     void unregisterAllOtherSessions(PlatformMediaSessionInterface&);
+     WeakPtr<PlatformMediaSession> nowPlayingEligibleSession();
++#if USE(SUMMIT)
++    using PlatformMediaSessionManager::pageIdentifier;
++    void pictureKept(MediaSessionIdentifier, uint64_t number, String&& file);
++#endif
+ 
+     void setDBusNotificationsEnabled(bool dbusNotificationsEnabled) { m_dbusNotificationsEnabled = dbusNotificationsEnabled; }
+     bool areDBusNotificationsEnabled() const { return m_dbusNotificationsEnabled; }
+diff --git a/Source/WebCore/platform/audio/glib/PlayerPictureGLib.h b/Source/WebCore/platform/audio/glib/PlayerPictureGLib.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d59761132d6973f87099b912e74cdd8f20323c4
+--- /dev/null
++++ b/Source/WebCore/platform/audio/glib/PlayerPictureGLib.h
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (C) 2026 the Summit authors
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Library General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ *
++ * This library is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * Library General Public License for more details.
++ *
++ * You should have received a copy of the GNU Library General Public License
++ * along with this library; see the file COPYING.LIB.  If not, write to
++ * the Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
++ * Boston, MA 02110-1301, USA.
++ */
++
++#pragma once
++
++#if USE(SUMMIT) && USE(GLIB) && ENABLE(MEDIA_SESSION)
++
++#include <WebCore/PageIdentifier.h>
++#include <wtf/CompletionHandler.h>
++#include <wtf/Function.h>
++#include <wtf/Vector.h>
++#include <wtf/text/WTFString.h>
++
++namespace WebCore {
++
++// Keeps the picture of what a page plays, a PNG, as a file for the desktop's
++// player, and answers with the file's address, empty when there is none. An
++// empty picture takes the owner's file away. The owner is the media session.
++using PlayerPictureKeeper = Function<void(PageIdentifier, uint64_t owner, Vector<uint8_t>&& png, CompletionHandler<void(String&&)>&&)>;
++WEBCORE_EXPORT void setPlayerPictureKeeper(PlayerPictureKeeper&&);
++
++} // namespace WebCore
++
++#endif // USE(SUMMIT) && USE(GLIB) && ENABLE(MEDIA_SESSION)
 diff --git a/Source/WebCore/platform/audio/gstreamer/AudioFileReaderGStreamer.cpp b/Source/WebCore/platform/audio/gstreamer/AudioFileReaderGStreamer.cpp
 index 62ef21a0a86e818cf69ceee8c573507a4b7e4fbe..0736487b4c701e9758f62c0c392a31a5ed20c3c1 100644
 --- a/Source/WebCore/platform/audio/gstreamer/AudioFileReaderGStreamer.cpp
@@ -367659,12 +367902,22 @@ index c7e53bf36faaf4121df38c2229109d29d3a49f47..121cd989c3e82b7d11ded4867a76de6f
  #include "MessageReceiver.h"
  #include "WebProcessSupplement.h"
 diff --git a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..bd3630fdad997053e1e5c901db4c9bc5ee61006c 100644
+index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..f0ffc212613d427d6069cb29fd3e101bfd1bbdb9 100644
 --- a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
 +++ b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-@@ -32,8 +32,17 @@
+@@ -29,13 +29,32 @@
+ 
+ #include "Logging.h"
+ #include "SystemSettingsManager.h"
++#if USE(SUMMIT)
++#include "MessageSenderInlines.h"
++#include "UserMessage.h"
++#endif
  #include "WebKitWebProcessExtensionPrivate.h"
  #include "WebPage.h"
++#if USE(SUMMIT)
++#include "WebPageProxyMessages.h"
++#endif
  #include "WebProcessCreationParameters.h"
 +#if USE(SUMMIT) && OS(ANDROID)
 +#include "WebProcessPerformanceHintAndroid.h"
@@ -367679,8 +367932,13 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..bd3630fdad997053e1e5c901db4c9bc5
 +#endif
  #include <WebCore/PlatformRenderTheme.h>
  #include <WebCore/PlatformScreen.h>
++#if USE(SUMMIT) && ENABLE(MEDIA_SESSION) && !OS(ANDROID)
++#include <WebCore/PlayerPictureGLib.h>
++#endif
  #include <WebCore/ProcessCapabilities.h>
-@@ -190,6 +199,18 @@ void WebProcess::initializePlatformDisplayIfNeeded() const
+ #include <WebCore/ScreenProperties.h>
+ #include <WebCore/SystemSoundManager.h>
+@@ -190,6 +209,18 @@ void WebProcess::initializePlatformDisplayIfNeeded() const
      CRASH();
  }
  
@@ -367699,17 +367957,42 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..bd3630fdad997053e1e5c901db4c9bc5
  void WebProcess::initializeVulkanIfNeeded()
  {
  #if USE(VULKAN)
-@@ -206,6 +227,9 @@ void WebProcess::initializeVulkanIfNeeded()
+@@ -204,8 +235,34 @@ void WebProcess::initializeVulkanIfNeeded()
+ #endif
+ }
  
++#if USE(SUMMIT) && ENABLE(MEDIA_SESSION) && !OS(ANDROID)
++// The sandbox lets a web process write nowhere: the browser keeps the picture
++// for the desktop's player ("user-message-received") and answers with the
++// address of its file.
++static void keepPlayerPicture(PageIdentifier pageIdentifier, uint64_t owner, Vector<uint8_t>&& png, CompletionHandler<void(String&&)>&& completionHandler)
++{
++    RefPtr page = WebProcess::singleton().webPage(pageIdentifier);
++    if (!page)
++        return completionHandler({ });
++    GRefPtr<GVariant> parameters = g_variant_new("(t@ay)", owner, g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, png.span().data(), png.size(), 1));
++    GRefPtr<GUnixFDList> descriptors;
++    page->sendWithAsyncReply(Messages::WebPageProxy::SendMessageToWebViewWithReply(UserMessage(UTF8CString { "summit-player-picture"_s }, parameters, descriptors)), [completionHandler = WTF::move(completionHandler)](UserMessage&& reply) mutable {
++        String file;
++        if (reply.type == UserMessage::Type::Message && reply.parameters && g_variant_is_of_type(reply.parameters.get(), G_VARIANT_TYPE_STRING))
++            file = String::fromUTF8(g_variant_get_string(reply.parameters.get(), nullptr));
++        completionHandler(WTF::move(file));
++    });
++}
++#endif
++
  void WebProcess::platformInitializeWebProcess(WebProcessCreationParameters& parameters)
  {
++#if USE(SUMMIT) && ENABLE(MEDIA_SESSION) && !OS(ANDROID)
++    WebCore::setPlayerPictureKeeper(keepPlayerPicture);
++#endif
 +#if USE(SUMMIT) && OS(ANDROID)
 +    startPerformanceHintsForMainThreadAndroid();
 +#endif
      if (!parameters.applicationID.isEmpty())
          WebCore::setApplicationID(parameters.applicationID);
  
-@@ -281,6 +305,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
+@@ -281,6 +338,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
  {
  }
  
