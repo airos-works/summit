@@ -54,7 +54,7 @@ object PrivacyNative {
   @JvmStatic external fun interacted(url: String)
   @JvmStatic external fun dueBounces(openUrlsJson: String): String
   @JvmStatic external fun waitingBounces(): Int
-  @JvmStatic external fun clearBounces(since: Long)
+  @JvmStatic external fun clearBounces(since: Long, withData: String)
   @JvmStatic external fun saveBounces(path: String): Boolean
   @JvmStatic external fun loadLinkRules(directory: String, builtInQuery: String, builtInClean: String, builtInDebounce: String,
     summitQuery: String): Int
@@ -211,7 +211,9 @@ class Privacy private constructor(private val appContext: Context, private val b
    * Summit at any moment, and gone once the engine has cleared all of it. What does not get done is done again a second
    * later, twice, and then by the next start, before a page loads. [engine] is the engine's part. Main thread only.
    */
-  private inner class Clearing(private val number: Long, private val engine: (Clearing) -> Unit, private var done: () -> Unit) {
+  private inner class Clearing(private val number: Long, private val engine: (Clearing) -> Unit, private var done: () -> Unit,
+    /** The bounce records from then on go too, once the rest has gone; null for none. */
+    private val bouncesSince: Long? = null) {
     private var tries = 0
     private var open = 0
     private var whole = true
@@ -241,6 +243,10 @@ class Privacy private constructor(private val appContext: Context, private val b
       if (cleared != true) whole = false
       if (--open > 0) return
       if (!whole) return again()
+      if (bouncesSince != null) clearBounces(bouncesSince) { if (it) finish() else again() } else finish()
+    }
+
+    private fun finish() {
       tellDone()
       PrivacyNative.saveBounces(bouncesFile)
       PrivacyReport.get(appContext).saveNow {
@@ -272,6 +278,33 @@ class Privacy private constructor(private val appContext: Context, private val b
   private val clearings = HashSet<Clearing>()
 
   /**
+   * The bounce records go with the history and the cookies, after them: a site that still has data stays known as used,
+   * so that a page that redirects through it does not sign the person out (core/SiteForgetting's ClearSince).
+   */
+  private fun clearBounces(since: Long, done: (Boolean) -> Unit) {
+    val withData = JSONArray()
+    val pending = AtomicInteger(1)
+    var whole = true
+    fun answered() {
+      if (pending.decrementAndGet() > 0) return
+      if (whole) {
+        PrivacyNative.clearBounces(since, withData.toString())
+        PrivacyNative.saveBounces(bouncesFile)
+      }
+      done(whole)
+    }
+    for (context in browser.persistentContexts()) {
+      pending.incrementAndGet()
+      context.getSiteUses(dataTypes(cookies = true, cache = false)) { list, complete ->
+        whole = whole && complete
+        for (use in list) withData.put(use.key)
+        answered()
+      }
+    }
+    answered()
+  }
+
+  /**
    * Clear Browsing Data (#529): what changed in the last [seconds] (0: all time). History takes the recently closed
    * tabs of that time with it, and for all time tracking prevention's records of the sites visited (as air/OS's
    * clearing of history). The pages' icons go whole with any range, as on Linux: the engine keeps each page's address
@@ -300,9 +333,9 @@ class Privacy private constructor(private val appContext: Context, private val b
       if (browser.tabs.isNotEmpty()) browser.saveSession()
       saveAndScrub("history", "$since $until")
     }
-    if (choices.history || choices.cookies) PrivacyNative.clearBounces(since)
     if (choices.downloads) browser.downloads.clearFinished()
-    Clearing(number, { clearing -> clearEngine(clearing, since, until, choices, uses) }, done).run()
+    Clearing(number, { clearing -> clearEngine(clearing, since, until, choices, uses) }, done,
+      bouncesSince = since.takeIf { choices.history || choices.cookies }).run()
   }
 
   private fun clearEngine(clearing: Clearing, since: Long, until: Long, choices: Choices, uses: String?) {
@@ -532,7 +565,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     android.os.Process.killProcess(android.os.Process.myPid())
   }
 
-  /** History, the downloads list and the bounce records, which are Summit's own. */
+  /** History and the downloads list, which are Summit's own. */
   private fun clearOwn(work: QuitWork) {
     if ("history" in work.choices) {
       PrivacyNative.forgetHistorySince(0, Long.MAX_VALUE)
@@ -542,10 +575,6 @@ class Privacy private constructor(private val appContext: Context, private val b
       browser.hardened.refreshFamiliarHosts()
       PrivacyReport.get(appContext).forgetSince(0)
       saveAndScrub("history", "0")
-    }
-    if ("history" in work.choices || "cookies" in work.choices) {
-      PrivacyNative.clearBounces(0)
-      PrivacyNative.saveBounces(bouncesFile)
     }
     if ("downloads" in work.choices) browser.downloads.clearFinished()
   }
@@ -567,7 +596,15 @@ class Privacy private constructor(private val appContext: Context, private val b
     val sites = AtomicInteger(1)
     var sitesGone = true
     fun siteDone() {
-      if (sites.decrementAndGet() == 0) sitesDone(sitesGone)
+      if (sites.decrementAndGet() > 0) return
+      if (!sitesGone || !history && !cookies) return sitesDone(sitesGone)
+      // Before a page loads that has data anew.
+      pending.incrementAndGet()
+      clearBounces(0) { cleared ->
+        if (!cleared) whole = false
+        sitesDone(true)
+        finish()
+      }
     }
     if (kinds.isNotEmpty() || history) for (context in browser.persistentContexts()) {
       if (history) context.clearFavicons()

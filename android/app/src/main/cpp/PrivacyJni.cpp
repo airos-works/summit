@@ -586,10 +586,21 @@ SUMMIT_PRIVACY_JNI(jstring, dueBounces)(JNIEnv* env, jclass, jstring openUrlsJso
 }
 
 // Clear Browsing Data: what was recorded from since on (seconds; 0: all of it).
-SUMMIT_PRIVACY_JNI(void, clearBounces)(JNIEnv*, jclass, jlong since)
+// withData: the hosts or sites that still have cookies or stored data (JSON),
+// which stay known as used.
+SUMMIT_PRIVACY_JNI(void, clearBounces)(JNIEnv* env, jclass, jlong since, jstring withData)
 {
+    std::set<std::string> sites;
+    if (const auto list = json::parse(ToString(env, withData), nullptr, false); list.is_array()) {
+        for (const auto& item : list) {
+            auto site = item.get<std::string>();
+            site.erase(0, site.find_first_not_of('.'));
+            if (!site.empty())
+                sites.insert(std::move(site));
+        }
+    }
     std::lock_guard lock(gPrivacyLock);
-    gBounces.ClearSince(since);
+    gBounces.ClearSince(since, sites, since > 0 ? since - 1 : Now());
     gBouncesDirty = true;
 }
 
