@@ -2391,6 +2391,22 @@ public class WebView extends FrameLayout {
         }
     }
 
+    // With Ctrl or Meta Android knows no character, but the page is told the key's, as "v" with Ctrl+V: its shortcuts
+    // and WebKit's own go by it. A layout without Latin letters gives the letter that Android has for the key. Alt may
+    // choose another character.
+    private static int characterOf(KeyEvent event) {
+        int controls = KeyEvent.META_CTRL_MASK | KeyEvent.META_META_MASK;
+        int state = event.getMetaState() & ~controls;
+        int character = event.getUnicodeChar(state);
+        if (character == 0)
+            character = event.getUnicodeChar(state & ~KeyEvent.META_ALT_MASK);
+        int keyCode = event.getKeyCode();
+        if (character > 0x7f && (event.getMetaState() & controls) != 0 && !event.isAltPressed()
+            && keyCode >= KeyEvent.KEYCODE_A && keyCode <= KeyEvent.KEYCODE_Z)
+            return (event.isShiftPressed() ? 'A' : 'a') + keyCode - KeyEvent.KEYCODE_A;
+        return character;
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (platformView == null || isKeyForAndroid(event.getKeyCode()))
@@ -2405,7 +2421,7 @@ public class WebView extends FrameLayout {
         else
             return super.dispatchKeyEvent(event);
 
-        platformView.dispatchKeyEvent(event.getEventTime(), type, event.getKeyCode(), event.getUnicodeChar(),
+        platformView.dispatchKeyEvent(event.getEventTime(), type, event.getKeyCode(), characterOf(event),
                                       event.getMetaState());
         return true;
     }
