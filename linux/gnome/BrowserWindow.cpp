@@ -374,6 +374,8 @@ GtkWidget* ShortcutsWindow()
 // expanded one's range and default, and the edge drag that collapses or
 // expands it.
 constexpr int kCollapsedTabWidth = 64;
+constexpr guint kListWidgets = 200; // GTK_LIST_VIEW_MAX_LIST_ITEMS
+constexpr int kListTries = 5; // to have rows where the list is looked at
 constexpr int kMinimumTabWidth = 150;
 constexpr int kMaximumTabWidth = 480;
 constexpr int kDefaultTabWidth = 220;
@@ -1497,6 +1499,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(fTabSections), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(fTabSections), sections);
     gtk_widget_set_vexpand(fTabSections, TRUE);
+    auto* sectionsScroll = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
+    g_signal_connect_swapped(sectionsScroll, "value-changed", G_CALLBACK(+[](BrowserWindow* self) {
+        self->fTabListTries = 0;
+        self->followTabListSoon();
+    }), this);
+    g_signal_connect_swapped(sectionsScroll, "changed", G_CALLBACK(+[](BrowserWindow* self) { self->followTabListSoon(); }), this);
     fTabColumn = NewThemeColumn();
     gtk_widget_add_css_class(fTabColumn, "summit-tab-sidebar");
     gtk_box_append(GTK_BOX(fTabColumn), fSideBar);
@@ -4858,6 +4866,84 @@ void BrowserWindow::bindPinnedTiles()
     g_object_unref(pinned);
 }
 
+// GTK's list has widgets for 200 rows only, around its anchor, which its own
+// scrolling moves. The sections scroll here instead: the anchor follows, in the
+// next frame, when the list has its place.
+void BrowserWindow::followTabListSoon()
+{
+    if (fTabListSoon || !fTabSelection || g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) <= kListWidgets)
+        return;
+    fTabListSoon = true;
+    gtk_widget_add_tick_callback(fTabList, +[](GtkWidget*, GdkFrameClock*, gpointer data) -> gboolean {
+        auto* self = static_cast<BrowserWindow*>(data);
+        self->fTabListSoon = false;
+        self->followTabList();
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
+void BrowserWindow::followTabList()
+{
+    // In the sections, not in their view: that has the new value of the scroll
+    // bar only after the next layout.
+    graphene_rect_t bounds;
+    if (!fTabSelection || g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) <= kListWidgets
+        || !gtk_widget_compute_bounds(fTabList, gtk_widget_get_parent(fTabList), &bounds) || bounds.size.height < 1)
+        return;
+    // Rows are needed for the view and half of its height around it.
+    auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
+    const double page = gtk_adjustment_get_page_size(adjustment);
+    const double height = bounds.size.height, middle = std::clamp(gtk_adjustment_get_value(adjustment) + page / 2 - bounds.origin.y, 0.0, height);
+    const double last = std::min(middle + page, height);
+    double covered = std::max(middle - page, 0.0);
+    constexpr double kGap = 24; // between two rows
+    for (GtkWidget* row = gtk_widget_get_first_child(fTabList); row; row = gtk_widget_get_next_sibling(row))
+        if (graphene_rect_t place; gtk_widget_compute_bounds(row, fTabList, &place) && place.origin.y <= covered + kGap)
+            covered = std::max<double>(covered, place.origin.y + place.size.height);
+    if (covered + kGap >= last) {
+        fTabListTries = 0;
+        // The rows have their real heights now.
+        if (fRevealAgain)
+            revealSelectedTab();
+        return;
+    }
+    if (++fTabListTries > kListTries)
+        return;
+    const auto ends = tabListHeights();
+    showTabListAround(std::lower_bound(ends.begin(), ends.end(), middle / height * ends.back()) - ends.begin(), ends);
+    followTabListSoon();
+}
+
+// Where each row of the list ends, in rows: those of closed groups have no
+// height.
+std::vector<double> BrowserWindow::tabListHeights() const
+{
+    std::vector<double> ends;
+    double height = 0;
+    const guint count = g_list_model_get_n_items(G_LIST_MODEL(fTabSelection));
+    for (guint i = 0; i < count; ++i) {
+        auto* item = g_list_model_get_item(G_LIST_MODEL(fTabSelection), i);
+        const Tab* tab = ADW_IS_TAB_PAGE(item) ? tabForPage(ADW_TAB_PAGE(item)) : nullptr;
+        g_object_unref(item);
+        const auto row = tab ? fSidebarRows.find(tab->id()) : fSidebarRows.end();
+        ends.push_back(height += row == fSidebarRows.end() ? 1 : row->second.headers.size() + row->second.shown);
+    }
+    return ends;
+}
+
+void BrowserWindow::showTabListAround(guint row, const std::vector<double>& ends)
+{
+    const guint count = ends.size();
+    if (count <= kListWidgets)
+        return;
+    const guint first = std::min(row < kListWidgets / 2 ? 0 : row - kListWidgets / 2, count - kListWidgets);
+    // Of the 200, as many are before the anchor as its place in the list says.
+    guint anchor = first;
+    while (anchor + 1 < count && anchor - std::min<double>(anchor, kListWidgets * ends[anchor] / ends.back()) < first)
+        ++anchor;
+    gtk_widget_activate_action(fTabList, "list.scroll-to-item", "u", anchor);
+}
+
 void BrowserWindow::revealSelectedTab()
 {
     // The selected tab's row, scrolled into the sidebar's view (the list
@@ -4865,26 +4951,52 @@ void BrowserWindow::revealSelectedTab()
     auto* page = adw_tab_view_get_selected_page(ADW_TAB_VIEW(fTabView));
     if (!page || !gtk_widget_get_visible(fTabSidebar) || adw_tab_page_get_pinned(page))
         return;
+    const bool again = std::exchange(fRevealAgain, false);
     for (GtkWidget* item = gtk_widget_get_first_child(fTabList); item; item = gtk_widget_get_next_sibling(item)) {
         GtkWidget* row = gtk_widget_get_first_child(item);
         if (row)
             row = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(row), "summit-tab-part"));
         if (!row || g_object_get_data(G_OBJECT(row), "page") != page)
             continue;
-        auto* viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(fTabSections));
         graphene_rect_t bounds;
-        if (!viewport || !gtk_widget_compute_bounds(item, viewport, &bounds))
+        if (!gtk_widget_compute_bounds(item, gtk_widget_get_parent(fTabList), &bounds))
             return;
+        if (!gtk_widget_get_height(item) && ++fRevealTries <= kListTries) {
+            // It has no place yet: after the next layout.
+            gtk_widget_add_tick_callback(fTabList, +[](GtkWidget*, GdkFrameClock*, gpointer self) -> gboolean {
+                static_cast<BrowserWindow*>(self)->revealSelectedTab();
+                return G_SOURCE_REMOVE;
+            }, this, nullptr);
+            return;
+        }
         auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
         const double value = gtk_adjustment_get_value(adjustment), size = gtk_adjustment_get_page_size(adjustment);
-        // Bounds in the viewport's coordinates, which scroll with the value.
-        const double top = bounds.origin.y + value, bottom = top + bounds.size.height;
+        const double top = bounds.origin.y, bottom = top + bounds.size.height;
         if (top < value)
             gtk_adjustment_set_value(adjustment, top);
         else if (bottom > value + size)
             gtk_adjustment_set_value(adjustment, bottom - size);
+        fRevealTries = 0;
+        // Once more when the rows around it have their real heights.
+        fRevealAgain = !again && g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) > kListWidgets;
+        followTabListSoon();
         return;
     }
+    // It has no widget yet: to where it should be, and followTabList() makes
+    // the rows there.
+    const guint at = fTabSelection ? gtk_single_selection_get_selected(GTK_SINGLE_SELECTION(fTabSelection)) : GTK_INVALID_LIST_POSITION;
+    if (at == GTK_INVALID_LIST_POSITION || g_list_model_get_n_items(G_LIST_MODEL(fTabSelection)) <= kListWidgets || ++fRevealTries > kListTries) {
+        fRevealTries = 0;
+        return;
+    }
+    fRevealAgain = true;
+    graphene_rect_t bounds;
+    if (const auto ends = tabListHeights(); at < ends.size() && ends.back() > 0
+        && gtk_widget_compute_bounds(fTabList, gtk_widget_get_parent(fTabList), &bounds)) {
+        auto* adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(fTabSections));
+        gtk_adjustment_set_value(adjustment, bounds.origin.y + bounds.size.height * ends[at] / ends.back() - gtk_adjustment_get_page_size(adjustment) / 2);
+    }
+    followTabListSoon();
 }
 
 void BrowserWindow::syncTabSelection()
@@ -5043,12 +5155,15 @@ void BrowserWindow::updateTabLayout()
                     self->syncTabSelection();
             }), this);
             g_signal_connect_after(selection, "items-changed", G_CALLBACK(+[](GListModel*, guint, guint, guint, BrowserWindow* self) {
+                self->fTabListTries = 0;
+                self->followTabListSoon();
                 self->syncTabSelection();
                 self->updateSidebarRowsSoon();
             }), this);
             g_object_set_data_full(G_OBJECT(fWindow), "summit-tab-selection", fTabSelection, g_object_unref);
             syncTabSelection();
             gtk_list_view_set_model(GTK_LIST_VIEW(fTabList), fTabSelection);
+            followTabListSoon();
         } else {
             closeGroupPanel();
             fSidebarRows.clear();

@@ -485,6 +485,13 @@ private:
     summit::TileSide fTileDropSide = summit::TileSide::Right;
     void updateTabLayout();
     void revealSelectedTab();
+    // A list of more than 200 rows: those in view have their widgets.
+    void followTabListSoon();
+    void followTabList();
+    bool fTabListSoon = false, fRevealAgain = false;
+    int fTabListTries = 0, fRevealTries = 0;
+    std::vector<double> tabListHeights() const;
+    void showTabListAround(guint row, const std::vector<double>& ends);
     GtkWidget* fTabBar = nullptr;
     // The top row (as Firefox's and Chrome's): the tab strip beside the
     // window's buttons, over the toolbar, which takes the buttons back while
