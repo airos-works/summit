@@ -43288,6 +43288,39 @@ index 4957a02fc53a6aa471f5256f14ea50036e37933c..393225e059bdb0fe940043e74c36655c
      attribute EventHandler onpointerup;
      attribute EventHandler onpointercancel;
      attribute EventHandler onpointerover;
+diff --git a/Source/WebCore/dom/InlineStyleSheetOwner.cpp b/Source/WebCore/dom/InlineStyleSheetOwner.cpp
+index 4f2a715f859fc39c214dad7dd24995e7315fbaeb..f6522bb35bd07d5eed676de9b4a0397213d20d20 100644
+--- a/Source/WebCore/dom/InlineStyleSheetOwner.cpp
++++ b/Source/WebCore/dom/InlineStyleSheetOwner.cpp
+@@ -79,6 +79,14 @@ void InlineStyleSheetOwner::insertedIntoDocument(Element& element)
+     createSheetFromTextContents(element);
+ }
+ 
++#if USE(SUMMIT)
++void InlineStyleSheetOwner::movedInDocument(Element& element)
++{
++    if (CheckedPtr scope = m_styleScope.get())
++        m_styleScope = scope->moveStyleSheetCandidateNode(element);
++}
++#endif
++
+ void InlineStyleSheetOwner::removedFromDocument(Element& element)
+ {
+     if (CheckedPtr scope = m_styleScope.get()) {
+diff --git a/Source/WebCore/dom/InlineStyleSheetOwner.h b/Source/WebCore/dom/InlineStyleSheetOwner.h
+index bfbd41b5de67145d8a8c45d66d917188cde4ce88..6dd595155aeab71cada68bb6c882f160e4efade0 100644
+--- a/Source/WebCore/dom/InlineStyleSheetOwner.h
++++ b/Source/WebCore/dom/InlineStyleSheetOwner.h
+@@ -46,6 +46,9 @@ public:
+ 
+     void insertedIntoDocument(Element&);
+     void removedFromDocument(Element&);
++#if USE(SUMMIT)
++    void movedInDocument(Element&);
++#endif
+     void clearDocumentData(Element&);
+     void childrenChanged(Element&);
+     void finishParsingChildren(Element&);
 diff --git a/Source/WebCore/dom/LiveNodeListInlines.h b/Source/WebCore/dom/LiveNodeListInlines.h
 index a8d80af6955f4a04c152c7c0192989e36cb6b569..1988cec7fc5fee294c0273b1683ed33fd1f45f64 100644
 --- a/Source/WebCore/dom/LiveNodeListInlines.h
@@ -45681,10 +45714,26 @@ index c138ed0b99f096dcc0f547a2a8a1708e2d9caece..44ccd72ce3a9397bb6c8d19da1d7c1d1
      String placeholder() const;
  
 diff --git a/Source/WebCore/html/HTMLLinkElement.cpp b/Source/WebCore/html/HTMLLinkElement.cpp
-index 9a478d95a3c6cf3e528f91b47fdfca8084829343..ecb858f6bf4ebfc85e26011c2ec874a392833bdf 100644
+index 9a478d95a3c6cf3e528f91b47fdfca8084829343..834f56be3aec12434f85258636458dd56b3f81c1 100644
 --- a/Source/WebCore/html/HTMLLinkElement.cpp
 +++ b/Source/WebCore/html/HTMLLinkElement.cpp
-@@ -661,13 +661,17 @@ bool HTMLLinkElement::mediaAttributeMatches() const
+@@ -526,6 +526,15 @@ void HTMLLinkElement::postConnectionSteps()
+     process();
+ }
+ 
++#if USE(SUMMIT)
++void HTMLLinkElement::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
++{
++    HTMLElement::movingSteps(movingType, oldParent, subtreeRoot);
++    if (movingType.didInsertIntoNewTreeScope && isConnected() && m_styleScope)
++        m_styleScope = &protect(m_styleScope)->moveStyleSheetCandidateNode(*this);
++}
++#endif
++
+ void HTMLLinkElement::removingSteps(RemovalType removalType, ContainerNode& oldParentOfRemovedTree)
+ {
+     HTMLElement::removingSteps(removalType, oldParentOfRemovedTree);
+@@ -661,13 +670,17 @@ bool HTMLLinkElement::mediaAttributeMatches() const
  void HTMLLinkElement::linkLoaded()
  {
      m_loadedResource = true;
@@ -45701,6 +45750,20 @@ index 9a478d95a3c6cf3e528f91b47fdfca8084829343..ecb858f6bf4ebfc85e26011c2ec874a3
 +#endif
          linkLoadEventSenderSingleton().dispatchEventSoon(*this, eventNames().errorEvent);
  }
+ 
+diff --git a/Source/WebCore/html/HTMLLinkElement.h b/Source/WebCore/html/HTMLLinkElement.h
+index c6562f24007e5eedeffee8298a5aeededb4ba63d..3612d02b9bb22582cf13793edd8fff9cee71b5a6 100644
+--- a/Source/WebCore/html/HTMLLinkElement.h
++++ b/Source/WebCore/html/HTMLLinkElement.h
+@@ -118,6 +118,9 @@ private:
+     NeedsPostConnectionSteps insertionSteps(InsertionType, ContainerNode&) final;
+     void postConnectionSteps() final;
+     void removingSteps(RemovalType, ContainerNode&) final;
++#if USE(SUMMIT)
++    void movingSteps(MovingType, ContainerNode&, Node&) final;
++#endif
+ 
+     void initializeStyleSheet(Ref<StyleSheetContents>&&, const CachedCSSStyleSheet&, const CSSParserContext&);
  
 diff --git a/Source/WebCore/html/HTMLMediaElement.cpp b/Source/WebCore/html/HTMLMediaElement.cpp
 index c52a643487ad2b056576b4a0a37f4f0b1a06581c..1f80cd69d1e9569cdf50dc45bdede8d6c846e848 100644
@@ -46115,6 +46178,40 @@ index 45f3e2ed2240c4bfed2b46a7869050fd32b5d715..384d6305f37c62f7b6cecc16a2871218
      if (insertionType.treeScopeChanged && isInShadowTree()) {
          if (RefPtr shadowRoot = containingShadowRoot())
              shadowRoot->addSlotElementByName(attributeWithoutSynchronization(nameAttr), *this);
+diff --git a/Source/WebCore/html/HTMLStyleElement.cpp b/Source/WebCore/html/HTMLStyleElement.cpp
+index 5c5b82b34eb1579a099c1c20e8e8e7bec71cb783..ff7157bd72c794556b6ee6be11e7adfab79207a7 100644
+--- a/Source/WebCore/html/HTMLStyleElement.cpp
++++ b/Source/WebCore/html/HTMLStyleElement.cpp
+@@ -142,6 +142,15 @@ Node::NeedsPostConnectionSteps HTMLStyleElement::insertionSteps(InsertionType in
+     return result;
+ }
+ 
++#if USE(SUMMIT)
++void HTMLStyleElement::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
++{
++    HTMLElement::movingSteps(movingType, oldParent, subtreeRoot);
++    if (movingType.didInsertIntoNewTreeScope && isConnected())
++        m_styleSheetOwner.movedInDocument(*this);
++}
++#endif
++
+ void HTMLStyleElement::removingSteps(RemovalType removalType, ContainerNode& oldParentOfRemovedTree)
+ {
+     HTMLElement::removingSteps(removalType, oldParentOfRemovedTree);
+diff --git a/Source/WebCore/html/HTMLStyleElement.h b/Source/WebCore/html/HTMLStyleElement.h
+index 6b342311de5c7182cfa3b26929b0c80580457247..705fa49dc5c53dce7d4820a907f9c2495d9f90b9 100644
+--- a/Source/WebCore/html/HTMLStyleElement.h
++++ b/Source/WebCore/html/HTMLStyleElement.h
+@@ -61,6 +61,9 @@ private:
+     void attributeChanged(const QualifiedName&, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason) final;
+     NeedsPostConnectionSteps insertionSteps(InsertionType, ContainerNode&) final;
+     void removingSteps(RemovalType, ContainerNode&) final;
++#if USE(SUMMIT)
++    void movingSteps(MovingType, ContainerNode&, Node&) final;
++#endif
+     void childrenChanged(const ChildChange&) final;
+ 
+     bool isLoading() const { return m_styleSheetOwner.isLoading(); }
 diff --git a/Source/WebCore/html/HTMLTitleElement.cpp b/Source/WebCore/html/HTMLTitleElement.cpp
 index 57d757115adc6c9122da90a0df6450b8d73b2cbe..07db30bab31b44dbb07ee600bc158e62c0a1646d 100644
 --- a/Source/WebCore/html/HTMLTitleElement.cpp
@@ -162105,7 +162202,7 @@ index a3d55b8e48d0e28a1bf5e01b04feb32019d3e985..44e98c4e9e32e759c07f5eadf4302b7d
      ScopeRuleSets& ruleSets() LIFETIME_BOUND { return m_ruleSets; }
      const ScopeRuleSets& ruleSets() const LIFETIME_BOUND { return m_ruleSets; }
 diff --git a/Source/WebCore/style/StyleScope.cpp b/Source/WebCore/style/StyleScope.cpp
-index 2c84b786645872b0c3eea750a60e08d585e6c385..9ff387bf8c841baf4642689bd76c5939e8573ae7 100644
+index 2c84b786645872b0c3eea750a60e08d585e6c385..21d40af4a1c2bf2a8c428a2642324b7fa10a0fbe 100644
 --- a/Source/WebCore/style/StyleScope.cpp
 +++ b/Source/WebCore/style/StyleScope.cpp
 @@ -70,9 +70,20 @@
@@ -162129,7 +162226,34 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..9ff387bf8c841baf4642689bd76c5939
  namespace WebCore {
  
  using namespace HTMLNames;
-@@ -593,6 +604,8 @@ void Scope::updateActiveStyleSheets(UpdateType updateType)
+@@ -395,6 +406,26 @@ void Scope::removeStyleSheetCandidateNode(Node& node)
+         didChangeActiveStyleSheetCandidates();
+ }
+ 
++#if USE(SUMMIT)
++Scope& Scope::moveStyleSheetCandidateNode(Element& element)
++{
++    // Retain the loaded sheet, CSSOM edits and any in-flight load. Only its
++    // position in the cascade and the scope tracking the load can change.
++    CheckedRef destination = forNode(element);
++    removeStyleSheetCandidateNode(element);
++    destination->addStyleSheetCandidateNode(element, false);
++    if (destination.ptr() != this)
++        destination->didChangeActiveStyleSheetCandidates();
++
++    if (m_elementsInHeadWithPendingSheets.remove(element) || m_elementsInBodyWithPendingSheets.remove(element)) {
++        destination->addPendingSheet(element);
++        if (destination.ptr() != this)
++            didRemovePendingStylesheet();
++    }
++    return destination.get();
++}
++#endif
++
+ #if ENABLE(XSLT)
+ // FIXME: <https://webkit.org/b/178830> Remove XSLT relaed code from Style::Scope.
+ Vector<Ref<ProcessingInstruction>> Scope::collectXSLTransforms()
+@@ -593,6 +624,8 @@ void Scope::updateActiveStyleSheets(UpdateType updateType)
      auto styleSheetChange = StyleSheetChange { ResolverUpdateType::Reconstruct };
      if (updateType == UpdateType::ActiveSet)
          styleSheetChange = analyzeStyleSheetChange(activeCSSStyleSheets);
@@ -162138,7 +162262,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..9ff387bf8c841baf4642689bd76c5939
  
      updateResolver(activeCSSStyleSheets, styleSheetChange.resolverUpdateType);
  
-@@ -620,14 +633,30 @@ void Scope::invalidateStyleAfterStyleSheetChange(const StyleSheetChange& styleSh
+@@ -620,14 +653,30 @@ void Scope::invalidateStyleAfterStyleSheetChange(const StyleSheetChange& styleSh
  
      // If we are already parsing the body and so may have significant amount of elements, put some effort into trying to avoid style recalcs.
      bool invalidateAll = !m_document->bodyOrFrameset() || m_document->hasNodesWithMissingStyle();
@@ -162170,7 +162294,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..9ff387bf8c841baf4642689bd76c5939
  }
  
  void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets, ResolverUpdateType updateType)
-@@ -643,6 +672,15 @@ void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets
+@@ -643,6 +692,15 @@ void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets
      SetForScope isUpdatingStyleResolver { m_isUpdatingStyleResolver, true };
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
  
@@ -162186,7 +162310,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..9ff387bf8c841baf4642689bd76c5939
      if (updateType == ResolverUpdateType::Reset) {
          customPropertyRegistry().clearRegisteredFromStylesheets();
          counterStyleRegistry().clearAuthorCounterStyles();
-@@ -760,7 +798,7 @@ void Scope::scheduleUpdate(UpdateType update)
+@@ -760,7 +818,7 @@ void Scope::scheduleUpdate(UpdateType update)
  
  void Scope::didChangeActiveStyleSheetCandidates()
  {
@@ -162195,7 +162319,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..9ff387bf8c841baf4642689bd76c5939
  }
  
  void Scope::didChangeStyleSheetContents()
-@@ -768,6 +806,24 @@ void Scope::didChangeStyleSheetContents()
+@@ -768,6 +826,24 @@ void Scope::didChangeStyleSheetContents()
      scheduleUpdate(UpdateType::ContentsOrInterpretation);
  }
  
@@ -162221,10 +162345,20 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..9ff387bf8c841baf4642689bd76c5939
  {
      Ref<ContainerNode> rootNode = m_document;
 diff --git a/Source/WebCore/style/StyleScope.h b/Source/WebCore/style/StyleScope.h
-index 881e45b03d9932cd1ac69f1e862c3a10c9a61e43..957bb0defa7874630c3b6d21e669c8e881003166 100644
+index 881e45b03d9932cd1ac69f1e862c3a10c9a61e43..ec28e6864a0aac3e27ea1289061cdf1352a5c602 100644
 --- a/Source/WebCore/style/StyleScope.h
 +++ b/Source/WebCore/style/StyleScope.h
-@@ -115,6 +115,7 @@ public:
+@@ -92,6 +92,9 @@ public:
+ 
+     void addStyleSheetCandidateNode(Node&, bool createdByParser);
+     void removeStyleSheetCandidateNode(Node&);
++#if USE(SUMMIT)
++    Scope& moveStyleSheetCandidateNode(Element&);
++#endif
+ 
+     void establishPreferredStylesheetSetName(const Element&, const CSSStyleSheet&);
+ 
+@@ -115,6 +118,7 @@ public:
      void didChangeActiveStyleSheetCandidates();
      // This is called when contents of a stylesheet is mutated.
      void didChangeStyleSheetContents();
@@ -162232,7 +162366,7 @@ index 881e45b03d9932cd1ac69f1e862c3a10c9a61e43..957bb0defa7874630c3b6d21e669c8e8
  
      void didChangeViewportSize();
  
-@@ -169,7 +170,7 @@ private:
+@@ -169,7 +173,7 @@ private:
  
      void didRemovePendingStylesheet();
  
@@ -162241,7 +162375,7 @@ index 881e45b03d9932cd1ac69f1e862c3a10c9a61e43..957bb0defa7874630c3b6d21e669c8e8
      void updateActiveStyleSheets(UpdateType);
      void scheduleUpdate(UpdateType);
  
-@@ -186,7 +187,8 @@ private:
+@@ -186,7 +190,8 @@ private:
      enum class ResolverUpdateType {
          Reconstruct,
          Reset,
@@ -163706,6 +163840,40 @@ index 59cc47d6791ddd2a4fc97b9a9fdc8cdbd32ca102..0ddec2c70ab427d67f9ca989bf34aa8e
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/svg/SVGStyleElement.cpp b/Source/WebCore/svg/SVGStyleElement.cpp
+index 1fcfe3b5e1ed509d8605a95e01fd6e8f334bd372..cb8ed11b3193a80facefb9122a305a4749ea33dc 100644
+--- a/Source/WebCore/svg/SVGStyleElement.cpp
++++ b/Source/WebCore/svg/SVGStyleElement.cpp
+@@ -114,6 +114,15 @@ Node::NeedsPostConnectionSteps SVGStyleElement::insertionSteps(InsertionType ins
+     return result;
+ }
+ 
++#if USE(SUMMIT)
++void SVGStyleElement::movingSteps(MovingType movingType, ContainerNode& oldParent, Node& subtreeRoot)
++{
++    SVGElement::movingSteps(movingType, oldParent, subtreeRoot);
++    if (movingType.didInsertIntoNewTreeScope && isConnected())
++        m_styleSheetOwner.movedInDocument(*this);
++}
++#endif
++
+ void SVGStyleElement::removingSteps(RemovalType removalType, ContainerNode& oldParentOfRemovedTree)
+ {
+     SVGElement::removingSteps(removalType, oldParentOfRemovedTree);
+diff --git a/Source/WebCore/svg/SVGStyleElement.h b/Source/WebCore/svg/SVGStyleElement.h
+index 0d36b967599ef99778fbeefe5ded33b90b844672..ecd8907fa11aec7fa362046ab0eb410cf2e58e7d 100644
+--- a/Source/WebCore/svg/SVGStyleElement.h
++++ b/Source/WebCore/svg/SVGStyleElement.h
+@@ -44,6 +44,9 @@ private:
+     void attributeChanged(const QualifiedName&, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason) final;
+     NeedsPostConnectionSteps insertionSteps(InsertionType, ContainerNode&) final;
+     void removingSteps(RemovalType, ContainerNode&) final;
++#if USE(SUMMIT)
++    void movingSteps(MovingType, ContainerNode&, Node&) final;
++#endif
+     void childrenChanged(const ChildChange&) final;
+ 
+     bool rendererIsNeeded(const Style::ComputedStyle&) final { return false; }
 diff --git a/Source/WebCore/svg/properties/SVGPropertyOwnerRegistry.h b/Source/WebCore/svg/properties/SVGPropertyOwnerRegistry.h
 index fb8b4e59b2605f1010f814e48029f26b71ab1d8b..5fb979e740f758d770db0e9fea7d494791172a17 100644
 --- a/Source/WebCore/svg/properties/SVGPropertyOwnerRegistry.h
