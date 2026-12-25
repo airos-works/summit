@@ -40911,7 +40911,7 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29
  #if ENABLE(VIDEO)
          if (eventType == EventType::Change) {
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index cc9c78beeb71655e813c358b36c9efad6d150dda..5cea75cfaa53655594910b8614257f7eb012192d 100644
+index cc9c78beeb71655e813c358b36c9efad6d150dda..825399f5537396dc84b09d9334a9286d4906b5fb 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
 @@ -24,6 +24,11 @@
@@ -41198,6 +41198,20 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..5cea75cfaa53655594910b8614257f7e
  }
  
  void Element::focusForBindings(FocusOptions&& options)
+@@ -5936,7 +6100,13 @@ bool Element::isSpellCheckingEnabled() const
+ 
+ bool Element::computedWritingSuggestionsValue() const
+ {
++#if USE(SUMMIT)
++    // The DOM parent determines inheritance, even when the element is
++    // assigned to a slot. Do not cross the shadow root to its host.
++    for (Ref ancestor : lineageOfType<Element>(*this)) {
++#else
+     for (Ref ancestor : composedTreeLineage(*this)) {
++#endif
+         auto& value = ancestor->attributeWithoutSynchronization(HTMLNames::writingsuggestionsAttr);
+         if (value.isNull())
+             continue;
 diff --git a/Source/WebCore/dom/Element.h b/Source/WebCore/dom/Element.h
 index 5b0aa9451cac4b23f85a94ff1db343474a7b7c25..34efb268040b2aa7482854a0d5fce4ebdd4deb6a 100644
 --- a/Source/WebCore/dom/Element.h
@@ -43954,6 +43968,22 @@ index a036357a98ad571982b5c17742ee12c93e8bf257..cc3b2eea7c54a4b9521ee7e6ce8daef6
          fireEvents = FireEvents::No;
  
      Ref document = this->document();
+diff --git a/Source/WebCore/html/HTMLElement.idl b/Source/WebCore/html/HTMLElement.idl
+index c4b6ebb573d805f8fc541c7fae0070f2efb696d4..ce998332121903ed41a7cc481c3b64cfe5806eeb 100644
+--- a/Source/WebCore/html/HTMLElement.idl
++++ b/Source/WebCore/html/HTMLElement.idl
+@@ -74,7 +74,11 @@
+     // Non-standard: We are the only browser to support this now that Blink dropped it (http://crbug.com/688943).
+     [CEReactions=Needed, Reflect] attribute DOMString webkitdropzone;
+ 
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    [CEReactions=Needed, ReflectSetter] attribute [AtomString] DOMString writingSuggestions;
++#else
+     [Conditional=WRITING_SUGGESTIONS, CEReactions=Needed, ReflectSetter] attribute [AtomString] DOMString writingSuggestions;
++#endif
+ };
+ 
+ // https://html.spec.whatwg.org/multipage/dom.html#showpopoveroptions
 diff --git a/Source/WebCore/html/HTMLImageElement.cpp b/Source/WebCore/html/HTMLImageElement.cpp
 index d11226bb7e94ec095b94e2d76cdf5e8b6c1d6bd7..9e7b609855f9764c7ae24a3260f21feb2ee81b21 100644
 --- a/Source/WebCore/html/HTMLImageElement.cpp

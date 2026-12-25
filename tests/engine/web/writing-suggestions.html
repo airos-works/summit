@@ -1,0 +1,41 @@
+<!doctype html>
+<title>Testing writing suggestions</title>
+<div id="parent" writingsuggestions="FaLsE"><input disabled><suggestion-test></suggestion-test></div>
+<script>
+const container = document.getElementById("parent");
+const child = container.querySelector("input");
+const custom = container.querySelector("suggestion-test");
+const changes = [];
+customElements.define("suggestion-test", class extends HTMLElement {
+    static observedAttributes = ["writingsuggestions"];
+    attributeChangedCallback(name, oldValue, value) { changes.push(value); }
+});
+function check(node, expected) {
+    if (node.writingSuggestions !== expected)
+        throw new Error(node.localName + " expected " + expected + ", got " + node.writingSuggestions);
+}
+try {
+    check(container, "false");
+    check(child, "false");
+    check(custom, "false");
+    custom.writingSuggestions = "ignored";
+    check(custom, "true");
+    custom.writingSuggestions = "";
+    check(custom, "true");
+    custom.writingSuggestions = false;
+    check(custom, "false");
+    if (changes.join("|") !== "ignored||false")
+        throw new Error("Unexpected attribute reactions " + changes);
+
+    const root = container.attachShadow({ mode: "open" });
+    root.innerHTML = '<textarea></textarea><slot writingsuggestions="true"></slot>';
+    check(root.querySelector("textarea"), "true");
+    check(child, "false");
+    container.removeAttribute("writingsuggestions");
+    check(child, "true");
+    check(custom, "false");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>
