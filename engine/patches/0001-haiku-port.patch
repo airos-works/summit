@@ -128320,7 +128320,7 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274eccbf59d1b 100644
+index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8e1a0394d 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 @@ -144,6 +144,9 @@ private:
@@ -128333,7 +128333,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274ec
  
  
  class InternalSource final : public MediaStreamTrackPrivateObserver,
-@@ -289,8 +292,64 @@ public:
+@@ -289,9 +292,65 @@ public:
          }
  
          m_hasPushedInitialSample = true;
@@ -128376,8 +128376,8 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274ec
 +            if (RefPtr protectedThis = weakThis.get())
 +                protectedThis->startAgainSummit();
 +        });
-+    }
-+
+     }
+ 
 +    void startAgainSummit()
 +    {
 +        ASSERT(isMainThread());
@@ -128393,11 +128393,12 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274ec
 +    {
 +        auto locker = GstObjectLocker(m_src.get());
 +        return GST_STATE(m_src.get()) == GST_STATE_PLAYING && GST_STATE_PENDING(m_src.get()) == GST_STATE_VOID_PENDING;
-     }
++    }
 +#endif
- 
++
      void trackStarted(MediaStreamTrackPrivate&) final { };
      void trackMutedChanged(MediaStreamTrackPrivate&) final { };
+     void trackSettingsChanged(MediaStreamTrackPrivate&) final { };
 @@ -306,7 +365,11 @@ public:
          GST_INFO_OBJECT(m_src.get(), "Track ended, parent: %" GST_PTR_FORMAT, parent.get());
          sourceStopped();
@@ -128465,7 +128466,23 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274ec
  }
  
  static void webkitMediaStreamSrcCleanup(WebKitMediaStreamSrc* self, const RefPtr<InternalSource>& source)
-@@ -979,8 +1060,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -949,6 +1030,15 @@ static void webkitMediaStreamSrcDispose(GObject* object)
+     // This can be called from a thread with malloc restrictions and callOnMainThread implies a
+     // malloc when creating the Function parameter.
+     DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
++#if USE(SUMMIT)
++    if (!isMainThread()) {
++        // The last reference can go while a track hands over a sample, under the lock of the track's observers.
++        // The main thread takes that lock below, so waiting for it here would never end. A new reference keeps
++        // the element until the main thread drops it.
++        callOnMainThread([element = GRefPtr(GST_ELEMENT_CAST(self))] { });
++        return;
++    }
++#endif
+     callOnMainThreadAndWait([self] {
+         auto priv = self->priv;
+ 
+@@ -979,8 +1069,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      switch (transition) {
      case GST_STATE_CHANGE_READY_TO_PAUSED: {
          noPreroll = true;
@@ -128473,19 +128490,19 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274ec
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
 +#endif
-         break;
-     }
++        break;
++    }
 +#if USE(SUMMIT)
 +    case GST_STATE_CHANGE_PLAYING_TO_PAUSED: {
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
-+        break;
-+    }
+         break;
+     }
 +#endif
      default:
          break;
      }
-@@ -992,8 +1084,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -992,8 +1093,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      }
  
      switch (transition) {
@@ -128516,7 +128533,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..068ca7210194d9c1bbae59ceafc274ec
          gst_flow_combiner_reset(self->priv->flowCombiner.get());
          break;
      }
-@@ -1124,6 +1238,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
+@@ -1124,6 +1247,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
      GST_DEBUG_OBJECT(self, "Stream collection posted");
  }
  
