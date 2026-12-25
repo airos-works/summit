@@ -192,6 +192,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     val since = sinceMillis / 1000
     if (choices.history) {
       PrivacyNative.forgetHistorySince(since)
+      browser.clearTabLists()
       browser.searchSuggestions.stop(forget = true)
       browser.hardened.refreshFamiliarHosts()
       // The privacy statistics go with the history, for the days the range touches (#342).
@@ -235,6 +236,7 @@ class Privacy private constructor(private val appContext: Context, private val b
   /** An extension removed pages from the history. */
   fun historyRemoved(all: Boolean) {
     if (all) {
+      browser.clearTabLists()
       browser.saveSession()
       saveAndScrub("history", "0")
     }
@@ -269,6 +271,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     PrivacyNative.forgetSite("https://$site/")
     browser.hardened.refreshFamiliarHosts()
     PrivacyReport.get(appContext).forgetSite(site)
+    browser.clearTabLists(site)
     browser.saveSession()
     saveAndScrub("site", site)
     clearIcons()
@@ -311,7 +314,6 @@ class Privacy private constructor(private val appContext: Context, private val b
 
   /** The last run's cookies and site data are still there: no ordinary page loads yet. */
   internal var clearing = false
-    private set
 
   private fun cleared() {
     if (!clearing) return
@@ -389,6 +391,8 @@ class Privacy private constructor(private val appContext: Context, private val b
   private fun clearOwn(work: QuitWork) {
     if ("history" in work.choices) {
       PrivacyNative.forgetHistorySince(0)
+      browser.clearTabLists()
+      if (browser.tabs.isNotEmpty()) browser.saveSession()
       browser.searchSuggestions.stop(forget = true)
       browser.hardened.refreshFamiliarHosts()
       PrivacyReport.get(appContext).forgetSince(0)

@@ -879,6 +879,10 @@ profile format matches the compiler's.
   shares its process with another site's page gets an empty one instead. Then
   the tab on the screen and the frames load again; the other tabs load when
   they are shown.
+  Clearing the history (a range too, by an extension, or as Summit quits)
+  empties Back and Forward of the open and the sleeping normal tabs (#915);
+  Forget This Site does it in tabs whose list leads to the site. The page that
+  shows stays (`Browser.clearTabLists`).
 - **Clearing when Summit quits**: Settings › *When Summit quits, clear*
   history, cookies and site data, the cache and/or the downloads list; sites
   set to *Stay signed in* in the shield keep their cookies and data. Android

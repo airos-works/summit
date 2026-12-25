@@ -658,6 +658,24 @@ class Browser private constructor(private val appContext: Context) {
     }
   }
 
+  /**
+   * Back and Forward of the open and the sleeping tabs lead to no page that was cleared (#915): their lists are emptied,
+   * with a site only those that lead to one of its pages. The page that shows stays. Call it before the session is saved.
+   */
+  internal fun clearTabLists(site: String = "") {
+    for (tab in tabs) {
+      if (tab.private || tab.tor || tab.visit != null) continue
+      // The states hold the addresses as they are.
+      if (site.isNotEmpty() && listOf(tab.pageState(), tab.state).none { it != null && String(it, Charsets.ISO_8859_1).contains(site) }) continue
+      // A sleeping tab loads its address again, without a list.
+      tab.state = null
+      tab.readerState = null
+      if (tab.page?.clearBackForwardList() == false) continue
+      tab.canGoBack = false
+      tab.canGoForward = false
+    }
+  }
+
   fun saveSession(wait: Boolean = false) {
     handler.removeCallbacks(saveChangedSession)
     // A site may still answer that it wants no record (Request-OTR). A new tab that waits for one is written only when

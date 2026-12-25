@@ -204,6 +204,11 @@ SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since)
     std::lock_guard lock(gLock);
     const size_t before = gProfile.history.size();
     gProfile.ForgetVisitsSince(since > 0 ? since : 0);
+    // The tabs saved keep no way back to the pages (#915). Those open are saved anew by the app.
+    for (auto& window : gProfile.windows) {
+        for (auto& tab : window.tabs)
+            tab.sessionState.clear();
+    }
     return static_cast<jint>(before - gProfile.history.size());
 }
 
