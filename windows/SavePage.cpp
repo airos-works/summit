@@ -22,7 +22,8 @@ void writePage(HWND owner, fs::path path, std::wstring source, std::string conte
         FILE* file = _wfopen(temporary.c_str(), L"wb");
         bool written = file && std::fwrite(content.data(), 1, content.size(), file) == content.size();
         if (file && std::fclose(file)) written = false;
-        if (written) {
+        if (written && source.empty()) written = MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING); // made here: no origin to mark
+        else if (written) {
             const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
             written = saveFile(temporary, path, source, {}); // closing Summit does not stop it
             if (com) CoUninitialize();

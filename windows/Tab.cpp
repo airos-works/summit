@@ -292,6 +292,11 @@ void Tab::connect()
     ui.close = [](WKPageRef, const void* info) {
         PostMessageW(from(info).window.hwnd, closePage, 0, reinterpret_cast<LPARAM>(info));
     };
+    // Only a page that is in front.
+    ui.printFrame = [](WKPageRef, WKFrameRef frame, const void* info) {
+        auto& tab = from(info);
+        if (tab.window.tab() == &tab) tab.window.print(frame);
+    };
     ui.createNewPage = [](WKPageRef, WKPageConfigurationRef config, WKNavigationActionRef action,
         WKWindowFeaturesRef, const void* info) -> WKPageRef {
         auto& source = from(info).window;

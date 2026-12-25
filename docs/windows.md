@@ -949,7 +949,8 @@ and attempt. Each build performs these steps.
    overtake its last update: such an update is now skipped. After a page had
    closed, the end of the GPU process ended the web process it was in, too:
    the closed page's part was still in the list of those to be told (#1102,
-   [its patch](../engine/windows/graphics-end.patch), applied after the others). Then apply
+   [its patch](../engine/windows/graphics-end.patch), applied after the others). [Printing](../engine/windows/print.patch)
+   takes the PDF of the pages that Linux uses (#934). Then apply
    [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
    (#797).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support

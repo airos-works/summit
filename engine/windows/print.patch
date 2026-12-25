@@ -1,0 +1,135 @@
+--- a/Source/cmake/OptionsWin.cmake
++++ b/Source/cmake/OptionsWin.cmake
+@@ -96,6 +96,8 @@
+ WEBKIT_OPTION_DEFAULT_PORT_VALUE(USE_WOFF2 PRIVATE ON)
+ 
+ # Enabled features
++# Save page as a web archive (#944).
++WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_MHTML PRIVATE ON)
+ WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_DARK_MODE_CSS PRIVATE ON)
+ WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_LEGACY_ENCRYPTED_MEDIA PUBLIC OFF)
+ WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_RELEASE_LOG PRIVATE ON)
+--- a/Source/ThirdParty/skia/CMakeLists.txt
++++ b/Source/ThirdParty/skia/CMakeLists.txt
+@@ -1209,4 +1209,11 @@
+     WEBKIT_ADD_COMPILER_FLAGS(CXX SOURCE src/opts/SkOpts_lasx.cpp -mlasx)
+ endif ()
+ 
++if (WIN32 AND USE_SUMMIT)
++    # A PDF carries only the letters it uses of a font (#934).
++    find_library(HarfBuzz_SUBSET_LIBRARY NAMES harfbuzz-subset REQUIRED)
++    target_compile_definitions(Skia PRIVATE SK_PDF_USE_HARFBUZZ_SUBSET)
++    target_link_libraries(Skia PRIVATE HarfBuzz::HarfBuzz ${HarfBuzz_SUBSET_LIBRARY})
++endif ()
++
+ add_library(Skia::Skia ALIAS Skia)
+--- a/Source/WebKit/PlatformWin.cmake
++++ b/Source/WebKit/PlatformWin.cmake
+@@ -30,7 +30,8 @@
+     list(APPEND WebKit_PRIVATE_INCLUDE_DIRECTORIES "${WEBKIT_DIR}/Platform/summit")
+     list(APPEND WebKit_SOURCES
+         Platform/summit/SummitWebPagePreferences.cpp
+-        Platform/summit/SummitSpareProcess.cpp)
++        Platform/summit/SummitSpareProcess.cpp
++        WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp)
+     if (ENABLE_WEB_AUDIO AND ENABLE_GPU_PROCESS)
+         list(APPEND WebKit_SOURCES GPUProcess/media/RemoteAudioDestinationManager.cpp)
+     endif ()
+--- a/Source/WebKit/UIProcess/API/C/WKPage.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKPage.cpp
+@@ -118,6 +118,7 @@
+ #include <WebCore/SharedBuffer.h>
+ #include <WebCore/WindowFeatures.h>
+ #include <wtf/Borrow.h>
++#include <wtf/SetForScope.h>
+ #include <wtf/StdLibExtras.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/text/StringBuilder.h>
+@@ -1720,6 +1721,12 @@
+     protect(toImpl(listener))->call(result);
+ }
+ 
++#if USE(SUMMIT) && PLATFORM(WIN)
++// In printFrame: the page's script waits in window.print() until the client
++// has returned, so its pages have to be drawn while it waits.
++static bool summitPagePrints;
++#endif
++
+ void WKPageSetPageUIClient(WKPageRef pageRef, const WKPageUIClientBase* wkClient)
+ {
+     CRASH_IF_SUSPENDED;
+@@ -2147,6 +2154,9 @@
+ 
+         void printFrame(WebPageProxy& page, WebFrameProxy& frame, const WebCore::FloatSize&, CompletionHandler<void()>&& completionHandler) final
+         {
++#if USE(SUMMIT) && PLATFORM(WIN)
++            SetForScope printing(summitPagePrints, true);
++#endif
+             if (m_client.printFrame)
+                 m_client.printFrame(toAPI(&page), toAPI(&frame), m_client.base.clientInfo);
+             completionHandler();
+@@ -2877,6 +2887,41 @@
+                 callback(bitmap->span().data(), bitmap->size().width(), bitmap->size().height(), bitmap->bytesPerRow(), context);
+         });
+ }
++
++// The PDF of the frame (null: the main frame) laid out on paper of width x
++// height points with those margins, as on Linux (SummitPrintWPE.cpp). Text
++// stays text. callback runs once; data is null when the page could not be
++// printed and is gone after it.
++typedef void (*WKSummitPrintToPDFFunction)(const uint8_t* data, size_t size, uint32_t pageCount, void* context);
++extern "C" WK_EXPORT void WKSummitPrintToPDF(WKPageRef pageRef, WKFrameRef frameRef, double width, double height, double top, double right, double bottom, double left,
++    bool backgrounds, void* context, WKSummitPrintToPDFFunction callback)
++{
++    CRASH_IF_SUSPENDED;
++    RefPtr page = toImpl(pageRef);
++    RefPtr frame = frameRef ? toImpl(frameRef) : page->mainFrame();
++    if (!frame || frame->page() != page || !page->hasRunningProcess() || !std::isfinite(width) || !std::isfinite(height) || width < 72 || height < 72 || width > 14400 || height > 14400
++        || !std::isfinite(top) || !std::isfinite(right) || !std::isfinite(bottom) || !std::isfinite(left)) {
++        callback(nullptr, 0, 0, context);
++        return;
++    }
++    // The web process lays pages out in CSS pixels.
++    constexpr float pixelsPerPoint = 96.0f / 72.0f;
++    const float marginTop = std::max(0.0, top), marginRight = std::max(0.0, right), marginBottom = std::max(0.0, bottom), marginLeft = std::max(0.0, left);
++    PrintInfo info;
++    info.pageSetupScaleFactor = 1;
++    info.availablePaperWidth = std::max(36.0f, static_cast<float>(width) - marginLeft - marginRight) * pixelsPerPoint;
++    info.availablePaperHeight = std::max(36.0f, static_cast<float>(height) - marginTop - marginBottom) * pixelsPerPoint;
++    info.margin = WebCore::FloatBoxExtent(marginTop * pixelsPerPoint, marginRight * pixelsPerPoint, marginBottom * pixelsPerPoint, marginLeft * pixelsPerPoint);
++    Ref process = frame->process();
++    process->sendWithAsyncReply(Messages::WebPage::DrawPagesForPrintingSummit(frame->frameID(), info, backgrounds),
++        [context, callback](std::optional<WebCore::SharedMemory::Handle>&& handle, uint32_t pageCount) {
++            RefPtr memory = handle ? WebCore::SharedMemory::map(WTF::move(*handle), WebCore::SharedMemory::Protection::ReadOnly) : nullptr;
++            if (!memory)
++                callback(nullptr, 0, 0, context);
++            else
++                callback(memory->span().data(), memory->size(), pageCount, context);
++        }, page->webPageIDInProcess(process.get()), summitPagePrints ? OptionSet { IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply } : OptionSet<IPC::SendOption> { });
++}
+ #endif
+ 
+ static void callAsyncJavaScript(bool withUserGesture, WKPageRef page, WKStringRef script, WKDictionaryRef arguments, WKFrameInfoRef frame, void* context, WKPageEvaluateJavaScriptFunction callback)
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.h
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
+@@ -1002,7 +1002,7 @@
+     bool suspendForProcessSwap();
+ 
+     void sendSetWindowFrame(const WebCore::FloatRect&);
+-#if USE(SUMMIT) && PLATFORM(WPE)
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
+     // Printing and Save as PDF on Linux (WebPagePrintSummitWPE.cpp): the
+     // frame laid out for printInfo, every page in one PDF.
+     void drawPagesForPrintingSummit(WebCore::FrameIdentifier, const PrintInfo&, bool printBackgrounds,
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+@@ -625,7 +625,7 @@
+     RemoteFrameAccessibilityParentHaiku(WebCore::FrameIdentifier frameID, String parentReference)
+ #endif
+ #endif
+-#if USE(SUMMIT) && PLATFORM(WPE)
++#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
+-    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount)
++    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount) AllowedWhenWaitingForSyncReply
+ #endif
+ #if PLATFORM(GTK)

@@ -709,6 +709,8 @@ void Window::command(unsigned id)
     }
     case SavePage: savePage(); break;
     case ViewSource: viewSource(); break;
+    case PrintPage: print(); break;
+    case SavePDF: savePDF(); break;
     case ZoomReset:
     case ZoomIn:
     case ZoomOut:

@@ -134,6 +134,7 @@ enum Command : unsigned {
     AddReading = 337, ShowReading = 338, ShowFeeds = 339, FeedButton = 340, ShowPrivacyReport = 341, RunSetup = 342, // OwnPages.h, FirstRun.cpp
     InstallApp = 343, RemoveApp = 344, // WebApps.cpp
     OffTheRecordMark = 345, GoOffTheRecord = 346, EndOffTheRecord = 347, // OffTheRecord.cpp
+    PrintPage = 319, SavePDF = 320, // Print.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -612,6 +613,8 @@ struct Window {
     // SmallCommands.cpp (#948).
     void copyHighlightLink();
     void readAloud(); // or stops
+    void print(WKFrameRef = nullptr); // frame: window.print(), and its script waits
+    void savePDF();
     std::shared_ptr<Sharing> sharing;
     void searchFor(Tab& from, const std::string& terms);
     // PageTools.cpp. The bars above the page while it is scrolled down

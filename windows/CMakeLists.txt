@@ -184,3 +184,6 @@ target_sources(Summit PRIVATE Certificates.cpp "${core}/CertificateWarning.cpp")
 # Saved passwords (#935); credui and secur32 ask for the Windows password.
 target_sources(Summit PRIVATE Passwords.cpp IdentityCheck.cpp AutoFillLists.cpp)
 target_link_libraries(Summit PRIVATE credui secur32)
+# Print and Save as PDF (#934).
+target_sources(Summit PRIVATE Print.cpp)
+target_link_libraries(Summit PRIVATE d3d11 prntvpt winspool)

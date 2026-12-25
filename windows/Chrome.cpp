@@ -901,7 +901,10 @@ void Window::menu(unsigned kind)
         if (std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; })) add(root, LockPrivate, L"&Lock private windows");
         add(root, NewSmallWindow, (L"New s&mall window\t" + shortcutFor("new-small-window")).c_str());
         add(root, OpenFile, L"&Open file…\tCtrl+O");
-        add(root, SavePage, (L"Save pa&ge as…\t" + shortcutFor("save-page")).c_str(), tab() && tab()->page && !tab()->failed);
+        const bool shown = tab() && tab()->page && !tab()->failed;
+        add(root, SavePage, (L"Save pa&ge as…\t" + shortcutFor("save-page")).c_str(), shown);
+        add(root, SavePDF, (L"Save as P&DF…\t" + shortcutFor("save-pdf")).c_str(), shown);
+        add(root, PrintPage, (L"P&rint…\t" + shortcutFor("print")).c_str(), shown);
         separator(root);
         if (!compact) {
             auto tabMenu = submenu(L"T&abs");
