@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patrick Griffis <pgriffis@igalia.com>
+Date: Tue, 26 May 2026 17:47:39 +0000
+Subject: http2: Keep reference to message cancellable
+
+There is a possible condition where a SoupMessage is updated externally so we refer to the wrong cancellable later.
+
+(cherry picked from commit 3bf4a56c2d7e516dd8809f8a4f7a24b22c5b07ba)
+---
+ libsoup/http2/soup-client-message-io-http2.c | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index e921e45c..ca786831 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -106,6 +106,7 @@ typedef struct {
+         GError *data_source_error;
+         gboolean data_source_eof;
+         GCancellable *data_source_cancellable;
++        GCancellable *data_source_message_cancellable;
+         gulong data_source_cancellable_id;
+ 
+         SoupClientMessageIOHTTP2 *io; /* Unowned */
+@@ -1472,8 +1473,9 @@ on_data_source_read_callback (nghttp2_session     *session,
+                         if (!data->data_source_cancellable) {
+                                 data->data_source_cancellable = g_cancellable_new ();
+                                 if (data->item->cancellable) {
++                                        data->data_source_message_cancellable = g_object_ref (data->item->cancellable);
+                                         data->data_source_cancellable_id =
+-                                                g_cancellable_connect (data->item->cancellable, G_CALLBACK (on_data_source_cancelled),
++                                                g_cancellable_connect (data->data_source_message_cancellable, G_CALLBACK (on_data_source_cancelled),
+                                                                        g_object_ref (data->data_source_cancellable),  g_object_unref);
+                                 }
+                         }
+@@ -1565,8 +1567,9 @@ soup_http2_message_data_close (SoupHTTP2MessageData *data)
+         }
+ 
+         if (data->data_source_cancellable_id) {
+-                g_cancellable_disconnect (data->item->cancellable, data->data_source_cancellable_id);
++                g_cancellable_disconnect (data->data_source_message_cancellable, data->data_source_cancellable_id);
+                 data->data_source_cancellable_id = 0;
++                g_clear_object (&data->data_source_message_cancellable);
+         }
+         if (data->data_source_cancellable) {
+                 g_cancellable_cancel(data->data_source_cancellable);

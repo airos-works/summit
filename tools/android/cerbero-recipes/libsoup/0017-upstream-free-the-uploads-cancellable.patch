@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Michael Catanzaro <mcatanzaro@gnome.org>
+Date: Thu, 24 Sep 2026 20:00:26 +0000
+Subject: Fix cancellable leak
+
+The language model I'm communicating with in #YWH-PGM9867-298 reports:
+
+"If g_cancellable_connect() returns 0 because the caller's cancellable was
+already cancelled at that moment, data_source_message_cancellable keeps its reference,
+because it is only released inside if (data->data_source_cancellable_id). That leaks one
+GCancellable reference for such a message."
+
+And that is correct, so fix it.
+
+Part-of: <https://gitlab.gnome.org/GNOME/libsoup/-/merge_requests/570>
+(cherry picked from commit ddd6c01cf383c1c96246a89466a4cd07583927f8)
+---
+ libsoup/http2/soup-client-message-io-http2.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+index ca786831..fe5c98af 100644
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -1566,7 +1566,7 @@ soup_http2_message_data_close (SoupHTTP2MessageData *data)
+                 g_clear_object (&data->body_istream);
+         }
+ 
+-        if (data->data_source_cancellable_id) {
++        if (data->data_source_message_cancellable) {
+                 g_cancellable_disconnect (data->data_source_message_cancellable, data->data_source_cancellable_id);
+                 data->data_source_cancellable_id = 0;
+                 g_clear_object (&data->data_source_message_cancellable);

@@ -25,7 +25,10 @@ class Recipe(recipe.Recipe):
                'libsoup/0011-forget-the-sign-ins-of-some-hosts.patch',
                'libsoup/0012-a-proxys-password-is-tried-once.patch',
                'libsoup/0013-samesite-none-after-a-restart.patch',
-               'libsoup/0014-release-the-connection-of-an-ended-stream.patch']
+               'libsoup/0014-release-the-connection-of-an-ended-stream.patch',
+               'libsoup/0015-upstream-end-an-uploads-read-with-its-stream.patch',
+               'libsoup/0016-upstream-keep-the-uploads-cancellable.patch',
+               'libsoup/0017-upstream-free-the-uploads-cancellable.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with
