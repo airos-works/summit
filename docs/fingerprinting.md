@@ -577,13 +577,19 @@ Automatic Picture in Picture, while it plays). Those need the engine.
   the stack), `window.webkit` and its message handlers, attributes, elements
   and events. Serve `tests/fixtures` over http, open it and read its title,
   which should be "Page marks: none", or `window.pageMarks`. **Look again**
-  repeats it after a feature was used. It is the same page for every platform.
+  repeats it after a feature was used. **Picture in Picture** puts a video into
+  the browser's window, looks while it is there and again after it is back
+  ("Page marks, video out: ..." and "video back: ..."): no attribute, no full
+  screen and no event but the standard's may show it. It is the same page for
+  every platform.
   A run counts only if it can fail: set `window.__summitTest = 1` in the page's
   console and look again, which must give one more mark. Known marks (#789):
   Dark Pages' custom property `--page-colors-turned` and its `data-page-colors`
   attributes (without the browser's name, #789), and `data-summit-pip` on a
   video that plays while automatic Picture in Picture is on, except on air/OS,
-  where the engine keeps that mark out of the page. The page itself has nothing
+  where the engine keeps that mark out of the page; on GNOME,
+  `MediaCapabilities.prototype.decodingInfo` reads as a function called
+  `ProxyObject`, in the page and in its frames. The page itself has nothing
   Dark Pages marks, so try that one on a site too.
 
 ## Measurements

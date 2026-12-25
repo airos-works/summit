@@ -5,20 +5,26 @@
 <!-- What a page can see of the browser's own scripts (#789). It must find
 nothing: open it, wait for the title, "Page marks: none" or their number, and
 read the list. window.pageMarks is the list for a test program. "Look again"
-after using a feature (Picture in Picture, a password, a tiled tab) repeats it.
+after using a feature (a password, a tiled tab) repeats it. "Picture in
+Picture" puts the page's video into the browser's window and looks while it is
+there, and once more after it is back; the title then says so.
 It looks in this page, in a frame the page has just made and reads at once,
 and in a frame with an address. The rules do not know the engine's names:
 every function a page can reach must read as the engine's own, under its own
 name, and the page itself adds nothing before it looks. -->
 <body>
 <h1>Page marks</h1>
-<p><button id="again">Look again</button> <button id="pop">Blocked pop-up</button> <a id="link" href="#here">A link in the page</a></p>
+<p><button id="again">Look again</button> <button id="pip">Picture in Picture</button> <button id="pop">Blocked pop-up</button> <a id="link" href="#here">A link in the page</a></p>
 <script>
 // Events of ours that nobody asked for: a page hears the ones it knows by name.
 // (The other events that Summit's code sends into pages are the web's own.)
 const ourEvents = ['summitpictureinpicturequery', 'summitpictureinpicturetoggle'];
 const heard = new Set();
 let asking = false;
+// The browser's window is not the page's full screen (listened to only here, as
+// a page may).
+for (const type of ['fullscreenchange', 'webkitfullscreenchange', 'fullscreenerror', 'webkitbeginfullscreen', 'webkitendfullscreen', 'beforetoggle', 'toggle'])
+  addEventListener(type, () => heard.add(type), true);
 for (const type of ourEvents) addEventListener(type, () => { if (!asking) heard.add(type); }, true);
 </script>
 <video id="video" width="160" height="90" controls></video>
@@ -136,7 +142,23 @@ const look = (view, where) => {
 };
 
 const guarded = (view, where) => { try { return look(view, where); } catch (error) { return [{ where, kind: 'the look failed', name: '', detail: String(error) }]; } };
+// What is different while the video is out: nothing may be, but for what the
+// standard says and the size of things.
+const state = () => {
+  const list = [];
+  for (const element of document.querySelectorAll('*')) {
+    if (element.id === 'out') continue;
+    list.push(element.localName + '#' + element.id + ' ' + [...element.attributes].map((a) => a.name + '=' + a.value).join(' '));
+    if (element.matches(':popover-open, :modal, :fullscreen')) list.push('on top: ' + element.localName + '#' + element.id);
+  }
+  if (document.fullscreenElement || document.webkitFullscreenElement || video.webkitDisplayingFullscreen) list.push('full screen');
+  return list;
+};
 const run = async () => {
+  const marks = await lookAround();
+  show(marks, 'Page marks: ' + (marks.length || 'none'));
+};
+const lookAround = async () => {
   const marks = guarded(window, 'page');
   // Read before any script had time to run in it, then again.
   const fresh = document.createElement('iframe');
@@ -150,11 +172,52 @@ const run = async () => {
   try { if (loaded.contentWindow.document) marks.push(...guarded(loaded.contentWindow, 'frame')); } catch (error) { marks.push({ where: 'frame', kind: 'not looked at', name: '', detail: String(error) }); }
   loaded.remove();
   for (const type of heard) marks.push({ where: 'page', kind: 'event heard', name: type, detail: '' });
+  return marks;
+};
+const show = (marks, title) => {
   window.pageMarks = marks;
-  document.title = 'Page marks: ' + (marks.length || 'none');
+  document.title = title;
   document.getElementById('out').textContent = marks.length ? marks.map((m) => [m.where, m.kind, m.name, m.detail].filter(Boolean).join(' · ')).join('\n') : 'None.';
 };
 document.getElementById('again').onclick = run;
+
+const video = document.getElementById('video');
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+const compare = (before, where) => {
+  const now = state();
+  return [...now.filter((line) => !before.includes(line)).map((name) => ({ where, kind: 'new in the document', name, detail: '' })),
+    ...before.filter((line) => !now.includes(line)).map((name) => ({ where, kind: 'gone from the document', name, detail: '' }))];
+};
+document.getElementById('pip').onclick = async () => {
+  const failed = (error) => { show([{ where: 'page', kind: 'Picture in Picture did not start', name: '', detail: String(error) }], 'Page marks: not looked'); };
+  try {
+    if (!video.srcObject) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320; canvas.height = 180;
+      const draw = canvas.getContext('2d');
+      let turn = 0;
+      setInterval(() => { draw.fillStyle = 'hsl(' + (turn += 6) % 360 + ' 80% 45%)'; draw.fillRect(0, 0, 320, 180); }, 100);
+      video.srcObject = canvas.captureStream(10);
+      video.muted = true;
+    }
+    await video.play();
+    const before = state();
+    const left = new Promise((done) => video.addEventListener('leavepictureinpicture', done, { once: true }));
+    await video.requestPictureInPicture();
+    await pause(1000);
+    const out = await lookAround();
+    if (document.pictureInPictureElement !== video) out.push({ where: 'page', kind: 'pictureInPictureElement is not the video', name: '', detail: '' });
+    out.push(...compare(before, 'page'));
+    for (const mark of out) mark.where += ' (video out)';
+    show(out, 'Page marks, video out: ' + (out.length || 'none'));
+    await left;
+    await pause(1000);
+    const after = await lookAround();
+    after.push(...compare(before, 'page, back'));
+    const all = [...out, ...after];
+    show(all, 'Page marks, video back: ' + (all.length || 'none'));
+  } catch (error) { failed(error); }
+};
 document.getElementById('pop').onclick = () => setTimeout(() => window.open('platform.html'), 3000);
 addEventListener('load', () => setTimeout(run, 300));
 })();
