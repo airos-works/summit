@@ -1245,6 +1245,9 @@ private:
     void ReadMousePreferences();
     mouse::Settings fMouse;
     void ApplyAutoscroll(BWebKitView* view);
+    // Files dropped on a page that does not take them come here (#1069).
+    void TakeDroppedFiles(BWebKitView* view);
+    void OpenFilesNotTaken(const BMessage& message);
     mouse::Recognizer fGesture;
     int64 fGestureTab = 0;
     BMessage fGesturePress;

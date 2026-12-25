@@ -22,8 +22,9 @@ screenshot into a GitHub issue).
 - **Dropping files.** Files dragged from Tracker onto a page are offered to it
   as an HTML drag: drop zones highlight and receive the files (GitHub uploads
   an image dropped on its editor; `<input type="file">` takes a dropped file).
-  A file dropped where the page takes nothing opens in the tab, as in other
-  browsers.
+  Files dropped where the page takes nothing open in new tabs beside it, and
+  the page stays as it is; a disabled file field takes nothing and opens
+  nothing.
 
 ## How it works
 
