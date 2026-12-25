@@ -217,6 +217,9 @@ either key in the keyring once both are in it).
 The profile lives in the XDG folders: `~/.config/summit/profile.json` (the same
 format as air/OS's and Android's: bookmarks, history, settings, sessions),
 `~/.local/share/summit` (cookies, website data) and `~/.cache/summit`.
+An older version of Summit opens a newer one's profile, but drops the settings
+it does not know yet when it saves; they are back at their defaults after the
+next update.
 
 ## Hardware acceleration
 
