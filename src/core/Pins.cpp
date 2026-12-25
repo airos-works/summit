@@ -53,6 +53,8 @@ bool Clean(Pin& pin)
     if (pin.space.size() > 32) return false;
     if (!pin.parent.empty() && !ValidID(pin.parent)) pin.parent.clear();
     pin.pageTitle = Cut(pin.pageTitle, 1024);
+    // The address is no title: the page's own comes later (TitlePin).
+    if (pin.pageTitle == pin.url) pin.pageTitle.clear();
     if (pin.container.size() > kMaxContainerNameLength) pin.container.clear();
     pin.position = std::clamp(pin.position, -kMaxPosition, kMaxPosition);
     return true;
@@ -265,6 +267,14 @@ std::string AddPin(PinMap& pins, const std::vector<SpaceEntry>& spaces, Pin pin,
     return id;
 }
 
+bool TitlePin(PinMap& pins, const std::string& id, const std::string& url, const std::string& title)
+{
+    const auto found = pins.find(id);
+    if (found == pins.end() || found->second.folder || !found->second.pageTitle.empty() || found->second.url != url) return false;
+    found->second.pageTitle = title;
+    return Clean(found->second) && !found->second.pageTitle.empty();
+}
+
 bool CanMovePin(const PinMap& pins, const std::vector<SpaceEntry>& spaces, const std::string& id, const std::string& space, const std::string& parent)
 {
     const auto placed = PlacePins(pins, spaces);
@@ -431,10 +441,20 @@ bool StepPinChange(PinMap& pins, const PinChange& change, bool redo)
         const auto& to = redo ? both.second : both.first;
         const auto found = pins.find(id);
         const bool there = found != pins.end();
-        if (from == to || there != from.has_value() || (there && found->second != *from)) continue;
+        if (from == to || there != from.has_value()) continue;
+        // Nobody chose the page's title: it may have come since.
+        const std::string titled = there ? found->second.pageTitle : std::string();
+        if (there) {
+            auto same = *from;
+            same.pageTitle = titled;
+            if (found->second != same) continue;
+        }
         if (!to) pins.erase(found);
-        else if (there || pins.size() < kMaxPins) pins[id] = *to;
-        else continue;
+        else if (there || pins.size() < kMaxPins) {
+            const bool late = there && from->pageTitle != titled;
+            auto& pin = pins[id] = *to;
+            if (late && pin.url == from->url) pin.pageTitle = titled;
+        } else continue;
         changed = true;
     }
     return changed;

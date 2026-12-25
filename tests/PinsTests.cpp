@@ -541,6 +541,30 @@ static void Changes()
 }
 
 // a, F open (b, G closed), c: where a drag drops.
+// A pin that was made before its page had a title.
+static void Titles()
+{
+    std::vector<SpaceEntry> spaces { { "home", {} } };
+    PinMap pins, before;
+    Pin page;
+    page.url = page.pageTitle = "https://example.com/a";
+    page.space = "home";
+    const auto id = AddPin(pins, spaces, page);
+    CHECK(!id.empty() && pins.at(id).pageTitle.empty());
+    PinChange change;
+    AddPinChange(change, before, pins);
+    CHECK(!TitlePin(pins, id, "https://example.com/b", "Elsewhere") && !TitlePin(pins, "none", page.url, "A"));
+    CHECK(!TitlePin(pins, id, page.url, page.url) && !TitlePin(pins, id, page.url, ""));
+    CHECK(TitlePin(pins, id, page.url, "A page") && !TitlePin(pins, id, page.url, "(1) A page") && pins.at(id).pageTitle == "A page");
+    // The title is no change of anybody's: Undo still takes the pin back.
+    PinChange name;
+    auto named = pins;
+    named.at(id).title = "Mine";
+    AddPinChange(name, { { id, [&] { auto pin = pins.at(id); pin.pageTitle.clear(); return pin; }() } }, { { id, [&] { auto pin = named.at(id); pin.pageTitle.clear(); return pin; }() } });
+    CHECK(StepPinChange(named, name, false) && named.at(id).title.empty() && named.at(id).pageTitle == "A page");
+    CHECK(StepPinChange(pins, change, false) && pins.empty());
+}
+
 static void Drops()
 {
     const std::vector<PinRowShape> rows { { 0 }, { 0, true }, { 1 }, { 1, true, true }, { 0 } };
@@ -703,6 +727,7 @@ int main()
     ThereAndBack();
     LongNames();
     Changes();
+    Titles();
     Drops();
     AfterClose();
     Unused();

@@ -75,6 +75,10 @@ std::string PinFolderSays(const std::string& title, size_t pages);
 // empty when nothing changed: the list is full, there is no such pin or
 // folder, the address is a script's.
 std::string AddPin(PinMap&, const std::vector<SpaceEntry>&, Pin, const std::string& before = {});
+// A page of a pin's tab was loaded, or got another title: a pin that was made
+// before its page had one takes the first, once. No step of Undo. Not every
+// title: "(3) Inbox" would change, and sync, all day.
+bool TitlePin(PinMap&, const std::string& id, const std::string& url, const std::string& title);
 // Into another folder (empty: to the top of the space) or another place. What
 // a folder holds moves with it.
 bool CanMovePin(const PinMap&, const std::vector<SpaceEntry>&, const std::string& id, const std::string& space, const std::string& parent);
