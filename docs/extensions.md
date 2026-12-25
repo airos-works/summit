@@ -2,9 +2,9 @@
 
 Summit runs Chrome and Firefox extensions (Manifest V2 and V3) and Safari web
 extensions on WebKit's WebExtensions implementation, on air/OS, Linux and
-Android. The [Windows preview](#windows) supports a smaller set of features
-for extensions installed from files. This page lists what extensions can
-use on each port. The engine build is described in
+Android. The [Windows preview](#windows) installs them from the stores and
+from files too, with a smaller set of features. This page lists what
+extensions can use on each port. The engine build is described in
 [engine/EXTENSIONS.md](../engine/EXTENSIONS.md); the per-topic records are the
 `webextensions-*.md` files next to this one.
 
@@ -211,35 +211,37 @@ Chrome Web Store as anybody gets them and used on a test page and a test
 account (#1045). A cell says what was seen, with that version, on that day.
 "Not tested" means exactly that. This is no promise for other extensions.
 
-### Linux, package `0.1.0.git20261223.2312`, 24 December 2026
+### Linux, published package `0.1.0.git20261225.0911`, 25 December 2026
 
 Ubuntu 26.04, in a container, once with the GNOME and once with the KDE
-browser.
+browser. The two gave the same results unless a cell says otherwise. The page's
+fields were read after each fill.
 
-| Bitwarden 2026.11.2 | GNOME | KDE |
-| --- | --- | --- |
-| Install from its store page | **No**: the store gives no package, because Summit names a Chrome version that is too old | **No**, the same |
-| Install from the store's signed file | Yes | Yes |
-| Popup opens, sign in, saved logins listed | Yes, with a server of one's own on a public address. **No** with a server on the local network: the request is refused, and Bitwarden shows no error. | The same |
-| Fill a saved login from the popup | **No** (#1070) | **No** (#1070) |
-| Menu inside the login field | **No**, it does not appear | **No** |
-| Fill by shortcut or context menu, offer to save a new login | Not tested | Not tested |
-| After a restart | Signed in, locked; the master password opens it | Not tested |
+| Bitwarden 2026.11.2 | GNOME and KDE |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens, sign in, saved logins listed | Yes, with a server of one's own on a public address. One on the local network was not tried with this package; the package of 23 December refused the request and Bitwarden showed no error. |
+| Fill a saved login from the popup | Yes |
+| Menu inside the login field | Yes, it appears and fills |
+| Fill by shortcut (Ctrl+Shift+L) or context menu | Yes, both |
+| Open the popup by shortcut (Ctrl+Shift+U) | Yes |
+| Offer to save a new login | **Mostly**: when the page after the sign-in took a second to load, 15 of 15 times; when it was there at once, 29 of 41 times. A saved one is in the vault afterwards. |
+| After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
 
-| uBlock Origin Lite 2026.1223.54 | GNOME | KDE |
-| --- | --- | --- |
-| Install from its store page | Yes | Yes |
-| Popup opens | Yes | Yes |
-| Blocks: requests to five listed hosts, counted at the server | **Partly**: 0 of 5 arrive once its rules are ready, 5 of 5 before that | **Partly**, the same |
-| After a restart | **Partly**: blocks nothing until its rules are compiled again, minutes on a very busy test machine (#1072) | **Partly**, the same |
+| uBlock Origin Lite 2026.1223.54 | GNOME and KDE |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens | Yes |
+| Blocks: requests to five listed hosts, counted at the server | Yes, 0 of 5 arrive from about a minute after the installation, on GNOME a little later; 5 of 5 without it |
+| Turn it off for one site in its popup, and on again | Yes. Off for the site: 5 of 5 arrive, also after a restart; on again: 0 of 5. The change took from half a minute to more than a minute on a very busy computer and is lost if the popup is closed earlier. |
+| After a restart | Yes, 0 of 5 arrive, also from the first page (5 of 5 starts each) |
 
-| Dark Reader 4.9.138 | GNOME | KDE |
-| --- | --- | --- |
-| Install from its store page | Yes | Yes |
-| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)` | Yes, the same |
-| Popup | **No**: it stays at "Loading, please wait", because Summit on Linux refuses the list of fonts it asks for | **No**, the same |
-| Change its settings | Not possible without the popup | The same |
-| Still dark after a restart | Yes | Yes |
+| Dark Reader 4.9.138 | GNOME and KDE |
+| --- | --- |
+| Install from its store page | Yes |
+| Makes a white page dark | **Mostly**: the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)`. On a very busy computer 6 of 100 new tabs stayed as they were, because Summit named a new tab to extensions too late. |
+| Popup, and change its settings | Yes: Light, Off and On each change the page |
+| After a restart | Yes, the chosen settings are kept |
 
 ### air/OS, development build, 25 December 2026
 
@@ -272,11 +274,32 @@ x86_64, in a virtual machine without graphics acceleration.
 | Popup, and change its settings | Yes: Light, Dark, Off and On each change the page. On a page with `style` attributes a part keeps the old colours until it is loaded again; Chromium 149 does the same. |
 | After a restart | Yes, the chosen settings are kept |
 
-### Windows
+### Windows, published version 0.1.776.1, 25 December 2026
 
-These three have not been tested there with their current versions. Earlier
-results with older versions are in
-[the survey of September 2026](extension-survey-2026-09-26.md).
+Windows 11 in a virtual machine that was very slow that day.
+
+| Bitwarden 2026.11.2 | Windows |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens, sign in, saved logins listed | **No**: the popup opens and the server accepts the sign-in, but the popup keeps waiting and the saved logins never come. This version refuses a call for the side panel, and Bitwarden's start-up waits for that call. Summit has a side panel on Windows since #1086, in later versions; Bitwarden was not tried with it. |
+| Open the popup by shortcut (Ctrl+Shift+Y) | Yes |
+| Fill a saved login, menu inside the login field, offer to save a new login | **No**, there is no login without the step above |
+| After a restart | **No**: locked, and the master password does not open it |
+
+| uBlock Origin Lite 2026.1223.54 | Windows |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens | Yes, in a window of a fixed size that is larger than its content |
+| Blocks: requests to four listed hosts, counted at the server | Yes, 0 of 4 arrive some minutes after the installation; 4 of 4 without it |
+| Turn it off for one site in its popup, and on again | Yes. The change took up to two minutes there and is lost if the popup is closed earlier. |
+| After a restart | Yes, 0 of 4 arrive, also from the first page (5 of 5 starts) |
+
+| Dark Reader 4.9.138 | Windows |
+| --- | --- |
+| Install from its store page | Yes |
+| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)` |
+| Popup, and change its settings | Yes: Light, Dark, Off and On each change the page |
+| After a restart | Yes, the chosen settings are kept. The first page is light until Dark Reader has loaded, then turns dark by itself. |
 
 ## air/OS
 
