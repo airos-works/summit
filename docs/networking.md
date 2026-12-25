@@ -264,9 +264,8 @@ request forgery):
 - Partitioned cookie storage is described below. The legacy `BWebView`
   loader still lacks the SameSite enforcement described in this section.
 
-Checked on the X399 with two sites on the build host (`http://192.168.1.200:8861`
-and `http://airos-build:8861`; an address and a host name are different
-sites): with `c_strict`, `c_lax`, `c_none` and `c_plain` set on the first,
+Checked on air/OS with two sites on one server (its address and its host name,
+which are different sites): with `c_strict`, `c_lax`, `c_none` and `c_plain` set on the first,
 the second's image, `fetch()` (GET and POST, with credentials) and frame
 got only `c_none` and `c_plain`; a link and a `GET` form also sent `c_lax`;
 a cross-site `POST` form did not; the frame's `document.cookie` showed
@@ -274,6 +273,12 @@ neither, and of the `Lax`, `Strict` and `None` cookies it and a cross-site
 frame response set, only the `None` ones were stored. A typed address on the
 first site sent all of them, and the developer tools' Storage tab listed them
 with Strict, Lax and None.
+
+On Linux and Android libsoup keeps the cookies and applies the attribute. A
+cookie without it is `Lax` there. libsoup read `None` back from its database
+as `Lax`, so such cookies were missing after a restart in a `POST` from another
+site; `0013-samesite-none-after-a-restart.patch` in
+`tools/android/cerbero-recipes/libsoup` corrects that (#1139).
 
 ## Partitioned cookies (CHIPS, #121)
 
