@@ -19,6 +19,25 @@ shcore user32 userenv usp10 uxtheme version winhttp wininet winmm winspool wintr
 winusb wsock32 ws2_32 wtsapi32 windowscodecs xinput1_4 xaudio2_9 combase rometadata urlmon
 """.split())
 
+# Libraries that unpack what a site sends, and the oldest version without a
+# known hole. A cached build must not bring an older one back: each DLL's own
+# version function is asked, before the installer is made.
+oldest = {
+    "brotlidec.dll": ("BrotliDecoderVersion", 0x1002001),  # CVE-2026-111497
+    "libwebp.dll": ("WebPGetDecoderVersion", 0x10600),
+}
+
+
+def check_version(library):
+    function, wanted = oldest[library.name.lower()]
+    code = subprocess.check_output(["llvm-objdump-20", "-d", "--no-show-raw-insn", f"--disassemble-symbols={function}", library], text=True)
+    # The whole function returns a constant.
+    found = re.search(r"\bmovl\s+\$(0x[0-9a-f]+|\d+), %eax.*\n.*\bretq?\b", code)
+    if not found:
+        raise SystemExit(f"{library.name}: no version found in {function}")
+    if int(found[1], 0) < wanted:
+        raise SystemExit(f"{library.name} is too old: {function} gives {found[1]}, at least {wanted:#x} is needed.")
+
 
 def stage(root, dest, commit):
     engine = root / "engine/bin"
@@ -79,6 +98,12 @@ def stage(root, dest, commit):
     for binary, library, symbol in imports:
         if symbol not in exports[library]:
             raise SystemExit(f"{library.name} does not export {symbol} required by {binary.name}")
+
+    staged = {library.name.lower(): library for library in seen}
+    for name in oldest:
+        if name not in staged:
+            raise SystemExit(f"{name} is not part of the package. Is it linked into another library now?")
+        check_version(staged[name])
 
     resources = engine / "WebKit.resources"
     for part in ("WebInspectorUI", "media-controls", "quirks", "icons"):

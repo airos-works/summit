@@ -957,6 +957,10 @@ and attempt. Each build performs these steps.
    library, WebKit's vcpkg dependencies and the media libraries. The
    SDK download cache has a list of package hashes. The overlay OpenSSL
    port supplies the Windows libraries built on the Linux host.
+   Other ports in [tools/windows/ports](../tools/windows/ports) replace those
+   of the pinned vcpkg where a newer version is needed.
+   [stage.py](../tools/windows/stage.py) asks the libraries that unpack what a
+   site sends for their versions, and makes no installer with an older one.
    [build-zip.sh](../tools/windows/build-zip.sh) checks the pinned libzip
    source digest and links the static library with the same zlib as WebKit.
    [build-tor.sh](../tools/windows/build-tor.sh) cross-builds `tor.exe` and
