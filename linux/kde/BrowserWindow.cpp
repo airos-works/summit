@@ -9,6 +9,7 @@
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
+#include "common/UploadFolders.h"
 
 #include "WebViewWidget.h"
 #include "core/BookmarkQueries.h"
@@ -5384,6 +5385,20 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     return true;
 }
 
+void BrowserWindow::askQuestion(const summit::UploadFolderQuestion& words, std::function<void(bool)> answer)
+{
+    // Not markup: a folder's name can look like it.
+    auto* box = new QMessageBox(QMessageBox::Question, qt(words.title), qt(words.text), QMessageBox::NoButton, this);
+    box->setTextFormat(Qt::PlainText);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    auto* confirm = box->addButton(qt(words.confirm), QMessageBox::AcceptRole);
+    auto* cancel = box->addButton(qt(words.cancel), QMessageBox::RejectRole);
+    box->setDefaultButton(cancel);
+    box->setEscapeButton(cancel);
+    connect(box, &QDialog::finished, this, [box, confirm, answer = std::move(answer)] { answer(box->clickedButton() == confirm); });
+    box->open();
+}
+
 std::function<void()> BrowserWindow::askToSendFormAgain(const summit::FormResendQuestion& words, std::function<void(bool)> answer)
 {
     auto* box = new QMessageBox(QMessageBox::Question, qt(words.title), qt(words.text), QMessageBox::NoButton, this);
@@ -5420,9 +5435,13 @@ bool BrowserWindow::showFileChooser(Tab& tab, WebKitFileChooserRequest* request)
         dialog->setOption(QFileDialog::DontUseNativeDialog);
         quiet->prepare(*dialog);
     }
-    dialog->setFileMode(webkit_file_chooser_request_get_select_multiple(request) ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
-    dialog->setNameFilters(filters);
-    if (const char* const* types = webkit_file_chooser_request_get_mime_types(request); types && *types) {
+    const bool folder = desktop::WantsFolder(request);
+    dialog->setFileMode(folder ? QFileDialog::Directory : webkit_file_chooser_request_get_select_multiple(request) ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
+    if (folder)
+        dialog->setOption(QFileDialog::ShowDirsOnly);
+    else
+        dialog->setNameFilters(filters);
+    if (const char* const* types = folder ? nullptr : webkit_file_chooser_request_get_mime_types(request); types && *types) {
         QStringList mimeTypes;
         for (size_t i = 0; types[i]; ++i) {
             if (types[i][0] != '.')
@@ -5434,7 +5453,7 @@ bool BrowserWindow::showFileChooser(Tab& tab, WebKitFileChooserRequest* request)
         }
     }
     g_object_ref(request);
-    connect(dialog, &QFileDialog::finished, this, [dialog, request, quiet](int result) {
+    connect(dialog, &QFileDialog::finished, this, [dialog, request, quiet, folder, id = tab.id()](int result) {
         std::vector<std::string> files;
         if (result == QDialog::Accepted) {
             for (const QUrl& url : dialog->selectedUrls())
@@ -5443,7 +5462,9 @@ bool BrowserWindow::showFileChooser(Tab& tab, WebKitFileChooserRequest* request)
         }
         if (quiet)
             quiet->forget(*dialog);
-        if (!files.empty()) {
+        if (!files.empty() && folder)
+            desktop::GiveFolder(id, request, files.front());
+        else if (!files.empty()) {
             std::vector<const char*> paths;
             for (auto& file : files)
                 paths.push_back(file.c_str());

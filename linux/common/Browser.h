@@ -44,6 +44,7 @@
 #include "core/FirstRun.h"
 #include "core/CrashReport.h"
 #include "core/FormResend.h"
+#include "core/UploadFolder.h"
 #include "core/McpClients.h"
 #include "core/TabTiling.h"
 #include "core/ChangeStack.h"
@@ -740,6 +741,9 @@ public:
     // client is gone or nobody answers (#838), and takes no answer after it.
     virtual std::function<void()> askMcpClient(const std::string& client, const std::string& address,
         std::function<void(summit::mcp::Approval)> answer) { answer(summit::mcp::Approval::None); return {}; }
+    // A question over the window: answered with true for its confirm button, once;
+    // not at all when the window goes first.
+    virtual void askQuestion(const summit::UploadFolderQuestion&, std::function<void(bool)>) { }
     // A form that would be sent again (#912): the question, with Cancel as the
     // default, answered once (false when it is closed). Returns what closes it.
     virtual std::function<void()> askToSendFormAgain(const summit::FormResendQuestion&, std::function<void(bool)> answer)

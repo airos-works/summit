@@ -11,6 +11,7 @@
 #include "core/LogText.h"
 #include "core/WebAppManifest.h"
 #include "common/Secrets.h"
+#include "common/UploadFolders.h"
 
 #include "TaskManagerWindow.h"
 #include "TileArea.h"
@@ -5511,6 +5512,21 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     return true;
 }
 
+void BrowserWindow::askQuestion(const summit::UploadFolderQuestion& words, std::function<void(bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(words.title.c_str(), words.text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", words.cancel.c_str(), "confirm", words.confirm.c_str(), nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "confirm", ADW_RESPONSE_SUGGESTED);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        (*static_cast<std::function<void(bool)>*>(data))(!g_strcmp0(response, "confirm"));
+    }), new std::function<void(bool)>(std::move(answer)), [](gpointer data, GClosure*) {
+        delete static_cast<std::function<void(bool)>*>(data);
+    }, GConnectFlags(0));
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
 std::function<void()> BrowserWindow::askToSendFormAgain(const summit::FormResendQuestion& words, std::function<void(bool)> answer)
 {
     auto* dialog = adw_alert_dialog_new(words.title.c_str(), words.text.c_str());
@@ -5561,7 +5577,21 @@ bool BrowserWindow::showFileChooser(Tab& tab, WebKitFileChooserRequest* request)
         if (auto* quiet = static_cast<std::shared_ptr<PrivateDialogs>*>(g_object_get_data(dialog, "summit-private")))
             (*quiet)->chose(file);
     };
-    if (webkit_file_chooser_request_get_select_multiple(request)) {
+    if (desktop::WantsFolder(request)) {
+        gtk_file_dialog_set_filters(dialog, nullptr);
+        g_object_set_data_full(G_OBJECT(dialog), "summit-tab", new uint64_t(tab.id()), [](gpointer data) { delete static_cast<uint64_t*>(data); });
+        gtk_file_dialog_select_folder(dialog, GTK_WINDOW(fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
+            auto* request = WEBKIT_FILE_CHOOSER_REQUEST(data);
+            g_autoptr(GFile) folder = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(source), result, nullptr);
+            g_autofree char* path = folder ? g_file_get_path(folder) : nullptr;
+            chose(source, folder);
+            if (path)
+                desktop::GiveFolder(*static_cast<uint64_t*>(g_object_get_data(source, "summit-tab")), request, path);
+            else
+                webkit_file_chooser_request_cancel(request);
+            g_object_unref(request);
+        }, request);
+    } else if (webkit_file_chooser_request_get_select_multiple(request)) {
         gtk_file_dialog_open_multiple(dialog, GTK_WINDOW(fWindow), nullptr, [](GObject* source, GAsyncResult* result, gpointer data) {
             auto* request = WEBKIT_FILE_CHOOSER_REQUEST(data);
             GListModel* files = gtk_file_dialog_open_multiple_finish(GTK_FILE_DIALOG(source), result, nullptr);

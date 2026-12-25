@@ -3187,6 +3187,14 @@ outside it):
   takes no descriptor above 1023. `/proc/<pid>/fd` of `WPENetworkProcess` shows them. A file
   whose name is not UTF-8 goes the same way, wherever it is, and the page sees
   the name with replacement characters.
+- A page that asks for a whole folder (`<input webkitdirectory>`, #887) gets
+  the files in it. The page's process does not see the folder, so Summit goes
+  through it (`common/UploadFolders`, `core/UploadFolder`), says how many files
+  there are and which site asks, and hands them over as above once the person
+  agrees. The page learns the folder's name and the paths inside it, not where
+  it is. Links and hidden files are left out, and a folder with more than 50,000
+  files is refused. With an engine without
+  `webkit_summit_file_chooser_request_select_folder` the dialog offers files.
 - **GPU access remains**. Web processes still paint and composite with the
   GPU, and decode video in GStreamer. Their GPU nodes can only go when
   compositing and decoding move to the GPU process (#475). `/dev/nvidia-uvm`

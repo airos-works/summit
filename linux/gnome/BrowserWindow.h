@@ -35,6 +35,7 @@ public:
     void showPermissionPrompt(summit::desktop::PermissionPrompt&) override;
     void permissionPromptCancelled(summit::desktop::PermissionPrompt&) override;
     bool showScriptDialog(summit::desktop::Tab&, WebKitScriptDialog*) override;
+    void askQuestion(const summit::UploadFolderQuestion&, std::function<void(bool)> answer) override;
     std::function<void()> askToSendFormAgain(const summit::FormResendQuestion&, std::function<void(bool)> answer) override;
     bool showFileChooser(summit::desktop::Tab&, WebKitFileChooserRequest*) override;
     bool showOptionMenu(summit::desktop::Tab&, WebKitOptionMenu*, const WebKitRectangle&) override;
