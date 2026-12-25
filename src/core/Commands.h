@@ -87,8 +87,8 @@ const std::vector<QuickCreate>& QuickCreates();
 // whether the front end has a command; `shortcut` gives its live shortcut.
 // Settings (SettingsIndex) come behind commands that match as well, three at
 // most; `supported` says which ones the front end has, without it none come.
-// A command chosen for this text within the last 30 days is `preferred`:
-// front ends show it first, so Enter runs it.
+// Related prefixes can change the order. Only a recent exact choice for a
+// query that fits in the saved key can be `preferred` and run on Enter.
 std::vector<Suggestion> Suggest(std::string_view typed, const Where&, const Picks&, int64_t now, size_t limit,
     const std::function<bool(std::string_view id)>& supported,
     const std::function<std::string(std::string_view id)>& shortcut = {});

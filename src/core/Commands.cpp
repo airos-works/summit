@@ -192,6 +192,25 @@ double Weight(const Profile::CommandPick& pick, int64_t now)
     return pick.count * std::exp2(-age / kHalfLife);
 }
 
+double RankingWeight(const Picks& picks, std::string_view query, std::string_view id, int64_t now)
+{
+    if (picks.empty() || query.empty()) return 0;
+    const auto command = picks.find(std::string(id));
+    if (command == picks.end()) return 0;
+    // Typing and backspacing both keep a related choice in view. Use only
+    // the strongest prefix so collecting many variants gives no advantage.
+    double exact = 0, related = 0;
+    for (const auto& [input, pick] : command->second) {
+        if (query == input)
+            exact = Weight(pick, now);
+        else if (!input.empty() && (query.starts_with(input) || input.starts_with(query)))
+            related = std::max(related, Weight(pick, now));
+    }
+    // One related pick can break a near tie between a name and a synonym.
+    // Keep the boost below a recent exact pick, even for a frequent choice.
+    return std::max(exact, related < kForgetBelow ? 0.0 : std::min(0.25, related * 0.2));
+}
+
 template<class Visit>
 void EachSynonym(std::string_view synonyms, Visit visit)
 {
@@ -338,8 +357,7 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
         if (!Available(command, where) || (supported && !supported(command.id))) continue;
         double score = Best(typed, command.label, command.synonyms);
         if (score < kMinimumScore) continue;
-        // Chosen before for this text: ahead of commands that only match.
-        score *= 1 + PickWeight(picks, typed, command.id, now);
+        score *= 1 + RankingWeight(picks, lower, command.id, now);
         Suggestion row{{}, std::string(command.label), Suggestion::Kind::Command, score};
         row.command = command.id;
         row.label = shortcut ? shortcut(command.id) : std::string();
@@ -353,7 +371,7 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
             const double match = Best(typed, setting.label, setting.synonyms);
             if (match < kWordStartScore || !supported(setting.id)) continue;
             Suggestion row{{}, std::string(setting.label), Suggestion::Kind::Command,
-                match * kSettingShare * (1 + PickWeight(picks, typed, setting.id, now))};
+                match * kSettingShare * (1 + RankingWeight(picks, lower, setting.id, now))};
             row.command = setting.id;
             settings.push_back(std::move(row));
         }
@@ -365,11 +383,15 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
     if (found.size() > limit) found.resize(limit);
     // Chosen for this text at least once lately (a weight of one: one pick
     // within the half-life): the front ends put it first, where Enter runs it.
-    for (auto& row : found)
-        if (row.kind == Suggestion::Kind::Command && PickWeight(picks, typed, row.command, now) >= kPreferredWeight) {
-            row.preferred = true;
-            break;
-        }
+    // A longer query can only match a truncated key. Never let that
+    // approximation select a command on Enter.
+    if (lower.size() <= kPrefixBytes) {
+        for (auto& row : found)
+            if (row.kind == Suggestion::Kind::Command && PickWeight(picks, typed, row.command, now) >= kPreferredWeight) {
+                row.preferred = true;
+                break;
+            }
+    }
     for (auto& row : found) rows.push_back(std::move(row));
     return rows;
 }

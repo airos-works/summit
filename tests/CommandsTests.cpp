@@ -247,8 +247,37 @@ int main(int argc, char** argv)
         Expect(row.preferred == (row.command == "settings:languages"), "a learnt pick is Enter's");
     for (const auto& row : commands::Suggest("trans", {}, picks, now + 70 * 86400, 5, {}))
         Expect(!row.preferred, "no longer Enter's after two half-lives");
-    for (const auto& row : commands::Suggest("tra", {}, picks, now, 5, {}))
-        Expect(!row.preferred, "a pick is for the text it was chosen with");
+    for (const auto* query : { "tra", " TRANSL " }) {
+        const auto related = commands::Suggest(query, {}, picks, now, 5, {});
+        Expect(!related.empty() && related.front().command == "settings:languages",
+            "keep a learned row visible while typing or deleting");
+        for (const auto& row : related)
+            Expect(!row.preferred, "a partial match never takes Enter");
+        Expect(commands::PickWeight(picks, query, "settings:languages", now) == 0, "exact weight stays separate");
+        const auto stale = commands::Suggest(query, {}, picks, now + 180 * 86400, 5, {});
+        Expect(!stale.empty() && stale.front().command == "translate-page", "forget weak related choices");
+    }
+    {
+        auto often = picks;
+        for (int i = 0; i < 60; ++i) commands::RecordPick(often, "trans", "settings:languages", now);
+        Expect(FirstCommand("translate", {}, often) == "translate-page", "prefixes cannot swamp a complete word");
+        commands::RecordPick(often, "tra", "translate-page", now);
+        auto exact = commands::Suggest("tra", {}, often, now, 1, {});
+        Expect(exact.size() == 1 && exact.front().command == "translate-page" && exact.front().preferred,
+            "a recent exact choice wins a close match");
+        auto filtered = commands::Suggest("transl", {}, often, now, 1, [](auto id) { return id != "settings:languages"; });
+        Expect(filtered.size() == 1 && filtered.front().command == "translate-page", "learning respects available commands");
+        const auto languages = [now](const auto& choices, std::string_view query) {
+            for (const auto& row : commands::Suggest(query, {}, choices, now, 10, {}))
+                if (row.command == "settings:languages") return row.score;
+            return 0.0;
+        };
+        Expect(languages(often, "lang") == languages(commands::Picks{}, "lang"), "ignore unrelated choices");
+        commands::RecordPick(often, "new private window with t", "new-tor-window", now);
+        const auto longInput = commands::Suggest("new private window with tor", {}, often, now, 1, {});
+        Expect(longInput.size() == 1 && longInput.front().command == "new-tor-window" && !longInput.front().preferred,
+            "a shared truncated prefix never takes Enter");
+    }
     const double month = commands::PickWeight(picks, "trans", "settings:languages", now + 30 * 86400);
     Expect(month > 0.99 && month < 1.01, "30-day half-life");
     for (int i = 0; i < 40; ++i) commands::RecordPick(picks, "prefix" + std::to_string(i), "reader", now + i);
@@ -312,6 +341,14 @@ int main(int argc, char** argv)
     }
     rows = commands::Suggest("filter lists", {}, {}, 0, 5, [](std::string_view) { return true; });
     Expect(!rows.empty() && rows.front().command == "setting:content-blocking-lists", "filter lists");
+    {
+        const auto supported = [](auto id) { return id == "setting:content-blocking-lists"; };
+        const auto before = commands::Suggest("filter lis", {}, {}, now, 1, supported);
+        commands::RecordPick(picks, "filter lists", "setting:content-blocking-lists", now);
+        const auto after = commands::Suggest("filter lis", {}, picks, now, 1, supported);
+        Expect(before.size() == 1 && after.size() == 1 && after.front().score > before.front().score
+            && !after.front().preferred, "learn related inputs for individual settings too");
+    }
     Expect(commands::Find("setting:content-blocking-lists") && !commands::Find("setting:nothing"), "a setting's row by its id");
     for (const auto& row : commands::Suggest("filter lists", {}, {}, 0, 5, {}))
         Expect(!row.command.starts_with("setting:content"), "no setting without knowing whether it is there");
