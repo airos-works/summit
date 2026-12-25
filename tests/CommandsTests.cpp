@@ -3,7 +3,9 @@
 #include "core/Calculator.h"
 #include "core/Commands.h"
 #include "core/SettingsIndex.h"
+#include "TestPosix.h"
 #include <iostream>
+#include <limits>
 
 using namespace summit;
 
@@ -252,7 +254,38 @@ int main(int argc, char** argv)
     for (int i = 0; i < 40; ++i) commands::RecordPick(picks, "prefix" + std::to_string(i), "reader", now + i);
     Expect(picks["reader"].size() == 16, "at most 16 prefixes a command");
     commands::RecordPick(picks, std::string(40, 'x'), "reader", now);
-    Expect(commands::PickWeight(picks, std::string(30, 'x'), "reader", now) > 0, "prefixes cut to 24 characters");
+    Expect(commands::PickWeight(picks, std::string(30, 'x'), "reader", now) > 0, "prefixes cut to 24 bytes");
+    {
+        Profile saved;
+        const auto stem = std::string(23, 'a');
+        const auto typed = stem + "é";
+        const auto fits = std::string(20, 'x') + "🌐";
+        commands::RecordPick(saved.commandPicks, typed, "reader", now);
+        commands::RecordPick(saved.commandPicks, fits + "y", "reader", now);
+        Expect(saved.commandPicks["reader"].contains(stem), "no partial UTF-8 in a saved key");
+        Expect(saved.commandPicks["reader"].contains(fits), "keep a character ending at the limit");
+        std::filesystem::path folder = MakeTestFolder("summit-command-picks");
+        Expect(!folder.empty(), "create a temporary profile folder");
+        if (!folder.empty()) {
+            std::string error;
+            auto file = folder / "profile.json";
+            Expect(saved.Save(file, error, now), "save command choices");
+            auto loaded = Profile::Load(file, error);
+            Expect(error.empty() && commands::PickWeight(loaded.commandPicks, typed, "reader", now) == 1,
+                "a command learned across the size boundary survives a restart");
+            std::filesystem::remove_all(folder);
+        }
+        constexpr auto earliest = std::numeric_limits<int64_t>::min();
+        constexpr auto latest = std::numeric_limits<int64_t>::max();
+        commands::Picks aged;
+        commands::RecordPick(aged, "reader", "reader", earliest);
+        Expect(commands::PickWeight(aged, "reader", "reader", latest) == 0, "a distant past timestamp expires");
+        commands::RecordPick(aged, "read", "reader", now - 150 * 86400);
+        commands::RecordPick(aged, "re", "reader", now - 120 * 86400);
+        commands::RecordPick(aged, "rea", "reader", now);
+        Expect(aged["reader"].size() == 2 && aged["reader"].contains("re"), "forget negligible inputs on reuse");
+        Expect(commands::PickWeight(aged, "rea", "reader", earliest) == 1, "a clock going backwards preserves the count");
+    }
 
     // The address field finds every setting its platform has by name (#952).
     for (const auto platform : {settings::kAirOS, settings::kGNOME, settings::kKDE, settings::kWindows}) {

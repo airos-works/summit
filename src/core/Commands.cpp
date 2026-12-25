@@ -141,8 +141,9 @@ const std::vector<QuickCreate> kQuickCreates {
 };
 
 constexpr double kHalfLife = 30 * 86400.0;
-constexpr size_t kPrefixLength = 24;
+constexpr size_t kPrefixBytes = 24; // Profile::FromJSON's limit
 constexpr size_t kPrefixesPerCommand = 16;
+constexpr double kForgetBelow = 0.05;
 // Below this a fuzzy match is noise (Zen's threshold for inline actions).
 constexpr double kMinimumScore = 92;
 // A match at a word's start (Score), a synonym's counting 0.9 of it.
@@ -172,9 +173,23 @@ bool WordStart(std::string_view text, size_t at)
     return before == ' ' || before == '-' || before == '/' || before == '(';
 }
 
-double Decay(int64_t age)
+std::string PickKey(std::string_view typed)
 {
-    return std::pow(0.5, std::max<int64_t>(0, age) / kHalfLife);
+    auto key = Lower(typed);
+    if (key.size() > kPrefixBytes) {
+        size_t end = kPrefixBytes;
+        while (end && (static_cast<unsigned char>(key[end]) & 0xc0) == 0x80) --end;
+        key.resize(end);
+    }
+    return key;
+}
+
+double Weight(const Profile::CommandPick& pick, int64_t now)
+{
+    // A saved timestamp can be on either side of the current clock.
+    if (now <= pick.last) return pick.count;
+    const double age = static_cast<double>(now) - static_cast<double>(pick.last);
+    return pick.count * std::exp2(-age / kHalfLife);
 }
 
 template<class Visit>
@@ -269,17 +284,17 @@ double Score(std::string_view typedText, std::string_view nameText)
 
 void RecordPick(Picks& picks, std::string_view typed, std::string_view id, int64_t now)
 {
-    auto prefix = Lower(typed);
+    auto prefix = PickKey(typed);
     if (prefix.empty() || id.empty() || id.size() > 64) return;
-    if (prefix.size() > kPrefixLength) prefix.resize(kPrefixLength);
     auto& prefixes = picks[std::string(id)];
     auto& pick = prefixes[prefix];
-    pick.count = pick.count * Decay(now - pick.last) + 1;
+    pick.count = Weight(pick, now) + 1;
     pick.last = now;
     // Keep the strongest few prefixes per command.
+    std::erase_if(prefixes, [now](const auto& entry) { return Weight(entry.second, now) < kForgetBelow; });
     while (prefixes.size() > kPrefixesPerCommand) {
         auto weakest = std::min_element(prefixes.begin(), prefixes.end(), [&](const auto& a, const auto& b) {
-            return a.second.count * Decay(now - a.second.last) < b.second.count * Decay(now - b.second.last);
+            return Weight(a.second, now) < Weight(b.second, now);
         });
         prefixes.erase(weakest);
     }
@@ -287,12 +302,10 @@ void RecordPick(Picks& picks, std::string_view typed, std::string_view id, int64
 
 double PickWeight(const Picks& picks, std::string_view typed, std::string_view id, int64_t now)
 {
-    auto prefix = Lower(typed);
-    if (prefix.size() > kPrefixLength) prefix.resize(kPrefixLength);
     const auto command = picks.find(std::string(id));
     if (command == picks.end()) return 0;
-    const auto pick = command->second.find(prefix);
-    return pick == command->second.end() ? 0 : pick->second.count * Decay(now - pick->second.last);
+    const auto pick = command->second.find(PickKey(typed));
+    return pick == command->second.end() ? 0 : Weight(pick->second, now);
 }
 
 std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, const Picks& picks, int64_t now, size_t limit,

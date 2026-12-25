@@ -69,7 +69,7 @@ bool Available(const Command&, const Where&);
 double Score(std::string_view typed, std::string_view name);
 
 // Learning (#631): a pick is recorded per command and typed text (lower
-// case, at most 24 characters), and weighs less with a 30-day half-life.
+// case, at most 24 UTF-8 bytes), and weighs less with a 30-day half-life.
 using Picks = std::map<std::string, std::map<std::string, Profile::CommandPick>>;
 void RecordPick(Picks&, std::string_view typed, std::string_view id, int64_t now);
 double PickWeight(const Picks&, std::string_view typed, std::string_view id, int64_t now);
