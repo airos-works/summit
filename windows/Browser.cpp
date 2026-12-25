@@ -874,6 +874,12 @@ int Application::run(const LaunchRequest& request)
     applyBusyTabs();
     pictures = std::make_unique<PagePictures>();
     if (std::exchange(picturesLeftOver, false)) pictures->forget();
+    if (std::exchange(clearingGivenUp, false)) onMain([] {
+        if (shared && !shared->windows.empty())
+            MessageBoxW(shared->windows.back()->hwnd, L"Some website data you asked Summit to clear is still there.\n\n"
+                L"Summit tried again at its last three starts and could not finish. To try once more, open Preferences, choose History and data, and clear it there.",
+                L"Summit", MB_ICONWARNING);
+    });
     if (startup.entry) startup.record(path.parent_path());
     // The content blocker starts once the windows exist; their pages wait
     // for its lists (holdNavigation, #599).

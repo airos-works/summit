@@ -1365,9 +1365,13 @@ void Application::applyProxy()
 void Application::clearSiteData(bool everything)
 {
     if (!store) return;
-    removeSiteData(everything, true, {}, [everything] {
-        if (!shared || shared->windows.empty()) return; // Summit quits
+    // Before the engine is asked: a quit or a crash right after this loses nothing.
+    const auto note = noteClear({ .kinds = everything ? std::set<std::string> { "cache", "cookies" } : std::set<std::string> { "cache" } });
+    if (!removeSiteData(everything, true, {}, [everything, note] {
+        if (!shared) return;
+        shared->clearDone(note);
+        if (shared->windows.empty()) return; // Summit quits
         MessageBoxW(preferencesWindow(), everything ? L"Cookies and site data are deleted." : L"The cache is cleared.", L"Summit", MB_ICONINFORMATION);
-    });
+    })) clearDone(note);
 }
 }

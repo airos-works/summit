@@ -130,17 +130,57 @@ void Application::clearLeftOver()
 {
     quitNote = std::make_unique<quitclearing::Note>(path.parent_path() / L"clear-on-quit.json");
     const auto left = quitNote->Begin(profile);
+    clearUnfinished();
+    clearingGivenUp = quitNote->GivenUp() || (pendingClears && !pendingClears->GivenUp().empty());
     if (!left) return;
     if (left->Has("history")) {
         forgetHistory();
         picturesLeftOver = true; // made after the first window
     }
     if (left->Has("downloads")) downloads->clear();
-    clearing = (left->Has("cookies") || left->Has("cache")) && removeSiteData(left->Has("cookies"), left->Has("cache"), left->kept, [this] {
-        clearing = false;
+    clearing = true;
+    ++leftOverClears;
+    const auto done = [this] {
         quitNote->Cleared(profile);
-    });
-    if (!clearing) quitNote->Cleared(profile);
+        leftOverCleared();
+    };
+    if (!(left->Has("cookies") || left->Has("cache")) || !removeSiteData(left->Has("cookies"), left->Has("cache"), left->kept, done)) done();
+}
+
+void Application::leftOverCleared()
+{
+    if (--leftOverClears <= 0) clearing = false;
+}
+
+uint64_t Application::noteClear(quitclearing::Pending::Clearing clearing)
+{
+    if (!pendingClears || !writable) return 0;
+    clearing.until = std::time(nullptr);
+    return pendingClears->Started(std::move(clearing));
+}
+
+// What the last run was asked to clear and had not done when it ended.
+void Application::clearUnfinished()
+{
+    if (!writable) return;
+    pendingClears = std::make_unique<quitclearing::Pending>(path.parent_path() / L"clear-at-start.json");
+    const auto left = pendingClears->Left();
+    for (const auto& [number, one] : left) {
+        // Another version's: this one asks for these two of every site only.
+        if (one.forget) continue;
+        const bool data = one.kinds.contains("cookies"), caches = one.kinds.contains("cache");
+        if ((!data && !caches) || one.since || !one.sites.empty()) {
+            pendingClears->Finished(number);
+            continue;
+        }
+        clearing = true;
+        ++leftOverClears;
+        const auto done = [this, number] {
+            clearDone(number);
+            leftOverCleared();
+        };
+        if (!removeSiteData(data, caches, one.kept, done)) done();
+    }
 }
 
 void Application::clearEnds()
@@ -157,6 +197,8 @@ void Application::whenCleared(std::function<void()> done)
     SetTimer(nullptr, 0, 2000, [](HWND, UINT, UINT_PTR timer, DWORD) {
         KillTimer(nullptr, timer);
         if (!shared) return;
+        // The rest stays noted for the next start, whatever is answered now.
+        if (shared->cleared) shared->pendingClears.reset();
         if (auto call = std::exchange(shared->cleared, {})) call();
     });
 }

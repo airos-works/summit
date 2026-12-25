@@ -1127,7 +1127,14 @@ struct Application {
     // "When Summit quits, clear" (Clearing.cpp, #819). At a start: what the
     // last end left over; pages wait (holdNavigation) until it is gone.
     std::unique_ptr<quitclearing::Note> quitNote;
-    bool clearing = false, picturesLeftOver = false;
+    bool clearing = false, picturesLeftOver = false, clearingGivenUp = false;
+    // What was asked to be cleared and is not done; the next start does it.
+    std::unique_ptr<quitclearing::Pending> pendingClears;
+    int leftOverClears = 0;
+    uint64_t noteClear(quitclearing::Pending::Clearing);
+    void clearDone(uint64_t note) { if (pendingClears) pendingClears->Finished(note); }
+    void leftOverCleared();
+    void clearUnfinished();
     // Clears that the engine has not finished: the last window's end waits
     // for them, up to two seconds.
     void clearBegins() { ++clearsUnderWay; }
