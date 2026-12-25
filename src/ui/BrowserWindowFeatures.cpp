@@ -522,6 +522,8 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
     // A newly pinned tab goes after the pinned ones; an unpinned one first
     // among the others.
     MoveTabTo(id, count);
+    // Pinned, it stays awake.
+    UpdateTabFreezing();
 }
 
 void BrowserWindow::ToggleTabMute(int64 id)

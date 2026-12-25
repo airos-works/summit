@@ -135,14 +135,14 @@ event (on `document`) before it stops and `resume` when it goes on.
   wakes it for 30 s. Selecting it (or showing it in Split View) wakes it
   before it is drawn; a navigation wakes it too.
 - **Never frozen** (the browser's rules, `BrowserWindow::FreezeExempt` on
-  air/OS): tabs on screen (selected, in a shown Split View, previewed), tabs
-  playing sound, capturing the camera, microphone or screen or keeping the
-  screen on, Summit's own and extension pages, tabs with Developer Tools, a
+  air/OS): tabs on screen (selected, in a shown Split View, previewed),
+  pinned tabs (#801), tabs playing sound, capturing the camera, microphone or
+  screen or keeping the screen on, Summit's own and extension pages, tabs with Developer Tools, a
   waiting dialog, Reader view, Picture in Picture or full screen, and pages
   of sites allowed to send notifications. Linux's `Browser::freezeExempt`
   checks what its front ends know: sound, capture, Summit's own and
-  extension pages, Reader view, Split View, Picture in Picture and the
-  notification permission (Developer Tools are the engine's check).
+  extension pages, pinned tabs, Reader view, Split View, Picture in Picture
+  and the notification permission (Developer Tools are the engine's check).
 - **Refused by the engine** (it answers why and the browser asks again a
   minute later): pages that load (the document or any request, `fetch()`
   and uploads included), hold a WebSocket, WebTransport, WebRTC or

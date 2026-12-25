@@ -3385,6 +3385,8 @@ bool BrowserWindow::FreezeExempt(const Tab& tab) const
     if (tab.devTools.IsValid() || tab.dialogWaiting || tab.readerActive || tab.closeQueued || tab.closeRequested
         || fPictureInPictureTab == tab.id || fFullScreenTab == tab.id || TilingOf(tab.id))
         return true;
+    // A page the user keeps at hand.
+    if (tab.pinned) return true;
     // A site allowed to send notifications.
     const std::string origin = summit::ProtocolOrigin(tab.url);
     return !origin.empty() && fShared->Read([&](const Profile& profile) {

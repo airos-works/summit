@@ -5509,6 +5509,8 @@ void Browser::setPinned(Tab& tab, bool pinned, std::optional<std::string> restor
         window.stripChanged();
     if (fExtensions)
         fExtensions->tabPinnedChanged(tab);
+    // Pinned, it stays awake.
+    updateFreezing();
     tabsChanged();
     saveSoon();
 }
@@ -5722,12 +5724,13 @@ void Browser::scheduleBudgetCheck(int64_t deadline)
 
 // Tabs that stay awake however long they are hidden (#617), as air/OS's
 // BrowserWindow::FreezeExempt: what the user would miss (sound, capture,
-// notifications), works with (Split View, Picture in Picture, Reader view)
+// notifications), keeps at hand (pinned tabs), works with (Split View,
+// Picture in Picture, Reader view)
 // and pages that are not ordinary web pages. The engine refuses more by
 // itself (connections, loads, locks, Web Inspector, WebDriver).
 bool Browser::freezeExempt(const Tab& tab) const
 {
-    if (!tab.fView || tab.fCrashed || tab.fPlayingAudio || tab.capturing() || tab.fExtensionPage || tab.fReaderActive)
+    if (!tab.fView || tab.fCrashed || tab.fPlayingAudio || tab.capturing() || tab.fExtensionPage || tab.fReaderActive || tab.fPinned)
         return true;
     if (tab.fUrl.empty() || tab.fUrl.starts_with("summit:") || summit::IsExtensionPageURL(tab.fUrl))
         return true;

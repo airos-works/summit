@@ -469,6 +469,8 @@ void Window::pin(Tab& target, bool on)
     target.pinTitle.clear();
     strip = std::move(next);
     follow();
+    // Pinned, it stays awake.
+    app.updateFreezing();
 }
 
 void Window::editPin(Tab& target)
