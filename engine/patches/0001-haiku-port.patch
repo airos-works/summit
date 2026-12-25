@@ -41767,7 +41767,7 @@ index 3cd2e00b6dbee7e243be2ac9dd4cef804f5ad3c7..9a279812210839d3064e3fdacaadc63d
  
  void FormListedElement::setFormInternal(RefPtr<HTMLFormElement>&& newFormMoveIn)
 diff --git a/Source/WebCore/html/HTMLAnchorElement.cpp b/Source/WebCore/html/HTMLAnchorElement.cpp
-index e6ca9467e3347c19041b9d0998adcd40c782e8e2..71f258667c590dd84538c29ef239d4422ec0c758 100644
+index e6ca9467e3347c19041b9d0998adcd40c782e8e2..67722f59b7b923674443c6f0d5c99ae8dc62fe2c 100644
 --- a/Source/WebCore/html/HTMLAnchorElement.cpp
 +++ b/Source/WebCore/html/HTMLAnchorElement.cpp
 @@ -53,6 +53,7 @@
@@ -41778,7 +41778,7 @@ index e6ca9467e3347c19041b9d0998adcd40c782e8e2..71f258667c590dd84538c29ef239d442
  #include "PrivateClickMeasurement.h"
  #include "RegistrableDomain.h"
  #include "RenderImage.h"
-@@ -165,8 +166,46 @@ static void appendServerMapMousePosition(StringBuilder& url, Event& event)
+@@ -165,8 +166,47 @@ static void appendServerMapMousePosition(StringBuilder& url, Event& event)
      url.append('?', std::lround(absolutePosition.x()), ',', std::lround(absolutePosition.y()));
  }
  
@@ -41797,7 +41797,8 @@ index e6ca9467e3347c19041b9d0998adcd40c782e8e2..71f258667c590dd84538c29ef239d442
 +    if (!frame || !document->settings().linkPreconnectEnabled())
 +        return;
 +    URL url = anchor.href();
-+    if (!url.protocolIsInHTTPFamily() || protocolHostAndPortAreEqual(url, document->url()))
++    // An http address is tried over https first: a connection to its http port is not needed yet.
++    if (!url.protocolIs("https"_s) || protocolHostAndPortAreEqual(url, document->url()))
 +        return;
 +    auto target = anchor.target();
 +    if (target.isEmpty())
@@ -41825,6 +41826,21 @@ index e6ca9467e3347c19041b9d0998adcd40c782e8e2..71f258667c590dd84538c29ef239d442
      if (m_prefetchEagerness == PrefetchEagerness::Conservative && (event.type() == eventNames().keydownEvent || event.type() == eventNames().mousedownEvent || event.type() == eventNames().pointerdownEvent))
          protect(document())->prefetch(href(), m_speculationRulesTags, m_prefetchReferrerPolicy);
      else if (m_prefetchEagerness == PrefetchEagerness::None
+@@ -572,7 +612,13 @@ void HTMLAnchorElement::handleClick(Event& event)
+     sendPings(*this, pingAttr, completedURL);
+ 
+     // Preconnect to the link's target for improved page load time.
+-    if (completedURL.protocolIsInHTTPFamily() && document->settings().linkPreconnectEnabled() && ((frame->isMainFrame() && isSelfTargetFrameName(effectiveTarget)) || isBlankTargetFrameName(effectiveTarget))) {
++#if USE(SUMMIT)
++    // As summitPreconnectOnPress().
++    bool connectsAhead = completedURL.protocolIs("https"_s);
++#else
++    bool connectsAhead = completedURL.protocolIsInHTTPFamily();
++#endif
++    if (connectsAhead && document->settings().linkPreconnectEnabled() && ((frame->isMainFrame() && isSelfTargetFrameName(effectiveTarget)) || isBlankTargetFrameName(effectiveTarget))) {
+         auto storageCredentialsPolicy = frame->page() && frame->page()->canUseCredentialStorage() ? StoredCredentialsPolicy::Use : StoredCredentialsPolicy::DoNotUse;
+         platformStrategies()->loaderStrategy()->preconnectTo(frame->loader(), ResourceRequest { WTF::move(completedURL) }, storageCredentialsPolicy, LoaderStrategy::ShouldPreconnectAsFirstParty::Yes, [] (ResourceError) { });
+     }
 diff --git a/Source/WebCore/html/HTMLAttributeNames.in b/Source/WebCore/html/HTMLAttributeNames.in
 index 71d51bdf81d230fc87890f7c67d0af10d52cda1d..08569b57bf319e6f5c9abea2bd1137e7f9cfe0a1 100644
 --- a/Source/WebCore/html/HTMLAttributeNames.in
