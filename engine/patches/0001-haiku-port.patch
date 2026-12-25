@@ -214920,7 +214920,7 @@ index ff634c58c8df43437fb1f675a55fc9d4bcdbe29d..9728f24805e4cbfa040811e70dfbd5d1
      }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
-index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..da004eda64abfe2bc7a2507612e2a98283ec411d 100644
+index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..69c8a88fde6e7f455fccabac6538623e08caaf1b 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitNetworkSession.cpp
 @@ -26,6 +26,7 @@
@@ -214976,7 +214976,7 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..da004eda64abfe2bc7a2507612e2a982
  /**
   * webkit_network_session_download_uri:
   * @session: a #WebKitNetworkSession
-@@ -653,19 +677,189 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
+@@ -653,19 +677,192 @@ WebKitDownload* webkit_network_session_download_uri(WebKitNetworkSession* sessio
      g_return_val_if_fail(WEBKIT_IS_NETWORK_SESSION(session), nullptr);
      g_return_val_if_fail(uri, nullptr);
  
@@ -215076,7 +215076,10 @@ index ea4d7c3386fd6ac0d83590dbc96de78abbfa34eb..da004eda64abfe2bc7a2507612e2a982
 +{
 +    g_return_val_if_fail(WEBKIT_IS_NETWORK_SESSION(session), FALSE);
 +    Ref websiteDataStore = webkitWebsiteDataManagerGetDataStore(session->priv->websiteDataManager.get());
-+    return websiteDataStore->useOwnNetworkProcessSummit();
++    if (!websiteDataStore->useOwnNetworkProcessSummit())
++        return FALSE;
++    NetworkProcessProxy::setOwnProcessSessionSoup(websiteDataStore->sessionID());
++    return TRUE;
 +}
 +
 +// Summit's network settings of a session (#484): core/NetworkSettings'
@@ -279399,7 +279402,7 @@ index 0000000000000000000000000000000000000000..54dbd186070e8a17ac99a0490a3401a2
 +
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
-index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99f1583cda 100644
+index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..b0572fedb4e20dc29266c4a0ee084f0832e6dbd7 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.cpp
 @@ -25,12 +25,25 @@
@@ -279466,7 +279469,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  #include <wtf/MainThread.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -147,6 +184,222 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
+@@ -147,6 +184,256 @@ NODELETE static WeakHashSet<NetworkProcessProxy>& networkProcessesSet()
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(NetworkProcessProxy);
  
@@ -279515,14 +279518,48 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
 +    return sessions;
 +}
 +
++static HashSet<PAL::SessionID>& ownProcessSessionsSoup()
++{
++    static NeverDestroyed<HashSet<PAL::SessionID>> sessions;
++    return sessions;
++}
++
++void NetworkProcessProxy::setOwnProcessSessionSoup(PAL::SessionID sessionID)
++{
++    ownProcessSessionsSoup().add(sessionID);
++}
++
++bool NetworkProcessProxy::getsNetworkSettingsSoup(PAL::SessionID sessionID) const
++{
++    if (!m_hasSessionSoup)
++        return false;
++    if (m_ownSessionSoup)
++        return sessionID == *m_ownSessionSoup || !networkSettingsSoup().contains(*m_ownSessionSoup);
++    return !ownProcessSessionsSoup().contains(sessionID);
++}
++
++void NetworkProcessProxy::sendNetworkSettingsSoup(PAL::SessionID firstSession)
++{
++    if (std::exchange(m_hasSessionSoup, true))
++        return;
++    if (ownProcessSessionsSoup().contains(firstSession))
++        m_ownSessionSoup = firstSession;
++    for (auto& [sessionID, json] : networkSettingsSoup()) {
++        if (getsNetworkSettingsSoup(sessionID))
++            send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
++    }
++}
++
 +void NetworkProcessProxy::setNetworkSettingsSoup(PAL::SessionID sessionID, String&& json)
 +{
 +    if (json.isEmpty())
 +        networkSettingsSoup().remove(sessionID);
 +    else
 +        networkSettingsSoup().set(sessionID, json);
-+    for (Ref networkProcess : allNetworkProcesses())
-+        networkProcess->send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
++    for (Ref networkProcess : allNetworkProcesses()) {
++        if (networkProcess->getsNetworkSettingsSoup(sessionID))
++            networkProcess->send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
++    }
 +    // Blend in (#472): the session's web processes see en-US; new ones are
 +    // told as they get the session (WebProcessPool, WebProcessProxy).
 +    std::optional<String> zone;
@@ -279689,7 +279726,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  Vector<Ref<NetworkProcessProxy>> NetworkProcessProxy::allNetworkProcesses()
  {
      return WTF::map(networkProcessesSet(), [](auto& networkProcess) {
-@@ -220,7 +473,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
+@@ -220,7 +507,7 @@ void NetworkProcessProxy::sendCreationParametersToNewProcess()
      parameters.urlSchemesRegisteredForCustomProtocols = WebProcessPool::urlSchemesWithCustomProtocolHandlers();
      parameters.localhostAliasesForTesting = LegacyGlobalSettings::singleton().hostnamesToRegisterAsLocal();
  
@@ -279698,7 +279735,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
      parameters.websiteDataStoreParameters = WebsiteDataStore::parametersFromEachWebsiteDataStore();
      WebsiteDataStore::forEachWebsiteDataStore([&](auto& websiteDataStore) {
          addSession(websiteDataStore, SendParametersToNetworkProcess::No);
-@@ -304,6 +557,32 @@ NetworkProcessProxy::NetworkProcessProxy()
+@@ -304,6 +591,30 @@ NetworkProcessProxy::NetworkProcessProxy()
      sendCreationParametersToNewProcess();
      updateProcessAssertion();
      networkProcessesSet().add(*this);
@@ -279719,8 +279756,6 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
 +#if USE(SOUP) && USE(SUMMIT)
 +    for (auto& [sessionID, json] : torSettingsSoup())
 +        send(Messages::NetworkProcess::SetTorSettingsSoup(sessionID, json), 0);
-+    for (auto& [sessionID, json] : networkSettingsSoup())
-+        send(Messages::NetworkProcess::SetNetworkSettingsSoup(sessionID, json), 0);
 +    if (!cloakedTrackerHostsSoup().isEmpty())
 +        send(Messages::NetworkProcess::SetCloakedTrackerHostsSoup(cloakedTrackerHostsSoup()), 0);
 +    if (auto wait = cloakedTrackerHostsDeadlineSoup() - MonotonicTime::now(); wait > 0_s)
@@ -279731,7 +279766,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  #if PLATFORM(IOS_FAMILY)
      addBackgroundStateObservers();
  #endif
-@@ -331,10 +610,57 @@ NetworkProcessProxy::~NetworkProcessProxy()
+@@ -331,10 +642,57 @@ NetworkProcessProxy::~NetworkProcessProxy()
  #endif
  }
  
@@ -279789,7 +279824,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  
      if (WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting())
          launchOptions.shouldMakeProcessLaunchFailForTesting = true;
-@@ -572,6 +898,10 @@ void NetworkProcessProxy::didClose(IPC::Connection& connection)
+@@ -572,6 +930,10 @@ void NetworkProcessProxy::didClose(IPC::Connection& connection)
      RELEASE_LOG_ERROR(Process, "%p - NetworkProcessProxy::didClose (Network Process crash)", this);
  #endif
  
@@ -279800,7 +279835,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
      // This will cause us to be deleted.
      networkProcessDidTerminate(ProcessTerminationReason::Crash);
  }
-@@ -645,6 +975,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
+@@ -645,6 +1007,41 @@ void NetworkProcessProxy::didReceiveAuthenticationChallenge(PAL::SessionID sessi
      });
  }
  
@@ -279842,7 +279877,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  void NetworkProcessProxy::requestLocalNetworkAccessPermission(PAL::SessionID sessionID, WebPageProxyIdentifier pageID, WebCore::ClientOrigin&& origin, WebCore::IPAddressSpace addressSpace, CompletionHandler<void(WebCore::PermissionState)>&& completionHandler)
  {
      RefPtr store = websiteDataStoreFromSessionID(sessionID);
-@@ -703,6 +1068,36 @@ void NetworkProcessProxy::considerProcessSwapForNavigationResponse(WebPageProxyI
+@@ -703,6 +1100,36 @@ void NetworkProcessProxy::considerProcessSwapForNavigationResponse(WebPageProxyI
      }
  }
  
@@ -279879,7 +279914,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Connection::Identifier&& connectionIdentifier)
  {
      RELEASE_LOG(Process, "%p - NetworkProcessProxy::didFinishLaunching", this);
-@@ -711,6 +1106,23 @@ void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Con
+@@ -711,6 +1138,23 @@ void NetworkProcessProxy::didFinishLaunching(ProcessLauncher* launcher, IPC::Con
  
      AuxiliaryProcessProxy::didFinishLaunching(launcher, WTF::move(connectionIdentifier));
  
@@ -279903,7 +279938,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
      if (didTerminate)
          networkProcessDidTerminate(ProcessTerminationReason::Crash);
  }
-@@ -725,8 +1137,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
+@@ -725,8 +1169,15 @@ void NetworkProcessProxy::logDiagnosticMessage(WebPageProxyIdentifier pageID, co
  
  void NetworkProcessProxy::terminateWebProcess(WebCore::ProcessIdentifier webProcessIdentifier, IPC::MessageName invalidMessageName)
  {
@@ -279920,7 +279955,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  }
  
  void NetworkProcessProxy::processHasUnresponseServiceWorker(WebCore::ProcessIdentifier processIdentifier)
-@@ -808,6 +1227,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
+@@ -808,6 +1259,16 @@ void NetworkProcessProxy::resourceLoadDidCompleteWithError(WebPageProxyIdentifie
      page->resourceLoadDidCompleteWithError(WTF::move(loadInfo), WTF::move(response), WTF::move(error));
  }
  
@@ -279937,7 +279972,17 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  void NetworkProcessProxy::didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID sessionID, bool wasAllowed, URL&& resourceURL)
  {
      if (RefPtr store = websiteDataStoreFromSessionID(sessionID))
-@@ -1589,6 +2018,12 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+@@ -1584,11 +2045,22 @@ void NetworkProcessProxy::addSession(WebsiteDataStore& store, SendParametersToNe
+     if (!addResult.isNewEntry)
+         return;
+ 
++#if USE(SOUP) && USE(SUMMIT)
++    // The settings come before the session.
++    sendNetworkSettingsSoup(store.sessionID());
++#endif
++
+     // DispatchMessageEvenWhenWaitingForSyncReply is needed because session needs to be
+     // added in network process before CreateNetworkConnectionToWebProcess, which has
      // DispatchMessageEvenWhenWaitingForSyncReply flag.
      if (canSendMessage() && sendParametersToNetworkProcess == SendParametersToNetworkProcess::Yes)
          send(Messages::NetworkProcess::AddWebsiteDataStore { store.parameters() }, 0, IPC::SendOption::DispatchMessageEvenWhenWaitingForSyncReply);
@@ -279950,7 +279995,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  }
  
  void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, CompletionHandler<void(String&&)>&& completionHandler)
-@@ -1605,7 +2040,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
+@@ -1605,7 +2077,13 @@ void NetworkProcessProxy::removeSession(WebsiteDataStore& websiteDataStore, Comp
      if (completionHandler)
          completionHandler({ });
  
@@ -279964,7 +280009,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
          defaultNetworkProcess() = nullptr;
  }
  
-@@ -2153,6 +2594,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
+@@ -2153,6 +2631,88 @@ void NetworkProcessProxy::cookiesDidChange(PAL::SessionID sessionID)
          protect(websiteDataStore->cookieStore())->cookiesDidChange();
  }
  
@@ -280053,7 +280098,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  void NetworkProcessProxy::notifyMediaStreamingActivity(bool activity)
  {
      if (!canSendMessage())
-@@ -2272,6 +2795,95 @@ void NetworkProcessProxy::authorizeDownloadForWebProcess(WebProcessProxy& webPro
+@@ -2272,6 +2832,95 @@ void NetworkProcessProxy::authorizeDownloadForWebProcess(WebProcessProxy& webPro
      sendWithAsyncReply(Messages::NetworkProcess::AuthorizeDownloadForWebProcess(webProcessProxy.coreProcessIdentifier(), downloadID), WTF::move(completionHandler));
  }
  
@@ -280150,7 +280195,7 @@ index fc192fcc76ddd6531a12cb7e3cffeb905ffb152f..09b33886f609a113872c18ca8d1bcb99
  {
      auto& pathSet = m_allowedFilePathsByProcess.ensure(webProcessProxy, [] {
 diff --git a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
-index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d161d9f30b 100644
+index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..61e0f1138e5364a4db3c29b674dcf59d473c87c0 100644
 --- a/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 +++ b/Source/WebKit/UIProcess/Network/NetworkProcessProxy.h
 @@ -39,6 +39,9 @@
@@ -280233,7 +280278,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d1
      void didAllowPrivateTokenUsageByThirdPartyForTesting(PAL::SessionID, bool wasAllowed, URL&&);
  
  #if ENABLE(APP_BOUND_DOMAINS)
-@@ -391,6 +428,43 @@ public:
+@@ -391,6 +428,47 @@ public:
      void navigateServiceWorkerClient(WebCore::FrameIdentifier, WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(std::optional<WebCore::PageIdentifier>, std::optional<WebCore::FrameIdentifier>)>&&);
  
      void cookiesDidChange(PAL::SessionID);
@@ -280261,6 +280306,10 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d1
 +    // "blendIn" (#472) is the web processes' too
 +    // (WebProcess::setBlendInSoup).
 +    static void setNetworkSettingsSoup(PAL::SessionID, String&& json);
++    // The session has a network process of its own (#515). Once it has
++    // network settings, that process gets no other session's, and no other
++    // process gets these: its certificate authorities may differ (#1058).
++    static void setOwnProcessSessionSoup(PAL::SessionID);
 +    static void initializeBlendInSoup(WebProcessProxy&, PAL::SessionID);
 +    // CNAME uncloaking (#484): the tracker hosts for every network process,
 +    // and whether a page's requests are checked (its blocker is on); kept
@@ -280277,7 +280326,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d1
  
  #if ENABLE(INSPECTOR_NETWORK_THROTTLING)
      void setEmulatedConditions(PAL::SessionID, std::optional<uint64_t> bandwidthBytesPerSecond, Seconds latency);
-@@ -414,6 +488,11 @@ public:
+@@ -414,6 +492,11 @@ public:
  
      void flushNetworkProcessIPC(CompletionHandler<void()>&&);
  
@@ -280289,7 +280338,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d1
  private:
      explicit NetworkProcessProxy();
  
-@@ -433,6 +512,9 @@ private:
+@@ -433,6 +516,9 @@ private:
      void didReceiveMessage(IPC::Connection&, IPC::Decoder&) override;
      void didReceiveSyncMessage(IPC::Connection&, IPC::Decoder&, UniqueRef<IPC::Encoder>&) override;
      void didClose(IPC::Connection&) override;
@@ -280299,7 +280348,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d1
      void didReceiveInvalidMessage(IPC::Connection&, IPC::MessageName, const Vector<uint32_t>& indicesOfObjectsFailingDecoding) override;
      // Note: uses dispatchSyncMessage from superclass.
      bool dispatchMessage(IPC::Connection&, IPC::Decoder&);
-@@ -442,6 +524,9 @@ private:
+@@ -442,6 +528,9 @@ private:
  
      // Message handlers
      void didReceiveAuthenticationChallenge(PAL::SessionID, WebPageProxyIdentifier, const std::optional<WebCore::SecurityOriginData>&, WebCore::AuthenticationChallenge&&, bool, AuthenticationChallengeIdentifier);
@@ -280309,7 +280358,7 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d1
      void requestLocalNetworkAccessPermission(PAL::SessionID, WebPageProxyIdentifier, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(WebCore::PermissionState)>&&);
      void queryLocalNetworkAccessPermission(PAL::SessionID, std::optional<WebPageProxyIdentifier>, WebCore::ClientOrigin&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void negotiatedLegacyTLS(WebPageProxyIdentifier);
-@@ -544,6 +629,11 @@ private:
+@@ -544,6 +633,11 @@ private:
      WeakHashMap<WebProcessProxy, HashSet<WebPageProxyIdentifier>> m_allowedWebPageProxyIdentifiers;
      unsigned m_pendingAddAllowedWebPageProxyIdentifierReplies { 0 };
      WeakHashMap<WebProcessProxy, HashSet<String>> m_allowedFilePathsByProcess;
@@ -280321,13 +280370,20 @@ index fb7eb9e90cf22087ef8065f7e0fc943265483a2e..532f0f3b16893a1eec4506a8c46fe4d1
      HashMap<DataTaskIdentifier, Ref<API::DataTask>> m_dataTasks;
  #if PLATFORM(MAC)
      // On macOS, we prevent suspension of the NetworkProcess to avoid kills when holding
-@@ -562,6 +652,10 @@ private:
+@@ -562,6 +656,17 @@ private:
  #if HAVE(SECURITY_OVERRIDES)
      bool m_isSecurityOverridesEnabled { false };
  #endif
 +#if USE(SUMMIT) && ENABLE(BUBBLEWRAP_SANDBOX)
 +    // Launched, and not up for long enough yet to count as started.
 +    bool m_isStarting { false };
++#endif
++#if USE(SOUP) && USE(SUMMIT)
++    bool getsNetworkSettingsSoup(PAL::SessionID) const;
++    void sendNetworkSettingsSoup(PAL::SessionID firstSession);
++    // Known when the process gets its first session, and the settings with it.
++    bool m_hasSessionSoup { false };
++    std::optional<PAL::SessionID> m_ownSessionSoup;
 +#endif
  };
  
