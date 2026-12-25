@@ -1436,18 +1436,41 @@ int main()
     profile.deviceAccess = false;
     CHECK(!profile.SetWebRTCIPPolicy("invalid") && profile.WebRTCIPPolicyValue() == 1);
     CHECK(profile.SetWebRTCIPPolicy("default") && profile.WebRTCIPPolicyValue() == 0);
-    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"disable_non_proxied_udp"})",
-        R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only"})");
+    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"disable_non_proxied_udp","controllers":{"network.webRTCIPHandlingPolicy":"One"}})",
+        R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only","controllers":{"network.webRTCIPHandlingPolicy":"One"}})");
     CHECK(WebRTCIPPolicyInForce(profile, false) == 3 && WebRTCIPPolicyInForce(profile, true) == 2);
     SetExtensionPrivacyValues("{}", "{}");
     CHECK(WebRTCIPPolicyInForce(profile, false) == 0);
     profile.network.proxy.mode = "manual";
     profile.network.proxy.http = "http://127.0.0.1:8080";
     CHECK(WebRTCIPPolicyInForce(profile, false) == 3);
-    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only"})", "{}");
+    SetExtensionPrivacyValues(R"({"network.webRTCIPHandlingPolicy":"default_public_interface_only","controllers":{"network.webRTCIPHandlingPolicy":"One"}})", "{}");
     CHECK(WebRTCIPPolicyInForce(profile, false) == 3);
     SetExtensionPrivacyValues("{}", "{}");
     profile.network.proxy = {};
+    {
+        // Values that no extension controls leave the user's own in force.
+        Profile own;
+        const char* engine = R"({"websites.thirdPartyCookiesAllowed":true,"services.passwordSavingEnabled":true,"services.autofillEnabled":true,"services.autofillAddressEnabled":true,
+            "services.autofillCreditCardEnabled":true,"websites.trackingProtectionMode":false,"websites.resistFingerprinting":false,
+            "network.webRTCIPHandlingPolicy":"default_public_and_private_interfaces","controllers":{}})";
+        own.savePasswords = own.autoFill = false;
+        own.preventCrossSiteTracking = own.fingerprintingProtection = true;
+        own.contentBlocking = "standard";
+        CHECK(own.SetWebRTCIPPolicy("disable_non_proxied_udp"));
+        SetExtensionPrivacyValues(engine, engine);
+        for (bool privateWindow : { false, true }) {
+            CHECK(PreventCrossSiteTrackingInForce(own, privateWindow) && FingerprintingProtectionInForce(own, privateWindow));
+            CHECK(!SavePasswordsInForce(own, privateWindow) && !AutoFillInForce(own, privateWindow));
+            CHECK(ContentBlockingInForce(own, privateWindow) == "standard" && WebRTCIPPolicyInForce(own, privateWindow) == 3);
+        }
+        // One that an extension controls counts, for as long as it does.
+        SetExtensionPrivacyValues(R"({"websites.thirdPartyCookiesAllowed":true,"services.passwordSavingEnabled":true,"controllers":{"websites.thirdPartyCookiesAllowed":"One"}})", "{}");
+        CHECK(!PreventCrossSiteTrackingInForce(own, false) && PreventCrossSiteTrackingInForce(own, true) && !SavePasswordsInForce(own, false));
+        CHECK(ExtensionPrivacyController("websites.thirdPartyCookiesAllowed", false) == "One");
+        SetExtensionPrivacyValues("{}", "{}");
+        CHECK(PreventCrossSiteTrackingInForce(own, false));
+    }
     CHECK(profile.SetWebRTCIPPolicy("default_public_interface_only"));
     CHECK(profile.SetProtocolHandler("mailto", mail));
     CHECK(!profile.SetProtocolHandler("mailto", mail));

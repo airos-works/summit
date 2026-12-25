@@ -23,13 +23,16 @@ void Read(std::map<std::string, bool>& values, std::map<std::string, std::string
     controllers.clear();
     const auto json = nlohmann::json::parse(text, nullptr, false);
     if (!json.is_object()) return;
-    for (const auto& [name, value] : json.items()) {
-        if (value.is_boolean()) values[name] = value.get<bool>();
-        else if (value.is_string()) names[name] = value.get<std::string>();
-    }
     if (auto found = json.find("controllers"); found != json.end() && found->is_object())
         for (const auto& [name, value] : found->items())
             if (value.is_string()) controllers[name] = value.get<std::string>();
+    // A setting that no extension controls is the user's, whatever stands for
+    // it here: an engine that was not given the user's values has its own.
+    for (const auto& [name, value] : json.items()) {
+        if (!controllers.contains(name)) continue;
+        if (value.is_boolean()) values[name] = value.get<bool>();
+        else if (value.is_string()) names[name] = value.get<std::string>();
+    }
 }
 }
 

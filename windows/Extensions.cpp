@@ -321,6 +321,7 @@ struct WinExtensions::Impl {
                     else if (what == code("wxpv")) {
                         SetExtensionPrivacyValues(ExtensionField(fields, "regular"), ExtensionField(fields, "private"));
                         self.app.applyPreferences();
+                        self.app.applyTracking();
                     } else if (what == code("wexn")) self.leaveExtension(ExtensionField(fields, "page_identifier"), ExtensionField(fields, "url"));
                 });
             }

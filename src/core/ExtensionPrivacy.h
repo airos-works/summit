@@ -13,9 +13,10 @@ struct Profile;
 // The user's values as BWebKitContext::SetExtensionPrivacyDefaults wants them.
 std::string ExtensionPrivacyDefaults(const Profile& profile);
 // From BWebKitContext::SetExtensionPrivacyHandler: JSON objects of setting
-// name -> boolean, for normal and for private windows.
+// name -> value, for normal and for private windows, with "controllers": the
+// name of the extension that controls each. Only settings named there count.
 void SetExtensionPrivacyValues(const std::string& regularJSON, const std::string& privateJSON);
-// The value in force, or the user's (fallback) while the engine gave none.
+// The controlling extension's value, or the user's (fallback) when none has control.
 bool ExtensionPrivacyValue(const char* name, bool fallback, bool privateWindow);
 // The name of the extension whose value is in force for the setting, or "" (#449).
 std::string ExtensionPrivacyController(const char* name, bool privateWindow);
