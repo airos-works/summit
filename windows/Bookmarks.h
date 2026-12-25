@@ -5,6 +5,20 @@
 #include <set>
 
 namespace summit::win {
+// Another of Summit's own pages, kept as Bookmarks is: Reading List, Feeds,
+// Privacy Report.
+class OwnPage {
+public:
+    virtual ~OwnPage() = default;
+    virtual bool is(const std::string& url) const = 0;
+    // Of the links that its page asks for things with.
+    virtual const char* scheme() const = 0;
+    // Of the file for this address, and the address of such a name, or empty.
+    virtual std::string name(const std::string& url) const = 0;
+    virtual std::string address(std::string_view name) const = 0;
+    virtual std::string render(const std::string& url) = 0;
+    virtual void act(Tab&, const std::string& link) = 0;
+};
 // Bookmarks (src/core/InternalPages) in a tab, with the pages of its smart
 // folders (#936). The engine's C API has no schemes of an application's own:
 // the page is a file in the profile, written again for every load of it. Tabs
@@ -13,7 +27,12 @@ class BookmarkPages {
 public:
     explicit BookmarkPages(Application&);
     ~BookmarkPages();
-    static bool is(const std::string& url); // summit:bookmarks, summit:bookmarks?query=…
+    static bool is(const std::string& url); // summit:bookmarks, summit:bookmarks?query=…, or another page's
+    void add(OwnPage& page) { fOthers.push_back(&page); }
+    // Shows a page: the tab that has it, this one when it is empty, or a new one.
+    static void show(Window&, const std::string& url);
+    // Loads the open pages again whose address begins so.
+    void reload(std::string_view url);
     static std::string queryURL(int64_t id, unsigned section = 0);
     // The file for the page at this address, as the bookmarks are now; empty
     // when it is not one of these or cannot be written.
@@ -37,6 +56,7 @@ private:
     const fs::path fFolder;
     std::string fRoot; // its file: address, with the last slash
     const std::string fToken;
+    std::vector<OwnPage*> fOthers;
     std::set<int64_t> fStale; // tabs that went back to the page as it was
 };
 

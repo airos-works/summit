@@ -25,6 +25,8 @@ void sendTab(Window&, const std::string& device, const std::string& url, const s
 
 // After each sync: opens what other devices sent, or says that it waits.
 void takeSentTabs(Application&);
+// Windows' own notification, one at a time; the action is for a click on it.
+void showNotification(const wchar_t* title, const std::wstring& text, std::function<void()> action);
 void removeNotification();
 // Also when an ordinary window has opened. False without one.
 bool openSentTabs(Application&, Window* target = nullptr);

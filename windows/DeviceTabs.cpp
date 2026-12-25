@@ -215,9 +215,11 @@ private:
 // ---- A notification while no ordinary window is open ----
 
 // Windows shows one for an icon in the notification area. The icon stays, for
-// who was away, until the tabs are opened or gone.
+// who was away, until it is clicked or what it says is no more.
 constexpr UINT trayMessage = WM_APP + 1;
 HWND tray = nullptr;
+std::function<void()> trayClicked;
+bool trayForTabs = false;
 
 }
 
@@ -229,11 +231,10 @@ void removeNotification()
     icon.uID = 1;
     Shell_NotifyIconW(NIM_DELETE, &icon);
     DestroyWindow(std::exchange(tray, nullptr));
+    trayForTabs = false;
 }
 
 namespace {
-
-bool clicked = false; // the notification: the new window shows the tab
 
 LRESULT CALLBACK trayProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
 {
@@ -241,17 +242,14 @@ LRESULT CALLBACK trayProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
     const auto event = LOWORD(l);
     if (event == NIN_BALLOONUSERCLICK || event == WM_LBUTTONUP) {
         removeNotification();
-        auto* app = Application::shared;
-        if (!app || app->profile.sentTabs.empty()) return 0;
-        // A new ordinary window opens them itself.
-        clicked = true;
-        if (const auto* window = app->open(false)) SetForegroundWindow(window->hwnd);
-        clicked = false;
+        if (auto action = std::exchange(trayClicked, {}); action && Application::shared) action();
     }
     return 0;
 }
 
-void notify(const wchar_t* title, const std::wstring& text)
+}
+
+void showNotification(const wchar_t* title, const std::wstring& text, std::function<void()> action)
 {
     static bool registered = false;
     const auto instance = GetModuleHandleW(nullptr);
@@ -263,6 +261,7 @@ void notify(const wchar_t* title, const std::wstring& text)
         RegisterClassExW(&type);
     }
     removeNotification();
+    trayClicked = std::move(action);
     tray = CreateWindowExW(0, L"SummitNotification", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     NOTIFYICONDATAW icon { sizeof(icon) };
     icon.hWnd = tray;
@@ -275,6 +274,23 @@ void notify(const wchar_t* title, const std::wstring& text)
     lstrcpynW(icon.szInfo, text.c_str(), int(std::size(icon.szInfo)));
     icon.dwInfoFlags = NIIF_USER;
     if (!Shell_NotifyIconW(NIM_ADD, &icon)) removeNotification();
+}
+
+namespace {
+
+bool clicked = false; // the notification: the new window shows the tab
+
+void notifyTabs(const wchar_t* title, const std::wstring& text)
+{
+    showNotification(title, text, [] {
+        auto* app = Application::shared;
+        if (app->profile.sentTabs.empty()) return;
+        // A new ordinary window opens them itself.
+        clicked = true;
+        if (const auto* window = app->open(false)) SetForegroundWindow(window->hwnd);
+        clicked = false;
+    });
+    trayForTabs = tray;
 }
 
 std::vector<std::string> sendTargets; // the main menu's, while it is open
@@ -363,14 +379,14 @@ void sendTab(Window& window, const std::string& device, const std::string& url, 
 
 void takeSentTabs(Application& app)
 {
-    if (app.profile.sentTabs.empty()) removeNotification();
+    if (app.profile.sentTabs.empty() && trayForTabs) removeNotification();
     if (app.profile.sentTabs.empty() || openSentTabs(app)) return;
     // Only private windows are open. A click opens them, as does the next
     // window, also after a restart.
     static std::set<std::string> announced;
     bool fresh = false;
     for (const auto& sent : app.profile.sentTabs) fresh |= announced.insert(sent.id).second;
-    if (fresh && app.writable) notify(app.profile.sentTabs.size() > 1 ? L"Tabs sent to this device" : L"Tab sent to this device",
+    if (fresh && app.writable) notifyTabs(app.profile.sentTabs.size() > 1 ? L"Tabs sent to this device" : L"Tab sent to this device",
         shown(sync::ArrivalText(app.profile.sentTabs), 200));
 }
 
@@ -385,7 +401,7 @@ bool openSentTabs(Application& app, Window* target)
         for (const auto& window : app.windows)
             if (window->hwnd == hwnd && ordinary(*window)) target = window.get();
     if (!target || !ordinary(*target)) return false;
-    removeNotification();
+    if (trayForTabs) removeNotification();
     const auto tabs = app.profile.sentTabs;
     int64_t first = 0;
     for (const auto& sent : tabs) {

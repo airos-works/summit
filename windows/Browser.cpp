@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "Bookmarks.h"
+#include "OwnPages.h"
 #include "CrashNotes.h"
 #include "SiteWarnings.h"
 #include "DeviceTabs.h"
@@ -282,6 +283,8 @@ Application::Application()
     // not to a development build beside it.
     if (!*SUMMIT_INSTANCE) tidyEngineFolders(localAppData, path.parent_path() / L"Data", true);
     keepCrashNotes(path.parent_path() / L"Crashes");
+    std::error_code unknown;
+    const bool fresh = !fs::exists(path, unknown) && !unknown;
     auto loaded = Profile::LoadOrRestore(path);
     profile = std::move(loaded.profile);
     writable = loaded.writable;
@@ -299,6 +302,7 @@ Application::Application()
     bangs::SetListLoader([] { return builtIn(L"BANGS"); });
     profile.ApplySearchSettings();
     startCommands();
+    startFirstRun(fresh);
     application = shared = this;
     writer.OnTrouble([](const std::string& reason) {
         onMain([reason] { if (shared) shared->savingTrouble(reason); });
@@ -335,6 +339,10 @@ Application::Application()
     startWebNotifications();
     downloads = std::make_unique<DownloadList>(*this);
     bookmarkPages = std::make_unique<BookmarkPages>(*this);
+    readingList = std::make_unique<win::ReadingList>(*this);
+    privacyReport = std::make_unique<PrivacyReport>(*this);
+    feeds = std::make_unique<Feeds>(*this);
+    for (OwnPage* page : { static_cast<OwnPage*>(readingList.get()), static_cast<OwnPage*>(privacyReport.get()), static_cast<OwnPage*>(feeds.get()) }) bookmarkPages->add(*page);
     takeProxy();
     watchProxy();
     startBlocker();
@@ -719,7 +727,7 @@ void Application::save()
 void Application::check()
 {
     if (updateTimer) KillTimer(nullptr, updateTimer);
-    if (profile.checkForUpdates && std::ranges::any_of(windows, [](auto& w) { return !w->privateMode; })) {
+    if (profile.checkForUpdates && OwnConnectionAllowed("updates") && std::ranges::any_of(windows, [](auto& w) { return !w->privateMode; })) {
         // The updater may finish after all windows close. Only a successful
         // check starts the daily interval. Retry offline starts next hour.
         int64_t last = 0;
@@ -859,6 +867,9 @@ int Application::run(const LaunchRequest& request)
     startBlockerService();
     restoring = false;
     for (const auto& window : windows | std::views::reverse) offerCrashReport(*window);
+    if (firstRun) onMain([] {
+        if (shared && !shared->windows.empty()) shared->runSetup(*shared->windows.back());
+    });
     // Sync stays unlocked across restarts: its first tick asks when to sync.
     if (sync) setSyncTimer(USER_TIMER_MINIMUM);
     openSentTabs(*this);

@@ -5,6 +5,7 @@
 #include "core/BookmarkQueries.h"
 #include "FilterLists.h"
 #include "BusyTabs.h"
+#include "OwnPages.h"
 #include "DeviceTabs.h"
 #include "LiveFolders.h"
 #include "PageTools.h"
@@ -18,6 +19,7 @@
 #include "ui/RemoteControlIcon.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
+#include <cmath>
 #include <tuple>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -199,6 +201,8 @@ void Window::layout()
     if (!agentTip.empty()) pageButton(StopAgent, L"\uE71A", agentTip.c_str());
     if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
         pageButton(ReaderView, L"\uE736", tab()->readerActive ? L"Leave Reader view (Ctrl+Alt+R)" : L"Reader view (Ctrl+Alt+R)");
+    feedsText = tab() && app.feeds ? app.feeds->button(*tab()) : std::wstring();
+    if (!feedsText.empty()) pageButton(FeedButton, L"", feedsText.c_str());
     if (tab() && app.translation && app.translation->offered(*tab()))
         pageButton(TranslateMenu, L"\uE8C1", app.translation->active(*tab()) ? L"Translated page: original or other languages" : L"Translate this page");
     layoutAddress();
@@ -385,6 +389,8 @@ void Window::chrome()
         showSite();
     }
     connectionChanged();
+    // The button for the page's feeds came or went with the page.
+    if (app.feeds && feedsText != app.feeds->button(*tab())) layout();
     InvalidateRect(hwnd, &tabRow, FALSE);
     if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);
 }
@@ -523,6 +529,31 @@ static void paintRobot(HDC dc, RECT place, int side)
     DeleteObject(bitmap);
 }
 
+// The sign of a feed: a dot and two bows, drawn to the pixel at every scale.
+static void paintFeedSign(HDC dc, RECT place, int side, COLORREF ink)
+{
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB };
+    void* pixels = nullptr;
+    auto bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!bitmap) return;
+    constexpr int kFine = 4;
+    auto* out = static_cast<uint32_t*>(pixels);
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x) {
+            int inside = 0;
+            for (int n = 0; n < kFine * kFine; ++n) {
+                const double across = (x + (n % kFine + .5) / kFine) / side, up = 1 - (y + (n / kFine + .5) / kFine) / side;
+                const double bow = std::hypot(across, up), dot = std::hypot(across - .15, up - .15);
+                inside += dot < .15 || (bow > .46 && bow < .62) || (bow > .82 && bow < .98);
+            }
+            const auto part = [&](int value) { return uint32_t(value * inside / (kFine * kFine)); };
+            *out++ = part(255) << 24 | part(GetRValue(ink)) << 16 | part(GetGValue(ink)) << 8 | part(GetBValue(ink));
+        }
+    Painter { dc }.icon(bitmap, side, (place.left + place.right - side) / 2, (place.top + place.bottom - side) / 2);
+    DeleteObject(bitmap);
+}
+
 void Window::paint(HDC target, RECT dirty)
 {
     if (!tab() || IsRectEmpty(&dirty)) return;
@@ -655,6 +686,11 @@ void Window::paint(HDC target, RECT dirty)
             if (b.id == RemoteControl) {
                 if (hover == b.id) fill(b.rect, over, 6);
                 paintRobot(buffer, b.rect, px(ui::robotSize));
+                continue;
+            }
+            if (b.id == FeedButton) {
+                if (hover == b.id) fill(b.rect, over, 6);
+                paintFeedSign(buffer, b.rect, px(14), app.feeds->follows(*tab()) ? accent : ink);
                 continue;
             }
             if (b.id == ToastAction) {
@@ -847,6 +883,11 @@ void Window::menu(unsigned kind)
         add(bookmarks, EditBookmark, L"&Edit bookmark…", marked);
         if (!compact) add(bookmarks, BookmarkTabs, L"Bookmark all &tabs…");
         add(bookmarks, NewBookmarkFolder, L"New &folder…");
+        if (!privateMode) add(bookmarks, AddReading, (L"Add to reading &list\t" + shortcutFor("add-reading-list")).c_str(), available("add-reading-list"));
+        separator(bookmarks);
+        const auto unread = CountUnread(profile.readingList);
+        add(bookmarks, ShowReading, (L"Rea&ding list" + (unread ? L" (" + std::to_wstring(unread) + L" unread)" : std::wstring())).c_str());
+        add(bookmarks, ShowFeeds, L"&Feeds");
         add(bookmarks, ShowBookmarks, (L"&Show all bookmarks\t" + shortcutFor("show-bookmarks")).c_str());
         if (!compact) add(bookmarks, BookmarksBar, (L"Bookmarks &bar\t" + shortcutFor("bookmarks-bar")).c_str(), true, profile.showBookmarksBar);
         separator(bookmarks);
@@ -915,7 +956,9 @@ void Window::menu(unsigned kind)
             add(root, CloudSync, L"Summit S&ync…", !!app.sync);
         }
         add(root, Preferences, L"P&references…\tCtrl+,");
+        add(root, ShowPrivacyReport, L"Privacy repor&t");
         add(root, ShowTasks, L"Tas&k manager\tShift+Esc");
+        if (!privateMode) add(root, RunSetup, L"Run setu&p again…");
         add(root, CheckUpdates, L"Check for &updates…");
         add(root, About, L"&About Summit");
         add(root, Exit, L"Close window\tAlt+F4");

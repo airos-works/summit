@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "OwnPages.h"
 #include "DeviceTabs.h"
 #include "PictureInPicture.h"
 #include "Script.h"
@@ -60,6 +61,7 @@ void linkItems(Items& items, const std::string& link, const std::string& text)
     if (inPreview) return;
     if (!window.compact) items.add(L"Open Link in Split View", [link](Tab& tab) { tab.window.openBeside(tab, link); });
     if (!window.tor) items.add(L"Open Link in Small Window", [link](Tab& tab) { tab.window.app.openSmall(tab.window.privateMode, link); });
+    if (!window.privateMode) items.add(L"Add Link to Reading List", [link, text](Tab& tab) { tab.window.app.readingList->add(tab.window, link, text); });
     items.send(link, text);
     items.add(L"Share Link…", [link, text](Tab& tab) { tab.window.shareLink(link, text); });
     if (!window.compact) items.add(L"Preview Link", [link](Tab& tab) { tab.window.previewLink(tab, link); }, !window.preview.tab);

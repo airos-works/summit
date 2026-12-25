@@ -1,6 +1,7 @@
 #include "SinceLastVisit.h"
 #include "Browser.h"
 #include "Bookmarks.h"
+#include "OwnPages.h"
 #include "Clearing.h"
 #include "SiteQuestions.h"
 #include "CrashNotes.h"
@@ -17,6 +18,7 @@
 #include "DownloadPanel.h"
 #include "TabCards.h"
 #include "Palette.h"
+#include "core/OwnConnections.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
 #include "LiveFolders.h"
@@ -582,6 +584,14 @@ void Window::command(unsigned id)
         }
         break;
     case ShowBookmarks: showBookmarks(); break;
+    case AddReading: app.readingList->add(*this, tab()->record.url, tab()->record.title); break;
+    case ShowReading: BookmarkPages::show(*this, kReadingListPage); break;
+    case ShowFeeds: BookmarkPages::show(*this, kFeedsPage); break;
+    case FeedButton:
+        if (const auto place = std::ranges::find(buttons, unsigned(FeedButton), &Button::id); place != buttons.end()) app.feeds->press(*this, place->rect);
+        break;
+    case ShowPrivacyReport: BookmarkPages::show(*this, kPrivacyReportPage); break;
+    case RunSetup: app.runSetup(*this); break;
     case EditBookmark:
         if (const auto* node = profile.bookmarks.FindURL(tab()->record.url)) editBookmark(*this, node->id);
         break;
@@ -704,6 +714,7 @@ void Window::command(unsigned id)
     case ClearHistory:
         if (const auto chosen = askWhatToClear(hwnd)) {
             const bool saved = app.forgetHistory(chosen->since);
+            app.bookmarkPages->reload(kPrivacyReportPage);
             if (chosen->downloads) app.downloads->clear();
             app.tools->changed();
             for (auto& window : app.windows) window->dismiss();
@@ -725,22 +736,11 @@ void Window::command(unsigned id)
         break;
     case RestoreSession: profile.restoreSession = !profile.restoreSession; app.schedule(); break;
     case AutoUpdate: profile.checkForUpdates = !profile.checkForUpdates; app.schedule(); break;
-    case OwnConnections:
-        MessageBoxW(hwnd,
-            L"Summit checks github.com for signed updates once a day while a regular window is open. "
-            L"Turn off Automatically install updates in Preferences to stop these checks.\n\n"
-            L"Filter lists refresh on each list’s schedule. Summit gets signed lists from github.com. "
-            L"Publishers supply lists without a hosted copy and fallback downloads. "
-            L"Set Block ads and trackers to Off in Preferences to stop these in regular windows. Private windows still use protection.\n\n"
-            L"Live folders ask GitHub, or the GitLab server you gave, every five minutes while the folder shows, with your sign-in there. "
-            L"Remove the folder in the vertical tabs to stop.\n\n"
-            L"When you translate a page in a language for the first time, its language files come from Mozilla. "
-            L"The page’s text stays on this computer.\n\n"
-            L"If you connect a Sync vault, Summit checks the storage provider you chose for encrypted changes. "
-            L"Disconnect the vault in Summit Sync to stop.",
-            L"Summit’s own connections", MB_ICONINFORMATION);
+    case OwnConnections: showOwnConnections(*this); break;
+    case CheckUpdates:
+        if (OwnConnectionAllowed("updates")) update(hwnd, false);
+        else MessageBoxW(hwnd, wide(OwnConnectionOffText("updates")).c_str(), L"Summit", MB_ICONINFORMATION);
         break;
-    case CheckUpdates: update(hwnd, false); break;
     case DefaultBrowser: ShellExecuteW(hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); break;
     case Inspect: if (page) WKInspectorShow(WKPageGetInspector(page)); break;
     case About:

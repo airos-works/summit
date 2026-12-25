@@ -42,8 +42,9 @@ updates…** to see progress and the result of a manual check. Choosing
 finish silently. **Settings → Automatically install updates** controls
 background checks.
 
-**Settings → Summit’s own connections** lists the destinations and controls
-for browser updates, filter lists and Sync. Automatic requests for updates
+**Preferences → Summit’s own connections** has a switch for each thing Summit
+fetches by itself, with where it goes and what stops without it, and one for
+all of them. Automatic requests for updates
 and lists use Summit’s shared generic user agent (#417).
 
 The separate update process checks the
@@ -468,6 +469,30 @@ Bookmarks are in folders, **Bookmarks Bar** and **Other Bookmarks** at the top, 
 The page is a file in the profile (`Pages`), written again each time it loads and removed when Summit closes: the engine's
 interface for Windows has no addresses of an application's own. Its changes are links with a word that is made at each
 start and that only the page knows. Code: `windows/Bookmarks.cpp`, `windows/BookmarkBar.cpp`.
+
+## Reading List, Feeds, Privacy Report and the first setup (#945)
+
+The pages are the shared ones, in tabs, and are opened from the menu and by
+their names in the address field.
+
+* **Reading List** (menu › Bookmarks, `summit:reading-list`): Ctrl+Alt+D, the menu
+  and a link's menu add a page; Sync shares the list. Opening an entry marks it as
+  read. There is no copy for reading offline yet. Private windows add nothing.
+* **Feeds** (menu › Bookmarks, `summit:feeds`): a page with a feed has a button in the
+  address field, which shows the feed before you follow it; with several it has
+  a menu. A feed's own address shows the same. Followed feeds are fetched in the
+  background, also into folders and with a notification from Windows when you
+  want one; OPML files are read and written. See [feeds.md](feeds.md). Private
+  windows have no button.
+* **Privacy Report** (menu, `summit:privacy-report`): the trackers, ads and cookies
+  stopped in ordinary windows in the last 30 days, kept in `privacy-stats.json`.
+  Clear History clears its counts for the same time. Refused cookies and trackers
+  behind another name of the site are not counted on Windows yet.
+* **The setup** ([first-run.md](first-run.md)) comes over the first window of a new
+  profile, and again with menu › Run setup again. Summit fetches nothing by
+  itself until it is answered. A profile of an earlier Summit does not get it, nor
+  a start with `--no-first-run` or `--private-window`. The file `setup-pending`
+  beside the profile says that it was not finished.
 
 ## Import from another browser
 

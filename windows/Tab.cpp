@@ -1,6 +1,7 @@
 #include "Browser.h"
 #include "PageTweaks.h"
 #include "Bookmarks.h"
+#include "OwnPages.h"
 #include "SiteWarnings.h"
 #include "SiteQuestions.h"
 #include "core/LinkPrivacy.h"
@@ -90,6 +91,7 @@ Tab::~Tab()
 void Tab::release()
 {
     if (window.app.signIns) window.app.signIns->closed(id);
+    if (window.app.feeds) window.app.feeds->removed(id);
     dropQuestion();
     asked.clear();
     startsOver = false;
@@ -148,6 +150,7 @@ void Tab::connect()
     WKPageSetCustomBackingScaleFactor(page, window.dpi / 96.);
     WKPageNavigationClientV3 nav {};
     nav.base = { 3, this };
+    nav.contentRuleListNotification = PrivacyReport::listed;
     nav.decidePolicyForNavigationAction = [](WKPageRef sender, WKNavigationActionRef action,
         WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         if (pagesource::navigation(from(info), action, listener)) return;
@@ -792,6 +795,7 @@ void Tab::finished()
     }
     changed();
     window.app.bookmarkPages->finished(*this);
+    if (window.app.feeds) window.app.feeds->loaded(*this);
     if (window.app.extensions) window.app.extensions->offer(*this);
 }
 

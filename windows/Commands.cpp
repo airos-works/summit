@@ -37,7 +37,7 @@ constexpr Entry entries[] = {
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
     { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
     { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
-    { "show-bookmarks", ShowBookmarks }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "responsive-design", ResponsiveMode }, { "new-tor-circuit", TorNewConnection }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
+    { "show-bookmarks", ShowBookmarks }, { "add-reading-list", AddReading }, { "show-reading-list", ShowReading }, { "feeds", ShowFeeds }, { "privacy-report", ShowPrivacyReport }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "responsive-design", ResponsiveMode }, { "new-tor-circuit", TorNewConnection }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "share", SharePage }, { "vertical-tabs", VerticalTabs },
     { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
@@ -177,6 +177,7 @@ bool Window::available(std::string_view id) const
     if (id == "small-window") return canBeSmall();
     if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
     if (id == "lock-private-windows") return std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; });
+    if (id == "add-reading-list") return !privateMode && !tab()->failed && IsReadingListURL(tab()->record.url);
     if (id == "compact-mode" || id == "focus-mode") return !compact;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
     if (id == "new-tor-circuit") return app.torReady();

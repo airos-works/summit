@@ -65,6 +65,10 @@ Settings**.
   application (`src/main.cpp` `FirstRunDone`), which applies them, saves,
   makes Summit the default browser if asked, and opens the password
   manager's page.
+- Windows: `windows/FirstRun.cpp`, one dialog whose pages change, also used for
+  Preferences › Summit's own connections; it lists the connections that Summit for
+  Windows makes. The default browser is chosen in Windows' settings, which it
+  opens.
 - Linux ([linux.md](linux.md) "First-run setup"): GNOME an `AdwDialog`
   with an `AdwNavigationView`, KDE a `QWizard`, applied by
   `Browser::finishFirstRun` (`linux/common/Setup.cpp`). Checked: on both,

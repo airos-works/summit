@@ -123,6 +123,7 @@ enum Command : unsigned {
     TorNewConnection = 336,
     CompactModeOn = 331, FocusModeOn = 332, // FocusMode.cpp
     LockPrivate = 333, // PrivateLock.cpp
+    AddReading = 337, ShowReading = 338, ShowFeeds = 339, FeedButton = 340, ShowPrivacyReport = 341, RunSetup = 342, // OwnPages.h, FirstRun.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -131,6 +132,9 @@ enum Command : unsigned {
     ChoosePage = 10000
 };
 class BookmarkPages;
+class ReadingList;
+class PrivacyReport;
+class Feeds;
 class WinSync;
 class WinSinceLastVisit;
 class WinExtensions;
@@ -678,6 +682,7 @@ struct Window {
     std::wstring translationLook() const;
     void translationChanged(Tab&);
     std::wstring translationShown; // what layout() last made room for
+    std::wstring feedsText; // of the button for the page's feeds (Feeds.cpp)
     static constexpr UINT_PTR noticeTimer = 6;
     std::wstring torStatus() const;
     void noticeChanged(Tab&);
@@ -909,7 +914,14 @@ struct Application {
     // read-only profile), by PageKind.
     Owned<WKUserContentControllerRef> pageScripts[3];
     std::unique_ptr<PageTools> tools;
-    std::unique_ptr<BookmarkPages> bookmarkPages;
+    std::unique_ptr<win::ReadingList> readingList; // OwnPages.h (#945)
+    std::unique_ptr<PrivacyReport> privacyReport;
+    std::unique_ptr<Feeds> feeds;
+    std::unique_ptr<BookmarkPages> bookmarkPages; // goes first: it knows the three
+    // The setup at the first start (FirstRun.cpp).
+    bool firstRun = false;
+    void startFirstRun(bool fresh);
+    void runSetup(Window&);
     void showBookmarksBar(bool);
     void bookmarksChanged(); // by a person, an import or Sync
     // Notifications for websites (#942).
@@ -1143,6 +1155,7 @@ void copyText(HWND owner, const std::wstring&);
 std::string builtIn(const wchar_t* name);
 bool readsAloud(); // SmallCommands.cpp
 void stopReadingPrivate();
+void showOwnConnections(Window&); // FirstRun.cpp
 void showTaskManager(Application&); // TaskManager.cpp
 void closeTaskManager();
 // The built-in lists for links with tracking and redirectors (Commands.cpp).

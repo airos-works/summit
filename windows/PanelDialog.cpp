@@ -185,11 +185,11 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
         return TRUE;
     case WM_NOTIFY: {
         if (self->notify(*reinterpret_cast<const NMHDR*>(l))) return TRUE;
-        // The dark theme leaves the text of a check box black: drawn here.
+        // The dark theme leaves the text of check boxes and radio buttons black: drawn here.
         const auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(l);
         wchar_t type[16] {};
         if (!self->dark || draw->hdr.code != NM_CUSTOMDRAW || !GetClassNameW(draw->hdr.hwndFrom, type, 16) || _wcsicmp(type, L"Button")
-            || (GetWindowLongW(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) != BS_AUTOCHECKBOX) return FALSE;
+            || ((GetWindowLongW(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) != BS_AUTOCHECKBOX && (GetWindowLongW(draw->hdr.hwndFrom, GWL_STYLE) & BS_TYPEMASK) != BS_AUTORADIOBUTTON)) return FALSE;
         SetWindowLongPtrW(dialog, DWLP_MSGRESULT, CDRF_DODEFAULT);
         if (draw->dwDrawStage == CDDS_PREPAINT) {
             RECT r = draw->rc;

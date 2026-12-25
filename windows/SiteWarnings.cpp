@@ -5,6 +5,7 @@
 // it is given before it asks about the navigation, and again for each
 // navigation of a page, so also for links, redirects and frames.
 #include "SiteWarnings.h"
+#include "OwnPages.h"
 #include "MainThread.h"
 #include "Preferences.h"
 #include "SignIn.h"
@@ -99,6 +100,7 @@ bool Application::warned(WKPageRef page, WKNavigationActionRef action, WKFramePo
 void Tab::warn(const SiteWarning& found)
 {
     warning = std::make_shared<SiteWarning>(found);
+    if (!window.privateMode && window.app.privacyReport) window.app.privacyReport->dangerousBlocked();
     waitingForExtensions = false;
     if (page) WKPageStopLoading(page);
     if (window.app.signIns) window.app.signIns->ended(id);

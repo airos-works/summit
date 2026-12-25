@@ -1,4 +1,5 @@
 #include "Sync.h"
+#include "Bookmarks.h"
 #include "FieldList.h"
 #include "MainThread.h"
 #include "Passwords.h"
@@ -533,6 +534,7 @@ void WinSync::tick()
     }
     if (changed & sync::Preferences) app.tools->changed();
     if (changed & sync::Bookmarks) app.bookmarksChanged();
+    if (changed & sync::ReadingList) app.bookmarkPages->reload(kReadingListPage);
     if (changed & sync::kProfileData) {
         for (auto& window : app.windows) {
             if (changed & sync::Preferences)

@@ -616,7 +616,7 @@ PreferencePage privacy(Application& app)
     rows.push_back(names(app, "webrtc-ip-policy-field", L"WebRTC may use", profile.webrtcIPPolicy, {
         { "default", L"Every network" }, { "default_public_and_private_interfaces", L"The default network" },
         { "default_public_interface_only", L"The public address only" }, { "disable_non_proxied_udp", L"Relays only" } }, L"What calls in pages can learn about this computer’s addresses.", &Application::applyPreferences));
-    rows.push_back(action("own-connections-enabled", L"Summit’s own connections", L"Updates, filter lists and sync: what Summit fetches by itself, and how to stop it.",
+    rows.push_back(action("own-connections-enabled", L"Summit’s own connections", L"Updates, filter lists and more: what Summit fetches by itself, with a switch for each.",
         { { L"Show…", [&app](int) { ordinary(app)->command(OwnConnections); } } }));
     return page;
 }

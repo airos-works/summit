@@ -3,6 +3,8 @@
 #include "Menu.h"
 #include "PanelDialog.h"
 #include "core/BookmarkQueries.h"
+#include "core/FeedPages.h"
+#include "core/PrivacyStats.h"
 #include "core/ExternalLinks.h"
 #include "core/LinkPrivacy.h"
 #include "core/Tor.h"
@@ -142,7 +144,7 @@ BookmarkPages::~BookmarkPages()
     std::error_code ignored;
     for (const auto& entry : fs::directory_iterator(fFolder, ignored)) {
         const auto name = utf8(entry.path().filename().wstring());
-        if (name == "bookmarks.html" || ParseBookmarkQueryPageName(name)) DeleteFileW(entry.path().c_str());
+        if (name == "bookmarks.html" || ParseBookmarkQueryPageName(name) || std::ranges::any_of(fOthers, [&](auto* page) { return !page->address(name).empty(); })) DeleteFileW(entry.path().c_str());
     }
     RemoveDirectoryW(fFolder.c_str());
 }
@@ -171,7 +173,10 @@ std::optional<BookmarkPages::Place> BookmarkPages::place(const std::string& url)
     return at == end ? std::optional(place) : std::nullopt;
 }
 
-bool BookmarkPages::is(const std::string& url) { return place(url).has_value(); }
+bool BookmarkPages::is(const std::string& url)
+{
+    return place(url) || url == kReadingListPage || url == kFeedsPage || url == kPrivacyReportPage || !FeedPreviewTarget(url).empty();
+}
 
 std::string BookmarkPages::render(const Place& place) const
 {
@@ -183,13 +188,14 @@ std::string BookmarkPages::render(const Place& place) const
 std::string BookmarkPages::file(const std::string& url) const
 {
     const auto at = place(url);
-    if (!at) return {};
-    const auto name = at->id ? BookmarkQueryPageName(at->id, at->section) : "bookmarks.html";
+    const auto other = std::ranges::find_if(fOthers, [&](auto* page) { return page->is(url); });
+    if (!at && other == fOthers.end()) return {};
+    const auto name = !at ? (*other)->name(url) : at->id ? BookmarkQueryPageName(at->id, at->section) : "bookmarks.html";
     std::error_code ignored;
     fs::create_directories(fFolder, ignored);
     const auto path = fFolder / wide(name);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    const auto html = render(*at);
+    const auto html = at ? render(*at) : (*other)->render(url);
     out.write(html.data(), std::streamsize(html.size()));
     out.close();
     return out ? fRoot + name : std::string();
@@ -201,6 +207,8 @@ std::string BookmarkPages::address(std::string url) const
     const auto name = std::string_view(url).substr(fRoot.size(), url.find_first_of("?#", fRoot.size()) - fRoot.size());
     if (name == "bookmarks.html") return kBookmarksPage;
     if (const auto query = ParseBookmarkQueryPageName(name)) return queryURL(query->id, query->section);
+    for (const auto* page : fOthers)
+        if (auto known = page->address(name); !known.empty()) return known;
     return url;
 }
 
@@ -217,6 +225,18 @@ bool BookmarkPages::navigation(Tab& tab, WKNavigationActionRef action, WKFramePo
         if (ours) onMain([id = tab.id, link = *link] {
             auto* app = Application::shared;
             if (auto* tab = app ? app->findTab(id) : nullptr; tab && app->bookmarkPages) app->bookmarkPages->act(*tab, link);
+        });
+        return true;
+    }
+    for (auto* page : fOthers) {
+        if (URLScheme(url) != page->scheme()) continue;
+        // Each looks for its word itself, in the page that has it.
+        const bool ours = page->is(tab.arrivedURL());
+        tab.window.lastClick = {};
+        tab.refuse(action, listener);
+        if (ours) onMain([id = tab.id, page, url] {
+            auto* app = Application::shared;
+            if (auto* tab = app ? app->findTab(id) : nullptr; tab && page->is(tab->arrivedURL())) page->act(*tab, url);
         });
         return true;
     }
@@ -238,7 +258,22 @@ void BookmarkPages::changed()
 {
     for (auto& window : fApp.windows)
         for (auto& tab : window->tabs)
-            if (tab->page && !tab->loading && is(tab->arrivedURL())) WKPageReload(tab->page);
+            if (tab->page && !tab->loading && place(tab->arrivedURL())) WKPageReload(tab->page);
+}
+
+void BookmarkPages::reload(std::string_view url)
+{
+    for (auto& window : fApp.windows)
+        for (auto& tab : window->tabs)
+            if (tab->page && !tab->loading && tab->arrivedURL().starts_with(url)) WKPageReload(tab->page);
+}
+
+void BookmarkPages::show(Window& window, const std::string& url)
+{
+    for (const auto& item : window.tabs)
+        if (item->record.url == url) return window.selectTab(item->id);
+    if (!window.tab()->page && !window.tab()->failed && (window.tab()->record.url.empty() || window.tab()->record.url == "summit:home")) return window.navigate(url);
+    window.open({ url });
 }
 
 // The page has its own editor and asks for each change with a link.
@@ -507,11 +542,9 @@ void Window::openBookmarkFolder(int64_t id)
 // The tab that shows the page, or a new one.
 void Window::showBookmarks()
 {
-    for (const auto& item : tabs)
-        if (item->record.url == kBookmarksPage) return selectTab(item->id);
+    const bool open = std::ranges::any_of(tabs, [](const auto& item) { return item->record.url == kBookmarksPage; });
     // From a smart folder's results to the whole page.
-    if (BookmarkPages::is(tab()->record.url)) return navigate(kBookmarksPage);
-    if (!tab()->page && !tab()->failed && (tab()->record.url.empty() || tab()->record.url == "summit:home")) return navigate(kBookmarksPage);
-    open({ kBookmarksPage });
+    if (!open && tab()->record.url.starts_with(std::string(kBookmarksPage) + "?")) return navigate(kBookmarksPage);
+    BookmarkPages::show(*this, kBookmarksPage);
 }
 }

@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "OwnPages.h"
 #include "Clearing.h"
 #include "Downloads.h"
 #include "MainThread.h"
@@ -87,6 +88,7 @@ bool Application::forgetHistory(int64_t since)
     typedWatch.Clear();
     forgetIcons();
     if (sinceLastVisit) sinceLastVisit->forgetSince(since);
+    if (privacyReport) privacyReport->forget(since);
     if (!writable) return false;
     if (windows.empty()) writer.Schedule(profile, path);
     else save();

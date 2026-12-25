@@ -27,14 +27,16 @@ struct LaunchRequest {
 inline LaunchRequest launchRequest(int count, wchar_t** arguments)
 {
     LaunchRequest request;
+    int skipped = 0;
     for (int i = 1; i < count; ++i) {
         if (!lstrcmpW(arguments[i], L"--safe-mode")) request.safe = true;
+        else if (!lstrcmpW(arguments[i], L"--no-first-run")) ++skipped; // FirstRun.cpp
         else if (!lstrcmpW(arguments[i], L"--private-window")) request.kind = Launch::PrivateWindow;
         else if (!lstrcmpW(arguments[i], L"--new-window")) {
             if (request.kind == Launch::Ordinary) request.kind = Launch::NewWindow;
         } else if (!*request.address) request.address = arguments[i];
     }
-    if (request.kind == Launch::Ordinary && count != (request.safe ? 3 : 2)) request.address = L"";
+    if (request.kind == Launch::Ordinary && count - skipped != (request.safe ? 3 : 2)) request.address = L"";
     return request;
 }
 
