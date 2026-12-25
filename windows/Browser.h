@@ -360,6 +360,7 @@ struct Tab {
     bool askedAboutCertificate(WKAuthenticationChallengeRef);
     void explainCertificate(const std::string& url);
     bool onAcceptedCertificate() const;
+    bool asksOffTheRecord(WKURLResponseRef);
     void noteConnection();
     Connection connection() const;
     void addressChanged();

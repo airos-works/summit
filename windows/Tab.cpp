@@ -216,9 +216,10 @@ void Tab::connect()
             from(info).window.app.letNavigationGo(sender, action, listener);
     };
     nav.decidePolicyForNavigationResponse = [](WKPageRef, WKNavigationResponseRef response,
-        WKFramePolicyListenerRef listener, WKTypeRef, const void*) {
+        WKFramePolicyListenerRef listener, WKTypeRef, const void* info) {
         auto frame = adopt(WKNavigationResponseCopyFrameInfo(response));
         auto reply = adopt(WKNavigationResponseCopyResponse(response));
+        if (WKFrameInfoGetIsMainFrame(frame.get()) && from(info).asksOffTheRecord(reply.get())) return WKFramePolicyListenerIgnore(listener);
         const int status = WKURLResponseHTTPStatusCode(reply.get());
         // "No content": the page that is shown stays, and nothing is saved.
         if (status == 204 || status == 205) WKFramePolicyListenerUse(listener);

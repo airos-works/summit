@@ -69,6 +69,7 @@ git -C "$checkout" apply "$repo/engine/windows/copy-image.patch"
 git -C "$checkout" apply "$repo/engine/windows/download-name.patch"
 git -C "$checkout" apply "$repo/engine/windows/extension-menus.patch"
 git -C "$checkout" apply "$repo/engine/windows/https-first.patch"
+git -C "$checkout" apply "$repo/engine/windows/request-otr.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

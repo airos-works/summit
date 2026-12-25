@@ -13,7 +13,10 @@
 #include <WebKit/WKFrameInfoRef.h>
 #include <WebKit/WKNavigationActionRef.h>
 #include <WebKit/WKURLRequest.h>
+#include <WebKit/WKURLResponse.h>
 #include <fstream>
+
+extern "C" __declspec(dllimport) bool WKSummitURLResponseAsksForOffTheRecord(WKURLResponseRef);
 
 namespace summit::win {
 OffTheRecordVisit::~OffTheRecordVisit()
@@ -141,6 +144,22 @@ bool Tab::leavesVisit(WKNavigationActionRef action)
     // Not from inside the engine's call.
     onMain([id = id, url] {
         if (auto* tab = tabWithID(id); tab && !tab->window.closing) tab->navigate(url, true);
+    });
+    return true;
+}
+
+// Its page says so itself, over https: asked before the page is shown. The
+// engine keeps the cookies of such an answer only when it is used.
+bool Tab::asksOffTheRecord(WKURLResponseRef response)
+{
+    const auto url = urlString(adopt(WKURLResponseCopyURL(response)).get());
+    if (unrecorded() || !window.webApp.empty() || !url.starts_with("https:") || !WKSummitURLResponseAsksForOffTheRecord(response)
+        || window.app.offTheRecordNormally.contains(LoadFailureHost(url))) return false;
+    onMain([id = id, url] {
+        SiteWarning question;
+        question.url = url;
+        question.offTheRecord = true;
+        if (auto* tab = tabWithID(id); tab && !tab->window.closing) tab->warn(question);
     });
     return true;
 }

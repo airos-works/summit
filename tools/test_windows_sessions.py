@@ -27,9 +27,9 @@ KNOWN = {
 OWN = 'WKSummitWebsiteDataStoreUseOwnNetworkProcess('
 REFUSES = 'WKFramePolicyListenerIgnore('
 # Tab::refuse, Stop's own, the translator's page, a form that is not sent
-# again (FormResend.cpp), and the three in Tab::connect
+# again (FormResend.cpp), and the four in Tab::connect
 # after which another address or a question comes in the same tab.
-REFUSALS = {'void Tab::refuse(': 1, 'bool Application::dropNavigations(': 1, 'void Translation::startPage(': 1, 'void Tab::connect(': 3,
+REFUSALS = {'void Tab::refuse(': 1, 'bool Application::dropNavigations(': 1, 'void Translation::startPage(': 1, 'void Tab::connect(': 4,
     'void giveUp(': 1}
 refused = {name: 0 for name in REFUSALS}
 found = {name: [0, 0, 0] for name in KNOWN}
