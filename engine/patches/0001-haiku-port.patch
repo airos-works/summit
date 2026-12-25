@@ -261174,10 +261174,10 @@ index 0000000000000000000000000000000000000000..4da3092c11924284021c6bdf3fbd9e86
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..402dcbc24ebaf76ebacc31117308abc3cb0915c7
+index 0000000000000000000000000000000000000000..ebc95c78fb7df7b77898b324e88c13b1feeeaa57
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextMenusHaiku.cpp
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,437 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -261319,7 +261319,8 @@ index 0000000000000000000000000000000000000000..402dcbc24ebaf76ebacc31117308abc3
 +}
 +
 +// menus.onShown's info: what the menu was opened on (Firefox's OnShowData).
-+static String extensionMenuShownInfoHaiku(WebPageProxy& page, const WebExtensionMenuItemContextParameters& parameters, Ref<JSON::Array>&& menuIdentifiers)
++// Without access to the page: the items, the contexts and the view, as there.
++static String extensionMenuShownInfoHaiku(WebPageProxy& page, const WebExtensionMenuItemContextParameters& parameters, Ref<JSON::Array>&& menuIdentifiers, bool mayKnowPage)
 +{
 +    Ref info = JSON::Object::create();
 +    info->setArray("menuIds"_s, WTF::move(menuIdentifiers));
@@ -261336,23 +261337,25 @@ index 0000000000000000000000000000000000000000..402dcbc24ebaf76ebacc31117308abc3
 +            contexts->pushString(name);
 +    }
 +    info->setBoolean("editable"_s, parameters.editable);
-+    if (parameters.frameIdentifier)
-+        info->setDouble("frameId"_s, toWebAPI(*parameters.frameIdentifier));
-+    if (parameters.pageURL.isEmpty())
-+        info->setString("pageUrl"_s, page.pageLoadState().url().string());
-+    if (!parameters.frameURL.isEmpty())
-+        info->setString("frameUrl"_s, parameters.frameURL.string());
-+    if (!parameters.linkURL.isEmpty()) {
-+        info->setString("linkUrl"_s, parameters.linkURL.string());
-+        info->setString("linkText"_s, parameters.linkText.impl());
++    if (mayKnowPage) {
++        if (parameters.frameIdentifier)
++            info->setDouble("frameId"_s, toWebAPI(*parameters.frameIdentifier));
++        if (parameters.pageURL.isEmpty())
++            info->setString("pageUrl"_s, page.pageLoadState().url().string());
++        if (!parameters.frameURL.isEmpty())
++            info->setString("frameUrl"_s, parameters.frameURL.string());
++        if (!parameters.linkURL.isEmpty()) {
++            info->setString("linkUrl"_s, parameters.linkURL.string());
++            info->setString("linkText"_s, parameters.linkText.impl());
++        }
++        if (!parameters.sourceURL.isEmpty()) {
++            info->setString("srcUrl"_s, parameters.sourceURL.string());
++            info->setString("mediaType"_s, parameters.types.contains(WebExtensionMenuItemContextType::Image) ? "image"_s
++                : parameters.types.contains(WebExtensionMenuItemContextType::Audio) ? "audio"_s : "video"_s);
++        }
++        if (!parameters.selectionString.isEmpty())
++            info->setString("selectionText"_s, parameters.selectionString.impl());
 +    }
-+    if (!parameters.sourceURL.isEmpty()) {
-+        info->setString("srcUrl"_s, parameters.sourceURL.string());
-+        info->setString("mediaType"_s, parameters.types.contains(WebExtensionMenuItemContextType::Image) ? "image"_s
-+            : parameters.types.contains(WebExtensionMenuItemContextType::Audio) ? "audio"_s : "video"_s);
-+    }
-+    if (!parameters.selectionString.isEmpty())
-+        info->setString("selectionText"_s, parameters.selectionString.impl());
 +    static constexpr std::array<std::pair<WebExtensionMenuItemContextType, ASCIILiteral>, 5> browserNames { {
 +        { WebExtensionMenuItemContextType::Action, "action"_s }, { WebExtensionMenuItemContextType::PageAction, "page_action"_s },
 +        { WebExtensionMenuItemContextType::Tab, "tab"_s }, { WebExtensionMenuItemContextType::Bookmark, "bookmark"_s },
@@ -261363,7 +261366,7 @@ index 0000000000000000000000000000000000000000..402dcbc24ebaf76ebacc31117308abc3
 +            contexts->pushString(name);
 +    }
 +    info->setArray("contexts"_s, WTF::move(contexts));
-+    if (!parameters.pageURL.isEmpty())
++    if (mayKnowPage && !parameters.pageURL.isEmpty())
 +        info->setString("pageUrl"_s, parameters.pageURL.string());
 +    if (parameters.targetElementIdentifier)
 +        info->setDouble("targetElementId"_s, static_cast<double>(*parameters.targetElementIdentifier));
@@ -261437,7 +261440,13 @@ index 0000000000000000000000000000000000000000..402dcbc24ebaf76ebacc31117308abc3
 +        RefPtr tab = context->getTab(page.identifier());
 +        if (tab)
 +            parameters.tabIdentifier = tab->identifier();
-+        if (!context->hasPermission(parameters.frameURL, tab.get()) && (!tab || !isMainFrameHaiku(frame, &page) || !context->hasPermission(WebExtensionPermission::activeTab())))
++        // Its items need no access to the site, as in Chrome: they are drawn by
++        // the browser, and the extension learns what they were for when one is
++        // chosen. Until then it learns nothing about a page it has no access to.
++        bool mayKnowPage = context->hasPermission(parameters.frameURL, tab.get())
++            || (tab && isMainFrameHaiku(frame, &page) && context->hasPermission(WebExtensionPermission::activeTab()));
++        // In no tab: another extension's popup or sidebar, which is not its business.
++        if (!tab && !mayKnowPage)
 +            continue;
 +        if (hitTest) {
 +            if (!hitTest->absoluteImageURL.isEmpty()) {
@@ -261472,7 +261481,7 @@ index 0000000000000000000000000000000000000000..402dcbc24ebaf76ebacc31117308abc3
 +            menus.append({ context->uniqueIdentifier(), protect(context->extension())->displayShortName(), WTF::move(entries) });
 +        if (shown && context->hasPermission(WebExtensionPermission::menus())) {
 +            shown->append(context.get());
-+            context->fireMenusShownEventHaiku(extensionMenuShownInfoHaiku(page, parameters, WTF::move(shownIdentifiers)), tab ? std::optional { tab->parameters() } : std::nullopt);
++            context->fireMenusShownEventHaiku(extensionMenuShownInfoHaiku(page, parameters, WTF::move(shownIdentifiers), mayKnowPage), tab ? std::optional { tab->parameters() } : std::nullopt);
 +        }
 +    }
 +    return menus;
