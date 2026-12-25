@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] auth: a proxy's password is on trial from the time it is sent
+
+One message tries a new password for a proxy, the others wait for the
+verdict, for five seconds at most. Those began when the message was resumed,
+so a slow connection took part of them, and after a busy time the timeout
+ran before a refusal that was there to be read. The next message then went
+out with the same password.
+
+The five seconds start when the headers are written, the connection has 30,
+and the timeout has a lower priority than reading.
+
+A message that was resumed with an answer the proxy refused before the
+message started again ended with the 407, without a question. It starts again
+without a password now, and asks.
+
+---
+--- a/libsoup/auth/soup-auth-manager.c
++++ b/libsoup/auth/soup-auth-manager.c
+@@ -532,6 +532,8 @@
+ /* A proxy may say nothing about the password until the server answers, and may
+  * take its time to refuse one. */
+ #define PROXY_TRIAL_TIME 5000
++/* The connection to it may take longer, and the next one's would too. */
++#define PROXY_TRIAL_CONNECT_TIME 30000
+ 
+ static gboolean proxy_trial_timed_out (gpointer data);
+ 
+@@ -570,11 +572,19 @@
+ }
+ 
+ static void
+-proxy_trial_start (ProxyTrial *trial, SoupMessage *msg)
++proxy_trial_set_timeout (ProxyTrial *trial, guint interval)
+ {
+ 	proxy_trial_stop_timeout (trial);
++	trial->timeout = soup_add_timeout (trial->context, interval, proxy_trial_timed_out, trial);
++	/* After a busy time, an answer that is there already is read first. */
++	g_source_set_priority (trial->timeout, G_PRIORITY_LOW);
++}
++
++static void
++proxy_trial_start (ProxyTrial *trial, SoupMessage *msg)
++{
+ 	trial->trying = msg;
+-	trial->timeout = soup_add_timeout (trial->context, PROXY_TRIAL_TIME, proxy_trial_timed_out, trial);
++	proxy_trial_set_timeout (trial, PROXY_TRIAL_CONNECT_TIME);
+ }
+ 
+ /* Whether a message, or the one that a tunnel is for, still goes on. One that
+@@ -623,10 +633,14 @@
+ {
+ 	SoupSession *session;
+ 
++	SoupAuth *auth = soup_message_get_proxy_auth (msg);
++
+ 	session = g_object_steal_data (G_OBJECT (msg), "auth-msg-session");
+ 	if (!session)
+ 		return;
+ 
++	if (auth && !SOUP_IS_CONNECTION_AUTH (auth) && soup_auth_is_authenticated (auth))
++		g_object_set_data (G_OBJECT (msg), "proxy-answered", GINT_TO_POINTER (1));
+ 	soup_session_unpause_message (session, msg);
+ 	g_object_unref (session);
+ }
+@@ -988,6 +1002,22 @@
+ 	g_ptr_array_unref (waiting);
+ }
+ 
++/* The proxy has the password from now on. */
++static void
++proxy_answer_sent (SoupMessage *msg, gpointer manager)
++{
++        SoupAuthManagerPrivate *priv = soup_auth_manager_get_instance_private (manager);
++	SoupAuth *auth = soup_message_get_proxy_auth (msg);
++	ProxyTrial *trial;
++
++	if (!auth || SOUP_IS_CONNECTION_AUTH (auth))
++		return;
++
++	trial = get_proxy_trial (priv, auth);
++	if (trial->trying && (trial->trying == msg || trial->trying == g_object_get_data (G_OBJECT (msg), "proxy-original")))
++		proxy_trial_set_timeout (trial, PROXY_TRIAL_TIME);
++}
++
+ static void
+ proxy_answer_judged (SoupMessage *msg, gpointer manager)
+ {
+@@ -1075,13 +1105,15 @@
+ {
+         SoupAuthManagerPrivate *priv = soup_auth_manager_get_instance_private (manager);
+ 	SoupAuth *auth;
++	gboolean answered = g_object_steal_data (G_OBJECT (msg), "proxy-answered") != NULL;
+ 
+         g_mutex_lock (&priv->mutex);
+ 
+ 	/* The one of proxy_auth_got_headers (). The header is written when the
+-	 * message starts again. */
++	 * message starts again. If the proxy refused the answer since @msg was
++	 * resumed with it, @msg starts without one and asks again. */
+ 	auth = soup_message_get_proxy_auth (msg);
+-	if (auth && soup_auth_is_ready (auth, msg))
++	if (auth && (soup_auth_is_ready (auth, msg) || (answered && !soup_auth_is_cancelled (auth))))
+ 		soup_session_requeue_message (priv->session, msg);
+ 
+         g_mutex_unlock (&priv->mutex);
+@@ -1139,6 +1171,8 @@
+ 		msg, "got_body", SOUP_STATUS_UNAUTHORIZED,
+ 		G_CALLBACK (auth_got_body), manager);
+ 
++	g_signal_connect (msg, "wrote-headers",
++			  G_CALLBACK (proxy_answer_sent), manager);
+ 	g_signal_connect (msg, "got-headers",
+ 			  G_CALLBACK (proxy_answer_judged), manager);
+ 	soup_message_add_status_code_handler (
