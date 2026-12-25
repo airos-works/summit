@@ -183458,7 +183458,7 @@ index 1d9d9e54e11c9558c58fb1f1c4bd73967bb806be..009034b6941bc390de892280dbb4cef8
  
      StorageAreaIdentifier connectToLocalStorageArea(IPC::Connection::UniqueID, StorageAreaMapIdentifier, const WebCore::ClientOrigin&, Ref<WorkQueue>&&);
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
-index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668bd5856f0 100644
+index dca9250da60d348e71831029ad006ed1b4e61bf0..d861293821266518c349e10aee79a3f552ad62b6 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 @@ -25,6 +25,12 @@
@@ -183490,7 +183490,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
  #include <WebCore/SWRegistrationDatabase.h>
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/ServiceWorkerContextData.h>
-@@ -275,11 +283,75 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
+@@ -275,10 +283,80 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
  #endif
  
          IDBStorageManager::createVersionDirectoryIfNeeded(protectedThis->m_customIDBStoragePath);
@@ -183513,9 +183513,9 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
 +            });
 +        }
 +#endif
-     });
- }
- 
++    });
++}
++
 +#if USE(SUMMIT)
 +static void appendIfLogIsLeftOverSummit(Vector<String>& databases, String&& path)
 +{
@@ -183528,6 +183528,8 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
 +// deleted since. A database's next use empties its log; this does it for the others.
 +// One site or one database per turn of the queue, and a rest for the disk after each
 +// database: what pages ask for goes in between.
++// Folders of sites that keep nothing go too. A deletion leaves the folder of a site
++// that is open at that time.
 +void NetworkStorageManager::emptyLeftOverLogsSummit(Vector<String>&& topOrigins, Vector<String>&& databases)
 +{
 +    assertIsCurrent(workQueue());
@@ -183544,7 +183546,11 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
 +        if (database.open(databases.takeLast(), WebCore::SQLiteDatabase::OpenMode::ReadWrite))
 +            database.close();
 +    } else if (!topOrigins.isEmpty()) {
-+        forEachClientOriginDirectoryUnderTopOrigin(topOrigins.takeLast(), [&databases](const String& directory) {
++        forEachClientOriginDirectoryUnderTopOrigin(topOrigins.takeLast(), [this, &databases](const String& directory) {
++            if (auto origin = WebCore::StorageUtilities::readOriginFromFile(originFilePath(directory)); origin && !m_originStorageManagers.contains(*origin)) {
++                originStorageManager(*origin, ShouldWriteOriginFile::No, ShouldUpdateOriginAccessTime::No);
++                removeOriginStorageManagerIfPossible(*origin);
++            }
 +            String localStorage = FileSystem::pathByAppendingComponent(directory, "LocalStorage"_s);
 +            appendIfLogIsLeftOverSummit(databases, FileSystem::pathByAppendingComponent(localStorage, "localstorage.sqlite3"_s));
 +            String indexedDB = FileSystem::pathByAppendingComponent(directory, "IndexedDB"_s);
@@ -183559,14 +183565,13 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
 +    workQueue().dispatchAfter(rest, [weakThis = ThreadSafeWeakPtr { *this }, topOrigins = crossThreadCopy(WTF::move(topOrigins)), databases = crossThreadCopy(WTF::move(databases))]() mutable {
 +        if (RefPtr protectedThis = weakThis)
 +            protectedThis->emptyLeftOverLogsSummit(WTF::move(topOrigins), WTF::move(databases));
-+    });
-+}
+     });
+ }
 +#endif
-+
+ 
  NetworkStorageManager::~NetworkStorageManager()
  {
-     ASSERT(RunLoop::isMain());
-@@ -810,7 +882,12 @@ CheckedRef<OriginStorageManager> NetworkStorageManager::originStorageManager(con
+@@ -810,7 +888,12 @@ CheckedRef<OriginStorageManager> NetworkStorageManager::originStorageManager(con
  
      CheckedRef originStorageManager = *m_originStorageManagers.ensure(origin, [&] {
          auto originDirectory = originDirectoryPath(m_path, origin, m_salt);
@@ -183579,7 +183584,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
          auto idbStoragePath = IDBStorageManager::idbStorageOriginDirectory(m_customIDBStoragePath, origin);
          auto cacheStoragePath = CacheStorageManager::cacheStorageOriginDirectory(m_customCacheStoragePath, origin);
          CacheStorageManager::copySaltFileToOriginDirectory(m_customCacheStoragePath, cacheStoragePath);
-@@ -1571,6 +1648,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+@@ -1571,6 +1654,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
      });
  }
  
@@ -183902,7 +183907,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
  void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
  {
      ASSERT(RunLoop::isMain());
-@@ -1633,8 +2026,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
+@@ -1633,8 +2032,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -183917,7 +183922,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..b7c16c7675187fe86e71f1d77c9f1668
          }
      }, WTF::move(completionHandler));
  }
-@@ -1694,9 +2092,24 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+@@ -1694,9 +2098,24 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
  
      workQueue().dispatch([this, protectedThis = Ref { *this }, completionHandler = WTF::move(completionHandler)]() mutable {
          assertIsCurrent(workQueue());
