@@ -6379,7 +6379,7 @@ static std::string PageOrigin(const Tab& tab)
 {
     std::string origin;
     if (tab.showsPage()) {
-        if (GUri* parsed = g_uri_parse(tab.url().c_str(), G_URI_FLAGS_NONE, nullptr)) {
+        if (GUri* parsed = g_uri_parse(summit::AnswerAddress(tab.url()).c_str(), G_URI_FLAGS_NONE, nullptr)) {
             origin = std::string(g_uri_get_scheme(parsed)) + "://" + (g_uri_get_host(parsed) ? g_uri_get_host(parsed) : "");
             if (g_uri_get_port(parsed) > 0)
                 origin += ":" + std::to_string(g_uri_get_port(parsed));
@@ -8504,6 +8504,12 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             + webkit_website_data_access_permission_request_get_requesting_domain(access);
     } else
         origin = PageOrigin(tab);
+    // A page without an origin is asked about each time; notifications are
+    // an origin's.
+    if (origin.empty() && std::find(permissions.begin(), permissions.end(), "notifications") != permissions.end()) {
+        webkit_permission_request_deny(request);
+        return;
+    }
 
     // Saved answers (Profile::sitePermissions, as air/OS and Android keep
     // them); answers given for a time lapse (#344).
@@ -8573,7 +8579,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
     prompt->origin = origin;
     prompt->unrecorded = tab.unrecorded();
     prompt->permissions = permissions;
-    prompt->site = summit::ShortAddress(origin);
+    prompt->site = origin.empty() ? "this page" : summit::ShortAddress(origin);
     if (WEBKIT_IS_WEBSITE_DATA_ACCESS_PERMISSION_REQUEST(request)) {
         // As air/OS and Windows ask it.
         auto* access = WEBKIT_WEBSITE_DATA_ACCESS_PERMISSION_REQUEST(request);
@@ -8584,7 +8590,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             + site + ".";
     }
     const auto& saveable = summit::SitePermissionNames();
-    prompt->rememberable = !tab.unrecorded() && std::all_of(permissions.begin(), permissions.end(), [&](const std::string& permission) {
+    prompt->rememberable = !tab.unrecorded() && !origin.empty() && std::all_of(permissions.begin(), permissions.end(), [&](const std::string& permission) {
         return std::find(saveable.begin(), saveable.end(), permission) != saveable.end();
     });
     PermissionPrompt* raw = prompt.get();

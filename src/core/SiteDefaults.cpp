@@ -2,6 +2,7 @@
 
 #include "Address.h"
 #include "Protocol.h"
+#include <algorithm>
 
 namespace summit {
 
@@ -36,6 +37,19 @@ NotificationAnswer AnswerNotificationRequest(const std::map<std::string, std::ma
         if (const auto answer = kind->second.find(origin); answer != kind->second.end())
             return answer->second ? NotificationAnswer::Allow : NotificationAnswer::Deny;
     return blockRequests ? NotificationAnswer::Deny : NotificationAnswer::Ask;
+}
+
+std::string AnswerAddress(std::string_view url)
+{
+    auto starts = [&](std::string_view scheme) {
+        return url.size() >= scheme.size() && std::equal(scheme.begin(), scheme.end(), url.begin(),
+            [](char a, char b) { return a == (b >= 'A' && b <= 'Z' ? b + 32 : b); });
+    };
+    if (starts("blob:")) {
+        url.remove_prefix(5);
+        return starts("https://") || starts("http://") ? std::string(url) : std::string();
+    }
+    return starts("about:") || starts("data:") || starts("javascript:") ? std::string() : std::string(url);
 }
 
 std::string AutoplayFor(const std::map<std::string, std::map<std::string, bool>>& sitePermissions,

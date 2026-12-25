@@ -175,6 +175,12 @@ int main()
         profile.sitePermissions.erase("autoplay");
     }
 
+    // Whose saved answers a page has.
+    Expect(AnswerAddress("https://a.test:8443/x") == "https://a.test:8443/x" && AnswerAddress("blob:https://a.test/1-2") == "https://a.test/1-2"
+        && AnswerAddress("BLOB:http://a.test/1-2") == "http://a.test/1-2" && AnswerAddress("file:///x.html") == "file:///x.html", "answers: an origin");
+    for (const char* url : { "", "about:blank", "data:text/html,x", "blob:null/1-2", "blob:", "blob:file:///1-2", "blob:blob:https://a.test/1" })
+        Expect(AnswerAddress(url).empty(), url);
+
     // The profile keeps all of it.
     profile.blockNotificationRequests = profile.startUnloaded = true;
     profile.startPages = { "https://a.test/", "https://b.test/" };

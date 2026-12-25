@@ -23,6 +23,12 @@ enum class NotificationAnswer { Allow, Deny, Ask };
 NotificationAnswer AnswerNotificationRequest(const std::map<std::string, std::map<std::string, bool>>& sitePermissions,
     const std::string& origin, bool blockRequests);
 
+// The address whose origin the saved answers of the page at url go by: the
+// page that made a blob: address. Empty when url names no origin (about:,
+// data:, a blob of a sandboxed page); such a page has no saved answers and
+// none are saved for it.
+std::string AnswerAddress(std::string_view url);
+
 // Whether media may start by themselves on the page at url, in Profile::
 // autoplay's values: the site's saved answer ("allow" or "block"), else
 // byDefault. A private page keeps only refusals (#463); a Tor page has no
