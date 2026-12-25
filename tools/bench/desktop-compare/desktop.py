@@ -50,12 +50,17 @@ class Browser:
 
     def __init__(self, name, command, folders, package):
         self.name, self.command, self.folders, self.package = name, command, folders, package
+        self.engine = None  # the build ID that its processes must show, see check_engine
 
     def prepare(self, home):
         """A new profile whose first-run setup is done, and nothing else in it."""
 
 
 class Summit(Browser):
+    def __init__(self, *arguments):
+        super().__init__(*arguments)
+        self.engine = build_id(f'{self.folders[0]}/lib/{ENGINE}')
+
     def prepare(self, home):
         write(f'{home}/.config/summit/profile.json', {'version': 1, 'tabs': [], 'selected': 0, 'bookmarks': [], 'history': [], 'setupDone': True})
 
@@ -72,22 +77,83 @@ class Ardia(Browser):
         write(f'{data}/session.json', {'version': 12, 'settings': {'openLinksInLittleArdia': False}})
 
 
-BROWSERS = {
-    'summit': Summit('summit', ['/usr/bin/summit'], ['/opt/summit'], ['summit-browser', 'summit-browser-gnome']),
-    'ardia': Ardia('ardia', ['/usr/bin/ardia'], ['/usr/lib/ardia'], ['ardia']),
-}
-
-
 def browser(name):
-    """summit, ardia, or summit@NAME: Summit with the files of /overlay/NAME laid over a copy of /opt/summit."""
+    """summit, ardia, or summit@NAME: Summit with the files of /overlay/NAME laid over a copy of /opt/summit. install()
+    puts that copy at /opt/summit for the start."""
     base, _, overlay = name.partition('@')
+    if name == 'ardia':
+        return Ardia('ardia', ['/usr/bin/ardia'], ['/usr/lib/ardia'], ['ardia'])
     if not overlay:
-        return BROWSERS[name]
+        return Summit('summit', ['/usr/bin/summit'], ['/opt/summit'], ['summit-browser', 'summit-browser-gnome'])
     folder = f'/opt/summit-{overlay}'
     if not os.path.isdir(folder):
+        install(None)
         subprocess.run(['cp', '-a', '/opt/summit', folder], check=True)
         subprocess.run(['cp', '-a', f'/overlay/{overlay}/.', folder], check=True)
-    return Summit(name, [f'{folder}/bin/summit'], [folder], [])
+    return Summit(name, ['/opt/summit/bin/summit'], [folder], [])
+
+
+# ----------------------------------------------------- which build really runs
+
+ENGINE = 'libWPEWebKit-2.0.so.1'
+PROCESSES = ('summit-gnome', 'summit-kde', 'WPENetworkProcess', 'WPEWebProcess', 'WPEGPUProcess')
+installed = '/opt/summit'
+
+
+def install(browser):
+    """Makes /opt/summit the browser's own folder. The interface finds its libraries (RUNPATH) and the engine its
+    processes under /opt/summit, whatever folder the command is in: a copy elsewhere would run the image's engine."""
+    global installed
+    folder = browser.folders[0] if browser and browser.name.startswith('summit@') else '/opt/summit'
+    if folder == installed:
+        return
+    if installed != '/opt/summit':
+        subprocess.run(['umount', '/opt/summit'], check=True)
+        installed = '/opt/summit'
+    if folder != installed:
+        subprocess.run(['mount', '--bind', folder, '/opt/summit'], check=True)
+        installed = folder
+
+
+def build_id(path):
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(1 << 20)
+    except OSError:
+        return None
+    at = head.find(b'\x04\0\0\0\x14\0\0\0\x03\0\0\0GNU\0')
+    return head[at + 16:at + 36].hex() if at >= 0 else None
+
+
+def engines():
+    """[(process, build ID of the engine it has mapped, or None)] of every Summit process, from /proc/PID/maps. The ID is
+    read from the mapped file itself (map_files), so it holds for a sandbox with paths of its own too."""
+    found = []
+    for pid in filter(str.isdigit, os.listdir('/proc')):
+        name = next((n for n in PROCESSES if n[:15] == read(f'/proc/{pid}/comm').strip()), None)
+        if name:
+            first = next((line.split() for line in read(f'/proc/{pid}/maps').splitlines() if ENGINE in line), None)
+            found.append((name, build_id(f'/proc/{pid}/map_files/{first[0]}') if first else None))
+    return found
+
+
+class WrongEngine(Exception):
+    """The figures would be another build's: ends the whole measurement."""
+
+
+def check_engine(browser):
+    """Stops when a process of the running Summit has another engine than the browser's own; returns {process: build ID}."""
+    if not browser.engine:
+        return None
+    for _ in range(20):  # a process that just starts has not mapped it yet
+        found = engines()
+        if all(identifier for _, identifier in found):
+            break
+        time.sleep(0.1)
+    names = {name for name, _ in found}
+    if any(identifier != browser.engine for _, identifier in found) or not {'WPENetworkProcess', 'WPEWebProcess'} < names:
+        raise WrongEngine(f'{browser.name} should run the engine {browser.engine}, but these run: {found}')
+    return {name: browser.engine for name in sorted(names)}
 
 
 # -------------------------------------------------------------- the desktop
@@ -259,6 +325,7 @@ xwayland disable
 
     def run(self, browser, *arguments):
         """Runs the browser's command; returns the moment before."""
+        install(browser)
         t = now()
         process = as_user([*browser.command, *arguments], self.env, stdin=subprocess.DEVNULL, stdout=self.log,
                           stderr=self.log, start_new_session=True)

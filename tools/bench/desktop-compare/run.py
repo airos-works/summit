@@ -28,8 +28,12 @@ are in /kit (see Measurement in measure.py).
 --gpu nvidia passes the NVIDIA card and the driver libraries of --nvidia-root (the host's) to the container, --gpu dri a Mesa card
 (/dev/dri), --gpu none draws everything with llvmpipe. --overlay NAME=DIR (files laid over
 /opt/summit) tests another build of Summit than the image's; --browsers summit runs it alone, --browsers
-summit,summit@NAME the package against an overlay, alternating. --env SUMMIT_SHELL=kde measures Summit's KDE interface
-(an image with summit-browser-kde and qt6-wayland as well); the report says which program ran.
+summit,summit@NAME the package against an overlay, alternating. Every start reads from /proc/PID/maps which engine the
+interface, network, web and GPU processes have, and writes the build ID ("engine" in samples.jsonl, first lines of the
+report). The run ends when it is not the overlay's, not the one of --expect BROWSER=BUILDID, or the same in two
+browsers; --same-engine allows the last, to compare a switch in an overlay's own bin/summit. --env SUMMIT_SHELL=kde
+measures Summit's KDE interface (an image with summit-browser-kde and qt6-wayland as well); the report says which
+program ran.
 """
 import argparse
 import glob
@@ -74,6 +78,8 @@ def main():
     parser.add_argument('--nvidia-root', type=pathlib.Path, default='/', help='where the NVIDIA user-space driver is')
     parser.add_argument('--size', default='1280x800')
     parser.add_argument('--overlay', action='append', default=[], metavar='NAME=DIR', help='files for /opt/summit, as browser summit@NAME')
+    parser.add_argument('--expect', action='append', default=[], metavar='BROWSER=BUILDID', help='stop unless this browser has this engine (from 8 digits on)')
+    parser.add_argument('--same-engine', action='store_true', help='two browsers may have the same engine: a switch is compared')
     parser.add_argument('--speedometer', type=pathlib.Path, help='a pristine Speedometer 3.1 checkout')
     parser.add_argument('--env', action='append', default=[], help='environment for the measurement')
     args = parser.parse_args()
@@ -113,6 +119,10 @@ def main():
         command += [args.image, 'python3', '-Bu', '/kit/measure.py', args.what, '--browsers', args.browsers, '--rounds', str(args.rounds),
                     '--size', args.size, '--max-others', str(args.max_others), '--repeats', str(args.repeats),
                     '--quiet-wait', str(args.quiet_wait)]
+        for pair in args.expect:
+            command += ['--expect', pair]
+        if args.same_engine:
+            command += ['--same-engine']
         if args.gpu == 'none':  # sway's GLES renderer needs a card
             command += ['--renderer', 'pixman']
     return subprocess.run(command).returncode

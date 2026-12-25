@@ -25,7 +25,7 @@ def load(folders):
     for number, folder in enumerate(folders):
         for line in (pathlib.Path(folder) / 'samples.jsonl').read_text().splitlines():
             s = json.loads(line)
-            if s['what'] in ('conditions', 'program'):
+            if s['what'] in ('conditions', 'program', 'engine'):
                 conditions.append(s)
             elif s['what'] == 'failed':
                 failed.append(s['why'])
@@ -51,6 +51,9 @@ def main(folders):
     for c in conditions:
         if c['what'] == 'program':
             print(f"{c['browser']} ran {', '.join(c['program'])}")
+            continue
+        if c['what'] == 'engine':
+            print(f"{c['browser']}: engine {c['engine']} in {', '.join(c['processes'])}")
             continue
         print(f"{c['date']}: {', '.join(c['versions'])}; {c['size']}, {c['cpus']} CPUs")
     names = list(dict.fromkeys(b for by in values.values() for b in by))

@@ -51,10 +51,25 @@ class Measurement:
         self.screen = self.desk.screen
         self.browsers = [D.browser(name) for name in args.browsers.split(',')]
         self.samples, self.name, self.turn = [], '-', -1
+        self.engines = {}
+        self.check_builds()
         versions = subprocess.run(['dpkg-query', '-W', '-f', '${Package} ${Version}\n', 'summit-browser', 'ardia', 'sway'],
                                   capture_output=True, text=True).stdout.split('\n')
         self.write([{'what': 'conditions', 'value': None, 'date': time.strftime('%Y-%m-%d'), 'versions': [v for v in versions if v],
                      'size': args.size, 'cpus': len(os.sched_getaffinity(0)), 'kernel': os.uname().release}])
+
+    def check_builds(self):
+        """Before anything is measured: every Summit has an engine with a build ID, the one of --expect, and no two the
+        same engine unless --same-engine says that a switch is compared."""
+        ids = {b.name: b.engine for b in self.browsers if b.name.startswith('summit')}
+        for pair in getattr(self.args, 'expect', None) or []:
+            name, wanted = pair.split('=', 1)
+            if len(wanted) < 8 or not (ids.get(name) or '').startswith(wanted):
+                raise D.WrongEngine(f'{name} has the engine {ids.get(name)}, not {wanted}')
+        if None in ids.values():
+            raise D.WrongEngine(f'an engine without a build ID: {ids}')
+        if len(set(ids.values())) < len(ids) and not getattr(self.args, 'same_engine', False):
+            raise D.WrongEngine(f'the same engine more than once (--same-engine, if a switch is compared): {ids}')
 
     def write(self, samples):
         for s in samples:
@@ -116,7 +131,15 @@ class Measurement:
         page = self.screen.color(fixtures.color(1), t, 60)
         if not page:
             self.fail('page 1 never came on the screen')
+        self.note_engine(browser)
         return window['t'] - t, page - t
+
+    def note_engine(self, browser):
+        """Which engine the processes have now: checked at every start, written when it is new."""
+        found = D.check_engine(browser)
+        if found and not set(found) <= set(self.engines.get(browser.name, {})):
+            self.engines[browser.name] = {**self.engines.get(browser.name, {}), **found}
+            self.write([{'what': 'engine', 'value': None, 'browser': browser.name, 'engine': browser.engine, 'processes': sorted(self.engines[browser.name])}])
 
     def template(self, browser):
         folder = f'{TEMPLATES}/{browser.name}'
@@ -171,6 +194,7 @@ class Measurement:
         self.add('start.page', page)
         time.sleep(5)
         self.actions(browser)
+        self.note_engine(browser)
         t = D.now()
         clean = self.desk.stop()
         self.add('quit', self.desk.ended - t, clean=clean)
@@ -314,6 +338,8 @@ def main():
     parser.add_argument('--max-others', type=float, default=25)
     parser.add_argument('--quiet-wait', type=float, default=1)
     parser.add_argument('--repeats', type=int, default=10)
+    parser.add_argument('--expect', action='append', default=[], metavar='BROWSER=BUILDID')
+    parser.add_argument('--same-engine', action='store_true')
     parser.add_argument('--warm-up', type=float, default=90,
                         help='seconds the first start of a new profile runs on: both prepare their filter lists then')
     args = parser.parse_args()
