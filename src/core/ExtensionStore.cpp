@@ -4,6 +4,12 @@
 #include <vector>
 
 namespace summit {
+std::string ChromePackageURL(const std::string& identifier)
+{
+    return std::string("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=") + kChromeStoreVersion
+        + "&acceptformat=crx3&x=id%3D" + identifier + "%26uc";
+}
+
 std::optional<ExtensionStoreItem> ParseExtensionStoreURL(std::string_view input)
 {
     const std::string url = Trim(input);
@@ -73,7 +79,7 @@ std::optional<ExtensionStoreItem> ParseExtensionStoreURL(std::string_view input)
         if (!at || !std::all_of(parts.begin() + at + 1, parts.end(), validSlug)) return {};
         const auto& id = parts[at];
         return ExtensionStoreItem { ExtensionStoreItem::Store::Chrome, id,
-            "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=130.0&acceptformat=crx3&x=id%3D" + id + "%26uc" };
+            ChromePackageURL(id) };
     }
     if (host == "addons.mozilla.org") {
         // [LOCALE/]firefox/addon/SLUG, Firefox for Android's android/addon/SLUG

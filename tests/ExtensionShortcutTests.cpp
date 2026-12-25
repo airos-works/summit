@@ -97,7 +97,7 @@ int main()
     CHECK(CompareExtensionVersions("4.9.110", "4.9.99") > 0 && CompareExtensionVersions("1.62.0", "1.62") == 0);
     CHECK(CompareExtensionVersions("1.0a1", "1.0") < 0 && CompareExtensionVersions("2", "10") < 0);
     CHECK(CompareExtensionVersions("1.2.3", "1.2.3") == 0 && CompareExtensionVersions("1.10", "1.9") > 0);
-    CHECK(ChromeUpdateCheckURL(chrome) == "https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=130.0&x=id%3D" + chrome + "%26uc");
+    CHECK(ChromeUpdateCheckURL(chrome) == "https://clients2.google.com/service/update2/crx?response=updatecheck&acceptformat=crx3&prodversion=140.0&x=id%3D" + chrome + "%26uc");
     const std::string response = "<?xml version='1.0' encoding='UTF-8'?><gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>"
         "<app appid='other' status='ok'><updatecheck status='ok' version='9'/></app>"
         "<app appid='" + chrome + "' status='ok'><updatecheck codebase='https://clients2.googleusercontent.com/crx/blobs/x.crx' "

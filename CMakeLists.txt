@@ -145,6 +145,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME summit_linux_worlds COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_linux_worlds.py)
     add_test(NAME summit_windows_sessions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_windows_sessions.py)
     add_test(NAME summit_android_network COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_android_network.py)
+    # The store hears the Chrome version extensions see (#1045).
+    add_test(NAME summit_chrome_version COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_chrome_version.py)
     add_test(NAME summit_airos_build_list COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_airos_build_list.py)
     add_test(NAME summit_own_requests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_requests.py)
     # It runs the Android build script, which is for Linux.

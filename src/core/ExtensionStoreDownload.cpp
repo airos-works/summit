@@ -292,9 +292,7 @@ void CheckExtensionStoreUpdate(ExtensionUpdateCheck& check, const ExtensionCatal
     }
     const bool chrome = check.source == "chrome";
     ExtensionStoreItem item { chrome ? ExtensionStoreItem::Store::Chrome : ExtensionStoreItem::Store::Firefox, check.identifier,
-        chrome ? "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=130.0&acceptformat=crx3&x=id%3D"
-                + check.identifier + "%26uc"
-               : FirefoxAddonURL(check.identifier) };
+        chrome ? ChromePackageURL(check.identifier) : FirefoxAddonURL(check.identifier) };
     check.package = DownloadStoreExtension(item, downloadRoot, catalog, cancelled, expected, error);
     if (!check.package)
         check.error = error.empty() ? "the new version could not be downloaded" : error;

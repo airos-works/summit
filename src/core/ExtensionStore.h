@@ -14,6 +14,13 @@ struct ExtensionStoreItem {
 };
 // Only extension detail pages on the two official HTTPS stores are accepted.
 std::optional<ExtensionStoreItem> ParseExtensionStoreURL(std::string_view);
+// The Chrome version Summit names to the store: the one its extensions see in
+// their user agent (extensionPageUserAgent() in the engine). For an extension
+// whose minimum_chrome_version is higher the store answers 204 without a
+// package, and its update check offers nothing.
+inline constexpr const char* kChromeStoreVersion = "140.0";
+// The address of an item's current package.
+std::string ChromePackageURL(const std::string& identifier);
 // The text of one of Mozilla's translated fields (a string, or one per
 // language with "_default" naming the add-on's own language).
 std::string FirefoxTranslatedText(const nlohmann::json& field);
