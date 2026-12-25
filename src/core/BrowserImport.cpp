@@ -414,6 +414,7 @@ Folders Folders::Here()
     folders.home.clear();
 #else
     folders.config = get("XDG_CONFIG_HOME");
+    folders.data = get("XDG_DATA_HOME");
     if (folders.config.empty() && !folders.home.empty()) folders.config = folders.home / ".config";
 #endif
 #endif
@@ -487,6 +488,21 @@ std::vector<Source> FindSources(const Folders& folders)
             add({name, F, "", "", "", "", "", ""}, folders.settings / place, "");
         add({"Falkon", Family::Falkon, "", "", "", "", "", ""}, folders.settings / "falkon", "");
     }
+    // Ardia keeps one session for all its spaces. Only check file names
+    // here, since the user has not chosen a browser or any data yet.
+    const auto ardia = [&](const fs::path& folder) {
+        if (!Mine(folder)) return;
+        Source source;
+        source.browser = "Ardia";
+        source.profile = "All spaces";
+        source.family = Family::Ardia;
+        source.folder = folder;
+        if (Has(folder, "session.db") || Has(folder, "session.json")) source.kinds |= OpenTabs;
+        if (source.kinds) found.push_back(std::move(source));
+    };
+    if (!folders.data.empty()) ardia(folders.data / "ardia-gpui");
+    else if (!folders.home.empty()) ardia(folders.home / ".local/share/ardia-gpui");
+    if (!folders.local.empty()) ardia(folders.local / "Ardia");
     // Two rows must not read the same.
     std::set<std::string> labels;
     for (auto& source : found) {
@@ -508,7 +524,8 @@ Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers)
     }
     if (source.family == Family::Chromium) ReadChromium(job, kinds);
     else if (source.family == Family::Firefox) ReadFirefox(job, kinds);
-    else ReadFalkon(job, kinds);
+    else if (source.family == Family::Falkon) ReadFalkon(job, kinds);
+    else if (source.family == Family::Ardia && (kinds & OpenTabs)) ReadArdiaTabs(job);
     size_t tabs = 0;
     for (auto& window : out.windows) {
         if (tabs + window.tabs.size() > kMaxTabs) window.tabs.resize(kMaxTabs - tabs);

@@ -1222,7 +1222,7 @@ device and reads what the user chose to bring. Its header says how a window
 uses it; bookmarks and history stay with `BookmarkIO`.
 
 - **Where it looks**: Chrome, Chromium, Brave, Edge, Vivaldi, Opera and
-  Helium, Firefox, LibreWolf, Zen, Floorp and Waterfox, and Falkon. On Linux in
+  Helium, Firefox, LibreWolf, Zen, Floorp, Waterfox, Falkon and Ardia. On Linux in
   the usual folders and in Flatpak's and Snap's, on Windows under `%LOCALAPPDATA%` and
   `%APPDATA%`, on air/OS and Haiku in `~/config/settings` (`Mozilla/*`,
   `falkon`). Only profiles that belong to the current user, and only names and
@@ -1240,6 +1240,15 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   bookmark folders by workspace. A bookmark uses the pin's original address
   and its custom name. Nested folders stay together. Split views become
   separate bookmarks. Choose this without Open Tabs to keep the pages closed.
+- **Ardia** (#1160, `src/core/BrowserImportArdia.cpp`) appears as “Ardia —
+  All spaces”. Summit looks for `ardia-gpui` under `$XDG_DATA_HOME` or
+  `~/.local/share` on Linux, and `%LOCALAPPDATA%\Ardia` on Windows.
+  Open Tabs reads a private copy of the current `session.db`, including its
+  write-ahead log. It reads `session.json` only when the database is absent.
+  Each nonempty space of a regular window gets a window in Summit with its
+  pages in order, active tab, pins and custom names. The visible space comes
+  first. Private windows, previews, closed tabs and non-web pages stay out.
+  Separate website storage, tab groups and split layouts do not transfer.
 - **Arc** (#827, Windows; `src/core/BrowserImportArc.cpp`) is a Chromium, but its
   favorites, pinned tabs and folders are in `StorableSidebar.json` beside its
   `User Data`, for all profiles. They come as bookmarks, a folder for each space,

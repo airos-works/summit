@@ -51,6 +51,8 @@ void ReadChromium(Job& job, uint32_t kinds);
 void ReadChromiumCookies(Job& job);
 void ReadFirefox(Job& job, uint32_t kinds);
 void ReadFalkon(Job& job, uint32_t kinds);
+bool ParseArdiaSession(std::string_view, std::vector<Window>&);
+void ReadArdiaTabs(Job&);
 // What a browser's own files say of its search engine: the address with %s,
 // or `known`, one of Summit's ids. Nothing when it has no name.
 struct EngineEntry {

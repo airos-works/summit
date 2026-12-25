@@ -61,6 +61,7 @@ void Sessions(std::string_view input)
     importing::ParseFirefoxSession(input, windows);
     // Exercise the Zen reader directly so mutations reach its JSON fields.
     importing::ParseZenSidebar(input);
+    importing::ParseArdiaSession(input, windows);
     importing::ParseFalkonSession(input, windows);
     constexpr size_t kSize = 4096;
     if (auto block = importing::DecodeLz4(input, kSize); block && block->size() > kSize)

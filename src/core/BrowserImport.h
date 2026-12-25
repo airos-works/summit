@@ -39,7 +39,7 @@ enum Kind : uint32_t { Passwords = 1, Cookies = 2, OpenTabs = 4, BookmarksAndHis
 // "Passwords", "Cookies (stay signed in)", "Open tabs", "Bookmarks and history".
 const char* KindName(Kind kind);
 
-enum class Family { Chromium, Firefox, Falkon };
+enum class Family { Chromium, Firefox, Falkon, Ardia };
 
 struct Source {
     std::string browser;  // "Google Chrome"
@@ -67,10 +67,10 @@ struct Folders {
     std::filesystem::path config;  // Linux: $XDG_CONFIG_HOME or ~/.config
     std::filesystem::path settings; // air/OS and Haiku: ~/config/settings
     std::filesystem::path local, roaming; // Windows: %LOCALAPPDATA%, %APPDATA%
+    std::filesystem::path data {}; // Linux: $XDG_DATA_HOME or ~/.local/share
     static Folders Here();
 };
-// The profiles of Chromium family browsers, Firefox family browsers and
-// Falkon that belong to this user, in a fixed order of browsers.
+// This user's browser profiles, in a fixed order of browsers.
 std::vector<Source> FindSources(const Folders& folders = Folders::Here());
 
 struct Helpers {
