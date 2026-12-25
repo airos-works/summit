@@ -6,6 +6,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "Browser.h"
+#include "Certificates.h"
 #include "Downloads.h"
 #include "MainThread.h"
 #include "PanelDialog.h"
@@ -127,34 +128,14 @@ std::wstring fingerprintOf(const CERT_CONTEXT& certificate)
     return text;
 }
 
-std::vector<std::vector<BYTE>> chainOf(const Tab& tab)
+CertificateChain chainOf(const Tab& tab)
 {
-    std::vector<std::vector<BYTE>> chain;
-    if (!tab.page || tab.failed) return chain;
-    const auto list = adopt(WKSummitCopyCertificateChain(tab.page));
-    for (size_t i = 0; i < WKArrayGetSize(list.get()); ++i) {
-        // The engine has them as PEM.
-        const auto data = static_cast<WKDataRef>(WKArrayGetItemAtIndex(list.get(), i));
-        const auto* text = reinterpret_cast<const char*>(WKDataGetBytes(data));
-        const auto length = DWORD(WKDataGetSize(data));
-        std::vector<BYTE> bytes;
-        DWORD size = 0;
-        if (length && CryptStringToBinaryA(text, length, CRYPT_STRING_BASE64HEADER, nullptr, &size, nullptr, nullptr)) {
-            bytes.resize(size);
-            if (CryptStringToBinaryA(text, length, CRYPT_STRING_BASE64HEADER, bytes.data(), &size, nullptr, nullptr)) bytes.resize(size);
-            else bytes.clear();
-        }
-        // One that cannot be read counts as none at all: the others would
-        // stand in its place.
-        if (bytes.empty()) return {};
-        chain.push_back(std::move(bytes));
-    }
-    return chain;
+    return tab.page && !tab.failed ? certificateChain(adopt(WKSummitCopyCertificateChain(tab.page)).get()) : CertificateChain {};
 }
 
-std::wstring certificateText(const Tab& tab, const std::vector<std::vector<BYTE>>& chain)
+std::wstring certificateText(const std::string& url, const CertificateChain& chain)
 {
-    std::wstring text = L"Page: " + wide(DisplayText(tab.arrivedURL(), 2000)) + L"\r\n\r\n";
+    std::wstring text = L"Page: " + wide(DisplayText(url, 2000)) + L"\r\n\r\n";
     for (size_t i = 0; i < chain.size(); ++i) {
         const auto* certificate = CertCreateCertificateContext(X509_ASN_ENCODING, chain[i].data(), DWORD(chain[i].size()));
         if (!certificate) continue;
@@ -366,8 +347,7 @@ private:
         const bool on = Button_GetCheck(item(control)) == BST_CHECKED;
         switch (control) {
         case Certificate:
-            CertificateDialog(connection == Connection::Secure ? L"The connection is encrypted and the certificate was verified" : L"Summit could not verify this certificate",
-                certificateText(*shown, chain)).run(hwnd, L"Certificate", 520, 420, true);
+            showCertificates(hwnd, shown->arrivedURL(), chain, connection == Connection::Secure);
             break;
         case Compatibility: return change("compatibility", on ? 1 : -1);
         case Shields: return change("shields", on ? -1 : 0);
@@ -548,5 +528,11 @@ void Window::showSiteInfo()
     config.nDefaultButton = IDCANCEL;
     int answer = 0;
     if (SUCCEEDED(TaskDialogIndirect(&config, &answer, nullptr, nullptr)) && answer == IDYES) app.forgetSite(site);
+}
+
+void showCertificates(HWND owner, const std::string& url, const CertificateChain& chain, bool verified)
+{
+    CertificateDialog(verified ? L"The connection is encrypted and the certificate was verified" : L"Summit could not verify this certificate",
+        certificateText(url, chain)).run(owner, L"Certificate", 520, 420, true);
 }
 }

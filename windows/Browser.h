@@ -173,6 +173,7 @@ struct Application;
 struct Window;
 struct SiteWarning;
 struct OffTheRecordVisit;
+struct RefusedCertificate;
 struct Tab {
     Window& window;
     // Unique in the process and the same while the tab is open (answers that come later find it by this).
@@ -352,6 +353,11 @@ struct Tab {
     void changeSession(std::shared_ptr<OffTheRecordVisit>);
     void joinVisit(const Tab& opener, const std::string& url, bool itsPage = false);
     bool leavesVisit(WKNavigationActionRef);
+    // Certificates.cpp (#938): the certificate the load that failed ended over.
+    std::shared_ptr<const RefusedCertificate> refusedCertificate;
+    bool askedAboutCertificate(WKAuthenticationChallengeRef);
+    void explainCertificate(const std::string& url);
+    bool onAcceptedCertificate() const;
     void noteConnection();
     Connection connection() const;
     void addressChanged();
@@ -386,6 +392,7 @@ struct Tab {
     void committed();
     void finished();
     void fail(WKErrorRef);
+    // The texts of LoadErrors.cpp in the page's place.
     void showFailure();
     void configureDialogs(WKPageUIClientV13&);
     void configureMenu();
@@ -728,6 +735,8 @@ struct Window {
     bool httpCommand(const std::string&);
     std::optional<TranslationNotice> warningNotice() const;
     bool warningCommand(const std::string&);
+    std::optional<TranslationNotice> certificateNotice() const;
+    bool certificateCommand(const std::string&);
     // The button and the notice's buttons, to tell whether they changed.
     std::wstring translationLook() const;
     void translationChanged(Tab&);
@@ -987,6 +996,10 @@ struct Application {
     // The Tor session (#609): its own store, network process and preferences
     // while a Tor window is open, and the tor that Summit runs for it.
     Owned<WKWebsiteDataStoreRef> torStore;
+    // Certificates accepted in private and in Tor windows, by host: in memory
+    // only, until the last such window closes (#938).
+    std::map<std::string, std::set<std::string>> privateCertificates, torCertificates;
+    std::vector<std::string> acceptedCertificates(const Tab&, const std::string& host) const;
     Owned<WKPreferencesRef> torPreferences;
     std::string torSecret;
     std::map<std::string, int> torSites; // by site: how often it was given new circuits

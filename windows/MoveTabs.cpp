@@ -57,6 +57,7 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->typedHttp = typedHttp;
     next->warning = warning;
     next->offTheRecord = offTheRecord;
+    next->refusedCertificate = refusedCertificate;
     next->progress = progress;
     next->zoom = zoom;
     next->error = error;

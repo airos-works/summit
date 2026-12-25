@@ -228,6 +228,7 @@ void Tab::connect()
     };
     nav.didReceiveAuthenticationChallenge = [](WKPageRef, WKAuthenticationChallengeRef challenge, const void* info) {
         auto& tab = from(info);
+        if (tab.askedAboutCertificate(challenge)) return;
         if (!tab.window.app.signIns) tab.window.app.signIns = std::make_unique<SignIns>();
         tab.window.app.signIns->asked(tab, challenge);
     };
@@ -243,8 +244,9 @@ void Tab::connect()
         tab.awaitingTitle.clear();
         tab.failed = false;
         tab.error.clear();
-        if (tab.warning) {
+        if (tab.warning || tab.refusedCertificate) {
             tab.warning.reset();
+            tab.refusedCertificate.reset();
             tab.window.noticeChanged(tab);
         }
         // Not the load that was asked for.

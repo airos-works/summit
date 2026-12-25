@@ -88,7 +88,7 @@ void Tab::explainFailure(const std::string& domain, int code, const std::string&
     errorTitle = wide(text.title);
     error = wide(text.explanation);
     unverified = domain == "CurlErrorDomain" && code == CURLE_PEER_FAILED_VERIFICATION;
-    if (unverified) errorDetail = L"The certificate could not be verified. Is this computer’s clock right?";
+    if (unverified) explainCertificate(url);
     else if (failure == LoadFailure::Secure || failure == LoadFailure::Other) errorDetail = description;
     else errorDetail.clear();
     // Typed without a scheme, and https because the host has had it (#1016).

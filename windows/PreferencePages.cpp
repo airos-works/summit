@@ -1013,6 +1013,20 @@ PreferencePage data(Application& app)
     rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Signs you out of every site and deletes what sites keep here, offline pages too.", { { L"Clear…", [&app](int) {
         if (askQuestion(owner(), L"Clear cookies and site data", L"This signs you out of every site and deletes what sites keep on this computer. It cannot be undone.", L"Clear")) app.clearSiteData(true);
     } } }));
+    std::vector<TrustedCertificate> trusted;
+    std::vector<std::wstring> trustedNames;
+    for (const auto& one : app.profile.trustedCertificates) {
+        if (TrustedCertificateExpired(one, std::time(nullptr))) continue;
+        trusted.push_back(one);
+        trustedNames.push_back(wide(DisplayText(one.host, 200)) + L"\t" + dayText(one.added + kTrustedCertificateLifetime));
+    }
+    rows.push_back(list("forget-certificates", L"Accepted certificates", L"Sites you went on to although Summit could not verify their certificate, and until when it is accepted.", trustedNames, {
+        { L"Remove", [&app, trusted](int item) {
+            const auto& one = trusted[size_t(item)];
+            if (std::erase_if(app.profile.trustedCertificates, [&](const auto& saved) { return saved.host == one.host && saved.sha256 == one.sha256; })) app.schedule();
+        }, true } }));
+    rows.back().empty = L"No certificate is accepted";
+    rows.back().words = L"certificate exceptions, self-signed, ssl, https";
     rows.push_back(heading(L"Private and Tor windows"));
     const auto minutes = [&](const char* id, const wchar_t* title, std::initializer_list<int> choices, int Profile::* value, const wchar_t* detail) {
         std::vector<int> times(choices);

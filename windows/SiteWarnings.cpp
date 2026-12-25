@@ -117,6 +117,7 @@ void Tab::warn(const SiteWarning& found)
     loading = false;
     unverified = offline = false;
     httpOffer.clear();
+    refusedCertificate.reset();
     record.url = found.url;
     record.sessionState = state;
     loadStart = LoadStart::Page;

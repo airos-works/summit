@@ -180,6 +180,7 @@ target_sources(Summit PRIVATE SiteWarnings.cpp "${core}/BeforeContact.cpp" "${co
 target_sources(Summit PRIVATE OffTheRecord.cpp "${core}/RequestOtr.cpp")
 target_sources(Summit PRIVATE SitePanel.cpp "${core}/PageProtections.cpp")
 target_link_libraries(Summit PRIVATE iphlpapi normaliz)
+target_sources(Summit PRIVATE Certificates.cpp "${core}/CertificateWarning.cpp")
 # Saved passwords (#935); credui and secur32 ask for the Windows password.
 target_sources(Summit PRIVATE Passwords.cpp IdentityCheck.cpp AutoFillLists.cpp)
 target_link_libraries(Summit PRIVATE credui secur32)

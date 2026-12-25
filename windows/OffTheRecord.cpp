@@ -71,6 +71,7 @@ void Application::privateSessionEnded()
     std::erase_if(visits, [](auto& visit) { return visit.expired(); });
     if (!privateSessionOpen()) {
         answersEnd(BrowsingKind::Private);
+        privateCertificates.clear();
         if (std::ranges::none_of(windows, [](auto& window) { return window->tor; })) ContentBlockerService::Shared().SetPrivateSessions(false);
     }
     if (downloads) downloads->windowClosed();
@@ -111,6 +112,7 @@ void Tab::changeSession(std::shared_ptr<OffTheRecordVisit> next)
 {
     release();
     warning.reset();
+    refusedCertificate.reset();
     failed = loading = false;
     error.clear();
     httpOffer.clear();

@@ -61,6 +61,7 @@ git -C "$checkout" apply "$repo/engine/windows/tor-process.patch"
 git -C "$checkout" apply "$repo/engine/windows/connections.patch"
 git -C "$checkout" apply "$repo/engine/windows/picture-window.patch"
 git -C "$checkout" apply "$repo/engine/windows/flip-present.patch"
+git -C "$checkout" apply "$repo/engine/windows/socket-certificate.patch"
 git -C "$checkout" apply "$repo/engine/windows/site-panel.patch"
 git -C "$checkout" apply "$repo/engine/windows/download-resume.patch"
 

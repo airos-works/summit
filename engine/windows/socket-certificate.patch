@@ -1,0 +1,79 @@
+diff --git a/Source/WebCore/platform/network/curl/CurlStream.h b/Source/WebCore/platform/network/curl/CurlStream.h
+--- a/Source/WebCore/platform/network/curl/CurlStream.h
++++ b/Source/WebCore/platform/network/curl/CurlStream.h
+@@ -91,6 +91,7 @@
+ #elif PLATFORM(WIN) && USE(SUMMIT)
+     struct NetworkHaiku {
+         String sessionShare; // CurlSessionShareWin's scope.
++        Vector<uint8_t> pinnedCertificate; // As above.
+         std::optional<IPAddressSpace> allowedSpace;
+     };
+ #else
+diff --git a/Source/WebCore/platform/network/curl/CurlStream.cpp b/Source/WebCore/platform/network/curl/CurlStream.cpp
+--- a/Source/WebCore/platform/network/curl/CurlStream.cpp
++++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
+@@ -93,7 +93,7 @@
+         network.settings->apply(*m_curlHandle, originalURL, network.partition, CurlNetworkSettingsHaiku::Use::Stream, false, network.topSite);
+ #endif
+ 
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     if (!network.pinnedCertificate.isEmpty())
+         m_curlHandle->pinServerCertificateHaiku(network.pinnedCertificate);
+     else
+diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
+--- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
+@@ -31,7 +31,7 @@
+ #include "NetworkSessionCurl.h"
+ #include "NetworkSocketChannel.h"
+ #include <WebCore/AuthenticationChallenge.h>
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+ #include <WebCore/CurlSSLVerifier.h>
+ #endif
+ #if PLATFORM(WIN) && USE(SUMMIT)
+@@ -143,6 +143,7 @@
+     network.pinnedCertificate = WTF::move(pinnedCertificate);
+ #elif PLATFORM(WIN)
+     network.sessionShare = m_sessionShareWin;
++    network.pinnedCertificate = WTF::move(pinnedCertificate);
+ #endif
+     network.allowedSpace = m_allowedSpaceHaiku;
+ #if PLATFORM(WIN) && USE(SUMMIT)
+@@ -427,7 +428,7 @@
+ 
+ void WebSocketTask::tryServerTrustEvaluation(WebCore::AuthenticationChallenge&& challenge, String&& errorReason)
+ {
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     // Only the certificate the user is shown is accepted on the new connection,
+     // and only once: a pinned connection that fails is not retried.
+     if (m_triedPinnedCertificateHaiku) {
+@@ -441,11 +442,9 @@
+     networkSession()->didReceiveChallenge(*this, WTF::move(challenge), [this, errorReason = WTF::move(errorReason)](WebKit::AuthenticationChallengeDisposition disposition, const WebCore::Credential& credential) mutable {
+         if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
+ #endif
+-#if PLATFORM(HAIKU) && USE(SUMMIT)
++#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+             m_triedPinnedCertificateHaiku = true;
+             createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation::Enable, WTF::move(pinnedCertificate));
+-#elif PLATFORM(WIN) && USE(SUMMIT)
+-            createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation::Disable);
+ #else
+             auto localhostAlias = WebCore::CurlStream::LocalhostAlias::Disable;
+             if (networkSession() && protect(NetworkProcess::singleton())->localhostAliasesForTesting().contains<StringViewHashTranslator>(m_request.url().host()))
+diff --git a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
+--- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
++++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
+@@ -81,9 +81,9 @@
+     RefPtr<WebCore::CurlNetworkSettingsHaiku> networkSettingsHaiku();
+     String m_partitionHaiku;
+     String m_topSiteHaiku;
+-    bool m_triedPinnedCertificateHaiku { false };
+ #endif
+ #if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
++    bool m_triedPinnedCertificateHaiku { false };
+     // Local Network Access (#340): a stream stops before it connects to an
+     // address that is not public. Another one goes there when the page may.
+     void didStopHaiku(WebCore::CurlStreamID, WebCore::IPAddressSpace) final;

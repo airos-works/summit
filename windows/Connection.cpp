@@ -17,7 +17,7 @@ namespace summit::win {
 // asked when a page has arrived, and kept.
 void Tab::noteConnection()
 {
-    if (page && urlString(adopt(WKPageCopyProvisionalURL(page)).get()).empty()) secure = WKSummitHasSecureContent(page);
+    if (page && urlString(adopt(WKPageCopyProvisionalURL(page)).get()).empty()) secure = WKSummitHasSecureContent(page) && !onAcceptedCertificate();
 }
 
 Connection Tab::connection() const

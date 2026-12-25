@@ -543,6 +543,7 @@ void Application::closed(Window* window)
     // process and tor (#609).
     if (wasTor && std::ranges::none_of(windows, [](auto& w) { return w->tor; })) {
         torStore.reset();
+        torCertificates.clear();
         torSecret.clear();
         answersEnd(BrowsingKind::Tor);
         if (tor && !downloads->runsInTor()) tor->stop();

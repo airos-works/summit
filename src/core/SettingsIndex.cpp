@@ -273,8 +273,8 @@ const std::vector<Setting> kSettings {
         "Also lock them when the screen saver starts", "Also when the screen saver starts", "Also lock them with the screen"},
     {"close-private", "Close private and Tor windows", "data", "close incognito, idle", All4},
     {"site-data", "Site data", "data", "stored data, storage used, remove site data, cookies of a site, list of cookies", D, "", "", "Site Data"},
-    {"forget-certificates", "Trusted certificates", "data", "accepted certificates, tls exceptions, certificate errors", D,
-        "Forget trusted certificates", "Accepted certificates", "Accepted certificates", "", "sites"},
+    {"forget-certificates", "Trusted certificates", "data", "accepted certificates, tls exceptions, certificate errors", All4,
+        "Forget trusted certificates", "Accepted certificates", "Accepted certificates", "Accepted certificates", "sites"},
 
     {"site-autoplay", "Media that start by themselves", "sites", "autoplay, video, sound, audio, play, for all sites", A},
     {"block-notifications", "Don't let sites ask to send notifications", "sites", "notification requests, push, block, prompts, for all sites", A},

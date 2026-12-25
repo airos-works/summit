@@ -398,6 +398,15 @@ the engine has it, so nothing is asked of its server or of a name server first: 
 Back, restored tabs and links from other programs. A listed frame is not loaded, and a listed download is stopped.
 **Preferences → Privacy** has the switch, the age of the lists and **Update Now**.
 
+When a site's certificate could not be verified, a page in place of the site says what is wrong with it (#938,
+`windows/Certificates.cpp`; the rule and the words are `src/core/CertificateWarning.h`). **Continue…** in the bar above
+it asks once more and then loads the site, for a router or a network drive at home; **Show Certificate…** shows what the
+site sent. This counts for that host and exactly that certificate: in ordinary windows for a week, with a list under
+**Preferences → History and data → Accepted certificates** to take it back; in private and in Tor windows until the last of them
+closes, and only in memory. Another certificate for the host asks again and says that it changed. The address field
+shows **Not secure** on such a page. There is no way on where the site allows none (HSTS), for a revoked certificate or a
+distrusted issuer; frames and what a page embeds never ask, and fail unless that certificate was accepted before.
+
 The list under the field has the rows of the other desktops, from the same rules
 ([browser-ui.md](browser-ui.md), #742): visited pages and bookmarks with their site icons, open tabs (**Switch to
 Tab 3**), a sum's result (Enter copies it), commands with their shortcuts, **New Google Doc** and the other quick
