@@ -65,6 +65,7 @@ constexpr std::string_view kBrowserTarget = "1";
 constexpr std::string_view kActionTarget = "2";
 constexpr std::string_view kReplyTarget = "3";
 constexpr std::string_view kDownloadsTarget = "4";
+constexpr std::string_view kPermissionTarget = "5"; // WebKitExtensionPermission.h
 
 constexpr uint32_t FourCC(const char (&code)[5])
 {
@@ -76,6 +77,8 @@ constexpr uint32_t kNotification = FourCC("wxno");
 constexpr uint32_t kContextMenuRefresh = FourCC("wxcm");
 constexpr uint32_t kDownloadOpen = FourCC("wxdo");
 constexpr uint32_t kDownloadCancel = FourCC("wxdc");
+constexpr uint32_t kPermissionRequested = FourCC("wepr");
+constexpr uint32_t kPermissionCancelled = FourCC("wepc");
 constexpr uint32_t kProxyChanged = FourCC("wxpx");
 constexpr uint32_t kPrivacyChanged = FourCC("wxpv");
 constexpr uint32_t kContainersChanged = FourCC("wxct");
@@ -391,6 +394,7 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
     sInstance = this;
     webkit_summit_extensions_initialize(session, storage.c_str(), &Extensions::sink, this);
     fReady = true;
+    call({ { "op", "askPermissions" } }); // an older engine does not know it
     updateWebRTCPolicy();
     // Compatibility mode's sites (#628): no extension runs there.
     for (const auto& site : fBrowser.profile().CompatibilitySites())
@@ -920,9 +924,11 @@ void Extensions::approve(bool allow)
     });
 }
 
-std::vector<std::string> Extensions::describeAccess(const Pending& pending)
+namespace {
+
+// As air/OS's ExtensionPermissionPrompt.
+const std::map<std::string, std::string>& PermissionTexts()
 {
-    // As air/OS's ExtensionPermissionPrompt.
     static const std::map<std::string, std::string> descriptions {
         { "tabs", "See open tabs and their addresses" },
         { "history", "Read and change browsing history" },
@@ -948,11 +954,31 @@ std::vector<std::string> Extensions::describeAccess(const Pending& pending)
         { "userScripts", "Run user scripts you add on permitted sites" },
         { "storage", "Store extension data" },
     };
+    return descriptions;
+}
+
+bool IsEverySite(const std::string& origin)
+{
+    return origin == "<all_urls>" || origin == "*://*/*" || origin == "http://*/*" || origin == "https://*/*";
+}
+
+} // namespace
+
+std::string Extensions::permissionText(const std::string& permission)
+{
+    const auto& texts = PermissionTexts();
+    const auto it = texts.find(permission);
+    return it != texts.end() ? it->second : summit::ExtensionDisplayText(permission);
+}
+
+std::vector<std::string> Extensions::describeAccess(const Pending& pending)
+{
+    const auto& descriptions = PermissionTexts();
     std::vector<std::string> lines;
     bool everySite = false;
     std::vector<std::string> sites;
     for (auto& origin : pending.origins) {
-        if (origin == "<all_urls>" || origin == "*://*/*" || origin == "http://*/*" || origin == "https://*/*")
+        if (IsEverySite(origin))
             everySite = true;
         else
             sites.push_back(origin);
@@ -974,6 +1000,65 @@ std::vector<std::string> Extensions::describeAccess(const Pending& pending)
             lines.push_back(it->second);
     }
     return lines;
+}
+
+void Extensions::askPermissions(const json& fields)
+{
+    const auto identifier = Text(fields, "identifier");
+    const auto extension = Text(fields, "extension_identifier");
+    if (identifier.empty())
+        return;
+    dismissPermissionQuestion();
+    auto respond = [this, identifier, extension](bool allowed) {
+        call({ { "op", "respondPermission" }, { "identifier", identifier }, { "allowed", allowed } });
+        // Its list in the Extensions window, once the engine has kept it.
+        if (allowed)
+            g_timeout_add_once(500, [](gpointer data) {
+                std::unique_ptr<std::string> extension(static_cast<std::string*>(data));
+                if (sInstance)
+                    sInstance->changeSiteAccess(*extension, json::object());
+            }, new std::string(extension));
+    };
+    Window* window = fPopup && fPopup->extension == extension ? fPopup->window : nullptr;
+    if (!window)
+        window = fBrowser.focusedWindow();
+    if (!window)
+        window = currentWindow();
+    const auto permissions = Strings(fields, "permission"), origins = Strings(fields, "origin");
+    if (!window || !window->delegate() || (permissions.empty() && origins.empty())) {
+        respond(false);
+        return;
+    }
+    // Every one of them is named: the answer is for all.
+    std::string text = "It could also:";
+    if (std::any_of(origins.begin(), origins.end(), IsEverySite))
+        text += "\n• Read and change your data on all websites";
+    for (const auto& origin : origins)
+        if (!IsEverySite(origin))
+            text += "\n• Read and change your data on " + summit::ExtensionDisplayText(origin);
+    for (const auto& permission : permissions)
+        text += "\n• " + permissionText(permission);
+    // Its popup would lie over the question.
+    if (fPopup && fPopup->extension == extension)
+        destroyPopup();
+    fPermissionQuestion = identifier;
+    auto close = window->delegate()->askExtensionAccess("Give “" + summit::ExtensionDisplayText(Text(fields, "extension_name")) + "” more access?", text,
+        [this, alive = std::weak_ptr<bool>(fAlive), identifier, respond](bool allowed) {
+            if (auto held = alive.lock(); !held || !*held || fPermissionQuestion != identifier)
+                return;
+            fPermissionQuestion.clear();
+            fClosePermissionQuestion = { };
+            respond(allowed);
+        });
+    if (fPermissionQuestion == identifier)
+        fClosePermissionQuestion = std::move(close);
+}
+
+void Extensions::dismissPermissionQuestion()
+{
+    fPermissionQuestion.clear();
+    if (auto close = std::exchange(fClosePermissionQuestion, { }))
+        close();
 }
 
 void Extensions::openAtStartup(std::function<void(const std::string&)> open)
@@ -2539,6 +2624,10 @@ void Extensions::changeSiteAccess(const std::string& identifier, const json& cha
             state.requested = answer.value("requested", std::vector<std::string>());
             state.permissions = answer.value("permissions", std::vector<std::string>());
             state.userScriptsRequested = answer.value("userScriptsRequested", state.userScriptsRequested);
+            state.added.clear();
+            for (const auto& permission : state.permissions)
+                if (permission != "userScripts" && std::find(extension->entry.permissions.begin(), extension->entry.permissions.end(), permission) == extension->entry.permissions.end())
+                    state.added.push_back(permission);
             state.granted.clear();
             if (auto granted = answer.find("granted"); granted != answer.end() && granted->is_array()) {
                 for (auto& item : *granted) {
@@ -2613,6 +2702,11 @@ void Extensions::revokeSite(const std::string& identifier, const std::string& or
 void Extensions::setUserScriptsAllowed(const std::string& identifier, bool allowed)
 {
     changeSiteAccess(identifier, { { allowed ? "grantPermissions" : "revokePermissions", json::array({ "userScripts" }) } });
+}
+
+void Extensions::revokePermission(const std::string& identifier, const std::string& permission)
+{
+    changeSiteAccess(identifier, { { "revokePermissions", json::array({ permission }) } });
 }
 
 void Extensions::enforceBlocks()
@@ -2797,6 +2891,11 @@ void Extensions::onEvent(const json& event)
             // items (Qt's and GTK's menus are not rebuilt while open).
         } else
             refreshActions();
+    } else if (target == kPermissionTarget) {
+        if (what == kPermissionRequested)
+            askPermissions(fields);
+        else if (what == kPermissionCancelled && fPermissionQuestion == Text(fields, "identifier"))
+            dismissPermissionQuestion();
     } else if (target == kDownloadsTarget) {
         if (what == kDownloadOpen)
             openDownload(fields);

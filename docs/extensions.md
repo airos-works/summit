@@ -469,6 +469,13 @@ Same engine, same catalog; the browser's answers are in
 `linux/common/Extensions.cpp` ([linux.md](linux.md#extensions)). Tested in a
 container on GNOME and KDE (#398). Beyond air/OS's limits:
 
+- **Access asked for later** (`permissions.request()`). After a click in the
+  extension's page the browser names the extension and everything it asks for;
+  the answer is for all of it, and closing the question means no. An open
+  popup of the extension closes for it. What was allowed is listed in the
+  extension's site access and can be taken back there. GNOME and KDE need
+  engine requests of their own for it (`askPermissions`, `respondPermission`,
+  #1055).
 - On Linux, the XDG ScreenCast portal selects the screen or window. Extensions
   receive a video-only stream. The portal session closes when an unused grant
   expires, private access is revoked for a private grant, or the last track

@@ -193,6 +193,7 @@ public:
     void closeExtensionPopup(const summit::desktop::Extensions::Popup&) override;
     void resizeExtensionPopup(const summit::desktop::Extensions::Popup&, int width, int height) override;
     void showExtensionApproval(const summit::desktop::Extensions::Pending&) override;
+    std::function<void()> askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer) override;
     void showExtensions() override;
     bool showExtensionOptions(const std::string& identifier, const std::string& url) override;
     void presentWindow() override;

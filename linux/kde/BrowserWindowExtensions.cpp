@@ -24,7 +24,9 @@
 #include "ConfirmLoss.h"
 #include <QPainter>
 #include <QPushButton>
+#include <QPointer>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <QStackedWidget>
@@ -36,6 +38,8 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <functional>
+#include <memory>
 
 using summit::desktop::Browser;
 using summit::desktop::Extensions;
@@ -182,10 +186,20 @@ void FillSiteAccess(QDialog* dialog, const std::string& identifier)
             auto* item = new QListWidgetItem(label, sites);
             item->setData(Qt::UserRole, qt(origin));
         }
+        // What it asked for later and got (#1055).
+        for (const auto& permission : state->added) {
+            auto* item = new QListWidgetItem(QStringLiteral("%1  (allowed when it asked)").arg(qt(Extensions::permissionText(permission))), sites);
+            item->setData(Qt::UserRole + 1, qt(permission));
+        }
+        if (sites->count()) {
+            sites->setEnabled(true);
+            if (auto* remove = dialog->findChild<QPushButton*>(QStringLiteral("siteRemove")))
+                remove->setEnabled(true);
+        }
     }
     QString text = !state ? (extension && extension->loaded ? QStringLiteral("…") : QStringLiteral("It is not running."))
         : !state->error.empty() ? qt(state->error)
-        : !asks ? QStringLiteral("It asks for no sites.")
+        : !asks ? (state->granted.empty() ? QStringLiteral("It asks for no sites.") : QStringLiteral("Only on the sites you allowed when it asked."))
         : chosen == "click" ? QStringLiteral("It gets a site when you click its button there, until you leave the site.")
         : chosen == "sites" ? QStringLiteral("Only on the sites listed. On others, click its button to let it in.")
         : QStringLiteral("On every site it asks for.");
@@ -378,6 +392,55 @@ void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
     box->open();
 }
 
+std::function<void()> BrowserWindow::askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer)
+{
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("Extension"));
+    auto* layout = new QVBoxLayout(dialog);
+    auto* title = new QLabel(qt(heading), dialog);
+    title->setTextFormat(Qt::PlainText);
+    title->setWordWrap(true);
+    QFont bold = title->font();
+    bold.setBold(true);
+    title->setFont(bold);
+    layout->addWidget(title);
+    // A long list scrolls: the buttons stay on the screen.
+    auto* list = new QLabel(qt(text));
+    list->setTextFormat(Qt::PlainText);
+    list->setWordWrap(true);
+    list->setAlignment(Qt::AlignTop | Qt::AlignLeading);
+    auto* scroll = new QScrollArea(dialog);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(list);
+    scroll->setMinimumWidth(420);
+    scroll->setMinimumHeight(std::min(300, list->heightForWidth(400) + 8));
+    layout->addWidget(scroll, 1);
+    auto* buttons = new QDialogButtonBox(dialog);
+    auto* deny = buttons->addButton(QStringLiteral("Don't Allow"), QDialogButtonBox::RejectRole);
+    auto* allow = buttons->addButton(QStringLiteral("Allow"), QDialogButtonBox::AcceptRole);
+    allow->setAutoDefault(false);
+    deny->setDefault(true);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    auto shared = std::make_shared<std::function<void(bool)>>(std::move(answer));
+    auto say = [shared](bool allowed) {
+        if (auto once = std::exchange(*shared, { }))
+            once(allowed);
+    };
+    connect(dialog, &QDialog::finished, dialog, [say](int result) { say(result == QDialog::Accepted); });
+    // Without an answer (the window went away): no.
+    connect(dialog, &QObject::destroyed, [say] { say(false); });
+    presentWindow();
+    dialog->open();
+    return [held = QPointer<QDialog>(dialog)] {
+        if (held)
+            held->reject();
+    };
+}
+
 void BrowserWindow::extensionStatus(const std::string& status)
 {
     // With the Extensions dialog open, it says it: the dialog is the active
@@ -490,7 +553,9 @@ void BrowserWindow::showExtensions()
     host->setPlaceholderText(QStringLiteral("example.com"));
     auto* oneDay = new QCheckBox(QStringLiteral("For one day"), siteBox);
     auto* allow = new QPushButton(QStringLiteral("Allow"), siteBox);
-    auto* removeSite = new QPushButton(QStringLiteral("Remove Site"), siteBox);
+    auto* removeSite = new QPushButton(QStringLiteral("Remove"), siteBox);
+    removeSite->setObjectName(QStringLiteral("siteRemove"));
+    removeSite->setToolTip(QStringLiteral("Takes the chosen site or permission back"));
     addRow->addWidget(host, 1);
     addRow->addWidget(oneDay);
     addRow->addWidget(allow);
@@ -568,6 +633,10 @@ void BrowserWindow::showExtensions()
         auto identifier = chosen();
         if (!item || identifier.empty())
             return;
+        if (const auto permission = item->data(Qt::UserRole + 1).toString().toStdString(); !permission.empty()) {
+            QTimer::singleShot(0, this, [identifier, permission] { browser().extensions().revokePermission(identifier, permission); });
+            return;
+        }
         std::string origin = item->data(Qt::UserRole).toString().toStdString();
         QTimer::singleShot(0, this, [identifier, origin] { browser().extensions().revokeSite(identifier, origin); });
     });

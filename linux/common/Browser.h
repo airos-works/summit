@@ -608,6 +608,14 @@ public:
     virtual void resizeExtensionPopup(const Extensions::Popup&, int width, int height) { }
     // Ask whether to add the extension; answer with Extensions::approve.
     virtual void showExtensionApproval(const Extensions::Pending&) { }
+    // An extension that runs asks for more access (#1055): Allow or Don't
+    // Allow, which closing it means too. What comes back takes the question
+    // away without an answer.
+    virtual std::function<void()> askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer)
+    {
+        answer(false);
+        return { };
+    }
     // Show the list of extensions (the store card's Manage).
     virtual void showExtensions() { }
     virtual bool showExtensionOptions(const std::string&, const std::string&) { return false; }

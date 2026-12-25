@@ -151,7 +151,7 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
     auto* expander = adw_expander_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(expander), "Site access");
     std::string summary = !state.error.empty() ? state.error
-        : !asks ? "It asks for no sites."
+        : !asks ? (state.granted.empty() ? "It asks for no sites." : "Only on the sites you allowed when it asked.")
         : mode == "click" ? "When you click it: it gets a site when you click its button there, until you leave the site."
         : mode == "sites" ? "Only on the sites listed. On others, click its button to let it in."
         : "On every site it asks for.";
@@ -164,27 +164,8 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
         else
             sSiteAccessOpen.erase(Identifier(row));
     }), nullptr);
-    if (asks) {
-        auto* choices = gtk_string_list_new(nullptr);
-        for (const char* label : { "When you click it", "On specific sites", "On all sites it asks for" })
-            gtk_string_list_append(choices, label);
-        auto* modeRow = adw_combo_row_new();
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(modeRow), "Can read and change sites");
-        adw_combo_row_set_model(ADW_COMBO_ROW(modeRow), G_LIST_MODEL(choices));
-        g_object_unref(choices);
-        for (guint i = 0; i < std::size(kSiteModes); ++i) {
-            if (mode == kSiteModes[i])
-                adw_combo_row_set_selected(ADW_COMBO_ROW(modeRow), i);
-        }
-        SetIdentifier(modeRow, extension.identifier);
-        g_signal_connect(modeRow, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
-            guint selected = adw_combo_row_get_selected(row);
-            if (selected >= std::size(kSiteModes))
-                return;
-            std::string identifier = Identifier(row);
-            Later([identifier, selected] { browser().extensions().setSiteAccessMode(identifier, kSiteModes[selected]); });
-        }), nullptr);
-        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), modeRow);
+    // Of one that asks only later (#1055) too.
+    auto addGranted = [&] {
         const double now = static_cast<double>(std::time(nullptr)) * 1000;
         for (auto& [origin, expires] : state.granted) {
             auto* site = adw_action_row_new();
@@ -208,6 +189,29 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
             adw_action_row_add_suffix(ADW_ACTION_ROW(site), remove);
             adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), site);
         }
+    };
+    if (asks) {
+        auto* choices = gtk_string_list_new(nullptr);
+        for (const char* label : { "When you click it", "On specific sites", "On all sites it asks for" })
+            gtk_string_list_append(choices, label);
+        auto* modeRow = adw_combo_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(modeRow), "Can read and change sites");
+        adw_combo_row_set_model(ADW_COMBO_ROW(modeRow), G_LIST_MODEL(choices));
+        g_object_unref(choices);
+        for (guint i = 0; i < std::size(kSiteModes); ++i) {
+            if (mode == kSiteModes[i])
+                adw_combo_row_set_selected(ADW_COMBO_ROW(modeRow), i);
+        }
+        SetIdentifier(modeRow, extension.identifier);
+        g_signal_connect(modeRow, "notify::selected", G_CALLBACK(+[](AdwComboRow* row, GParamSpec*, gpointer) {
+            guint selected = adw_combo_row_get_selected(row);
+            if (selected >= std::size(kSiteModes))
+                return;
+            std::string identifier = Identifier(row);
+            Later([identifier, selected] { browser().extensions().setSiteAccessMode(identifier, kSiteModes[selected]); });
+        }), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), modeRow);
+        addGranted();
         // A site to allow, always or for one day (as Safari).
         auto* add = adw_entry_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(add), "Allow on a site (example.com)");
@@ -224,6 +228,27 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
             Later([identifier, site, oneDay] { browser().extensions().allowSite(identifier, site, oneDay); });
         }), nullptr);
         adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), add);
+    }
+    if (!asks)
+        addGranted();
+    // What it asked for later and got: it can be taken back.
+    for (const auto& permission : state.added) {
+        auto* row = adw_action_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Escaped(Extensions::permissionText(permission)).c_str());
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(row), "Allowed when it asked");
+        auto* remove = gtk_button_new_from_icon_name("list-remove-symbolic");
+        gtk_widget_set_tooltip_text(remove, "No Longer Allow");
+        gtk_widget_set_valign(remove, GTK_ALIGN_CENTER);
+        gtk_widget_add_css_class(remove, "flat");
+        SetIdentifier(remove, extension.identifier);
+        g_object_set_data_full(G_OBJECT(remove), "summit-permission", g_strdup(permission.c_str()), g_free);
+        g_signal_connect(remove, "clicked", G_CALLBACK(+[](GtkButton* button, gpointer) {
+            std::string identifier = Identifier(button);
+            std::string permission = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-permission"));
+            Later([identifier, permission] { browser().extensions().revokePermission(identifier, permission); });
+        }), nullptr);
+        adw_action_row_add_suffix(ADW_ACTION_ROW(row), remove);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), row);
     }
     // userScripts: off until the person turns it on, as in Chrome and Firefox.
     if (state.userScriptsRequested) {
@@ -477,6 +502,38 @@ void BrowserWindow::showExtensionApproval(const Extensions::Pending& pending)
     }), nullptr);
     present();
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+}
+
+std::function<void()> BrowserWindow::askExtensionAccess(const std::string& heading, const std::string& text, std::function<void(bool)> answer)
+{
+    auto* dialog = adw_alert_dialog_new(heading.c_str(), text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "_Don't Allow", "allow", "_Allow", nullptr);
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "deny");
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "deny");
+    using Answer = std::function<void(bool)>;
+    g_signal_connect_data(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, gpointer data) {
+        if (auto once = std::exchange(*static_cast<Answer*>(data), { }))
+            once(!g_strcmp0(response, "allow"));
+    }), new Answer(std::move(answer)), [](gpointer data, GClosure*) {
+        // Without an answer (the window went away): no.
+        std::unique_ptr<Answer> answer(static_cast<Answer*>(data));
+        if (*answer)
+            (*answer)(false);
+    }, GConnectFlags(0));
+    present();
+    adw_dialog_present(ADW_DIALOG(dialog), fWindow);
+    auto* weak = g_new0(GWeakRef, 1);
+    g_weak_ref_init(weak, dialog);
+    std::shared_ptr<GWeakRef> held(weak, [](GWeakRef* weak) {
+        g_weak_ref_clear(weak);
+        g_free(weak);
+    });
+    return [held] {
+        if (auto* dialog = static_cast<GtkWidget*>(g_weak_ref_get(held.get()))) {
+            adw_dialog_force_close(ADW_DIALOG(dialog));
+            g_object_unref(dialog);
+        }
+    };
 }
 
 void ConfirmOver(GtkWidget* parent, const std::string& title, const std::string& message, const std::string& accept, std::function<void(bool)> answer)

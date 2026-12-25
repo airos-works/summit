@@ -157,6 +157,8 @@ public:
     struct SiteAccess {
         std::vector<std::string> requested, permissions;
         std::vector<std::pair<std::string, double>> granted;
+        // Permissions the person allowed later (#1055), beyond the installed ones.
+        std::vector<std::string> added;
         bool userScriptsRequested = false;
         std::string error;
         // "click" (when the person clicks it), "sites" (the granted ones), "all".
@@ -171,6 +173,10 @@ public:
     void allowSite(const std::string& identifier, const std::string& site, bool oneDay);
     void revokeSite(const std::string& identifier, const std::string& origin);
     void setUserScriptsAllowed(const std::string& identifier, bool allowed);
+    // Takes one of SiteAccess::added back.
+    void revokePermission(const std::string& identifier, const std::string& permission);
+    // "Read and change bookmarks"; the name itself of one without words.
+    static std::string permissionText(const std::string& permission);
     // The actions of a window's shown tab, as the engine last reported them.
     const std::vector<Action>& actions(const Window&) const;
     const std::optional<Pending>& pending() const { return fPending; }
@@ -317,6 +323,9 @@ private:
     void prepareStaged(const nlohmann::json& staged);
     void showPopup(const nlohmann::json& fields);
     void destroyPopup();
+    // permissions.request() (#1055): a question over the window in use.
+    void askPermissions(const nlohmann::json& fields);
+    void dismissPermissionQuestion();
     void measurePopup();
     void showNotification(const nlohmann::json& fields);
     void notificationAction(uint32_t id, const std::string& action);
@@ -425,6 +434,8 @@ private:
     std::string fStatus;
     uint64_t fNextRequest = 1;
     std::map<uint64_t, Reply> fReplies;
+    std::string fPermissionQuestion; // the engine's name for the open one
+    std::function<void()> fClosePermissionQuestion;
     std::vector<std::string> fStartupQueue;
     int fStartupLoading = 0;
     std::function<void(const std::string&)> fOpenAtStartup;
