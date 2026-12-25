@@ -140,6 +140,11 @@ std::map<std::string, std::string>& FrontEndDefaults()
     static std::map<std::string, std::string> defaults;
     return defaults;
 }
+std::map<std::string, std::string>& FrontEndKept()
+{
+    static std::map<std::string, std::string> kept;
+    return kept;
+}
 }
 
 void SetFrontEndDefaults(std::map<std::string, std::string> defaults)
@@ -162,7 +167,10 @@ std::string DefaultShortcut(std::string_view id)
 std::string ShortcutFor(const Profile::ShortcutSettings& settings, std::string_view id)
 {
     if (auto it = settings.keys.find(std::string(id)); it != settings.keys.end()) return it->second;
-    return DefaultShortcut(id);
+    auto keys = DefaultShortcut(id);
+    for (const auto& [other, chosen] : settings.keys)
+        if (!chosen.empty() && chosen == keys) return {};
+    return keys;
 }
 
 bool Customized(const Profile::ShortcutSettings& settings, std::string_view id)
@@ -214,6 +222,22 @@ std::string_view Protected(std::string_view shortcut)
     return {};
 }
 
+void SetFrontEndKept(std::map<std::string, std::string> kept)
+{
+    std::map<std::string, std::string> normalized;
+    for (auto& [keys, what] : kept) normalized[Normalize(keys)] = std::move(what);
+    std::lock_guard lock(gDefaultsLock);
+    FrontEndKept() = std::move(normalized);
+}
+
+std::string KeptFor(std::string_view shortcut)
+{
+    if (const auto kept = Protected(shortcut); !kept.empty()) return std::string(kept);
+    std::lock_guard lock(gDefaultsLock);
+    const auto it = FrontEndKept().find(Normalize(shortcut));
+    return it == FrontEndKept().end() ? std::string() : it->second;
+}
+
 std::string ConflictText(const Profile::ShortcutSettings& settings, std::string_view id, std::string_view shortcut)
 {
     const std::string other = CommandWith(settings, shortcut, id);
@@ -242,8 +266,8 @@ Assignment Assign(Profile::ShortcutSettings& settings, std::string_view id, std:
         result.error = "Use the shortcut key with a letter, a digit or another key, and Shift, Option or Control if you like.";
         return result;
     }
-    if (const auto kept = Protected(keys); !kept.empty()) {
-        result.error = "These keys are kept for " + std::string(kept) + ".";
+    if (const auto kept = KeptFor(keys); !kept.empty()) {
+        result.error = "These keys are kept for " + kept + ".";
         return result;
     }
     if (!keys.empty()) {
@@ -260,7 +284,7 @@ void Reset(Profile::ShortcutSettings& settings, std::string_view id)
     settings.keys.erase(std::string(id));
     settings.policies.erase(std::string(id));
     // Its own keys back: a command given them since loses them.
-    const std::string keys = ShortcutFor(settings, id);
+    const std::string keys = DefaultShortcut(id);
     if (const std::string other = CommandWith(settings, keys, id); !other.empty()) SetKeys(settings, other, "");
 }
 

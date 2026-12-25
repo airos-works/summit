@@ -1353,6 +1353,7 @@ private:
     Profile::ShortcutSettings fShortcutSettings;
     bool fShortcutsApplied = false;
     std::map<std::string, std::pair<char, uint32>, std::less<>> fMenuShortcutDefaults;
+    std::map<std::string, std::pair<char, uint32>, std::less<>> fWindowShortcuts;   // of commands without a menu item
     shortcuts::PressAgain fPressAgain;
     // Edit › Copy Address, Copy as Markdown and Copy Link with Highlight
     // (#644, BrowserWindowCopyLinks.cpp): the tab's address to copy or share,

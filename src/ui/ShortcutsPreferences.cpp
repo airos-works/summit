@@ -253,7 +253,7 @@ void ShortcutsPreferences::Capture(const BMessage& keyDown)
             "Escape keeps the keys, Backspace clears them.").c_str());
         return;
     }
-    if (const auto kept = shortcuts::Protected(keys); !kept.empty()) {
+    if (const auto kept = shortcuts::KeptFor(keys); !kept.empty()) {
         fStatus->SetText((ShortcutKeysLabel(keys) + " is kept for " + std::string(kept) + ". Press other keys.").c_str());
         return;
     }

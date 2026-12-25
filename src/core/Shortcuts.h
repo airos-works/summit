@@ -50,7 +50,8 @@ bool IsEditable(std::string_view id);
 // start; the registry's are used for the others.
 void SetFrontEndDefaults(std::map<std::string, std::string>);
 std::string DefaultShortcut(std::string_view id);
-// The command's keys now: the user's, else the default ("" for none).
+// The command's keys now: the user's, else the default ("" for none, also
+// when the user gave the default's keys to another command).
 std::string ShortcutFor(const Profile::ShortcutSettings&, std::string_view id);
 bool Customized(const Profile::ShortcutSettings&, std::string_view id);
 Policy DefaultPolicy(std::string_view id);
@@ -63,6 +64,12 @@ std::string CommandWith(const Profile::ShortcutSettings&, std::string_view short
 std::string CommandKeptFromExtensions(const Profile::ShortcutSettings&, std::string_view shortcut);
 // What the system keeps these keys for ("Copy"), or "".
 std::string_view Protected(std::string_view shortcut);
+// Keys that the front end's system uses itself (air/OS's screen reader), and
+// for what: refused when somebody chooses them, but a choice made before
+// stays as it is. Once, at start.
+void SetFrontEndKept(std::map<std::string, std::string>);
+// Protected's answer, or what the front end's system keeps the keys for.
+std::string KeptFor(std::string_view shortcut);
 
 struct Assignment {
     bool ok = false;

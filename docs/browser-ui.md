@@ -498,6 +498,8 @@ Helium's custom shortcuts and Zen's shortcut editor; ideas only):
   that had them (which has none until reset); the line under the list says
   so: "Saved: ⌘N for New Tab. Removed from New Window." An
   extension that had the keys is named too.
+  The keys of the system's screen reader (Option+Command with S, F, W, R, X,
+  H, K, J, L, D, Up, Down) are refused, and no command has them by default.
 - **Protected keys** are refused with the reason: Copy, Cut, Paste, Select
   All, Undo, Redo, Quit, and the tab switching keys (Command+Tab,
   Command+1 to 9).
@@ -719,7 +721,7 @@ name, type and bytes) to views that asked for it
 
 Pages to read later, as in Safari, each with an offline copy.
 
-- **Adding.** Bookmarks › Add to Reading List (Command-Option-D: Safari's
+- **Adding.** Bookmarks › Add to Reading List (Command-Shift-A: Safari's
   Command-Shift-D is Add to Bookmarks Bar here) and the page menu's Add to
   Reading List add the current page; a link's menu has Add Link to Reading
   List. Only http and https pages; not from private windows. Adding a page
@@ -762,7 +764,7 @@ Two ways to give the page the whole window. This section is air/OS's; GNOME
 and KDE have the same two modes, with the differences under "On GNOME and
 KDE" below (#686).
 
-- **View › Compact Mode** (Command-Option-S) hides the menu bar, the
+- **View › Compact Mode** (Command-Shift-Option-S) hides the menu bar, the
   toolbar, the bookmarks bar and the tabs: the tab row, or the vertical
   sidebar. It is a setting of the browser (`compactMode` in profile.json):
   new windows open compact, and each window's state is in its session.
@@ -958,7 +960,7 @@ Checked in Summit for Linux (22 December 2026, headless) in an input, an e-mail
 field, a text area, editable text, shadow DOM and a frame, with undo by the page
 and by the bar, and with the focus in the browser's own find bar.
 
-On air/OS and Haiku: Edit › Find and Replace… (Command+Option+F) opens a bar of
+On air/OS and Haiku: Edit › Find and Replace… (Command+Shift+Option+F) opens a bar of
 two lines at the bottom of the window (`src/ui/BrowserWindowFindReplace.cpp`).
 Return finds the next match, Shift+Return the previous one, Return in the
 replacement replaces, Escape closes the bar and gives the page's field the focus
@@ -1000,7 +1002,7 @@ around it. Use Selection for Find puts its first line in the find field without
 opening the find bar or touching the clipboard. Password fields are never read.
 
 On air/OS and Haiku both are in the Edit menu (Command+E takes the selection for
-Find, Command+Option+J jumps to it). File › E-mail Page Address starts a message
+Find, Command+Shift+J jumps to it). File › E-mail Page Address starts a message
 in the system's e-mail application, or the site that handles e-mail links, with
 the page's title and its address without tracking parameters. All three are also
 commands in the address field. Preferences › General › Tabs › Open pop-up windows

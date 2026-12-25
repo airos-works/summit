@@ -1712,9 +1712,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(edit, "Find in Page…", kFind, 'F');
     AddItem(edit, "Find Next", kFindNext, 'G');
 #if SUMMIT_MODERN_WEBKIT
-    AddItem(edit, "Find and Replace…", kFindReplace, 'F', B_OPTION_KEY);
+    AddItem(edit, "Find and Replace…", kFindReplace, 'F', B_SHIFT_KEY | B_OPTION_KEY);
     AddItem(edit, "Use Selection for Find", kFindSelection, 'E');
-    AddItem(edit, "Jump to Selection", kJumpToSelection, 'J', B_OPTION_KEY);
+    AddItem(edit, "Jump to Selection", kJumpToSelection, 'J', B_SHIFT_KEY);
     edit->AddSeparatorItem();
     fSpellingItem = new BMenuItem("Check Spelling While Typing", new BMessage(kToggleSpellChecking));
     edit->AddItem(fSpellingItem);
@@ -1745,7 +1745,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fSpacesMenu = new BMenu("Spaces");
     view->AddItem(fSpacesMenu);
     // #630: Command-Shift-S is Save as PDF; Command-Shift-F as in Orion.
-    fCompactItem = new BMenuItem("Compact Mode", new BMessage(kToggleCompactMode), 'S', B_OPTION_KEY);
+    fCompactItem = new BMenuItem("Compact Mode", new BMessage(kToggleCompactMode), 'S', B_SHIFT_KEY | B_OPTION_KEY);
     fFocusItem = new BMenuItem("Focus Mode", new BMessage(kToggleFocusMode), 'F', B_SHIFT_KEY);
     view->AddItem(fCompactItem);
     view->AddItem(fFocusItem);
@@ -1814,8 +1814,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     pick->AddString("panel", "elements");
     pick->AddBool("pick", true);
     view->AddItem(new BMenuItem("Select Element in Page", pick, 'C', B_SHIFT_KEY));
-    // Safari's Command-Option-R; Command-Shift-M is Chrome's and Firefox's.
-    fResponsiveItem = new BMenuItem("Enter Responsive Design Mode", new BMessage(kResponsiveDesign), 'R', B_OPTION_KEY);
+    // Safari's Command-Option-R is the screen reader's (#1099); Command-Shift-M is Chrome's and Firefox's.
+    fResponsiveItem = new BMenuItem("Enter Responsive Design Mode", new BMessage(kResponsiveDesign), 'R', B_SHIFT_KEY | B_OPTION_KEY);
     view->AddItem(fResponsiveItem);
     AddShortcut('M', B_SHIFT_KEY, new BMessage(kResponsiveDesign));
 #endif
@@ -1863,9 +1863,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(fBookmarksMenu, "Show All Bookmarks", kShowBookmarks, 'B');
 #if SUMMIT_MODERN_WEBKIT
     // Reading List (#156). Safari's Command-Shift-D is Add to Bookmarks Bar
-    // here, so Command-Option-D.
+    // here, and Command-Option-D is the screen reader's (#1099).
     fBookmarksMenu->AddSeparatorItem();
-    AddItem(fBookmarksMenu, "Add to Reading List", kAddToReadingList, 'D', B_OPTION_KEY);
+    AddItem(fBookmarksMenu, "Add to Reading List", kAddToReadingList, 'A', B_SHIFT_KEY);
     fReadingListMenu = new BMenu("Reading List");
     fReadingListMenu->AddItem(new BMenuItem("Show Reading List", new BMessage(kShowReadingList)));
     fReadingListMenuFixed = fReadingListMenu->CountItems();
@@ -5494,9 +5494,25 @@ bool BrowserWindow::CycleTabKey(const BMessage& message)
 }
 #endif
 
+// With Control a letter's character is a control character, and BWindow finds
+// no shortcut for that: Control+Command+K would do nothing, in a menu or
+// recorded in Preferences (#1099). The letter again, as on other systems.
+static void RestoreControlledLetter(BMessage& keyDown)
+{
+    constexpr int32 both = B_COMMAND_KEY | B_CONTROL_KEY;
+    if ((keyDown.GetInt32("modifiers", 0) & both) != both) return;
+    const char* bytes = keyDown.GetString("bytes", "");
+    const int32 raw = keyDown.GetInt32("raw_char", 0);
+    if (static_cast<unsigned char>(bytes[0]) >= 0x20 || (bytes[0] && bytes[1]) || raw <= 0x20 || raw >= 0x7f) return;
+    const char letter[] = { static_cast<char>(raw), 0 };
+    keyDown.SetString("bytes", letter);
+    keyDown.SetInt8("byte", letter[0]);
+}
+
 void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
 {
     summit::StallScope scope("window", message ? message->what : 0);
+    if (message && message->what == B_KEY_DOWN) RestoreControlledLetter(*message);
     // After the message, however it is handled: the session is saved soon,
     // and the caret's pulse follows the focus (#621).
     struct AfterDispatch {
@@ -8790,6 +8806,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (get_ref_for_path(message->GetString("path", ""), &ref) == B_OK) be_roster->Launch(&ref);
             break;
         }
+        case kRunCommand: PerformCommand(message->GetString("command", "")); break;
 #endif
         case kReloadTab: case kDuplicateTab: case kMoveTabToNewWindow: case kCloseOtherTabs: {
             int64 id;

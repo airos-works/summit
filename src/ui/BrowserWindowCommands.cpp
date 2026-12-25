@@ -20,6 +20,9 @@
 #include "core/Shortcuts.h"
 #include <OS.h>
 #include <cctype>
+#include <map>
+#include <set>
+#include <string>
 #include <tuple>
 #include <Application.h>
 #include <MenuBar.h>
@@ -190,6 +193,13 @@ void BrowserWindow::ApplyShortcutSettings()
     // shortcut per key, and an item giving up its keys removes that key's
     // shortcut, which may already be the item that took the keys.
     std::vector<std::tuple<BMenuItem*, char, uint32>> changes;
+    // Keys somebody chose for a command are not a default's any more.
+    std::set<std::string> chosen;
+    for (const auto& [id, keys] : settings.keys) if (!keys.empty()) chosen.insert(keys);
+    // Commands without a menu item (Back, Duplicate Tab) have their chosen
+    // keys as the window's own shortcuts, set after the menus'.
+    for (const auto& [id, keys] : fWindowShortcuts) RemoveShortcut(keys.first, keys.second | B_COMMAND_KEY);
+    fWindowShortcuts.clear();
     for (const auto& binding : kBindings) {
         if (!binding.menu) continue;
         auto* item = FindItem(bar, binding.what, binding.action);
@@ -208,6 +218,7 @@ void BrowserWindow::ApplyShortcutSettings()
         if (auto custom = settings.keys.find(std::string(binding.id)); custom != settings.keys.end()
             && !MenuKeys(custom->second, key, modifiers))
             key = 0, modifiers = 0;
+        else if (custom == settings.keys.end() && chosen.contains(menuDefault)) key = 0, modifiers = 0;
         uint32 current = 0;
         const char now = item->Shortcut(&current);
         if (now != key || (current & kShortcutModifiers) != modifiers) {
@@ -217,9 +228,25 @@ void BrowserWindow::ApplyShortcutSettings()
     }
     for (const auto& [item, key, modifiers] : changes)
         if (key) item->SetShortcut(key, modifiers | B_COMMAND_KEY);
+    for (const auto& [id, keys] : settings.keys) {
+        const auto* binding = FindBinding(id);
+        char key = 0;
+        uint32 modifiers = 0;
+        if (!binding || binding->menu || keys.empty() || !MenuKeys(keys, key, modifiers) || !key) continue;
+        auto* run = new BMessage(kRunCommand);
+        run->AddString("command", id.c_str());
+        AddShortcut(key, modifiers | B_COMMAND_KEY, run);
+        fWindowShortcuts[id] = { key, modifiers };
+    }
     if (!defaultsSet && fWebApp.empty() && !fPopup) {
         defaultsSet = true;
         shortcuts::SetFrontEndDefaults(std::move(frontEndDefaults));
+        // The system's accessibility_keys filter (#1099): it takes S always,
+        // the others while the screen reader runs.
+        std::map<std::string, std::string> reader;
+        for (const char* key : { "S", "F", "W", "R", "X", "Up", "Down", "H", "K", "J", "L", "D" }) reader[std::string("Mod+Option+") + key] = "the screen reader";
+        for (const char* key : { "Up", "Down", "H", "K", "J", "L", "D" }) reader[std::string("Mod+Shift+Option+") + key] = "the screen reader";
+        shortcuts::SetFrontEndKept(std::move(reader));
     }
     fShortcutSettings = std::move(settings);
     fShortcutsApplied = true;
@@ -248,6 +275,8 @@ std::string BrowserWindow::CommandForKey(const BMessage& keyDown) const
             == keys)
             return std::string(binding.id);
     }
+    for (const auto& [id, shortcut] : fWindowShortcuts)
+        if (RegistryKeys(static_cast<char>(std::tolower(static_cast<unsigned char>(shortcut.first))), shortcut.second) == keys) return id;
     return {};
 }
 
@@ -314,7 +343,8 @@ std::string BrowserWindow::CommandShortcut(std::string_view id) const
 {
     auto* item = CommandMenuItem(id);
     uint32 modifiers = 0;
-    const char key = item ? item->Shortcut(&modifiers) : 0;
+    char key = item ? item->Shortcut(&modifiers) : 0;
+    if (const auto own = fWindowShortcuts.find(id); own != fWindowShortcuts.end()) std::tie(key, modifiers) = own->second;
     if (!key) return {};
     // In the order ExtensionShortcutLabel names them (Haiku's menus).
     std::string text;

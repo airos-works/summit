@@ -222,7 +222,7 @@ DevToolsWindow::DevToolsWindow(BMessenger owner, int64 tab, const std::string& p
     // Docks or undocks, as the button does.
     AddShortcut('D', B_SHIFT_KEY, new BMessage(kToggleDock));
     // The browser window's shortcuts for Responsive Design Mode.
-    AddShortcut('R', B_OPTION_KEY, new BMessage(kResponsiveDesign));
+    AddShortcut('R', B_SHIFT_KEY | B_OPTION_KEY, new BMessage(kResponsiveDesign));
     AddShortcut('M', B_SHIFT_KEY, new BMessage(kResponsiveDesign));
     UpdateExtensionBar();
     // "Show in Style Sheet" goes to an extension that asked to open resources.

@@ -40,8 +40,8 @@ action: `dock on|right|off`; the state has `docked`, `hidden` and `frame`.
 ### Responsive Design Mode
 
 **Responsive Design Mode** (the tools' button, **View › Enter Responsive
-Design Mode**, Option+Alt+R as Safari's Command-Option-R, or Shift+Alt+M as
-in Chrome and Firefox; #155) shows the selected tab's page at a device's size
+Design Mode**, Shift+Option+Alt+R (Safari's Command-Option-R is the system's screen
+reader's), or Shift+Alt+M as in Chrome and Firefox; #155) shows the selected tab's page at a device's size
 inside the window, centred over a grey background, with a bar above it:
 **Device** (iPhone 15 393×852, iPad 820×1180, Pixel 8 412×915, Desktop
 1280×800, Custom), the width and height in CSS pixels (typed sizes become

@@ -330,6 +330,8 @@ constexpr uint32 kDropPages = 'drpg';
 // To the application: extension packages dropped on "window" ("refs").
 constexpr uint32 kDropExtension = 'drex';
 constexpr uint32 kDuplicateTab = 'dtab';
+// A key chosen for a command without a menu item: "command", its id.
+constexpr uint32 kRunCommand = 'rcmd';
 constexpr uint32 kCloseOtherTabs = 'cotb';
 constexpr uint32 kReloadTab = 'rtbx';
 // A crashed web process's report (CrashReporter.h), from the reporter to the

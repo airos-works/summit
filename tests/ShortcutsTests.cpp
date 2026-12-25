@@ -101,6 +101,27 @@ int main()
     Equal(sc::ShortcutFor(settings, "copy-address"), "Mod+Option+C", "front-end default");
     sc::SetFrontEndDefaults({});
 
+    // Keys that the front end's system uses: refused, but a choice from
+    // before stays, and so does a choice that a new default would take.
+    {
+        Profile::ShortcutSettings chosen;
+        chosen.keys = { { "reload", "Mod+Option+S" }, { "find", "Mod+Ctrl+S" } };
+        sc::SetFrontEndDefaults({ { "compact-mode", "Mod+Ctrl+S" } });
+        sc::SetFrontEndKept({ { "Mod+Option+S", "the screen reader" } });
+        Equal(sc::KeptFor("mod+option+s"), "the screen reader", "kept by the front end's system");
+        Equal(sc::KeptFor("Mod+C"), "Copy", "and what always is");
+        const auto refused = sc::Assign(chosen, "new-tab", "Mod+Option+S");
+        Expect(!refused.ok && refused.error == "These keys are kept for the screen reader.", "refused with the reason");
+        sc::Sanitize(chosen);
+        Equal(sc::ShortcutFor(chosen, "reload"), sc::Normalize("Mod+Option+S"), "chosen before: stays");
+        Equal(sc::ShortcutFor(chosen, "find"), sc::Normalize("Mod+Ctrl+S"), "the new default does not take it");
+        Equal(sc::ShortcutFor(chosen, "compact-mode"), "", "and has no keys then");
+        sc::Reset(chosen, "find");
+        Equal(sc::ShortcutFor(chosen, "compact-mode"), sc::Normalize("Mod+Ctrl+S"), "free again: the default's");
+        sc::SetFrontEndDefaults({});
+        sc::SetFrontEndKept({});
+    }
+
     sc::ResetAll(settings);
     Expect(settings.keys.empty() && settings.policies.empty(), "reset all");
 
