@@ -155,6 +155,8 @@ public:
     std::function<void(int index)> pressed; // a drag may begin
     // The tab a click closes with the tabs across the top, 0 for none (#930).
     uint64_t closedByPointer = 0;
+    // Leaves this much room free after the bar, at once.
+    std::function<void(int room)> setEnd;
     // Before that tab goes: the others keep their widths while the pointer
     // stays here, and the next one takes this one's, so that its cross comes
     // under the pointer. After the last tab of the row the others grow to
@@ -184,6 +186,7 @@ public:
             return;
         auto held = [this](int i) -> int& { return m_held[tabData(i).toULongLong()]; };
         const int width = tabRect(index).width();
+        held(index) = width; // until it's gone
         if (next < 0) {
             const int count = static_cast<int>(others.size());
             for (int i : others)
@@ -193,16 +196,28 @@ public:
         }
         total += width - std::exchange(held(next), width);
         // A row that got shorter than it is scrolled would be scrolled back.
-        const int scrolled = isTabVisible(0) ? -tabRect(0).left() : 0;
-        if (scrolled <= 0 || others.back() == next)
+        // From the end where it begins, left or right.
+        const bool rightToLeft = isRightToLeft();
+        const int scrolled = !isTabVisible(0) ? 0 : rightToLeft ? tabRect(0).right() + 1 - this->width() : -tabRect(0).left();
+        if (scrolled <= 0)
             return;
         QStyleOption option;
         option.initFrom(this);
         int shown = this->width();
         for (auto arrow : { QStyle::SE_TabBarScrollLeftButton, QStyle::SE_TabBarScrollRightButton })
-            if (const QRect rect = style()->subElementRect(arrow, &option, this); rect.isValid() && rect.left() > 0)
-                shown = std::min(shown, rect.left());
-        held(others.back()) += std::max(0, scrolled + shown - total);
+            if (const QRect rect = style()->subElementRect(arrow, &option, this); rect.isValid()) {
+                if (const int start = rightToLeft ? this->width() - rect.right() - 1 : rect.left(); start > 0)
+                    shown = std::min(shown, start);
+            }
+        if (others.back() != next) {
+            held(others.back()) += std::max(0, scrolled + shown - total);
+            return;
+        }
+        // The very last one has nothing after it: the bar ends where the
+        // closed tab did.
+        const int end = rightToLeft ? this->width() - tabRect(index).left() : tabRect(index).right() + 1;
+        if (setEnd && shown > end)
+            setEnd(m_cut += shown - end);
     }
     void releaseWidths()
     {
@@ -210,6 +225,8 @@ public:
         if (m_held.empty())
             return;
         m_held.clear();
+        if (std::exchange(m_cut, 0) && setEnd)
+            setEnd(0);
         setIconSize(iconSize()); // lays them out
         // Qt looks after its scrolling here.
         QResizeEvent same(size(), size());
@@ -519,6 +536,7 @@ private:
     bool m_compact = false;
     std::map<qulonglong, int> m_held; // by tab id (holdWidths)
     QBasicTimer m_heldTimer;
+    int m_cut = 0; // the room after the bar
     // While many: a tab with a title and one without, each its usual size and
     // its smallest.
     mutable QSize m_manySize[2][2];
@@ -1292,6 +1310,15 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     tabRow->setContentsMargins(6, 4, 6, 4);
     tabRow->setSpacing(3);
     tabRow->addWidget(m_tabBar, 1);
+    m_tabRowEnd = new QWidget(m_tabRow);
+    m_tabRowEnd->hide();
+    tabRow->addWidget(m_tabRowEnd);
+    m_tabBar->setEnd = [this](int room) {
+        auto* row = m_tabRow->layout();
+        m_tabRowEnd->setFixedWidth(std::max(0, room - row->spacing()));
+        m_tabRowEnd->setVisible(room > row->spacing());
+        row->activate();
+    };
     auto* newTab = new QToolButton(central);
     m_newTabButton = newTab;
     newTab->setIcon(navigationIcon(NavigationIcon::NewTab));
@@ -5099,8 +5126,8 @@ void BrowserWindow::updateTabLayout()
         } else {
             // List All Tabs stays at the end of the horizontal strip.
             row->insertWidget(0, m_tabBar, 1);
-            row->insertWidget(1, m_newTabButton);
-            row->insertWidget(2, m_tabActions);
+            row->insertWidget(2, m_newTabButton); // after m_tabRowEnd
+            row->insertWidget(3, m_tabActions);
         }
         m_tabBar->setShape(vertical ? QTabBar::RoundedWest : QTabBar::RoundedNorth);
         m_tabBar->setSizePolicy(vertical ? QSizePolicy::Ignored : QSizePolicy::Expanding, QSizePolicy::Fixed);

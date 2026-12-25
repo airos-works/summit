@@ -699,6 +699,7 @@ private:
     QLineEdit* m_address = nullptr;
     QAction* m_addressAction = nullptr; // the address field's place in the toolbar
     QWidget* m_tabRow = nullptr; // the tabs, New Tab and the tab actions
+    QWidget* m_tabRowEnd = nullptr; // room after the tabs (ThemeTabBar::setEnd)
     QAction* m_newTabAction = nullptr; // File › New Tab
     QMenu* m_containersMenu = nullptr; // File › New Container Tab (#528)
     QAction* m_installApp = nullptr; // File › Install as App… (#75)

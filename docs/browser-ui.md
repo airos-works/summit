@@ -288,9 +288,7 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   the pointer stays over them, so that the next tab's cross comes under it
   (#930). After the last one of the row the others grow to where it ended.
   They get their own width again when the pointer leaves or a tab opens. On
-  GNOME libadwaita does this. On KDE one case is left: in a row that was
-  scrolled, the cross of the very last tab may be somewhere else after the
-  one before it was closed.
+  GNOME libadwaita does this.
 - Unloaded tabs are drawn faded, their icons greyed out. On air/OS: in the
   tab strip, the vertical tabs and their pinned tiles, **List All Tabs**,
   the address field's **Switch to Tab** rows and the mobile tab bar, with
