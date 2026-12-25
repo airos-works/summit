@@ -11228,7 +11228,8 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
 void BrowserWindow::AddExtensionMenuItems(BMenu* menu, const BMessage& message, BHandler* target)
 {
     // Items extensions add with the menus API, under the extension's name
-    // unless it has just one (as Safari shows them).
+    // unless it has just one, with or without items below it, as in Chrome:
+    // Bitwarden has one "Bitwarden" with everything in it (#1045).
     auto separate = [menu] { if (menu->CountItems() && !dynamic_cast<BSeparatorItem*>(menu->ItemAt(menu->CountItems() - 1))) menu->AddSeparatorItem(); };
     std::function<void(BMenu*, const BMessage&)> addExtensionItems = [&](BMenu* into, const BMessage& from) {
         BMessage entry;
@@ -11255,8 +11256,7 @@ void BrowserWindow::AddExtensionMenuItems(BMenu* menu, const BMessage& message, 
     for (int32 i = 0; message.FindMessage("extension", i, &extension) == B_OK; ++i) {
         separate();
         BMessage only;
-        const bool single = extension.FindMessage("item", 1, &only) != B_OK && extension.FindMessage("item", 0, &only) == B_OK
-            && !only.HasMessage("item");
+        const bool single = extension.FindMessage("item", 1, &only) != B_OK && extension.FindMessage("item", 0, &only) == B_OK;
         if (single) addExtensionItems(menu, extension);
         else {
             auto* submenu = new BMenu(ShortLabel(extension.GetString("name", "Extension"), 40).c_str());
