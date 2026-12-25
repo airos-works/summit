@@ -1,4 +1,5 @@
 #include "Extensions.h"
+#include "ExtensionCommands.h"
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
@@ -9,6 +10,8 @@
 #include "core/UpdateCheck.h"
 #include "MainThread.h"
 #include "Menu.h"
+#include "Preferences.h"
+#include "core/ExtensionPrivacy.h"
 #include "Script.h"
 #include <WebKit/WKNavigationActionRef.h>
 #include <WebKit/WKURLRequest.h>
@@ -174,6 +177,7 @@ struct WinExtensions::Impl {
     std::map<std::string, std::optional<FirefoxItem>> firefoxItems; // Empty: asked, or no answer.
     std::set<std::string> firefoxFailed;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    std::unique_ptr<ExtensionCommands> commands; // of a started engine
     // Updates from the stores: one round of questions at a time, then what it
     // found is installed one after the other. A version that wants more access
     // waits for the person's Review update.
@@ -190,6 +194,8 @@ struct WinExtensions::Impl {
         bool enabled, pageAction;
     };
     std::map<HWND, std::vector<Action>> actions;
+    std::set<uint64_t> pinned; // what the engine knows
+    std::map<HWND, std::string> looks;
     HWND popup = nullptr;
     Owned<WKViewRef> popupView;
     json popupDetails;
@@ -203,6 +209,9 @@ struct WinExtensions::Impl {
             return;
         }
         ready = true;
+        commands = std::make_unique<ExtensionCommands>(app, [this](json request, Reply reply) { return call(std::move(request), std::move(reply)); }, [this] {
+            for (const auto& window : app.windows) sync(*window);
+        });
         if (!catalog.Load(entries, error)) {
             status = wide(error);
             ready = false;
@@ -267,10 +276,16 @@ struct WinExtensions::Impl {
                     if (self.popup && self.popupDetails.value("context", "") == ExtensionField(fields, "context_identifier"))
                         self.closePopup(false);
                 } else self.refreshActions();
-            } else if (target == "1" && what == code("wbcm")) {
-                // The first Windows API subset has no native browser commands.
-                self.call({ { "op", "respond" }, { "identifier", ExtensionField(fields, "identifier") },
-                    { "status", "B_NOT_SUPPORTED" }, { "error", "This command is unavailable on Windows." } });
+            } else if (target == "1") {
+                // Not from inside the engine's call: tabs and pages come and go.
+                onMain([what, fields, alive = std::weak_ptr(self.alive), &self] {
+                    if (alive.expired()) return;
+                    if (what == code("wbcm")) self.commands->run(fields);
+                    else if (what == code("wxpv")) {
+                        SetExtensionPrivacyValues(ExtensionField(fields, "regular"), ExtensionField(fields, "private"));
+                        self.app.applyPreferences();
+                    } else if (what == code("wexn")) self.leaveExtension(ExtensionField(fields, "page_identifier"), ExtensionField(fields, "url"));
+                });
             }
         } catch (const std::exception& error) {
             // Never unwind across the WebKit DLL boundary.
@@ -321,7 +336,7 @@ struct WinExtensions::Impl {
                     auto snapshot = RestoreExtensionArchive(prepared, root, entry);
                     call(snapshot.LoadRequest("startup"), [this, entry, done](const json& reply) {
                         if (!ExtensionReplySucceeded(reply)) return done(ExtensionReplyError(reply));
-                        running.insert(entry.identifier);
+                        ran(entry.identifier, true);
                         failures.erase(entry.identifier);
                         done({});
                     });
@@ -338,7 +353,7 @@ struct WinExtensions::Impl {
         closePopup();
         call({ { "op", "unload" }, { "extension", entry.identifier } }, [this, entry, done](const json& reply) {
             if (!ExtensionReplySucceeded(reply)) return done(ExtensionReplyError(reply));
-            running.erase(entry.identifier);
+            ran(entry.identifier, false);
             done({});
         });
     }
@@ -474,7 +489,7 @@ struct WinExtensions::Impl {
                 if (updating) return recover(*updating, ExtensionReplyError(reply));
                 return fail(ExtensionReplyError(reply));
             }
-            running.insert(entry.identifier);
+            ran(entry.identifier, true);
             std::string error;
             auto kept = entry;
             // From a store, updates come from there too, unless turned off.
@@ -508,8 +523,8 @@ struct WinExtensions::Impl {
                 throw std::runtime_error("The store sent a package of another extension.");
             for (const auto& permission : review.entry.permissions) {
                 static const std::set<std::string> supported {
-                    "activeTab", "alarms", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
-                    "declarativeNetRequestWithHostAccess", "offscreen", "scripting", "storage", "tabs",
+                    "activeTab", "alarms", "bookmarks", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
+                    "declarativeNetRequestWithHostAccess", "history", "menus", "offscreen", "privacy", "scripting", "search", "storage", "tabs",
                     "unlimitedStorage", "webNavigation", "webRequest", "webRequestBlocking"
                 };
                 if (!supported.contains(permission) && !permission.starts_with("data_collection:"))
@@ -961,6 +976,33 @@ struct WinExtensions::Impl {
         });
     }
 
+    void ran(const std::string& identifier, bool runs)
+    {
+        if (runs) running.insert(identifier);
+        else running.erase(identifier);
+        commands->refreshKeys(refreshPreferences);
+    }
+
+    // A page made for an extension went to a web page: an ordinary one shows it.
+    void leaveExtension(const std::string& id, const std::string& url)
+    {
+        if (popupView && std::to_string(WKSummitExtensionsPageIdentifier(WKViewGetPage(popupView.get()))) == id) {
+            auto* owner = find(GetWindow(popup, GW_OWNER));
+            closePopup();
+            if (owner) owner->open({ url });
+            return;
+        }
+        for (const auto& window : app.windows)
+            for (const auto& tab : window->tabs)
+                if (tab->page && std::to_string(WKSummitExtensionsPageIdentifier(tab->page)) == id) return tab->navigate(url);
+    }
+
+    // The next page is made for this address: true when it is an extension's.
+    bool prepare(const std::string& url)
+    {
+        return ready && call({ { "op", "pageFor" }, { "url", url }, { "purpose", "tab" } }).value("extension", "") != "";
+    }
+
     void refreshActions()
     {
         for (const auto& window : app.windows) {
@@ -982,9 +1024,21 @@ struct WinExtensions::Impl {
                 if (auto id = WKSummitExtensionsPageIdentifier(tab->page)) pages.push_back(std::to_string(id));
             }
         }
+        for (const auto& tab : window.tabs)
+            if (const auto id = tab->page ? WKSummitExtensionsPageIdentifier(tab->page) : 0) {
+                const bool on = window.strip.Find(tab->id) && window.strip.Find(tab->id)->pinned;
+                if (on == pinned.contains(id)) continue;
+                on ? void(pinned.insert(id)) : void(pinned.erase(id));
+                call({ { "op", "setTabPinned" }, { "page", std::to_string(id) }, { "pinned", on } });
+            }
         auto active = page(window);
         call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", pages },
             { "active", active }, { "focused", GetForegroundWindow() == window.hwnd } });
+        const auto look = std::string(window.compact ? "popup/" : "normal/") + (window.fullscreen ? "fullscreen" : IsIconic(window.hwnd) ? "minimized" : IsZoomed(window.hwnd) ? "maximized" : "normal");
+        if (auto& told = looks[window.hwnd]; told != look) {
+            told = look;
+            call({ { "op", "setWindowProperties" }, { "window", windowID(window.hwnd) }, { "type", look.substr(0, look.find('/')) }, { "state", look.substr(look.find('/') + 1) } });
+        }
         refresh(window);
     }
 
@@ -1259,11 +1313,14 @@ void WinExtensions::closed(Window& window)
     if (window.privateMode) return;
     if (m_impl->popup && GetWindow(m_impl->popup, GW_OWNER) == window.hwnd) m_impl->closePopup();
     m_impl->actions.erase(window.hwnd);
+    m_impl->looks.erase(window.hwnd);
     if (!m_impl->entries.empty())
         m_impl->call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", json::array() } });
 }
 
 void WinExtensions::menu(Window& window) { m_impl->menu(window); }
+bool WinExtensions::prepare(const std::string& url) { return m_impl->prepare(url); }
+ExtensionCommands* WinExtensions::commands() const { return m_impl->running.empty() ? nullptr : m_impl->commands.get(); }
 void WinExtensions::manage(Window& window) { m_impl->manage(window); }
 void WinExtensions::update() { if (!m_impl->off()) m_impl->round(false); }
 void WinExtensions::offer(Tab& tab) { m_impl->offer(tab); }

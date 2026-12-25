@@ -266,7 +266,9 @@ struct Tab {
     void keepSession();
     void applyMuted();
     void applyDark();
-    void create(WKPageConfigurationRef popup = nullptr);
+    // url: what the page is for; an extension's page is made for it (#946).
+    void create(WKPageConfigurationRef popup = nullptr, const std::string& url = {});
+    bool extensionPage = false;
     // The page's callbacks, for this tab.
     void connect();
     // MoveTabs.cpp

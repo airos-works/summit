@@ -598,9 +598,10 @@ and the [reading light test](windows.md#testing-extensions).
   and stored grants. The browser checks enabled packages before navigating
   regular tabs at startup. Private windows have no extension controller.
 * The installer accepts required permissions for `activeTab`, `alarms`,
-  `cookies`, `declarativeNetRequest` (including `Feedback` and
-  `WithHostAccess`), `offscreen`, `scripting`, `storage`, `tabs`,
-  `unlimitedStorage`, `webNavigation`, `webRequest` and
+  `bookmarks`, `contextMenus` and `menus`, `cookies`,
+  `declarativeNetRequest` (including `Feedback` and `WithHostAccess`),
+  `history`, `offscreen`, `privacy`, `scripting`, `search`, `storage`,
+  `tabs`, `unlimitedStorage`, `webNavigation`, `webRequest` and
   `webRequestBlocking`. It also displays Firefox data collection
   declarations. It rejects other required permissions before installation.
   Permission approval alone doesn't implement every method in a namespace.
@@ -608,10 +609,21 @@ and the [reading light test](windows.md#testing-extensions).
   own, the download `core/ExtensionStoreDownload`, the search for updates
   `core/ExtensionUpdateCheck`; all three end in the review of
   `core/ExtensionArchiveInstall` (`windows/Extensions.cpp`, #900).
+* What extensions ask of the browser is answered in
+  `windows/ExtensionCommands.cpp` (#946): tabs and windows (open, close,
+  select, load, move, pin, zoom, unload, size and state), bookmarks, history
+  and search with the same code as on the other systems
+  (`core/ExtensionBrowserData`), and an extension's own pages in tabs.
+  Private windows do not exist for them.
+* `commands`: their keys work in ordinary windows, after Summit's own ones,
+  and are changed under **Preferences › Shortcuts › Extension shortcuts**
+  (`core/ExtensionShortcut`). Items of `contextMenus` and `menus` stand at
+  the end of a page's menu, in a menu of the extension's name when it has
+  several.
 * There is no folder import, optional access prompt, private access switch or
   local file access.
   Windows has no extension integration for native messaging, downloads,
-  bookmarks, history, sidebars, keyboard commands or context menus.
+  sidebars, notifications, browsing data, sessions, tab groups or management.
   Browser commands without a Windows implementation return an error.
   Treat the namespace table above as a guide to the shared engine. A name
   visible in JavaScript does not guarantee a Windows implementation.

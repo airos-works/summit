@@ -1,6 +1,8 @@
 #include "Browser.h"
 #include "OwnPages.h"
 #include "DeviceTabs.h"
+#include "ExtensionCommands.h"
+#include "Extensions.h"
 #include "PictureInPicture.h"
 #include "Script.h"
 #include "SinceLastVisit.h"
@@ -40,6 +42,29 @@ struct Items {
             WKRelease(one.list[0]);
         }
         list.push_back(WKContextMenuItemCreateAsSubmenu(wkString(L"Send to Device").get(), true, sub.get()));
+    }
+    // An extension's items (#946), each with its own ones below.
+    WKTypeRef extension(const nlohmann::json& item)
+    {
+        if (item.value("separator", false)) return WKRetain(WKContextMenuItemSeparatorItem());
+        const auto name = wkString(wide(DisplayText(item.value("title", std::string()), 200)));
+        const bool enabled = item.value("enabled", true);
+        if (const auto below = item.find("items"); below != item.end() && below->is_array()) {
+            auto sub = adopt(WKMutableArrayCreate());
+            for (const auto& one : *below) if (one.is_object()) {
+                const auto made = extension(one);
+                WKArrayAppendItem(sub.get(), made);
+                WKRelease(made);
+            }
+            return WKContextMenuItemCreateAsSubmenu(name.get(), enabled, sub.get());
+        }
+        const auto tag = WKContextMenuItemTag(kWKContextMenuItemBaseApplicationTag + uint32_t(tab.menuActions.size()));
+        const auto token = uint64_t(item.value("token", 0.));
+        tab.menuActions.push_back([token](Tab& tab) {
+            if (auto* commands = tab.window.app.extensions ? tab.window.app.extensions->commands() : nullptr) commands->chooseMenuItem(token);
+        });
+        return item.value("checkable", false) ? WKContextMenuItemCreateAsCheckableAction(tag, name.get(), enabled, item.value("checked", false))
+            : WKContextMenuItemCreateAsAction(tag, name.get(), enabled);
     }
     void separator() { list.push_back(WKRetain(WKContextMenuItemSeparatorItem())); }
 };
@@ -162,6 +187,18 @@ void Tab::configureMenu()
             block.separator();
             block.add(L"Block Element…", [at](Tab& tab) { blockElement(tab, at); });
             append(block.list);
+        }
+        if (auto* commands = tab.window.app.extensions && !tab.window.privateMode ? tab.window.app.extensions->commands() : nullptr) {
+            // An extension with several items has them in a menu of its name.
+            Items more { tab, {} };
+            for (const auto& one : commands->menus()) {
+                const auto items = one.is_object() ? one.value("items", nlohmann::json::array()) : nlohmann::json::array();
+                if (!items.is_array() || items.empty()) continue;
+                if (more.list.empty()) more.separator();
+                more.list.push_back(items.size() == 1 && items[0].is_object() ? more.extension(items[0])
+                    : more.extension({ { "title", one.value("name", std::string()) }, { "items", items } }));
+            }
+            append(more.list);
         }
         *result = menu.release();
     };

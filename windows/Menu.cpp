@@ -456,6 +456,7 @@ struct Recorder {
     HWND dialog = nullptr, said = nullptr;
     std::string keys;
     std::function<std::wstring(const std::string&)> conflict;
+    ShortcutReader read;
 };
 // The field takes every key but Tab, Enter and Escape without Ctrl.
 LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
@@ -463,17 +464,19 @@ LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_
     auto& recorder = *reinterpret_cast<Recorder*>(data);
     switch (message) {
     case WM_GETDLGCODE:
-        if (GetKeyState(VK_CONTROL) < 0) return DLGC_WANTALLKEYS;
+        if (GetKeyState(VK_CONTROL) < 0 || (recorder.read && GetKeyState(VK_MENU) < 0)) return DLGC_WANTALLKEYS;
         return DefSubclassProc(edit, message, w, l) & ~DLGC_HASSETSEL;
     case WM_KEYDOWN: case WM_SYSKEYDOWN: {
         MSG msg { edit, message, w, l };
-        const auto keys = pressedKeys(msg);
+        // Alt+F4 closes, as everywhere.
+        if (recorder.read && w == VK_F4 && GetKeyState(VK_MENU) < 0) break;
+        const auto [keys, label] = recorder.read ? recorder.read(msg) : std::pair(pressedKeys(msg), std::wstring());
         if (keys.empty()) {
-            if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) SetWindowTextW(recorder.said, L"A shortcut has Ctrl and another key.");
+            if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) SetWindowTextW(recorder.said, recorder.read ? L"A shortcut has Ctrl or Alt and another key." : L"A shortcut has Ctrl and another key.");
             return 0;
         }
         recorder.keys = keys;
-        SetWindowTextW(edit, shortcutLabel(keys).c_str());
+        SetWindowTextW(edit, recorder.read ? label.c_str() : shortcutLabel(keys).c_str());
         SetWindowTextW(recorder.said, recorder.conflict(keys).c_str());
         return 0;
     }
@@ -485,10 +488,11 @@ LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_
 Recorder* recording;
 }
 
-std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict)
+std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict, ShortcutReader read)
 {
     Recorder recorder;
     recorder.conflict = std::move(conflict);
+    recorder.read = std::move(read);
     recording = &recorder;
     Form form;
     form.title = L"Shortcut for " + command;

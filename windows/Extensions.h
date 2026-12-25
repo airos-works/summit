@@ -3,6 +3,7 @@
 #include "Browser.h"
 
 namespace summit::win {
+class ExtensionCommands;
 constexpr UINT syncExtensionTabs = WM_APP + 3;
 
 class WinExtensions final {
@@ -15,6 +16,11 @@ public:
     void turnOnAfterSafeMode();
     // The installed ones, as a JSON list for the debugging tools.
     std::string describe() const;
+    // What they ask of the browser, their menu items and keys (#946); null while none runs.
+    ExtensionCommands* commands() const;
+    // The next page is for this address, which may be an extension's (true);
+    // empty: for no extension.
+    bool prepare(const std::string& url);
     void changed(Window&);
     void sync(Window&);
     void closed(Window&);

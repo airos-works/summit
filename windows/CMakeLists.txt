@@ -163,6 +163,8 @@ target_sources(Summit PRIVATE Clearing.cpp)
 target_sources(Summit PRIVATE FocusMode.cpp EnergySaver.cpp WebsiteColors.cpp PrivateLock.cpp)
 target_sources(Summit PRIVATE SmallCommands.cpp TaskManager.cpp Processes.cpp)
 target_sources(Summit PRIVATE PageTweaks.cpp)
+# What extensions ask of the browser (#946).
+target_sources(Summit PRIVATE ExtensionCommands.cpp "${core}/ExtensionBrowserData.cpp" "${core}/ExtensionShortcut.cpp")
 target_sources(Summit PRIVATE WebApps.cpp "${core}/WebAppIcon.cpp")
 target_link_libraries(Summit PRIVATE bcrypt)
 target_sources(Summit PRIVATE ReadingList.cpp PrivacyReport.cpp Feeds.cpp FirstRun.cpp)

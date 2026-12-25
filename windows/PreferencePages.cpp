@@ -1,4 +1,6 @@
 #include "PageTools.h"
+#include "Extensions.h"
+#include "ExtensionCommands.h"
 #include "AutoFillLists.h"
 #include "Passwords.h"
 #include "Preferences.h"
@@ -919,6 +921,47 @@ PreferencePage shortcutsPage(Application& app)
         { L"Remove keys", [&app, ids](int item) { shortcuts::Assign(app.profile.shortcuts, ids[size_t(item)], ""); app.schedule(); }, true },
         { L"Reset", [&app, ids](int item) { shortcuts::Reset(app.profile.shortcuts, ids[size_t(item)]); app.schedule(); }, true },
         { L"Reset All", [&app](int) { shortcuts::ResetAll(app.profile.shortcuts); app.schedule(); } } }));
+    if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && !commands->keys().empty()) {
+        // As they are now: the list may change while a dialog is open.
+        const auto keys = commands->keys();
+        std::vector<std::wstring> texts;
+        for (const auto& one : keys) {
+            const auto note = ExtensionKeysNote(one, [](const auto& pressed) { return utf8(extensionKeysText(pressed)); });
+            texts.push_back(wide(ExtensionDisplayText(one.extensionName) + ": " + ExtensionCommandLabel(one)) + L"\t" + (one.keys ? extensionKeysText(*one.keys) : L"None")
+                + (note.empty() ? L"" : L" (" + wide(note) + L")"));
+        }
+        const auto change = [&app](const ExtensionCommandBinding& command, const std::optional<std::string>& wanted) {
+            // The extension may be gone meanwhile.
+            if (auto* commands = app.extensions ? app.extensions->commands() : nullptr)
+                commands->setKeys(command, wanted, [](const std::wstring& error) {
+                    if (!error.empty()) MessageBoxW(owner(), error.c_str(), L"Preferences", MB_ICONWARNING);
+                    refreshPreferences();
+                });
+        };
+        rows.push_back(list("shortcuts-extensions", L"Extension shortcuts", L"The keys of your extensions\u2019 commands, in ordinary windows. Summit\u2019s own keys come first.", texts, {
+            { L"Change\u2026", [&app, keys, change](int item) {
+                const auto& command = keys[size_t(item)];
+                const auto problem = [&](const std::string& typed) {
+                    const auto parsed = ParseExtensionShortcut(typed);
+                    return parsed ? ExtensionKeysProblem(keys, command, *parsed, [&app](const auto& pressed) { return ExtensionCommands::usedBy(app, pressed); },
+                        [](const auto& pressed) { return utf8(extensionKeysText(pressed)); }) : std::string("These keys cannot be a shortcut.");
+                };
+                for (;;) {
+                    const auto typed = askShortcut(owner(), wide(ExtensionCommandLabel(command)), [&](const std::string& text) { return wide(problem(text)); },
+                        [](const MSG& msg) -> std::pair<std::string, std::wstring> {
+                            const auto pressed = extensionKeys(msg);
+                            const auto text = pressed ? ExtensionShortcutText(*pressed) : std::string();
+                            return { text, text.empty() ? std::wstring() : extensionKeysText(*pressed) };
+                        });
+                    if (!typed) return;
+                    const auto why = problem(*typed);
+                    if (why.empty()) return change(command, typed);
+                    MessageBoxW(owner(), wide(why).c_str(), L"Preferences", MB_ICONWARNING);
+                }
+            }, true },
+            { L"Remove keys", [keys, change](int item) { change(keys[size_t(item)], std::string()); }, true },
+            { L"Reset", [keys, change](int item) { change(keys[size_t(item)], std::nullopt); }, true } }));
+    }
     rows.push_back(heading(L"Mouse"));
     auto& settings = app.profile.mouse;
     rows.push_back(toggle(app, "mouse-gestures", L"Mouse gestures", settings.gestures, L"Drawn with the right button held: left goes back, right forward, up and down scroll."));

@@ -10,6 +10,7 @@
 #include "PageSource.h"
 #include "Downloads.h"
 #include "Extensions.h"
+#include "ExtensionCommands.h"
 #include "Menu.h"
 #include "PageTools.h"
 #include "ReplaceBar.h"
@@ -119,9 +120,11 @@ void Tab::release()
     view.reset();
 }
 
-void Tab::create(WKPageConfigurationRef popup)
+void Tab::create(WKPageConfigurationRef popup, const std::string& url)
 {
     if (view) return;
+    // Also said for others: the engine keeps a page it was told of for the next one.
+    extensionPage = !popup && window.app.extensions && window.app.extensions->prepare(window.privateMode ? std::string() : url);
     auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor);
     view = adopt(WKViewCreate(window.frameOf(*this), popup ? popup : config.get(),
         window.preview.tab.get() == this ? window.preview.frame : window.hwnd));
@@ -425,6 +428,8 @@ void Tab::navigate(std::string url, bool forPage)
     }
     warning.reset();
     const auto target = next.url;
+    // An extension's page and a web page need pages made for them.
+    if (page && window.app.extensions && !window.privateMode && window.app.extensions->prepare(target) != extensionPage) release();
     // The record follows the page that is shown.
     const bool stays = page && (asked.empty() || !arrivedURL().empty());
     if (!stays) record = std::move(next);
@@ -435,7 +440,7 @@ void Tab::navigate(std::string url, bool forPage)
     loading = true;
     if (stays) addressChanged();
     progress = 0;
-    create();
+    create(nullptr, target);
     show(window.onScreen(*this) && !window.minimized);
     // An enabled package may inject at document_start on a restored page.
     // Show the window immediately and wait for its verified context.
@@ -797,6 +802,7 @@ void Tab::finished()
     if (!failed && !window.privateMode && !readerActive) {
         if (window.app.profile.Visit(record) && (record.title.empty() || record.title == record.url))
             awaitingTitle = record.url;
+        if (auto* commands = window.app.extensions ? window.app.extensions->commands() : nullptr) commands->historyVisited(record.url);
         window.app.schedule();
     }
     changed();

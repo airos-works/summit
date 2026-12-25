@@ -1,4 +1,6 @@
 #include "Bookmarks.h"
+#include "ExtensionCommands.h"
+#include "Extensions.h"
 #include "MainThread.h"
 #include "Menu.h"
 #include "PanelDialog.h"
@@ -333,6 +335,7 @@ void Application::bookmarksChanged()
         window->chrome();
     }
     if (bookmarkPages) bookmarkPages->changed();
+    if (auto* commands = extensions ? extensions->commands() : nullptr) commands->bookmarksChanged();
 }
 
 void changeBookmarks(Window& window, const std::function<bool(Bookmarks&)>& change, const std::wstring& said, bool undo)

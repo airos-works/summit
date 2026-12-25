@@ -71,7 +71,7 @@ void Tab::load()
     error.clear();
     loading = true;
     progress = 0;
-    create();
+    create(nullptr, saved.url);
     show(window.onScreen(*this) && !window.minimized);
     auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
     asked = saved.url;

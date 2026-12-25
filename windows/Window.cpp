@@ -21,6 +21,7 @@
 #include "core/OwnConnections.h"
 #include "core/Shortcuts.h"
 #include "Extensions.h"
+#include "ExtensionCommands.h"
 #include "LiveFolders.h"
 #include "Sync.h"
 #include "Translation.h"
@@ -861,6 +862,8 @@ bool Window::handle(MSG& msg)
     bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     unsigned key = unsigned(msg.wParam), id = 0;
     if (ctrl && GetKeyState(VK_RMENU) < 0) return false; // AltGr
+    // The keys of extensions' commands; none of these is Summit's.
+    if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && commands->pressed(*this, msg)) return true;
     if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;
     if (liveList && liveList->key(msg)) return true;
     // In a new tab, and with www. and .com around one word (#824).

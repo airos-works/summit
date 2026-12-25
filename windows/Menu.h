@@ -70,7 +70,9 @@ bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text
 
 // Asks for a keyboard shortcut for a command: the keys as core/Shortcuts.h
 // writes them, or nullopt when cancelled. `conflict` says what saving does.
-std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict);
+// read: what a key press is, as kept (empty: no shortcut) and as shown; for the keys of extensions.
+using ShortcutReader = std::function<std::pair<std::string, std::wstring>(const MSG&)>;
+std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, std::function<std::wstring(const std::string&)> conflict, ShortcutReader read = {});
 
 // What an empty text field says, in a colour that can be read in the dark
 // too (EM_SETCUEBANNER's cannot).
