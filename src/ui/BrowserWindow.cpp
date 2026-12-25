@@ -4032,7 +4032,9 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
                 closed.back().sessionState = tab.sessionState;
                 closed.back().tabName = tab.name;
                 closed.back().tabIcon = tab.icon;
-                closed.back().closedPlace = std::make_shared<const ClosedPlace>(PlaceOf(tab));
+                ClosedPlace place = PlaceOf(tab);
+                place.selected = tab.id == fSelected;
+                closed.back().closedPlace = std::make_shared<const ClosedPlace>(std::move(place));
             }
             if (!fQuittingApp) RecordClosedSession(closed, closed.size() > 1, 0);
         }
