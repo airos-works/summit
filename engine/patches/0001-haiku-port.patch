@@ -174247,7 +174247,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..589e016d19781e20a27957a8f6cb9167
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e36375b82 100644
+index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..6c4655d4daad6a723997bf5400b8889d8594f7d6 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -174615,7 +174615,20 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2635,6 +2816,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2625,6 +2806,12 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+             for (auto& securityOrigin : securityOrigins) {
+                 if (!domainsToDeleteAllScriptWrittenStorageFor.contains(RegistrableDomain::uncheckedCreateFromHost(securityOrigin.host())))
+                     continue;
++#if USE(SUMMIT)
++                // Tracking prevention takes an extension's identifier for a site nobody visits. Its worker is part of the
++                // extension, which can't be reached without it (#1299).
++                if (NetworkConnectionToWebProcess::isExtensionOriginSummit(securityOrigin))
++                    continue;
++#endif
+                 callbackAggregator->m_domains.add(RegistrableDomain::uncheckedCreateFromHost(securityOrigin.host()));
+                 if (CheckedPtr session = weakSession) {
+                     protect(session->ensureSWServer())->clear(securityOrigin, [callbackAggregator] { });
+@@ -2635,6 +2822,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -174625,7 +174638,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
  #endif
                  }
              }
-@@ -3082,6 +3266,11 @@ void NetworkProcess::systemDidWake()
+@@ -3082,6 +3272,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -174637,7 +174650,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3162,6 +3351,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3162,6 +3357,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -174706,7 +174719,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3390,6 +3641,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3390,6 +3647,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -174722,7 +174735,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
  #endif
      callback();
  }
-@@ -3401,6 +3661,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3401,6 +3667,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -174734,7 +174747,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
  #endif
      callback(0);
  }
-@@ -3788,6 +4053,11 @@ void NetworkProcess::setCORSDisablingPatternsForPage(WebCore::ProcessIdentifier
+@@ -3788,6 +4059,11 @@ void NetworkProcess::setCORSDisablingPatternsForPage(WebCore::ProcessIdentifier
  
      parsedPatterns.shrinkToFit();
  
@@ -174746,7 +174759,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
      if (parsedPatterns.isEmpty()) {
          m_extensionCORSDisablingPatterns.remove(pageIdentifier);
          return;
-@@ -3841,6 +4111,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+@@ -3841,6 +4117,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
  
  void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
  {
@@ -174756,7 +174769,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
      if (CheckedPtr storageSession = this->storageSession(sessionID))
          storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
  
-@@ -3887,6 +4160,57 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
+@@ -3887,6 +4166,57 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
      completionHandler();
  }
  
@@ -174814,7 +174827,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..9dc791b76239c53c378de67856539c4e
  void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier processID, const String& path, std::optional<WebKit::SandboxExtensionHandle> handle, CompletionHandler<void()>&& completionHandler)
  {
      if (RefPtr connection = webProcessConnection(processID)) {
-@@ -3894,6 +4218,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3894,6 +4224,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -189585,7 +189598,7 @@ index 1d9d9e54e11c9558c58fb1f1c4bd73967bb806be..009034b6941bc390de892280dbb4cef8
  
      StorageAreaIdentifier connectToLocalStorageArea(IPC::Connection::UniqueID, StorageAreaMapIdentifier, const WebCore::ClientOrigin&, Ref<WorkQueue>&&);
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
-index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989860a4ee7 100644
+index dca9250da60d348e71831029ad006ed1b4e61bf0..a2e28475de7218acf20bed4bca4de7135ae6be2a 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 @@ -25,6 +25,12 @@
@@ -189617,7 +189630,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989
  #include <WebCore/SWRegistrationDatabase.h>
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/ServiceWorkerContextData.h>
-@@ -275,11 +283,81 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
+@@ -275,10 +283,80 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
  #endif
  
          IDBStorageManager::createVersionDirectoryIfNeeded(protectedThis->m_customIDBStoragePath);
@@ -189640,9 +189653,9 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989
 +            });
 +        }
 +#endif
-     });
- }
- 
++    });
++}
++
 +#if USE(SUMMIT)
 +static void appendIfLogIsLeftOverSummit(Vector<String>& databases, String&& path)
 +{
@@ -189692,13 +189705,12 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989
 +    workQueue().dispatchAfter(rest, [weakThis = ThreadSafeWeakPtr { *this }, topOrigins = crossThreadCopy(WTF::move(topOrigins)), databases = crossThreadCopy(WTF::move(databases))]() mutable {
 +        if (RefPtr protectedThis = weakThis)
 +            protectedThis->emptyLeftOverLogsSummit(WTF::move(topOrigins), WTF::move(databases));
-+    });
-+}
+     });
+ }
 +#endif
-+
+ 
  NetworkStorageManager::~NetworkStorageManager()
  {
-     ASSERT(RunLoop::isMain());
 @@ -810,7 +888,12 @@ CheckedRef<OriginStorageManager> NetworkStorageManager::originStorageManager(con
  
      CheckedRef originStorageManager = *m_originStorageManagers.ensure(origin, [&] {
@@ -189744,7 +189756,24 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989
  
          RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), completionHandler = WTF::move(completionHandler)]() mutable {
              completionHandler();
-@@ -1571,6 +1670,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+@@ -1554,7 +1653,15 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+     ASSERT(!m_closed);
+ 
+     workQueue().dispatch([this, protectedThis = Ref { *this }, types, domains = crossThreadCopy(domains), completionHandler = WTF::move(completionHandler)]() mutable {
+-        auto deletedOrigins = deleteDataOnDisk(types, -WallTime::infinity(), [&domains](auto& origin) {
++#if USE(SUMMIT)
++        bool keepExtensions = !m_sessionID.isEphemeral();
++#endif
++        auto deletedOrigins = deleteDataOnDisk(types, -WallTime::infinity(), [&](auto& origin) {
++#if USE(SUMMIT)
++            // As for clearing website data: tracking prevention takes an extension's identifier for a site nobody visits.
++            if (keepExtensions && isExtensionOriginSummit(origin.topOrigin) && isExtensionOriginSummit(origin.clientOrigin))
++                return false;
++#endif
+             auto domain = WebCore::RegistrableDomain::uncheckedCreateFromHost(origin.clientOrigin.host());
+             return domains.contains(domain);
+         });
+@@ -1571,6 +1678,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
      });
  }
  
@@ -190067,7 +190096,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989
  void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
  {
      ASSERT(RunLoop::isMain());
-@@ -1633,8 +2048,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
+@@ -1633,8 +2056,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -190082,7 +190111,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..2a5c635e87647fcdd50b5b2f9f99d989
          }
      }, WTF::move(completionHandler));
  }
-@@ -1694,9 +2114,24 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+@@ -1694,9 +2122,24 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
  
      workQueue().dispatch([this, protectedThis = Ref { *this }, completionHandler = WTF::move(completionHandler)]() mutable {
          assertIsCurrent(workQueue());
