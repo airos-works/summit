@@ -162,7 +162,9 @@ void BrowserWindow::ReopenInContainer(int64 id, uint32 container)
     // back until the user navigates in it.
     Containers::Shared().MarkRouted(opened->messenger);
     opened->group = pinned ? 0 : group;
-    if (pinned) {
+    // By reference again: the new tab may have moved the list.
+    if (tab = FindTabByID(id); tab && !tab->pinID.empty() && PinsOn()) PinToContainer(*tab, *opened);
+    else if (pinned) {
         opened->pinned = true;
         opened->pinTarget = url;
         fWebKitContext->SetBrowserTabPinned(opened->view, true);

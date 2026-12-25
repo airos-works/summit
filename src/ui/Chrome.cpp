@@ -8,6 +8,7 @@
 #include "core/Address.h"
 #include "core/ExtensionPackage.h"
 #include "core/KeyFocus.h"
+#include "core/Pins.h"
 #include "core/TabGroups.h"
 #include <DataIO.h>
 #include <TranslationUtils.h>
@@ -1096,10 +1097,26 @@ void TabStripView::SetPinFolders(std::vector<PinFolderLabel> folders)
     fPinFolders = std::move(folders);
     fFoldersChanged = true;
 }
+void TabStripView::SetPinRows(std::vector<PinRowLabel> rows)
+{
+    fPinsOn = true;
+    if (rows == fPinRows) return;
+    fPinRows = std::move(rows);
+    fFoldersChanged = true;
+}
 // Groups in groups (#736): core's rows, by tab.
 void TabStripView::NestTabs()
 {
     fNested.assign(fTabs.size(), {});
+    fPinRowTab.clear();
+    std::map<int64, int32> pins;
+    if (!fPinRows.empty()) for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].pinRow) pins[fTabs[i].id] = int32(i);
+    for (const auto& row : fPinRows) {
+        const auto pin = row.folder ? pins.end() : pins.find(row.id);
+        fPinRowTab.push_back(pin == pins.end() ? -1 : pin->second);
+        // As a tab in that many groups is, for the indent.
+        if (pin != pins.end()) fNested[pin->second].depth = row.depth + 1;
+    }
     if (fGroups.empty()) return;
     std::vector<groups::Group> nested;
     for (const auto& group : fGroups) nested.push_back({ group.id, group.parent, group.title, group.collapsed });
@@ -1142,6 +1159,7 @@ BRect TabStripView::GroupFrame(int64 group, int64 folder) const
     BRect frame;
     for (const auto& chip : layout.chips) if (group && chip.group == group) frame = ChipRect(layout, chip);
     for (const auto& tile : layout.folders) if (folder && tile.id == folder) frame = FolderRect(layout, tile);
+    if (const int32 row = PinRowOf(folder); row >= 0 && size_t(row) < layout.pinRowTop.size()) frame = PinRowRect(layout, row);
     return frame.IsValid() ? frame & layout.area : frame;
 }
 BRect TabStripView::TabFrame(int64 id) const
@@ -1230,7 +1248,9 @@ TabStripView::Layout TabStripView::ComputeLayout() const
     float chips = 0;
     // In the sidebar the pinned tabs are tiles before the bookmarks.
     const size_t tiles = fVertical ? PinnedCount() : 0;
-    for (size_t i = 0; i < tiles; ++i) shown[i] = true;
+    // But the space's own, which are rows after them (#1030).
+    std::vector<size_t> tileTabs;
+    for (size_t i = 0; i < tiles; ++i) if (!fTabs[i].pinRow) tileTabs.push_back(i);
     for (size_t i = pinned + tiles; i < fTabs.size(); ++i) {
         for (const auto& [id, depth] : fNested[i].labels)
             if (const auto* group = Group(id)) chip[i] += fVertical ? Height() : ChipWidth(*group);
@@ -1253,25 +1273,31 @@ TabStripView::Layout TabStripView::ComputeLayout() const
         if (fVertical) {
             // Pinned tabs: a grid of icon tiles (Arc's favourites), one a
             // row in a collapsed sidebar.
-            if (tiles) {
+            // A folder of pinned tabs is one tile (#736).
+            std::vector<uint32_t> folderOf(tileTabs.size(), 0);
+            for (size_t k = 0; k < tileTabs.size(); ++k)
+                for (size_t f = 0; f < fPinFolders.size(); ++f)
+                    if (fPinFolders[f].id == fTabs[tileTabs[k]].pinFolder) folderOf[k] = uint32_t(f) + 1;
+            auto grid = groups::Tiles(folderOf, fPinFolders.size());
+            // The profile's folders are there without a pin too (#1030).
+            for (uint32_t f = 1; f <= fPinFolders.size(); ++f)
+                if (std::none_of(grid.begin(), grid.end(), [&](const groups::Tile& tile) { return tile.folder == f; })) grid.push_back({ f, {} });
+            if (!grid.empty()) {
                 const float tile = layout.width + 4;
-                // A folder of pinned tabs is one tile (#736).
-                std::vector<uint32_t> folderOf(tiles, 0);
-                for (size_t k = 0; k < tiles; ++k)
-                    for (size_t f = 0; f < fPinFolders.size(); ++f)
-                        if (fPinFolders[f].id == fTabs[k].pinFolder) folderOf[k] = uint32_t(f) + 1;
-                const auto grid = groups::Tiles(folderOf, fPinFolders.size());
                 // As many as fit a row, sharing it when there are fewer.
                 const size_t columns = fCollapsed ? 1
                     : std::min(grid.size(), std::max<size_t>(1, size_t((bounds.Width() - 6) / std::ceil(50 * scale))));
                 for (size_t k = 0; k < grid.size(); ++k) {
                     const float top = x + 2 + (k / columns) * tile, from = float(k % columns) / columns, to = float(k % columns + 1) / columns;
                     if (grid[k].folder) {
-                        layout.folders.push_back({ fPinFolders[grid[k].folder - 1].id, top, tile, from, to, { grid[k].pins.begin(), grid[k].pins.end() } });
-                        for (const auto pin : grid[k].pins) layout.tabLeft[pin] = top;
+                        layout.folders.push_back({ fPinFolders[grid[k].folder - 1].id, top, tile, from, to, {} });
+                        for (const auto each : grid[k].pins) {
+                            layout.folders.back().pins.push_back(tileTabs[each]);
+                            layout.tabLeft[tileTabs[each]] = top;
+                        }
                         continue;
                     }
-                    const auto pin = grid[k].pins.front();
+                    const auto pin = tileTabs[grid[k].pins.front()];
                     layout.tabLeft[pin] = top;
                     layout.tabWidth[pin] = tile;
                     layout.crossLeft[pin] = from;
@@ -1283,8 +1309,22 @@ TabStripView::Layout TabStripView::ComputeLayout() const
             layout.bookmarksAt = x;
             layout.bookmarkHeight = std::max(20.0f, Height() - 2);
             x += SidebarBookmarks().size() * layout.bookmarkHeight;
+            // The space's pins, a row each, those in a closed folder not.
+            if (!fPinRows.empty() && !SidebarBookmarks().empty()) {
+                layout.pinsDividerAt = x + 5;
+                x += 11;
+            }
+            layout.pinRowTop.clear();
+            for (size_t row = 0; row < fPinRows.size(); ++row) {
+                layout.pinRowTop.push_back(x);
+                if (const int32 pin = fPinRowTab[row]; pin >= 0) {
+                    layout.tabLeft[pin] = x;
+                    layout.tabWidth[pin] = layout.width;
+                }
+                x += layout.width;
+            }
             // A line between them and the tabs.
-            if (x > 0 && tiles < total) {
+            if (x > 0 && (tiles < total || !fPinRows.empty())) {
                 layout.dividerAt = x + 5;
                 x += 11;
             }
@@ -1416,11 +1456,28 @@ BRect TabStripView::FolderRect(const Layout& layout, const Layout::Folder& folde
 }
 int64 TabStripView::FolderAt(BPoint where) const
 {
-    if (!fVertical || fPinFolders.empty()) return 0;
+    if (!fVertical || (fPinFolders.empty() && fPinRows.empty())) return 0;
     const Layout layout = ComputeLayout();
     if (!layout.area.Contains(where)) return 0;
     for (const auto& folder : layout.folders) if (FolderRect(layout, folder).Contains(where)) return folder.id;
+    for (size_t row = 0; row < layout.pinRowTop.size(); ++row)
+        if (fPinRows[row].folder && PinRowRect(layout, row).Contains(where)) return fPinRows[row].id;
     return 0;
+}
+BRect TabStripView::PinRowRect(const Layout& layout, size_t row) const
+{
+    const float top = std::floor(layout.area.top + layout.pinRowTop[row] - fScroll);
+    return BRect(3 + Indent(fPinRows[row].depth), top, Bounds().right - 3, top + layout.width - 2);
+}
+int32 TabStripView::PinRowOf(int64 id) const
+{
+    for (size_t row = 0; row < fPinRows.size(); ++row) if (id && fPinRows[row].id == id) return int32(row);
+    return -1;
+}
+int32 TabStripView::PinRowAround(int32 row) const
+{
+    for (int32 above = row; row >= 0 && above-- > 0;) if (fPinRows[above].folder && fPinRows[above].depth < fPinRows[row].depth) return above;
+    return -1;
 }
 BRect TabStripView::TabRect(size_t index) const { return TabRect(ComputeLayout(), index); }
 BRect TabStripView::TabRect(const Layout& layout, size_t index) const
@@ -1654,6 +1711,7 @@ void TabStripView::Draw(BRect update)
     else DrawSafari(update);
     if (fDropOn) DrawDropTarget(ComputeLayout());
     if (fPageDrop >= 0) DrawPageDrop(ComputeLayout());
+    if (fPinTarget.kind != PinTarget::Kind::None) DrawPinTarget();
     DrawFocus();
 }
 std::pair<size_t, size_t> TabStripView::EntryOf(size_t index) const
@@ -1837,6 +1895,54 @@ void TabStripView::DrawFolders(const Layout& layout, rgb_color base, rgb_color t
         }
     }
 }
+static void DrawFolderIcon(BView* view, BPoint leftTop, rgb_color ink, bool haiku);
+// The folders among the space's pins, as rows: the pins themselves are tabs.
+void TabStripView::DrawPinRows(const Layout& layout, rgb_color base, rgb_color text)
+{
+    font_height metrics;
+    GetFontHeight(&metrics);
+    const float scale = Scale();
+    for (size_t row = 0; row < layout.pinRowTop.size(); ++row) {
+        const auto& folder = fPinRows[row];
+        const BRect rect = PinRowRect(layout, row);
+        if (!folder.folder || rect.bottom < layout.area.top || rect.top > layout.area.bottom) continue;
+        const float middle = std::floor((rect.top + rect.bottom) / 2);
+        const BPoint icon(fCollapsed ? std::floor((rect.left + rect.right) / 2) - 8 : rect.left + 8, middle - 8);
+        if (folder.icon) DrawSiteIcon(this, folder.icon.get(), icon);
+        else DrawFolderIcon(this, icon, text, HaikuInterfaceStyle());
+        const auto unread = [&](BPoint centre) {
+            SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+            FillEllipse(centre, 3 * scale, 3 * scale);
+        };
+        if (fCollapsed) {
+            if (folder.unread) unread(icon + BPoint(15, 1));
+            continue;
+        }
+        // Closed, the chevron points to the side; open, down.
+        const BPoint chevron(rect.right - 10 * scale, middle + 0.5f);
+        SetHighColor(Mix(text, base, 0.35f));
+        SetPenSize(1.4f);
+        StrokeChevron(this, chevron, folder.closed ? 1 : 0, 4 * scale);
+        SetPenSize(1);
+        float right = chevron.x - 8 * scale;
+        if (folder.unread) {
+            unread(BPoint(right - 3 * scale, middle + 0.5f));
+            right -= 10 * scale;
+        }
+        const float left = icon.x + 22;
+        BString title(folder.title.c_str());
+        TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, right - left));
+        SetHighColor(Mix(text, base, 0.25f));
+        SetLowColor(base);
+        SetDrawingMode(B_OP_OVER);
+        DrawString(title.String(), BPoint(left, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
+        SetDrawingMode(B_OP_COPY);
+    }
+    if (layout.pinsDividerAt < 0) return;
+    const float y = std::floor(layout.area.top + layout.pinsDividerAt - fScroll);
+    SetHighColor(Mix(text, base, 0.8f));
+    StrokeLine(BPoint(10, y), BPoint(Bounds().right - 11, y));
+}
 void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
 {
     // The tiling on screen in the accent colour, others dimmer; a tile next
@@ -1866,7 +1972,6 @@ void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
             top + std::max(2.0f, std::floor(3 * scale)) - 1));
     }
 }
-static void DrawFolderIcon(BView* view, BPoint leftTop, rgb_color ink, bool haiku);
 BRect TabStripView::BookmarkRect(const Layout& layout, size_t index) const
 {
     if (index >= SidebarBookmarks().size()) return BRect();
@@ -1902,6 +2007,7 @@ void TabStripView::ShowBookmarkFolder(size_t index)
 void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
 {
     DrawFolders(layout, base, text);
+    DrawPinRows(layout, base, text);
     font_height metrics;
     GetFontHeight(&metrics);
     const auto& bookmarks = SidebarBookmarks();
@@ -2367,7 +2473,8 @@ void TabStripView::DrawHaiku(BRect update)
         const size_t i = visible[position];
         const BRect rect = TabRect(i);
         const bool selected = int32(i) == selectedIndex;
-        const bool pinned = fTabs[i].pinned;
+        // As an icon alone; a pin of the space is a row, as a tab is.
+        const bool pinned = fTabs[i].pinned && !IsPinRow(i);
         const auto [entryFirst, entryLast] = EntryOf(i);
         const bool inEntry = entryLast > entryFirst;
         BRect tab = rect;
@@ -2750,6 +2857,14 @@ void TabStripView::MouseDown(BPoint point)
         return;
     }
     if (const int64 folder = FolderAt(point)) {
+        if (fPinsOn && (buttons & B_PRIMARY_MOUSE_BUTTON)) {
+            // Opened when let go; until then it may be dragged.
+            fDragFolder = folder;
+            fDragStart = fDragPoint = point;
+            fDragging = fDragOutside = false;
+            SetMouseEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
+            return;
+        }
         BMessage message((buttons & B_SECONDARY_MOUSE_BUTTON) ? kPinFolderMenu : kShowGroupPanel);
         message.AddInt64("folder", folder);
         message.AddPoint("where", ConvertToScreen(point));
@@ -2783,7 +2898,8 @@ void TabStripView::MouseDown(BPoint point)
         }
         BMessage message(close ? kCloseTab : kSelectTab);
         message.AddInt64("id", fTabs[i].id);
-        Window()->PostMessage(&message);
+        // One of the profile's pins may be dragged without opening its page.
+        if (close || !(fTabs[i].favorite || fTabs[i].pinRow)) Window()->PostMessage(&message);
         if (!close && (buttons & B_PRIMARY_MOUSE_BUTTON)) {
             // Follow the pointer anywhere until the button is released: the
             // tab may be dragged along the strip or out of it.
@@ -2825,6 +2941,33 @@ void TabStripView::MouseUp(BPoint where)
         return;
     }
     StopRepeat();
+    if (fDragFolder || (fDragTab && fPinsOn)) {
+        const auto target = std::exchange(fPinTarget, {});
+        const int64 id = fDragFolder ? fDragFolder : fDragTab;
+        const int32 index = fDragFolder ? -1 : IndexOf(fDragTab);
+        const bool pin = index >= 0 && (fTabs[index].favorite || fTabs[index].pinRow);
+        if (!fDragging && (pin || fDragFolder)) {
+            // A click.
+            BMessage open(pin ? kSelectTab : PinRowOf(id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
+            open.AddInt64(pin ? "id" : "folder", id);
+            open.AddPoint("where", ConvertToScreen(where));
+            Window()->PostMessage(&open);
+        } else if (fDragging && !fDragOutside && target.kind != PinTarget::Kind::None) {
+            BMessage place(kPinCommand);
+            place.AddString("action", "place");
+            place.AddInt64("id", id);
+            place.AddString("to", target.kind == PinTarget::Kind::Favorites ? "favorites" : target.kind == PinTarget::Kind::Space ? "space" : "tabs");
+            place.AddInt64("folder", target.parent);
+            place.AddInt64("before", target.before);
+            place.AddInt32("index", target.index);
+            Window()->PostMessage(&place);
+        }
+        if (std::exchange(fDragFolder, 0)) {
+            if (fDragging) SetViewCursor(B_CURSOR_SYSTEM_DEFAULT);
+            fDragging = fDragOutside = false;
+        }
+        Invalidate();
+    }
     if (fHoverSent) {
         BMessage hover(kTabDragHover);
         hover.AddInt64("id", fDragTab);
@@ -2992,7 +3135,7 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
         return;
     }
     if (fPressedBookmark >= 0) return;
-    if (fDragTab) {
+    if (fDragTab || fDragFolder) {
         uint32 buttons = 0;
         if (auto* message = Window()->CurrentMessage()) message->FindInt32("buttons", reinterpret_cast<int32*>(&buttons));
         if (!(buttons & B_PRIMARY_MOUSE_BUTTON)) { MouseUp(where); return; }
@@ -3038,6 +3181,7 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
                 } else if (const auto* group = Group(ChipAt(where)))
                     // A closed one's tabs show in a panel.
                     tip = group->collapsed ? "" : group->title.empty() ? "Unnamed group" : group->title;
+                else if (const int32 row = PinRowOf(FolderAt(where)); row >= 0) tip = fPinRows[row].closed ? "" : fPinRows[row].title;
                 else if (hoverBookmark >= 0) {
                     const auto& item = SidebarBookmarks()[hoverBookmark];
                     tip = item.separator ? std::string() : item.folder || item.title.empty() ? item.title
@@ -3066,7 +3210,10 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
     // And the panel with the tabs of a closed group or a folder (#736).
     const bool inside = transit != B_EXITED_VIEW && transit != B_OUTSIDE_VIEW && !hoverTab;
     const auto* hovered = inside ? Group(ChipAt(where)) : nullptr;
-    const int64 hoverGroup = hovered && hovered->collapsed ? hovered->id : 0, hoverFolder = inside ? FolderAt(where) : 0;
+    const int64 hoverGroup = hovered && hovered->collapsed ? hovered->id : 0, over = inside ? FolderAt(where) : 0;
+    // An open one shows its pins already.
+    const int32 openRow = PinRowOf(over);
+    const int64 hoverFolder = openRow >= 0 && !fPinRows[openRow].closed ? 0 : over;
     if (hoverTab != fHoverTab || hoverGroup != fHoverGroup || hoverFolder != fHoverFolder) {
         fHoverTab = hoverTab;
         fHoverGroup = hoverGroup;
@@ -3104,12 +3251,149 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
     fHoverArrow = hoverArrow;
     Invalidate();
 }
+TabStripView::PinTarget TabStripView::PinTargetAt(BPoint where) const
+{
+    PinTarget target;
+    const Layout layout = ComputeLayout();
+    const int32 dragged = fDragFolder ? -1 : IndexOf(fDragTab);
+    const bool pin = fDragFolder || (dragged >= 0 && (fTabs[dragged].favorite || fTabs[dragged].pinRow));
+    if (!pin && (dragged < 0 || fTabs[dragged].visit)) return target;
+    const float thick = std::max(2.0f, std::round(2 * Scale()));
+    if (!fVertical) {
+        // Across the top the pins are icons: beside another one, where that
+        // one is. A tab stays among the tabs, as before.
+        if (!pin) return target;
+        const float along = std::max(where.x, 0.0f);
+        for (size_t i = 0; i < PinnedCount(); ++i) {
+            const BRect rect = TabRect(layout, i);
+            if (along > rect.right && i + 1 < PinnedCount()) continue;
+            if (along > rect.right + PinnedWidth()) break;
+            const bool after = along > (rect.left + rect.right) / 2;
+            target.kind = fTabs[i].favorite ? PinTarget::Kind::Favorites : PinTarget::Kind::Space;
+            target.parent = fTabs[i].pinFolder;
+            const bool next = i + 1 < PinnedCount() && fTabs[i + 1].favorite == fTabs[i].favorite && fTabs[i + 1].pinFolder == fTabs[i].pinFolder;
+            target.before = !after ? fTabs[i].id : next ? fTabs[i + 1].id : 0;
+            const float x = after ? rect.right : rect.left;
+            target.mark = BRect(std::max(0.0f, x - thick / 2), rect.top + 2, x + thick / 2, rect.bottom - 2);
+            return target;
+        }
+        target.kind = PinTarget::Kind::Tabs;
+        target.index = PageDropPlace(where);
+        return target;
+    }
+    where.x = std::clamp(where.x, Bounds().left + 4, Bounds().right - 4);
+    const float y = where.y - layout.area.top + fScroll;
+    const auto line = [&](float at, int depth) {
+        const float top = std::max(layout.area.top, std::floor(layout.area.top + at - fScroll) - thick / 2 - 1);
+        return BRect(5 + Indent(depth), top, Bounds().right - 5, top + thick - 1);
+    };
+    // The favorites: in the order of the tiles.
+    struct Tile { int64 id; bool folder; BRect rect; };
+    std::vector<Tile> tiles;
+    for (size_t i = 0; i < PinnedCount(); ++i)
+        if (!fTabs[i].pinRow && layout.tabWidth[i] > 0) tiles.push_back({ fTabs[i].id, false, TabRect(layout, i) });
+    for (const auto& folder : layout.folders) tiles.push_back({ folder.id, true, FolderRect(layout, folder) });
+    std::sort(tiles.begin(), tiles.end(), [](const Tile& a, const Tile& b) { return std::pair(a.rect.top, a.rect.left) < std::pair(b.rect.top, b.rect.left); });
+    const float bookmarksEnd = layout.bookmarksAt + SidebarBookmarks().size() * layout.bookmarkHeight;
+    const float rowsEnd = fPinRows.empty() ? std::max(bookmarksEnd, layout.dividerAt) : layout.pinRowTop.back() + layout.width;
+    // Over the bookmarks, whichever of the two is nearer.
+    if (y < (layout.bookmarksAt + bookmarksEnd) / 2 && (!tiles.empty() || y < std::max(1.0f, layout.bookmarksAt) || bookmarksEnd > layout.bookmarksAt)) {
+        target.kind = PinTarget::Kind::Favorites;
+        if (tiles.empty()) { target.mark = line(3, 0); return target; }
+        size_t at = 0;
+        for (size_t i = 0; i < tiles.size(); ++i)
+            if (tiles[i].rect.top <= where.y && (tiles[i].rect.left <= where.x || tiles[i].rect.top > tiles[at].rect.top)) at = i;
+        std::vector<PinRowShape> shapes;
+        int moving = -1;
+        for (const auto& tile : tiles) {
+            if (tile.id == fDragFolder) moving = int(shapes.size());
+            shapes.push_back({ 0, tile.folder, true });
+        }
+        const BRect over = tiles[at].rect;
+        const auto drop = PinDropAt(shapes, at, std::clamp((where.x - over.left) / std::max(1.0f, over.Width()), 0.0f, 1.0f), moving);
+        if (!drop) return {};
+        target.into = drop->into;
+        target.parent = drop->parent >= 0 ? tiles[drop->parent].id : 0;
+        target.before = drop->before >= 0 ? tiles[drop->before].id : 0;
+        const float x = drop->line > at ? over.right + 1 : over.left - 1;
+        target.mark = drop->into ? over : BRect(std::max(0.0f, x - thick / 2), over.top, x + thick / 2, over.bottom);
+        return target;
+    }
+    if (y < rowsEnd + (layout.dividerAt >= 0 ? 8 : 0)) {
+        target.kind = PinTarget::Kind::Space;
+        std::vector<PinRowShape> shapes;
+        int moving = -1;
+        for (const auto& row : fPinRows) {
+            if (row.folder && row.id == fDragFolder) moving = int(shapes.size());
+            shapes.push_back({ row.depth, row.folder, row.closed });
+        }
+        size_t at = 0;
+        while (at < shapes.size() && y >= layout.pinRowTop[at] + layout.width) ++at;
+        const double share = at < shapes.size() ? std::clamp((y - layout.pinRowTop[at]) / layout.width, 0.0f, 1.0f) : 1;
+        const auto drop = PinDropAt(shapes, at, share, moving);
+        if (!drop) return {};
+        target.into = drop->into;
+        target.parent = drop->parent >= 0 ? fPinRows[drop->parent].id : 0;
+        target.before = drop->before >= 0 ? fPinRows[drop->before].id : 0;
+        target.mark = drop->into ? PinRowRect(layout, drop->parent)
+            : line(drop->line < shapes.size() ? layout.pinRowTop[drop->line] : fPinRows.empty() ? rowsEnd : rowsEnd - 1, drop->depth);
+        return target;
+    }
+    // Among the tabs: no longer pinned. Folders stay above.
+    if (!pin || fDragFolder) return target;
+    target.kind = PinTarget::Kind::Tabs;
+    target.index = PageDropPlace(where);
+    if (size_t(target.index) >= PinnedCount() && !fTabs.empty()) {
+        const bool end = size_t(target.index) >= fTabs.size();
+        if (PinnedCount() == fTabs.size()) target.mark = line(rowsEnd + 11, 0);
+        else {
+            const BRect rect = TabRect(layout, end ? fTabs.size() - 1 : size_t(target.index));
+            const float at = end ? rect.bottom + 1 : rect.top - 1;
+            target.mark = BRect(5, at - thick / 2, Bounds().right - 5, at + thick / 2);
+        }
+    }
+    return target;
+}
+bool TabStripView::DragPin(BPoint where)
+{
+    const int32 dragged = fDragFolder ? -1 : IndexOf(fDragTab);
+    const bool pin = fDragFolder || (dragged >= 0 && (fTabs[dragged].favorite || fTabs[dragged].pinRow));
+    const Layout layout = ComputeLayout();
+    auto target = fDragOutside ? PinTarget {} : PinTargetAt(where);
+    if (pin && layout.overflow && fVertical && !fDragOutside) {
+        // Held past an end, the sidebar scrolls that way.
+        const int direction = where.y < layout.area.top ? -1 : where.y > layout.area.bottom ? 1 : 0;
+        if (direction != fRepeatDirection) {
+            if (direction) StartRepeat(direction, 40000);
+            else StopRepeat();
+        }
+    }
+    const bool over = target.kind != PinTarget::Kind::None;
+    if (target != fPinTarget) {
+        fPinTarget = std::move(target);
+        Invalidate();
+    }
+    return pin || over;
+}
+void TabStripView::DrawPinTarget()
+{
+    if (!fPinTarget.mark.IsValid()) return;
+    PushState();
+    if (fVertical) ClipToRect(ComputeLayout().area);
+    SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
+    if (fPinTarget.into) {
+        SetPenSize(2);
+        StrokeRoundRect(fPinTarget.mark.InsetByCopy(1, 1), 5, 5);
+    } else FillRect(fPinTarget.mark);
+    PopState();
+}
 void TabStripView::DragTo(BPoint where)
 {
     fDragPoint = where;
     // Far enough above or below the strip, the tab leaves the window.
     fDragOutside = where.y < Bounds().top - 24 || where.y > Bounds().bottom + 24
         || where.x < Bounds().left - 24 || where.x > Bounds().right + 24;
+    if (fDragFolder) { DragPin(where); return; }
     const int32 from = IndexOf(fDragTab);
     // Out of the strip, the window shows where the tab would tile (#336).
     if (fDragOutside || fHoverSent) {
@@ -3123,10 +3407,15 @@ void TabStripView::DragTo(BPoint where)
     const int64 dropOn = std::exchange(fDropOn, 0);
     if (fDragOutside || from < 0) {
         StopRepeat();
+        if (std::exchange(fPinTarget, {}).kind != PinTarget::Kind::None) Invalidate();
         if (dropOn) Invalidate();
         return;
     }
     const bool pinned = fTabs[from].pinned;
+    if (fPinsOn && DragPin(where)) {
+        if (dropOn) Invalidate();
+        return;
+    }
     // Over a folder's tile a pinned tab would go into it.
     const int64 folder = pinned ? FolderAt(where) : 0;
     if (std::exchange(fDropFolder, folder) != folder) Invalidate();
@@ -3397,6 +3686,9 @@ std::vector<TabStripView::Stop> TabStripView::Stops() const
         else if (layout.tabWidth[i] > 0)
             scrolled.push_back({ layout.tabLeft[i] * 4 + layout.crossLeft[i], { StopKind::Tab, fTabs[i].id, i, "", TabRect(layout, i), true } });
     }
+    for (size_t row = 0; row < layout.pinRowTop.size(); ++row)
+        if (fPinRows[row].folder)
+            scrolled.push_back({ layout.pinRowTop[row] * 4, { StopKind::Folder, fPinRows[row].id, row, "", PinRowRect(layout, row), true } });
     for (size_t i = 0; i < SidebarBookmarks().size(); ++i)
         if (const auto& item = SidebarBookmarks()[i]; !item.separator)
             scrolled.push_back({ (layout.bookmarksAt + i * layout.bookmarkHeight) * 4, { StopKind::Bookmark, item.id, i, item.id ? "" : item.url, BookmarkRect(layout, i), true } });
@@ -3534,11 +3826,16 @@ void TabStripView::KeyDown(const char* bytes, int32 count)
         const bool left = bytes[0] == B_LEFT_ARROW;
         // In the sidebar a group folds and unfolds, as a list's rows do, and
         // Left goes from a tab to its group.
+        const int32 row = stop.kind == StopKind::Folder || stop.kind == StopKind::Tab ? PinRowOf(stop.id) : -1;
         if (fVertical && group && group->collapsed != left) { ActivateStop(stop, true); return; }
+        if (row >= 0 && fPinRows[row].folder && fPinRows[row].closed != left) { ActivateStop(stop, true); return; }
         if (move(left ? FocusMove::Left : FocusMove::Right) || !fVertical || !left) return;
         const int64 parent = group ? group->parent : stop.kind == StopKind::Tab ? fTabs[stop.index].group : 0;
         for (size_t i = 0; parent && i < stops.size(); ++i)
             if (stops[i].kind == StopKind::Group && stops[i].id == parent) FocusStop(stops, int32(i));
+        if (const int32 around = PinRowAround(row); around >= 0)
+            for (size_t i = 0; i < stops.size(); ++i)
+                if (stops[i].kind == StopKind::Folder && stops[i].id == fPinRows[around].id) FocusStop(stops, int32(i));
         return;
     }
     case B_HOME:
@@ -3581,7 +3878,7 @@ void TabStripView::ActivateStop(const Stop& stop, bool stay)
         return;
     }
     case StopKind::Group: case StopKind::Folder: {
-        BMessage open(stop.kind == StopKind::Group ? kToggleTabGroup : kShowGroupPanel);
+        BMessage open(stop.kind == StopKind::Group ? kToggleTabGroup : PinRowOf(stop.id) >= 0 ? kTogglePinFolder : kShowGroupPanel);
         open.AddInt64(stop.kind == StopKind::Group ? "group" : "folder", stop.id);
         open.AddPoint("where", below);
         Window()->PostMessage(&open);
@@ -3672,7 +3969,8 @@ std::string TabStripView::StopName(const Stop& stop) const
         return !group || group->title.empty() ? "Unnamed group" : "Group " + group->title;
     }
     case StopKind::Folder:
-        for (const auto& folder : fPinFolders) if (folder.id == stop.id) return "Folder " + folder.title;
+        if (const int32 row = PinRowOf(stop.id); row >= 0) return fPinRows[row].says;
+        for (const auto& folder : fPinFolders) if (folder.id == stop.id) return folder.says.empty() ? "Folder " + folder.title : folder.says;
         return "Folder";
     case StopKind::Bookmark: {
         const auto& item = SidebarBookmarks()[stop.index];
@@ -3722,7 +4020,8 @@ std::vector<AccessItem> TabStripView::AccessItems()
             item.menu = true;
             std::string& says = item.description;
             auto add = [&](const char* state) { says += (says.empty() ? "" : ", ") + std::string(state); };
-            if (tab.pinned) add("pinned");
+            if (tab.pinned) add(tab.favorite ? "favorite" : "pinned");
+            if (const int32 around = PinRowAround(PinRowOf(tab.id)); around >= 0) add(("in the folder " + fPinRows[around].title).c_str());
             if (const auto* group = Group(tab.group); group && !group->title.empty()) add(("in the group " + group->title).c_str());
             if (tab.unread > 0) add((std::to_string(tab.unread) + " unread").c_str());
             if (tab.audio == TabAudio::Muted) add("muted");
@@ -3735,7 +4034,13 @@ std::vector<AccessItem> TabStripView::AccessItems()
             if (const auto* group = Group(stop.id)) item.expanded = !group->collapsed;
             item.menu = true;
             break;
-        case StopKind::Folder: item.role = AccessRole::MenuButton; item.menu = true; break;
+        case StopKind::Folder:
+            item.menu = true;
+            if (const int32 row = PinRowOf(stop.id); row >= 0) {
+                item.expandable = true;
+                item.expanded = !fPinRows[row].closed;
+            } else item.role = AccessRole::MenuButton;
+            break;
         case StopKind::Bookmark:
             item.role = SidebarBookmarks()[stop.index].folder ? AccessRole::MenuButton : AccessRole::Link;
             item.menu = true;

@@ -46,6 +46,10 @@ void Containers::Sync(const std::shared_ptr<BWebKitContext>& profile)
     } else contexts.clear();
     std::lock_guard lock(fLock);
     // Contexts of removed containers go when their last tab closes.
+    if (profile) {
+        fNames.clear();
+        for (const auto& container : list) fNames[container.id] = container.name;
+    }
     fList = std::move(list);
     fContexts = std::move(contexts);
 }
@@ -197,5 +201,19 @@ std::optional<ContainerInfo> Containers::Find(uint32 id) const
     std::lock_guard lock(fLock);
     for (const auto& container : fList) if (container.id == id) return container;
     return std::nullopt;
+}
+uint32 ContainerNumberOf(const std::string& name)
+{
+    auto& containers = Containers::Shared();
+    std::lock_guard lock(containers.fLock);
+    for (const auto& [id, each] : containers.fNames) if (each == name && !containers.fTemporary.contains(id)) return id;
+    return 0;
+}
+std::string ContainerNameOf(uint32 id)
+{
+    auto& containers = Containers::Shared();
+    std::lock_guard lock(containers.fLock);
+    const auto found = containers.fNames.find(id);
+    return found == containers.fNames.end() || containers.fTemporary.contains(id) ? std::string() : found->second;
 }
 } // namespace summit

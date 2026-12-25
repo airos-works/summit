@@ -90,6 +90,13 @@ public:
     // Temporary containers made again at start (#634): the saved windows'
     // tabs of an old one name its successor (0: none).
     void RemapSavedContainers(const std::map<uint32_t, uint32_t>& containers);
+    // The profile's pins (#1030), before the first window opens and once the
+    // containers are known. Only with PinsWanted(); it changes the profile for
+    // good (Pins.h).
+    void LoadPins(const std::function<std::string(uint32_t)>& containerName);
+    // For a window that is not one of them (#1030): its pinned tabs are those
+    // of the profile's pins. add: those of no pin become new ones.
+    void AdoptPins(WindowSession&, const std::function<std::string(uint32_t)>& containerName, bool add);
 
     void AddListener(const BMessenger&);
     void RemoveListener(const BMessenger&);

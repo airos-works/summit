@@ -673,13 +673,15 @@ void BrowserWindow::RefreshMobileChrome()
         ui.top->SetProgress(tab->loading ? std::max(0.05f, tab->progress) : -1);
         ui.action->SetEnabled(!tab->url.empty());
     }
-    const std::string count = fTabs.size() > 99 ? ":)" : std::to_string(fTabs.size());
+    const size_t open = ListedTabs(false).size();
+    const std::string count = open > 99 ? ":)" : std::to_string(open);
     ui.tabs->SetGlyphText(count.c_str());
     ui.tabs->SetHighlighted(fPrivate);
     if (ui.panel == kTabsPanel) RefreshMobileTabs();
     if (!ui.compact) {
         ui.tabBar->RemoveTabs();
-        for (const auto& tab : fTabs) {
+        for (const auto* listed : ListedTabs(false)) {
+            const auto& tab = *listed;
             std::string title = tab.ShownTitle();
             if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New tab" : HostOf(tab.url);
             ui.tabBar->AddTab(tab.id, title.c_str(), TabListIcon(tab).get());
@@ -726,8 +728,10 @@ void BrowserWindow::RefreshMobileTabs()
     if (pages.IsValid() && pages.Width() > 0) ui.grid->SetAspect(pages.Height() / pages.Width());
     ui.grid->SetEmptyText(nullptr);
     std::vector<MobileChrome::Card> cards;
-    cards.reserve(fTabs.size());
-    for (const auto& tab : fTabs) {
+    const auto listed = ListedTabs(false);
+    cards.reserve(listed.size());
+    for (const auto* each : listed) {
+        const auto& tab = *each;
         std::string title = tab.ShownTitle();
         if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New tab" : HostOf(tab.url);
         const auto picture = tab.picture && tab.pictureURL == tab.url && !tab.errorView ? tab.pictureOrder : 0;
@@ -738,7 +742,7 @@ void BrowserWindow::RefreshMobileTabs()
         ui.grid->RemoveCards();
         for (size_t i = 0; i < cards.size(); ++i) {
             const auto& card = cards[i];
-            ui.grid->AddCard(card.id, card.title.c_str(), card.picture ? fTabs[i].picture.get() : nullptr,
+            ui.grid->AddCard(card.id, card.title.c_str(), card.picture ? listed[i]->picture.get() : nullptr,
                 card.error ? nullptr : fFavicons->Icon(card.url).get());
         }
         ui.cards = std::move(cards);
@@ -1187,7 +1191,8 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             SelectTab(message.GetInt64("id", fSelected));
             return true;
         case kMobileCloseTab:
-            CloseTab(message.GetInt64("id", 0));
+            if (!FindTabByID(message.GetInt64("id", 0))) UserCloseTab(message.GetInt64("id", 0));
+            else CloseTab(message.GetInt64("id", 0));
             return true;
         case kMobileAddTab:
             if (ui.privateShown && !fPrivate) {

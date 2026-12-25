@@ -790,6 +790,8 @@ public:
         if (fWebKitContext->SetContainerListener(BMessenger(this)) == B_OK)
             summit::Containers::Shared().Sync(fWebKitContext);
         ResolveContainerRules();
+        // The profile's pins (#1030), with the containers' names.
+        fShared->LoadPins(&summit::ContainerNameOf);
 #endif
         fShared->Read([](const summit::Profile& profile) { profile.ApplySearchSettings(); });
         // !bangs (#624): Kagi's list, read from the executable's resources
@@ -1414,6 +1416,8 @@ public:
                 return summit::SharedProfile::kClosedSessionsChanged;
             });
             if (options.session.tabs.empty()) return;
+            // A pin that was removed since does not come back.
+            fShared->AdoptPins(options.session, &summit::ContainerNameOf, false);
             options.frame = CascadedFrame();
             OpenWindow(options);
             if (fWebKitContext) fWebKitContext->NotifySessionsChanged();
@@ -1435,6 +1439,7 @@ public:
             }
             if (options.session.tabs.empty()) return;
             options.session.selected = std::min<size_t>(std::max<int32>(0, message->GetInt32("selected", 0)), options.session.tabs.size() - 1);
+            fShared->AdoptPins(options.session, &summit::ContainerNameOf, true);
             if (!fWindows.empty()) options.frame = CascadedFrame();
             OpenWindow(options);
             // What the import says is not left behind the new window.

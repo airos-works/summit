@@ -9,6 +9,7 @@
 #include "Chrome.h"
 #include "Containers.h"
 #include "Messages.h"
+#include "FeatureMessages.h"
 #include "SharedProfile.h"
 #include "core/Profile.h"
 #include "core/Spaces.h"
@@ -114,6 +115,7 @@ bool BrowserWindow::InStrip(const Tab& tab) const
     if (tab.id == fSelected) return true;
     if (tab.hidden) return false;
     if (!SpacesOn() || fSpaceList.size() < 2) return true;
+    if (!tab.pinID.empty() && PinsOn()) return tab.space == kFavorites || tab.space == ActiveSpace().id;
     return TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container);
 }
 
@@ -128,10 +130,11 @@ uint32 BrowserWindow::SpaceContainer() const
 void BrowserWindow::FollowTabToSpace(const Tab& tab)
 {
     if (!SpacesOn() || fSpaceList.size() < 2 || tab.hidden) return;
-    if (TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) return;
+    const bool pin = !tab.pinID.empty() && PinsOn();
+    if (pin ? tab.space == kFavorites || tab.space == fSpace : TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) return;
     std::string target = ResolveSpace(fSpaceList, tab.space).id;
     // A pinned tab: the first space with its container.
-    if (tab.pinned)
+    if (tab.pinned && !pin)
         for (const auto& entry : fSpaceList)
             if (TabInSpace(fSpaceList, entry.id, tab.space, true, tab.container)) { target = entry.id; break; }
     if (target == fSpace) return;
@@ -150,10 +153,12 @@ void BrowserWindow::SelectSpace(const std::string& id)
     const Tab* best = nullptr;
     for (const auto& tab : fTabs) {
         if (tab.hidden || tab.closeQueued || tab.closeRequested) continue;
-        if (!TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) continue;
+        if (!tab.pinID.empty() && PinsOn() ? tab.space != kFavorites && tab.space != fSpace
+            : !TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) continue;
         // Its own tabs before the pinned tiles it shares.
-        const bool better = !best || (best->pinned && !tab.pinned)
-            || (best->pinned == tab.pinned && tab.selectionOrder > best->selectionOrder);
+        const auto shared = [&](const Tab& each) { return each.pinned && (each.pinID.empty() || !PinsOn() || each.space == kFavorites); };
+        const bool better = !best || (shared(*best) && !shared(tab))
+            || (shared(*best) == shared(tab) && tab.selectionOrder > best->selectionOrder);
         if (better) best = &tab;
     }
     RefreshSpacesMenu();
@@ -172,6 +177,14 @@ void BrowserWindow::SelectSpace(const std::string& id)
 void BrowserWindow::MoveTabToSpace(int64 id, const std::string& space)
 {
     auto* tab = FindTabByID(id);
+    if (tab && tab->pinned && !tab->pinID.empty() && PinsOn()) {
+        BMessage move(kPinCommand);
+        move.AddString("action", "space");
+        move.AddInt64("id", id);
+        move.AddString("space", ResolveSpace(fSpaceList, space).id.c_str());
+        PinCommand(move);
+        return;
+    }
     if (!tab || !SpacesOn() || tab->pinned) return;
     const auto& target = ResolveSpace(fSpaceList, space);
     if (ResolveSpace(fSpaceList, tab->space).id == target.id) return;

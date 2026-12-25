@@ -490,6 +490,8 @@ void BrowserWindow::MoveTabTo(int64 id, size_t index, std::optional<int64> group
 {
     auto moving = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& candidate) { return candidate.id == id; });
     if (moving == fTabs.end()) return;
+    // Pins are in the profile's order (#1030); dragging changes it later.
+    if (!moving->pinID.empty() && PinsOn()) return;
     NoteTabChange("Move tab");
     Tab moved = std::move(*moving);
     fTabs.erase(moving);
@@ -510,11 +512,18 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
 {
     auto* tab = FindTabByID(id);
     if (!tab || tab->pinned == pinned) return;
+    // Beside the profile's pins it would look like one that stays.
+    if (pinned && PinsOn() && tab->offTheRecord) {
+        fStatus->SetText("A tab off the record cannot be pinned.");
+        return;
+    }
     TabChange change(*this, pinned ? "Pin tab" : "Unpin tab");
+    if (PinsOn() && !tab->offTheRecord) { PinTab(id, pinned); return; }
     tab->pinned = pinned;
     tab->pinTarget = pinned && !tab->offTheRecord ? WebActionURL(tab->url) : "";
     // Its own name goes with the pin (#632).
     tab->pinTitle.clear();
+    tab->pinID.clear();
     // A pinned tab is in no group; unpinned, it is in the window's space (#629).
     if (pinned) tab->group = 0;
     else tab->space = ActiveSpace().id;
@@ -743,6 +752,11 @@ void BrowserWindow::AdoptTab(BMessage& message)
     tab->devTools = BMessenger();
     // From another window: into this one's space (#629).
     tab->space = ActiveSpace().id;
+    if (tab->pinned && !tab->offTheRecord && PinsOn()) {
+        // The same pin's tab here (#1030), if it has none.
+        const bool taken = std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& other) { return other.pinID == tab->pinID; });
+        if (tab->pinID.empty() || taken || !fPins.contains(tab->pinID)) LeavePin(*tab);
+    }
     size_t pinned = 0;
     while (pinned < fTabs.size() && fTabs[pinned].pinned) ++pinned;
     const int64 id = tab->id;
@@ -2276,7 +2290,11 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
     TabChange change(*this, "Group tabs");
     // Pinned tabs are unpinned first, as in Chrome.
     for (const int64 id : ids) {
-        if (auto* tab = FindTabByID(id); tab && tab->pinned) {
+        if (auto* tab = FindTabByID(id); tab && tab->pinned && !tab->pinID.empty() && PinsOn()) {
+            // The pin stays, without this tab.
+            LeavePin(*tab);
+            RefreshPins(true);
+        } else if (tab && tab->pinned) {
             tab->pinned = false;
             tab->pinTarget.clear();
             fWebKitContext->SetBrowserTabPinned(tab->view, false);

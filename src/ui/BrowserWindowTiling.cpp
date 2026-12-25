@@ -718,6 +718,7 @@ void BrowserWindow::TilingCommand(BMessage* message)
     if (action == "toggle") action = TilingOf(id) ? "untile-all" : "previous";
     std::string error;
     if (action == "with") {
+        if (!UsePin(id)) return;
         const int64 anchor = message->GetInt64("anchor", 0);
         const int32 side = std::clamp(message->GetInt32("side", int32(TileSide::Right)), 0, 3);
         error = TileTab(id, anchor, TileSide(side), false);
@@ -774,7 +775,8 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
     const auto* tiling = TilingOf(id);
     // Tile with ▸ another tab, which goes beside this one (or this tab's tiling).
     auto* with = new BMenu("Tile with");
-    for (const auto& other : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& other = *listed;
         if (other.id == id || (tiling && tiling->Contains(other.id))) continue;
         std::string label = other.ShownTitle();
         if (label.empty()) label = other.url.empty() ? "New tab" : other.url;

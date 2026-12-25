@@ -106,7 +106,7 @@ void BrowserWindow::ForgetTabPictures()
 
 void BrowserWindow::ShowTabCard(int64 id, bool focus)
 {
-    const auto* tab = FindTabByID(id);
+    const auto* tab = FindListedTab(id);
     if (!tab || IsClosing() || fLocked || fMobile || id == fPreview.page) { CloseTabCard(); return; }
     TabCardInfo info;
     info.id = id;
@@ -116,7 +116,7 @@ void BrowserWindow::ShowTabCard(int64 id, bool focus)
     // The page itself is on the screen: no picture of it.
     if (!TabOnScreen(id)) {
         info.picture = TabPicture(*tab);
-        if (!info.picture && tab->pictureAsked != tab->url) RequestTabPicture(id);
+        if (!info.picture && tab->view && tab->pictureAsked != tab->url) RequestTabPicture(id);
     }
     info.pinned = tab->pinned;
     info.muted = tab->audioMuted;
@@ -209,7 +209,7 @@ void BrowserWindow::TabCardTimer(const BMessage& message)
     }
     const BRect strip = fTabStrip->ConvertToScreen(fTabStrip->Bounds());
     const bool overTab = fHoverTab == fCardTab && strip.Contains(where);
-    if (!FindTabByID(fCardTab) || (!overTab && !card.InsetByCopy(-8, -8).Contains(where)) || (buttons && strip.Contains(where))) CloseTabCard();
+    if (!FindListedTab(fCardTab) || (!overTab && !card.InsetByCopy(-8, -8).Contains(where)) || (buttons && strip.Contains(where))) CloseTabCard();
     // Its memory, sound and picture as they are now.
     else if (system_time() - fCardDrawn > 1000000) {
         fCardDrawn = system_time();
@@ -224,8 +224,8 @@ std::vector<int64> BrowserWindow::CycleTabIDs()
 {
     if (fShared->Read([](const Profile& profile) { return profile.recentTabOrder; })) return RecentTabIDs();
     std::vector<int64> ids;
-    for (const auto& tab : fTabs)
-        if (InStrip(tab) && !tab.closeQueued && !tab.closeRequested) ids.push_back(tab.id);
+    for (const auto* tab : ListedTabs(true))
+        if (!tab->closeQueued && !tab->closeRequested) ids.push_back(tab->id);
     if (auto current = std::find(ids.begin(), ids.end(), SelectedTabID()); current != ids.end()) std::rotate(ids.begin(), current, ids.end());
     return ids;
 }

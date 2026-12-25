@@ -122,6 +122,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         return fail("private and Tor windows are not open to MCP clients (Settings › Developer)");
     const std::string action = request.value("action", "");
     const int64 tabID = request.value("tab", int64(0));
+    if (tabID) UsePin(tabID);
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
     auto tabName = [this](const Tab& tab) { return std::to_string(fKey) + "." + std::to_string(tab.id); };
     // An off-the-record visit's tab (#345) is a private window's for MCP.
@@ -130,7 +131,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
         return fail("off-the-record tabs are not open to MCP clients (Settings › Developer)");
     if (action == "summary") {
         json ids = json::array();
-        for (const auto& item : fTabs) ids.push_back(item.id);
+        for (const auto* item : ListedTabs(false)) ids.push_back(item->id);
         return json{{"key", fKey}, {"private", fPrivate}, {"tor", fTor}, {"active", IsActive()}, {"activatedAt", fActivatedAt},
             {"selected", fSelected}, {"tabIds", ids}, {"frame", Rect(Frame())}}.dump();
     }
@@ -144,7 +145,8 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     if (action == "tabs") {
         json tabs = json::array();
         const bigtime_t now = system_time();
-        for (const auto& item : fTabs) {
+        for (const auto* listed : ListedTabs(false)) {
+            const auto& item = *listed;
             if (item.offTheRecord && hideOffTheRecord) {
                 tabs.push_back({{"id", tabName(item)}, {"offTheRecord", true}, {"selected", item.id == SelectedTabID()}});
                 continue;
@@ -647,6 +649,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
 
 bool BrowserWindow::McpWithView(int64 id, const std::function<void(BWebKitView&)>& function)
 {
+    if (id) UsePin(id);
     Tab* tab = id ? FindTabByID(id) : ActiveTab();
     if (!tab || !tab->view) return false;
     function(*tab->view);
@@ -673,6 +676,7 @@ bool BrowserWindow::McpIsolated(BMessage* message)
     if (fPrivate && !McpPrivateWindowsAllowed())
         return fail("private and Tor windows are not open to MCP clients (Settings › Developer)");
     const int64 tabID = request.value("tab", int64(0));
+    if (tabID) UsePin(tabID);
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
     if (!tab) return fail("This window has no tab " + std::to_string(tabID));
     if (tab->offTheRecord && !McpPrivateWindowsAllowed())

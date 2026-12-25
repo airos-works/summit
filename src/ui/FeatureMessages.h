@@ -46,6 +46,9 @@ constexpr uint32 kLookForCover = 'tcvl';
 constexpr uint32 kPageMenuClosed = 'pgmc';
 constexpr uint32 kPageMenuOpened = 'pgmo';
 constexpr uint32 kPinTab = 'tpin';
+// The profile's pins (#1030): "action" with the tab or folder "id", and where
+// it goes ("folder", "space") or its new "title" (BrowserWindowPinCommands.cpp).
+constexpr uint32 kPinCommand = 'pinc';
 constexpr uint32 kMoveTab = 'tmov';
 constexpr uint32 kTabDragOut = 'tdro';
 // A tab dragged out of the strip (#336): "id", "where" (a screen point) while

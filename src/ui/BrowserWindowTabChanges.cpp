@@ -45,8 +45,8 @@ constexpr const char* kUndoFocusScript = R"((() => {
 // (kTabNamed).
 class TabNameWindow final : public BWindow {
 public:
-    TabNameWindow(BWindow* owner, int64 tab, bool icon, const std::string& now, const std::string& page)
-        : BWindow(BRect(0, 0, 360, 80), icon ? "Change tab icon" : "Rename tab", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+    TabNameWindow(BWindow* owner, int64 tab, bool icon, const std::string& now, const std::string& page, bool folder = false)
+        : BWindow(BRect(0, 0, 360, 80), folder ? "Change folder icon" : icon ? "Change tab icon" : "Rename tab", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
             B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fOwner(owner), fTab(tab), fIcon(icon)
     {
@@ -56,7 +56,7 @@ public:
         fText->SetExplicitMinSize(BSize(fText->StringWidth(fText->Label()) + 12 + be_plain_font->StringWidth("m") * (icon ? 8 : 26), B_SIZE_UNSET));
         auto* hint = new BStringView("hint", icon ? "An emoji, or one or two letters." : "Leave it empty to show the page's title again.");
         hint->SetHighUIColor(B_PANEL_TEXT_COLOR, 0.8f);
-        auto* reset = new BButton("reset", icon ? "Use site's icon" : "Use page's title", new BMessage('rset'));
+        auto* reset = new BButton("reset", folder ? "Use folder icon" : icon ? "Use site's icon" : "Use page's title", new BMessage('rset'));
         reset->SetEnabled(!now.empty());
         auto* done = new BButton("done", "Done", new BMessage('done'));
         auto* picks = new BGroupView(B_VERTICAL, 2);
@@ -128,8 +128,20 @@ void BrowserWindow::ShowRenameTab(int64 id, bool icon)
     (new TabNameWindow(this, tab->id, icon, icon ? tab->icon : tab->name, TabListTitle(*tab)))->Show();
 }
 
+void BrowserWindow::ShowPinFolderIcon(int64 folder, const std::string& icon, const std::string& title)
+{
+    (new TabNameWindow(this, folder, true, icon, title, true))->Show();
+}
+
 void BrowserWindow::TabNamed(const BMessage& message)
 {
+    if (const auto found = fPins.find(PinWithNumber(message.GetInt64("id", 0))); found != fPins.end() && found->second.folder) {
+        BMessage icon(message);
+        icon.what = kPinCommand;
+        icon.AddString("action", "set-icon");
+        PinCommand(icon);
+        return;
+    }
     auto* tab = FindTabByID(message.GetInt64("id", 0));
     if (!tab) return;
     std::string name = tab->name, icon = tab->icon;
@@ -193,10 +205,15 @@ void BrowserWindow::TidyTabs()
         for (const auto& group : plan)
             if (GroupTabs(std::vector<int64>(group.tabs.begin(), group.tabs.end()), group.id, group.name, group.color)) moved += group.tabs.size();
     }
+    ShowChangeNotice("Sorted " + std::to_string(moved) + (moved == 1 ? " tab into " : " tabs into ") + std::to_string(plan.size())
+        + (plan.size() == 1 ? " group." : " groups."));
+}
+
+void BrowserWindow::ShowChangeNotice(const std::string& text)
+{
     fUndoTabs.clear();
     fUndoIsChange = true;
-    fUndoText = "Sorted " + std::to_string(moved) + (moved == 1 ? " tab into " : " tabs into ") + std::to_string(plan.size())
-        + (plan.size() == 1 ? " group." : " groups.");
+    fUndoText = text;
     BMessage expire(kTabHygiene);
     expire.AddString("action", "undo-expired");
     expire.AddUInt64("generation", ++fUndoGeneration);
@@ -235,9 +252,9 @@ bool BrowserWindow::GoToOpenTab(const std::string& url, uint32 container, int64 
     const auto setting = ParseSwitchToOpen(fTabPrefs.switchToOpen);
     if (setting == SwitchToOpen::Off || fPrivate || fPopup || !fWebApp.empty()) return false;
     std::vector<LoadedTab> tabs;
-    for (const auto& tab : fTabs)
-        if (!tab.offTheRecord && tab.id != fPreview.page && tab.id != except && !tab.closeQueued && !tab.closeRequested)
-            tabs.push_back({ tab.id, tab.ShownURL(), tab.container, true, int64_t(tab.lastUsed) });
+    for (const auto* tab : ListedTabs(false))
+        if (!tab->offTheRecord && tab->id != fPreview.page && tab->id != except && !tab->closeQueued && !tab->closeRequested)
+            tabs.push_back({ tab->id, tab->ShownURL(), tab->container, true, int64_t(tab->lastUsed) });
     // Tabs of other windows are numbered after this one's.
     std::vector<std::pair<BMessenger, int64>> others;
     if (setting == SwitchToOpen::Everywhere) {
@@ -282,7 +299,7 @@ BrowserWindow::StripState BrowserWindow::CaptureStrip() const
     StripState state;
     state.tabs.reserve(fTabs.size());
     for (const auto& tab : fTabs)
-        state.tabs.push_back({ tab.id, tab.pinned, tab.group, tab.space, tab.pinTarget, tab.pinTitle, tab.name, tab.icon, tab.pinFolder });
+        state.tabs.push_back({ tab.id, tab.pinned, tab.group, tab.space, tab.pinTarget, tab.pinTitle, tab.name, tab.icon, tab.pinID, tab.pinFolder });
     state.groups = fTabGroups;
     state.pinFolders = fPinFolders;
     state.tilings = fTilings;
@@ -292,8 +309,12 @@ BrowserWindow::StripState BrowserWindow::CaptureStrip() const
 
 void BrowserWindow::NoteTabChange(const char* what)
 {
-    if (fTabChangeDepth || fRestoringSession || fClosingWindow || !fWebApp.empty()) return;
-    fTabChanges.Changed(CaptureStrip(), what, system_time() / 1000);
+    if (fTabChangeDepth) return;
+    fPinChange.reset();
+    if (fRestoringSession || fClosingWindow || !fWebApp.empty()) return;
+    auto state = CaptureStrip();
+    if (PinsOn()) state.pins = fPinChange = std::make_shared<PinChange>();
+    fTabChanges.Changed(std::move(state), what, system_time() / 1000);
 }
 
 void BrowserWindow::ClearTabChanges()
@@ -374,8 +395,14 @@ void BrowserWindow::StepTabChange(bool redo)
     const std::string what = redo ? fTabChanges.RedoName() : fTabChanges.UndoName();
     auto now = CaptureStrip();
     const auto reopened = now.reopened = std::make_shared<std::vector<int64>>();
+    const auto pins = now.pins = std::make_shared<PinChange>();
     const auto state = redo ? fTabChanges.Redo(std::move(now)) : fTabChanges.Undo(std::move(now));
     if (!state) return;
+    if (state->pins && !state->pins->empty() && PinsOn()) {
+        *pins = *state->pins;
+        fShared->Change([&](Profile& profile) -> uint32 { return StepPinChange(profile.pins, *pins, redo) ? SharedProfile::kSettingsChanged : 0; });
+        ReadPins();
+    }
     const int64 standIn = UnusedStandInTab();
     int64 select = 0;
     std::vector<int64> closing;
@@ -404,7 +431,7 @@ void BrowserWindow::StepTabChange(bool redo)
             }
             else fTabGroups.push_back(saved);
         }
-        for (const auto& saved : state->pinFolders) {
+        if (!PinsOn()) for (const auto& saved : state->pinFolders) {
             if (auto* folder = FindPinFolder(saved.id)) *folder = saved;
             else fPinFolders.push_back(saved);
         }
@@ -418,6 +445,7 @@ void BrowserWindow::StepTabChange(bool redo)
                 tab->pinned = entry.pinned;
                 tab->pinTarget = entry.pinTarget;
                 tab->pinTitle = entry.pinTitle;
+                tab->pinID = entry.pinID;
                 fWebKitContext->SetBrowserTabPinned(tab->view, entry.pinned);
             }
             tab->group = tab->pinned ? 0 : entry.group;
@@ -447,6 +475,10 @@ void BrowserWindow::StepTabChange(bool redo)
         // Pinned tabs come first (one pinned since stays so).
         std::stable_partition(strip.begin(), strip.end(), [](const Tab& tab) { return tab.pinned; });
         fTabs = std::move(strip);
+        // The pins stay as the profile has them (#1030): a tab of one that is
+        // gone is an ordinary tab.
+        for (auto& tab : fTabs) if (!tab.pinID.empty() && !fPins.contains(tab.pinID) && PinsOn()) LeavePin(tab);
+        RefreshPins(true);
         // The tilings as they were, with the shares of one that is the same.
         std::vector<TabTiling> tilings;
         for (auto tiling : state->tilings) {

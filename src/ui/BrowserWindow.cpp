@@ -2330,6 +2330,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     RefreshSpaces();
     fSpace = ResolveSpace(fSpaceList, options.session.space).id;
     RefreshSpacesMenu();
+    // The profile's pins (#1030), before the tabs that are theirs.
+    fClosedPins.insert(options.session.closedPins.begin(), options.session.closedPins.end());
+    RefreshPins();
 #endif
     if (!options.empty) {
 #if SUMMIT_MODERN_WEBKIT
@@ -2357,7 +2360,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 if (const uint32 parent = options.session.groups[i].parent; parent && parent <= groupIDs.size())
                     fTabGroups[fTabGroups.size() - groupIDs.size() + i].parent = groupIDs[parent - 1];
             std::vector<int64> folderIDs;
-            for (const auto& folder : options.session.pinFolders) {
+            if (!PinsOn()) for (const auto& folder : options.session.pinFolders) {
                 folderIDs.push_back(NewPinFolderID());
                 fPinFolders.push_back({folderIDs.back(), folder.title, folder.icon, folder.color});
             }
@@ -2368,6 +2371,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                 uint32 container = i < options.session.containers.size() ? options.session.containers[i] : 0;
                 if (container && !summit::Containers::Shared().Context(container)) container = 0;
                 const size_t before = fTabs.size();
+                if (PinsOn() && i < options.session.pinned && i < options.session.pinIDs.size() && !options.session.pinIDs[i].empty()
+                    && summit::IsExtensionPageURL(page.url)) fRestoredPins.push_back({ int32(before), options.session.pinIDs[i] });
                 const uint32 group = i < options.session.tabGroups.size() ? options.session.tabGroups[i] : 0;
                 fRestoringState = page.sessionState;
                 CreateTab(page.url, false, nullptr, -1, 0, 0, 0, container);
@@ -2390,11 +2395,14 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
                     tab->pinned = true;
                     tab->pinTarget = options.session.PinTarget(i);
                     tab->pinTitle = options.session.PinTitle(i);
+                    if (i < options.session.pinIDs.size()) tab->pinID = options.session.pinIDs[i];
                     if (i < options.session.pinFolderOf.size())
                         if (const uint32 folder = options.session.pinFolderOf[i]; folder && folder <= folderIDs.size()) tab->pinFolder = folderIDs[folder - 1];
                     fWebKitContext->SetBrowserTabPinned(tab->view, true);
                 }
             }
+            // Tabs of pins that are gone are ordinary ones (#1030).
+            RefreshPins(true);
             // When each was last used (#633); unknown: now.
             for (size_t i = 0; i < std::min(options.session.lastUsed.size(), restoredIDs.size()); ++i)
                 if (auto* tab = FindTabByID(restoredIDs[i]); tab && options.session.lastUsed[i] > 0)
@@ -2955,7 +2963,13 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     const size_t position = index < 0 ? fTabs.size() : std::min(static_cast<size_t>(index), fTabs.size());
     fCards->AddView(static_cast<int32>(position), webView);
     Tab created { };
-    created.id = fNextID++;
+    const std::string pin = TakeRestoredPin(index, extensionPage ? address.url : "");
+    created.id = pin.empty() ? fNextID++ : PinNumber(pin);
+    if (!pin.empty()) {
+        created.pinned = true;
+        created.pinID = pin;
+        created.pinTarget = fPins.at(pin).url;
+    }
     created.view = webView;
     created.url = address.url;
     created.httpOffer = httpOffer;
@@ -3019,6 +3033,10 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
             fReopenedTabs[replaces] = createdID;
         }
     fTabs.insert(fTabs.begin() + position, std::move(created));
+    if (!pin.empty()) {
+        fWebKitContext->SetBrowserTabPinned(webView, true);
+        RefreshPins(true);
+    }
     // The tabs hidden by Compact or Focus Mode: a word that it opened (#630).
     if (!select && fSelected && !fRestoringSession && !extensionPage) NoticeBackgroundTab(AddressHost(address.url));
     if (select || fSelected == 0) SelectTab(createdID);
@@ -3656,6 +3674,7 @@ void BrowserWindow::SelectAfterRemoval(int64 fallback)
 void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& highlighted)
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (!UsePin(id)) return;
     if (fPreviewPage && id != fPreview.page && FindTabByID(id))
         FinishLinkPreview(fPreview.page, false, false);
     if (fFullScreenTab && fFullScreenTab != id) ExitPageFullScreen();
@@ -4236,7 +4255,19 @@ void BrowserWindow::FinishCloseTab(int64 id)
         webView->RemoveSelf();
         webView->Shutdown();
 #endif
+#if SUMMIT_MODERN_WEBKIT
+        const std::string closedPin = fTabs[i].pinID;
+#endif
         fTabs.erase(fTabs.begin() + i);
+#if SUMMIT_MODERN_WEBKIT
+        // The space's pins stay (#1030): one of them is shown, and the
+        // window does not close with its last ordinary tab.
+        const int64 pin = selected && !fClosingWindow && !(nextTile && FindTabByID(nextTile)) && !(successor && FindTabByID(successor))
+            ? PinToSelect(closedPin) : 0;
+        if (fTabs.empty()) fSelected = 0;
+        if (pin) SelectAfterRemoval(pin);
+        else
+#endif
         if (fTabs.empty()) {
             fSelected = 0;
 #if SUMMIT_MODERN_WEBKIT
@@ -4527,7 +4558,8 @@ std::vector<OpenTab> BrowserWindow::SuggestibleTabs()
     const auto* current = ActiveTab();
     if (!current) return tabs;
     size_t position = 0;
-    for (const auto& tab : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& tab = *listed;
 #if SUMMIT_MODERN_WEBKIT
         if (tab.hidden) continue;
 #endif
@@ -5519,9 +5551,10 @@ std::vector<int64> BrowserWindow::RecentTabIDs()
     const auto* current = ActiveTab();
     if (!current) return {};
     std::vector<const Tab*> tabs;
-    for (const auto& tab : fTabs)
-        if (!tab.hidden && !tab.closeQueued && !tab.closeRequested && tab.offTheRecord == current->offTheRecord)
-            tabs.push_back(&tab);
+    // A pin without a tab was never used: with the others of that kind, last.
+    for (const auto* tab : ListedTabs(false))
+        if (!tab->hidden && !tab->closeQueued && !tab->closeRequested && tab->offTheRecord == current->offTheRecord)
+            tabs.push_back(tab);
     std::stable_sort(tabs.begin(), tabs.end(), [](auto* a, auto* b) { return a->selectionOrder > b->selectionOrder; });
     std::vector<int64> ids;
     for (auto* tab : tabs) ids.push_back(tab->id);
@@ -6256,14 +6289,17 @@ void BrowserWindow::RefreshChrome()
     for (const auto& group : fTabGroups)
         groupLabels.push_back({group.id, group.parent ? groups::FullTitle(CoreGroups(), group.id) : group.title, TabGroupColor(group.color),
             group.collapsed, group.parent, group.title});
-    std::vector<PinFolderLabel> folderLabels;
-    for (const auto& folder : fPinFolders) folderLabels.push_back({folder.id, PinFolderTitle(folder.id)});
-    fTabStrip->SetPinFolders(std::move(folderLabels));
+    if (!PinsOn()) {
+        std::vector<PinFolderLabel> folderLabels;
+        for (const auto& folder : fPinFolders) folderLabels.push_back({folder.id, PinFolderTitle(folder.id), ""});
+        fTabStrip->SetPinFolders(std::move(folderLabels));
+    }
 #endif
-    for (const auto& tab : fTabs) {
-        // Firefox's tabs.hide(), and other spaces' tabs (#629): not in the
-        // strip (the shown tab always is).
-        if (!InStrip(tab)) continue;
+    ListUnusedPins();
+    // Without Firefox's tabs.hide() and other spaces' tabs (#629): they are
+    // not in the strip (the shown tab always is).
+    for (const auto* listed : ListedTabs(true)) {
+        const auto& tab = *listed;
         labels.push_back({tab.id, tab.ShownTitle(), tab.loading, tab.errorView ? nullptr : fFavicons->Icon(tab.url),
             tab.capturingCamera || tab.capturingMicrophone || tab.capturingScreen});
 #if SUMMIT_MODERN_WEBKIT
@@ -6278,6 +6314,7 @@ void BrowserWindow::RefreshChrome()
         labels.back().dialog = tab.dialogWaiting && tab.id != fSelected;
 #if SUMMIT_MODERN_WEBKIT
         labels.back().pinned = tab.pinned;
+        labels.back().visit = tab.offTheRecord != nullptr;
         labels.back().group = tab.group;
         labels.back().pinFolder = tab.pinned ? tab.pinFolder : 0;
         labels.back().audio = tab.audioMuted ? TabAudio::Muted : tab.playingAudio ? TabAudio::Playing : TabAudio::None;
@@ -6310,6 +6347,7 @@ void BrowserWindow::RefreshChrome()
                 }
         }
     RefreshTilingMenu();
+    if (PinsOn()) LabelPins(labels);
 #endif
     fTabStrip->SetTabs(std::move(labels), SelectedTabID(), std::move(groupLabels));
     // Website colours (#643) and media cards (#646) follow the tabs.
@@ -6530,8 +6568,10 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
 #endif
 #if SUMMIT_MODERN_WEBKIT
         SetUpVpnButton();
-        // Spaces added, renamed, deleted here, in another window or by Sync (#629).
-        if (RefreshSpaces()) {
+        // Spaces added, renamed, deleted here, in another window or by Sync
+        // (#629), and pins (#1030), which are in them.
+        const bool spaces = RefreshSpaces();
+        if (RefreshPins() || spaces) {
             if (auto* active = ActiveTab()) FollowTabToSpace(*active);
             RefreshChrome();
             SaveSession();
@@ -6597,7 +6637,11 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         if (auto* send = SendToDeviceMenu("Send tab to device", clicked->url, clicked->title)) menu->AddItem(send);
     auto* pin = item(clicked && clicked->pinned ? "Unpin tab" : "Pin tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
+    if (PinsOn() && clicked && clicked->offTheRecord && !clicked->pinned) pin->SetEnabled(false);
     menu->AddItem(pin);
+    // Of a pin that is off the record too: they are about the pin.
+    const bool pins = PinsOn() && clicked && (!clicked->offTheRecord || !clicked->pinID.empty());
+    if (pins) AddFavoriteItem(menu, id);
     menu->AddItem(item("Rename tab…", kRenameTab));
     menu->AddItem(item("Change tab icon…", kChangeTabIcon));
     menu->AddItem(item("Show tab details", kShowTabCard));
@@ -6714,14 +6758,15 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         FillTabGroupMenu(group, clicked->group);
         menu->AddItem(group);
     }
-    if (clicked && clicked->pinned) AddPinFolderItems(menu, *clicked);
+    if (pins) AddPinPlaceItems(menu, id);
+    else if (clicked && clicked->pinned) AddPinFolderItems(menu, *clicked);
     // Spaces (#629): the other spaces, or a new one; pinned tabs show by
     // their container instead.
     if (SpacesOn()) {
         auto* spaces = new BMenu("Move tab to space");
         const auto& current = clicked ? ResolveSpace(fSpaceList, clicked->space) : ActiveSpace();
         for (const auto& entry : fSpaceList) {
-            if (entry.id == current.id) continue;
+            if (entry.id == current.id && !(clicked && clicked->space == kFavorites)) continue;
             auto* move = new BMessage(kMoveTabToSpace);
             move->AddInt64("id", id);
             move->AddString("space", entry.id.c_str());
@@ -6734,7 +6779,7 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         spaces->AddItem(new BMenuItem("New space…", fresh));
         spaces->SetTargetForItems(this);
         auto* moveToSpace = new BMenuItem(spaces);
-        moveToSpace->SetEnabled(clicked && !clicked->pinned);
+        moveToSpace->SetEnabled(clicked && (!clicked->pinned || pins));
         menu->AddItem(moveToSpace);
     }
     menu->AddItem(item(clicked && clicked->audioMuted ? "Unmute tab" : "Mute tab", kToggleTabMute));
@@ -6850,7 +6895,8 @@ void BrowserWindow::ShowTabListMenu(const BMessage& message)
     int64 previousGroup = 0;
     const auto listGroups = CoreGroups();
 #endif
-    for (const auto& tab : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& tab = *listed;
 #if SUMMIT_MODERN_WEBKIT
         // A group's tabs under its name (and colour), indented; a collapsed
         // group's too, so that they can be reached.
@@ -8404,6 +8450,7 @@ void BrowserWindow::SaveSession()
             ++session.pinned;
             session.pinTargets.push_back(Unrecorded(fTabs[i]) || tor::IsOnionURL(fTabs[i].pinTarget) ? "" : fTabs[i].pinTarget);
             session.pinTitles.push_back(Unrecorded(fTabs[i]) ? "" : fTabs[i].pinTitle);
+            session.pinIDs.push_back(Unrecorded(fTabs[i]) ? "" : fTabs[i].pinID);
         }
         session.lastUsed.push_back(fTabs[i].lastUsed);
         session.containers.push_back(fTabs[i].container);
@@ -8419,6 +8466,7 @@ void BrowserWindow::SaveSession()
     while (!session.tabValues.empty() && session.tabValues.back().empty()) session.tabValues.pop_back();
     while (!session.tabSpaces.empty() && session.tabSpaces.back().empty()) session.tabSpaces.pop_back();
     session.space = fSpace;
+    for (const auto& folder : fClosedPins) if (fPins.contains(folder) || !PinsOn()) session.closedPins.push_back(folder);
     session.compact = fCompact;
     session.focus = fFocus;
     session.windowValues = fWindowSessionValues;
@@ -8543,6 +8591,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
     if (ShieldMessage(*message) || SiteStoppingMessage(*message)) return;
     // Website colours, Page Tweaks and media cards (#643, #637, #646).
     if (LookMessage(*message)) return;
+#endif
+#if SUMMIT_MODERN_WEBKIT
+    // What needs the tab of a pin that has none yet (#1030).
+    switch (message->what) {
+        case kTabMenu: case kPinTab: case kRenameTab: case kChangeTabIcon: case kToggleTabMute: case kTabDragHover: case kTabDragOut:
+        case kDetachTab: case kPinFolderAction:
+            if (const int64 id = message->GetInt64("id", 0)) UsePin(id);
+    }
 #endif
     if (MobileMessage(*message)) return;
 #if SUMMIT_MODERN_WEBKIT
@@ -9410,7 +9466,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
             const int64 id = message->GetInt64("id", fSelected);
             auto* tab = FindTabByID(id);
             if (!tab || !tab->pinned || tab->offTheRecord) break;
-            if (message->what == kUpdatePin) {
+            if (message->what == kUpdatePin && PinsOn() && !tab->pinID.empty()) PinCurrentPage(id);
+            else if (message->what == kUpdatePin) {
                 const auto target = WebActionURL(tab->url);
                 if (!target.empty()) { tab->pinTarget = target; SaveSession(); }
             } else if (const auto target = tab->pinTarget; !target.empty() && target != tab->url) {
@@ -9419,6 +9476,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
             break;
         }
+        case kPinCommand: PinCommand(*message); break;
         case kPinTab: SetTabPinned(message->GetInt64("id", fSelected), message->GetBool("pinned", true)); break;
         case kMoveTab: {
 #if SUMMIT_MODERN_WEBKIT
@@ -9448,7 +9506,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kSelectSpace: case kSwitchSpace: case kSpaceMenu: case kNewSpace: case kSpaceAction: case kMoveTabToSpace:
             SpaceMessage(message);
             break;
-        case kPinFolderMenu: case kPinFolderAction: case kGroupPanelTimer: case kShowGroupPanel: case kGroupPanelClosed: case kGroupPanelPick:
+        case kPinFolderMenu: case kPinFolderAction: case kTogglePinFolder: case kGroupPanelTimer: case kShowGroupPanel: case kGroupPanelClosed: case kGroupPanelPick:
             PinFolderMessage(*message);
             break;
         case kToggleTabGroup: case kAddTabToGroup: case kRemoveTabFromGroup: case kTabGroupAction: TabGroupMessage(*message); break;
@@ -9736,7 +9794,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kSelectTabNumber: {
             // The tabs in the strip (hidden ones are not).
             std::vector<int64> shown;
-            for (const auto& candidate : fTabs) if (InStrip(candidate)) shown.push_back(candidate.id);
+            for (const auto* candidate : ListedTabs(true)) shown.push_back(candidate->id);
             const int32 number = message->GetInt32("number", 0);
             if (number >= 9 && !shown.empty()) SelectTab(shown.back());
             else if (number >= 1 && size_t(number) <= shown.size()) SelectTab(shown[number - 1]);
@@ -10200,13 +10258,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kNextTab: case kPreviousTab:
             // The next tab in the strip: hidden ones are passed over.
-            for (size_t i = 0; i < fTabs.size(); ++i) if (fTabs[i].id == fSelected) {
-                for (size_t step = 1; step < fTabs.size(); ++step) {
-                    const auto& next = fTabs[(i + (message->what == kNextTab ? step : fTabs.size() - step)) % fTabs.size()];
-                    if (InStrip(next)) { SelectTab(next.id); break; }
+            if (const auto shown = ListedTabs(true); shown.size() > 1)
+                for (size_t i = 0; i < shown.size(); ++i) if (shown[i]->id == fSelected) {
+                    SelectTab(shown[(i + (message->what == kNextTab ? 1 : shown.size() - 1)) % shown.size()]->id);
+                    break;
                 }
-                break;
-            } break;
+            break;
         case kReopenTab:
             if (!fClosedTabs.empty()) {
                 auto closed = fClosedTabs.back();
@@ -12104,6 +12161,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         // lock: only a new address or title is looked up (#217).
         && tab->historyTitleKey != tab->url + '\n' + tab->title) {
         tab->historyTitleKey = tab->url + '\n' + tab->title;
+        TitlePinOf(*tab);
         const std::string url = WithoutUserInfo(tab->url), title = tab->title; // as the history keeps it
         std::optional<PageRecord> retitled;
         fShared->Change([&](Profile& profile) -> uint32 {

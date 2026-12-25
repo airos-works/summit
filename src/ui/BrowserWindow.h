@@ -10,6 +10,7 @@
 #include "core/PageProtections.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
+#include "core/Pins.h"
 #include "core/Profile.h"
 #include "core/FeedPages.h"
 #include "core/TabTiling.h"
@@ -461,6 +462,11 @@ private:
         std::string pinTarget;
         // Its own name from Edit Pin… (#632), empty for the page's title.
         std::string pinTitle;
+        // Which of the profile's pins it is (#1030, Pins.h), empty for none.
+        std::string pinID;
+        // An ordinary tab whose pin went away elsewhere: it is that pin's tab
+        // again when the pin comes back (Undo).
+        std::string lostPin;
         // The folder of pinned tabs it is in (PinFolder::id, #736), 0 for none.
         int64 pinFolder = 0;
         // The name and icon the user gave it (#712), shown in place of the
@@ -1706,6 +1712,53 @@ private:
         std::string title, icon, color;
     };
     std::vector<PinFolder> fPinFolders;
+    // The profile's pins in this window (#1030, BrowserWindowPins.cpp).
+    bool PinsOn() const;
+    int64 PinNumber(const std::string& pin);
+    const summit::PlacedPin* PlaceOfPin(const std::string& pin) const;
+    std::vector<const Tab*> ListedTabs(bool here) const;
+    void ListUnusedPins();
+    bool UsePin(int64 id);
+    std::string TakeRestoredPin(int32 index, const std::string& extensionPage);
+    void LeavePin(Tab& tab);
+    bool RefreshPins(bool always = false);
+    // space: empty for the one on show.
+    void PinTab(int64 id, bool pinned, const std::string& space = {});
+    void ChangePin(const std::string& id, const std::string& url, const std::string& title);
+    void PinCurrentPage(int64 id);
+    void PinToContainer(Tab& from, Tab& to);
+    void TitlePinOf(const Tab&);
+    // The latest pins of the profile. False: they are those of this window.
+    bool ReadPins();
+    bool ChangePins(const char* what, const std::function<bool(summit::PinMap&, const std::vector<summit::SpaceEntry>&)>& change);
+    std::string PinWithNumber(int64 number) const;
+    const Tab* FindListedTab(int64 id) const;
+    void PinsChangedHere();
+    void PinIntoFolder(int64 id, int64 folder);
+    // BrowserWindowPinCommands.cpp.
+    std::string PinOrFolder(int64 id) const;
+    void AddFavoriteItem(BMenu* menu, int64 id);
+    void AddPinPlaceItems(BMenu* menu, int64 id);
+    void FillPinFolderCommands(BMenu* menu, int64 folder);
+    void PinCommand(const BMessage& message);
+    void PlacePin(const BMessage& message);
+    void KeepPinInSight(const std::string& pin);
+    void ShowPinFolderIcon(int64 folder, const std::string& icon, const std::string& title);
+    std::string PinFor(const summit::ClosedPlace& place) const;
+    // The favorites' folders as tiles and the space's pins as rows; what is
+    // unread in the closed ones comes from the tabs' labels.
+    void LabelPins(std::vector<StripTab>& labels);
+    bool InPinFolder(const Tab& tab, int64 folder) const;
+    int64 PinToSelect(const std::string& closed);
+    // The folders of the space's pins that this window shows closed.
+    std::set<std::string> fClosedPins;
+    summit::PinMap fPins;
+    std::vector<summit::PlacedPin> fPlacedPins;
+    std::map<std::string, int64> fPinNumbers;
+    // Pins without a tab, as tabs without a view; those that have one.
+    std::vector<Tab> fUnusedPins;
+    std::set<std::string> fUsedPins;
+    bool fPinsStale = false;
     PinFolder* FindPinFolder(int64 id);
     static int64 NewPinFolderID();
     std::string PinFolderTitle(int64 id) const;
@@ -1816,7 +1869,7 @@ private:
             int64 id = 0;
             bool pinned = false;
             int64 group = 0;
-            std::string space, pinTarget, pinTitle, name, icon;
+            std::string space, pinTarget, pinTitle, name, icon, pinID;
             int64 pinFolder = 0;
         };
         std::vector<Entry> tabs;
@@ -1824,11 +1877,18 @@ private:
         std::vector<PinFolder> pinFolders;
         std::vector<TabTiling> tilings;
         int64 selected = 0;
+        // What the change that left this state did to the profile's pins
+        // (#1030), in whichever window: that alone is undone and redone.
+        std::shared_ptr<summit::PinChange> pins;
         // The tabs that leaving this state reopened: going back to it (Redo
         // of a close) closes them again.
         std::shared_ptr<std::vector<int64>> reopened;
     };
     summit::ChangeStack<StripState> fTabChanges;
+    // The change going on, for its pins.
+    std::shared_ptr<summit::PinChange> fPinChange;
+    // "Sorted 5 tabs into 2 groups." with Undo.
+    void ShowChangeNotice(const std::string& text);
     // A change is being applied, or a larger one notes itself: no others.
     int fTabChangeDepth = 0;
     int32 fNotedDrag = 0, fJoiningDrag = -1;
@@ -2737,6 +2797,8 @@ private:
     // Restored extension pages still to be made (the index CreateTab asked
     // for) and the group each one is in.
     std::vector<std::pair<int32, int64>> fRestoredTabGroups;
+    // The tabs of pins that are made next, or later at that place (#1030).
+    std::vector<std::pair<int32, std::string>> fRestoredPins;
 #endif
 #if SUMMIT_MODERN_WEBKIT
     // browsingData removals waiting for the context, by request identifier.

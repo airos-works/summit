@@ -294,13 +294,15 @@ size_t BrowserWindow::TabIndexForStrip(size_t stripIndex, int64 id) const
 {
     // fTabs without the moving tab, as MoveTabTo counts.
     size_t shown = 0, index = 0;
-    for (const auto& tab : fTabs) {
+    for (const auto* listed : ListedTabs(false)) {
+        const auto& tab = *listed;
         if (tab.id == id) continue;
         if (InStrip(tab)) {
             if (shown == stripIndex) return index;
             ++shown;
         }
-        ++index;
+        // A pin without a tab (#1030) is in the strip alone.
+        if (tab.view) ++index;
     }
     return index;
 }

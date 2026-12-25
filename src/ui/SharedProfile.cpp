@@ -19,7 +19,7 @@ static bool SameSessionButTitles(const WindowSession& a, const WindowSession& b)
 {
     if (a.pinFolders != b.pinFolders || a.pinFolderOf != b.pinFolderOf) return false;
     if (a.selected != b.selected || a.tabs.size() != b.tabs.size() || a.containers != b.containers
-        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
+        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.pinIDs != b.pinIDs || a.closedPins != b.closedPins || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
         || a.hiddenTabs != b.hiddenTabs || a.tabValues != b.tabValues || a.windowValues != b.windowValues || a.sidebar != b.sidebar
         || a.tabSpaces != b.tabSpaces || a.space != b.space || a.compact != b.compact || a.focus != b.focus
         || a.maximized != b.maximized || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
@@ -34,7 +34,7 @@ static bool SameSession(const WindowSession& a, const WindowSession& b)
 {
     if (a.pinFolders != b.pinFolders || a.pinFolderOf != b.pinFolderOf) return false;
     if (a.selected != b.selected || a.tabs.size() != b.tabs.size() || a.containers != b.containers
-        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
+        || a.pinned != b.pinned || a.pinTargets != b.pinTargets || a.pinTitles != b.pinTitles || a.pinIDs != b.pinIDs || a.closedPins != b.closedPins || a.groups != b.groups || a.tabGroups != b.tabGroups || a.tilings != b.tilings
         || a.hiddenTabs != b.hiddenTabs || a.tabValues != b.tabValues || a.windowValues != b.windowValues || a.sidebar != b.sidebar
         || a.tabSpaces != b.tabSpaces || a.space != b.space || a.compact != b.compact || a.focus != b.focus
         || a.maximized != b.maximized || !std::equal(std::begin(a.frame), std::end(a.frame), std::begin(b.frame))) return false;
@@ -234,6 +234,26 @@ bool SharedProfile::KeepingSavedWindows() const
 {
     std::lock_guard lock(fMutex);
     return fKeepSavedWindows;
+}
+
+void SharedProfile::LoadPins(const std::function<std::string(uint32_t)>& containerName)
+{
+    if (!PinsWanted()) return;
+    std::lock_guard lock(fMutex);
+    fProfile.windows = std::move(fSavedWindows);
+    // The windows that open write it.
+    if (summit::LoadPins(fProfile, containerName)) ++fRevision;
+    fSavedWindows = std::exchange(fProfile.windows, {});
+}
+
+void SharedProfile::AdoptPins(WindowSession& window, const std::function<std::string(uint32_t)>& containerName, bool add)
+{
+    if (!PinsWanted()) return;
+    Change([&](Profile& profile) -> uint32 {
+        const bool added = summit::AdoptPins(profile.pins, OrderedSpaces(profile.spaces, profile.spaceContainers), window, containerName, add);
+        LeaveUnusedPins(window, profile.pins);
+        return added ? kSettingsChanged : 0;
+    });
 }
 
 void SharedProfile::RemapSavedContainers(const std::map<uint32_t, uint32_t>& containers)
@@ -714,6 +734,11 @@ bool SharedProfile::Write(std::string& error)
         snapshot.windows = WindowsToSave();
         revision = fRevision;
     }
+#if SUMMIT_MODERN_WEBKIT
+    // A tab for every pin, for older versions.
+    if (PinsWanted() && snapshot.pinsKept)
+        WindowsForSaving(snapshot.windows, snapshot.pins, OrderedSpaces(snapshot.spaces, snapshot.spaceContainers), &ContainerNumberOf);
+#endif
     if (!snapshot.Save(fPath, error)) return false;
     std::lock_guard lock(fMutex);
     fSavedRevision = std::max(fSavedRevision, revision);

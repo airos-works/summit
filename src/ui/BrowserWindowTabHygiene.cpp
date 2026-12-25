@@ -212,6 +212,12 @@ std::vector<HygieneTab> BrowserWindow::HygieneTabs() const
 void BrowserWindow::UserCloseTab(int64 id)
 {
     auto* tab = FindTabByID(id);
+    // A pin without a tab has nothing to close; Unpin tab removes it.
+    if (!tab && std::any_of(fUnusedPins.begin(), fUnusedPins.end(), [&](const Tab& pin) { return pin.id == id; })) {
+        fStatus->SetText("This pinned tab is not open.");
+        if (fMobile) MobileToast(fStatus->Text());
+        return;
+    }
     if (!tab || id == fPreview.page) { CloseTab(id); return; }
     const bool pinned = tab->pinned && !tab->offTheRecord;
     const auto action = DecideTabClose(pinned, ParsePinnedClose(fTabPrefs.pinnedClose), !tab->deferredURL.empty(),
@@ -229,6 +235,12 @@ bool BrowserWindow::ResetPinnedTab(int64 id, CloseAction action)
         size_t index = 0;
         while (index < fTabs.size() && fTabs[index].id != id) ++index;
         int64 next = 0;
+        // With the profile's pins (#1030) one that is shown here first.
+        if (PinsOn()) {
+            for (size_t i = index + 1; i < fTabs.size() && !next; ++i) if (InStrip(fTabs[i])) next = fTabs[i].id;
+            for (size_t i = index; i-- > 0 && !next;) if (InStrip(fTabs[i])) next = fTabs[i].id;
+            if (!next && PinToSelect(tab->pinID) != id) next = PinToSelect(tab->pinID);
+        }
         for (size_t i = index + 1; i < fTabs.size() && !next; ++i) if (!fTabs[i].hidden) next = fTabs[i].id;
         for (size_t i = index; i-- > 0 && !next;) if (!fTabs[i].hidden) next = fTabs[i].id;
         if (next) SelectTab(next);
@@ -305,6 +317,11 @@ void BrowserWindow::ShowStripMenu(BPoint where)
     if (IsClosing()) return;
     auto* menu = new CancellableMenu("tab-strip", fMenusCancelled);
     menu->AddItem(new BMenuItem("New tab", new BMessage(kNewTab)));
+    if (PinsOn()) {
+        auto* folder = new BMessage(kPinCommand);
+        folder->AddString("action", "make");
+        menu->AddItem(new BMenuItem("New folder of pinned tabs…", folder));
+    }
     menu->AddSeparatorItem();
     auto* duplicates = new BMenuItem("Close duplicate tabs", Hygiene("close-duplicates"));
     duplicates->SetEnabled(!DuplicateTabs(HygieneTabs()).empty());
@@ -509,6 +526,10 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
         if (!tab || !tab->pinned || tab->offTheRecord || url.empty()) return;
         std::string title = message.GetString("title", "");
         if (title.size() > 1024) title.resize(1024);
+        if (!tab->pinID.empty() && PinsOn()) {
+            ChangePin(tab->pinID, url, title == ParseUnreadTitle(tab->title).title || title == tab->title ? std::string() : title);
+            return;
+        }
         // The page's own title is no name of its own.
         tab->pinTitle = title == ParseUnreadTitle(tab->title).title || title == tab->title ? std::string() : title;
         const bool atOld = tab->url == tab->pinTarget;

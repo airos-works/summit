@@ -30,6 +30,10 @@ struct ContainerInfo {
     // no closed tab holds it.
     bool temporary = false;
 };
+// The container of that name (0: none), and the other way; any thread. Not a
+// temporary one: its name is given again later to another.
+uint32 ContainerNumberOf(const std::string& name);
+std::string ContainerNameOf(uint32 id);
 class Containers {
 public:
     static Containers& Shared();
@@ -81,6 +85,10 @@ public:
 private:
     mutable std::mutex fLock;
     std::vector<ContainerInfo> fList;
+    // Kept when they are all forgotten (quitting): the last save needs them.
+    std::map<uint32, std::string> fNames;
+    friend uint32 ContainerNumberOf(const std::string&);
+    friend std::string ContainerNameOf(uint32);
     std::map<uint32, std::shared_ptr<BWebKitContext>> fContexts;
     std::function<void(BWebKitContext&, uint32)> fConfigure;
     std::set<uint32> fTemporary;

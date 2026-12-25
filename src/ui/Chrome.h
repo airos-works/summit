@@ -55,6 +55,7 @@ constexpr uint32 kTabGroupMenu = 'tgmn';
 // panel with its tabs.
 constexpr uint32 kPinFolderMenu = 'pfmn';
 constexpr uint32 kShowGroupPanel = 'gpsh';
+constexpr uint32 kTogglePinFolder = 'pftg';
 // Spaces (#629), sent to the window by the sidebar's foot and its menus:
 // select "space" (string); the next or previous one ("direction", int32,
 // -1 or 1: also a sideways swipe over the sidebar); a space's menu
@@ -244,6 +245,11 @@ struct StripTab {
     int64 group = 0;
     // A pinned tab's folder (PinFolderLabel::id, #736), 0 for none.
     int64 pinFolder = 0;
+    // The profile's pins (#1030): a favorite, or a pin of the space, which in
+    // the sidebar is a row (PinRowLabel).
+    bool favorite = false, pinRow = false;
+    // Off the record: it cannot become one of them.
+    bool visit = false;
     // The tiling it is a tile of (#336), 0 for none, and whether that tiling
     // is the one on screen.
     int64 tiling = 0;
@@ -264,13 +270,14 @@ struct StripTab {
     bool agent = false;
     bool operator==(const StripTab& other) const
     {
-        return id == other.id && title == other.title && loading == other.loading && icon == other.icon && agent == other.agent
+        return id == other.id && visit == other.visit && title == other.title && loading == other.loading && icon == other.icon && agent == other.agent
             && unloaded == other.unloaded && unread == other.unread
             && tiling == other.tiling && tileShown == other.tileShown && highlighted == other.highlighted
             && cellLeft == other.cellLeft && cellRight == other.cellRight && cellTop == other.cellTop
             && cellBottom == other.cellBottom && cellRows == other.cellRows
             && capturing == other.capturing && dialog == other.dialog && pinned == other.pinned && audio == other.audio && url == other.url
             && container == other.container && containerName == other.containerName && group == other.group && pinFolder == other.pinFolder
+            && favorite == other.favorite && pinRow == other.pinRow
             && containerColor.red == other.containerColor.red && containerColor.green == other.containerColor.green
             && containerColor.blue == other.containerColor.blue && containerColor.alpha == other.containerColor.alpha;
     }
@@ -297,7 +304,22 @@ struct TabGroupLabel {
 struct PinFolderLabel {
     int64 id = 0;
     std::string title;
+    // For screen readers and the status line; empty: from the title.
+    std::string says;
     bool operator==(const PinFolderLabel&) const = default;
+};
+// The rows of the space's pins in the sidebar (#1030, core PinRows): a pin
+// (StripTab::id), or a folder, which opens and closes.
+struct PinRowLabel {
+    int64 id = 0;
+    int depth = 0;
+    bool folder = false, closed = false;
+    // Something in a closed folder is unread.
+    bool unread = false;
+    std::string title, says;
+    // Its own icon, null for a folder's.
+    std::shared_ptr<const BBitmap> icon;
+    bool operator==(const PinRowLabel&) const = default;
 };
 struct BookmarkButton;
 // Draws a site icon, or a neutral globe when there is none (faded: lighter).
@@ -415,6 +437,7 @@ public:
     void SetTabs(std::vector<StripTab> tabs, int64 selected, std::vector<TabGroupLabel> groups = {});
     // Before SetTabs, which draws them.
     void SetPinFolders(std::vector<PinFolderLabel> folders);
+    void SetPinRows(std::vector<PinRowLabel> rows);
     // The label of a group or the tile of a folder, invalid out of sight.
     BRect GroupFrame(int64 group, int64 folder) const;
     // A tab's place in the strip (its cell in a tiling's entry), invalid
@@ -426,7 +449,7 @@ public:
     // Its edge is being dragged: it keeps the state the drag gave it.
     bool Resizing() const { return fResizing; }
     // A tab is being dragged (Compact Mode keeps the chrome shown, #630).
-    bool Dragging() const { return fDragTab && fDragging; }
+    bool Dragging() const { return (fDragTab || fDragFolder) && fDragging; }
     // Spaces (#629): the marks at the sidebar's foot, which also takes the
     // active one's colour; empty: no foot (one space, private windows).
     void SetSpaces(std::vector<SpaceLabel> spaces);
@@ -495,6 +518,10 @@ private:
         // the divider before the tabs (negative: none).
         BRect toggle;
         float bookmarksAt = 0, bookmarkHeight = 0, dividerAt = -1;
+        // The line between the bookmarks and the space's pins (none:
+        // negative), and where each of fPinRows starts.
+        float pinsDividerAt = -1;
+        std::vector<float> pinRowTop;
         // Where each unpinned tab (by index; pinned ones 0) and each group's
         // label start, from the start of the scrolled part, and how wide
         // they are (0: a tab of a collapsed group, not drawn).
@@ -534,6 +561,32 @@ private:
     bool fFoldersChanged = false;
     BRect FolderRect(const Layout&, const Layout::Folder&) const;
     int64 FolderAt(BPoint where) const;
+    // The space's pins: their rows, and each row's tab in fTabs (-1: a folder).
+    std::vector<PinRowLabel> fPinRows;
+    std::vector<int32> fPinRowTab;
+    bool IsPinRow(size_t index) const { return fVertical && fTabs[index].pinRow; }
+    BRect PinRowRect(const Layout&, size_t row) const;
+    int32 PinRowOf(int64 id) const;
+    // The folder's row that a row is in, or -1.
+    int32 PinRowAround(int32 row) const;
+    void DrawPinRows(const Layout&, rgb_color base, rgb_color text);
+    // With the profile's pins, where a dragged tab, pin or folder would go:
+    // it goes there when it is dropped (core PinDropAt).
+    struct PinTarget {
+        enum class Kind { None, Favorites, Space, Tabs } kind = Kind::None;
+        int64 parent = 0, before = 0; // folder and pin (StripTab::id), 0: none
+        int32 index = 0;              // among the tabs
+        bool into = false;            // mark is a folder's tile or row, else a line
+        BRect mark;
+        bool operator==(const PinTarget&) const = default;
+    };
+    bool fPinsOn = false;
+    PinTarget fPinTarget;
+    int64 fDragFolder = 0;
+    PinTarget PinTargetAt(BPoint where) const;
+    void DrawPinTarget();
+    // True: the drag is over the pins, or a pin's, and is dealt with.
+    bool DragPin(BPoint where);
     void DrawFolders(const Layout&, rgb_color base, rgb_color text);
     const TabGroupLabel* Group(int64 id) const;
     float ChipWidth(const TabGroupLabel&) const;
