@@ -252,7 +252,9 @@ void BrowserWindow::ApplyShortcutSettings()
     fShortcutsApplied = true;
     fPressAgain.Clear();
     // Extensions' keys give way to Summit's (ExtensionShortcuts), now these.
-    if (fWebApp.empty() && !fPopup) {
+    // Not a Tor window's: its own command would take Command+Shift+U in every
+    // window (#1045).
+    if (fWebApp.empty() && !fPopup && !fTor) {
         std::vector<std::pair<ExtensionShortcutKeys, std::string>> shortcuts;
         CollectMenuShortcuts(bar, shortcuts);
         for (unsigned number = '1'; number <= '9'; ++number)
