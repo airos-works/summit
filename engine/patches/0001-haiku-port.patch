@@ -11561,7 +11561,7 @@ index 42a08f454800d74ae105fa80b756742858002199..50f93b2e5b8a18ce00b3af0eac14ce25
      return true;
  }
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index 2c48fbc2ad8b1392f8501544f8f03b37db982277..e67f8496e2d5fceccc76d03f304b924b8109041e 100644
+index 2c48fbc2ad8b1392f8501544f8f03b37db982277..6e5deadb19904c6639c28c00380d8f1c62d00d6b 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -68,6 +68,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -11805,7 +11805,17 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..e67f8496e2d5fceccc76d03f304b924b
  if (USE_XDGMIME)
      list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${THIRDPARTY_DIR}/xdgmime/src")
      list(APPEND WebCore_LIBRARIES xdgmime)
-@@ -3081,13 +3185,17 @@ add_custom_command(
+@@ -2632,7 +2736,8 @@ endif ()
+ 
+ if (USE_LIBWEBRTC)
+     add_definitions(-DWEBRTC_ALLOW_DEPRECATED_NAMESPACES)
+-    list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
++    # First: a folder of another library can hold another version of Abseil.
++    list(PREPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES
+         "${THIRDPARTY_DIR}/libwebrtc/Source"
+         "${THIRDPARTY_DIR}/libwebrtc/Source/webrtc"
+         "${THIRDPARTY_DIR}/libwebrtc/Source/third_party/libvpx/source/libvpx"
+@@ -3081,13 +3186,17 @@ add_custom_command(
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/CSSValueKeywords.cpp)
  
  # Generate code and maps for CSS pseudo class & element selectors.
@@ -11824,7 +11834,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..e67f8496e2d5fceccc76d03f304b924b
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoClassAndCompatibilityElementMap.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoElementMap.cpp)
-@@ -3095,11 +3203,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
+@@ -3095,11 +3204,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.h)
  
  # Generate user agent styles
@@ -11841,7 +11851,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..e67f8496e2d5fceccc76d03f304b924b
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp)
  
-@@ -3120,6 +3232,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
+@@ -3120,6 +3233,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
  endif ()
  
  set(FEATURE_DEFINES_JAVASCRIPT "LANGUAGE_JAVASCRIPT ${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
@@ -11851,7 +11861,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..e67f8496e2d5fceccc76d03f304b924b
  
  set(SETTINGS_TEMPLATES
      ${WEBCORE_DIR}/Scripts/SettingsTemplates/InternalSettingsGenerated.cpp.erb
-@@ -3353,6 +3468,19 @@ endif ()
+@@ -3353,6 +3469,19 @@ endif ()
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -11871,7 +11881,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..e67f8496e2d5fceccc76d03f304b924b
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3383,6 +3511,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3383,6 +3512,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
