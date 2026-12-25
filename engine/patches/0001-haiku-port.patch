@@ -146444,10 +146444,10 @@ index 0000000000000000000000000000000000000000..6127000bc7fda2ac9c3e8a68b070ef8f
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede97b8f97f 100644
+index 6f34cfb3d6ed016a19258a41816e11aa0f952187..859b8b0d5471164552dcbd9d258f24c7458fa160 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-@@ -25,30 +25,522 @@
+@@ -25,30 +25,527 @@
  
  #include "config.h"
  #include "CurlRequest.h"
@@ -146472,6 +146472,8 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
 +#include "wtf/FileSystem.h"
  #include <wtf/Language.h>
  #include <wtf/MainThread.h>
++#include <wtf/NeverDestroyed.h>
++#include <wtf/WallTime.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
  
@@ -146887,19 +146889,19 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
 +// The connection is up and the request about to be sent: the lookup of the
 +// host's canonical name (started with the request, before libcurl's own) has
 +// almost always answered by now.
-+int CurlRequest::cloakCheckCallbackHaiku(void* userData, char* primaryIP, char*, int, int)
++int CurlRequest::cloakCheckCallbackHaiku(void* userData, char* primaryIP, char* localIP, int primaryPort, int localPort)
 +{
 +    auto& request = *static_cast<CurlRequest*>(userData);
 +    if (request.stopsForLocalNetworkHaiku(primaryIP))
 +        return CURL_PREREQFUNC_ABORT;
-+    if (!request.m_checksCloakAtConnectionHaiku)
-+        return CURL_PREREQFUNC_OK;
-+    String canonicalName;
-+    if (CloakedTrackersHaiku::wait(request.m_request.url().host().toString(), 150_ms, canonicalName) == CloakedTrackersHaiku::State::Cloaked) {
-+        request.m_cloakedByHaiku = WTF::move(canonicalName);
-+        return CURL_PREREQFUNC_ABORT;
++    if (request.m_checksCloakAtConnectionHaiku) {
++        String canonicalName;
++        if (CloakedTrackersHaiku::wait(request.m_request.url().host().toString(), 150_ms, canonicalName) == CloakedTrackersHaiku::State::Cloaked) {
++            request.m_cloakedByHaiku = WTF::move(canonicalName);
++            return CURL_PREREQFUNC_ABORT;
++        }
 +    }
-+    return CURL_PREREQFUNC_OK;
++    return beforeSendingCallbackSummit(userData, primaryIP, localIP, primaryPort, localPort);
 +}
 +#endif
 +#endif
@@ -146952,9 +146954,12 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
 +
 +#if PLATFORM(WIN)
 +// A connection that is reused opens no socket.
-+int CurlRequest::localNetworkCheckCallbackHaiku(void* userData, char* primaryIP, char*, int, int)
++int CurlRequest::localNetworkCheckCallbackHaiku(void* userData, char* primaryIP, char* localIP, int primaryPort, int localPort)
 +{
-+    return static_cast<CurlRequest*>(userData)->stopsForLocalNetworkHaiku(primaryIP) ? CURL_PREREQFUNC_ABORT : CURL_PREREQFUNC_OK;
++    auto& request = *static_cast<CurlRequest*>(userData);
++    if (request.stopsForLocalNetworkHaiku(primaryIP))
++        return CURL_PREREQFUNC_ABORT;
++    return beforeSendingCallbackSummit(userData, primaryIP, localIP, primaryPort, localPort);
 +}
 +#endif
 +#endif
@@ -146970,7 +146975,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
      , m_formDataStream(m_request.httpBody())
      , m_captureExtraMetrics(captureExtraMetrics == CaptureNetworkLoadMetrics::Extended)
  {
-@@ -95,7 +587,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
+@@ -95,7 +592,7 @@ void CurlRequest::setUserPass(const String& user, const String& password)
      m_password = password.isolatedCopy();
  }
  
@@ -146979,7 +146984,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  {
      // The pausing of transfer does not work with protocols, like file://.
      // Therefore, PAUSE can not be done in didReceiveData().
-@@ -108,10 +600,26 @@ void CurlRequest::resume()
+@@ -108,10 +605,26 @@ void CurlRequest::resume()
  
      ASSERT(isMainThread());
  
@@ -147008,7 +147013,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
      if (m_request.url().protocolIsFile())
          invokeDidReceiveResponseForFile(m_request.url());
-@@ -119,11 +627,35 @@ void CurlRequest::resume()
+@@ -119,11 +632,35 @@ void CurlRequest::resume()
          startWithJobManager();
  }
  
@@ -147045,7 +147050,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  }
  
  void CurlRequest::cancel()
-@@ -137,6 +669,11 @@ void CurlRequest::cancel()
+@@ -137,6 +674,11 @@ void CurlRequest::cancel()
  
          m_cancelled = true;
      }
@@ -147057,7 +147062,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
      auto& scheduler = CurlContext::singleton().scheduler();
  
-@@ -144,7 +681,7 @@ void CurlRequest::cancel()
+@@ -144,7 +686,7 @@ void CurlRequest::cancel()
          runOnWorkerThreadIfRequired([this, protectedThis = Ref { *this }]() {
              didCancelTransfer();
          });
@@ -147066,7 +147071,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
          scheduler.cancel(this);
  
      invalidateClient();
-@@ -162,6 +699,41 @@ bool CurlRequest::isCompletedOrCancelled()
+@@ -162,6 +704,41 @@ bool CurlRequest::isCompletedOrCancelled()
      return m_completed || m_cancelled;
  }
  
@@ -147108,14 +147113,14 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  /* `this` is protected inside this method. */
  void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&& task)
  {
-@@ -173,25 +745,211 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
+@@ -173,25 +750,360 @@ void CurlRequest::callClient(Function<void(CurlRequest&, CurlRequestClient&)>&&
  
  void CurlRequest::runOnMainThread(Function<void()>&& task)
  {
 -    ensureOnMainThread(WTF::move(task));
 +    ensureOnMainThread(std::move(task));
-+}
-+
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void CurlRequest::networkSettingsChangedHaiku(const CurlNetworkSettingsHaiku& settings)
 +{
@@ -147159,9 +147164,9 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
 +        if (!isCompletedOrCancelled() && m_curlHandle)
 +            m_curlHandle->setTimeout(stallTimeout);
 +    });
- }
++}
 +#endif
- 
++
  void CurlRequest::runOnWorkerThreadIfRequired(Function<void()>&& task)
  {
      if (isMainThread())
@@ -147171,6 +147176,155 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
          task();
  }
  
++#if USE(SUMMIT)
++// When a reused connection ends without an answer, libcurl sends the request
++// again, whatever its method, on the next idle connection and so up to six
++// times. The usual cause is a server that closed the idle connection just
++// before and never saw the request, but it may as well have taken it: a form
++// would be there twice. So only requests that change nothing are sent again.
++// For the others (#1234):
++// - they go out a second time only when nothing of them was written, or when
++//   an HTTP/2 server says that it did not take them;
++// - they do not go out on a connection that was idle for longer than servers
++//   surely keep one, but on a new one.
++static constexpr Seconds idleLimitForOtherMethodsSummit { 3_s };
++
++// The connections that requests went out on, by their addresses and ports.
++struct UsedConnectionSummit {
++    unsigned requests { 0 };
++    WallTime lastUse; // also right after the computer slept
++};
++static Lock usedConnectionsLockSummit;
++static HashMap<String, UsedConnectionSummit>& usedConnectionsSummit() WTF_REQUIRES_LOCK(usedConnectionsLockSummit)
++{
++    static NeverDestroyed<HashMap<String, UsedConnectionSummit>> connections;
++    return connections;
++}
++
++static bool isIdleTooLongSummit(const String& connection)
++{
++    Locker locker { usedConnectionsLockSummit };
++    auto found = usedConnectionsSummit().find(connection);
++    if (found == usedConnectionsSummit().end() || found->value.requests)
++        return false;
++    auto idle = WallTime::now() - found->value.lastUse;
++    return idle > idleLimitForOtherMethodsSummit || idle < 0_s;
++}
++
++void CurlRequest::useConnectionSummit(const String& connection)
++{
++    if (connection == m_connectionSummit)
++        return;
++    Locker locker { usedConnectionsLockSummit };
++    auto& connections = usedConnectionsSummit();
++    auto now = WallTime::now();
++    if (!m_connectionSummit.isNull()) {
++        if (auto found = connections.find(m_connectionSummit); found != connections.end()) {
++            if (found->value.requests)
++                --found->value.requests;
++            found->value.lastUse = now;
++        }
++    }
++    m_connectionSummit = connection.isolatedCopy();
++    if (connection.isNull())
++        return;
++    if (connections.size() > 500) {
++        connections.removeIf([&](auto& entry) {
++            return !entry.value.requests && now - entry.value.lastUse > 5_min;
++        });
++    }
++    auto& used = connections.add(connection.isolatedCopy(), UsedConnectionSummit { }).iterator->value;
++    ++used.requests;
++    used.lastUse = now;
++}
++
++bool CurlRequest::stopsBeforeSendingSummit(const String& connection)
++{
++    long written = 0;
++    curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_REQUEST_SIZE, &written);
++    const bool wasWritten = written != std::exchange(m_writtenSummit, written);
++    const auto& method = m_request.httpMethod();
++    if (method == "GET"_s || method == "HEAD"_s || method == "OPTIONS"_s)
++        return false;
++    // A header came in between: a sign-in (401, 407), which sends it again on purpose.
++    const bool wasRefused = std::exchange(m_wasRefusedSummit, false);
++    if (std::exchange(m_wasSentSummit, true) && wasWritten && !wasRefused) {
++        m_secondSendingStoppedSummit = true;
++        return true;
++    }
++    if (!m_onNewConnectionSummit && !m_formDataStream.isPendingStream() && isIdleTooLongSummit(connection)) {
++        m_idleConnectionLeftSummit = true;
++        return true;
++    }
++    return false;
++}
++
++// libcurl has found or made the connection and is about to write the request.
++int CurlRequest::beforeSendingCallbackSummit(void* userData, char* primaryIP, char* localIP, int primaryPort, int localPort)
++{
++    auto& request = *static_cast<CurlRequest*>(userData);
++    auto connection = makeString(String::fromLatin1(primaryIP ? primaryIP : ""), ' ', primaryPort, ' ', String::fromLatin1(localIP ? localIP : ""), ' ', localPort);
++    if (request.stopsBeforeSendingSummit(connection))
++        return CURL_PREREQFUNC_ABORT;
++    request.useConnectionSummit(connection);
++    return CURL_PREREQFUNC_OK;
++}
++
++// Nothing of the request was written yet.
++bool CurlRequest::startOnNewConnectionSummit()
++{
++    if (m_onNewConnectionSummit || !m_formDataStream.rewind())
++        return false;
++    m_onNewConnectionSummit = true;
++    startAgainSummit();
++    return true;
++}
++
++#if PLATFORM(WIN)
++// libcurl does not notice when a server closes an idle HTTP/2 connection
++// without a GOAWAY, and doesn't send a request again that was lost on it
++// (#1234). One that changes nothing goes out again: on another connection, as
++// libcurl has given this one up, and if that is gone too, on a new one.
++bool CurlRequest::sendsAgainAfterLostConnectionSummit(CURLcode result)
++{
++    if (result != CURLE_HTTP2 && result != CURLE_HTTP2_STREAM && result != CURLE_SEND_ERROR && result != CURLE_RECV_ERROR && result != CURLE_GOT_NOTHING)
++        return false;
++    const auto& method = m_request.httpMethod();
++    if ((method != "GET"_s && method != "HEAD"_s && method != "OPTIONS"_s) || m_onNewConnectionSummit)
++        return false;
++    long newConnections = 1;
++    if (!m_curlHandle || m_didReceiveResponse || m_response.statusCode || m_totalReceivedSize || m_multipartHandle
++        || curl_easy_getinfo(m_curlHandle->handle(), CURLINFO_NUM_CONNECTS, &newConnections) != CURLE_OK || newConnections || !m_formDataStream.rewind())
++        return false;
++    m_onNewConnectionSummit = std::exchange(m_wasLostSummit, true);
++    startAgainSummit();
++    return true;
++}
++#endif
++
++void CurlRequest::startAgainSummit()
++{
++    useConnectionSummit({ });
++    closeDownloadFile();
++    m_multipartHandle = nullptr;
++    m_curlHandle = nullptr;
++    m_response = CurlResponse { };
++    m_requestHeaderSize = 0;
++    m_requestHeaders = { };
++#if PLATFORM(HAIKU)
++    m_contentDecoderHaiku = nullptr;
++#endif
++    runOnMainThread([this, protectedThis = Ref { *this }] {
++        // Cancelled meanwhile: the scheduler no longer has the request.
++        if (isCancelled()) {
++            didCancelTransfer();
++            return;
++        }
++        startWithJobManager();
++    });
++}
++#endif
++
  CURL* CurlRequest::setupTransfer()
  {
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
@@ -147322,7 +147476,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
      m_curlHandle->appendRequestHeaders(httpHeaderFields);
  
-@@ -211,18 +969,117 @@ CURL* CurlRequest::setupTransfer()
+@@ -211,18 +1123,129 @@ CURL* CurlRequest::setupTransfer()
          setupPUT();
      }
  
@@ -147347,6 +147501,18 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
      m_curlHandle->setHeaderCallbackFunction(didReceiveHeaderCallback, this);
      m_curlHandle->setWriteCallbackFunction(didReceiveDataCallback, this);
      m_curlHandle->setDebugCallbackFunction(didReceiveDebugInfoCallback, this);
++#if USE(SUMMIT)
++    // Another callback set below for this moment asks the same.
++    m_wasSentSummit = false;
++    m_secondSendingStoppedSummit = false;
++    m_wasRefusedSummit = false;
++    m_idleConnectionLeftSummit = false;
++    m_writtenSummit = 0;
++    curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQFUNCTION, beforeSendingCallbackSummit);
++    curl_easy_setopt(m_curlHandle->handle(), CURLOPT_PREREQDATA, this);
++    if (m_onNewConnectionSummit)
++        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_FRESH_CONNECT, 1L);
++#endif
 +#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +    // A proxy's own address does not count: the check before sending sees to it.
 +    if (m_localNetworkGuardHaiku != IPAddressSpace::Loopback && !m_curlHandle->getProxyUrl()) {
@@ -147441,7 +147607,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
      m_performStartTime = MonotonicTime::now();
  
      return m_curlHandle->handle();
-@@ -264,6 +1121,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -264,6 +1287,10 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
          // Something went wrong so error the job.
          return CURL_READFUNC_ABORT;
      }
@@ -147452,7 +147618,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
      callClient([totalReadSize = m_formDataStream.totalReadSize(), totalSize = m_formDataStream.totalSize()](CurlRequest& request, CurlRequestClient& client) {
          client.curlDidSendData(request, totalReadSize, totalSize);
-@@ -272,6 +1133,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
+@@ -272,6 +1299,27 @@ size_t CurlRequest::willSendData(char* buffer, size_t blockSize, size_t numberOf
      return *sendBytes;
  }
  
@@ -147480,7 +147646,17 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  // This is being called for each HTTP header in the response. This includes '\r\n'
  // for the last line of the header.
  
-@@ -296,12 +1178,32 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -286,6 +1334,9 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+ #else
+         return 0;
+ #endif
++#if USE(SUMMIT)
++    m_wasSentSummit = false;
++#endif
+ 
+     // libcurl sends all headers that libcurl received to application.
+     // So, in digest authentication, a block of response headers are received twice consecutively from libcurl.
+@@ -296,12 +1347,32 @@ size_t CurlRequest::didReceiveHeader(String&& header)
          m_didReceiveResponse = false;
          m_response = CurlResponse { };
          m_multipartHandle = nullptr;
@@ -147513,7 +147689,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
          m_response.headers.append(WTF::move(header));
          return receiveBytes;
      }
-@@ -335,6 +1237,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -335,6 +1406,12 @@ size_t CurlRequest::didReceiveHeader(String&& header)
      if (auto version = m_curlHandle->getHttpVersion())
          m_response.httpVersion = *version;
  
@@ -147526,7 +147702,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
      if (m_response.availableProxyAuth)
          CurlContext::singleton().setProxyAuthMethod(m_response.availableProxyAuth);
  
-@@ -345,6 +1253,51 @@ size_t CurlRequest::didReceiveHeader(String&& header)
+@@ -345,6 +1422,51 @@ size_t CurlRequest::didReceiveHeader(String&& header)
  
      m_multipartHandle = CurlMultipartHandle::createIfNeeded(*this, m_response);
  
@@ -147578,7 +147754,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
      // Response will send at didReceiveData() or didCompleteTransfer()
      // to receive continueDidRceiveResponse() for asynchronously.
  
-@@ -370,15 +1323,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -370,15 +1492,33 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
                      return;
  
                  // Unpause a connection
@@ -147612,7 +147788,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
      if (receivedData.size()) {
          if (m_multipartHandle) {
              m_multipartHandle->didReceiveMessage(receivedData);
-@@ -395,7 +1366,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
+@@ -395,7 +1535,7 @@ size_t CurlRequest::didReceiveData(std::span<const uint8_t> receivedData)
          }
      }
  
@@ -147621,10 +147797,23 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  }
  
  void CurlRequest::didReceiveHeaderFromMultipart(Vector<String>&& headers)
-@@ -448,16 +1419,95 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -447,17 +1587,108 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+         didCancelTransfer();
          return;
      }
- 
++#if USE(SUMMIT)
++    if (result == CURLE_ABORTED_BY_CALLBACK) {
++        if (std::exchange(m_idleConnectionLeftSummit, false) && startOnNewConnectionSummit())
++            return;
++        if (m_secondSendingStoppedSummit)
++            result = CURLE_GOT_NOTHING;
++    }
++#if PLATFORM(WIN)
++    if (sendsAgainAfterLostConnectionSummit(result))
++        return;
++#endif
++#endif
++
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    if (m_onionBlockedHaiku) {
 +        finalizeTransfer();
@@ -147693,7 +147882,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
 +    if (retryOnFreshConnectionHaiku(result))
 +        return;
 +#endif
-+
+ 
      // Newer versions of curl/OpenSSL report CURLE_RECV_ERROR or CURLE_PARTIAL_FILE
      // when a server closes the connection to signal end-of-body on responses with
      // no Content-Length and no chunked encoding. This is valid HTTP/1.1 behavior,
@@ -147719,7 +147908,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
      if (needToInvokeDidReceiveResponse() && (result == CURLE_OK || isProxyAuthenticationRequired || isConnectionCloseEndOfBody)) {
          // Processing of didReceiveResponse() has not been completed. (For example, HEAD Method, Proxy authentication, etc.)
          m_mustInvokeCancelTransfer = true;
-@@ -477,6 +1527,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -477,6 +1708,19 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
          }
  
          auto metrics = networkLoadMetrics();
@@ -147739,7 +147928,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
          finalizeTransfer();
          callClient([networkLoadMetrics = WTF::move(metrics)](CurlRequest& request, CurlRequestClient& client) mutable {
-@@ -486,8 +1549,56 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -486,8 +1730,60 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
              client.curlDidComplete(request, WTF::move(networkLoadMetrics));
          });
      } else {
@@ -147766,6 +147955,10 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
 +#endif
          auto type = (result == CURLE_OPERATION_TIMEDOUT && timeoutInterval()) ? ResourceError::Type::Timeout : ResourceError::Type::General;
          auto resourceError = ResourceError(result, m_request.url(), type);
++#if USE(SUMMIT)
++        if (m_secondSendingStoppedSummit)
++            m_mayHaveSentRequestSummit = true;
++#endif
 +        // Curl gives a refused tunnel the code of a broken or missing
 +        // connection, as if it were the site's fault (Summit #923).
 +        if (result == CURLE_RECV_ERROR || result == CURLE_COULDNT_CONNECT) {
@@ -147796,7 +147989,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
          CertificateInfo certificateInfo;
          if (auto info = m_curlHandle->certificateInfo())
-@@ -505,13 +1616,131 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
+@@ -505,13 +1801,134 @@ void CurlRequest::didCompleteTransfer(CURLcode result)
      }
  }
  
@@ -147923,12 +148116,27 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
  void CurlRequest::finalizeTransfer()
  {
++#if USE(SUMMIT)
++    useConnectionSummit({ });
++#endif
 +    closeDownloadFile();
 +    stopWatchingStreamBody();
      m_formDataStream.clean();
      m_multipartHandle = nullptr;
      m_curlHandle = nullptr;
-@@ -555,10 +1784,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
+@@ -522,6 +1939,11 @@ int CurlRequest::didReceiveDebugInfo(curl_infotype type, std::span<const char> d
+     if (!data.data())
+         return 0;
+ 
++#if USE(SUMMIT)
++    // libcurl's words for a stream that the HTTP/2 server did not take.
++    if (type == CURLINFO_TEXT && String::fromLatin1(data).contains("refused by server, try again"_s))
++        m_wasRefusedSummit = true;
++#endif
+     if (type == CURLINFO_HEADER_OUT) {
+         String requestHeader = String::fromLatin1(data);
+         auto headerFields = requestHeader.split("\r\n"_s);
+@@ -555,10 +1977,13 @@ void CurlRequest::appendAcceptLanguageHeaderIfNeeded(HTTPHeaderMap& header)
  
  void CurlRequest::setupPUT()
  {
@@ -147943,7 +148151,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
      // Disable a "Expect: 100-continue" header
      m_curlHandle->removeRequestHeader("Expect"_s);
-@@ -566,10 +1798,11 @@ void CurlRequest::setupPUT()
+@@ -566,10 +1991,11 @@ void CurlRequest::setupPUT()
  
  void CurlRequest::setupPOST()
  {
@@ -147956,7 +148164,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  
      // Override the default POST Content-Type: header
      if (!m_request.hasHTTPHeader(HTTPHeaderName::ContentType) && !totalSize)
-@@ -634,6 +1867,88 @@ void CurlRequest::completeDidReceiveResponse()
+@@ -634,6 +2060,88 @@ void CurlRequest::completeDidReceiveResponse()
          responseCompletionHandler();
  }
  
@@ -148045,7 +148253,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  NetworkLoadMetrics CurlRequest::networkLoadMetrics()
  {
      ASSERT(m_curlHandle);
-@@ -655,6 +1970,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
+@@ -655,6 +2163,57 @@ NetworkLoadMetrics CurlRequest::networkLoadMetrics()
      return WTF::move(*networkLoadMetrics);
  }
  
@@ -148103,7 +148311,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  std::optional<long long> CurlRequest::getContentLength()
  {
      for (const auto& header : m_response.headers) {
-@@ -670,6 +2036,17 @@ std::optional<long long> CurlRequest::getContentLength()
+@@ -670,6 +2229,17 @@ std::optional<long long> CurlRequest::getContentLength()
      return std::nullopt;
  }
  
@@ -148122,7 +148330,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..faca17d4ecf7b3cafc21e148c31db013db6658ec 100644
+index 3b060605bbff32f845804a848610eca23dea834c..da6cb2bb2b7770014634a8704fc73c7c1322113a 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -28,20 +28,35 @@
@@ -148270,7 +148478,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..faca17d4ecf7b3cafc21e148c31db013
  
      int didReceiveDebugInfo(curl_infotype, std::span<const char>);
  
-@@ -126,15 +213,44 @@ private:
+@@ -126,15 +213,54 @@ private:
      bool needToInvokeDidCancelTransfer() const { return m_didNotifyResponse && !m_didReturnFromNotify && m_mustInvokeCancelTransfer; }
      void invokeDidReceiveResponseForFile(const URL&);
      void invokeDidReceiveResponse(const CurlResponse&, Function<void()>&& completionHandler = { });
@@ -148297,6 +148505,16 @@ index 3b060605bbff32f845804a848610eca23dea834c..faca17d4ecf7b3cafc21e148c31db013
      static size_t didReceiveHeaderCallback(char*, size_t, size_t, void*);
      static size_t didReceiveDataCallback(char*, size_t, size_t, void*);
      static int didReceiveDebugInfoCallback(CURL*, curl_infotype, char*, size_t, void*);
++#if USE(SUMMIT)
++    static int beforeSendingCallbackSummit(void*, char*, char*, int, int);
++    bool stopsBeforeSendingSummit(const String& connection);
++    bool startOnNewConnectionSummit();
++#if PLATFORM(WIN)
++    bool sendsAgainAfterLostConnectionSummit(CURLcode);
++#endif
++    void startAgainSummit();
++    void useConnectionSummit(const String& connection);
++#endif
 +#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +    bool stopsForLocalNetworkHaiku(const char* primaryIP);
 +    static curl_socket_t openSocketIfAllowedHaiku(void*, curlsocktype, struct curl_sockaddr*);
@@ -148315,7 +148533,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..faca17d4ecf7b3cafc21e148c31db013
  
  
      CurlRequestClient* m_client { };
-@@ -147,25 +263,101 @@ private:
+@@ -147,25 +273,113 @@ private:
      String m_password;
      unsigned long m_authType { CURLAUTH_ANY };
      bool m_shouldDisableServerTrustEvaluation { false };
@@ -148367,6 +148585,18 @@ index 3b060605bbff32f845804a848610eca23dea834c..faca17d4ecf7b3cafc21e148c31db013
      MonotonicTime m_performStartTime;
      size_t m_totalReceivedSize { 0 };
 +#if USE(SUMMIT)
++    // On the worker thread, for a method that may change something: went out,
++    // and no header came back since; an HTTP/2 server did not take it; stopped
++    // before it went out a second time; stopped before it went out on a
++    // connection idle for long, and then started again on a new one.
++    bool m_wasSentSummit { false };
++    bool m_wasRefusedSummit { false };
++    bool m_secondSendingStoppedSummit { false };
++    bool m_idleConnectionLeftSummit { false };
++    bool m_onNewConnectionSummit { false };
++    bool m_wasLostSummit { false }; // with its connection, and went out again
++    long m_writtenSummit { 0 }; // before the last sending
++    String m_connectionSummit; // the one it is on
 +    std::atomic<bool> m_mayHaveSentRequestSummit { true };
 +    bool m_isRedirectedSummit { false };
 +#endif
