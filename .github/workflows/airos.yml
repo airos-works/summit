@@ -41,7 +41,7 @@ on:
 
 jobs:
   airos:
-    uses: airos-works/airos-ci/.github/workflows/summit.yml@376c2e1cf8ee04492b1074237a77458df2ba90a5
+    uses: airos-works/airos-ci/.github/workflows/summit.yml@99df7ab1400c3f5a3a568455ad36151f5b38f472
     permissions:
       contents: write
     with:

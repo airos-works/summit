@@ -37,6 +37,11 @@ packages under test. The site must find its value and the extension must work
 after the update, and again after quitting and starting. A Summit that has not
 quit after 60 seconds fails the check.
 
+`--haiku HAIKU.hpkg` runs all of it on another build of the Haiku system
+package than the image's, put into a copy of the disk (`swap-haiku.sh`; `TOOLS`
+names the tools of a Haiku host build). CI does that with the SDK's own when
+the packages need a newer Haiku than any published image has.
+
 QEMU uses disposable writes. The test serves the fixture on host loopback,
 adjusts the extension's match pattern in a temporary copy and starts Summit
 with a fresh profile. The page and script must see the same handshake data

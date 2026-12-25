@@ -276,9 +276,16 @@ def update(guest, server, origin, token, before, packages):
         raise
 
 
-def run(vm, work, packages, server=None, before=None):
+def run(vm, work, packages, server=None, before=None, haiku=None):
     for name in ('disk.raw', 'data.raw', 'id_ed25519'):
         (work / name).symlink_to((vm / name).resolve(strict=True))
+    if haiku:
+        # Another Haiku than the image's, in a copy that goes with this run.
+        (work / 'disk.raw').unlink()
+        subprocess.run(['cp', '--sparse=always', '--reflink=auto', (vm / 'disk.raw').resolve(strict=True),
+                        work / 'disk.raw'], check=True)
+        if subprocess.run([HERE / 'swap-haiku.sh', work / 'disk.raw', haiku]).returncode:
+            raise SystemExit(f'The test machine could not be given the Haiku of {haiku}')
     port = str(loopback_port())
     env = dict(os.environ, SUMMIT_HAIKU_VM=str(work), SUMMIT_HAIKU_VM_PORT=port,
                SUMMIT_VM_SNAPSHOT='1')
@@ -292,8 +299,10 @@ def run(vm, work, packages, server=None, before=None):
         deadline = time.monotonic() + 180
         while guest('test -d /Data', capture_output=True).returncode:
             if time.monotonic() >= deadline:
-                raise SystemExit('Haiku guest did not boot')
+                raise SystemExit(f'The test machine does not boot with the Haiku of {haiku} in place of its image\'s'
+                                 if haiku else 'Haiku guest did not boot')
             time.sleep(2)
+        guest('uname -a')
         if server is not None:
             origin = f'http://10.0.2.2:{server.server_port}'
             token = (secrets.token_hex(32) + '\n').encode()
@@ -343,9 +352,11 @@ def main():
                         help='run the HTTPS, HSTS, HTTP/3 and local SOCKS lab instead (requires aioquic)')
     parser.add_argument('--before', type=Path, metavar='DIR',
                         help='packages of the release before: also check that a profile survives the update')
+    parser.add_argument('--haiku', type=Path, metavar='HAIKU.hpkg',
+                        help="run on this build of the Haiku system package, not the image's (swap-haiku.sh: needs TOOLS)")
     args = parser.parse_args()
-    if args.transport and args.before:
-        parser.error('--before is not part of the --transport lab')
+    if args.transport and (args.before or args.haiku):
+        parser.error('--before and --haiku are not part of the --transport lab')
     packages = pair([Path(line) for line in args.package_list.read_text().splitlines()], args.package_list)
     before = pair(list(args.before.iterdir()), args.before) if args.before else None
     with tempfile.TemporaryDirectory() as directory:
@@ -366,7 +377,7 @@ def main():
             server.kept = queue.Queue()
             server.navigation = None
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            run(args.vm, work, packages, server, before)
+            run(args.vm, work, packages, server, before, args.haiku)
 
 
 if __name__ == '__main__':
