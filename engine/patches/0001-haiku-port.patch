@@ -180755,10 +180755,10 @@ index 3a4733c2fcabcee4f4474a21e30a4c297fb680f9..a16f5ebe37eca98f7ed6db6d8872cd00
  }
 diff --git a/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.cpp b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae17b4ecc2
+index 0000000000000000000000000000000000000000..59248afa63977c80e8668c5a29ae0188e39847e1
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.cpp
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,276 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -180787,6 +180787,7 @@ index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae
 +
 +PartitionedCookiesSummit::PartitionedCookiesSummit(ChangeHandler&& handler)
 +    : m_changeHandler(WTF::move(handler))
++    , m_expiryTimer(RunLoop::mainSingleton(), "PartitionedCookiesSummit::ExpiryTimer"_s, [this] { expiryTimerFired(); })
 +{
 +}
 +
@@ -180884,6 +180885,8 @@ index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae
 +    for (auto& jar : m_jars.values())
 +        g_signal_handlers_disconnect_by_data(jar.get(), this);
 +    m_jars.clear();
++    m_expiryTimer.stop();
++    m_firstExpiry = 0;
 +    m_databasePath = path.isEmpty() ? String() : makeString(path, "-partitioned"_s);
 +    if (!m_databasePath.isEmpty() && FileSystem::fileExists(m_databasePath.impl()))
 +        load();
@@ -180924,6 +180927,39 @@ index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae
 +    m_database.checkpoint(SQLiteDatabase::CheckpointMode::Truncate);
 +}
 +
++// Cookies that expire while the browser runs go from the file as well, as those of
++// the session's own database do: when the first of them has expired, but not more
++// often than this.
++static constexpr Seconds expiredRowsInterval = 10_min;
++
++void PartitionedCookiesSummit::cookieExpires(int64_t expiry)
++{
++    if (expiry <= 0 || (m_firstExpiry && expiry >= m_firstExpiry))
++        return;
++    m_firstExpiry = expiry;
++    auto wait = Seconds(expiry + 1) - WallTime::now().secondsSinceEpoch();
++    m_expiryTimer.startOneShot(std::max({ wait, m_expiredRowsDeleted + expiredRowsInterval - MonotonicTime::now(), 0_s }));
++}
++
++void PartitionedCookiesSummit::expiryTimerFired()
++{
++    m_firstExpiry = 0;
++    if (!m_database.isOpen())
++        return;
++    m_expiredRowsDeleted = MonotonicTime::now();
++    auto firstExpiry = [&]() -> int64_t {
++        auto statement = m_database.prepareStatement("SELECT MIN(expires) FROM cookies"_s);
++        return statement && statement->step() == SQLITE_ROW ? statement->columnInt64(0) : 0;
++    };
++    // The cookie may have been removed or replaced since: then nothing is written.
++    auto expiry = firstExpiry();
++    if (expiry && expiry <= WallTime::now().secondsSinceEpoch().secondsAs<int64_t>()) {
++        emptyLog();
++        expiry = firstExpiry();
++    }
++    cookieExpires(expiry);
++}
++
 +void PartitionedCookiesSummit::load()
 +{
 +    if (!openDatabase())
@@ -180952,6 +180988,7 @@ index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae
 +        soup_cookie_set_http_only(cookie.get(), !!rows->columnInt(7));
 +        soup_cookie_set_same_site_policy(cookie.get(), rows->columnInt(8) == SOUP_SAME_SITE_POLICY_STRICT ? SOUP_SAME_SITE_POLICY_STRICT
 +            : rows->columnInt(8) == SOUP_SAME_SITE_POLICY_LAX ? SOUP_SAME_SITE_POLICY_LAX : SOUP_SAME_SITE_POLICY_NONE);
++        cookieExpires(rows->columnInt64(5));
 +        m_loadedDate = rows->columnInt64(6);
 +        soup_cookie_jar_add_cookie(ensureJar(partition), cookie.release());
 +    }
@@ -180991,6 +181028,8 @@ index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae
 +        || statement->bindInt(9, soup_cookie_get_same_site_policy(newCookie)) != SQLITE_OK
 +        || statement->step() != SQLITE_DONE)
 +        LOG_ERROR("A partitioned cookie could not be written: %s", m_database.lastErrorMsg());
++    else
++        cookieExpires(g_date_time_to_unix(expires));
 +}
 +
 +} // namespace WebKit
@@ -180998,10 +181037,10 @@ index 0000000000000000000000000000000000000000..045dd887dcea5b1bfed2581422112dae
 +#endif // USE(SOUP) && USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.h b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..97b3d69c0ddb14bcd5d459f905951d9af3eb2436
+index 0000000000000000000000000000000000000000..886cd4517e9692e85f22b13b41b1598ec3083801
 --- /dev/null
 +++ b/Source/WebKit/NetworkProcess/soup/PartitionedCookiesSummit.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,73 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#pragma once
@@ -181013,7 +181052,9 @@ index 0000000000000000000000000000000000000000..97b3d69c0ddb14bcd5d459f905951d9a
 +#include <libsoup/soup.h>
 +#include <wtf/Function.h>
 +#include <wtf/HashMap.h>
++#include <wtf/MonotonicTime.h>
 +#include <wtf/Noncopyable.h>
++#include <wtf/RunLoop.h>
 +#include <wtf/TZoneMalloc.h>
 +#include <wtf/glib/GRefPtr.h>
 +#include <wtf/text/StringHash.h>
@@ -181054,6 +181095,8 @@ index 0000000000000000000000000000000000000000..97b3d69c0ddb14bcd5d459f905951d9a
 +    static void jarDidChange(SoupCookieJar*, SoupCookie* oldCookie, SoupCookie* newCookie, PartitionedCookiesSummit*);
 +    bool openDatabase();
 +    void deleteExpiredRows();
++    void cookieExpires(int64_t);
++    void expiryTimerFired();
 +    void load();
 +    void write(const String& partition, SoupCookie* oldCookie, SoupCookie* newCookie);
 +
@@ -181063,6 +181106,9 @@ index 0000000000000000000000000000000000000000..97b3d69c0ddb14bcd5d459f905951d9a
 +    WebCore::SQLiteDatabase m_database;
 +    std::optional<int64_t> m_loadedDate;
 +    bool m_isLoading { false };
++    RunLoop::Timer m_expiryTimer;
++    MonotonicTime m_expiredRowsDeleted;
++    int64_t m_firstExpiry { 0 }; // the timer waits for it; 0: for none
 +};
 +
 +} // namespace WebKit
