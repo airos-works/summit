@@ -146,6 +146,11 @@ void WinSinceLastVisit::forgetSince(int64_t since)
     std::thread([store = store, since] { store->ForgetVisitedBetween(since * 1000, std::numeric_limits<int64_t>::max()); }).detach();
 }
 
+void WinSinceLastVisit::forgetSite(const std::string& site)
+{
+    std::thread([store = store, site] { store->ForgetSite(site); }).detach();
+}
+
 void WinSinceLastVisit::prune(int days)
 {
     std::thread([store = store, days] { store->Prune(sincelastvisit::Now(), days); }).detach();

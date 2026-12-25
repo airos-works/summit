@@ -17,6 +17,7 @@
 #include "core/MouseGestures.h"
 #include "core/TabSelection.h"
 #include "core/Profile.h"
+#include "core/PageProtections.h"
 #include "core/ProfileWriter.h"
 #include "WebApps.h"
 #include "core/ChromeReveal.h"
@@ -269,6 +270,8 @@ struct Tab {
     // questions that were only closed, until the next page.
     std::map<std::string, bool> siteAnswers;
     std::set<std::string> siteDismissed;
+    // What the blocker did on the page (SitePanel.cpp).
+    PageProtections protections;
     // Freezing the page while the tab is hidden (#617, #692; Freezing.cpp).
     summit::TabFreezer freezer;
     explicit Tab(Window&, PageRecord, int64_t id = newID());
@@ -1095,7 +1098,14 @@ struct Application {
     void startBlocker();
     void startBlockerService();
     void setBlocker();
-    void setBlockerSite(const std::string& site, bool off);
+    // SitePanel.cpp: a site's own choices (Profile::ShieldChoices). Changing
+    // one loads the site's pages again; forgetting a site removes what it
+    // keeps, its history and all that the profile has of it.
+    void startSiteChoices();
+    void applySiteChoices(const std::string& site);
+    void changeShield(const std::string& site, const std::string& permission, int32_t state);
+    void forgetSite(const std::string& site);
+    void reloadSite(const std::function<bool(const Tab&)>& which);
     // PreferencePages.cpp: a setting takes effect in the open windows.
     void applySearch();
     void applyPreferences();
@@ -1229,6 +1239,8 @@ bool savePicture(HICON, HBITMAP, const std::wstring& path);
 void endWebNotifications();
 void startIcons(const fs::path& directory);
 void forgetIcons();
+// What a saved answer of a site is called (SitePanel.cpp).
+std::wstring sitePermissionLabel(const std::string& permission);
 // Commands.cpp
 void startCommands();
 unsigned commandNumber(std::string_view id);

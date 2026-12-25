@@ -794,6 +794,7 @@ void Tab::committed()
         if (auto redirect = window.app.typedWatch.Committed(id, record.url, {}, int64_t(GetTickCount64())))
             if (window.app.profile.RememberTypedRedirect(*redirect, std::time(nullptr))) window.app.schedule();
     sessionChanged = true;
+    protections.Clear();
     ++visit;
     // The engine tells only a page's running process.
     applyDark();

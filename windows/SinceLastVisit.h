@@ -23,6 +23,7 @@ public:
     // a thread).
     void forgetAll();
     void forgetSince(int64_t since); // seconds since 1970; 0 for all
+    void forgetSite(const std::string& site);
     void prune(int days);
     // The ⋯ menu's Track Changes (or Stop Tracking Changes) for the tab's
     // page, the settings submenu's items, and their commands (Window.cpp).

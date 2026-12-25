@@ -178,6 +178,7 @@ target_sources(Summit PRIVATE SavePage.cpp)
 target_sources(Summit PRIVATE JumpList.cpp ExportBookmarks.cpp SearchSuggestions.cpp LoadErrors.cpp FilterLists.cpp BlockElement.cpp Connection.cpp FieldList.cpp HttpsOnly.cpp SecureFiles.cpp CrashNotes.cpp Bookmarks.cpp BookmarkBar.cpp)
 target_sources(Summit PRIVATE SiteWarnings.cpp "${core}/BeforeContact.cpp" "${core}/SafeBrowsing.cpp" "${core}/SafeBrowsingUpdater.cpp")
 target_sources(Summit PRIVATE OffTheRecord.cpp "${core}/RequestOtr.cpp")
+target_sources(Summit PRIVATE SitePanel.cpp "${core}/PageProtections.cpp")
 target_link_libraries(Summit PRIVATE iphlpapi normaliz)
 # Saved passwords (#935); credui and secur32 ask for the Windows password.
 target_sources(Summit PRIVATE Passwords.cpp IdentityCheck.cpp AutoFillLists.cpp)

@@ -703,19 +703,6 @@ PreferencePage sites(Application& app)
     struct Answer { std::string permission, origin; bool allowed; };
     std::vector<Answer> answers;
     std::vector<std::wstring> items;
-    auto label = [](const std::string& permission) -> std::wstring {
-        if (permission == "camera") return L"Camera";
-        if (permission == "microphone") return L"Microphone";
-        if (permission == "geolocation") return L"Location";
-        if (permission == "notifications") return L"Notifications";
-        if (permission == "storage-access") return L"Cross-site cookies";
-        if (permission == "autoplay") return L"Media that play by themselves";
-        if (permission.starts_with("opens:")) return L"Open " + wide(permission.substr(6)) + L": links in other applications";
-        auto text = wide(permission);
-        for (auto& c : text) if (c == L'-') c = L' ';
-        if (!text.empty()) text[0] = wchar_t(towupper(text[0]));
-        return text;
-    };
     // Storage access is for a site inside another: "top embedded".
     auto siteName = [](const Answer& one) {
         const auto space = one.origin.find(' ');
@@ -728,7 +715,7 @@ PreferencePage sites(Application& app)
     for (const auto& [scheme, origins] : profile.externalApplications)
         for (const auto& origin : origins) answers.push_back({ "opens:" + scheme, origin, true });
     std::stable_sort(answers.begin(), answers.end(), [](const auto& a, const auto& b) { return a.origin < b.origin; });
-    for (const auto& one : answers) items.push_back(wide(DisplayText(siteName(one), 200)) + L"\t" + label(one.permission) + (one.allowed ? L": allowed" : L": blocked"));
+    for (const auto& one : answers) items.push_back(wide(DisplayText(siteName(one), 200)) + L"\t" + sitePermissionLabel(one.permission) + (one.allowed ? L": allowed" : L": blocked"));
     rows.push_back(list("site-permissions", L"Site permissions", L"What you answered when a site asked, or chose in its tab’s menu. Sites that are not here ask again.", items, {
         { L"Allow or block", [&app, answers](int item) {
             const auto& one = answers[size_t(item)];
@@ -1212,7 +1199,7 @@ void Application::applyBlocker()
 void Application::setBlockerOff(const std::string& site, bool off)
 {
     if (off ? !profile.contentBlockingOff.insert(site).second : !profile.contentBlockingOff.erase(site)) return;
-    setBlockerSite(site, off);
+    applySiteChoices(site);
     schedule();
 }
 
@@ -1321,7 +1308,10 @@ void Application::applyTracking()
 {
     std::vector<Owned<WKStringRef>> hosts;
     std::vector<WKTypeRef> values;
-    for (const auto& site : profile.crossSiteCookieSites) {
+    // Shields that are down for a site allow them too.
+    for (const auto& site : profile.ShieldSites()) {
+        const auto policies = ShieldSitePolicies(profile.ShieldChoices(site));
+        if (std::ranges::find(policies, std::pair<std::string, int32_t>("cross-site-cookies", 1)) == policies.end()) continue;
         hosts.push_back(wkString(wide(site)));
         values.push_back(hosts.back().get());
     }

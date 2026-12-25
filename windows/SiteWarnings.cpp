@@ -83,7 +83,11 @@ bool Tab::warned(WKNavigationActionRef action, WKFramePolicyListenerRef listener
     const auto found = window.app.warningFor(*this, urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get()));
     if (found.url.empty()) return false;
     refuse(action, listener);
-    if (!WKFrameInfoGetIsMainFrame(frame.get())) return true; // the page stays
+    if (!WKFrameInfoGetIsMainFrame(frame.get())) {
+        // The page stays, and its panel counts the frame.
+        protections.Add("page", found.url, found.threat != Threat::None ? "safe-browsing" : found.block.list, "");
+        return true;
+    }
     // Not from inside the engine's call.
     onMain([id = id, found] {
         if (auto* tab = tabWithID(id); tab && !tab->window.closing) tab->warn(found);

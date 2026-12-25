@@ -374,8 +374,22 @@ At its start is the connection of that page (#937): a lock when it is encrypted 
 lock and **Not secure** for plain http, and a red sign with **Not secure** when the certificate could not be verified. An
 onion site in a Tor window has the lock too; a page of this computer, a file and an empty page have none of them. It is
 always about the page that is there, not about one that is on its way, and it is gone while an address is typed. The
-icon is a button with a name for screen readers, which opens what it means. The rules and words are
-`src/core/Connection.h`.
+icon is a button with a name for screen readers. The rules and words are `src/core/Connection.h`.
+
+The icon opens the site's panel (`windows/SitePanel.cpp`):
+
+* what the connection is, and **Certificate…** with whom it was issued to and by, its dates and its SHA-256 fingerprint;
+* how many trackers and ads were blocked on the page, which goes on counting while the page loads;
+* the site's own choices: **Compatibility mode** (nothing is blocked and no extension runs there), the shields, the level
+  of the blocker, cross-site cookies, cookie notices, Only HTTPS, media that play by themselves, Reader view, and staying signed in
+  when Summit clears data as it quits. The site's pages load again with a change, except a page that answers a form;
+* the answers the site was given to its questions (camera, location and so on), which can be removed one by one;
+* **Forget this site…**: after a question, its cookies, stored data and cache, its history, its finished downloads in the
+  list and all its choices are removed. Its saved passwords stay.
+
+Private and Tor windows show the connection and the count only. The choices that the other desktops have and Windows
+does not follow yet are not in the panel: fingerprinting protection, scripts, hardened mode, tracking
+parameters, the user agent and web fonts of one site. The engine's part is `engine/windows/site-panel.patch`.
 
 A page on the lists of fraudulent and malicious sites, and one that the filter lists block whole, does not open (#901,
 `windows/SiteWarnings.cpp`; [safe-browsing.md](safe-browsing.md), [content-blocker.md](content-blocker.md)). A red page in

@@ -1,8 +1,6 @@
 #include "Browser.h"
 #include "Paint.h"
 #include "Palette.h"
-#include "PanelDialog.h"
-#include "core/Address.h"
 #include "core/Connection.h"
 #include <commctrl.h>
 #include <WebKit/WKPage.h>
@@ -11,8 +9,8 @@
 extern "C" __declspec(dllimport) bool WKSummitHasSecureContent(WKPageRef);
 
 // The connection of the page that is shown (#937): an icon at the start of the
-// address field, and what a click on it opens. The words are those of
-// src/core/Connection.h. docs/windows.md.
+// address field. A click on it opens the site panel (SitePanel.cpp). The words
+// are those of src/core/Connection.h. docs/windows.md.
 namespace summit::win {
 
 // The engine's answer is about the load on its way, once there is one: it is
@@ -82,42 +80,5 @@ void Window::paintConnection(const Painter& painter, const Colors& color, const 
     rect.right = rect.left + px(28);
     painter.text(rect, icons, ink, faulty ? L"\uE7BA" : connectionShown == Connection::NotSecure ? L"\uE785" : L"\uE72E");
     if (!connectionLabel.empty()) painter.text({ rect.right, rect.top, button.rect.right, rect.bottom }, smallFont, ink, connectionLabel.c_str(), DT_LEFT);
-}
-
-namespace {
-class SiteDialog final : public PanelDialog {
-public:
-    SiteDialog(std::wstring site, Connection connection) : site(std::move(site)), connection(connection) { }
-
-private:
-    enum { Site = 10, State, Text };
-    HWND create() override
-    {
-        const auto words = WordsFor(connection);
-        SendMessageW(add(L"STATIC", site, SS_NOPREFIX | SS_ENDELLIPSIS, Site), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE);
-        add(L"STATIC", wide(words.text), SS_NOPREFIX, Text);
-        add(L"BUTTON", L"Close", WS_TABSTOP | BS_DEFPUSHBUTTON, IDCANCEL);
-        SendMessageW(hwnd, DM_SETDEFID, IDCANCEL, 0);
-        return item(IDCANCEL);
-    }
-    void layout(int width, int height) override
-    {
-        const int margin = px(16), inside = width - 2 * margin, bottom = height - margin - px(30);
-        place(Site, margin, margin, inside, px(20));
-        place(Text, margin, margin + px(28), inside, bottom - margin - px(36));
-        const int close = buttonWidth(IDCANCEL);
-        place(IDCANCEL, width - margin - close, bottom, close, px(30));
-    }
-    void command(int, int) override { }
-
-    std::wstring site;
-    Connection connection;
-};
-}
-
-void Window::showSiteInfo()
-{
-    if (!tab() || connectionShown == Connection::None) return;
-    SiteDialog(wide(DisplayText(AddressHost(tab()->record.url), 200)), connectionShown).run(hwnd, connectionName, 420, 150);
 }
 }
