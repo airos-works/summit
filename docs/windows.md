@@ -638,7 +638,9 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
 * Windows, lists and dialogs follow it too. With a contrast theme they take the system's colours, private and Tor
   windows included; otherwise the accent colour chosen in Windows marks what is selected, made darker or lighter
   where it could not be read (`src/core/ReadableColor.h`). `windows/DialogLook.cpp` has the message boxes and
-  questions: use `showMessage` and `showTaskDialog`, as Windows' own stay light in dark mode.
+  questions: use `showMessage` and `showTaskDialog`, as Windows' own stay light in dark mode. A dialog opens over the
+  page (`dialogPlace`), never over the toolbar, the tabs or the sidebar: a page that asks something must not hide where
+  one is.
 * A toolbar menu opens at its button. Each letter is underlined once in a menu (`src/core/AccessKeys.h`), and menus and
   tips show the keys chosen under Settings → Shortcuts (`windows/MenuLook.cpp`).
 

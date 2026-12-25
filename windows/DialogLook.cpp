@@ -78,6 +78,18 @@ int heightOf(HWND owner, const std::wstring& text, int width, int size = 13, int
     return MulDiv(r.bottom, 96, scale) + 6;
 }
 
+// A text as an edit control has it.
+std::wstring editText(const std::wstring& text)
+{
+    std::wstring lines;
+    for (auto c : text.substr(0, 60000)) {
+        if (c == L'\r') continue;
+        if (c == L'\n') lines += L'\r';
+        lines += c;
+    }
+    return lines;
+}
+
 class MessageDialog final : public PanelDialog {
 public:
     MessageDialog(const std::wstring& text, UINT type, const wchar_t* yes, const wchar_t* no)
@@ -114,13 +126,7 @@ private:
         if (glyph()) add(L"STATIC", L"", SS_ICON | SS_REALSIZECONTROL, Glyph);
         restyled();
         if (scrolls) {
-            std::wstring lines;
-            for (auto c : text.substr(0, 60000)) {
-                if (c == L'\r') continue;
-                if (c == L'\n') lines += L'\r';
-                lines += c;
-            }
-            add(L"EDIT", lines, WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, Text, WS_EX_CLIENTEDGE);
+            add(L"EDIT", editText(text), WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, Text, WS_EX_CLIENTEDGE);
         } else add(L"STATIC", text, SS_NOPREFIX | SS_EDITCONTROL, Text);
         const auto kind = type & MB_TYPEMASK;
         std::vector<std::pair<int, const wchar_t*>> all;
@@ -171,6 +177,51 @@ private:
     const wchar_t* const no;
     bool scrolls = false;
     HICON shownGlyph = nullptr;
+};
+
+class TextDialog final : public PanelDialog {
+public:
+    TextDialog(const std::wstring& text, const std::wstring& value) : value(value), text(text) { }
+    bool ask(HWND owner, const std::wstring& title)
+    {
+        const int needed = text.empty() ? 0 : heightOf(owner, text, kWidth - 2 * kMargin);
+        scrolls = needed > kMost;
+        const int words = needed ? std::min(needed, int(kMost)) + 8 : 0;
+        return run(owner, title, kWidth, kMargin + words + kField + 20 + kButton + kMargin) == IDOK;
+    }
+    std::wstring value;
+
+private:
+    enum { kWidth = 440, kMargin = 16, kMost = 240, kField = 26, kButton = 30 };
+    enum { Text = 10, Field };
+    HWND create() override
+    {
+        if (scrolls) add(L"EDIT", editText(text), WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, Text, WS_EX_CLIENTEDGE);
+        else if (!text.empty()) add(L"STATIC", text, SS_NOPREFIX | SS_EDITCONTROL, Text);
+        const auto field = add(L"EDIT", value, WS_TABSTOP | ES_AUTOHSCROLL, Field, WS_EX_CLIENTEDGE);
+        SendMessageW(field, EM_SETSEL, 0, -1);
+        add(L"BUTTON", L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
+        add(L"BUTTON", L"Cancel", WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL);
+        return field;
+    }
+    void layout(int width, int height) override
+    {
+        const int margin = px(kMargin), bottom = height - margin - px(kButton), field = bottom - px(20) - px(kField);
+        if (item(Text)) place(Text, margin, margin, width - 2 * margin, field - px(8) - margin);
+        place(Field, margin, field, width - 2 * margin, px(kField));
+        const int cancel = buttonWidth(IDCANCEL), ok = std::max(buttonWidth(IDOK), cancel);
+        place(IDCANCEL, width - margin - cancel, bottom, cancel, px(kButton));
+        place(IDOK, width - margin - cancel - px(8) - ok, bottom, ok, px(kButton));
+    }
+    void command(int id, int) override
+    {
+        if (id != IDOK) return;
+        value = windowText(item(Field));
+        finish(IDOK);
+    }
+
+    const std::wstring text;
+    bool scrolls = false;
 };
 
 class TaskDialog final : public PanelDialog {
@@ -585,6 +636,37 @@ HRESULT showTaskDialog(const TASKDIALOGCONFIG* config, int* button, int* radio, 
     if (radio) *radio = dialog.radio;
     if (checked) *checked = dialog.checked;
     return S_OK;
+}
+
+POINT dialogPlace(HWND owner, SIZE dialog)
+{
+    RECT over {};
+    GetWindowRect(owner ? owner : GetDesktopWindow(), &over);
+    bool page = false;
+    wchar_t type[64] {};
+    if (owner && GetClassNameW(owner, type, 64) && !wcscmp(type, windowClass) && !IsIconic(owner))
+        if (const auto* window = reinterpret_cast<const Window*>(GetWindowLongPtrW(owner, GWLP_USERDATA)); window && !IsRectEmpty(&window->pageRect)) {
+            over = window->pageRect;
+            MapWindowPoints(owner, nullptr, reinterpret_cast<POINT*>(&over), 2);
+            page = true;
+        }
+    MONITORINFO monitor { sizeof(monitor) };
+    GetMonitorInfoW(MonitorFromRect(&over, MONITOR_DEFAULTTONEAREST), &monitor);
+    const auto& work = monitor.rcWork;
+    LONG x = (over.left + over.right - dialog.cx) / 2, y = over.top + (over.bottom - over.top - dialog.cy) / 3;
+    if (page) {
+        x = std::max(x, over.left);
+        y = std::max(y, over.top);
+    }
+    // Whole on the screen comes first: its buttons must be reached.
+    return { std::max(work.left, std::min(x, work.right - dialog.cx)), std::max(work.top, std::min(y, work.bottom - dialog.cy)) };
+}
+
+std::optional<std::wstring> askText(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& value)
+{
+    TextDialog dialog(text, value);
+    if (!dialog.ask(owner, title)) return std::nullopt;
+    return std::move(dialog.value);
 }
 
 int showMessage(HWND owner, const std::wstring& text, const std::wstring& title, UINT type, const wchar_t* yes, const wchar_t* no)

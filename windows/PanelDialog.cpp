@@ -1,5 +1,6 @@
 #include "PanelDialog.h"
 #include "Browser.h"
+#include "DialogLook.h"
 #include "Menu.h"
 #include <commctrl.h>
 
@@ -139,8 +140,8 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
         const auto& work = monitor.rcWork;
         const LONG wide = std::min(frame.right - frame.left, work.right - work.left), tall = std::min(frame.bottom - frame.top, work.bottom - work.top);
         self.least = { std::min<LONG>(wide, self.px(360)), std::min<LONG>(tall, self.px(300)) };
-        SetWindowPos(dialog, nullptr, std::clamp((over.left + over.right - wide) / 2, work.left, work.right - wide),
-            std::clamp(over.top + (over.bottom - over.top - tall) / 3, work.top, work.bottom - tall), wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
+        const auto at = dialogPlace(owner, { wide, tall });
+        SetWindowPos(dialog, nullptr, at.x, at.y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
         self.relayout();
         // Not SetFocus(): this makes a focused button the one that Return presses.
         SendMessageW(dialog, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(first ? first : GetNextDlgTabItem(dialog, nullptr, FALSE)), TRUE);

@@ -12,29 +12,6 @@
 
 namespace summit::win {
 namespace {
-struct Prompt {
-    std::wstring title, message, value;
-    static INT_PTR CALLBACK proc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
-    {
-        if (msg == WM_INITDIALOG) {
-            auto& data = *reinterpret_cast<Prompt*>(l);
-            SetWindowLongPtrW(dialog, DWLP_USER, l);
-            SetWindowTextW(dialog, data.title.c_str());
-            SetDlgItemTextW(dialog, 201, data.message.c_str());
-            SetDlgItemTextW(dialog, 202, data.value.c_str());
-            followTheme(dialog);
-            return TRUE;
-        }
-        if (msg == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
-            auto& data = *reinterpret_cast<Prompt*>(GetWindowLongPtrW(dialog, DWLP_USER));
-            data.value = windowText(GetDlgItem(dialog, 202));
-            EndDialog(dialog, LOWORD(w));
-            return TRUE;
-        }
-        return FALSE;
-    }
-};
-
 HWND owner(const void* info)
 {
     const auto& tab = *static_cast<const Tab*>(info);
@@ -127,11 +104,9 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
     };
     ui.runJavaScriptPrompt = [](WKPageRef, WKStringRef text, WKStringRef initial, WKFrameRef, WKSecurityOriginRef origin,
         WKPageRunJavaScriptPromptResultListenerRef listener, const void* info) {
-        Prompt data { title(origin), string(text), string(initial) };
         auto parent = owner(info);
-        auto ok = parent && DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101), parent,
-            Prompt::proc, reinterpret_cast<LPARAM>(&data)) == IDOK;
-        WKPageRunJavaScriptPromptResultListenerCall(listener, ok ? wkString(data.value).get() : nullptr);
+        const auto answer = parent ? askText(parent, title(origin), string(text), string(initial)) : std::nullopt;
+        WKPageRunJavaScriptPromptResultListenerCall(listener, answer ? wkString(*answer).get() : nullptr);
     };
     ui.runBeforeUnloadConfirmPanel = [](WKPageRef, WKStringRef, WKFrameRef,
         WKPageRunBeforeUnloadConfirmPanelResultListenerRef listener, const void* info) {

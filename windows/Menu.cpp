@@ -278,10 +278,9 @@ void layoutForm(HWND dialog, Form& form)
     const int w = frame.right - frame.left, h = frame.bottom - frame.top;
     MONITORINFO monitor { sizeof(monitor) };
     GetMonitorInfoW(MonitorFromRect(&owner, MONITOR_DEFAULTTONEAREST), &monitor);
-    const auto x = std::clamp<LONG>((owner.left + owner.right - w) / 2, monitor.rcWork.left, std::max(monitor.rcWork.left, monitor.rcWork.right - w));
-    const auto top = std::clamp<LONG>(owner.top + (owner.bottom - owner.top - h) / 3, monitor.rcWork.top, std::max(monitor.rcWork.top, monitor.rcWork.bottom - h));
     if (form.problem.text.empty()) {
-        SetWindowPos(dialog, nullptr, x, top, w, h, SWP_NOZORDER);
+        const auto at = dialogPlace(GetParent(dialog), { w, h });
+        SetWindowPos(dialog, nullptr, at.x, at.y, w, h, SWP_NOZORDER);
         return;
     }
     // It grows where it stands.

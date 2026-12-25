@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <optional>
 #include <string>
 
 namespace summit::win {
@@ -36,6 +37,14 @@ void lookOfControl(HWND control);
 void setEmptyText(HWND list, const wchar_t* text);
 // A sentence in such a dialog that says what is wrong: in red.
 void markProblem(HWND text);
+
+// Where a dialog of this size opens. Over a browser window that is over its
+// page, never over the toolbar, the tabs or the sidebar: a page that asks
+// something must not hide where one is.
+POINT dialogPlace(HWND owner, SIZE dialog);
+
+// A page's prompt(): a question and a field; nullopt when cancelled.
+std::optional<std::wstring> askText(HWND owner, const std::wstring& title, const std::wstring& text, const std::wstring& value);
 
 // MessageBoxW's arguments and answers, in the look of Summit's other dialogs:
 // a system message box stays light. yes, no: what the buttons do ("Remove"),
