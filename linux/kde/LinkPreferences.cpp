@@ -416,6 +416,7 @@ QGroupBox* linksGroup(QWidget* parent)
     rules->setToolTip(QStringLiteral("Where the links to a site open, and sites to replace by others"));
     QObject::connect(rules, &QPushButton::clicked, group, [group] { (new LinkRules(group->window()))->show(); });
     form->addRow(rules);
+    form->setAlignment(rules, Qt::AlignLeft);
     return group;
 }
 

@@ -340,6 +340,7 @@ QWidget* protectionPreferences(QWidget* parent)
     auto* clear = new QPushButton(QStringLiteral("Clear History and Website Data…"), group);
     QObject::connect(clear, &QPushButton::clicked, group, [group] { showClearDataDialog(group->window()); });
     form->addRow(clear);
+    form->setAlignment(clear, Qt::AlignLeft);
     // When Summit quits, clear (#328): the sites to keep (addSiteDataRows)
     // do not lose their cookies and data.
     auto* quit = new QWidget(group);
@@ -483,6 +484,7 @@ QGroupBox* mcpGroup(QWidget* parent)
         forget->setEnabled(false);
     });
     form->addRow(forget);
+    form->setAlignment(forget, Qt::AlignLeft);
     for (QWidget* widget : std::initializer_list<QWidget*> { enabled, port, local, privateWindows, ask })
         widget->setEnabled(!service.fromEnvironment());
     auto* status = new QLabel(qt(service.status()), group);

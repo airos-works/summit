@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
@@ -74,9 +75,16 @@ private:
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
         using K = sync::RowKind;
+        QHBoxLayout* buttons = nullptr; // of the rows that follow each other
+        bool kept = false;
         for (const auto& row : fPanel.Rows()) {
             const auto label = QString::fromStdString(row.label);
             QWidget* input = nullptr;
+            // (Those that choose a password are apart from sync's own.)
+            const bool keeps = row.id.starts_with("keep-");
+            if ((row.kind != K::Primary && row.kind != K::Button) || keeps != kept)
+                buttons = nullptr;
+            kept = keeps;
             if (row.kind == K::Heading || row.kind == K::Note || row.kind == K::Problem) {
                 auto* description = new QLabel(content);
                 description->setTextFormat(Qt::PlainText);
@@ -114,7 +122,12 @@ private:
                 button->setAutoDefault(false);
                 button->setObjectName(QString::fromStdString("sync-" + row.id));
                 connect(button, &QPushButton::clicked, this, [this, id = row.id] { press(id); });
-                form->addRow(button);
+                if (!buttons) {
+                    form->addRow(buttons = new QHBoxLayout);
+                    buttons->addStretch();
+                }
+                // The main one first, each as wide as its words.
+                buttons->insertWidget(row.kind == K::Primary ? 0 : buttons->count() - 1, button);
             }
             if (input) {
                 input->setObjectName(QString::fromStdString("sync-" + row.id));

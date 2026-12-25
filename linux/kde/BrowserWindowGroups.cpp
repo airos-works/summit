@@ -122,13 +122,19 @@ protected:
         }
         QStyleOption arrow;
         arrow.initFrom(this);
+        arrow.state = QStyle::State_Enabled; // Breeze's arrow under the pointer is hard to see on the fill
         arrow.rect = QRect(left + 6, middle - 5, 10, 10);
         style()->drawPrimitive(closed ? QStyle::PE_IndicatorArrowRight : QStyle::PE_IndicatorArrowDown, &arrow, &painter, this);
         painter.drawEllipse(QPointF(left + 25, middle), 4.5, 4.5);
-        QFont bold = font();
+        // The rows' font: a tool button has the toolbars', which may be smaller,
+        // and the painter takes from that whatever isn't set by itself.
+        QFont bold = parentWidget()->font();
+        bold.setFamilies(bold.families());
+        bold.setPixelSize(QFontInfo(bold).pixelSize());
+        painter.setFont(bold);
         bold.setBold(true);
         painter.setPen(palette().color(QPalette::WindowText));
-        const int number = closed ? fontMetrics().horizontalAdvance(count) + 10 : 0;
+        const int number = closed ? painter.fontMetrics().horizontalAdvance(count) + 10 : 0;
         painter.drawText(QRect(width() - number - 4, 0, number, height()), Qt::AlignCenter, closed ? count : QString());
         painter.setFont(bold);
         const QRect text(left + 35, 0, width() - left - 41 - number, height());

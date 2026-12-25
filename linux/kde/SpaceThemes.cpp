@@ -350,7 +350,7 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
     auto* choices = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     choices->button(QDialogButtonBox::Ok)->setDefault(true);
     if (entry.space.theme) {
-        auto* none = choices->addButton(QStringLiteral("N&o Theme"), QDialogButtonBox::ResetRole);
+        auto* none = choices->addButton(QStringLiteral("No &Theme"), QDialogButtonBox::ResetRole);
         none->setAutoDefault(false);
         none->setToolTip(QStringLiteral("The space keeps the nearest colour"));
         connect(none, &QPushButton::clicked, &dialog, [&] {

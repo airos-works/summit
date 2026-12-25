@@ -114,6 +114,7 @@ QGroupBox* mouseGroup(QWidget* parent)
     auto* more = new QPushButton(QStringLiteral("Gestures and buttons…"), group);
     QObject::connect(more, &QPushButton::clicked, group, [group] { ShowGestures(group->window()); });
     form->addRow(more);
+    form->setAlignment(more, Qt::AlignLeft);
     return group;
 }
 
