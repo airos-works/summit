@@ -94,6 +94,7 @@ public:
         std::string extension, context, title;
         WebKitWebView* view = nullptr; // owned
         Window* window = nullptr;
+        int narrowedFrom = 0, narrowedTo = 0, tooNarrow = 0; // its widths, see measurePopup
     };
 
     explicit Extensions(Browser&);

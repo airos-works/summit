@@ -343,12 +343,14 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
 {
     if (!m_popup)
         return;
-    const QSize size(width + 2, height + 2);
+    // The page gets this size: what the frame draws and keeps free comes on top.
+    const QMargins frame = m_popup->contentsMargins() + m_popup->layout()->contentsMargins();
+    const QSize size = QSize(width, height).grownBy(frame);
     if (m_popup->size() == size)
         return;
     const QPoint corner = m_popup->property("summitPopupAnchor").toPoint();
     // Qt 6.4's Wayland backend sets the popup's position only when it is mapped.
-    const bool remap = width + 2 != m_popup->width()
+    const bool remap = size.width() != m_popup->width()
         && QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
     if (remap)
         m_popup->hide();
