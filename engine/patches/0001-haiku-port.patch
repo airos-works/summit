@@ -12,10 +12,23 @@ index e97b19abe50e561560507ce4c8c701f2cfb5df56..c865ed88fcaf3358f1b0f8cfd747b7bb
  
  if (ENABLE_WEBGL OR USE_ANGLE_EGL)
 diff --git a/Source/JavaScriptCore/CMakeLists.txt b/Source/JavaScriptCore/CMakeLists.txt
-index e54aea6f210adf521afcfb081709696d4cec6e13..ad710621ff0e7b13218eefc998703b727b12ae34 100644
+index e54aea6f210adf521afcfb081709696d4cec6e13..23b97f115e5156e0dd3c5729dcf5e094e552d1a5 100644
 --- a/Source/JavaScriptCore/CMakeLists.txt
 +++ b/Source/JavaScriptCore/CMakeLists.txt
-@@ -761,6 +761,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -166,6 +166,12 @@ list(APPEND JavaScriptCore_SOURCES
+     ${JavaScriptCore_DERIVED_SOURCES_DIR}/JSCBuiltins.cpp
+ )
+ 
++if (USE_SUMMIT)
++    # This translation unit needs ICU's C++ API before any ICU headers are parsed.
++    list(APPEND JavaScriptCore_SOURCES runtime/IntlLocaleCanonicalizer.cpp)
++    set_source_files_properties(runtime/IntlLocaleCanonicalizer.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
++endif ()
++
+ set(JavaScriptCore_FRAMEWORKS
+     WTF
+     bmalloc
+@@ -761,6 +767,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      bytecode/TrackedReferences.h
      bytecode/TypeLocation.h
      bytecode/UnlinkedCodeBlock.h
@@ -23,7 +36,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..ad710621ff0e7b13218eefc998703b72
      bytecode/UnlinkedEvalCodeBlock.h
      bytecode/UnlinkedFunctionExecutable.h
      bytecode/UnlinkedGlobalCodeBlock.h
-@@ -1084,6 +1085,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -1084,6 +1091,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      runtime/CacheableIdentifier.h
      runtime/CacheableIdentifierInlines.h
      runtime/CachedBytecode.h
@@ -31,7 +44,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..ad710621ff0e7b13218eefc998703b72
      runtime/CachedTypes.h
      runtime/CacheUpdate.h
      runtime/CagedBarrierPtr.h
-@@ -1143,6 +1145,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -1143,6 +1151,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      runtime/ExecutableBaseInlines.h
      runtime/Float16Array.h
      runtime/Float32Array.h
@@ -39,7 +52,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..ad710621ff0e7b13218eefc998703b72
      runtime/Forward.h
      runtime/FunctionConstructor.h
      runtime/FunctionExecutable.h
-@@ -1194,6 +1197,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -1194,6 +1203,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      runtime/JSBigIntInlines.h
      runtime/JSBoundFunction.h
      runtime/JSCConfig.h
@@ -47,7 +60,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..ad710621ff0e7b13218eefc998703b72
      runtime/JSCInlines.h
      runtime/JSCJSValue.h
      runtime/JSCJSValueBigInt.h
-@@ -1799,6 +1803,16 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(JavaScriptCore JavaScriptCoreJIT
+@@ -1799,6 +1809,16 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(JavaScriptCore JavaScriptCoreJIT
  
  WEBKIT_FRAMEWORK(JavaScriptCore)
  
@@ -1380,6 +1393,65 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..e06bca83e156d586b8bb26f7ed86a12a
      JSObject* result = constructEmptyObject(globalObject);
      result->putDirect(vm, Identifiers::directionAtom(), layoutString);
      return result;
+diff --git a/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp b/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..df9bd5d2cfd16a0352031bdb5f1404f36ad846c8
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/IntlLocaleCanonicalizer.cpp
+@@ -0,0 +1,27 @@
++#include "config.h"
++
++#if USE(SUMMIT)
++
++// ICU only exposes CLDR alias replacement via its C++ Locale API. Keep
++// these headers out of the unified sources and WebKit's prefix header.
++#undef U_SHOW_CPLUSPLUS_API
++#define U_SHOW_CPLUSPLUS_API 1
++#undef U_SHOW_CPLUSPLUS_HEADER_API
++#define U_SHOW_CPLUSPLUS_HEADER_API 1
++#include <unicode/locid.h>
++#include <wtf/Vector.h>
++
++namespace JSC {
++
++std::optional<Vector<char, 32>> canonicalizeLocaleIDWithAliases(const char* localeID)
++{
++    auto canonical = icu::Locale::createCanonical(localeID);
++    if (canonical.isBogus())
++        return std::nullopt;
++    auto name = std::string_view { canonical.getName() };
++    return Vector<char, 32> { std::span { name } };
++}
++
++} // namespace JSC
++
++#endif
+diff --git a/Source/JavaScriptCore/runtime/IntlObject.cpp b/Source/JavaScriptCore/runtime/IntlObject.cpp
+index ae07509e4da189142e58d6aa3c71df0e0fb1d435..2dc7c74708837bfe3b10d278d87f199bd39be2f5 100644
+--- a/Source/JavaScriptCore/runtime/IntlObject.cpp
++++ b/Source/JavaScriptCore/runtime/IntlObject.cpp
+@@ -1607,6 +1607,10 @@ bool isWellFormedCurrencyCode(StringView currency)
+     return currency.length() == 3 && currency.containsOnly<isASCIIAlpha>();
+ }
+ 
++#if USE(SUMMIT)
++std::optional<Vector<char, 32>> canonicalizeLocaleIDWithAliases(const char*);
++#endif
++
+ std::optional<Vector<char, 32>> canonicalizeLocaleIDWithoutNullTerminator(const char* localeID)
+ {
+     ASSERT(localeID);
+@@ -1620,6 +1624,10 @@ std::optional<Vector<char, 32>> canonicalizeLocaleIDWithoutNullTerminator(const
+         return std::nullopt;
+     return buffer;
+ #else
++#if USE(SUMMIT)
++    if (auto canonical = canonicalizeLocaleIDWithAliases(localeID))
++        return canonical;
++#endif
+     auto status = callBufferProducingFunction(uloc_canonicalize, localeID, buffer);
+     if (U_FAILURE(status))
+         return std::nullopt;
 diff --git a/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp b/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
 index 0013c1b9ee74f73cf77e5cdd7901b8df5657902e..1906358f8e4d0836f578d09784c363034de8db44 100644
 --- a/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
