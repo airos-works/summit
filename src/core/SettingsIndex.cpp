@@ -6,6 +6,13 @@ namespace summit::settings {
 namespace {
 constexpr uint32_t A = kAirOS, G = kGNOME, K = kKDE, W = kWindows, L = G | K, D = A | L, All4 = D | W;
 
+// air/OS writes names in sentence case (Wording.h).
+#if defined(__HAIKU__)
+constexpr std::string_view kEnergySaver = "Energy saver", kMemorySaver = "Memory saver";
+#else
+constexpr std::string_view kEnergySaver = "Energy Saver", kMemorySaver = "Memory Saver";
+#endif
+
 // Summit's own connections are one list on Linux, folded up at first.
 constexpr std::string_view kOwnGNOME = "What Summit connects to", kOwnKDE = "Show What Summit Connects To";
 
@@ -14,7 +21,7 @@ constexpr std::string_view kOwnGNOME = "What Summit connects to", kOwnKDE = "Sho
 const std::vector<Setting> kSettings {
     // General.
     {"make-default-browser", "Default browser", "general", "make default, open links from other apps", All4,
-        "Make Summit the Default Browser", "", "", "Choose default browser"},
+        "Make Summit the default browser", "", "", "Choose default browser"},
     {"home-url", "Home page", "general", "homepage, start page, home button", All4, "", "Home page (empty for a blank page)"},
     {"search-engine", "Search engine", "general", "default search, google, duckduckgo, bing, kagi", All4},
     {"private-search-engine", "Search engine in private windows", "general", "private search, incognito search", All4, "Private windows", "", "Private windows", "Private windows"},
@@ -44,7 +51,8 @@ const std::vector<Setting> kSettings {
     {"recent-tabs", "Cycle through recently used tabs with Ctrl+Tab", "general", "tab switching, recent order, mru", All4},
     {"tab-switcher", "Show cards of the tabs while Ctrl+Tab is held", "general", "tab switcher, thumbnails, previews, ctrl tab", All4},
     {"selection-search", "Show a Search button at selected text", "general", "highlight, selection, quick search, popup button", All4, "", "", "", "", "browsing"},
-    {"auto-picture", "Move playing videos to Picture in Picture when leaving their tab", "general", "automatic picture in picture, pip, floating video, video call", All4, "", "", "", "", "browsing"},
+    {"auto-picture", "Move playing videos to Picture in Picture when leaving their tab", "general", "automatic picture in picture, pip, floating video, video call", All4,
+        "Move playing videos to picture in picture when leaving their tab", "", "", "", "browsing"},
     {"video-codecs", "Video codecs", "general", "h264, h.264, hevc, h265, openh264, ffmpeg, install codecs, black video, video does not play", L, "", "", "", "", "browsing"},
     {"video-help", "Show help on videos that cannot be played", "general", "codecs, h264, hevc, video message, black video", L, "", "", "", "", "browsing"},
     {"dark-pages", "Dark pages", "general", "dark mode, dark reader, night mode, darken websites, force dark", All4,
@@ -112,9 +120,9 @@ const std::vector<Setting> kSettings {
     {"unload-tabs", "Unload tabs left in the background when memory runs low", "browsing", "memory, ram, discard, sleep tabs", A,
         "Unload tabs left in the background for 5 minutes when memory runs low"},
     {"freeze-tabs", "Freeze tabs left in the background for 5 minutes", "browsing", "sleep tabs, pause tabs, memory, cpu", All4},
-    {"energy-saver", "Energy Saver", "browsing", "battery, power, laptop, low power", All4},
+    {"energy-saver", kEnergySaver, "browsing", "battery, power, laptop, low power", All4, "Energy saver"},
     {"unload-unused", "While saving, unload tabs not used for", "browsing", "energy saver, unload tabs, sleep tabs, discard", All4},
-    {"memory-saver", "Memory Saver", "browsing", "ram, memory use, unload tabs, sleep tabs, discard, heavy tabs", All4},
+    {"memory-saver", kMemorySaver, "browsing", "ram, memory use, unload tabs, sleep tabs, discard, heavy tabs", All4, "Memory saver"},
     {"keep-awake", "Keep these sites awake", "browsing", "never unload, never sleep, energy saver exceptions", All4, "", "Keep these sites awake (between commas)"},
     {"busy-tabs", "Warn about background tabs that use a lot of power", "browsing", "busy tabs, cpu, battery", All4,
         "Tell me when a background tab keeps using a lot of power"},
@@ -128,13 +136,13 @@ const std::vector<Setting> kSettings {
         "Offer to save passwords when you sign in", "", "", "", "autofill"},
     {"suggest-passwords", "Suggest strong passwords", "browsing", "password generator, generate password, new password, sign up, register", L | W, "", "", "Suggest strong passwords for new accounts", "", "autofill"},
     {"saved-passwords", "Saved passwords", "browsing", "password list, sign-ins, logins, accounts, show password, passkeys", All4,
-        "Show Password", "", "Show Password", "Saved sign-ins", "autofill"},
+        "Show password", "", "Show Password", "Saved sign-ins", "autofill"},
     {"import-passwords", "Import passwords", "browsing", "csv, move passwords", All4, "Import", "Import", "Import", "", "autofill"},
     {"export-passwords", "Export passwords", "browsing", "csv, back up passwords", All4, "Export", "Export", "Export", "", "autofill"},
     {"password-never", "Sites never asked about", "browsing", "never save passwords, never for this site", W, "", "", "", "", "autofill"},
-    {"primary-password", "Primary password", "browsing", "master password, lock passwords", A, "Primary Password"},
-    {"check-passwords", "Check passwords", "browsing", "weak passwords, reused passwords, breach, leaked, pwned", All4, "Check Passwords", "Check Passwords", "Check Passwords", "", "autofill"},
-    {"web-apps", "Web apps", "browsing", "installed apps, pwa, remove app, uninstall", All4, "Web Apps", "Web Apps", "Web Apps"},
+    {"primary-password", "Primary password", "browsing", "master password, lock passwords", A, "Primary password"},
+    {"check-passwords", "Check passwords", "browsing", "weak passwords, reused passwords, breach, leaked, pwned", All4, "Check passwords", "Check Passwords", "Check Passwords", "", "autofill"},
+    {"web-apps", "Web apps", "browsing", "installed apps, pwa, remove app, uninstall", All4, "Web apps", "Web Apps", "Web Apps"},
 
     // AutoFill.
     {"autofill-enabled", "Fill in addresses", "autofill", "autofill, auto fill, forms, address, e-mail, telephone, cards", All4,
@@ -142,7 +150,7 @@ const std::vector<Setting> kSettings {
     {"add-address", "Saved addresses", "autofill", "contact information, autofill, forms", All4, "Contact information and addresses", "Saved Addresses", "Remove Address"},
     {"add-card", "Saved cards", "autofill", "credit cards, payment cards, debit card, add card, wallet", All4, "Payment cards", "Saved Cards", "Add Card"},
     {"form-history-enabled", "Remember what you type into forms", "autofill", "form history, form suggestions", All4, "Remember what I type in forms"},
-    {"clear-form-history", "Clear form history", "autofill", "delete form history, forget forms", All4, "Clear Form History", "Form history", "Clear Form History"},
+    {"clear-form-history", "Clear form history", "autofill", "delete form history, forget forms", All4, "Clear form history", "Form history", "Clear Form History"},
 
     // Languages.
     {"translation-target", "Translate pages to", "languages", "translation, translate, language", All4, "Translate pages and text into"},
@@ -150,20 +158,20 @@ const std::vector<Setting> kSettings {
         "Offer to translate pages in other languages"},
     {"translation-blend", "Translate automatically when Blend in is on", "languages", "translation, automatic translation", D,
         "Translate automatically with downloaded languages when Blend in is on"},
-    {"add-rule", "Translation rules", "languages", "always translate, never translate, site rules", All4, "Add Rule", "", "Translation Rules", "Always translated"},
+    {"add-rule", "Translation rules", "languages", "always translate, never translate, site rules", All4, "Add rule", "", "Translation Rules", "Always translated"},
     {"download-pack", "Language packs", "languages", "download languages, offline translation, translate without a connection", D, "", "", "Language Packs"},
 
     {"since-last-visit", "Offer Track Changes in the page menu", "since-last-visit", "since last visit, tracked pages, changed pages, diff, watch page", All4,
-        "", "", "", "Offer Track changes in the page menu"},
+        "Offer Track changes in the page menu", "", "", "Offer Track changes in the page menu"},
     {"since-last-visit-style", "Show changes on tracked pages", "since-last-visit", "track changes, highlight, marks", All4, "Show changes", "Show changes", "Show changes", "Show changes"},
     {"since-last-visit-keep", "Stop tracking pages not visited for", "since-last-visit", "track changes, forget tracked pages", All4},
     {"since-last-visit-stop-all", "Stop tracking every page", "since-last-visit", "track changes, tracked pages, remove", All4,
-        "Stop Tracking All", "Stop Tracking All", "Stop Tracking All", "Stop tracking all pages"},
+        "Stop tracking all", "Stop Tracking All", "Stop Tracking All", "Stop tracking all pages"},
 
     {"shortcuts-search", "Keyboard shortcuts", "shortcuts", "keys, hotkeys, key bindings, record keys", All4, "", "Keyboard Shortcuts", "Reset All"},
     {"shortcuts-policy", "When a page uses the keys", "shortcuts", "shortcut conflict, press again", A},
-    {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys, extension keys, commands of extensions", All4, "Extension Shortcuts", "Extension Shortcuts", "Extension Shortcuts"},
-    {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", All4, "Reset All", "Reset All", "Reset All", "Reset All"},
+    {"shortcuts-extensions", "Extension shortcuts", "shortcuts", "add-on keys, extension keys, commands of extensions", All4, "Extension shortcuts", "Extension Shortcuts", "Extension Shortcuts"},
+    {"shortcuts-reset-all", "Reset all shortcuts", "shortcuts", "default keys", All4, "Reset all", "Reset All", "Reset All", "Reset All"},
 
     {"user-agent", "Browser identity (user agent)", "compatibility", "identify as, website compatibility, chrome, safari, firefox", All4,
         "User agent", "Identify as", "Identify as", "Compatibility (user agent)"},
@@ -177,8 +185,8 @@ const std::vector<Setting> kSettings {
     {"content-blocking-social", "Hide social media buttons and sign-in prompts", "privacy", "like button, share buttons, sign in with google, annoyances", D},
     {"content-blocking-notices", "Hide newsletter and open-in-app pop-ups", "privacy", "newsletter, open in app, annoyances", D},
     {"content-blocking-embeds", "Click to load embedded videos and posts", "privacy", "youtube, facebook, instagram, tiktok, embeds", D},
-    {"content-blocking-lists", "Filter lists", "privacy", "adblock lists, easylist, hosts file, subscriptions, adguard, add a list by address", All4, "Filter Lists", "", "Filter Lists"},
-    {"my-filters", "My filters", "privacy", "own rules, cosmetic filters, block element, custom filters", All4, "My Filters"},
+    {"content-blocking-lists", "Filter lists", "privacy", "adblock lists, easylist, hosts file, subscriptions, adguard, add a list by address", All4, "Filter lists", "", "Filter Lists"},
+    {"my-filters", "My filters", "privacy", "own rules, cosmetic filters, block element, custom filters", All4, "My filters"},
     {"content-blocking-sites", "Sites with their own blocking settings", "privacy", "blocking exceptions, allow ads, whitelist, shield, do not block, ad blocker off", A | W, "Sites with their own settings", "", "", "Do not block on these sites"},
     {"prevent-tracking", "Prevent cross-site tracking", "privacy", "third-party cookies, cross-site cookies, cookies, itp", All4},
     {"cross-site-cookie-site", "Sites allowed cross-site cookies", "privacy", "third-party cookies, cookie exceptions", A | W},
@@ -200,7 +208,7 @@ const std::vector<Setting> kSettings {
     {"fingerprinting-protection", "Protect against fingerprinting", "privacy", "canvas, webgl, farbling, resist fingerprinting", D},
     {"fingerprinting-blend-in", "Blend in: tell protected sites this is Safari on a Mac", "privacy", "resist fingerprinting, identity, time zone", D},
     {"tor-bridges", "Tor bridges", "privacy", "onion, snowflake, obfs4, meek, censorship", All4, "Connect", "Bridges", "Bridges", "Bridges"},
-    {"tor-custom-bridges", "Your own Tor bridges", "privacy", "bridge lines", D, "Use These Bridges", "Your bridges", "Your bridges"},
+    {"tor-custom-bridges", "Your own Tor bridges", "privacy", "bridge lines", D, "Use these bridges", "Your bridges", "Your bridges"},
     {"tor-open-onion", "Open sites' .onion addresses automatically in Tor windows", "privacy", "onion location", D},
     {"tor-updates", "Use Tor for lists, updates and extension downloads", "privacy", "tor for own connections", A},
     {"own-connections-enabled", "Let Summit make its own connections", "privacy", "telemetry, phone home, background requests, offline, summit's own connections", All4,
@@ -221,7 +229,7 @@ const std::vector<Setting> kSettings {
     {"own-connection-password-check", "Password breach check", "privacy", "own connections, have i been pwned, leaked passwords", D, "", kOwnGNOME, kOwnKDE},
 
     {"safe-browsing", "Warn about fraudulent and malicious websites", "security", "safe browsing, phishing, malware, scam, dangerous sites", All4},
-    {"safe-browsing-update", "Update the lists of fraudulent websites", "security", "safe browsing lists, phishing lists", All4, "Update Now", "Update Now", "Update Now", "Lists of fraudulent and malicious websites"},
+    {"safe-browsing-update", "Update the lists of fraudulent websites", "security", "safe browsing lists, phishing lists", All4, "Update now", "Update Now", "Update Now", "Lists of fraudulent and malicious websites"},
 
     // Network.
     {"proxy-manual", "Proxy", "network", "http proxy, socks, socks5, pac, manual proxy, system proxy, https proxy, socks5 host", All4, "Manual proxy", "Connect", "Connect", "Proxy"},
@@ -242,16 +250,16 @@ const std::vector<Setting> kSettings {
     // Containers.
     {"container-new-tabs", "Container for new tabs", "containers", "temporary container, new tabs open in", D, "New tabs open in", "New tabs open in", "New tabs open in"},
     {"container-create", "Containers", "containers", "new container, multi-account, separate cookies, contextual identities", D,
-        "New Container", "New Container", "New Container"},
+        "New container", "New Container", "New Container"},
     {"container-sites", "Sites that always open in a container", "containers", "assign site, always opens here", D, "Always opens here",
         "Add a site that always opens here", "Add Site"},
 
     // History and data.
-    {"clear-history", "Clear history", "data", "delete history, clear browsing data, erase", All4, "Clear History",
+    {"clear-history", "Clear history", "data", "delete history, clear browsing data, erase", All4, "Clear history",
         "Clear History and Website Data", "Clear History and Website Data", "Clear history"},
     {"clear-range", "How far back history and data are cleared", "data", "last hour, today, all time, period", D, "Clear what was saved in", "Clear History and Website Data", "Clear History and Website Data"},
-    {"clear-cache", "Clear the cache", "data", "delete cache, cached files", All4, "Clear Cache", "Clear History and Website Data", "Clear History and Website Data"},
-    {"clear-site-data", "Clear cookies and site data", "data", "delete cookies, website data, storage, sign out everywhere", All4, "Clear Cookies and Site Data", "Clear History and Website Data", "Clear History and Website Data"},
+    {"clear-cache", "Clear the cache", "data", "delete cache, cached files", All4, "Clear cache", "Clear History and Website Data", "Clear History and Website Data"},
+    {"clear-site-data", "Clear cookies and site data", "data", "delete cookies, website data, storage, sign out everywhere", All4, "Clear cookies and site data", "Clear History and Website Data", "Clear History and Website Data"},
     {"quit-history", "When Summit quits, clear", "data", "clear on exit, delete on close, clear cookies on quit, forget history, forgetting", All4, "History and form values", {}, {}, "History"},
     {"quit-cache", "Clear the cache when Summit quits", "data", "clear on exit, delete on close", All4, "Cache", "Cached pages and images", "Cached pages and images", "The cache"},
     {"quit-cookies", "Clear cookies and site data when Summit quits", "data", "clear on exit, delete on close, clear cookies on quit", All4, "Cookies and site data", "Cookies and website data", "Cookies and website data", "Cookies and site data"},
@@ -265,21 +273,21 @@ const std::vector<Setting> kSettings {
     {"close-private", "Close private and Tor windows", "data", "close incognito, idle", All4},
     {"site-data", "Site data", "data", "stored data, storage used, remove site data, cookies of a site, list of cookies", D, "", "", "Site Data"},
     {"forget-certificates", "Trusted certificates", "data", "accepted certificates, tls exceptions, certificate errors", D,
-        "Forget Trusted Certificates", "Accepted certificates", "Accepted certificates", "", "sites"},
+        "Forget trusted certificates", "Accepted certificates", "Accepted certificates", "", "sites"},
 
     {"site-autoplay", "Media that start by themselves", "sites", "autoplay, video, sound, audio, play, for all sites", A},
     {"block-notifications", "Don't let sites ask to send notifications", "sites", "notification requests, push, block, prompts, for all sites", A},
-    {"site-permissions", "Site permissions", "sites", "camera, microphone, location, notifications, pop-ups, sound, allow, block, remove", All4, "Site Permissions", "Saved answers", "Site Permissions"},
+    {"site-permissions", "Site permissions", "sites", "camera, microphone, location, notifications, pop-ups, sound, allow, block, remove", All4, "Site permissions", "Saved answers", "Site Permissions"},
     {"site-zoom", "Zoom levels of sites", "sites", "page zoom, page size, zoom of a site, reset zoom", W, "", "", "", "Zoom"},
     {"unread-sites-off", "Sites whose tabs show no unread counts", "sites", "badge, unread, pinned tabs", W, "", "", "", "No unread counts"},
     {"middle-scroll", "Scroll by pressing the middle button on a page", "shortcuts", "autoscroll, middle click, pan scrolling, wheel button", All4, "", "", "", "", "general"},
     {"command-wheel-zoom", "Zoom the page with Command and the mouse wheel", "shortcuts", "ctrl, scroll wheel, page zoom, zooming by accident", A},
     {"link-rules", "Where links open", "links", "link routing, rules, open links in, container for site, small window, other apps, sites to replace, rewrite, redirect, test a link", All4,
-        "Where Links Open", "Link rules", "Link rules", "Link rules", "general"},
+        "Where links open", "Link rules", "Link rules", "Link rules", "general"},
     {"link-fallback", "Where other links from applications open", "links", "external links, default place, small window, private window", A, "Other links from applications open in"},
-    {"link-rewrites", "Other site names", "links", "rewrite, redirect, replace site, old reddit, alternative front end", All4, "Other Site Names", "Link rules", "Link rules", "Sites to replace", "general"},
+    {"link-rewrites", "Other site names", "links", "rewrite, redirect, replace site, old reddit, alternative front end", All4, "Other site names", "Link rules", "Link rules", "Sites to replace", "general"},
     {"link-test", "Test a link", "links", "link rules, where does this link open", D, "", "Link rules", "Link rules", "", "general"},
-    {"link-handlers", "Link handlers", "links", "mailto, protocols, e-mail links, schemes", A, "Link Handlers"},
+    {"link-handlers", "Link handlers", "links", "mailto, protocols, e-mail links, schemes", A, "Link handlers"},
 
     // Developer.
     {"mcp-enabled", "Let debugging tools connect to Summit", "developer", "mcp, mcp server, claude, automation, remote debugging", All4,
@@ -289,8 +297,8 @@ const std::vector<Setting> kSettings {
     {"mcp-private", "Debugging tools in private windows", "developer", "mcp", All4, "Also in private and Tor windows", "Also in private windows", "Also in private windows", "Also in private and Tor windows"},
     {"mcp-ask", "Ask before new MCP clients act", "developer", "mcp approval", All4,
         "Ask before a new client acts (clients from other computers are always asked)", "", "", "Ask before a new client acts"},
-    {"mcp-forget", "Forget allowed MCP clients", "developer", "mcp approval, clients allowed always", All4, "Forget Allowed Clients", "Clients allowed always", "Forget Clients Allowed Always", "Clients allowed always"},
-    {"mcp-new-token", "New access token", "developer", "mcp token, reset token", All4, "New Access Token", "New Access Token", "New Access Token"},
+    {"mcp-forget", "Forget allowed MCP clients", "developer", "mcp approval, clients allowed always", All4, "Forget allowed clients", "Clients allowed always", "Forget Clients Allowed Always", "Clients allowed always"},
+    {"mcp-new-token", "New access token", "developer", "mcp token, reset token", All4, "New access token", "New Access Token", "New Access Token"},
     {"automation-allowed", "Allow remote automation (WebDriver)", "developer", "selenium, webdriver, testing", D,
         "Allow remote automation (WebDriver) of this profile"},
     {"extension-developer-mode", "Extension developer mode", "developer", "unpacked extension, sideload, unsigned extension", D,
@@ -381,11 +389,16 @@ std::string_view SectionName(std::string_view section)
     if (section == "languages") return "Languages";
     if (section == "shortcuts") return "Shortcuts";
     if (section == "profiles") return "Profiles";
+    #if defined(__HAIKU__)
+    if (section == "data") return "History and data";
+    constexpr std::string_view kSuffix = " settings";
+#else
     if (section == "data") return "History and Data";
+    constexpr std::string_view kSuffix = " Settings";
+#endif
     for (const auto& command : commands::All())
         if (commands::IsSettings(command) && commands::Section(command) == section) {
             auto name = command.label;
-            constexpr std::string_view kSuffix = " Settings";
             if (name.ends_with(kSuffix)) name.remove_suffix(kSuffix.size());
             return name;
         }

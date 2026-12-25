@@ -146,10 +146,10 @@ PasskeyPrompt::PasskeyPrompt(const Fields& fields, BMessenger target)
         case Kind::SecurityKeyAccount:
             heading = "Sign in to " + site + " with your security key";
             explanation = "The security key keeps more than one passkey for this site. Choose the account.";
-            confirm = "Sign In";
+            confirm = "Sign in";
             break;
     }
-    if (fields.kind == Kind::SignIn) confirm = "Sign In";
+    if (fields.kind == Kind::SignIn) confirm = "Sign in";
     auto* title = Line("heading", heading);
     BFont bold(be_bold_font);
     bold.SetSize(bold.Size() * 1.2f);
@@ -236,7 +236,7 @@ PasskeyPrompt::PasskeyPrompt(const Fields& fields, BMessenger target)
     if (fFingerprint) {
         // No button confirms: it comes back as Try Again, or as itself when
         // the reader cannot be used after all.
-        fConfirmButton->SetLabel("Try Again");
+        fConfirmButton->SetLabel("Try again");
         fConfirmButton->SetMessage(new BMessage(kTryFingerprintAgain));
         fConfirmButton->Hide();
         // Once the window runs (a sheet that never shows asks nothing).
@@ -333,10 +333,10 @@ void PasskeyPrompt::FingerprintEvent(const BMessage& message)
                 Confirm();
             } else if (status == fingerprint::kNoMatch) {
                 if (fGlyph) fGlyph->SetState(State::Failed);
-                OfferButton("Try Again", kTryFingerprintAgain, "Your fingerprint was not recognized.");
+                OfferButton("Try again", kTryFingerprintAgain, "Your fingerprint was not recognized.");
             } else if (status == B_TIMED_OUT || status == B_CANCELED) {
                 if (fGlyph) fGlyph->SetState(State::Idle);
-                OfferButton("Try Again", kTryFingerprintAgain, "The fingerprint reader stopped waiting.");
+                OfferButton("Try again", kTryFingerprintAgain, "The fingerprint reader stopped waiting.");
             } else
                 OfferButton(fConfirmLabel.c_str(), kConfirm, "The fingerprint reader cannot be used: confirm with the button.");
             break;

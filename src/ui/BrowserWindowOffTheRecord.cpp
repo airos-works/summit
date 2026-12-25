@@ -224,7 +224,7 @@ void BrowserWindow::ShowOffTheRecordMenu(BPoint where)
     menu->AddSeparatorItem();
     auto* end = new BMessage(kEndOffTheRecord);
     end->AddInt64("tab", tab->id);
-    auto* item = new BMenuItem("End Off-the-Record Visit", end);
+    auto* item = new BMenuItem("End off-the-record visit", end);
     item->SetTarget(this);
     menu->AddItem(item);
     menu->SetAsyncAutoDestruct(true);

@@ -450,7 +450,7 @@ SecurityPreferences::SecurityPreferences()
     };
     fStatus = new BStringView("safe-browsing-status", "");
     fCounts = hint("safe-browsing-counts", "");
-    fUpdate = new BButton("safe-browsing-update", "Update Now", new BMessage(kUpdate));
+    fUpdate = new BButton("safe-browsing-update", "Update now", new BMessage(kUpdate));
     auto* title = new BStringView("security-title", "Fraudulent and malicious websites");
     title->SetFont(be_bold_font);
     BLayoutBuilder::Group<>(this)

@@ -151,9 +151,9 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     auto* title = new BStringView("extensions-title", "Extensions");
     title->SetFont(be_bold_font);
     fAdd = new BButton("extension-add", "Add extension…", new BMessage(choosePackage));
-    fShortcuts = new BButton("extension-shortcuts", "Keyboard Shortcuts…", new BMessage(kShowExtensionShortcuts));
+    fShortcuts = new BButton("extension-shortcuts", "Keyboard shortcuts…", new BMessage(kShowExtensionShortcuts));
     fShortcuts->SetToolTip("See and change the keys of the extensions' commands.");
-    fCheckUpdates = new BButton("extension-check-updates", "Check for Updates", new BMessage(kExtensionCheckUpdates));
+    fCheckUpdates = new BButton("extension-check-updates", "Check for updates", new BMessage(kExtensionCheckUpdates));
     fCheckUpdates->SetToolTip("Look for new versions of the extensions from the Chrome Web Store and Firefox Add-ons now. "
         "Summit also looks when it starts and once a day.");
     auto storeButton = [](const char* label, const char* url) {
@@ -256,7 +256,7 @@ ExtensionManager::ExtensionManager(BMessenger owner, std::shared_ptr<std::atomic
     BLayoutBuilder::Group<>(fOptionsCard)
         .SetInsets(12)
         .AddGroup(B_HORIZONTAL, 12)
-            .Add(new BButton("back-to-extensions", "Back to Extensions", new BMessage(backFromOptions)))
+            .Add(new BButton("back-to-extensions", "Back to extensions", new BMessage(backFromOptions)))
             .Add(fOptionsTitle).AddGlue().End();
     fManage = new BGroupView(B_VERTICAL, 8);
     BLayoutBuilder::Group<>(fManage)

@@ -321,17 +321,17 @@ bool BrowserWindow::TranslationNotice(Tab& tab)
     if (state.phase == "offered") {
         fNoticeBar->SetNotice("Translate " + TranslationLanguageName(state.from) + " to "
             + TranslationLanguageName(state.to) + "? Runs locally; language files download once.",
-            {{"Translate", button(kTranslatePage)}, {"Not Now", button(kDismissTranslation)}});
+            {{"Translate", button(kTranslatePage)}, {"Not now", button(kDismissTranslation)}});
     } else if (state.phase == "working" || state.phase == "downloading") {
         fNoticeBar->SetNotice(state.message, {{"Cancel", button(kRestoreTranslation)}});
     } else if (state.phase == "translated") {
         fNoticeBar->SetNotice(std::string(state.truncated ? "Part of this page was translated" : "Translated") + " from "
             + TranslationLanguageName(state.from) + " to " + TranslationLanguageName(state.to) + ".",
-            {{"Show Original", button(kRestoreTranslation)}, {"Close", button(kDismissTranslation)}});
+            {{"Show original", button(kRestoreTranslation)}, {"Close", button(kDismissTranslation)}});
     } else if (state.phase == "error") {
         std::vector<std::pair<std::string, BMessage*>> buttons;
-        if (!state.from.empty() && !state.to.empty()) buttons.emplace_back("Try Again", button(kTranslatePage));
-        if (state.active) buttons.emplace_back("Show Original", button(kRestoreTranslation));
+        if (!state.from.empty() && !state.to.empty()) buttons.emplace_back("Try again", button(kTranslatePage));
+        if (state.active) buttons.emplace_back("Show original", button(kRestoreTranslation));
         buttons.emplace_back("Close", button(kDismissTranslation));
         fNoticeBar->SetNotice(state.message, std::move(buttons));
     } else return false;
@@ -376,10 +376,10 @@ void BrowserWindow::ShowTranslateMenu()
     heading->SetEnabled(false);
     menu->AddItem(heading);
     menu->AddSeparatorItem();
-    if (state.active) menu->AddItem(command("Show Original", "restore"));
+    if (state.active) menu->AddItem(command("Show original", "restore"));
     else menu->AddItem(command("Translate to " + TranslationLanguageName(state.to), "translate"));
-    auto* from = new BMenu("Translate From");
-    auto* to = new BMenu("Translate To");
+    auto* from = new BMenu("Translate from");
+    auto* to = new BMenu("Translate to");
     for (const auto& code : TranslationLanguages()) {
         auto* source = command(TranslationLanguageName(code), "from", code);
         source->SetMarked(code == state.from);
@@ -391,23 +391,23 @@ void BrowserWindow::ShowTranslateMenu()
     menu->AddItem(from);
     menu->AddItem(to);
     menu->AddSeparatorItem();
-    auto* always = command("Always Translate " + TranslationLanguageName(state.from), "always");
+    auto* always = command("Always translate " + TranslationLanguageName(state.from), "always");
     always->SetMarked(preferences.always.contains(language));
     menu->AddItem(always);
-    auto* never = command("Never Translate " + TranslationLanguageName(state.from), "never");
+    auto* never = command("Never translate " + TranslationLanguageName(state.from), "never");
     never->SetMarked(preferences.never.contains(language));
     menu->AddItem(never);
     if (!site.empty()) {
-        auto* neverSite = command("Never Translate " + site, "never-site");
+        auto* neverSite = command("Never translate " + site, "never-site");
         neverSite->SetMarked(preferences.neverSites.contains(site));
         menu->AddItem(neverSite);
     }
-    auto* offer = command("Offer to Translate Pages", "offer");
+    auto* offer = command("Offer to translate pages", "offer");
     offer->SetMarked(preferences.offer);
     menu->AddItem(offer);
     menu->AddSeparatorItem();
-    menu->AddItem(command("Translate Text…", "text"));
-    menu->AddItem(command("Language Settings…", "settings"));
+    menu->AddItem(command("Translate text…", "text"));
+    menu->AddItem(command("Language settings…", "settings"));
     menu->SetAsyncAutoDestruct(true);
     menu->Go(frame.LeftBottom() + BPoint(0, 2), true, false, frame, true);
 }

@@ -89,7 +89,7 @@ MousePreferences::MousePreferences(std::shared_ptr<SharedProfile> profile)
         menu->AddItem(new BMenuItem(label.c_str(), message));
     }
     fCommand = new BMenuField("mouse-command", "Command:", menu);
-    fReset = new BButton("mouse-reset", "Restore Defaults", new BMessage(kReset));
+    fReset = new BButton("mouse-reset", "Restore defaults", new BMessage(kReset));
     BLayoutBuilder::Group<>(this)
         .Add(title)
         .AddGroup(B_VERTICAL, 8).SetInsets(12, 0, 0, 0)

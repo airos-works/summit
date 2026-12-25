@@ -1,4 +1,5 @@
 #include "LoadError.h"
+#include "Wording.h"
 
 namespace summit {
 namespace {
@@ -105,7 +106,7 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
             "itself when the connection comes back."};
     case LoadFailure::Proxy:
         return {"Can't connect to the proxy", "Summit couldn't reach the proxy that is set for " + host + ", so nothing was "
-            "sent. The proxy may be down, or its address may be wrong: see Preferences › Network."};
+            "sent. The proxy may be down, or its address may be wrong: see " SUMMIT_SETTINGS " › Network."};
     case LoadFailure::ByProxy:
         return {"Can't connect to " + host, "The proxy opened no connection to " + host + ". The site may be down, or the "
             "proxy may not allow it or want a name and password."};
@@ -118,7 +119,7 @@ LoadFailureText DescribeLoadFailure(LoadFailure failure, const std::string& url,
         std::string detail = description;
         if (detail.starts_with("Secure DNS is unavailable: ")) detail.erase(0, 27);
         return {"Secure DNS is unavailable", "Summit couldn't look up " + host + " with the secure DNS provider "
-            "chosen in Preferences › Network, and doesn't fall back to the network's name server. The provider may "
+            "chosen in " SUMMIT_SETTINGS " › Network, and doesn't fall back to the network's name server. The provider may "
             "be unreachable from this network: try again, or choose Automatic there."
             + (detail.empty() ? std::string() : " (" + detail + ")")};
     }

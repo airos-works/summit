@@ -57,7 +57,7 @@ double LogicalScale() { return std::max(1.0, be_plain_font->Size() / 12.0); }
 class GestureLabel final : public BWindow {
 public:
     explicit GestureLabel(BWindow* owner)
-        : BWindow(BRect(0, 0, 60, 20), "Mouse Gesture", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 60, 20), "Mouse gesture", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
             B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_AVOID_FRONT | B_AVOID_FOCUS | B_AUTO_UPDATE_SIZE_LIMITS)
     {
         AddToSubset(owner);

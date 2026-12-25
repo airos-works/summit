@@ -256,7 +256,7 @@ void BrowserWindow::ApplyShortcutSettings()
         std::vector<std::pair<ExtensionShortcutKeys, std::string>> shortcuts;
         CollectMenuShortcuts(bar, shortcuts);
         for (unsigned number = '1'; number <= '9'; ++number)
-            shortcuts.emplace_back(ExtensionShortcutKeys { number, ExtensionShortcutKeys::Command }, "Select Tab " + std::string(1, char(number)));
+            shortcuts.emplace_back(ExtensionShortcutKeys { number, ExtensionShortcutKeys::Command }, "Select tab " + std::string(1, char(number)));
         ExtensionShortcuts::Default().SetBrowserShortcuts(std::move(shortcuts));
     }
 }
@@ -398,7 +398,7 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
             const auto* command = commands::Find(found.command);
             row.kind = SuggestionRow::Kind::Command;
             row.title = found.title;
-            row.detail = command && (commands::IsSettings(*command) || commands::IsSetting(*command)) ? "Preferences" : "";
+            row.detail = command && (commands::IsSettings(*command) || commands::IsSetting(*command)) ? "Settings" : "";
             row.command = found.command;
             row.shortcut = found.label;
         }

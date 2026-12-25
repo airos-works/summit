@@ -44,7 +44,7 @@ void BrowserWindow::AddMoveTabItems(BMenu* menu, const Tab& tab)
 {
     if (!fWebApp.empty()) return;
     if (const auto others = PeerWindows(); !others.empty()) {
-        auto* windows = new BMenu("Move Tab to Window");
+        auto* windows = new BMenu("Move tab to window");
         FillMoveTabMenu(windows, tab.id, others);
         auto* item = new BMenuItem(windows);
         item->SetEnabled(!tab.offTheRecord);
@@ -53,7 +53,7 @@ void BrowserWindow::AddMoveTabItems(BMenu* menu, const Tab& tab)
     // Only its address goes: a profile has cookies and storage of its own.
     const auto profiles = KnownProfiles();
     if (fPrivate || profiles.entries.size() < 2) return;
-    auto* list = new BMenu("Move Tab to Profile");
+    auto* list = new BMenu("Move tab to profile");
     for (const auto& entry : profiles.entries) {
         if (entry.id == CurrentProfileID()) continue;
         auto* move = new BMessage(kMoveTabToProfile);

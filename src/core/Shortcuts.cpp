@@ -5,6 +5,14 @@
 
 namespace summit::shortcuts {
 namespace {
+#if defined(__HAIKU__)
+#define SUMMIT_SELECT_ALL "Select all"
+#define SUMMIT_SWITCHING_TABS "Switching tabs"
+#else
+#define SUMMIT_SELECT_ALL "Select All"
+#define SUMMIT_SWITCHING_TABS "Switching Tabs"
+#endif
+
 constexpr std::array kNamedKeys { "Tab", "Space", "Up", "Down", "Left", "Right", "Home", "End", "PageUp", "PageDown",
     "Delete", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12" };
 
@@ -15,8 +23,8 @@ struct Kept {
 };
 constexpr std::array kKept {
     Kept { "Mod+C", "Copy" }, Kept { "Mod+X", "Cut" }, Kept { "Mod+V", "Paste" }, Kept { "Mod+Q", "Quit" },
-    Kept { "Mod+A", "Select All" }, Kept { "Mod+Z", "Undo" }, Kept { "Mod+Shift+Z", "Redo" },
-    Kept { "Mod+Tab", "Switching Tabs" }, Kept { "Mod+Shift+Tab", "Switching Tabs" },
+    Kept { "Mod+A", SUMMIT_SELECT_ALL }, Kept { "Mod+Z", "Undo" }, Kept { "Mod+Shift+Z", "Redo" },
+    Kept { "Mod+Tab", SUMMIT_SWITCHING_TABS }, Kept { "Mod+Shift+Tab", SUMMIT_SWITCHING_TABS },
 };
 
 // Zen's defaults (CONFLICT_DEFAULT_BY_ID), as far as Summit's keys went to
@@ -218,7 +226,7 @@ std::string_view Protected(std::string_view shortcut)
     for (const auto& kept : kKept)
         if (keys == kept.keys) return kept.what;
     // Command+1 to 9 select tabs (not menu items, so not in the registry).
-    if (keys.size() == 5 && keys.starts_with("Mod+") && keys[4] >= '1' && keys[4] <= '9') return "Switching Tabs";
+    if (keys.size() == 5 && keys.starts_with("Mod+") && keys[4] >= '1' && keys[4] <= '9') return SUMMIT_SWITCHING_TABS;
     return {};
 }
 

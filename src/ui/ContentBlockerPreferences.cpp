@@ -291,12 +291,12 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     fUpdateOne->SetEnabled(false);
     fRemove = new BButton("filter-list-remove", "Remove", new BMessage(kRemoveList));
     fRemove->SetEnabled(false);
-    fUpdateAll = new BButton("filter-lists-update", "Update All Now", new BMessage(kUpdateAll));
+    fUpdateAll = new BButton("filter-lists-update", "Update all now", new BMessage(kUpdateAll));
     fAddress = new BTextControl("filter-list-address", "Add a list by address:", "", new BMessage(kAddList));
     fAddress->SetModificationMessage(new BMessage(kAddressEdited));
     fAdd = new BButton("filter-list-add", "Add", new BMessage(kAddList));
     fAdd->SetEnabled(false);
-    fAddFile = new BButton("filter-list-add-file", "Add from File…", new BMessage(kAddFile));
+    fAddFile = new BButton("filter-list-add-file", "Add from file…", new BMessage(kAddFile));
     auto* lists = new BGroupView("Lists", B_VERTICAL, 6);
     BLayoutBuilder::Group<>(lists).SetInsets(B_USE_WINDOW_SPACING)
         .Add(Hint("filter-lists-hint", "Summit blocks with the lists that are on. Lists for other languages and for "
@@ -335,7 +335,7 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     fApply->SetEnabled(false);
     fRevert = new BButton("my-filters-revert", "Revert", new BMessage(kRevertFilters));
     fRevert->SetEnabled(false);
-    auto* filters = new BGroupView("My Filters", B_VERTICAL, 6);
+    auto* filters = new BGroupView("My filters", B_VERTICAL, 6);
     BLayoutBuilder::Group<>(filters).SetInsets(B_USE_WINDOW_SPACING)
         .Add(Hint("my-filters-hint", "Your own rules, one per line, as uBlock Origin writes them: ||ads.example.com^ "
             "blocks a server,"))
@@ -426,7 +426,7 @@ void FilterListsWindow::Refresh()
     if (!fNote.empty()) text = fNote;
     else if (!status.error.empty()) text = status.error;
     else if (!status.activity.empty()) text = status.activity;
-    else if (status.level == Level::Off) text = "Blocking is off in normal windows (Preferences › Privacy); private and Tor windows block at Standard.";
+    else if (status.level == Level::Off) text = "Blocking is off in normal windows (Settings › Privacy); private and Tor windows block at Standard.";
     else if (status.active) text = Count(status.networkRules + status.hidingRules) + " rules in use.";
     else text = "The lists are not in use yet.";
     if (text != fStatus->Text()) fStatus->SetText(text.c_str());
@@ -783,7 +783,7 @@ constexpr ShieldField kShieldFields[] = {
     { "crosssitecookies", "Cross-site cookies allowed" },
     { "blockeroff", "Blocking off" },
     { "fingerprintingoff", "Fingerprinting protection off" },
-    { "readeralways", "Always in Reader" },
+    { "readeralways", "Always in reader" },
 };
 
 std::string FieldKey(const char* name)
@@ -837,8 +837,8 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
     fDetails->SetTruncation(B_TRUNCATE_END);
     fDetails->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
     fDetails->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
-    fShowLists = new BButton("content-blocking-lists", "Filter Lists…", new BMessage(kShowLists));
-    fUpdate = new BButton("content-blocking-update", "Update Now", new BMessage(kUpdate));
+    fShowLists = new BButton("content-blocking-lists", "Filter lists…", new BMessage(kShowLists));
+    fUpdate = new BButton("content-blocking-update", "Update now", new BMessage(kUpdate));
     fSites = new BColumnListView("content-blocking-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Site", Scaled(200), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
     fSites->AddColumn(new BStringColumn("Changed", Scaled(280), Scaled(80), Scaled(800), B_TRUNCATE_END), 1);
@@ -1190,7 +1190,7 @@ bool RegionalOfferNotice(BMessage& notice)
     for (const bool accept : { true, false }) {
         BMessage answer(kRegionalListsAnswer);
         answer.AddBool("accept", accept);
-        notice.AddString("button", accept ? "Turn On" : "No Thanks");
+        notice.AddString("button", accept ? "Turn on" : "No thanks");
         notice.AddMessage("reply", &answer);
     }
     return true;

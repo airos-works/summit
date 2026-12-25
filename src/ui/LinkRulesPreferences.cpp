@@ -112,7 +112,7 @@ std::string Chosen(BMenuField* field)
 class LinkRuleWindow final : public BWindow {
 public:
     LinkRuleWindow(const BMessenger& target, int32 index, const routing::Rule& rule, const std::vector<SpaceEntry>& spaces)
-        : BWindow(BRect(0, 0, 100, 60), index < 0 ? "Add Link Rule" : "Edit Link Rule", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 100, 60), index < 0 ? "Add link rule" : "Edit link rule", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_V_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
         , fTarget(target), fIndex(index)
     {
@@ -256,8 +256,8 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
     fAdd = new BButton("link-rule-add", "Add…", new BMessage(kAdd));
     fEdit = new BButton("link-rule-edit", "Edit…", new BMessage(kEdit));
     fRemove = new BButton("link-rule-remove", "Remove", new BMessage(kRemove));
-    fUp = new BButton("link-rule-up", "Move Up", new BMessage(kUp));
-    fDown = new BButton("link-rule-down", "Move Down", new BMessage(kDown));
+    fUp = new BButton("link-rule-up", "Move up", new BMessage(kUp));
+    fDown = new BButton("link-rule-down", "Move down", new BMessage(kDown));
     fFallback = new BMenuField("link-fallback", "Other links from applications open in:", new BPopUpMenu("fallback"));
     fRewrites = new BColumnListView("link-rewrites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fRewrites->AddColumn(new BStringColumn("Instead of", Scaled(260), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
@@ -279,7 +279,7 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
     fResult->SetTruncation(B_TRUNCATE_END);
     fResult->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
     BLayoutBuilder::Group<>(this)
-        .Add(Title("link-rules-title", "Where Links Open"))
+        .Add(Title("link-rules-title", "Where links open"))
         .Add(Hint("link-rules-hint", "The first rule that fits a link decides where it opens."))
         .Add(fRules)
         .AddGroup(B_HORIZONTAL, 8).Add(fAdd).Add(fEdit).Add(fRemove).AddGlue().Add(fUp).Add(fDown).End()
@@ -287,7 +287,7 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
         .Add(fTest)
         .Add(fResult)
         .AddStrut(6)
-        .Add(Title("link-rewrites-title", "Other Site Names"))
+        .Add(Title("link-rewrites-title", "Other site names"))
         .Add(fRewrites)
         .AddGroup(B_HORIZONTAL, 8).Add(fFrom).Add(fTo).Add(fAddRewrite).Add(fRemoveRewrite).End()
         .Add(fProblem)

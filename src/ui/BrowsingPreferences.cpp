@@ -115,7 +115,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         item->SetMarked(memory::ParseMode(aids.memorySaver) == mode);
         savers->AddItem(item);
     }
-    fMemorySaver = new BMenuField("memory-saver", "Memory Saver:", savers);
+    fMemorySaver = new BMenuField("memory-saver", "Memory saver:", savers);
     fMemorySaverHint = Hint("memory-saver-hint", MemorySaverText(memory::ParseMode(aids.memorySaver)).c_str());
     // Energy Saver (#626).
     auto* modes = new BPopUpMenu("energy-saver");
@@ -127,7 +127,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         item->SetMarked(aids.energySaver == value);
         modes->AddItem(item);
     }
-    fEnergySaver = new BMenuField("energy-saver", "Energy Saver:", modes);
+    fEnergySaver = new BMenuField("energy-saver", "Energy saver:", modes);
     auto* limits = new BPopUpMenu("unload-unused");
     for (int minutes : energy::UnloadChoices()) {
         auto* message = new BMessage(unloadUnusedChosen);
@@ -204,7 +204,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     }
     fRemoveApp = new BButton("remove-web-app", "Uninstall", new BMessage(removeApp));
     fRemoveApp->SetEnabled(false);
-    fShow = new BButton("show-password", "Show Password…", new BMessage(showPassword));
+    fShow = new BButton("show-password", "Show password…", new BMessage(showPassword));
     fRemove = new BButton("remove-password", "Remove…", new BMessage(removeAccount));
     BLayoutBuilder::Group<>(this)
         .SetInsets(18)
@@ -237,7 +237,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         .Add(Title("energy-title", "Energy"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .AddGroup(B_HORIZONTAL, 0).Add(fEnergySaver).AddGlue().End()
-            .Add(Hint("energy-hint", "Energy Saver runs pages at 30 frames a second and checks feeds, lists and sync less often."))
+            .Add(Hint("energy-hint", "Energy saver runs pages at 30 frames a second and checks feeds, lists and sync less often."))
             .AddGroup(B_HORIZONTAL, 0).Add(fUnloadUnused).AddGlue().End()
             .Add(Hint("energy-hint-2", "Tabs playing sound, capturing, downloading or with a form being filled stay loaded."))
             .Add(fKeepAwake)
@@ -246,10 +246,10 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
             .Add(fBusyTabs)
         .End()
         .AddStrut(6)
-        .Add(Title("context-menu-title", "Context Menu"))
+        .Add(Title("context-menu-title", "Context menu"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fShiftContextMenu)
-            .Add(Hint("context-menu-hint", "The page does not see that click. Force Paste in a text field's menu pastes where a page blocks pasting."))
+            .Add(Hint("context-menu-hint", "The page does not see that click. Force paste in a text field's menu pastes where a page blocks pasting."))
         .End()
         .AddStrut(6)
         .Add(Title("downloads-title", "Downloads"))
@@ -274,17 +274,17 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("import-passwords", "Import…", new BMessage(importPasswords)))
                 .Add(new BButton("export-passwords", "Export…", new BMessage(exportPasswords)))
-                .Add(new BButton("primary-password", "Primary Password…", new BMessage(primaryPassword)))
-                .Add(new BButton("check-passwords", "Check Passwords…", new BMessage(checkPasswords)))
+                .Add(new BButton("primary-password", "Primary password…", new BMessage(primaryPassword)))
+                .Add(new BButton("check-passwords", "Check passwords…", new BMessage(checkPasswords)))
                 .AddGlue()
                 .Add(fShow)
                 .Add(fRemove)
             .End()
         .End()
         .AddStrut(6)
-        .Add(Title("apps-title", "Web Apps"))
+        .Add(Title("apps-title", "Web apps"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
-            .Add(Hint("apps-hint", "Sites installed with File › Install as App…. They are in the Deskbar's Applications menu."))
+            .Add(Hint("apps-hint", "Sites installed with File › Install as app…. They are in the Deskbar's Applications menu."))
             .Add(fApps)
             .AddGroup(B_HORIZONTAL, 8).AddGlue().Add(fRemoveApp).End()
         .End();
@@ -536,7 +536,7 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         auto* question = new BAlert("Check passwords — Summit", "Summit looks for weak and reused passwords on this "
             "computer.\n\nIt can also check them against passwords known from data breaches with Have I Been Pwned "
             "(haveibeenpwned.com): only the first 5 characters of each password's SHA-1 hash are sent, never the password "
-            "or the site.", "Cancel", "Check Here Only", "Also Check Breaches", B_WIDTH_AS_USUAL, B_IDEA_ALERT);
+            "or the site.", "Cancel", "Check here only", "Also check breaches", B_WIDTH_AS_USUAL, B_IDEA_ALERT);
         question->SetShortcut(0, B_ESCAPE);
         const int32 answer = question->Go();
         if (answer < 1) return;
@@ -628,13 +628,13 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         if (auto* passkey = selectedPasskey()) {
             confirmed->AddString("site", passkey->site.c_str());
             confirmed->AddString("credential", passkey->credential.c_str());
-            alert = LossAlert("Remove Passkey", ("Remove the passkey" + whose(passkey->account, passkey->site)
+            alert = LossAlert("Remove passkey", ("Remove the passkey" + whose(passkey->account, passkey->site)
                 + "?\n\nYou can no longer sign in with it. The site may not let you in unless you have another way to sign in.").c_str(), "Remove");
         } else if (auto account = selected()) {
             confirmed->AddString("origin", account->origin.c_str());
             confirmed->AddString("username", account->username.c_str());
             std::fill(account->password.begin(), account->password.end(), '\0');
-            alert = LossAlert("Remove Password", ("Remove the saved password" + whose(account->username, account->origin.substr(account->origin.find("://") == std::string::npos ? 0 : account->origin.find("://") + 3))
+            alert = LossAlert("Remove password", ("Remove the saved password" + whose(account->username, account->origin.substr(account->origin.find("://") == std::string::npos ? 0 : account->origin.find("://") + 3))
                 + "?\n\nSummit cannot bring it back.").c_str(), "Remove");
         }
         if (alert) alert->Go(new BInvoker(confirmed, this));

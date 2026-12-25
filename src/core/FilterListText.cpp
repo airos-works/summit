@@ -1,4 +1,5 @@
 #include "core/FilterListText.h"
+#include "Wording.h"
 #include "core/TimeCompat.h"
 
 #include <algorithm>
@@ -117,7 +118,7 @@ std::string StatusText(const ContentBlockerService::Status& status)
     if (!status.activity.empty()) return status.activity;
     if (!status.error.empty()) return status.error;
     if (status.level == contentblocker::Level::Off)
-        return "Blocking is off in normal windows (Preferences › Privacy); private and Tor windows block at Standard.";
+        return "Blocking is off in normal windows (" SUMMIT_SETTINGS " › Privacy); private and Tor windows block at Standard.";
     if (status.active) return Count(status.networkRules + status.hidingRules) + " rules in use.";
     return "The lists are not in use yet.";
 }

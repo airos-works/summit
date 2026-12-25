@@ -521,7 +521,7 @@ PerformancePanel::PerformancePanel(Session& session, DevToolsHost& host)
     }
     fDetail = new BodyView("detail");
     fFlame = new Flame();
-    fFit = new BButton("fit", "Zoom to Fit", new BMessage(kFit));
+    fFit = new BButton("fit", "Zoom to fit", new BMessage(kFit));
     fFit->SetToolTip("Show the whole recording in the chart (the wheel zooms where the pointer is; drag to move along)");
     auto* lists = new BSplitView(B_HORIZONTAL, 2);
     BLayoutBuilder::Split<>(lists).Add(fTypes, 2).Add(fRecords, 3);

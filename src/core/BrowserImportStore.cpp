@@ -1,6 +1,7 @@
 // What a front end does with what BrowserImport read (#726), where several do
 // the same; and the readers and stores that only some need.
 #include "BrowserImportParts.h"
+#include "Wording.h"
 #include "ImportDatabase.h"
 #include "Profile.h"
 #include "SyncVault.h"
@@ -156,7 +157,7 @@ EngineAnswer ReadSearchEngine(const Source& source)
     const auto builtin = SearchEngines();
     const auto leave = [&](const char* why) { return EngineAnswer{{}, source.browser + " searches with “" + entry.name + "”, which " + why}; };
     if (entry.known.empty()) {
-        if (entry.address.empty()) return leave("Summit does not know. It can be added in Preferences.");
+        if (entry.address.empty()) return leave("Summit does not know. It can be added in " SUMMIT_SETTINGS ".");
         CustomEngine engine{{}, entry.name, {}, entry.address, {}};
         if (!CheckCustomEngine(engine).empty()) return leave("Summit cannot use. Its address could not be read.");
         if (!engine.address.starts_with("https://")) return leave("was left out: its address is not secure (https).");

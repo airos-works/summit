@@ -137,7 +137,7 @@ public:
         reloadButton->MakeDefault(true);
         BMessage* report = new BMessage(kOpenLinkInNewTab);
         report->AddString("url", ReportURL(title, url, reason).c_str());
-        auto* reportButton = new BButton("report", "Report a Problem…", report);
+        auto* reportButton = new BButton("report", "Report a problem…", report);
         auto layout = BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
             .AddGlue(1)
             .AddGroup(B_HORIZONTAL).AddGlue().Add(heading).AddGlue().End()
@@ -166,9 +166,9 @@ public:
                 .AddGroup(B_HORIZONTAL).AddGlue().Add(question).AddGlue().End()
                 .AddGroup(B_HORIZONTAL).AddGlue().Add(explanation).AddGlue().End()
                 .AddGroup(B_HORIZONTAL, 8).AddGlue()
-                    .Add(new BButton("show-report", "Show Report", show))
-                    .Add(new BButton("dont-send", "Don't Send", answer(false)))
-                    .Add(new BButton("send-report", "Send Report…", answer(true)))
+                    .Add(new BButton("show-report", "Show report", show))
+                    .Add(new BButton("dont-send", "Don't send", answer(false)))
+                    .Add(new BButton("send-report", "Send report…", answer(true)))
                     .AddGlue().End()
                 .AddStrut(8)
                 .AddGroup(B_HORIZONTAL).AddGlue().Add(reloadButton).AddGlue().End();
@@ -485,7 +485,7 @@ void BrowserWindow::MoveTabTo(int64 id, size_t index, std::optional<int64> group
 {
     auto moving = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& candidate) { return candidate.id == id; });
     if (moving == fTabs.end()) return;
-    NoteTabChange("Move Tab");
+    NoteTabChange("Move tab");
     Tab moved = std::move(*moving);
     fTabs.erase(moving);
     // Pinned tabs stay before the others.
@@ -505,7 +505,7 @@ void BrowserWindow::SetTabPinned(int64 id, bool pinned)
 {
     auto* tab = FindTabByID(id);
     if (!tab || tab->pinned == pinned) return;
-    TabChange change(*this, pinned ? "Pin Tab" : "Unpin Tab");
+    TabChange change(*this, pinned ? "Pin tab" : "Unpin tab");
     tab->pinned = pinned;
     tab->pinTarget = pinned && !tab->offTheRecord ? WebActionURL(tab->url) : "";
     // Its own name goes with the pin (#632).
@@ -946,7 +946,7 @@ void BrowserWindow::RefreshNoticeBar()
     }
     if (tab->unresponsive && !tab->waitedForPage && !tab->processExited) {
         fNoticeBar->SetNotice("This page isn't responding. You can wait, or stop it (its process ends).",
-            {{"Wait", with(kWaitForPage, tab->id)}, {"Stop Page", with(kStopPage, tab->id)}});
+            {{"Wait", with(kWaitForPage, tab->id)}, {"Stop page", with(kStopPage, tab->id)}});
         return;
     }
 #if SUMMIT_MODERN_WEBKIT
@@ -973,7 +973,7 @@ void BrowserWindow::RefreshNoticeBar()
             message->AddInt32("which", which);
             return message;
         };
-        fNoticeBar->SetNotice(text, {{pending.update ? "Update" : "Save", answer(0)}, {"Never for This Site", answer(1)}, {"Not Now", answer(2)}});
+        fNoticeBar->SetNotice(text, {{pending.update ? "Update" : "Save", answer(0)}, {"Never for this site", answer(1)}, {"Not now", answer(2)}});
         return;
     }
     // A sent address or card to save (#149).
@@ -987,7 +987,7 @@ void BrowserWindow::RefreshNoticeBar()
         };
         fNoticeBar->SetNotice("This form would be sent to " + DisplayText(tab->insecureFormHost, 80)
             + " without encryption (http): others on the network could read what you entered.",
-            {{"Send Anyway", answer(true)}, {"Don't Send", answer(false)}});
+            {{"Send anyway", answer(true)}, {"Don't send", answer(false)}});
         return;
     }
     if (!tab->insecureDownloadURL.empty()) {
@@ -999,7 +999,7 @@ void BrowserWindow::RefreshNoticeBar()
         fNoticeBar->SetNotice("Summit stopped the insecure download of " + DisplayText(tab->insecureDownloadName, 80)
             + " from " + DisplayText(HostOf(tab->insecureDownloadURL), 80)
             + ": this secure page started it over http, where it can be read or changed on the way.",
-            {{"Download Anyway", answer(true)}, {"Close", answer(false)}});
+            {{"Download anyway", answer(true)}, {"Close", answer(false)}});
         return;
     }
     if (!tab->lookAlike.empty()) {
@@ -1032,9 +1032,9 @@ void BrowserWindow::RefreshNoticeBar()
         auto* dismiss = with(kOpenBlockedPopup, tab->id);
         dismiss->AddBool("dismiss", true);
         // One without a web address of its own has nothing to open now.
-        if (tab->blockedPopup.empty()) fNoticeBar->SetNotice(text, {{"Always Allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
-        else fNoticeBar->SetNotice(text, {{"Open Pop-up", with(kOpenBlockedPopup, tab->id)},
-            {"Always Allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
+        if (tab->blockedPopup.empty()) fNoticeBar->SetNotice(text, {{"Always allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
+        else fNoticeBar->SetNotice(text, {{"Open pop-up", with(kOpenBlockedPopup, tab->id)},
+            {"Always allow", with(kAllowSitePopups, tab->id)}, {"Close", dismiss}});
         return;
     }
     // Camera, microphone or screen in use, here or in another tab (#439).
@@ -1108,9 +1108,9 @@ bool BrowserWindow::CaptureNotice(const Tab& selected)
     const bool paused = (!tab->capturingCamera || tab->cameraMuted) && (!tab->capturingMicrophone || tab->microphoneMuted)
         && (!tab->capturingScreen || tab->screenMuted);
     std::vector<std::pair<std::string, BMessage*>> buttons;
-    if (!here) buttons.emplace_back("Show Tab", action("show"));
+    if (!here) buttons.emplace_back("Show tab", action("show"));
     buttons.emplace_back(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause"));
-    buttons.emplace_back(tab->capturingScreen && !tab->capturingCamera && !tab->capturingMicrophone ? "Stop Sharing" : "Stop", action("stop"));
+    buttons.emplace_back(tab->capturingScreen && !tab->capturingCamera && !tab->capturingMicrophone ? "Stop sharing" : "Stop", action("stop"));
     fNoticeBar->SetNotice(text, std::move(buttons));
     return true;
 }
@@ -1222,10 +1222,10 @@ void BrowserWindow::CaptureIconMenu(const BMessage& message)
     menu->AddItem(title);
     menu->AddSeparatorItem();
     menu->AddItem(new BMenuItem(paused ? "Resume" : "Pause", action(paused ? "resume" : "pause")));
-    menu->AddItem(new BMenuItem(kind == BWebKitView::CAPTURE_SCREEN ? "Stop Sharing" : "Stop", action("stop")));
+    menu->AddItem(new BMenuItem(kind == BWebKitView::CAPTURE_SCREEN ? "Stop sharing" : "Stop", action("stop")));
     if (kind != BWebKitView::CAPTURE_SCREEN && !Unrecorded(*tab)) {
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Always Ask on This Site", action("forget")));
+        menu->AddItem(new BMenuItem("Always ask on this site", action("forget")));
     }
     menu->SetTargetForItems(this);
     const BRect frame = button->ConvertToScreen(button->Bounds());
@@ -1503,7 +1503,7 @@ namespace {
 struct SavePageFormat { uint32 format; const char* label; const char* extension; };
 constexpr SavePageFormat kSavePageFormats[] = {
     { B_WEBKIT_PAGE_ARCHIVE, "Web Archive (one file)", ".mhtml" },
-    { B_WEBKIT_PAGE_SOURCE, "Page Source", ".html" },
+    { B_WEBKIT_PAGE_SOURCE, "Page source", ".html" },
     { B_WEBKIT_PAGE_TEXT, "Text", ".txt" },
 };
 const SavePageFormat& SavePageFormatOf(uint32 format)
@@ -1547,7 +1547,7 @@ void BrowserWindow::SavePageAs()
             }
             bar->AddItem(formats);
         }
-        fSavePagePanel->Window()->SetTitle("Save Page As — Summit");
+        fSavePagePanel->Window()->SetTitle("Save page as — Summit");
         fSavePagePanel->Window()->Unlock();
     }
     std::string name = tab->title.empty() ? "page" : tab->title;
@@ -1624,7 +1624,7 @@ void BrowserWindow::InstallWebAppResult(const BMessage& message)
     // The question and the download that follows run on a thread of their
     // own (an alert belongs to the thread that makes it).
     std::thread([text, plan, window = BMessenger(this), directory = fShared->Path().parent_path()] {
-        auto* alert = new BAlert("Install as App — Summit", text.c_str(), "Cancel", "Install", nullptr,
+        auto* alert = new BAlert("Install as app — Summit", text.c_str(), "Cancel", "Install", nullptr,
             B_WIDTH_AS_USUAL, B_INFO_ALERT);
         alert->SetShortcut(0, B_ESCAPE);
         if (alert->Go() != 1) return;
@@ -2255,7 +2255,7 @@ int64 BrowserWindow::GroupTabs(const std::vector<int64>& tabs, int64 group, cons
     std::vector<int64> ids;
     for (const int64 id : tabs) if (FindTabByID(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
     if (ids.empty() || (group && !FindTabGroup(group)) || (inside && !FindTabGroup(inside))) return 0;
-    TabChange change(*this, "Group Tabs");
+    TabChange change(*this, "Group tabs");
     // Pinned tabs are unpinned first, as in Chrome.
     for (const int64 id : ids) {
         if (auto* tab = FindTabByID(id); tab && tab->pinned) {
@@ -2319,7 +2319,7 @@ void BrowserWindow::UngroupTabs(const std::vector<int64>& tabs)
 {
     if (std::none_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.group && std::find(tabs.begin(), tabs.end(), tab.id) != tabs.end(); }))
         return;
-    TabChange change(*this, "Remove from Group");
+    TabChange change(*this, "Remove from group");
     bool changed = false;
     for (const int64 id : tabs) {
         auto* tab = FindTabByID(id);
@@ -2394,7 +2394,7 @@ void BrowserWindow::NewTabInGroup(int64 group)
 
 void BrowserWindow::MoveTabGroup(int64 group, int32 index)
 {
-    NoteTabChange("Move Group");
+    NoteTabChange("Move group");
     std::vector<Tab> moving;
     for (size_t i = 0; i < fTabs.size();) {
         if (InGroup(fTabs[i], group)) { moving.push_back(std::move(fTabs[i])); fTabs.erase(fTabs.begin() + i); }
@@ -2443,7 +2443,7 @@ void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    menu->AddItem(action("Name Group…", "rename"));
+    menu->AddItem(action("Name group…", "rename"));
     auto* colors = new BMenu("Color");
     for (const auto& color : kGroupColors) {
         auto* invocation = new BMessage(kTabGroupAction);
@@ -2456,20 +2456,20 @@ void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
     }
     colors->SetTargetForItems(this);
     menu->AddItem(colors);
-    menu->AddItem(action(group->collapsed ? "Expand Group" : "Collapse Group", "collapse"));
-    menu->AddItem(action("Show Tabs…", "list"));
+    menu->AddItem(action(group->collapsed ? "Expand group" : "Collapse group", "collapse"));
+    menu->AddItem(action("Show tabs…", "list"));
     menu->AddSeparatorItem();
-    menu->AddItem(action("New Tab in Group", "newtab"));
-    auto* sort = new BMenu("Sort Tabs");
-    sort->AddItem(action("By Site", "sort-site"));
-    sort->AddItem(action("By Title", "sort-title"));
+    menu->AddItem(action("New tab in group", "newtab"));
+    auto* sort = new BMenu("Sort tabs");
+    sort->AddItem(action("By site", "sort-site"));
+    sort->AddItem(action("By title", "sort-title"));
     sort->SetTargetForItems(this);
     auto* sortItem = new BMenuItem(sort);
     sortItem->SetEnabled(std::count_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.group == id; }) > 1);
     menu->AddItem(sortItem);
     // Groups in groups (#736).
     const auto nested = CoreGroups();
-    auto* into = new BMenu("Move Group Into");
+    auto* into = new BMenu("Move group into");
     for (const auto& other : fTabGroups) {
         if (other.id == group->parent || !groups::CanMove(nested, id, other.id)) continue;
         auto* invocation = new BMessage(kTabGroupAction);
@@ -2485,15 +2485,15 @@ void BrowserWindow::FillTabGroupMenu(BMenu* menu, int64 id)
     if (const auto* around = FindTabGroup(group->parent)) {
         BString name(around->title.c_str());
         be_plain_font->TruncateString(&name, B_TRUNCATE_END, 20 * be_plain_font->Size());
-        const std::string label = around->title.empty() ? std::string("Move Out of Its Group") : std::string("Move Out of “") + name.String() + "”";
+        const std::string label = around->title.empty() ? std::string("Move out of its group") : std::string("Move out of “") + name.String() + "”";
         auto* out = action(label.c_str(), "put");
         out->Message()->AddInt64("into", around->parent);
         menu->AddItem(out);
     }
-    menu->AddItem(action("Unload Tabs", "unload"));
+    menu->AddItem(action("Unload tabs", "unload"));
     menu->AddSeparatorItem();
     menu->AddItem(action("Ungroup", "ungroup"));
-    menu->AddItem(action("Close Group", "close"));
+    menu->AddItem(action("Close group", "close"));
     menu->SetTargetForItems(this);
 }
 
@@ -2526,12 +2526,12 @@ void BrowserWindow::TabGroupMessage(const BMessage& message)
         BMessage answer(kTabGroupAction);
         answer.AddInt64("group", id);
         answer.AddString("action", "title");
-        AskForName("Name Group", group->title.empty() ? SuggestedGroupName(tabs) : group->title, answer);
+        AskForName("Name group", group->title.empty() ? SuggestedGroupName(tabs) : group->title, answer);
     }
-    else if (action == "title") { NoteTabChange("Name Group"); group->title = message.GetString("title", ""); TabGroupsChanged(); }
+    else if (action == "title") { NoteTabChange("Name group"); group->title = message.GetString("title", ""); TabGroupsChanged(); }
     else if (action == "color") {
         const std::string color = message.GetString("color", "");
-        if (IsGroupColor(color)) { NoteTabChange("Color Group"); group->color = color; TabGroupsChanged(); }
+        if (IsGroupColor(color)) { NoteTabChange("Color group"); group->color = color; TabGroupsChanged(); }
     } else if (action == "collapse") { group->collapsed = !group->collapsed; TabGroupsChanged(); }
     else if (action == "newtab") NewTabInGroup(id);
     else if (action == "unload") UnloadTabGroup(id);

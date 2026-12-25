@@ -51,7 +51,7 @@ struct Question {
 class SecretWindow final : public BWindow {
 public:
     SecretWindow(const std::string& browser, bool again, std::shared_ptr<Question> question)
-        : BWindow(BRect(0, 0, 380, 120), "Primary Password", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 380, 120), "Primary password", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
               B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fQuestion(std::move(question))
     {
@@ -66,7 +66,7 @@ public:
             .Add(fText)
             .AddGroup(B_HORIZONTAL)
                 .AddGlue()
-                .Add(new BButton("import-primary-cancel", "Leave Passwords Out", new BMessage(B_QUIT_REQUESTED)))
+                .Add(new BButton("import-primary-cancel", "Leave passwords out", new BMessage(B_QUIT_REQUESTED)))
                 .Add(give)
             .End();
         give->MakeDefault(true);
@@ -160,7 +160,7 @@ std::string PutCookies(std::vector<importing::Cookie>& cookies, const WithOrdina
     const sem_id answered = writer->answered;
     if (writer->Lock()) writer->Quit();
     delete_sem(answered);
-    if (!ok && !asked) return "The cookies were left out: choose Import from Another Browser in an ordinary window that shows a page.";
+    if (!ok && !asked) return "The cookies were left out: choose Import from another browser in an ordinary window that shows a page.";
     std::string text = "Added " + Counted(added, "cookie", "cookies") + ".";
     if (kept) text += " " + Counted(kept, "was", "were") + " there already and stayed.";
     if (!ok) text += " Some of them were not accepted.";
@@ -232,7 +232,7 @@ std::string OpenWindows(const std::vector<importing::Window>& windows, const BMe
 class ImportWindow final : public BWindow {
 public:
     ImportWindow(std::shared_ptr<SharedProfile> shared, BRect owner, WithOrdinaryStore withStore)
-        : BWindow(BRect(0, 0, 480, 420), "Import from Another Browser", B_TITLED_WINDOW,
+        : BWindow(BRect(0, 0, 480, 420), "Import from another browser", B_TITLED_WINDOW,
               B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fShared(std::move(shared)), fWithStore(std::move(withStore)), fSources(importing::FindSources())
     {

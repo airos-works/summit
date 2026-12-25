@@ -80,7 +80,7 @@ int32 PanelIndex(const char* name)
 
 std::string TitleFor(const std::string& page)
 {
-    return page.empty() ? std::string("Developer Tools") : "Developer Tools — " + page;
+    return page.empty() ? std::string("Developer tools") : "Developer tools — " + page;
 }
 
 // An image an extension gave (devtools.panels.create's icon, a button's):
@@ -180,16 +180,16 @@ DevToolsWindow::DevToolsWindow(BMessenger owner, int64 tab, const std::string& p
     add(fStorage, "Storage");
     add(fSources, "Sources");
     add(fPerformance, "Performance");
-    fDockButton = new BButton("dock", "Dock Below", DockMessage(0));
+    fDockButton = new BButton("dock", "Dock below", DockMessage(0));
     fDockButton->SetToolTip("Show the tools under the page in the browser window");
-    fDockRightButton = new BButton("dock-right", "Dock Right", DockMessage(1));
+    fDockRightButton = new BButton("dock-right", "Dock right", DockMessage(1));
     fDockRightButton->SetToolTip("Show the tools beside the page in the browser window");
     fUndockButton = new BButton("undock", "Undock", DockMessage(-1));
     fUndockButton->SetToolTip("Show the tools in a window of their own");
     fUndockButton->SetEnabled(false);
     // The page at a phone's or tablet's size in its browser window (#155);
     // pressed while the tab is in the mode.
-    fResponsiveButton = new BButton("responsive", "Responsive Design Mode", new BMessage(kResponsiveDesign));
+    fResponsiveButton = new BButton("responsive", "Responsive design mode", new BMessage(kResponsiveDesign));
     fResponsiveButton->SetBehavior(BButton::B_TOGGLE_BEHAVIOR);
     fResponsiveButton->SetToolTip("Show the page at a phone's, tablet's or chosen size");
     // The shown extension panel's bar: its search field and buttons.

@@ -198,6 +198,17 @@ page is there.
   Escape to cancel. The order resets on restart. This setting starts off
   and leaves the numbered shortcuts and the visible tab order alone.
 
+## Words in menus and buttons (#1049)
+
+On air/OS and Haiku names of commands, buttons and windows are in sentence
+case ("Close other tabs", "Save as PDF"), as the system's own programs have
+them, and the window with the browser's choices is Settings (Command+,). The
+other platforms keep their own ways: these documents use the shared names,
+"Preferences" and "Close Other Tabs". Names that come from `src/core` for all
+platforms go through `src/core/Wording.h` (`SUMMIT_SETTINGS`,
+`PlatformCase()`); pages Summit makes, such as the history, are the same
+everywhere.
+
 ## The tabs and the bookmarks bar with the keyboard (#1049)
 
 On air/OS. F6 takes the keyboard from the address field to the tabs, the

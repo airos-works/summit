@@ -271,7 +271,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
             std::string opened;
             if (privateWindow) {
                 if (!McpPrivateWindowsAllowed())
-                    throw ToolError("private windows are not open to MCP clients (Preferences › Developer)");
+                    throw ToolError("private windows are not open to MCP clients (Settings › Developer)");
                 BMessage request(kNewWindow);
                 request.AddString("url", privacytest::kPage);
                 request.AddBool("private", true);
@@ -343,7 +343,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         [](const Json& arguments) {
             const std::string kind = mcp::HasArgument(arguments, "kind") ? mcp::StringArgument(arguments, "kind") : "normal";
             if (kind != "normal" && !McpPrivateWindowsAllowed())
-                throw ToolError("private and Tor windows are not open to MCP clients (Preferences › Developer)");
+                throw ToolError("private and Tor windows are not open to MCP clients (Settings › Developer)");
             BMessage request(kNewWindow);
             if (mcp::HasArgument(arguments, "url")) request.AddString("url", mcp::StringArgument(arguments, "url").c_str());
             request.AddBool("private", kind != "normal");
@@ -353,8 +353,8 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         }, false});
 
     server.Add({"tor",
-        "Tor windows (#330): new_circuit gives the tab's site new Tor circuits and reloads it (File › New Tor Connection "
-        "for This Site). Tor's state is in each Tor window's torState (tabs tool).",
+        "Tor windows (#330): new_circuit gives the tab's site new Tor circuits and reloads it (File › New Tor connection "
+        "for this site). Tor's state is in each Tor window's torState (tabs tool).",
         Schema().Enum("action", "What to do", {"new_circuit"}, true).String("tab", kTabArgument),
         [](const Json& arguments) {
             return ToolResult::Data(AskTab(McpResolveTab(arguments), {{"action", "new_tor_circuit"}}));
@@ -370,7 +370,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
 
     server.Add({"tab_control",
         "Acts on a tab: reload, stop, back, forward, select (activate=true also raises the window), close, zoom "
-        "(factor 0.25-5), devtools (opens Summit's Developer Tools window for it, panel elements, network, console or storage). "
+        "(factor 0.25-5), devtools (opens Summit's developer tools window for it, panel elements, network, console or storage). "
         "Tab tiling (Split View, up to 4 x 4): tile (puts the tab beside the tab with, on side left, right, top or bottom), "
         "join (as dropping the tab onto the tab with in the tab strip: into its tiling, a grid from four tiles), "
         "strip_drag (testing: drags the tab in the tab strip to share 0-1 of the way along the tab with and drops it; hold keeps "
@@ -618,7 +618,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         "The downloads panel's list (this and earlier sessions, private windows' too): id, state (active, paused, "
         "succeeded, failed, cancelled), addresses, file, bytes, whether a partial file is kept and the download can "
         "resume, and the panel's status line. do=start downloads url in the front window; pause, resume, cancel, "
-        "retry and remove act on the download id as the panel's buttons do; clear is Clear List.",
+        "retry and remove act on the download id as the panel's buttons do; clear is Clear list.",
         Schema().Enum("do", "list (default), start, pause, resume, cancel, retry, remove or clear",
             {"list", "start", "pause", "resume", "cancel", "retry", "remove", "clear"})
             .Integer("id", "For pause, resume, cancel, retry and remove: the download's id from list")
@@ -630,7 +630,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         }, false});
     server.Add({"bookmarks",
         "The bookmarks as a tree: the bookmarks bar and Other Bookmarks with their folders, each node with its id. "
-        "action=import reads path as File › Import Bookmarks and History does (WebPositive's Bookmarks folder, an "
+        "action=import reads path as File › Import bookmarks and history does (WebPositive's Bookmarks folder, an "
         "exported bookmarks HTML file, Chrome's Bookmarks file, Firefox's places.sqlite) into \"Imported from …\"; "
         "action=export writes every bookmark to path as bookmarks HTML.",
         Schema().Enum("action", "list (default), import or export", {"list", "import", "export"})
@@ -732,9 +732,9 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
     server.Add({"preferences",
         "Summit's settings as the profile keeps them (home page, search engine, session restore, appearance, "
         "site permissions, cross-site tracking prevention and its exceptions, link handlers, trusted certificates; "
-        "the MCP server's port). show=true also opens the Preferences window (tab: general, browsing, privacy, data, "
+        "the MCP server's port). show=true also opens the Settings window (tab: general, browsing, privacy, data, "
         "sites, links, developer, autofill, security or shortcuts).",
-        Schema().Boolean("show", "Open the Preferences window").Enum("tab", "Which tab to show",
+        Schema().Boolean("show", "Open the Settings window").Enum("tab", "Which tab to show",
             {"general", "browsing", "privacy", "data", "sites", "links", "developer", "autofill", "security", "shortcuts"}),
         [context](const Json& arguments) {
             if (mcp::BooleanArgument(arguments, "show", false)) {
@@ -771,7 +771,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         }, false});
 
     server.Add({"updates",
-        "Summit's own updates (File › Check for Updates…): the build that runs (its summit and summit_webkit "
+        "Summit's own updates (File › Check for updates…): the build that runs (its summit and summit_webkit "
         "packages and commit, or why it cannot update itself), the release it updates from, the daily check, the "
         "last check's result and the update window (phase, status, progress). do=check checks now as the menu "
         "does (the Checking for updates window, then the update window for a newer build); install, later and "
@@ -784,7 +784,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         }, false});
 
     server.Add({"clear_data",
-        "Clear the profile's data as Preferences › History and Data does, for all time: history (with form history "
+        "Clear the profile's data as Settings › History and data does, for all time: history (with form history "
         "and favicons), site_data (cookies, storage, IndexedDB, service workers, form history, tracking records; the "
         "profile's and every container's) and cache. Returns at once; pending counts site data and cache removals "
         "still running (call again with no what until it is 0).",

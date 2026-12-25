@@ -126,7 +126,7 @@ void BrowserWindow::ShowResponsiveDesign()
         else if (!active && !fResponsiveBar->IsHidden(fResponsiveBar)) fResponsiveBar->Hide();
     }
     if (fResponsiveItem)
-        fResponsiveItem->SetLabel(active ? "Exit Responsive Design Mode" : "Enter Responsive Design Mode");
+        fResponsiveItem->SetLabel(active ? "Exit responsive design mode" : "Enter responsive design mode");
     // A neutral background around the page, and the pages' own colour back
     // after: it shows only while a page is resized.
     if (active && !fPagesColor) {

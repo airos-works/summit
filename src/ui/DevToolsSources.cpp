@@ -145,9 +145,9 @@ SourcesPanel::SourcesPanel(Session& session, DevToolsHost& host)
 {
     fPauseResume = new BButton("pause", "Pause", new BMessage(kPauseResume));
     fPauseResume->SetToolTip("Pause the page's script where it is, or let it run on");
-    fStepOver = new BButton("step-over", "Step Over", new BMessage(kStepOver));
-    fStepInto = new BButton("step-into", "Step Into", new BMessage(kStepInto));
-    fStepOut = new BButton("step-out", "Step Out", new BMessage(kStepOut));
+    fStepOver = new BButton("step-over", "Step over", new BMessage(kStepOver));
+    fStepInto = new BButton("step-into", "Step into", new BMessage(kStepInto));
+    fStepOut = new BButton("step-out", "Step out", new BMessage(kStepOut));
     fContentScripts = new BCheckBox("content-scripts", "Extension scripts", new BMessage(kContentScriptsChanged));
     fContentScripts->SetToolTip("List the scripts extensions and the browser add to pages");
     fPrettyPrint = new BCheckBox("pretty-print", "Pretty print", new BMessage(kPrettyChanged));

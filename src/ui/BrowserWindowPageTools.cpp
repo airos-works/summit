@@ -27,7 +27,7 @@ namespace {
 class SearchButtonWindow final : public BWindow {
 public:
     explicit SearchButtonWindow(BWindow* owner)
-        : BWindow(BRect(0, 0, 60, 24), "Search Selected Text", B_NO_BORDER_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 60, 24), "Search selected text", B_NO_BORDER_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
             B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_AVOID_FRONT | B_AVOID_FOCUS
                 | B_WILL_ACCEPT_FIRST_CLICK | B_AUTO_UPDATE_SIZE_LIMITS)
     {

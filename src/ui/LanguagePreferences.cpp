@@ -41,12 +41,12 @@ BStringView* Hint(const char* name, const char* text)
 // Adds a rule from a menu of the languages.
 class AddRuleButton final : public BButton {
 public:
-    explicit AddRuleButton(BHandler* target) : BButton("add-rule", "Add Rule…", nullptr), fTarget(target) {}
+    explicit AddRuleButton(BHandler* target) : BButton("add-rule", "Add rule…", nullptr), fTarget(target) {}
     void MouseDown(BPoint) override
     {
         if (!IsEnabled()) return;
         auto* menu = new BPopUpMenu("add-rule", false, false);
-        for (const auto& [kind, label] : {std::pair {"always", "Always Translate"}, std::pair {"never", "Never Translate"}}) {
+        for (const auto& [kind, label] : {std::pair {"always", "Always translate"}, std::pair {"never", "Never translate"}}) {
             auto* languages = new BMenu(label);
             for (const auto& code : TranslationLanguages()) {
                 auto* message = new BMessage(kAddRule);

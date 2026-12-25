@@ -119,7 +119,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     // Private and Tor windows only with Preferences › Developer's "Also in
     // private and Tor windows" (#488).
     if (fPrivate && !McpPrivateWindowsAllowed())
-        return fail("private and Tor windows are not open to MCP clients (Preferences › Developer)");
+        return fail("private and Tor windows are not open to MCP clients (Settings › Developer)");
     const std::string action = request.value("action", "");
     const int64 tabID = request.value("tab", int64(0));
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
@@ -127,7 +127,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     // An off-the-record visit's tab (#345) is a private window's for MCP.
     const bool hideOffTheRecord = !McpPrivateWindowsAllowed();
     if (tab && tab->offTheRecord && hideOffTheRecord && action != "summary" && action != "tabs")
-        return fail("off-the-record tabs are not open to MCP clients (Preferences › Developer)");
+        return fail("off-the-record tabs are not open to MCP clients (Settings › Developer)");
     if (action == "summary") {
         json ids = json::array();
         for (const auto& item : fTabs) ids.push_back(item.id);
@@ -418,7 +418,7 @@ std::string BrowserWindow::McpRequest(const std::string& text)
     if (action == "sidebar_drag") {
         // Testing the tab sidebar: its edge pressed and dragged across by
         // position pixels, synthesized as app_server delivers it.
-        if (!fTabStrip->Vertical()) return fail("the tabs are not in the sidebar (View › Vertical Tabs)");
+        if (!fTabStrip->Vertical()) return fail("the tabs are not in the sidebar (View › Vertical tabs)");
         const BRect bounds = fTabStrip->Bounds();
         const BPoint start(bounds.right - 1, std::floor((bounds.top + bounds.bottom) / 2));
         const BPoint end = start + BPoint(request.value("position", 0.0f), 0);
@@ -670,12 +670,12 @@ bool BrowserWindow::McpIsolated(BMessage* message)
     if (!request.is_object() || request.value("action", "") != "isolated") return false;
     auto fail = [message](const std::string& error) { McpReply(message, json{{"error", error}}); return true; };
     if (fPrivate && !McpPrivateWindowsAllowed())
-        return fail("private and Tor windows are not open to MCP clients (Preferences › Developer)");
+        return fail("private and Tor windows are not open to MCP clients (Settings › Developer)");
     const int64 tabID = request.value("tab", int64(0));
     Tab* tab = tabID ? FindTabByID(tabID) : ActiveTab();
     if (!tab) return fail("This window has no tab " + std::to_string(tabID));
     if (tab->offTheRecord && !McpPrivateWindowsAllowed())
-        return fail("off-the-record tabs are not open to MCP clients (Preferences › Developer)");
+        return fail("off-the-record tabs are not open to MCP clients (Settings › Developer)");
     if (!tab->view || tab->errorView || tab->safetyView || !AgentPage(tab->url))
         return fail("The tab shows no web page (an error, a Summit page or an unloaded tab): open or reload one");
     if (fMcpIsolated.size() >= kMcpIsolatedMost) return fail("Too many page scripts are waiting in this window");

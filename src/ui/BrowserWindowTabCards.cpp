@@ -112,7 +112,7 @@ void BrowserWindow::ShowTabCard(int64 id, bool focus)
     info.id = id;
     info.title = TabListTitle(*tab);
     info.address = DisplayURL(tab->ShownURL());
-    if (info.title.empty()) info.title = info.address.empty() ? "New Tab" : info.address;
+    if (info.title.empty()) info.title = info.address.empty() ? "New tab" : info.address;
     // The page itself is on the screen: no picture of it.
     if (!TabOnScreen(id)) {
         info.picture = TabPicture(*tab);
@@ -250,7 +250,7 @@ void BrowserWindow::ShowTabSwitcher()
         const auto* tab = FindTabByID(id);
         if (!tab) continue;
         std::string title = TabListTitle(*tab);
-        if (title.empty()) title = tab->ShownURL().empty() ? "New Tab" : DisplayURL(tab->ShownURL());
+        if (title.empty()) title = tab->ShownURL().empty() ? "New tab" : DisplayURL(tab->ShownURL());
         cards.push_back({ id, std::move(title), tab->ShownURL().starts_with("file:") ? "File" : AddressHost(tab->ShownURL()), TabListIcon(*tab), TabPicture(*tab) });
         // The page on the screen, and pages opened behind it, have none yet.
         if (!cards.back().picture && cards.size() <= 18 && tab->pictureAsked != tab->url) RequestTabPicture(id);

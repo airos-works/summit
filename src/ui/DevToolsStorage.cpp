@@ -99,7 +99,7 @@ StoragePanel::StoragePanel(Session& session, DevToolsHost& host)
     fRefresh->SetToolTip("Read the selected storage from the page again");
     fDelete = new BButton("delete", "Delete", new BMessage(kDelete));
     fDelete->SetToolTip("Delete the selected item or cookie");
-    fClear = new BButton("clear", "Clear All", new BMessage(kClearArea));
+    fClear = new BButton("clear", "Clear all", new BMessage(kClearArea));
     fClear->SetToolTip("Delete every item of this storage, or every cookie listed");
     fFilter = new BTextControl("filter", "Filter:", "", nullptr);
     fFilter->SetModificationMessage(new BMessage(kFilterItems));
@@ -125,7 +125,7 @@ StoragePanel::StoragePanel(Session& session, DevToolsHost& host)
     fCookies->AddColumn(new BStringColumn("HttpOnly", 70, 30, 200, B_TRUNCATE_END, B_ALIGN_CENTER), kCookieHttpOnly);
     fCookies->AddColumn(new BStringColumn("Secure", 60, 30, 200, B_TRUNCATE_END, B_ALIGN_CENTER), kCookieSecure);
     fCookies->AddColumn(new BStringColumn("SameSite", 70, 30, 200, B_TRUNCATE_END), kCookieSameSite);
-    fCookies->AddColumn(new BStringColumn("Partition Key", 180, 60, 2000, B_TRUNCATE_MIDDLE), kCookiePartition);
+    fCookies->AddColumn(new BStringColumn("Partition key", 180, 60, 2000, B_TRUNCATE_MIDDLE), kCookiePartition);
     for (auto* list : {fItems, fCookies}) {
         list->SetSelectionMode(B_SINGLE_SELECTION_LIST);
         list->SetSelectionMessage(new BMessage(kItemSelected));
@@ -150,7 +150,7 @@ StoragePanel::StoragePanel(Session& session, DevToolsHost& host)
     fKey->TextView()->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
     fNewValue = new BTextControl("new-value", "Value:", "", new BMessage(kSaveItem));
     fNewValue->TextView()->SetExplicitMinSize(BSize(200, B_SIZE_UNSET));
-    fSave = new BButton("save", "Save Item", new BMessage(kSaveItem));
+    fSave = new BButton("save", "Save item", new BMessage(kSaveItem));
     fSave->SetToolTip("Set the key to the value in the page's storage (a new key adds an item)");
     fEditor = new BGroupView(B_HORIZONTAL, 8);
     BLayoutBuilder::Group<>(static_cast<BGroupView*>(fEditor))
@@ -243,7 +243,7 @@ void StoragePanel::RebuildAreas()
     for (auto* item : old) delete item;
     AreaItem* selected = nullptr;
     for (const auto kind : {StorageKind::Local, StorageKind::Session}) {
-        auto* title = new AreaItem(kind == StorageKind::Local ? "Local Storage" : "Session Storage", kind, { }, false);
+        auto* title = new AreaItem(kind == StorageKind::Local ? "Local storage" : "Session storage", kind, { }, false);
         title->SetExpanded(true);
         fAreas->AddItem(title);
         // Appended at the next level they are the title's, in the page's order.
@@ -275,7 +275,7 @@ void StoragePanel::RebuildAreas()
     }
     // Cache Storage: of each origin of the page's frames, read in a frame of
     // it (Session::LoadStorage).
-    auto* caches = new AreaItem("Cache Storage", StorageKind::CacheStorage, { }, false);
+    auto* caches = new AreaItem("Cache storage", StorageKind::CacheStorage, { }, false);
     caches->SetExpanded(true);
     fAreas->AddItem(caches);
     for (const auto& origin : origins) {
@@ -442,7 +442,7 @@ void StoragePanel::Fill()
     fTables->SetVisibleItem(static_cast<int32>(!fHasArea ? 2 : cookies ? kTableCookies : kTableItems));
     // Cookies are edited by name and value too.
     fKey->SetLabel(cookies ? "Name:" : "Key:");
-    fSave->SetLabel(cookies ? "Save Cookie" : "Save Item");
+    fSave->SetLabel(cookies ? "Save cookie" : "Save item");
     // An object store's entries are read, and cleared as a whole; cached
     // responses are read and deleted.
     const bool cached = fHasArea && fKind == StorageKind::CacheStorage;

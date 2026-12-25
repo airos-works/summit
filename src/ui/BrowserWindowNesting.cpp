@@ -92,7 +92,7 @@ void BrowserWindow::PutTabGroup(int64 id, int64 into)
 {
     auto* group = FindTabGroup(id);
     if (!group || group->parent == into || !groups::CanMove(CoreGroups(), id, into)) return;
-    TabChange change(*this, into ? "Move Group" : "Move Group Out");
+    TabChange change(*this, into ? "Move group" : "Move group out");
     // After the last tab of the group it goes into, or of the one it leaves.
     const int64 beside = into ? into : groups::Path(CoreGroups(), id).front();
     std::vector<Tab> moving, rest;
@@ -141,7 +141,7 @@ void BrowserWindow::SortTabGroup(int64 id, TabSort by)
     std::vector<int64> moved;
     for (size_t i = 0; i < order.size(); ++i) if (order[i] != fTabs[i].id) moved.push_back(order[i]);
     if (moved.empty()) return;
-    TabChange change(*this, "Sort Group");
+    TabChange change(*this, "Sort group");
     std::vector<Tab> sorted;
     for (const int64 tabID : order)
         sorted.push_back(std::move(*std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == tabID; })));
@@ -219,7 +219,7 @@ void BrowserWindow::PutInPinFolder(int64 id, int64 folder)
 {
     const auto* tab = FindTabByID(id);
     if (!tab || !tab->pinned || (folder && (tab->pinFolder == folder || !FindPinFolder(folder)))) return;
-    TabChange change(*this, "Move to Folder");
+    TabChange change(*this, "Move to folder");
     if (!folder) {
         folder = NewPinFolderID();
         fPinFolders.push_back({ folder, "", "", "" });
@@ -338,10 +338,10 @@ void BrowserWindow::FillPinFolderMenu(BMenu* menu, int64 folder)
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    menu->AddItem(action("Show Tabs…", "list"));
-    menu->AddItem(action("Name Folder…", "rename"));
+    menu->AddItem(action("Show tabs…", "list"));
+    menu->AddItem(action("Name folder…", "rename"));
     menu->AddSeparatorItem();
-    menu->AddItem(action("Remove Folder", "remove"));
+    menu->AddItem(action("Remove folder", "remove"));
     menu->SetTargetForItems(this);
 }
 
@@ -354,8 +354,8 @@ void BrowserWindow::AddPinFolderItems(BMenu* menu, const Tab& tab)
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    auto* move = new BMenu("Move to Folder");
-    move->AddItem(action("New Folder", "new", 0));
+    auto* move = new BMenu("Move to folder");
+    move->AddItem(action("New folder", "new", 0));
     bool separated = false;
     for (const auto& folder : fPinFolders) {
         if (folder.id == tab.pinFolder) continue;
@@ -365,9 +365,9 @@ void BrowserWindow::AddPinFolderItems(BMenu* menu, const Tab& tab)
     move->SetTargetForItems(this);
     menu->AddItem(move);
     if (!tab.pinFolder) return;
-    menu->AddItem(action("Remove from Folder", "take", tab.pinFolder));
+    menu->AddItem(action("Remove from folder", "take", tab.pinFolder));
     // What the folder's tile has, for the keyboard.
-    auto* folder = new BMenu("Pinned Folder");
+    auto* folder = new BMenu("Pinned folder");
     FillPinFolderMenu(folder, tab.pinFolder);
     menu->AddItem(folder);
 }
@@ -400,7 +400,7 @@ void BrowserWindow::PinFolderMessage(const BMessage& message)
     if (action == "new" || action == "add") { PutInPinFolder(id, action == "new" ? 0 : folderID); return; }
     if (action == "take") {
         if (auto* tab = FindTabByID(id); tab && tab->pinFolder) {
-            TabChange change(*this, "Remove from Folder");
+            TabChange change(*this, "Remove from folder");
             tab->pinFolder = 0;
             PinFoldersChanged();
         }
@@ -413,13 +413,13 @@ void BrowserWindow::PinFolderMessage(const BMessage& message)
         BMessage answer(kPinFolderAction);
         answer.AddInt64("folder", folderID);
         answer.AddString("action", "title");
-        AskForName("Name Folder", folder->title, answer);
+        AskForName("Name folder", folder->title, answer);
     } else if (action == "title") {
-        TabChange change(*this, "Name Folder");
+        TabChange change(*this, "Name folder");
         folder->title = CleanTabName(message.GetString("title", ""));
         PinFoldersChanged();
     } else if (action == "remove") {
-        TabChange change(*this, "Remove Folder");
+        TabChange change(*this, "Remove folder");
         for (auto& tab : fTabs) if (tab.pinFolder == folderID) tab.pinFolder = 0;
         PinFoldersChanged();
     }
@@ -480,7 +480,7 @@ void BrowserWindow::ShowGroupPanel(int64 group, int64 folder, bool focus)
     for (const auto& tab : fTabs) {
         if (group ? !InGroup(tab, group) : !folder || tab.pinFolder != folder) continue;
         std::string title = TabListTitle(tab);
-        if (title.empty()) title = tab.ShownURL().empty() ? "New Tab" : DisplayURL(tab.ShownURL());
+        if (title.empty()) title = tab.ShownURL().empty() ? "New tab" : DisplayURL(tab.ShownURL());
         tabs.push_back({ tab.id, std::move(title), tab.ShownURL(), TabListIcon(tab), !tab.deferredURL.empty() });
     }
     if (tabs.empty() || IsClosing() || fLocked || fMobile) { CloseGroupPanel(); return; }

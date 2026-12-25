@@ -352,7 +352,7 @@ private:
 class ProfileEditor final : public BWindow {
 public:
     ProfileEditor(BWindow* owner, BMessenger target, const std::string& id, const std::string& name, const std::string& color)
-        : BWindow(BRect(0, 0, 360, 120), id.empty() ? "New Profile" : "Edit Profile", B_TITLED_WINDOW_LOOK,
+        : BWindow(BRect(0, 0, 360, 120), id.empty() ? "New profile" : "Edit profile", B_TITLED_WINDOW_LOOK,
               B_MODAL_SUBSET_WINDOW_FEEL, B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS
               | B_CLOSE_ON_ESCAPE),
           fTarget(target), fID(id), fColor(color)
@@ -448,9 +448,9 @@ ProfilesPreferences::ProfilesPreferences() : BGroupView("Profiles", B_VERTICAL, 
     fList->SetInvocationMessage(new BMessage(kOpen));
     auto* scroll = new BScrollView("profiles-scroll", fList, 0, false, true);
     scroll->SetExplicitMinSize(BSize(320, 150));
-    auto* add = new BButton("profile-add", "New Profile…", new BMessage(kAdd));
+    auto* add = new BButton("profile-add", "New profile…", new BMessage(kAdd));
     fEdit = new BButton("profile-edit", "Edit…", new BMessage(kEditSelected));
-    fOpen = new BButton("profile-open", "Open Window", new BMessage(kOpen));
+    fOpen = new BButton("profile-open", "Open window", new BMessage(kOpen));
     fDelete = new BButton("profile-delete", "Delete…", new BMessage(kDelete));
     fStatus = Hint("profiles-status", "");
     BLayoutBuilder::Group<>(this)
@@ -458,7 +458,7 @@ ProfilesPreferences::ProfilesPreferences() : BGroupView("Profiles", B_VERTICAL, 
         .Add(title)
         .Add(Hint("profiles-hint-1", "Each profile has its own history, bookmarks, cookies, website data,"))
         .Add(Hint("profiles-hint-2", "extensions and settings. Its windows show its name and colour."))
-        .Add(Hint("profiles-hint-3", "File › New Window in Profile opens one."))
+        .Add(Hint("profiles-hint-3", "File › New window in profile opens one."))
         .Add(scroll, 1)
         .AddGroup(B_HORIZONTAL, 8)
             .Add(add)
@@ -549,7 +549,7 @@ void ProfilesPreferences::Delete(const std::string& id)
     }
     const std::string question = "Delete the profile “" + entry->name + "”?\n\nIts history, bookmarks, cookies, website "
         "data, extensions and settings go to the Trash.";
-    auto* alert = LossAlert("Delete Profile", question.c_str(), "Delete");
+    auto* alert = LossAlert("Delete profile", question.c_str(), "Delete");
     auto* answer = new BMessage(kDeleteAnswered);
     answer->AddString("id", id.c_str());
     alert->Go(new BInvoker(answer, BMessenger(this)));

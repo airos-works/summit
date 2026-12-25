@@ -77,7 +77,7 @@ BView* BrowserWindow::BuildReplaceBar()
     bar.previous = new BButton("replace-previous", "Previous", new BMessage(kReplacePrevious));
     bar.next = new BButton("replace-next", "Next", new BMessage(kReplaceNext));
     bar.one = new BButton("replace-one", "Replace", new BMessage(kReplaceOne));
-    bar.all = new BButton("replace-all", "Replace All", new BMessage(kReplaceAll));
+    bar.all = new BButton("replace-all", "Replace all", new BMessage(kReplaceAll));
     bar.undo = new BButton("replace-undo", "Undo", new BMessage(kReplaceUndo));
     auto* done = new BButton("replace-done", "Done", new BMessage(kCloseFindReplace));
     // As high as text needs, in the middle of the higher buttons' rows.
@@ -205,7 +205,7 @@ bool BrowserWindow::ReplaceResult(const BMessage& message)
     } else if (result->next == Result::Then::AskWithoutUndo) {
         const std::string question = "This text is so long that replacing with Undo would take about "
             + std::to_string(result->secondsLeft) + " seconds. Replace without Undo instead?";
-        auto* alert = LossAlert("Replace All", question.c_str(), "Keep Undo", "Replace Without Undo");
+        auto* alert = LossAlert("Replace all", question.c_str(), "Keep undo", "Replace without undo");
         auto* reply = new BMessage(kReplaceAnswer);
         reply->AddUInt32("serial", bar.serial);
         alert->Go(new BInvoker(reply, this));

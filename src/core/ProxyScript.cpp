@@ -1,4 +1,5 @@
 #include "ProxyScript.h"
+#include "Wording.h"
 
 namespace summit::network {
 
@@ -24,7 +25,7 @@ ProxyScriptPage ProxyScriptProblem(ProxyScriptFrom from, ProxyScriptFault fault,
     std::string script = "The proxy script ";
     switch (from) {
     case ProxyScriptFrom::System: script += "of " + (name.empty() ? std::string("the system’s settings") : name); break;
-    case ProxyScriptFrom::Preferences: script += "set in Summit’s Preferences"; break;
+    case ProxyScriptFrom::Preferences: script += "set in Summit’s " SUMMIT_SETTINGS; break;
     case ProxyScriptFrom::Extension: script += name.empty() ? std::string("of an extension") : "of the extension “" + name + "”"; break;
     }
     const std::string shown = Shown(address), where = shown.empty() ? "" : ": " + shown;

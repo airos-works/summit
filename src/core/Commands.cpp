@@ -1,13 +1,15 @@
 #include "Commands.h"
 #include "Calculator.h"
 #include "SettingsIndex.h"
+#include "Wording.h"
 #include <algorithm>
 #include <cmath>
 
 namespace summit::commands {
 namespace {
-// Labels as air/OS's menus have them (without "…"); the front ends run their
-// own menu command for each id they support.
+// Labels as the menus have them (without "…"); the front ends run their own
+// menu command for each id they support. On air/OS All() has them in sentence
+// case, as its menus are (#1049).
 const std::vector<Command> kCommands {
     {"new-tab", "New Tab", "open tab", "Mod+T", 0},
     {"new-window", "New Window", "", "Mod+N", 0},
@@ -88,7 +90,7 @@ const std::vector<Command> kCommands {
     {"task-manager", "Task Manager", "processes, memory, cpu, activity monitor", "", 0},
     {"page-tweaks", "Page Tweaks", "site look, custom css, font, dark, sticky header, allow copy, boosts", "", kPage | kNotTor},
     {"lock-private-windows", "Lock Private Windows", "lock private", "", 0},
-    {"preferences", "Preferences", "settings, options", "Mod+,", 0},
+    {"preferences", SUMMIT_SETTINGS, "preferences, settings, options", "Mod+,", 0},
     // Preferences sections (settings search), with what is in them.
     {"settings:general", "General Settings",
         "home page, search engine, default browser, restore session, startup, bookmarks bar, appearance, vertical tabs, updates, bangs", "", 0},
@@ -233,7 +235,24 @@ double Best(std::string_view typed, std::string_view label, std::string_view syn
 }
 }
 
-const std::vector<Command>& All() { return kCommands; }
+const std::vector<Command>& All()
+{
+#if defined(__HAIKU__)
+    static const std::vector<std::string> labels = [] {
+        std::vector<std::string> made;
+        for (const auto& command : kCommands) made.push_back(SentenceCase(command.label));
+        return made;
+    }();
+    static const std::vector<Command> commands = [] {
+        auto made = kCommands;
+        for (size_t i = 0; i < made.size(); ++i) made[i].label = labels[i];
+        return made;
+    }();
+    return commands;
+#else
+    return kCommands;
+#endif
+}
 const std::vector<QuickCreate>& QuickCreates() { return kQuickCreates; }
 
 const std::vector<Command>& Settings()
@@ -256,7 +275,7 @@ const std::vector<Command>& Settings()
 
 const Command* Find(std::string_view id)
 {
-    for (const auto* list : {&kCommands, id.starts_with("setting:") ? &Settings() : nullptr})
+    for (const auto* list : {&All(), id.starts_with("setting:") ? &Settings() : nullptr})
         if (list)
             for (const auto& command : *list)
                 if (command.id == id) return &command;
@@ -353,7 +372,7 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
             if (score >= kWordStartScore)
                 found.push_back({std::string(create.url), std::string(create.label), Suggestion::Kind::QuickCreate, score});
         }
-    for (const auto& command : kCommands) {
+    for (const auto& command : All()) {
         if (!Available(command, where) || (supported && !supported(command.id))) continue;
         double score = Best(typed, command.label, command.synonyms);
         if (score < kMinimumScore) continue;

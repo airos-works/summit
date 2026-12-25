@@ -68,11 +68,11 @@ void BrowserWindow::AddCopyAddressItems(BMenu* menu, const Tab& tab, const std::
         menu->AddItem(new BMenuItem(label, copy));
     };
     const std::string copied = CopiedAddress(url, &tab), clean = LinkPrivacyService::Shared().CleanForSharing(url);
-    item(link ? "Copy Link" : "Copy Page Address", copied);
+    item(link ? "Copy link" : "Copy page address", copied);
     // Without its tracking parameters (#324) while the setting leaves them
     // in, and as it is where the copy is another address.
-    if (copied != clean) item("Copy Clean Link", clean);
-    if (copied != url) item(link ? "Copy Original Link" : "Copy Original Address", url);
+    if (copied != clean) item("Copy clean link", clean);
+    if (copied != url) item(link ? "Copy original link" : "Copy original address", url);
 }
 
 void BrowserWindow::CopyPageLink(uint32 what)
@@ -96,7 +96,7 @@ void BrowserWindow::CopyLinkWithHighlight()
 {
     Tab* tab = ActiveTab();
     if (!tab || !tab->view || !WebAddress(tab->url) || tab->readerActive || tab->errorView || tab->safetyView) {
-        fStatus->SetText("Copy Link with Highlight works on a web page’s own text.");
+        fStatus->SetText("Copy link with highlight works on a web page’s own text.");
         return;
     }
     const auto& script = SelectionLinkScript();

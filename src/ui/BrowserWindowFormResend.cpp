@@ -8,6 +8,7 @@
 
 #include "core/Address.h"
 #include "core/FormResend.h"
+#include "core/Wording.h"
 #include "Messages.h"
 #include "PromptGuard.h"
 
@@ -68,7 +69,7 @@ void BrowserWindow::FormResendRequested(const BMessage& message)
     const auto words = AskToSendFormAgain(url);
     // A page can bring the question up (history.back()): it takes no input in
     // its first moments, and Return and Escape send nothing.
-    auto* alert = new GuardedAlert(words.title.c_str(), (words.title + "\n\n" + words.text).c_str(), words.cancel.c_str(), words.confirm.c_str(),
+    auto* alert = new GuardedAlert(words.title.c_str(), (words.title + "\n\n" + words.text).c_str(), words.cancel.c_str(), PlatformCase(words.confirm).c_str(),
         nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     alert->SetDefaultButton(alert->ButtonAt(0));

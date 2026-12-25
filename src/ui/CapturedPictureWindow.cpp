@@ -95,7 +95,7 @@ private:
 class CapturedPictureWindow final : public BWindow {
 public:
     CapturedPictureWindow(std::unique_ptr<BBitmap> picture, const std::string& name, const BMessenger& target, uint32 done, float room)
-        : BWindow(BRect(0, 0, 100, 60), "Captured Page — Summit", B_TITLED_WINDOW_LOOK, B_NORMAL_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 100, 60), "Captured page — Summit", B_TITLED_WINDOW_LOOK, B_NORMAL_WINDOW_FEEL,
             B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE | B_ASYNCHRONOUS_CONTROLS)
         , fPicture(std::move(picture)), fName(name), fTarget(target), fDone(done)
     {
@@ -162,7 +162,7 @@ public:
             fState->SetText(fPixels.c_str());
             fCopy->SetEnabled(true);
             fSave->SetEnabled(true);
-            auto* alert = new BAlert("Captured Page", error.c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            auto* alert = new BAlert("Captured page", error.c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
             alert->Go(nullptr);
             break;
@@ -235,7 +235,7 @@ private:
                 create_directory(folder.Path(), 0755);
                 fPanel->SetPanelDirectory(folder.Path());
             }
-            fPanel->Window()->SetTitle("Save Captured Page — Summit");
+            fPanel->Window()->SetTitle("Save captured page — Summit");
         }
         fPanel->Show();
     }
@@ -254,7 +254,7 @@ private:
 class CaptureProgressWindow final : public BWindow {
 public:
     CaptureProgressWindow(BWindow* owner, uint32 cancel)
-        : BWindow(BRect(0, 0, 60, 24), "Capturing Page", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 60, 24), "Capturing page", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
             B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_AVOID_FRONT | B_AVOID_FOCUS
                 | B_WILL_ACCEPT_FIRST_CLICK | B_AUTO_UPDATE_SIZE_LIMITS)
     {

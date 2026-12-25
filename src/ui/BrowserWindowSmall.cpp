@@ -93,7 +93,7 @@ void BrowserWindow::SetKeptAbove(bool above)
     if (!fSmall || above == fKeptAbove) return;
     fKeptAbove = above;
     fKeepAboveButton->SetIcon(above ? Icon::PinFilled : Icon::Pin);
-    fKeepAboveButton->SetToolTip(above ? "Don’t Keep Above Other Windows" : "Keep Above Other Windows");
+    fKeepAboveButton->SetToolTip(above ? "Don’t keep above other windows" : "Keep above other windows");
     {
         std::lock_guard lock(sKeptAboveLock);
         const BMessenger self(this);

@@ -87,7 +87,7 @@ public:
         };
         auto* open = canOpen ? button("open", "Open", 2) : nullptr;
         auto buttons = layout.AddStrut(B_USE_SMALL_SPACING).AddGroup(B_HORIZONTAL).AddGlue()
-            .Add(button("cancel", "Cancel", 0)).Add(button("choose", "Choose App…", 1));
+            .Add(button("cancel", "Cancel", 0)).Add(button("choose", "Choose app…", 1));
         // No default button: Return typed into the page does not open it.
         if (open) buttons.Add(open);
         CenterOnScreen();
@@ -255,7 +255,7 @@ void ProtocolHandlers::Confirm()
         text = request.handler.origin + " wants to open " + request.scheme + ": links.\n\n";
         if (Saved(request.scheme)) text += "This replaces your current choice.\n\n";
         text += fPrivate ? "Use this website for links in this private window?"
-            : "Remember this website? You can remove it in Preferences › Link Handlers.";
+            : "Remember this website? You can remove it in Settings › Link handlers.";
     } else {
         const auto source = request.own ? std::string() : ProtocolOrigin(request.source);
         std::vector<std::string> lines;
@@ -277,8 +277,8 @@ void ProtocolHandlers::Confirm()
         return;
     }
     const bool hasApp = !request.handler.target.empty();
-    auto* alert = new GuardedAlert("Open links — Summit", text.c_str(), request.registration ? "Don't Allow" : "Cancel",
-        request.registration ? "Allow" : "Choose App…", !request.registration && hasApp ? "Open" : nullptr,
+    auto* alert = new GuardedAlert("Open links — Summit", text.c_str(), request.registration ? "Don't allow" : "Cancel",
+        request.registration ? "Allow" : "Choose app…", !request.registration && hasApp ? "Open" : nullptr,
         B_WIDTH_AS_USUAL, B_INFO_ALERT);
     alert->SetShortcut(0, B_ESCAPE);
     fAlert = BMessenger(alert);

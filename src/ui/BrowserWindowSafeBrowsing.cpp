@@ -11,6 +11,7 @@
 #include "core/ContentBlockerService.h"
 #include "core/Profile.h"
 #include "core/LoadError.h"
+#include "core/Wording.h"
 #include <Button.h>
 #include <CardLayout.h>
 #include <GroupView.h>
@@ -68,9 +69,9 @@ struct WarningText {
     // The rest of the page: the advice under the explanation, the buttons
     // and the note at the bottom, and its colours.
     std::string advice = "Summit recommends that you go back.";
-    std::string backLabel = "Go Back", visitLabel = "Visit This Site Anyway";
+    std::string backLabel = "Go back", visitLabel = "Visit this site anyway";
     uint32 backWhat = kSafetyGoBack, visitWhat = kSafetyVisit;
-    std::string note = "Checked against block lists kept on this computer (Preferences › Security).";
+    std::string note = "Checked against block lists kept on this computer (Settings › Security).";
     rgb_color background = kWarningBackground, text = kWarningText;
 };
 
@@ -82,24 +83,24 @@ WarningText Describe(const std::string& reason, const std::string& url, bool unr
     const std::string host = LoadFailureHost(url);
     if (reason.starts_with(kBlockedPage)) {
         const auto block = ContentBlockerService::Shared().PageBlockOf(reason.substr(std::strlen(kBlockedPage)));
-        WarningText text { block.dangerous ? "Dangerous Website Warning" : "Blocked Page Warning",
+        WarningText text { block.dangerous ? "Dangerous website warning" : "Blocked page warning",
             ContentBlockerService::PageBlockExplanation(block, host) };
         text.advice = std::string("Summit recommends that you go back. If you visit it anyway, Summit will not stop this site's pages again")
             + (unrecorded ? " until your private windows close." : ".");
-        text.note = "Checked against the filter lists of Preferences › Privacy, kept on this computer.";
+        text.note = "Checked against the filter lists of Settings › Privacy, kept on this computer.";
         return text;
     }
     if (reason.starts_with("request-otr")) {
         // Request-OTR (#345): a question, not a warning: in the system's
         // panel colours, as a Haiku alert, discreet on screen.
-        WarningText text { "Visit Off the Record?", (reason == "request-otr-header" ? host + " asks"
+        WarningText text { "Visit off the record?", (reason == "request-otr-header" ? host + " asks"
             : host + " is on a list of sites that ask") + " to be visited off the record: people may need to keep a "
             "visit to it from someone with access to this computer." };
         text.advice = "Off the record, this tab keeps no history, icons or suggestions of the site, and its cookies "
             "and site data are forgotten when the tab leaves the site or closes. The rest of Summit is not affected.";
-        text.visitLabel = "Visit Off the Record";
+        text.visitLabel = "Visit off the record";
         text.visitWhat = kOtrVisit;
-        text.backLabel = "Visit Normally";
+        text.backLabel = "Visit normally";
         text.backWhat = kOtrNormally;
         text.note = "Off the record is not invisible: your network, employer or internet provider can still see "
             "which sites you visit.";
@@ -113,16 +114,16 @@ WarningText Describe(const std::string& reason, const std::string& url, bool unr
         WarningText text { page.title, page.text };
         text.advice.clear();
         text.note.clear();
-        text.visitLabel = page.confirm;
+        text.visitLabel = PlatformCase(page.confirm);
         text.visitWhat = kSafetySendForm;
         text.background = ui_color(B_PANEL_BACKGROUND_COLOR);
         text.text = ui_color(B_PANEL_TEXT_COLOR);
         return text;
     }
     if (reason == "malware")
-        return {"Dangerous Website Warning", "This address on " + host + " is marked as dangerous. Visiting it "
+        return {"Dangerous website warning", "This address on " + host + " is marked as dangerous. Visiting it "
             "may install programs that steal your information or damage your computer."};
-    return {"Deceptive Website Warning", "This page on " + host + " may impersonate a trusted site to trick you "
+    return {"Deceptive website warning", "This page on " + host + " may impersonate a trusted site to trick you "
         "into giving away your passwords, credit card numbers or other personal information."};
 }
 

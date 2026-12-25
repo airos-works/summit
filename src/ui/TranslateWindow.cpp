@@ -63,7 +63,7 @@ class TranslateWindow final : public BWindow {
 public:
     TranslateWindow(std::shared_ptr<SharedProfile> profile, bool privateBrowsing, bool compact, BPoint where)
         : BWindow(BRect(0, 0, compact ? 440 : 640, compact ? 280 : 560),
-              compact ? "Translation" : (privateBrowsing ? "Translate (Private)" : "Translate"),
+              compact ? "Translation" : (privateBrowsing ? "Translate (private)" : "Translate"),
               B_TITLED_WINDOW_LOOK, compact ? B_FLOATING_APP_WINDOW_FEEL : B_NORMAL_WINDOW_FEEL,
               B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS | (compact ? B_CLOSE_ON_ESCAPE | B_NOT_ZOOMABLE : 0)),
           fProfile(std::move(profile)), fPrivate(privateBrowsing), fCompact(compact)
@@ -76,7 +76,7 @@ public:
         auto* fromMenu = new BPopUpMenu("from");
         auto* detect = new BMessage(kFromChosen);
         detect->AddString("code", "");
-        fromMenu->AddItem(new BMenuItem("Detect Language", detect));
+        fromMenu->AddItem(new BMenuItem("Detect language", detect));
         fromMenu->AddSeparatorItem();
         auto* toMenu = new BPopUpMenu("to");
         for (const auto& code : TranslationLanguages()) {
@@ -135,7 +135,7 @@ public:
             fOpen = new BButton("history-open", "Open", new BMessage(kHistoryOpen));
             fCopyItem = new BButton("history-copy", "Copy", new BMessage(kHistoryCopy));
             fDelete = new BButton("history-delete", "Delete", new BMessage(kHistoryDelete));
-            fClear = new BButton("history-clear", "Clear All", new BMessage(kHistoryClear));
+            fClear = new BButton("history-clear", "Clear all", new BMessage(kHistoryClear));
             auto* title = new BStringView("history-title", "History");
             title->SetFont(be_bold_font);
             top.AddStrut(4)

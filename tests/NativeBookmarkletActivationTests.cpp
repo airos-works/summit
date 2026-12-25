@@ -82,7 +82,7 @@ int main(int argc, char** argv)
             for (int32 i = 0; i < 16; ++i) {
                 auto candidate = Window(browser, i);
                 if (!candidate.IsValid()) break;
-                if (String(Property(candidate, "Title"), "result") == "Edit Bookmark") { editor = candidate; return true; }
+                if (String(Property(candidate, "Title"), "result") == "Edit bookmark") { editor = candidate; return true; }
             }
             return false;
         }), "native bookmarklet editor opens");

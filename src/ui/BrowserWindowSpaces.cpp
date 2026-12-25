@@ -34,7 +34,7 @@ const char* const kSpaceColors[][2] = {
 class SpaceNameWindow final : public BWindow {
 public:
     SpaceNameWindow(BWindow* owner, const std::string& id, const Space& space, int64 tab)
-        : BWindow(BRect(0, 0, 340, 100), id.empty() ? "New Space" : "Rename Space", B_MODAL_WINDOW_LOOK,
+        : BWindow(BRect(0, 0, 340, 100), id.empty() ? "New space" : "Rename space", B_MODAL_WINDOW_LOOK,
             B_MODAL_SUBSET_WINDOW_FEEL,
             B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fOwner(owner), fID(id), fTab(tab)
@@ -175,7 +175,7 @@ void BrowserWindow::MoveTabToSpace(int64 id, const std::string& space)
     if (!tab || !SpacesOn() || tab->pinned) return;
     const auto& target = ResolveSpace(fSpaceList, space);
     if (ResolveSpace(fSpaceList, tab->space).id == target.id) return;
-    NoteTabChange("Move Tab to Space");
+    NoteTabChange("Move tab to space");
     tab->space = target.id;
     // A tile shows with its tiling: it leaves it (#336).
     if (TilingOf(id)) UntileTab(id);
@@ -240,7 +240,7 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
     colors->SetTargetForItems(this);
     menu->AddItem(colors);
     // The container its new tabs open in.
-    auto* containers = new BMenu("Container for New Tabs");
+    auto* containers = new BMenu("Container for new tabs");
     auto container = [&](const char* label, uint32 value, std::optional<rgb_color> color) {
         auto* message = new BMessage(kSpaceAction);
         message->AddString("space", key.c_str());
@@ -250,21 +250,21 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
         item->SetMarked(entry.container == value);
         containers->AddItem(item);
     };
-    container("No Container", 0, std::nullopt);
+    container("No container", 0, std::nullopt);
     for (const auto& info : Containers::Shared().List())
         if (!info.temporary)
             container(info.name.c_str(), info.id, rgb_color { uint8(info.rgb >> 16), uint8(info.rgb >> 8), uint8(info.rgb), 255 });
     containers->SetTargetForItems(this);
     menu->AddItem(containers);
     menu->AddSeparatorItem();
-    auto* earlier = action(fTabStrip->Vertical() ? "Move Space Left" : "Move Space Earlier", "earlier");
-    auto* later = action(fTabStrip->Vertical() ? "Move Space Right" : "Move Space Later", "later");
+    auto* earlier = action(fTabStrip->Vertical() ? "Move space left" : "Move space earlier", "earlier");
+    auto* later = action(fTabStrip->Vertical() ? "Move space right" : "Move space later", "later");
     earlier->SetEnabled(!entry.id.empty() && fSpaceList.front().id != entry.id);
     later->SetEnabled(!entry.id.empty() && fSpaceList.back().id != entry.id);
     menu->AddItem(earlier);
     menu->AddItem(later);
     menu->AddSeparatorItem();
-    auto* remove = action("Delete Space", "delete");
+    auto* remove = action("Delete space", "delete");
     remove->SetEnabled(fSpaceList.size() > 1);
     menu->AddItem(remove);
 }
@@ -284,7 +284,7 @@ void BrowserWindow::ShowSpaceMenu(const BMessage& message)
             menu->AddItem(item);
         }
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("New Space…", new BMessage(kNewSpace)));
+        menu->AddItem(new BMenuItem("New space…", new BMessage(kNewSpace)));
     } else FillSpaceMenu(menu, message.GetString("space", ""));
     menu->SetTargetForItems(this);
     menu->SetAsyncAutoDestruct(true);
@@ -312,15 +312,15 @@ void BrowserWindow::RefreshSpacesMenu()
     previous->AddInt32("direction", -1);
     // Command-Option-arrows: Control-Command-arrows switch air/OS's
     // workspaces.
-    auto* nextItem = new BMenuItem("Next Space", next, B_RIGHT_ARROW, B_OPTION_KEY);
-    auto* previousItem = new BMenuItem("Previous Space", previous, B_LEFT_ARROW, B_OPTION_KEY);
+    auto* nextItem = new BMenuItem("Next space", next, B_RIGHT_ARROW, B_OPTION_KEY);
+    auto* previousItem = new BMenuItem("Previous space", previous, B_LEFT_ARROW, B_OPTION_KEY);
     nextItem->SetEnabled(fSpaceList.size() > 1);
     previousItem->SetEnabled(fSpaceList.size() > 1);
     fSpacesMenu->AddItem(nextItem);
     fSpacesMenu->AddItem(previousItem);
     fSpacesMenu->AddSeparatorItem();
-    fSpacesMenu->AddItem(new BMenuItem("New Space…", new BMessage(kNewSpace)));
-    auto* current = new BMenu("Current Space");
+    fSpacesMenu->AddItem(new BMenuItem("New space…", new BMessage(kNewSpace)));
+    auto* current = new BMenu("Current space");
     FillSpaceMenu(current, fSpace);
     current->SetTargetForItems(this);
     fSpacesMenu->AddItem(current);

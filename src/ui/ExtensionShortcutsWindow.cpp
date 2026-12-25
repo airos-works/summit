@@ -25,7 +25,7 @@ public:
 }
 
 ExtensionShortcutsWindow::ExtensionShortcutsWindow(BMessenger owner, std::shared_ptr<std::atomic<unsigned>> windows)
-    : BWindow(BRect(180, 160, 940, 600), "Keyboard Shortcuts — Summit", B_TITLED_WINDOW,
+    : BWindow(BRect(180, 160, 940, 600), "Keyboard shortcuts — Summit", B_TITLED_WINDOW,
         B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner), fWindows(std::move(windows))
 {
@@ -43,7 +43,7 @@ ExtensionShortcutsWindow::ExtensionShortcutsWindow(BMessenger owner, std::shared
     fList->SetExplicitMinSize(ScaledListSize(620, 220));
     fChange = new BButton("shortcut-change", "Change…", new BMessage(change));
     fClear = new BButton("shortcut-clear", "Clear", new BMessage(clear));
-    fReset = new BButton("shortcut-reset", "Reset to Default", new BMessage(reset));
+    fReset = new BButton("shortcut-reset", "Reset to default", new BMessage(reset));
     fStatus = new BStringView("shortcut-status", "");
     fStatus->SetTruncation(B_TRUNCATE_END);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 10)

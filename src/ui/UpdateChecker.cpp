@@ -370,7 +370,7 @@ void Fetch(const std::string& url, bool api, Transfer& transfer)
     } else if (transfer.tooLarge) response.error = "the answer was larger than expected";
     else if (transfer.writeFailed) response.error = "the file could not be written (" + std::string(std::strerror(errno)) + ")";
     else if (result == CURLE_COULDNT_RESOLVE_PROXY && network::HasUpdateCurlHook())
-        response.error = "Tor is unavailable. Check the connection in Preferences › Privacy › Tor.";
+        response.error = "Tor is unavailable. Check the connection in Settings › Privacy › Tor.";
     else if (result != CURLE_OK) response.error = request.Error();
 }
 
@@ -897,7 +897,7 @@ private:
 class CheckingWindow final : public BWindow {
 public:
     explicit CheckingWindow(BMessenger checker)
-        : BWindow(BRect(0, 0, 360, 100), "Summit Update", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 360, 100), "Summit update", B_TITLED_WINDOW_LOOK, B_MODAL_APP_WINDOW_FEEL,
             B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE
                 | B_NOT_RESIZABLE)
         , fChecker(checker)
@@ -934,7 +934,7 @@ private:
 class UpdateWindow final : public BWindow {
 public:
     UpdateWindow(Offer offer, std::shared_ptr<UpdateChecker::WindowState> state)
-        : BWindow(BRect(0, 0, 560, 420), "Summit Update", B_TITLED_WINDOW,
+        : BWindow(BRect(0, 0, 560, 420), "Summit update", B_TITLED_WINDOW,
             B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE | B_NOT_ZOOMABLE)
         , fOffer(std::move(offer))
         , fState(std::move(state))
@@ -977,7 +977,7 @@ public:
         fProgress->Hide();
         fShowChanges = new BButton("update-show-changes", "Show on GitHub", new BMessage(kShowChanges));
         fLater = new BButton("update-later", "Later", new BMessage(B_QUIT_REQUESTED));
-        fInstall = new BButton("update-install", "Install and Restart", new BMessage(kInstall));
+        fInstall = new BButton("update-install", "Install and restart", new BMessage(kInstall));
         BLayoutBuilder::Group<>(this, B_VERTICAL, 8).SetInsets(16)
             .Add(heading)
             .Add(release)
@@ -1057,7 +1057,7 @@ public:
                         fNeedsNewerOS = true;
                         SetPhase(Phase::Failed, "Your OS isn't new enough for this Summit. Update it with "
                             + OSUpdaterName(SUMMIT_AIROS) + " first.", 0);
-                        auto* prompt = new BAlert("Summit Update", text.c_str(), ("Open " + OSUpdaterName(SUMMIT_AIROS)).c_str(),
+                        auto* prompt = new BAlert("Summit update", text.c_str(), ("Open " + OSUpdaterName(SUMMIT_AIROS)).c_str(),
                             "OK", nullptr, B_WIDTH_AS_USUAL, B_INFO_ALERT);
                         prompt->SetShortcut(1, B_ESCAPE);
                         prompt->Go(new BInvoker(new BMessage(kOpenOSUpdater), this));
@@ -1068,7 +1068,7 @@ public:
                         : "The update did not complete. Summit is as it was.";
                     SetPhase(Phase::Failed, summary, 0);
                     // The reason can be pkgman's output: more than the status line holds.
-                    (new BAlert("Summit Update", (summary + "\n\n" + error).c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
+                    (new BAlert("Summit update", (summary + "\n\n" + error).c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
                         B_WARNING_ALERT))->Go(nullptr);
                     break;
                 }
@@ -1153,8 +1153,8 @@ private:
         fStatus->SetToolTip(text.c_str());
         fStatus->SetHighUIColor(phase == Phase::Failed ? B_FAILURE_COLOR : B_PANEL_TEXT_COLOR);
         const bool busy = phase == Phase::Downloading || phase == Phase::Installing || phase == Phase::Restarting;
-        const std::string label = phase != Phase::Failed ? std::string("Install and Restart")
-            : fNeedsNewerOS ? "Open " + OSUpdaterName(SUMMIT_AIROS) : std::string("Try Again");
+        const std::string label = phase != Phase::Failed ? std::string("Install and restart")
+            : fNeedsNewerOS ? "Open " + OSUpdaterName(SUMMIT_AIROS) : std::string("Try again");
         fInstall->SetLabel(label.c_str());
         fInstall->SetEnabled(!busy && phase != Phase::Installed);
         fLater->SetLabel(phase == Phase::Downloading ? "Cancel" : phase == Phase::Ready ? "Later" : "Close");
@@ -1228,7 +1228,7 @@ void UpdateChecker::Check(bool manual)
 {
     // Summit's own connections (#625): off, or waiting for the user's answer.
     if (!OwnConnectionAllowed("updates")) {
-        if (manual) ShowOwnConnectionOff("Summit Update", "updates");
+        if (manual) ShowOwnConnectionOff("Summit update", "updates");
         return;
     }
     if (fJob) {
@@ -1293,7 +1293,7 @@ void UpdateChecker::Finished()
     const bool manual = job->manual;
     const auto& build = job->build;
     auto alert = [](const std::string& text, alert_type type = B_INFO_ALERT) {
-        (new BAlert("Summit Update", text.c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, type))->Go(nullptr);
+        (new BAlert("Summit update", text.c_str(), "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, type))->Go(nullptr);
     };
     switch (job->outcome) {
         case Outcome::Failed:
@@ -1311,7 +1311,7 @@ void UpdateChecker::Finished()
             }
             auto* message = new BMessage(kOpenRelease);
             message->AddString("url", job->release ? job->release->htmlURL.c_str() : "https://github.com/airos-works/summit/releases");
-            auto* prompt = new BAlert("Summit Update", text.c_str(), "Open Release Page", "OK");
+            auto* prompt = new BAlert("Summit update", text.c_str(), "Open release page", "OK");
             prompt->SetShortcut(1, B_ESCAPE);
             prompt->Go(new BInvoker(message, this));
             return;

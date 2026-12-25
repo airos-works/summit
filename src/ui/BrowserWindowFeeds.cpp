@@ -269,7 +269,7 @@ void BrowserWindow::FeedsCommand(const BMessage& message)
         const BRect frame = FeedButtonFrame();
         if (!frame.IsValid()) break;
         auto* menu = new CancellableMenu("feeds", fMenusCancelled);
-        auto* heading = new BMenuItem("Feeds of This Page", nullptr);
+        auto* heading = new BMenuItem("Feeds of this page", nullptr);
         heading->SetEnabled(false);
         menu->AddItem(heading);
         menu->AddSeparatorItem();
@@ -512,14 +512,14 @@ bool BrowserWindow::FeedsPageRequest(Tab& tab, const std::string& source, const 
             BMessenger target(this);
             fFeedsImportPanel = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_FILE_NODE, false,
                 new BMessage(kFeedsImportChosen));
-            fFeedsImportPanel->Window()->SetTitle("Summit: Import Feeds (OPML)");
+            fFeedsImportPanel->Window()->SetTitle("Summit: Import feeds (OPML)");
         }
         fFeedsImportPanel->Show();
     } else if (action == "export") {
         if (!fFeedsExportPanel) {
             BMessenger target(this);
             fFeedsExportPanel = std::make_unique<BFilePanel>(B_SAVE_PANEL, &target, nullptr, 0, false, new BMessage(kFeedsExportChosen));
-            fFeedsExportPanel->Window()->SetTitle("Summit: Export Feeds (OPML)");
+            fFeedsExportPanel->Window()->SetTitle("Summit: Export feeds (OPML)");
             BPath home;
             // The name before the folder: the panel looks at it then to enable Save.
             fFeedsExportPanel->SetSaveText("feeds.opml");

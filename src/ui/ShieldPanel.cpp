@@ -337,7 +337,7 @@ ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, fl
     fWebFonts->SetToolTip("Icons drawn with a font may show as boxes when web fonts are blocked.");
     fReader = new BCheckBox("shield-reader", "Always use Reader on this site", new BMessage(kReaderToggled));
     fReader->SetToolTip("Its articles open in Reader view.");
-    fForgetSite = new BButton("shield-forget-site", "Forget This Site…", new BMessage(kForgetSiteAsked));
+    fForgetSite = new BButton("shield-forget-site", "Forget this site…", new BMessage(kForgetSiteAsked));
     fAdvanced = new BGroupView(B_VERTICAL, B_USE_SMALL_SPACING);
     BLayoutBuilder::Group<>(fAdvanced)
         .SetInsets(B_USE_DEFAULT_SPACING, 0, 0, 0)

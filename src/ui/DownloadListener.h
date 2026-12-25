@@ -89,7 +89,7 @@ private:
         // The name before the folder: the panel looks at it then to enable Save.
         fPanel->SetSaveText(request.filename.c_str());
         if (!request.directory.empty()) fPanel->SetPanelDirectory(request.directory.c_str());
-        fPanel->Window()->SetTitle("Summit: Save Download As");
+        fPanel->Window()->SetTitle("Summit: Save download as");
         // The panel belongs to no window, so the system puts it where the last
         // one was. One that hung below a window's title may be remembered
         // above the screen's edge, where it had slid to.

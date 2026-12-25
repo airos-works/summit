@@ -37,7 +37,7 @@ public:
         fAddress = Line("address", address, B_TRUNCATE_MIDDLE);
         auto* load = new BMessage(kLoadHeldPage);
         load->AddInt64("tab", tab);
-        fLoad = new BButton("load-page", "Load Page", load);
+        fLoad = new BButton("load-page", "Load page", load);
         fLoad->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
         BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
             .AddGlue(1).Add(fTitle).Add(fAddress).Add(fLoad).AddGlue(2)

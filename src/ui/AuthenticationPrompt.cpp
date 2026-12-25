@@ -66,7 +66,7 @@ std::string PromptDisplayText(const std::string& text, size_t limit)
 }
 
 AuthenticationPrompt::AuthenticationPrompt(const Fields& fields, BMessenger target)
-    : BWindow(BRect(0, 0, 460, 200), "Sign In", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 460, 200), "Sign in", B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
         B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS
         | B_CLOSE_ON_ESCAPE),
       fFields(fields), fTarget(target)
@@ -113,7 +113,7 @@ AuthenticationPrompt::AuthenticationPrompt(const Fields& fields, BMessenger targ
         layout.Add(fRemember);
     }
     auto* cancel = new BButton("cancel", "Cancel", new BMessage(kCancel));
-    auto* signIn = new BButton("signin", "Sign In", new BMessage(kSignIn));
+    auto* signIn = new BButton("signin", "Sign in", new BMessage(kSignIn));
     layout.AddGroup(B_HORIZONTAL).AddGlue().Add(cancel).Add(signIn).End();
     SetDefaultButton(signIn);
     if (fields.user.empty() || fields.failed) fName->MakeFocus(true);

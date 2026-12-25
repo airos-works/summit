@@ -95,7 +95,7 @@ std::vector<energy::TaskRow> TaskRowsBetween(const TaskSnapshot& before, const T
 }
 
 TaskManagerWindow::TaskManagerWindow()
-    : BWindow(BRect(140, 140, 860, 560), "Task Manager", B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS)
+    : BWindow(BRect(140, 140, 860, 560), "Task manager", B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS)
 {
     fList = new BColumnListView("tasks", B_NAVIGABLE, B_FANCY_BORDER, true);
     fList->AddColumn(new BStringColumn("Task", Scaled(380), Scaled(120), Scaled(1000), B_TRUNCATE_END), 0);
@@ -106,7 +106,7 @@ TaskManagerWindow::TaskManagerWindow()
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fList->SetSelectionMessage(new BMessage(kSelected));
     fList->SetInvocationMessage(new BMessage(kShow));
-    fEnd = new BButton("end", "End Process", new BMessage(kEnd));
+    fEnd = new BButton("end", "End process", new BMessage(kEnd));
     fUnload = new BButton("unload", "Unload", new BMessage(kUnload));
     fReload = new BButton("reload", "Reload", new BMessage(kReload));
     fSummary = new BStringView("summary", "Measuring…");
@@ -167,7 +167,7 @@ void TaskManagerWindow::Refresh()
         if (!selected.empty() && key == selected) fList->AddToSelection(row);
     }
     fSummary->SetText(("Summit: " + energy::CpuText(cores) + " of a core, " + energy::MemoryText(memory)
-        + (energy::SavingNow() ? " · Energy Saver is on" : "")).c_str());
+        + (energy::SavingNow() ? " · Energy saver is on" : "")).c_str());
     UpdateButtons();
 }
 

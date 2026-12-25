@@ -586,7 +586,7 @@ private:
 class PrimaryPasswordWindow final : public BWindow {
 public:
     PrimaryPasswordWindow()
-        : BWindow(BRect(0, 0, 440, 200), "Primary Password — Summit", B_TITLED_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 440, 200), "Primary password — Summit", B_TITLED_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     {
         const bool has = HasPrimaryPassword();
@@ -605,7 +605,7 @@ public:
             .Add(Note("primary-3", "what is saved cannot be read again."));
         if (fCurrent) layout.Add(fCurrent);
         layout.Add(fNew).Add(fRepeat).Add(fStatus)
-            .AddGroup(B_HORIZONTAL).Add(fRemoveButton = new BButton("primary-remove", "Remove Primary Password", new BMessage(kRemove)))
+            .AddGroup(B_HORIZONTAL).Add(fRemoveButton = new BButton("primary-remove", "Remove primary password", new BMessage(kRemove)))
                 .AddGlue().Add(new BButton("primary-cancel", "Cancel", new BMessage(B_QUIT_REQUESTED)))
                 .Add(fSaveButton = new BButton("primary-save", has ? "Change" : "Set", new BMessage(kSave))).End();
         if (!has) fRemoveButton->Hide();

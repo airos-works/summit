@@ -39,7 +39,7 @@ BMessage* Hygiene(const char* action, int64 id = 0)
 class EditPinWindow final : public BWindow {
 public:
     EditPinWindow(BWindow* owner, int64 tab, const std::string& title, const std::string& url)
-        : BWindow(BRect(0, 0, 420, 100), "Edit Pin", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 420, 100), "Edit pin", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
             B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fOwner(owner), fTab(tab)
     {
@@ -290,11 +290,11 @@ void BrowserWindow::AddTabHygieneItems(BMenu* menu, int64 id)
 {
     const auto* clicked = FindTabByID(id);
     if (!clicked || !clicked->pinned || clicked->offTheRecord) return;
-    menu->AddItem(new BMenuItem("Edit Pin…", Hygiene("edit-pin", id)));
+    menu->AddItem(new BMenuItem("Edit pin…", Hygiene("edit-pin", id)));
     if (!clicked->pinTarget.empty() && clicked->url != clicked->pinTarget && !WebActionURL(clicked->url).empty())
-        menu->AddItem(new BMenuItem("Separate from Pin", Hygiene("separate-pin", id)));
+        menu->AddItem(new BMenuItem("Separate from pin", Hygiene("separate-pin", id)));
     if (fTabPrefs.unreadBadges && !UnreadSite(clicked->pinTarget, clicked->url).empty()) {
-        auto* unread = new BMenuItem("Show Unread Count", Hygiene("unread", id));
+        auto* unread = new BMenuItem("Show unread count", Hygiene("unread", id));
         unread->SetMarked(!fTabPrefs.unreadBadgesOff.contains(UnreadSite(clicked->pinTarget, clicked->url)));
         menu->AddItem(unread);
     }
@@ -304,20 +304,20 @@ void BrowserWindow::ShowStripMenu(BPoint where)
 {
     if (IsClosing()) return;
     auto* menu = new CancellableMenu("tab-strip", fMenusCancelled);
-    menu->AddItem(new BMenuItem("New Tab", new BMessage(kNewTab)));
+    menu->AddItem(new BMenuItem("New tab", new BMessage(kNewTab)));
     menu->AddSeparatorItem();
-    auto* duplicates = new BMenuItem("Close Duplicate Tabs", Hygiene("close-duplicates"));
+    auto* duplicates = new BMenuItem("Close duplicate tabs", Hygiene("close-duplicates"));
     duplicates->SetEnabled(!DuplicateTabs(HygieneTabs()).empty());
     menu->AddItem(duplicates);
-    auto* sort = new BMenu("Sort Tabs");
-    sort->AddItem(new BMenuItem("By Site", Hygiene("sort-site")));
-    sort->AddItem(new BMenuItem("By Title", Hygiene("sort-title")));
+    auto* sort = new BMenu("Sort tabs");
+    sort->AddItem(new BMenuItem("By site", Hygiene("sort-site")));
+    sort->AddItem(new BMenuItem("By title", Hygiene("sort-title")));
     sort->SetTargetForItems(this);
     menu->AddItem(new BMenuItem(sort));
-    menu->AddItem(new BMenuItem("Unload Other Tabs", Hygiene("unload-others", SelectedTabID())));
+    menu->AddItem(new BMenuItem("Unload other tabs", Hygiene("unload-others", SelectedTabID())));
     AddTabChangeItems(menu, true);
     menu->AddSeparatorItem();
-    auto* reopen = new BMenuItem("Reopen Closed Tab", new BMessage(kReopenTab));
+    auto* reopen = new BMenuItem("Reopen closed tab", new BMessage(kReopenTab));
     reopen->SetEnabled(HasClosedTab());
     menu->AddItem(reopen);
     menu->SetTargetForItems(this);
@@ -459,7 +459,7 @@ void BrowserWindow::RefreshRecentlyCleanedMenu()
     }
     if (!cleaned.empty()) {
         fRecentlyCleanedMenu->AddSeparatorItem();
-        auto* all = new BMenuItem("Reopen All", Hygiene("restore-cleaned"));
+        auto* all = new BMenuItem("Reopen all", Hygiene("restore-cleaned"));
         all->Message()->AddInt32("index", -1);
         all->SetTarget(this);
         fRecentlyCleanedMenu->AddItem(all);
@@ -563,7 +563,7 @@ void BrowserWindow::TabHygieneCommand(const BMessage& message)
             if (size_t(found - fTabs.begin()) != i) moved.push_back(order[i]);
         }
         if (moved.empty()) return;
-        NoteTabChange("Sort Tabs");
+        NoteTabChange("Sort tabs");
         for (const auto tabID : order)
             sorted.push_back(std::move(*std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == tabID; })));
         fTabs = std::move(sorted);

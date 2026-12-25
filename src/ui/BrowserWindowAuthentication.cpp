@@ -787,7 +787,7 @@ void BrowserWindow::ConditionalCreateRequested(Tab& tab, uint64 identifier, cons
     BWebKitView::AnswerPasskeyRequest(identifier, allowed ? 0 : -1);
     if (!allowed) return;
     tab.notice = "Summit saved a passkey for " + site + " (" + PasskeyAccountLabel(userName, message.GetString("user_display_name", ""))
-        + ") after your password sign-in. Preferences › Browsing › Passwords lists it.";
+        + ") after your password sign-in. Settings › Browsing › Passwords lists it.";
     tab.noticeUntil = system_time() + 15 * 1000000LL;
     if (tab.id == fSelected) ShowTabStatus(tab);
 }
@@ -890,7 +890,7 @@ void BrowserWindow::PasskeysChanged(const BMessage& message)
     if (parts.empty()) return;
     std::string notice = "The site " + site;
     for (size_t i = 0; i < parts.size(); ++i) notice += (i ? ", " : " ") + parts[i];
-    notice += " (Preferences › Browsing › Passwords).";
+    notice += " (Settings › Browsing › Passwords).";
     if (!fPrivate) std::fprintf(stderr, "Summit: %s\n", notice.c_str());
     if (!tab) return;
     tab->notice = notice;

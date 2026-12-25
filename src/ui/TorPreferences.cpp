@@ -64,17 +64,17 @@ TorPreferences::TorPreferences(BMessenger owner)
     auto* customScroll = new BScrollView("tor-custom-bridges-scroll", fCustom, 0, true, true);
     customScroll->SetExplicitMinSize(ScaledListSize(420, 90));
     customScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 140));
-    fUseCustom = new BButton("tor-use-bridges", "Use These Bridges", new BMessage(kUseCustom));
+    fUseCustom = new BButton("tor-use-bridges", "Use these bridges", new BMessage(kUseCustom));
     fCustomStatus = new BStringView("tor-custom-status", "");
     fCustomStatus->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fOnion = new BCheckBox("tor-open-onion", "Open sites' .onion addresses automatically in Tor windows", new BMessage(kOnionChanged));
     fUpdates = new BCheckBox("tor-updates", "Use Tor for lists, updates and extension downloads", new BMessage(kOnionChanged));
     fUpdates->SetEnabled(false);
     fStatus = new BStringView("tor-status", "Tor is not running: it starts with the first Tor window.");
-    fInstall = new BButton("tor-install", "Install the Tor Component", new BMessage(kInstall));
+    fInstall = new BButton("tor-install", "Install the Tor component", new BMessage(kInstall));
     fInstall->Hide();
     BLayoutBuilder::Group<>(this)
-        .Add(hint("tor-hint", "File › New Private Window with Tor opens a private window whose pages go through the Tor network."))
+        .Add(hint("tor-hint", "File › New private window with Tor opens a private window whose pages go through the Tor network."))
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fBridges)
             .AddGlue()

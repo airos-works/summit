@@ -2465,7 +2465,7 @@ void TabStripView::DrawHaiku(BRect update)
         }
         DrawAudio(AudioRect(i), fTabs[i].audio, selected ? selectedText : Mix(text, base, 0.25f));
         if (pinned) continue;
-        BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
+        BString title(fCollapsed ? "" : fTabs[i].title.empty() ? "New tab" : fTabs[i].title.c_str());
         const float textLeft = content.left + 22 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
         // An unloaded tab's title is dimmed too (#632).
@@ -2566,7 +2566,7 @@ void TabStripView::DrawSafari(BRect)
         }
         SetHighColor(selected ? selectedText : otherText);
         const float textLeft = rect.left + 31 + (fTabs[i].audio != TabAudio::None ? 18 : 0);
-        BString text(fTabs[i].title.empty() ? "New Tab" : fTabs[i].title.c_str());
+        BString text(fTabs[i].title.empty() ? "New tab" : fTabs[i].title.c_str());
         TruncateString(&text, B_TRUNCATE_END, std::max(0.0f, rect.right - (CloseShown(i) ? 30 : 8) - textLeft));
         const BPoint icon(rect.left + 9, rect.top + std::floor((rect.Height() - 15) / 2));
         if (fTabs[i].loading && !fTabs[i].icon) FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
@@ -3020,15 +3020,15 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
                         : fCollapsed ? item.title : item.url;
                     if (tip.empty() && !item.separator) tip = item.url;
                 } else if (const int32 space = SpaceAt(where); space >= 0)
-                    tip = size_t(space) < fSpaces.size() ? fSpaces[space].name : "New Space…";
+                    tip = size_t(space) < fSpaces.size() ? fSpaces[space].name : "New space…";
                 else if (const auto [card, command] = CardAt(where); card >= 0) {
                     tip = CardCommandName(fCards[card], command);
                 }
-                else if (hoverToggle) tip = fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
+                else if (hoverToggle) tip = fCollapsed ? "Expand sidebar" : "Collapse sidebar";
                 else if (hoverEdge) tip = fCollapsed ? "Drag to expand the sidebar" : "Drag to resize the sidebar";
-                else if (hoverNewTab) tip = "New Tab";
-                else if (hoverList) tip = "List All Tabs";
-                else if (hoverArrow) tip = hoverArrow < 0 ? "Scroll Up" : "Scroll Down";
+                else if (hoverNewTab) tip = "New tab";
+                else if (hoverList) tip = "List all tabs";
+                else if (hoverArrow) tip = hoverArrow < 0 ? "Scroll up" : "Scroll down";
             }
         }
     }
@@ -3199,7 +3199,7 @@ void TabStripView::DragTo(BPoint where)
 std::string TabStripView::TabName(size_t index) const
 {
     const auto& tab = fTabs[index];
-    return !tab.title.empty() ? tab.title : !tab.url.empty() ? tab.url : "New Tab";
+    return !tab.title.empty() ? tab.title : !tab.url.empty() ? tab.url : "New tab";
 }
 
 // A custom-drawn tab has no child label. Expose its full name through the
@@ -3631,17 +3631,17 @@ std::string TabStripView::CardCommandName(const MediaCardLabel& shown, const std
 {
     return command == "toggle" ? (shown.playing ? "Pause" : "Play") : command == "previous" ? "Previous"
         : command == "next" ? "Next" : command == "mute" ? (shown.muted ? "Unmute" : "Mute")
-        : command == "pip" ? "Picture in Picture" : command == "close" ? "Close"
-        : command == "microphone" ? (shown.microphoneMuted ? "Turn On Microphone" : "Mute Microphone")
-        : command == "camera" ? (shown.cameraMuted ? "Turn On Camera" : "Turn Off Camera")
-        : "Show Tab";
+        : command == "pip" ? "Picture in picture" : command == "close" ? "Close"
+        : command == "microphone" ? (shown.microphoneMuted ? "Turn on microphone" : "Mute microphone")
+        : command == "camera" ? (shown.cameraMuted ? "Turn on camera" : "Turn off camera")
+        : "Show tab";
 }
 std::string TabStripView::StopName(const Stop& stop) const
 {
     switch (stop.kind) {
-    case StopKind::Toggle: return fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
-    case StopKind::NewTab: return "New Tab";
-    case StopKind::List: return "List All Tabs";
+    case StopKind::Toggle: return fCollapsed ? "Expand sidebar" : "Collapse sidebar";
+    case StopKind::NewTab: return "New tab";
+    case StopKind::List: return "List all tabs";
     case StopKind::Tab: return TabName(stop.index);
     case StopKind::Group: {
         const auto* group = Group(stop.id);
@@ -3660,7 +3660,7 @@ std::string TabStripView::StopName(const Stop& stop) const
         return card.title.empty() ? name : name + ": " + card.title;
     }
     case StopKind::Space: return "Space " + fSpaces[stop.index].name;
-    case StopKind::NewSpace: return "New Space…";
+    case StopKind::NewSpace: return "New space…";
     }
     return "";
 }
@@ -3750,7 +3750,7 @@ namespace {
 std::string BookmarkLabel(const BookmarkButton& item)
 {
     std::string label = item.title.empty() ? item.url : item.title;
-    if (label.empty()) label = item.folder ? "Untitled Folder" : "Untitled";
+    if (label.empty()) label = item.folder ? "Untitled folder" : "Untitled";
     if (label.size() <= 70) return label;
     size_t cut = 70;
     while (cut && (static_cast<unsigned char>(label[cut]) & 0xC0) == 0x80) --cut;
@@ -3974,7 +3974,7 @@ void AddBookmarkItems(BMenu* menu, std::shared_ptr<const BookmarkButton> root, c
     bool bookmarks = false;
     for (const auto& child : folder.children) {
         if (shown++ == limit) {
-            auto* more = new BMenuItem("More Bookmarks…", new BMessage(kShowBookmarks));
+            auto* more = new BMenuItem("More bookmarks…", new BMessage(kShowBookmarks));
             more->SetTarget(target);
             menu->AddItem(more);
             break;
@@ -4012,7 +4012,7 @@ void AddBookmarkItems(BMenu* menu, std::shared_ptr<const BookmarkButton> root, c
             for (const auto& child : folder.children)
                 if (!child.folder && !child.separator && !IsBookmarkletURL(child.url) && !IsBookmarkQueryURL(child.url))
                     openAll->AddString("url", child.url.c_str());
-        auto* item = new BMenuItem("Open All in Tabs", openAll);
+        auto* item = new BMenuItem("Open all in tabs", openAll);
         item->SetTarget(target);
         menu->AddItem(item);
     }
@@ -4110,7 +4110,7 @@ void BookmarksBar::Draw(BRect update)
     if (items.empty()) {
         SetHighColor(haiku || dark ? Mix(ink, panel, 0.5f) : rgb_color{135, 147, 141, 255});
         DrawString(fDropIndex >= 0 ? "Drop here to bookmark it on the bar"
-            : "Add favourite pages here with Bookmarks › Add to Bookmarks Bar, or drag tabs here", BPoint(12, baseline));
+            : "Add favourite pages here with Bookmarks › Add to bookmarks bar, or drag tabs here", BPoint(12, baseline));
         return;
     }
     for (size_t i = 0; i < fVisible; ++i) {
@@ -4359,36 +4359,36 @@ void BookmarksBar::ShowContextMenu(int32 index, BPoint where, const std::functio
     if (index >= static_cast<int32>(Items().size())) return;
     auto* menu = NewMenu("bookmark");
     if (index < 0) {
-        menu->AddItem(new BMenuItem("New Folder…", NodeMessage(kNewBookmarkFolder, "folder", kBookmarksBarFolder)));
+        menu->AddItem(new BMenuItem("New folder…", NodeMessage(kNewBookmarkFolder, "folder", kBookmarksBarFolder)));
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Show All Bookmarks", new BMessage(kShowBookmarks)));
+        menu->AddItem(new BMenuItem("Show all bookmarks", new BMessage(kShowBookmarks)));
     } else if (Items()[index].separator) {
-        menu->AddItem(new BMenuItem("Delete Separator", NodeMessage(kDeleteBookmarkNode, "id", Items()[index].id)));
+        menu->AddItem(new BMenuItem("Delete separator", NodeMessage(kDeleteBookmarkNode, "id", Items()[index].id)));
     } else if (Items()[index].queryContents) {
         const auto& query = Items()[index];
         auto* show = BookmarkMessage(kOpenBookmark, query.url);
         show->AddInt64("id", query.id);
-        menu->AddItem(new BMenuItem("Show Smart Folder", show));
-        menu->AddItem(new BMenuItem("Open All in Tabs", NodeMessage(kOpenBookmarkFolder, "id", query.id)));
+        menu->AddItem(new BMenuItem("Show smart folder", show));
+        menu->AddItem(new BMenuItem("Open all in tabs", NodeMessage(kOpenBookmarkFolder, "id", query.id)));
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Edit Smart Folder…", NodeMessage(kEditBookmark, "id", query.id)));
-        menu->AddItem(new BMenuItem("Delete Smart Folder", NodeMessage(kDeleteBookmarkNode, "id", query.id)));
+        menu->AddItem(new BMenuItem("Edit smart folder…", NodeMessage(kEditBookmark, "id", query.id)));
+        menu->AddItem(new BMenuItem("Delete smart folder", NodeMessage(kDeleteBookmarkNode, "id", query.id)));
     } else if (Items()[index].folder) {
         const int64 id = Items()[index].id;
-        menu->AddItem(new BMenuItem("Open All in Tabs", NodeMessage(kOpenBookmarkFolder, "id", id)));
+        menu->AddItem(new BMenuItem("Open all in tabs", NodeMessage(kOpenBookmarkFolder, "id", id)));
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Edit Folder…", NodeMessage(kEditBookmark, "id", id)));
-        menu->AddItem(new BMenuItem("New Folder…", NodeMessage(kNewBookmarkFolder, "folder", id)));
-        menu->AddItem(new BMenuItem("Delete Folder", NodeMessage(kDeleteBookmarkNode, "id", id)));
+        menu->AddItem(new BMenuItem("Edit folder…", NodeMessage(kEditBookmark, "id", id)));
+        menu->AddItem(new BMenuItem("New folder…", NodeMessage(kNewBookmarkFolder, "folder", id)));
+        menu->AddItem(new BMenuItem("Delete folder", NodeMessage(kDeleteBookmarkNode, "id", id)));
     } else {
         const auto& item = Items()[index];
         menu->AddItem(new BMenuItem("Open", BookmarkMessage(kOpenBookmark, item.url)));
         if (!IsBookmarkletURL(item.url))
-            menu->AddItem(new BMenuItem("Open in New Tab", BookmarkMessage(kOpenBookmark, item.url, true)));
+            menu->AddItem(new BMenuItem("Open in new tab", BookmarkMessage(kOpenBookmark, item.url, true)));
         menu->AddSeparatorItem();
         menu->AddItem(new BMenuItem("Edit…", NodeMessage(kEditBookmark, "id", item.id)));
-        menu->AddItem(new BMenuItem("Remove from Bookmarks Bar", BookmarkMessage(kRemoveFromBookmarksBar, item.url)));
-        menu->AddItem(new BMenuItem("Delete Bookmark", NodeMessage(kDeleteBookmarkNode, "id", item.id)));
+        menu->AddItem(new BMenuItem("Remove from bookmarks bar", BookmarkMessage(kRemoveFromBookmarksBar, item.url)));
+        menu->AddItem(new BMenuItem("Delete bookmark", NodeMessage(kDeleteBookmarkNode, "id", item.id)));
     }
     menu->SetTargetForItems(Window());
     if (extend) {

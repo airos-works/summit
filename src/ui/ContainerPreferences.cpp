@@ -102,9 +102,9 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     Mark(fColors, "blue");
     Mark(fIcons, "circle");
     fSave = new BButton("container-save", "Save", new BMessage(kSave));
-    fCreate = new BButton("container-create", "New Container", new BMessage(kCreate));
+    fCreate = new BButton("container-create", "New container", new BMessage(kCreate));
     fDelete = new BButton("container-delete", "Delete…", new BMessage(kDelete));
-    fClear = new BButton("container-clear", "Clear Website Data…", new BMessage(kClear));
+    fClear = new BButton("container-clear", "Clear website data…", new BMessage(kClear));
     fData = new BStringView("container-data", "");
     fSites = new BColumnListView("container-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fSites->AddColumn(new BStringColumn("Always opens here", Scaled(400), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
@@ -115,7 +115,7 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     fSites->SetExplicitMinSize(ScaledListSize(470, 90));
     fSite = new BTextControl("container-site", nullptr, "", new BMessage(kAddSite));
     fSite->SetModificationMessage(new BMessage(kSiteEdited));
-    fAddSite = new BButton("container-add-site", "Add Site", new BMessage(kAddSite));
+    fAddSite = new BButton("container-add-site", "Add site", new BMessage(kAddSite));
     fRemoveSite = new BButton("container-remove-site", "Remove", new BMessage(kRemoveSite));
     auto* sitesHint = new BStringView("container-sites-hint",
         "A site listed here (with its subdomains) always opens in this container, also from links in other containers.");
@@ -351,7 +351,7 @@ void ContainerPreferences::MessageReceived(BMessage* message)
             if (const auto* entry = Selected()) {
                 const auto text = "Clear the website data of the container “" + entry->name
                     + "”?\n\nIts cookies and the data websites keep in it are deleted. You will be signed out of the sites you use in it.";
-                auto* alert = LossAlert("Clear Website Data", text.c_str(), "Clear");
+                auto* alert = LossAlert("Clear website data", text.c_str(), "Clear");
                 auto* answer = new BMessage(kClearConfirmed);
                 answer->AddUInt32("container", entry->id);
                 alert->Go(new BInvoker(answer, this));

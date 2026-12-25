@@ -58,7 +58,7 @@ private:
 };
 
 TabCardWindow::TabCardWindow(BWindow* owner)
-    : BWindow(BRect(0, 0, 100, 100), "Tab Details", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 100, 100), "Tab details", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
         kPopupFlags | B_AVOID_FOCUS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner)
 {
@@ -75,8 +75,8 @@ TabCardWindow::TabCardWindow(BWindow* owner)
         view->SetTruncation(view == fAddress ? B_TRUNCATE_MIDDLE : B_TRUNCATE_END);
         view->SetExplicitSize(BSize(width, B_SIZE_UNSET));
     }
-    fPin = new BButton("tab-card-pin", "Unpin Tab", new BMessage(kPinPressed));
-    fMute = new BButton("tab-card-mute", "Unmute Tab", new BMessage(kMutePressed));
+    fPin = new BButton("tab-card-pin", "Unpin tab", new BMessage(kPinPressed));
+    fMute = new BButton("tab-card-mute", "Unmute tab", new BMessage(kMutePressed));
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
         .SetInsets(B_USE_SMALL_INSETS)
         .Add(fPicture)
@@ -105,9 +105,9 @@ void TabCardWindow::ShowTab(const TabCardInfo& info, BRect tab, bool beside, boo
     fTitle->SetText(info.title.c_str());
     fAddress->SetText(info.address.c_str());
     fState->SetText(info.state.c_str());
-    fPin->SetLabel(info.pinned ? "Unpin Tab" : "Pin Tab");
+    fPin->SetLabel(info.pinned ? "Unpin tab" : "Pin tab");
     fPin->SetEnabled(info.canPin);
-    fMute->SetLabel(info.muted ? "Unmute Tab" : "Mute Tab");
+    fMute->SetLabel(info.muted ? "Unmute tab" : "Mute tab");
     if (same && !focus) return;
     InvalidateLayout(true);
     Layout(true);
@@ -269,7 +269,7 @@ private:
 };
 
 TabSwitcherWindow::TabSwitcherWindow(BWindow* owner)
-    : BWindow(BRect(0, 0, 99, 99), "Tab Switcher", B_NO_BORDER_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL, kPopupFlags | B_AVOID_FOCUS)
+    : BWindow(BRect(0, 0, 99, 99), "Tab switcher", B_NO_BORDER_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL, kPopupFlags | B_AVOID_FOCUS)
 {
     AddToSubset(owner);
     fView = new CardsView(owner);

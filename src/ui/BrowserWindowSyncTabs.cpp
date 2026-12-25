@@ -83,7 +83,7 @@ void BrowserWindow::FillDeviceTabsMenu(BMenu* target)
         open->AddString("tab", "sync");
         // Locked, also while a start still unlocks it: what is on is not known.
         const auto status = fShared && fShared->Sync() ? fShared->Sync()->GetStatus() : sync::Status{};
-        auto* item = new BMenuItem(status.connected && status.locked ? "Unlock Sync…" : "Turn On Open Tabs in Sync…", open);
+        auto* item = new BMenuItem(status.connected && status.locked ? "Unlock sync…" : "Turn on open tabs in sync…", open);
         item->SetTarget(this);
         target->AddItem(item);
     } else {
@@ -117,7 +117,7 @@ void BrowserWindow::FillDeviceTabsMenu(BMenu* target)
             auto* forget = new BMessage(kSyncTabsCommand);
             forget->AddString("action", "forget");
             forget->AddString("device", device.id.c_str());
-            menu->AddItem(new BMenuItem("Remove from List", forget));
+            menu->AddItem(new BMenuItem("Remove from list", forget));
             menu->SetTargetForItems(this);
             target->AddItem(menu);
         }
@@ -127,7 +127,7 @@ void BrowserWindow::FillDeviceTabsMenu(BMenu* target)
 // From the address field: the same menu, under it.
 void BrowserWindow::ShowDeviceTabs()
 {
-    auto* menu = new BPopUpMenu("Tabs from Other Devices", false, false);
+    auto* menu = new BPopUpMenu("Tabs from other devices", false, false);
     FillDeviceTabsMenu(menu);
     menu->SetAsyncAutoDestruct(true);
     menu->Go(fAddress->ConvertToScreen(fAddress->Bounds().LeftBottom()), true, true, true);
@@ -232,7 +232,7 @@ bool BrowserWindow::SentTabNotice()
         message->AddString("action", action);
         return message;
     };
-    fNoticeBar->SetNotice(fSentTabNotice, {{"Show Tab", button("show")}, {"OK", button("dismiss")}});
+    fNoticeBar->SetNotice(fSentTabNotice, {{"Show tab", button("show")}, {"OK", button("dismiss")}});
     return true;
 }
 }

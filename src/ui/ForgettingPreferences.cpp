@@ -101,7 +101,7 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         .Add(fLockOnSaver)
         .Add(fClose)
         .Add(hint("lock-hint", "Locked windows are hidden and their media paused until unlocked with the fingerprint "
-            "reader or the primary password (Passwords). Window › Lock Private Windows locks them at once."));
+            "reader or the primary password (Passwords). Window › Lock private windows locks them at once."));
 }
 
 void ForgettingPreferences::AttachedToWindow()

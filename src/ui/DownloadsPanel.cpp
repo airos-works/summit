@@ -409,7 +409,7 @@ private:
         case Glyph::Pause: return "Pause";
         case Glyph::Resume: return "Resume";
         case Glyph::Retry: return button.what == kResumeDownload ? "Restart" : "Retry";
-        case Glyph::Folder: return "Show in Folder";
+        case Glyph::Folder: return "Show in folder";
         }
         return "";
     }
@@ -557,16 +557,16 @@ private:
         const bool active = entry.state == DownloadStatus::State::Active;
         const bool paused = entry.state == DownloadStatus::State::Paused;
         item("Open", kOpenDownload, done);
-        item("Show in Folder", kShowDownload, done);
+        item("Show in folder", kShowDownload, done);
         menu->AddSeparatorItem();
         if (active) item("Pause", kPauseDownload);
         else if (paused) item(Restarts(entry) ? "Restart" : "Resume", kResumeDownload);
         else item("Retry", entry.partial ? kResumeDownload : kRetryDownload, entry.state != DownloadStatus::State::Succeeded || fRows[row].missing);
         if (active || paused) item("Cancel", kCancelDownload);
-        item("Copy Download Link", kCopyDownloadLink, !entry.url.empty());
-        item("Remove from List", kRemoveDownload, !active && !paused);
+        item("Copy download link", kCopyDownloadLink, !entry.url.empty());
+        item("Remove from list", kRemoveDownload, !active && !paused);
         menu->AddSeparatorItem();
-        menu->AddItem(new BMenuItem("Clear List", new BMessage(kClearDownloads)));
+        menu->AddItem(new BMenuItem("Clear list", new BMessage(kClearDownloads)));
         menu->SetTargetForItems(Window());
         menu->Go(ConvertToScreen(where), true, false, true);
     }
@@ -658,8 +658,8 @@ DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect ancho
         if (fWidth > 0) return new BMobileKit::MetalButton(name, title, new BMessage(command));
         return new BButton(name, title, new BMessage(command));
     };
-    fClear = button("downloads-clear", "Clear List", kClearDownloads);
-    auto* folder = button("downloads-folder", fWidth > 0 ? "Show Folder" : "Show Downloads Folder", kShowDownloads);
+    fClear = button("downloads-clear", "Clear list", kClearDownloads);
+    auto* folder = button("downloads-folder", fWidth > 0 ? "Show folder" : "Show Downloads folder", kShowDownloads);
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
         .Add(fList)
         .AddGroup(B_HORIZONTAL, B_USE_SMALL_SPACING)
@@ -760,7 +760,7 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
             if (!fTor && (RiskyToOpen(name) || executable)) {
                 const std::string from = origin.Length() ? "It was downloaded from " + DisplayText(origin.String(), 120) + ".\n\n"
                     : std::string();
-                auto* alert = new BAlert("Open Download", ("\u201c" + DisplayText(name, 80) + "\u201d can run programs or "
+                auto* alert = new BAlert("Open download", ("\u201c" + DisplayText(name, 80) + "\u201d can run programs or "
                     "change your system when it is opened (a program, package, script or web page).\n\n" + from
                     + "Open it only if you trust where it came from.").c_str(),
                     "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
@@ -769,7 +769,7 @@ void DownloadsPanel::Act(uint32 what, uint64 identifier)
             }
         }
         if (fTor) {
-            auto* alert = new BAlert("Open Download",
+            auto* alert = new BAlert("Open download",
                 "Another application opens this file outside Tor. If the file loads anything from the internet (a "
                 "document's images or fonts, a playlist, a media stream), it does so without Tor, which shows sites "
                 "your real address.\n\nOpen it anyway?",

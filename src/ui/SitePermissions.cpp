@@ -121,9 +121,9 @@ bool DeviceChooser(const std::string& permission)
 class DevicePermissionPicker final : public BWindow {
 public:
     DevicePermissionPicker(const BMessage& request, const std::string& question, BMessenger service)
-        : BWindow(BRect(0, 0, 380, 260), std::strcmp(request.GetString("permission", ""), "bluetooth") == 0 ? "Connect Bluetooth Device"
-            : std::strcmp(request.GetString("permission", ""), "usb") == 0 ? "Connect USB Device"
-            : std::strcmp(request.GetString("permission", ""), "hid") == 0 ? "Connect HID Device" : "Share Your Screen", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 380, 260), std::strcmp(request.GetString("permission", ""), "bluetooth") == 0 ? "Connect Bluetooth device"
+            : std::strcmp(request.GetString("permission", ""), "usb") == 0 ? "Connect USB device"
+            : std::strcmp(request.GetString("permission", ""), "hid") == 0 ? "Connect HID device" : "Share your screen", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
         , fService(service)
         , fPermission(request.GetString("permission", ""))
@@ -309,7 +309,7 @@ public:
         }
         auto* remember = new BMenuField("remember", "Remember:", fDurations);
         auto* block = new BButton("block", "Block", new BMessage(kBlock));
-        auto* notNow = new BButton("not-now", "Not Now", new BMessage(B_QUIT_REQUESTED));
+        auto* notNow = new BButton("not-now", "Not now", new BMessage(B_QUIT_REQUESTED));
         auto* allow = new BButton("allow", "Allow", new BMessage(kAllow));
         BLayoutBuilder::Group<> layout(this, B_VERTICAL, B_USE_DEFAULT_SPACING);
         layout.SetInsets(B_USE_WINDOW_INSETS);

@@ -3,6 +3,7 @@
 // docs/tabs-and-links.md.
 #if SUMMIT_MODERN_WEBKIT
 #include "BrowserWindow.h"
+#include "core/Wording.h"
 #include "Chrome.h"
 #include "Containers.h"
 #include "FaviconCache.h"
@@ -45,7 +46,7 @@ constexpr const char* kUndoFocusScript = R"((() => {
 class TabNameWindow final : public BWindow {
 public:
     TabNameWindow(BWindow* owner, int64 tab, bool icon, const std::string& now, const std::string& page)
-        : BWindow(BRect(0, 0, 360, 80), icon ? "Change Tab Icon" : "Rename Tab", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 360, 80), icon ? "Change tab icon" : "Rename tab", B_MODAL_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
             B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fOwner(owner), fTab(tab), fIcon(icon)
     {
@@ -55,7 +56,7 @@ public:
         fText->SetExplicitMinSize(BSize(fText->StringWidth(fText->Label()) + 12 + be_plain_font->StringWidth("m") * (icon ? 8 : 26), B_SIZE_UNSET));
         auto* hint = new BStringView("hint", icon ? "An emoji, or one or two letters." : "Leave it empty to show the page's title again.");
         hint->SetHighUIColor(B_PANEL_TEXT_COLOR, 0.8f);
-        auto* reset = new BButton("reset", icon ? "Use Site's Icon" : "Use Page's Title", new BMessage('rset'));
+        auto* reset = new BButton("reset", icon ? "Use site's icon" : "Use page's title", new BMessage('rset'));
         reset->SetEnabled(!now.empty());
         auto* done = new BButton("done", "Done", new BMessage('done'));
         auto* picks = new BGroupView(B_VERTICAL, 2);
@@ -139,7 +140,7 @@ void BrowserWindow::TabNamed(const BMessage& message)
     }
     if (const char* text = nullptr; message.FindString("icon", &text) == B_OK) icon = CleanTabIcon(text);
     if (name == tab->name && icon == tab->icon) return;
-    NoteTabChange(name != tab->name ? "Rename Tab" : "Change Tab Icon");
+    NoteTabChange(name != tab->name ? "Rename tab" : "Change tab icon");
     tab->name = name;
     tab->icon = icon;
     RefreshChrome();
@@ -188,7 +189,7 @@ void BrowserWindow::TidyTabs()
     }
     size_t moved = 0;
     {
-        TabChange change(*this, "Tidy Tabs");
+        TabChange change(*this, "Tidy tabs");
         for (const auto& group : plan)
             if (GroupTabs(std::vector<int64>(group.tabs.begin(), group.tabs.end()), group.id, group.name, group.color)) moved += group.tabs.size();
     }
@@ -487,13 +488,13 @@ void BrowserWindow::StepTabChange(bool redo)
 
 void BrowserWindow::AddTabChangeItems(BMenu* menu, bool all)
 {
-    auto* tidy = new BMenuItem("Tidy Tabs", new BMessage(kTidyTabs));
+    auto* tidy = new BMenuItem("Tidy tabs", new BMessage(kTidyTabs));
     tidy->SetEnabled(fTabs.size() > 1);
     menu->AddItem(tidy);
     for (const bool redo : { false, true }) {
         const std::string what = redo ? fTabChanges.RedoName() : fTabChanges.UndoName();
         if (!all && (redo || what.empty())) continue;
-        auto* item = new BMenuItem(((redo ? "Redo " : "Undo ") + (what.empty() ? "Tab Change" : what)).c_str(),
+        auto* item = new BMenuItem(SentenceCase((redo ? "Redo " : "Undo ") + (what.empty() ? "tab change" : what)).c_str(),
             new BMessage(redo ? kRedoTabChange : kUndoTabChange));
         item->SetEnabled(!what.empty());
         menu->AddItem(item);

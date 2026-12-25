@@ -38,7 +38,7 @@ using nlohmann::json;
 constexpr uint32 kListClicked = 'aflc';
 // Scripting, for tests ('ALTB' with "index" as int32), as PasskeyAutofill.
 constexpr uint32 kScriptedChoice = 'ALTB';
-constexpr const char* kSettingsRow = "AutoFill Settings…";
+constexpr const char* kSettingsRow = "AutoFill settings…";
 
 // Cards are filled only into pages whose connection is private: https, the
 // computer itself, or a file. SUMMIT_AUTOFILL_INSECURE_CARDS=1 allows any
@@ -719,7 +719,7 @@ bool BrowserWindow::AutoFillNotice(const Tab& tab)
         message->AddInt32("which", which);
         return message;
     };
-    fNoticeBar->SetNotice(text, {{!pending.address && pending.cardUpdate ? "Update" : "Save", answer(0)}, {"Not Now", answer(1)}});
+    fNoticeBar->SetNotice(text, {{!pending.address && pending.cardUpdate ? "Update" : "Save", answer(0)}, {"Not now", answer(1)}});
     return true;
 }
 

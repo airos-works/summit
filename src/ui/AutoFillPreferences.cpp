@@ -52,8 +52,8 @@ public:
     AutoFillEditor(BWindow* owner, BMessenger target, const std::string& kind, const std::string& id,
         const std::vector<std::pair<std::string, std::string>>& fields, const std::map<std::string, std::string>& values,
         const std::string& note)
-        : BWindow(BRect(0, 0, 420, 200), kind == "card" ? (id.empty() ? "Add Card" : "Edit Card")
-              : (id.empty() ? "Add Address" : "Edit Address"), B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
+        : BWindow(BRect(0, 0, 420, 200), kind == "card" ? (id.empty() ? "Add card" : "Edit card")
+              : (id.empty() ? "Add address" : "Edit address"), B_TITLED_WINDOW_LOOK, B_MODAL_SUBSET_WINDOW_FEEL,
               B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fTarget(target), fKind(kind), fID(id)
     {
@@ -159,7 +159,7 @@ AutoFillPreferences::AutoFillPreferences(std::shared_ptr<SharedProfile> profile)
     fCardStatus = Hint("cards-status", "");
     fFormHistory = new BCheckBox("form-history-enabled", "Remember what I type in forms", new BMessage(formHistoryToggled));
     fFormHistory->SetValue(fProfile && fProfile->Read([](const Profile& p) { return p.formHistory; }) ? B_CONTROL_ON : B_CONTROL_OFF);
-    fClearFormHistory = new BButton("clear-form-history", "Clear Form History…", new BMessage(clearFormHistory));
+    fClearFormHistory = new BButton("clear-form-history", "Clear form history…", new BMessage(clearFormHistory));
     fFormHistoryStatus = Hint("form-history-status", "");
     BLayoutBuilder::Group<>(this)
         .SetInsets(18)
@@ -355,7 +355,7 @@ void AutoFillPreferences::MessageReceived(BMessage* message)
         return;
     }
     case clearFormHistory: {
-        auto* alert = LossAlert("Clear Form History", "Clear your form history?\n\nWhat you typed in search boxes and "
+        auto* alert = LossAlert("Clear form history", "Clear your form history?\n\nWhat you typed in search boxes and "
             "other fields of forms is forgotten. Saved addresses and cards are kept.", "Clear");
         alert->Go(new BInvoker(new BMessage(clearFormHistoryConfirmed), this));
         return;

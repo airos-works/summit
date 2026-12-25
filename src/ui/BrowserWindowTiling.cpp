@@ -312,7 +312,7 @@ std::string BrowserWindow::TileTab(int64 tab, int64 anchor, TileSide side, bool 
 void BrowserWindow::CommitTiling(int64 tab, int64 anchor, TabTiling shaped, bool together)
 {
     // A drag that ends on a tab is one change, moves included (#724).
-    if (!fNotedDrag || std::exchange(fNotedDrag, 0) != fJoiningDrag) NoteTabChange("Tile Tabs");
+    if (!fNotedDrag || std::exchange(fNotedDrag, 0) != fJoiningDrag) NoteTabChange("Tile tabs");
     // Out of the tiling it was in, unless that is the anchor's.
     if (!together) UntileTab(tab, false);
     auto* target = TilingOf(anchor);
@@ -433,7 +433,7 @@ std::string BrowserWindow::TileGroup(int64 group)
 {
     auto tabs = TabsInGroup(group);
     if (tabs.size() < 2) return "The group has only one tab.";
-    NoteTabChange("Tile Tabs");
+    NoteTabChange("Tile tabs");
     const bool cut = tabs.size() > kMaxTiles;
     if (cut) tabs.resize(kMaxTiles);
     for (const int64 id : tabs) UntileTab(id, false);
@@ -455,7 +455,7 @@ void BrowserWindow::SetTilingArrangement(int64 tab, TileArrangement arrangement)
 {
     auto* tiling = TilingOf(tab);
     if (!tiling) return;
-    NoteTabChange("Arrange Tiles");
+    NoteTabChange("Arrange tiles");
     SetTileArrangement(*tiling, arrangement);
     ApplyTiling();
     RefreshChrome();
@@ -738,12 +738,12 @@ void BrowserWindow::TilingCommand(BMessage* message)
     }
     else if (action == "group") error = TileGroup(message->GetInt64("group", 0));
     else if (action == "untile") {
-        if (TilingOf(id)) NoteTabChange("Untile Tab");
+        if (TilingOf(id)) NoteTabChange("Untile tab");
         if (const int64 next = UntileTab(id); next && id == fSelected && message->GetBool("focus_next", false)) SelectTab(next);
     } else if (action == "untile-all") {
         if (const auto* tiling = TilingOf(id)) {
             const auto tabs = tiling->Tabs();
-            NoteTabChange("Untile Tabs");
+            NoteTabChange("Untile tabs");
             for (const int64 tile : tabs) UntileTab(tile, false);
             ApplyTiling();
             RefreshChrome();
@@ -776,7 +776,7 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
     for (const auto& other : fTabs) {
         if (other.id == id || (tiling && tiling->Contains(other.id))) continue;
         std::string label = other.ShownTitle();
-        if (label.empty()) label = other.url.empty() ? "New Tab" : other.url;
+        if (label.empty()) label = other.url.empty() ? "New tab" : other.url;
         if (label.size() > 60) {
             size_t cut = 60;
             while (cut && (static_cast<unsigned char>(label[cut]) & 0xC0) == 0x80) --cut;
@@ -798,14 +798,14 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
         auto* group = new BMessage(kTileCommand);
         group->AddString("action", "group");
         group->AddInt64("group", clicked->group);
-        auto* item = new BMenuItem("Tile Group", group);
+        auto* item = new BMenuItem("Tile group", group);
         item->SetEnabled(!fMobile);
         menu->AddItem(item);
     }
     if (!tiling) return;
-    menu->AddItem(new BMenuItem("Untile Tab", command("untile")));
-    auto* arrangement = new BMenu("Tiling Layout");
-    for (const auto& [label, value] : { std::pair{ "Side by Side", TileArrangement::SideBySide },
+    menu->AddItem(new BMenuItem("Untile tab", command("untile")));
+    auto* arrangement = new BMenu("Tiling layout");
+    for (const auto& [label, value] : { std::pair{ "Side by side", TileArrangement::SideBySide },
              std::pair{ "Stacked", TileArrangement::Stacked }, std::pair{ "Grid", TileArrangement::Grid } }) {
         auto* message = command("arrange");
         message->AddString("arrangement", TileArrangementName(value));
@@ -817,7 +817,7 @@ void BrowserWindow::AddTilingItems(BMenu* menu, int64 id)
     }
     arrangement->SetTargetForItems(this);
     menu->AddItem(new BMenuItem(arrangement));
-    auto* follower = new BMenuItem("Follower Mode", command("follower"));
+    auto* follower = new BMenuItem("Follower mode", command("follower"));
     follower->SetMarked(tiling->leader == id);
     menu->AddItem(follower);
 }

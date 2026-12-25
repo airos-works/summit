@@ -356,7 +356,7 @@ void BrowserWindow::NoticeBackgroundTab(const std::string& title)
     if (!ChromeHides()) return;
     const bool sidebar = fTabRow->Parent() == static_cast<BView*>(fTabSplit);
     if ((sidebar ? fRevealSide && !fFocus : fRevealTop)) return;
-    std::string shown = title.empty() ? "New Tab" : title;
+    std::string shown = title.empty() ? "New tab" : title;
     if (shown.size() > 80) shown = shown.substr(0, 77) + "…";
     fFullScreenNotice->SetText(("Opened in the background: " + shown).c_str());
     if (fFullScreenNotice->IsHidden(fFullScreenNotice)) fFullScreenNotice->Show();

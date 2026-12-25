@@ -1,4 +1,5 @@
 #include "CloseQuestions.h"
+#include "Wording.h"
 
 namespace summit {
 
@@ -9,16 +10,16 @@ std::optional<CloseQuestion> AskBeforeClosing(Closing closing, const ClosingStat
     case Closing::Group:
         if (!profile.closeWarnings.group || state.tabs < 2) return std::nullopt;
         return CloseQuestion { state.group.empty() ? "Close this group and its " + tabs + "?" : "Close \xE2\x80\x9C" + state.group + "\xE2\x80\x9D and its " + tabs + "?",
-            state.undoesTabs ? "Undo Tab Change brings it back."
-                : state.privateWindow ? "Private tabs can't be reopened." : "Reopen Closed Tab brings them back.", "Close Group" };
+            state.undoesTabs ? PlatformCase("Undo Tab Change") + " brings it back."
+                : state.privateWindow ? "Private tabs can't be reopened." : PlatformCase("Reopen Closed Tab") + " brings them back.", PlatformCase("Close Group") };
     case Closing::Window:
         if (!profile.closeWarnings.window || state.tabs < 2) return std::nullopt;
         // The last window's tabs come back at the next start.
         if (state.lastWindow && profile.restoreSession && !state.privateWindow) return std::nullopt;
         return CloseQuestion { "Close this window and its " + tabs + "?",
             state.privateWindow ? "Private tabs can't be reopened."
-                : state.reopensWindows ? "Reopen Closed Window in the history brings it back." : "Reopen Closed Tab brings it back.",
-            "Close Window" };
+                : state.reopensWindows ? PlatformCase("Reopen Closed Window") + " in the history brings it back." : PlatformCase("Reopen Closed Tab") + " brings it back.",
+            PlatformCase("Close Window") };
     case Closing::Quit:
         break;
     }

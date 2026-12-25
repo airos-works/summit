@@ -261,7 +261,7 @@ std::optional<sync::HelperNetwork> SyncNetwork(const std::vector<std::string>& h
     }
     const auto environment = ProxyOfEnvironment();
     if (!environment) {
-        refused.refuse = "Sync can’t use the proxy of the system’s environment. Choose a proxy in Preferences › Network to sync.";
+        refused.refuse = "Sync can’t use the proxy of the system’s environment. Choose a proxy in Settings › Network to sync.";
         return refused;
     }
     auto result = network::HelperNetworkFor(environment->settings, dns, hosts);

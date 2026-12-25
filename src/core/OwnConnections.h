@@ -16,6 +16,7 @@
 // Keep off). Senders ask OwnConnectionAllowed(id) before each request.
 // tools/test_own_connections.py fails when the code names a host that is
 // neither in a hosts list here nor in tools/own-connections-named.txt.
+#include "Wording.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -300,7 +301,7 @@ inline bool OwnConnectionAllowed(std::string_view id)
 #if defined(__ANDROID__)
 #define SUMMIT_OWN_CONNECTIONS_PLACE "Settings › Summit's own connections"
 #else
-#define SUMMIT_OWN_CONNECTIONS_PLACE "Preferences › Privacy › Summit's own connections"
+#define SUMMIT_OWN_CONNECTIONS_PLACE SUMMIT_SETTINGS " › Privacy › Summit's own connections"
 #endif
 
 // What a refused sender says where the user notices it.

@@ -47,7 +47,7 @@ bool Mark(BMenuField* field, const char* label)
 }
 
 PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& state)
-    : BWindow(BRect(0, 0, 100, 100), "Page Tweaks", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 100, 100), "Page tweaks", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,
         B_NOT_MOVABLE | B_NOT_CLOSABLE | B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_NOT_RESIZABLE
             | B_WILL_ACCEPT_FIRST_CLICK | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner), fAnchor(anchor)
@@ -88,13 +88,13 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
     fTextSize = new BMenuField("tweaks-size", "Text size:", sizes);
     fSticky = new BCheckBox("tweaks-sticky", "Hide sticky headers", new BMessage(kStickyToggled));
     fCopy = new BCheckBox("tweaks-copy", "Allow copy and paste", new BMessage(kCopyToggled));
-    fEdit = new BButton("tweaks-edit", "Edit Text", new BMessage(kEditPressed));
+    fEdit = new BButton("tweaks-edit", "Edit text", new BMessage(kEditPressed));
     fEdit->SetToolTip("Lets you change the text of this page (until it is loaded again)");
     fHidden = new BListView("tweaks-hidden", B_SINGLE_SELECTION_LIST);
     fHidden->SetSelectionMessage(new BMessage(kHiddenSelected));
     auto* hiddenScroll = new BScrollView("tweaks-hidden-scroll", fHidden, 0, false, true, B_FANCY_BORDER);
     hiddenScroll->SetExplicitPreferredSize(BSize(em * 22, em * 5));
-    fRemoveHidden = new BButton("tweaks-remove-hidden", "Show Again", new BMessage(kRemoveHiddenPressed));
+    fRemoveHidden = new BButton("tweaks-remove-hidden", "Show again", new BMessage(kRemoveHiddenPressed));
     fRemoveHidden->SetEnabled(false);
     fCSS = new BTextView("tweaks-css");
     fCSS->SetStylable(false);
@@ -104,7 +104,7 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
     cssScroll->SetExplicitPreferredSize(BSize(em * 22, em * 5));
     fApplyCSS = new BButton("tweaks-apply-css", "Apply CSS", new BMessage(kApplyCSSPressed));
     fApplyCSS->SetToolTip("url(), @import and backslashes are left out");
-    fReset = new BButton("tweaks-reset", "Reset Site", new BMessage(kResetPressed));
+    fReset = new BButton("tweaks-reset", "Reset site", new BMessage(kResetPressed));
     fNote = new BStringView("tweaks-note", "");
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_SMALL_SPACING)
         .SetInsets(B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING, B_USE_DEFAULT_SPACING, B_USE_SMALL_SPACING)
@@ -115,7 +115,7 @@ PageTweaksPanel::PageTweaksPanel(BWindow* owner, BRect anchor, const BMessage& s
         .Add(fSticky)
         .Add(fCopy)
         .AddGroup(B_HORIZONTAL).Add(fEdit).AddGlue().End()
-        .Add(new BStringView("tweaks-hidden-title", "Hidden elements (Block Element…):"))
+        .Add(new BStringView("tweaks-hidden-title", "Hidden elements (Block element…):"))
         .Add(hiddenScroll)
         .AddGroup(B_HORIZONTAL).AddGlue().Add(fRemoveHidden).End()
         .Add(new BStringView("tweaks-css-title", "Custom CSS:"))
@@ -155,12 +155,12 @@ void PageTweaksPanel::ShowState(const BMessage& state)
     }
     fSticky->SetValue(state.GetBool("hideSticky", false) ? B_CONTROL_ON : B_CONTROL_OFF);
     fCopy->SetValue(state.GetBool("allowCopy", false) ? B_CONTROL_ON : B_CONTROL_OFF);
-    fEdit->SetLabel(state.GetBool("editing", false) ? "Stop Editing" : "Edit Text");
+    fEdit->SetLabel(state.GetBool("editing", false) ? "Stop editing" : "Edit text");
     for (BControl* control : std::initializer_list<BControl*> { fSticky, fCopy, fApplyCSS, fReset })
         control->SetEnabled(saved);
     // The same button takes it back: nothing has to be asked first.
     fCanUndoReset = saved && state.GetBool("canUndoReset", false);
-    fReset->SetLabel(fCanUndoReset ? "Undo Reset" : "Reset Site");
+    fReset->SetLabel(fCanUndoReset ? "Undo reset" : "Reset site");
     fFont->SetEnabled(saved);
     fTextSize->SetEnabled(saved);
     fCSS->MakeEditable(saved);
@@ -185,7 +185,7 @@ void PageTweaksPanel::ShowState(const BMessage& state)
             fHidden->AddItem(new HiddenItem(label.c_str(), std::atoi(text.substr(0, first).c_str())));
         }
         if (fHidden->IsEmpty()) {
-            auto* none = new HiddenItem("None: Block Element… in the page's menu hides one", 0);
+            auto* none = new HiddenItem("None: Block element… in the page's menu hides one", 0);
             none->SetEnabled(false);
             fHidden->AddItem(none);
         }

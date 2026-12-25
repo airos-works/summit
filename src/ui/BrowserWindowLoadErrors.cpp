@@ -129,13 +129,13 @@ public:
         // Not the window's default button: Return in the address field or a
         // page of another tab must not try this one again. Return does when
         // the button has the focus, which it gets with the page.
-        fRetry = new BButton("retry", "Try Again", retry);
+        fRetry = new BButton("retry", "Try again", retry);
         fRetry->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
         BView* action = fRetry;
         if (!torURL.empty()) {
             auto* open = new BMessage(kOpenLinkInNewTorWindow);
             open->AddString("url", torURL.c_str());
-            fTorButton = new BButton("open-in-tor", "Open in a Tor Window", open);
+            fTorButton = new BButton("open-in-tor", "Open in a Tor window", open);
             fTorButton->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
             // No Try Again: the address never loads here.
             fRetry->Hide();
@@ -153,7 +153,7 @@ public:
             // Go Back instead of Try Again (https will not answer either),
             // first: the safe choice has the focus.
             if (!again) {
-                fRetry->SetLabel("Go Back");
+                fRetry->SetLabel("Go back");
                 fRetry->SetMessage(new BMessage(kBack));
             }
             fGoesBack = !again;
@@ -166,7 +166,7 @@ public:
             fRetry->SetMessage(new BMessage(*choice));
             auto* go = new BMessage(*choice);
             go->AddBool("without", true);
-            fWithout = new BButton("without-proxy", "Load Without the Proxy", go);
+            fWithout = new BButton("without-proxy", "Load without the proxy", go);
             fWithout->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
             auto* buttons = new BGroupView(B_HORIZONTAL, 8);
             buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
@@ -214,7 +214,7 @@ public:
     }
     void SetLoading(bool loading)
     {
-        const char* label = fGoesBack ? "Go Back" : loading ? "Trying Again…" : "Try Again";
+        const char* label = fGoesBack ? "Go back" : loading ? "Trying again…" : "Try again";
         if (std::strcmp(fRetry->Label(), label)) fRetry->SetLabel(label);
         fRetry->SetEnabled(!loading);
         if (fWithout) fWithout->SetEnabled(!loading);

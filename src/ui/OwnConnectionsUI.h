@@ -12,7 +12,7 @@
 namespace summit {
 inline void ShowOwnConnectionOff(const char* title, const std::string& id)
 {
-    auto* alert = new BAlert(title, OwnConnectionOffText(id).c_str(), "Open Preferences", "OK");
+    auto* alert = new BAlert(title, OwnConnectionOffText(id).c_str(), "Open settings", "OK");
     alert->SetShortcut(1, B_ESCAPE);
     // The application ignores the OK button's ("which" 1).
     BMessage show(kShowPreferences);

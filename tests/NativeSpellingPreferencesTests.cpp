@@ -33,7 +33,7 @@ int main(int argc, char** argv)
             for (int32 i = 0; i < 16; ++i) {
                 auto candidate = Window(browser, i);
                 if (!candidate.IsValid()) break;
-                if (String(Property(candidate, "Title"), "result") == "Preferences — Summit") { preferences = candidate; return true; }
+                if (String(Property(candidate, "Title"), "result") == "Settings — Summit") { preferences = candidate; return true; }
             }
             return false;
         }), "native Preferences window opens");

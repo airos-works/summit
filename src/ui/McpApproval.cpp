@@ -40,7 +40,7 @@ bool McpWaiting::Gone(const std::string& session)
 
 McpApprovalWindow::McpApprovalWindow(const std::string& session, const std::string& client, const std::string& address,
     BMessenger target)
-    : BWindow(BRect(0, 0, 460, 150), "Allow MCP Client?", B_TITLED_WINDOW_LOOK, B_FLOATING_ALL_WINDOW_FEEL,
+    : BWindow(BRect(0, 0, 460, 150), "Allow MCP client?", B_TITLED_WINDOW_LOOK, B_FLOATING_ALL_WINDOW_FEEL,
         B_NOT_RESIZABLE | B_NOT_ZOOMABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fSession(session)
     , fTarget(target)
@@ -64,7 +64,7 @@ McpApprovalWindow::McpApprovalWindow(const std::string& session, const std::stri
         message->AddInt32("approval", int32(approval));
         return new BButton(label, label, message);
     };
-    BButton* once = button("Allow Once", mcp::Approval::Once);
+    BButton* once = button("Allow once", mcp::Approval::Once);
     BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(title)
@@ -72,8 +72,8 @@ McpApprovalWindow::McpApprovalWindow(const std::string& session, const std::stri
         .AddGroup(B_HORIZONTAL)
             .Add(button("Deny", mcp::Approval::Denied))
             .AddGlue()
-            .Add(button("Always Allow", mcp::Approval::Always))
-            .Add(button("Allow for 30 Minutes", mcp::Approval::ThirtyMinutes))
+            .Add(button("Always allow", mcp::Approval::Always))
+            .Add(button("Allow for 30 minutes", mcp::Approval::ThirtyMinutes))
             .Add(once)
         .End();
     SetDefaultButton(once);

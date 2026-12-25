@@ -40,7 +40,7 @@ BMenu* BrowserWindow::ContainerMenu(const char* label, uint32 what, const std::s
     if (temporary) {
         BMessage then(what);
         if (!url.empty()) then.AddString("url", url.c_str());
-        auto* item = new BMenuItem("New Temporary Container", NewTemporaryContainerMessage(then));
+        auto* item = new BMenuItem("New temporary container", NewTemporaryContainerMessage(then));
         item->SetTarget(this);
         menu->AddItem(item);
     }
@@ -120,9 +120,9 @@ void BrowserWindow::ShowNewTabMenu(const BMessage& message)
     auto* plain = new BMessage(kNewTab);
     // The New Tab button without the default container (#634).
     plain->AddUInt32("container", 0);
-    menu->AddItem(new BMenuItem(fPrivate ? "New Tab" : "New Tab Without Container", plain));
+    menu->AddItem(new BMenuItem(fPrivate ? "New tab" : "New tab without container", plain));
     if (!fPrivate && fWebApp.empty()) {
-        menu->AddItem(new BMenuItem("New Temporary Container Tab", NewTemporaryContainerMessage(BMessage(kNewTab))));
+        menu->AddItem(new BMenuItem("New temporary container tab", NewTemporaryContainerMessage(BMessage(kNewTab))));
         const auto list = Containers::Shared().List();
         if (!list.empty()) menu->AddSeparatorItem();
         for (const auto& container : list) {
@@ -133,7 +133,7 @@ void BrowserWindow::ShowNewTabMenu(const BMessage& message)
         menu->AddSeparatorItem();
         auto* manage = new BMessage(kShowPreferences);
         manage->AddString("tab", "containers");
-        menu->AddItem(new BMenuItem("Manage Containers…", manage));
+        menu->AddItem(new BMenuItem("Manage containers…", manage));
     }
     menu->SetTargetForItems(this);
     menu->SetAsyncAutoDestruct(true);

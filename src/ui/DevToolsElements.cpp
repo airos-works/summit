@@ -788,22 +788,22 @@ private:
         };
         const bool element = target->type == kElementNode && target->pseudoType.empty();
         if (element) {
-            add("Edit Attributes", kEditAttributes);
-            add("Add Attribute", kAddAttribute);
-            add("Edit Tag Name", kEditTag);
-            if (fDOM.InlineText(node)) add("Edit Text", kEditText);
+            add("Edit attributes", kEditAttributes);
+            add("Add attribute", kAddAttribute);
+            add("Edit tag name", kEditTag);
+            if (fDOM.InlineText(node)) add("Edit text", kEditText);
         } else if (target->type == kTextNode || target->type == kCommentNode)
-            add("Edit Text", kEditText);
+            add("Edit text", kEditText);
         add("Edit as HTML", kEditHTML, element);
         menu->AddSeparatorItem();
-        add("Copy Outer HTML", kCopyHTML, target->type != kDocumentNode);
-        add("Copy Selector", kCopySelector, element);
+        add("Copy outer HTML", kCopyHTML, target->type != kDocumentNode);
+        add("Copy selector", kCopySelector, element);
         menu->AddSeparatorItem();
-        add("Expand All", kExpandAll, fDOM.Expandable(node));
-        add("Collapse All", kCollapseAll, fDOM.Expandable(node));
-        add("Scroll into View", kScrollIntoView, element);
+        add("Expand all", kExpandAll, fDOM.Expandable(node));
+        add("Collapse all", kCollapseAll, fDOM.Expandable(node));
+        add("Scroll into view", kScrollIntoView, element);
         menu->AddSeparatorItem();
-        add("Delete Node", kDeleteNode, target->type != kDocumentNode);
+        add("Delete node", kDeleteNode, target->type != kDocumentNode);
         menu->AddSeparatorItem();
         add("Undo", kUndo);
         add("Redo", kRedo);
@@ -1262,17 +1262,17 @@ private:
         };
         if (line.kind == Line::Declaration) {
             const bool on = block.declarations[line.declaration].enabled;
-            add("Edit Declaration", kEditDeclaration, block.Editable());
-            add(on ? "Disable Declaration" : "Enable Declaration", kToggleDeclaration, block.Editable());
-            add("Delete Declaration", kDeleteDeclaration, block.Editable());
+            add("Edit declaration", kEditDeclaration, block.Editable());
+            add(on ? "Disable declaration" : "Enable declaration", kToggleDeclaration, block.Editable());
+            add("Delete declaration", kDeleteDeclaration, block.Editable());
             menu->AddSeparatorItem();
-            add("Copy Declaration", kCopyDeclaration);
+            add("Copy declaration", kCopyDeclaration);
         }
-        add("Add Declaration", kAddDeclaration, block.Editable());
-        add("Edit Selector", kEditSelector, block.SelectorEditable());
-        add("New Style Rule", kNewRule, fDOM.Selected() != 0);
-        add("Copy Rule", kCopyRule);
-        add("Show in Style Sheet", kShowSource, Openable(block));
+        add("Add declaration", kAddDeclaration, block.Editable());
+        add("Edit selector", kEditSelector, block.SelectorEditable());
+        add("New style rule", kNewRule, fDOM.Selected() != 0);
+        add("Copy rule", kCopyRule);
+        add("Show in style sheet", kShowSource, Openable(block));
         menu->SetTargetForItems(this);
         menu->SetAsyncAutoDestruct(true);
         menu->Go(screen, true, false, true);
@@ -1447,7 +1447,7 @@ private:
 ElementsPanel::ElementsPanel(Session& session, DevToolsHost& host)
     : BView("Elements", 0), fSession(session), fHost(host)
 {
-    fPick = new BButton("pick", "Select Element", new BMessage(kPickToggled));
+    fPick = new BButton("pick", "Select element", new BMessage(kPickToggled));
     fPick->SetBehavior(BButton::B_TOGGLE_BEHAVIOR);
     fPick->SetToolTip("Choose an element by pointing at it in the page (Shift+Alt+C)");
     fSearch = new BTextControl("search", "Find:", "", new BMessage(kSearchRun));
@@ -1533,11 +1533,11 @@ ElementsPanel::ElementsPanel(Session& session, DevToolsHost& host)
     stylesTab->SetName("Styles");
     computedTab->SetName("Computed");
     fAccessibility->SetName("Accessibility");
-    fListeners->SetName("Event Listeners");
+    fListeners->SetName("Event listeners");
     add(stylesTab, "Styles");
     add(computedTab, "Computed");
     add(fAccessibility, "Accessibility");
-    add(fListeners, "Event Listeners");
+    add(fListeners, "Event listeners");
 
     auto* split = new BSplitView(B_HORIZONTAL, 2);
     split->SetCollapsible(false);

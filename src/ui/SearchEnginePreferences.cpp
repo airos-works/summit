@@ -31,7 +31,7 @@ constexpr uint32 kOpenTabFirst = 'seot', kSuggest = 'sesg', kSelected = 'sesl', 
 class EngineWindow final : public BWindow {
 public:
     EngineWindow(std::shared_ptr<SharedProfile> profile, BMessenger near, CustomEngine engine, const std::string& note)
-        : BWindow(BRect(0, 0, 460, 200), engine.id.empty() ? "Add Search Engine" : "Edit Search Engine", B_TITLED_WINDOW_LOOK,
+        : BWindow(BRect(0, 0, 460, 200), engine.id.empty() ? "Add search engine" : "Edit search engine", B_TITLED_WINDOW_LOOK,
               B_NORMAL_WINDOW_FEEL, B_NOT_ZOOMABLE | B_NOT_MINIMIZABLE | B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS
                   | B_CLOSE_ON_ESCAPE),
           fProfile(std::move(profile)), fEngine(std::move(engine))
@@ -165,7 +165,7 @@ SearchEnginePreferences::SearchEnginePreferences(std::shared_ptr<SharedProfile> 
     fList->SetExplicitMinSize(ScaledListSize(470, 100));
     fEdit = new BButton("engine-edit", "Edit…", new BMessage(kEdit));
     fRemove = new BButton("engine-remove", "Remove…", new BMessage(kRemove));
-    fDefault = new BButton("engine-default", "Make Default", new BMessage(kUsual));
+    fDefault = new BButton("engine-default", "Make default", new BMessage(kUsual));
     auto hint = [](const char* name, const char* text) {
         auto* view = new BStringView(name, text);
         view->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);

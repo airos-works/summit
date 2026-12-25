@@ -819,7 +819,7 @@ public:
         if (fPermissionPrompts && std::exchange(fClearingGivenUp, false)) {
             (new BAlert("Clear data", "Some website data you asked Summit to clear is still there.\n\n"
                 "Summit tried again at its last three starts and could not finish. To try once more, open "
-                "Preferences, choose History and Data, and clear it there.", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
+                "Settings, choose History and data, and clear it there.", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL,
                 B_WARNING_ALERT))->Go(nullptr);
         }
         if (fPermissionPrompts) {
@@ -838,7 +838,7 @@ public:
                         for (const auto& engine : summit::SearchEngines()) {
                             if (engine.id != searchID || !engine.requestsDefault) continue;
                             const auto question = "Use " + engine.name + " as your default search engine?";
-                            auto* prompt = new BAlert("Search engine", question.c_str(), "Keep Current", "Use Search Engine");
+                            auto* prompt = new BAlert("Search engine", question.c_str(), "Keep current", "Use search engine");
                             auto* answer = new BMessage('srDf');
                             answer->AddString("search_engine", engine.id.c_str());
                             answer->AddString("template", engine.urlTemplate.c_str());
@@ -2665,17 +2665,17 @@ private:
         const bool session = fShared->KeepingSavedWindows();
         if (!session && !fSafeModeExtensionsOff) return;
         BMessage notice(summit::kWindowNotice);
-        std::string text = "Summit started in Safe Mode: ";
+        std::string text = "Summit started in safe mode: ";
         if (fSafeModeExtensionsOff) text += session ? "extensions are off and the last session was not restored." : "extensions are off.";
         else text += "the last session was not restored.";
         notice.AddString("text", text.c_str());
         if (session) {
-            notice.AddString("button", "Restore Last Session");
+            notice.AddString("button", "Restore last session");
             BMessage restoreSession(summit::kSafeModeRestore);
             notice.AddMessage("reply", &restoreSession);
         }
         if (fSafeModeExtensionsOff) {
-            notice.AddString("button", "Turn Extensions Back On");
+            notice.AddString("button", "Turn extensions back on");
             BMessage extensions(summit::kSafeModeExtensions);
             notice.AddMessage("reply", &extensions);
         }
@@ -2854,12 +2854,12 @@ private:
             for (const bool allow : { true, false }) {
                 BMessage answer(summit::kOwnConnectionsAnswer);
                 answer.AddBool("allow", allow);
-                notice.AddString("button", allow ? "Allow" : "Keep Off");
+                notice.AddString("button", allow ? "Allow" : "Keep off");
                 notice.AddMessage("reply", &answer);
             }
             BMessage open(summit::kShowPreferences);
             open.AddString("tab", "privacy");
-            notice.AddString("button", "Preferences…");
+            notice.AddString("button", "Settings…");
             notice.AddMessage("reply", &open);
             if (auto window = FrontNormalWindow(); window.IsValid()) window.SendMessage(&notice);
         }
@@ -4422,7 +4422,7 @@ private:
         BMessage notice(summit::kWindowNotice);
         if (!reason.empty()) {
             notice.AddString("text", reason.c_str());
-            notice.AddString("button", "Load Without VPN");
+            notice.AddString("button", "Load without VPN");
             BMessage go(kNetworkLockContinue);
             notice.AddMessage("reply", &go);
             notice.AddString("button", "Wait");
@@ -5740,7 +5740,7 @@ private:
         });
         if (start.empty()) {
             (new BAlert("Summit", "This web app is no longer installed. Remove its launcher, or install the site again "
-                "with File › Install as App….", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
+                "with File › Install as app….", "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go(nullptr);
             return;
         }
         summit::BrowserWindowOptions options;
@@ -6778,7 +6778,7 @@ private:
             if (name.empty()) name = "An extension";
             const auto text = summit::ExtensionDisplayText(name) + " wants to open the downloaded file \u201C" + path.filename().string()
                 + "\u201D in its application.\n\nOpen it only if you trust the file and where it came from.";
-            auto* alert = new BAlert("Open Download", text.c_str(), "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            auto* alert = new BAlert("Open download", text.c_str(), "Cancel", "Open", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
             BMessage reply(summit::kExtensionOpenDownloadReply);
             reply.AddString("path", path.c_str());
@@ -6977,8 +6977,8 @@ private:
         });
         const std::string text = name + " and Summit's own tracker and ad blocker are both on. They work together, "
             "but every request is then checked twice. uBlock Origin does more (scripts, element picking); Summit's "
-            "blocker is faster. You can change this later in Preferences › Privacy.";
-        auto* alert = new BAlert("Blocking", text.c_str(), "Turn Off Summit's Blocker", "Keep Both");
+            "blocker is faster. You can change this later in Settings › Privacy.";
+        auto* alert = new BAlert("Blocking", text.c_str(), "Turn off Summit's blocker", "Keep both");
         alert->SetShortcut(1, B_ESCAPE);
         alert->Go(new BInvoker(new BMessage('cbnr'), this));
     }
@@ -7278,7 +7278,7 @@ private:
             std::string error;
             if (fShared->Save(error)) break;
             auto* alert = new BAlert("Summit", ("Summit could not save your latest changes: " + error
-                + ".\n\nIf you quit now, they are lost.").c_str(), "Quit", "Try Again", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+                + ".\n\nIf you quit now, they are lost.").c_str(), "Quit", "Try again", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(1, B_ESCAPE);
             if (alert->Go() == 0) break;
         }

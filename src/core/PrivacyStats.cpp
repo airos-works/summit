@@ -1,4 +1,5 @@
 #include "PrivacyStats.h"
+#include "Wording.h"
 #include "TimeCompat.h"
 #include "Address.h"
 #include "Profile.h"
@@ -591,7 +592,7 @@ std::string RenderPrivacyStatsCard(const PrivacyStats::Totals& totals, const std
             + std::to_string(PrivacyStats::kDays) + " days will show here.";
     }
     card += "</p>\n<nav><a href=\"" + PageLink("report", token) + "\">Privacy Report</a><a class=\"hide\" href=\""
-        + PageLink("hide", token) + "\" title=\"Hide this from the start page (Preferences › Privacy shows it again)\">Hide</a></nav>\n";
+        + PageLink("hide", token) + "\" title=\"Hide this from the start page (" SUMMIT_SETTINGS " › Privacy shows it again)\">Hide</a></nav>\n";
     card += "</section>\n";
     return card;
 }

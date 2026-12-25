@@ -129,7 +129,7 @@ void BrowserWindow::TogglePageTweaksPanel()
     }
     Tab* tab = ActiveTab();
     if (!tab || PageTweakHost(tab->url).empty()) {
-        fStatus->SetText("Page Tweaks are for websites (http and https pages).");
+        fStatus->SetText("Page tweaks are for websites (http and https pages).");
         return;
     }
     BRect anchor;

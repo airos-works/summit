@@ -40,10 +40,10 @@ private:
 const char* WindowTitle(BookmarkEditor::Mode mode)
 {
     switch (mode) {
-        case BookmarkEditor::kNewBookmarkMode: return "Bookmark This Page";
-        case BookmarkEditor::kEditFolderMode: return "Edit Folder";
-        case BookmarkEditor::kNewFolderMode: return "New Folder";
-        default: return "Edit Bookmark";
+        case BookmarkEditor::kNewBookmarkMode: return "Bookmark this page";
+        case BookmarkEditor::kEditFolderMode: return "Edit folder";
+        case BookmarkEditor::kNewFolderMode: return "New folder";
+        default: return "Edit bookmark";
     }
 }
 }
@@ -106,7 +106,7 @@ BookmarkEditor::BookmarkEditor(const Fields& fields, BMessenger target, BRect ow
     grid->AddView(new BStringView("description-label", "Description:"), 0, row);
     grid->AddView(description, 1, row++);
     // Delete sits at the left, away from Save.
-    if (!creating) buttons->AddView(new BButton("delete", folder ? "Delete Folder" : "Delete", new BMessage(kDelete)));
+    if (!creating) buttons->AddView(new BButton("delete", folder ? "Delete folder" : "Delete", new BMessage(kDelete)));
     buttons->AddItem(BSpaceLayoutItem::CreateGlue());
     buttons->AddView(cancel);
     buttons->AddView(save);
@@ -124,7 +124,7 @@ void BookmarkEditor::Save()
     if (!folder) {
         url = NormalizeBookmarkAddress(url);
         if (!IsBookmarkableURL(url)) {
-            auto* alert = new BAlert("Edit Bookmark", "Bookmarks keep web addresses (https://…), files (file://…), bookmarklets (javascript:…) and smart folders (place:…).",
+            auto* alert = new BAlert("Edit bookmark", "Bookmarks keep web addresses (https://…), files (file://…), bookmarklets (javascript:…) and smart folders (place:…).",
                 "OK", nullptr, nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
             alert->SetShortcut(0, B_ESCAPE);
             alert->Go(nullptr);
@@ -132,7 +132,7 @@ void BookmarkEditor::Save()
             return;
         }
         if (title.empty()) title = url;
-    } else if (title.empty()) title = "Untitled Folder";
+    } else if (title.empty()) title = "Untitled folder";
     int64 parent = fFields.folder;
     if (auto* marked = fFolder->Menu()->FindMarked(); marked && marked->Message())
         marked->Message()->FindInt64("folder", &parent);

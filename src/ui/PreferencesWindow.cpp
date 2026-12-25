@@ -118,13 +118,13 @@ BStringView* SectionTitle(const char* name, const char* text)
 }
 
 PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& state)
-    : BWindow(BRect(180, 150, 940, 730), "Preferences — Summit", B_TITLED_WINDOW,
+    : BWindow(BRect(180, 150, 940, 730), "Settings — Summit", B_TITLED_WINDOW,
         B_ASYNCHRONOUS_CONTROLS | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE)
     , fOwner(owner)
     , fWebKitDirectory(state.webKitDirectory)
 {
     fDefaultInfo = new BStringView("default-browser-info", "Default browser: checking…");
-    fMakeDefault = new BButton("make-default-browser", "Make Summit the Default Browser", new BMessage(kMakeDefaultBrowser));
+    fMakeDefault = new BButton("make-default-browser", "Make Summit the default browser", new BMessage(kMakeDefaultBrowser));
     fMakeDefault->SetEnabled(false);
     fHome = new BTextControl("home-url", "Home page:", state.homeURL.c_str(), nullptr);
     fHome->SetModificationMessage(new BMessage(homeEdited));
@@ -201,7 +201,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     auto* closeUnusedField = new BMenuField("close-unused-field", "Close tabs not used for:", fCloseUnused);
     auto* pinnedCloseField = new BMenuField("pinned-close-field", "Closing a pinned tab:", fPinnedClose);
     auto* previewClickField = new BMenuField("preview-click-field", "Preview a link with:", fPreviewClick);
-    auto* tabsHint = new BStringView("tabs-hint", "Pinned, grouped, tiled and playing tabs stay. History › Recently Cleaned "
+    auto* tabsHint = new BStringView("tabs-hint", "Pinned, grouped, tiled and playing tabs stay. History › Recently cleaned "
         "has the tabs closed.");
     tabsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     // Push messages (#148) arrive only while Summit runs.
@@ -328,8 +328,8 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHome)
             .AddGroup(B_HORIZONTAL, 8)
                 .AddGlue()
-                .Add(new BButton("use-current", "Use Current Page", new BMessage(kPreferencesUseCurrentPage)))
-                .Add(new BButton("use-start", "Use Start Page", new BMessage(useStartPage)))
+                .Add(new BButton("use-current", "Use current page", new BMessage(kPreferencesUseCurrentPage)))
+                .Add(new BButton("use-start", "Use start page", new BMessage(useStartPage)))
             .End()
             .Add(fHint)
             .AddStrut(4)
@@ -358,7 +358,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(backgroundHint)
         .End()
         .AddStrut(6)
-        .Add(SectionTitle("startup-title", "Starting and Closing"))
+        .Add(SectionTitle("startup-title", "Starting and closing"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(new StartupPreferences(state.profile))
         .End()
@@ -376,7 +376,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fTabsNextToCurrent)
             .Add(fReturnToOpener)
 #if SUMMIT_MODERN_WEBKIT
-            .Add(new ProfileCheckBox("auto-picture", "Move playing videos to Picture in Picture when leaving their tab", state.profile,
+            .Add(new ProfileCheckBox("auto-picture", "Move playing videos to picture in picture when leaving their tab", state.profile,
                 [](const Profile& profile) { return profile.autoPictureInPicture.enabled; },
                 [](Profile& profile, bool on) { profile.autoPictureInPicture.enabled = on; }))
             .Add(new ProfileCheckBox("pop-ups-tabs", "Open pop-up windows as tabs", state.profile,
@@ -430,27 +430,27 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(fCheckForUpdates)
                 .AddGlue()
-                .Add(new BButton("check-updates-now", "Check Now", new BMessage(kCheckForUpdates)))
+                .Add(new BButton("check-updates-now", "Check now", new BMessage(kCheckForUpdates)))
             .End()
             .Add(updatesHint)
             .Add(fUpdateInfo)
         .End()
         .AddGlue();
-    auto* data = new BGroupView("History and Data", B_VERTICAL, 10);
+    auto* data = new BGroupView("History and data", B_VERTICAL, 10);
     BLayoutBuilder::Group<>(data)
         .SetInsets(18)
-        .Add(SectionTitle("data-title", "History and Data"))
+        .Add(SectionTitle("data-title", "History and data"))
         .AddGroup(B_HORIZONTAL, 0).SetInsets(12, 0, 0, 0).Add(fClearRange).AddGlue().End()
         .AddGrid(10, 6).SetInsets(12, 0, 0, 0)
             .Add(fHistoryInfo, 0, 0)
-            .Add(clearButton("clear-history", "Clear History…", clearHistory), 1, 0)
+            .Add(clearButton("clear-history", "Clear history…", clearHistory), 1, 0)
             .Add(fCacheInfo, 0, 1)
-            .Add(clearButton("clear-cache", "Clear Cache", clearCache), 1, 1)
+            .Add(clearButton("clear-cache", "Clear cache", clearCache), 1, 1)
             .Add(dataInfo, 0, 2)
-            .Add(clearButton("clear-site-data", "Clear Cookies and Site Data…", clearSiteData), 1, 2)
+            .Add(clearButton("clear-site-data", "Clear cookies and site data…", clearSiteData), 1, 2)
             .Add(dataHint, 0, 3, 2, 1)
             .Add(fCertificatesInfo, 0, 4)
-            .Add(fForgetCertificates = clearButton("forget-certificates", "Forget Trusted Certificates…",
+            .Add(fForgetCertificates = clearButton("forget-certificates", "Forget trusted certificates…",
                 forgetCertificates), 1, 4)
             .Add(fDataStatus, 0, 5, 2, 1)
         .End()
@@ -467,15 +467,15 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .AddGroup(B_HORIZONTAL, 8).Add(fSiteDataTotal).AddGlue().Add(fSiteDataRemove).End()
         .End()
         .AddGlue();
-    auto* sites = new BGroupView("Site Permissions", B_VERTICAL, 8);
+    auto* sites = new BGroupView("Site permissions", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(sites)
         .SetInsets(18)
-        .Add(SectionTitle("site-defaults-title", "For All Sites"))
+        .Add(SectionTitle("site-defaults-title", "For all sites"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(new SiteDefaultsPreferences(fOwner, state.profile))
         .End()
         .AddStrut(6)
-        .Add(SectionTitle("sites-title", "Site Permissions"))
+        .Add(SectionTitle("sites-title", "Site permissions"))
         .Add(sitesIntro)
         .Add(fSites)
         .AddGroup(B_HORIZONTAL, 8)
@@ -497,10 +497,10 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fProtocols->SetExplicitMinSize(ScaledListSize(470, 170));
     fProtocolRemove = new BButton("link-handler-remove", "Remove", new BMessage(protocolRemove));
     ShowProtocolHandlers({});
-    auto* protocols = new BGroupView("Link Handlers", B_VERTICAL, 8);
+    auto* protocols = new BGroupView("Link handlers", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(protocols).SetInsets(18)
         .Add(new LinkRulesPreferences(state.profile))
-        .Add(SectionTitle("link-handlers-title", "Link Handlers"))
+        .Add(SectionTitle("link-handlers-title", "Link handlers"))
         .Add(new BStringView("link-handlers-intro", "Applications and websites chosen to open links."))
         .Add(fProtocols)
         .AddGroup(B_HORIZONTAL, 8)
@@ -527,7 +527,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fMcpAskClients = new BCheckBox("mcp-ask", "Ask before a new client acts (clients from other computers are always asked)",
         new BMessage(mcpAskToggled));
     fMcpAskClients->SetValue(state.mcpAskClients ? B_CONTROL_ON : B_CONTROL_OFF);
-    fMcpForgetClients = new BButton("mcp-forget", "Forget Allowed Clients", new BMessage(mcpForgetClients));
+    fMcpForgetClients = new BButton("mcp-forget", "Forget allowed clients", new BMessage(mcpForgetClients));
     fMcpForgetClients->SetEnabled(state.mcpApprovedClients > 0);
     fAutomationAllowed = new BCheckBox("automation-allowed", "Allow remote automation (WebDriver) of this profile",
         new BMessage(automationToggled));
@@ -544,11 +544,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fMcpStatus = new BStringView("mcp-status", "Status: off");
     fMcpEndpoint = new BStringView("mcp-endpoint", "");
     fMcpEndpoint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
-    fMcpCopy = new BButton("mcp-copy", "Copy Client Configuration", new BMessage(mcpCopy));
-    fMcpNewToken = new BButton("mcp-new-token", "New Access Token…", new BMessage(mcpNewToken));
+    fMcpCopy = new BButton("mcp-copy", "Copy client configuration", new BMessage(mcpCopy));
+    fMcpNewToken = new BButton("mcp-new-token", "New access token…", new BMessage(mcpNewToken));
     auto* developer = new BGroupView("Developer", B_VERTICAL, 8);
     BLayoutBuilder::Group<>(developer).SetInsets(18)
-        .Add(SectionTitle("mcp-title", "Debugging Server"))
+        .Add(SectionTitle("mcp-title", "Debugging server"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fMcpEnabled)
             .Add(mcpHint)
@@ -634,7 +634,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         "embedded frames) gets no cookies, so it cannot follow you from site to site.");
     trackingHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* trackingAsk = new BStringView("prevent-tracking-ask", "A frame you click in can ask for its cookies; "
-        "your answers are under Site Permissions.");
+        "your answers are under Site permissions.");
     trackingAsk->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fHttpsFirst = new BCheckBox("https-first", "Load pages over HTTPS when the site supports it", new BMessage(httpsFirstToggled));
     fHttpsFirst->SetValue(B_CONTROL_ON);
@@ -687,7 +687,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         new BMessage(privacyStatsToggled));
     fShowPrivacyStats->SetValue(B_CONTROL_ON);
     auto* statsHint = new BStringView("show-privacy-stats-hint", "Trackers and ads blocked in the last 30 days; "
-        "History › Show Privacy Report has the details.");
+        "History › Show privacy report has the details.");
     statsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fCookieSites = new BColumnListView("cross-site-cookie-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
     fCookieSites->AddColumn(new BStringColumn("Site", Scaled(440), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
@@ -739,7 +739,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         fOwnPending->SetFont(be_bold_font);
         fOwnAllow = new BButton("own-connections-allow", "Allow", new BMessage(ownConnectionsAnswered));
         fOwnAllow->Message()->AddBool("allow", true);
-        fOwnKeepOff = new BButton("own-connections-keep-off", "Keep Off", new BMessage(ownConnectionsAnswered));
+        fOwnKeepOff = new BButton("own-connections-keep-off", "Keep off", new BMessage(ownConnectionsAnswered));
         fOwnKeepOff->Message()->AddBool("allow", false);
         fOwnPendingRow = BLayoutBuilder::Group<>(B_HORIZONTAL, 8).Add(fOwnPending).AddGlue().Add(fOwnKeepOff).Add(fOwnAllow).View();
         fOwnPendingRow->Hide();
@@ -1363,8 +1363,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             }
             break;
         case mcpNewToken: {
-            auto* alert = LossAlert("New Access Token", "Make a new access token?\n\nClients that use the old one can "
-                "no longer connect until they are given the new one.", "New Token");
+            auto* alert = LossAlert("New access token", "Make a new access token?\n\nClients that use the old one can "
+                "no longer connect until they are given the new one.", "New token");
             alert->Go(new BInvoker(new BMessage(mcpNewTokenConfirmed), this));
             break;
         }
@@ -1470,8 +1470,8 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 "tabs are kept." : std::string("Clear your history?\n\nEvery page you have visited is forgotten, with the icons "
                 "of sites you have not bookmarked, what you typed in forms and the privacy statistics. Bookmarks and open tabs "
                 "are kept.");
-            auto* alert = LossAlert("Clear History", text.c_str(),
-                "Clear History");
+            auto* alert = LossAlert("Clear history", text.c_str(),
+                "Clear history");
             alert->Go(new BInvoker(new BMessage(clearHistoryConfirmed), this));
             break;
         }
@@ -1497,7 +1497,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 "out of them. Extensions keep their own data." : std::string("Clear cookies and site data?\n\nYou will be signed "
                 "out of websites, and the data they keep on this computer is deleted, with what you typed in forms. Extensions "
                 "keep their own data.");
-            auto* alert = LossAlert("Clear Cookies and Site Data", text.c_str(),
+            auto* alert = LossAlert("Clear cookies and site data", text.c_str(),
                 "Clear");
             alert->Go(new BInvoker(new BMessage(clearSiteDataConfirmed), this));
             break;
@@ -1512,7 +1512,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             }
             break;
         case forgetCertificates: {
-            auto* alert = LossAlert("Forget Trusted Certificates", "Forget the certificates you chose to trust?\n\n"
+            auto* alert = LossAlert("Forget trusted certificates", "Forget the certificates you chose to trust?\n\n"
                 "Sites whose certificate Summit cannot verify, such as a router's own, will show the warning again.",
                 "Forget");
             alert->Go(new BInvoker(new BMessage(forgetCertificatesConfirmed), this));

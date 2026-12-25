@@ -84,11 +84,11 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
     fList->SetSelectionMessage(new BMessage(kSelected));
     fList->SetInvocationMessage(new BMessage(kRecord));
     fList->SetExplicitMinSize(ScaledListSize(560, 260));
-    fRecord = new BButton("shortcuts-record", "Record Keys…", new BMessage(kRecord));
+    fRecord = new BButton("shortcuts-record", "Record keys…", new BMessage(kRecord));
     fClear = new BButton("shortcuts-clear", "Clear", new BMessage(kClear));
     fReset = new BButton("shortcuts-reset", "Reset", new BMessage(kReset));
-    fResetAll = new BButton("shortcuts-reset-all", "Reset All…", new BMessage(kResetAll));
-    fExtensions = new BButton("shortcuts-extensions", "Extension Shortcuts…", new BMessage(kOpenExtensionShortcuts));
+    fResetAll = new BButton("shortcuts-reset-all", "Reset all…", new BMessage(kResetAll));
+    fExtensions = new BButton("shortcuts-extensions", "Extension shortcuts…", new BMessage(kOpenExtensionShortcuts));
     auto* policies = new BPopUpMenu("—");
     for (auto policy : { shortcuts::Policy::Browser, shortcuts::Policy::Ask, shortcuts::Policy::Page }) {
         auto* message = new BMessage(kPolicyChosen);
@@ -277,9 +277,9 @@ void ShortcutsPreferences::MessageReceived(BMessage* message)
         if (const std::string id = SelectedCommand(); !id.empty()) {
             const auto settings = fProfile->Read([](const Profile& profile) { return profile.shortcuts; });
             const std::string keys = shortcuts::ShortcutFor(settings, id);
-            fStatus->SetText(keys.empty() ? "No keys. Record Keys gives it some." : "");
+            fStatus->SetText(keys.empty() ? "No keys. Record keys gives it some." : "");
         } else if (SelectedExtension()) {
-            fStatus->SetText("Extensions' keys are changed in Extension Shortcuts. Summit's keys come first.");
+            fStatus->SetText("Extensions' keys are changed in Extension shortcuts. Summit's keys come first.");
         }
         Render();
         return;
@@ -312,7 +312,7 @@ void ShortcutsPreferences::MessageReceived(BMessage* message)
         }
         return;
     case kResetAll: {
-        auto* alert = LossAlert("Reset All", "Give every command Summit's keys and choices again?", "Reset All");
+        auto* alert = LossAlert("Reset all", "Give every command Summit's keys and choices again?", "Reset all");
         alert->Go(new BInvoker(new BMessage(kResetAllConfirmed), this));
         return;
     }

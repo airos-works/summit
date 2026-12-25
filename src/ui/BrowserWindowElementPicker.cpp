@@ -151,7 +151,7 @@ bool BrowserWindow::ElementPickerResult(const BMessage& message)
     const bool started = action == "start" && result.is_boolean() && result.get<bool>();
     if (message.HasString("error") || (!started && !result.is_object())) {
         // The page would not run it (a page that is not HTML, an error page).
-        if (action == "start") fStatus->SetText("Block Element does not work on this page.");
+        if (action == "start") fStatus->SetText("Block element does not work on this page.");
         StopElementPicker(action != "start");
         return true;
     }
