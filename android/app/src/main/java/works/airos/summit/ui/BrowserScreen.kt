@@ -241,8 +241,11 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
   // Another tab is shown while an address was typed, by a link from another app or in the row of tabs: what was typed
   // was the other tab's. A new blank tab asks for the field itself. Read before the field's effect takes the wish.
   val wantsAddress = remember(tab?.id, browser.showPageRequests) { tab?.focusAddress == true }
+  // The effect first runs once the main thread has time. A tap on the field right after a start came before it, and
+  // the field closed again at once: only what was typed for another tab, or before another request, ends.
+  var editingFor by remember { mutableStateOf<Pair<Long?, Int>?>(null) }
   LaunchedEffect(tab?.id, browser.showPageRequests) {
-    if (!editing || wantsAddress) return@LaunchedEffect
+    if (!editing || wantsAddress || editingFor == tab?.id to browser.showPageRequests) return@LaunchedEffect
     // The page's view is there a frame after the start page went.
     repeat(2) { withFrameNanos { } }
     endEditing()
@@ -375,7 +378,10 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 } else if (tab?.app != null) AppBar(browser, tab)
                 else ExtensionToolbarTheme(browser, tab, header = true) {
                   Column {
-                    Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
+                    Toolbar(browser, tab, wide = wide, onEditing = {
+                      if (it && !editing) editingFor = tab?.id to browser.showPageRequests
+                      editing = it
+                    },
                       onTabs = {
                         // The current tab's card shows its page as it is now, as from the phone's bottom bar.
                         tab?.let { browser.capturePicture(it) }

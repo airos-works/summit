@@ -49,6 +49,9 @@ Note the result next to each item (pass, fail and what happened), with the date.
 4. Type, use autocorrect and suggestions, delete words, paste. Text in the field is
    what was typed (no doubled words).
 5. Hardware keyboard if available: typing, Tab between fields, shortcuts.
+6. Open a page, go to another app, end Summit (`adb shell am kill works.airos.summit`), go back to it and tap the
+   address bar as soon as the window is there: the keyboard comes up and stays (#1282). A link from another app
+   while an address is typed still shows its page and puts the keyboard away.
 
 ## 4. Fonts and images (fixed on 29 Nov: WOFF2 and AVIF did not load)
 
