@@ -72,6 +72,8 @@ void startCommands()
     // Where Windows browsers have other keys than the registry.
     shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+A" }, { "responsive-design", "Mod+Shift+M" }, { "clear-history", "Mod+Shift+Delete" },
         { "next-tab", "Mod+Tab" }, { "previous-tab", "Mod+Shift+Tab" },
+        // Ctrl+B is bold in every editor on the web.
+        { "show-bookmarks", "Mod+Shift+O" },
         { "reader", "Mod+Option+R" }, { "next-pane", "Mod+Option+]" }, { "previous-pane", "Mod+Option+[" },
         // None: Ctrl+Alt is AltGr here, and with Shift and L it types a letter
         // on many keyboards (Polish, Portuguese, #1045).

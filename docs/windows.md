@@ -94,7 +94,7 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
   it shows ([how](#hidden-tabs-and-covered-windows-692)).
 * Ctrl+H opens the history search. Filter by title, address or local time.
   Each page shows up to 100 visits. Enter opens the selected result.
-* Ctrl+D toggles a bookmark, Ctrl+B shows all of them and Ctrl+Shift+B the
+* Ctrl+D toggles a bookmark, Ctrl+Shift+O shows all of them and Ctrl+Shift+B the
   [bookmarks bar](#bookmarks-936-931). Ctrl+F finds text and
   F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
 * Ctrl+S saves the page: its source, or its text alone. A picture or a PDF is saved as the file it is. Ctrl+U shows
@@ -507,7 +507,7 @@ minimized, on another desktop or wholly behind others. WebKit's C API does not g
 Bookmarks are in folders, **Bookmarks Bar** and **Other Bookmarks** at the top, as on the other platforms
 ([bookmarks.md](bookmarks.md)). Synced folders arrive as folders.
 
-* **Ctrl+B**, or **Bookmarks › Show all bookmarks** in the Summit menu, opens the shared page: search, folders, renaming,
+* **Ctrl+Shift+O**, or **Bookmarks › Show all bookmarks** in the Summit menu, opens the shared page: search, folders, renaming,
   editing, dragging and deleting. What you change there, in the menus and on the bar can be taken back with **Undo** in
   the message that follows.
 * The **Bookmarks** menu has the folders as submenus, 300 entries in each at most; the page has all of them. Ctrl and a
