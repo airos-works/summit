@@ -389,7 +389,7 @@ void BrowserWindow::AddPinFolderItems(BMenu* menu, const Tab& tab)
         invocation->AddString("action", name);
         return new BMenuItem(label, invocation);
     };
-    auto* move = new BMenu("Move to folder");
+    auto* move = new BMenu("To folder");
     move->AddItem(action("New folder", "new", 0));
     bool separated = false;
     for (const auto& folder : fPinFolders) {
@@ -400,8 +400,13 @@ void BrowserWindow::AddPinFolderItems(BMenu* menu, const Tab& tab)
     move->SetTargetForItems(this);
     menu->AddItem(move);
     if (!tab.pinFolder) return;
-    menu->AddItem(action("Remove from folder", "take", tab.pinFolder));
-    // What the folder's tile has, for the keyboard.
+    menu->AddItem(action("Out of the folder", "take", tab.pinFolder));
+}
+
+// What the folder's tile has, for the keyboard.
+void BrowserWindow::AddPinFolderMenu(BMenu* menu, const Tab& tab)
+{
+    if (!tab.pinFolder) return;
     auto* folder = new BMenu("Pinned folder");
     FillPinFolderMenu(folder, tab.pinFolder);
     menu->AddItem(folder);

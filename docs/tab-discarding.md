@@ -85,7 +85,8 @@ performance.md, 17 December 2026).
 
 Unloading by hand: **Unload Tab** and **Unload Other Tabs** (#633, the tabs on
 screen, pinned to the window's tiles, playing, capturing or hidden by an
-extension stay) in the tab menu. On Linux (#919) Unload Tab names what would
+extension stay) in the tab menu, on air/OS as **Unload ▸** This Tab and Other
+Tabs. On Linux (#919) Unload Tab names what would
 end with the page (sound, the camera, microphone or screen, typed text; a
 running download goes on without it) and asks, with **Unload Anyway**; Unload
 Other Tabs and a group's Unload Tabs leave such tabs awake and say how many,

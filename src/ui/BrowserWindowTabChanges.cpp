@@ -518,11 +518,15 @@ void BrowserWindow::StepTabChange(bool redo)
     fStatus->SetText(((redo ? "Redone: " : "Undone: ") + what).c_str());
 }
 
-void BrowserWindow::AddTabChangeItems(BMenu* menu, bool all)
+void BrowserWindow::AddTidyItem(BMenu* menu)
 {
     auto* tidy = new BMenuItem("Tidy tabs", new BMessage(kTidyTabs));
     tidy->SetEnabled(fTabs.size() > 1);
     menu->AddItem(tidy);
+}
+
+void BrowserWindow::AddTabChangeItems(BMenu* menu, bool all)
+{
     for (const bool redo : { false, true }) {
         const std::string what = redo ? fTabChanges.RedoName() : fTabChanges.UndoName();
         if (!all && (redo || what.empty())) continue;

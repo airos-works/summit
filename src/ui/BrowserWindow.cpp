@@ -6645,6 +6645,18 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         return new BMenuItem(label, invocation);
     };
     if (IsClosing()) return;
+    // What belongs together is in a submenu, so that the menu fits a small
+    // screen (#1030). One without a command that can be used now is disabled.
+    auto addSubmenu = [this](BMenu* into, BMenu* submenu) {
+        if (!submenu->CountItems()) { delete submenu; return; }
+        bool enabled = false;
+        for (int32 i = 0; i < submenu->CountItems(); ++i)
+            if (auto* each = submenu->ItemAt(i); !dynamic_cast<BSeparatorItem*>(each)) enabled |= each->IsEnabled();
+        submenu->SetTargetForItems(this);
+        auto* entry = new BMenuItem(submenu);
+        entry->SetEnabled(enabled);
+        into->AddItem(entry);
+    };
     auto* menu = new CancellableMenu("tab", fMenusCancelled);
     menu->AddItem(new BMenuItem("New tab", new BMessage(kNewTab)));
     menu->AddSeparatorItem();
@@ -6667,6 +6679,7 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     }
     if (clicked && !Unrecorded(*clicked))
         if (auto* send = SendToDeviceMenu("Send tab to device", clicked->url, clicked->title)) menu->AddItem(send);
+    menu->AddSeparatorItem();
     auto* pin = item(clicked && clicked->pinned ? "Unpin tab" : "Pin tab", kPinTab);
     pin->Message()->AddBool("pinned", !(clicked && clicked->pinned));
     if (PinsOn() && clicked && clicked->offTheRecord && !clicked->pinned) pin->SetEnabled(false);
@@ -6674,19 +6687,22 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
     // Of a pin that is off the record too: they are about the pin.
     const bool pins = PinsOn() && clicked && (!clicked->offTheRecord || !clicked->pinID.empty());
     if (pins) AddFavoriteItem(menu, id);
-    menu->AddItem(item("Rename tab…", kRenameTab));
-    menu->AddItem(item("Change tab icon…", kChangeTabIcon));
-    menu->AddItem(item("Show tab details", kShowTabCard));
     if (clicked && clicked->pinned && !clicked->offTheRecord) {
         if (!clicked->pinTarget.empty() && clicked->pinTarget != clicked->url) {
             const auto label = "Back to pinned page · " + AddressHost(clicked->pinTarget);
             menu->AddItem(item(label.c_str(), kBackToPin));
         }
+        auto* page = new BMenu("Pinned page");
         if (clicked->pinTarget != clicked->url && !WebActionURL(clicked->url).empty())
-            menu->AddItem(item("Use current page as pin", kUpdatePin));
+            page->AddItem(item("Use current page as pin", kUpdatePin));
         // Edit Pin…, Separate from Pin, Show Unread Count (#632).
-        AddTabHygieneItems(menu, id);
+        AddTabHygieneItems(page, id);
+        addSubmenu(menu, page);
     }
+    menu->AddItem(item("Rename tab…", kRenameTab));
+    menu->AddItem(item("Change tab icon…", kChangeTabIcon));
+    menu->AddItem(item("Show tab details", kShowTabCard));
+    menu->AddSeparatorItem();
     // Tor windows (#330): new circuits for the tab's site.
     if (fTor) {
         auto* circuit = item("New Tor connection for this site", kNewTorCircuit);
@@ -6702,6 +6718,8 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
             menu->AddItem(otr);
         }
     }
+    // What is about its site, not this tab alone.
+    auto* site = new BMenu("This site");
     // Containers (#634, #635): the page again in another container, and
     // the site always in one.
     if (!fPrivate && fWebApp.empty() && clicked && !clicked->offTheRecord) {
@@ -6716,13 +6734,13 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         BMessage then(kReopenInContainer);
         then.AddInt64("id", id);
         reopenIn->AddItem(new BMenuItem("New temporary container", NewTemporaryContainerMessage(then)));
-        const auto site = ContainerRuleSite(clicked->url);
+        const auto ruleSite = ContainerRuleSite(clicked->url);
         uint32 ruled = 0;
-        if (!site.empty()) {
+        if (!ruleSite.empty()) {
             const auto rules = Containers::Shared().Rules();
-            for (const auto& rule : rules) if (rule.host == site) ruled = rule.container;
+            for (const auto& rule : rules) if (rule.host == ruleSite) ruled = rule.container;
         }
-        auto* always = new BMenu("Always open this site in");
+        auto* always = new BMenu("Always open in");
         bool separated = false;
         for (const auto& container : list) {
             const rgb_color color = {uint8(container.rgb >> 16), uint8(container.rgb >> 8), uint8(container.rgb), 255};
@@ -6753,15 +6771,24 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         always->SetTargetForItems(this);
         menu->AddItem(new BMenuItem(reopenIn));
         auto* alwaysItem = new BMenuItem(always);
-        alwaysItem->SetEnabled(!site.empty() && always->CountItems() > 0);
-        menu->AddItem(alwaysItem);
+        alwaysItem->SetEnabled(!ruleSite.empty() && always->CountItems() > 0);
+        site->AddItem(alwaysItem);
+    }
+    {
+        const bool muted = clicked && fShared->Read([&](const Profile& profile) { return SiteMuted(profile.mutedSites, clicked->url); });
+        auto* mute = item(muted ? "Unmute site" : "Mute site", kToggleSiteMute);
+        // It is remembered, so not for what must leave no trace.
+        mute->SetEnabled(clicked && !Unrecorded(*clicked) && !MuteSiteName(clicked->url).empty());
+        site->AddItem(mute);
     }
     // Forget This Site… (#328): the tab's site, after asking.
     if (!fPrivate) {
         auto* forget = item("Forget this site…", kForgetSiteFromTab);
         forget->SetEnabled(clicked && !ShieldSite(*clicked).empty());
-        menu->AddItem(forget);
+        site->AddItem(forget);
     }
+    addSubmenu(menu, site);
+    menu->AddSeparatorItem();
     // Tab groups: a new one, or one of the window's; pinned tabs are in none.
     auto* groups = new BMenu("Add tab to group");
     groups->AddItem(item("New group", kAddTabToGroup));
@@ -6790,12 +6817,14 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         FillTabGroupMenu(group, clicked->group);
         menu->AddItem(group);
     }
-    if (pins) AddPinPlaceItems(menu, id);
-    else if (clicked && clicked->pinned) AddPinFolderItems(menu, *clicked);
+    // Another place: in its strip, a space, a window.
+    auto* moves = new BMenu("Move");
+    if (pins) AddPinPlaceItems(moves, id);
+    else if (clicked && clicked->pinned) AddPinFolderItems(moves, *clicked);
     // Spaces (#629): the other spaces, or a new one; pinned tabs show by
     // their container instead.
     if (SpacesOn()) {
-        auto* spaces = new BMenu("Move tab to space");
+        auto* spaces = new BMenu("To space");
         const auto& current = clicked ? ResolveSpace(fSpaceList, clicked->space) : ActiveSpace();
         for (const auto& entry : fSpaceList) {
             if (entry.id == current.id && !(clicked && clicked->space == kFavorites)) continue;
@@ -6812,16 +6841,18 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         spaces->SetTargetForItems(this);
         auto* moveToSpace = new BMenuItem(spaces);
         moveToSpace->SetEnabled(clicked && (!clicked->pinned || pins));
-        menu->AddItem(moveToSpace);
+        moves->AddItem(moveToSpace);
     }
+    auto* move = item("To new window", kMoveTabToNewWindow);
+    move->SetEnabled(fTabs.size() > 1);
+    if (moves->CountItems()) moves->AddSeparatorItem();
+    moves->AddItem(move);
+    if (clicked) AddMoveTabItems(moves, *clicked);
+    addSubmenu(menu, moves);
+    if (!pins && clicked) AddPinFolderMenu(menu, *clicked);
+    AddTilingItems(menu, id);
+    menu->AddSeparatorItem();
     menu->AddItem(item(clicked && clicked->audioMuted ? "Unmute tab" : "Mute tab", kToggleTabMute));
-    {
-        const bool muted = clicked && fShared->Read([&](const Profile& profile) { return SiteMuted(profile.mutedSites, clicked->url); });
-        auto* site = item(muted ? "Unmute site" : "Mute site", kToggleSiteMute);
-        // It is remembered, so not for what must leave no trace.
-        site->SetEnabled(clicked && !Unrecorded(*clicked) && !MuteSiteName(clicked->url).empty());
-        menu->AddItem(site);
-    }
     // Media controls for a tab playing sound (#144), through the page's Media
     // Session action handlers, as the media keys do.
     if (clicked && (clicked->playingAudio || !clicked->nowPlaying.empty())) {
@@ -6842,60 +6873,60 @@ void BrowserWindow::ShowTabMenu(const BMessage& message, const BMessage* items)
         menu->AddSeparatorItem();
     }
     // Frees what the page holds; it loads again when selected (#116).
-    auto* unload = item("Unload tab", kDiscardTab);
+    auto* unloads = new BMenu("Unload");
+    auto* unload = item("This tab", kDiscardTab);
     unload->SetEnabled(clicked && !TabOnScreen(id) && clicked->deferredURL.empty());
-    menu->AddItem(unload);
+    unloads->AddItem(unload);
     // #633: the others (not those on screen, playing or capturing).
-    auto* unloadOthers = hygiene("Unload other tabs", "unload-others");
+    auto* unloadOthers = hygiene("Other tabs", "unload-others");
     unloadOthers->SetEnabled(fTabs.size() > 1);
-    menu->AddItem(unloadOthers);
-#endif
-#if SUMMIT_MODERN_WEBKIT
-    menu->AddSeparatorItem();
-    AddTilingItems(menu, id);
-#endif
+    unloads->AddItem(unloadOthers);
+    addSubmenu(menu, unloads);
+#else
     auto* move = item("Move tab to new window", kMoveTabToNewWindow);
     move->SetEnabled(fTabs.size() > 1);
     menu->AddItem(move);
-#if SUMMIT_MODERN_WEBKIT
-    if (clicked) AddMoveTabItems(menu, *clicked);
 #endif
     menu->AddSeparatorItem();
     menu->AddItem(item("Close tab", kCloseTab));
-    auto* others = item("Close other tabs", kCloseOtherTabs);
 #if SUMMIT_MODERN_WEBKIT
+    auto* closing = new BMenu("Close tabs");
+    auto* others = item("Other tabs", kCloseOtherTabs);
     // Tabs of other spaces and hidden ones are not on show, and stay.
     const auto closes = [&](const Tab& tab) { return tab.id != id && InStrip(tab); };
     others->SetEnabled(std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return !tab.pinned && closes(tab); }));
 #else
+    auto* others = item("Close other tabs", kCloseOtherTabs);
     others->SetEnabled(fTabs.size() > 1);
-#endif
     menu->AddItem(others);
+#endif
 #if SUMMIT_MODERN_WEBKIT
-    auto* all = new BMenuItem("Bookmark all tabs", new BMessage(kBookmarkAllTabs));
-    menu->AddItem(all);
+    closing->AddItem(others);
     // #633: pinned tabs stay.
-    auto* left = hygiene("Close tabs to the left", "close-left");
+    auto* left = hygiene("Tabs to the left", "close-left");
     const auto place = std::find_if(fTabs.begin(), fTabs.end(), [&](const Tab& tab) { return tab.id == id; });
     left->SetEnabled(std::any_of(fTabs.begin(), place, [&](const Tab& tab) { return !tab.pinned && closes(tab); })
         && !(clicked && clicked->pinned));
-    menu->AddItem(left);
-    auto* right = item("Close tabs to the right", kCloseTabsToRight);
+    closing->AddItem(left);
+    auto* right = item("Tabs to the right", kCloseTabsToRight);
     right->SetEnabled(std::any_of(place, fTabs.end(), closes));
-    menu->AddItem(right);
-    auto* duplicates = hygiene("Close duplicate tabs", "close-duplicates");
+    closing->AddItem(right);
+    auto* duplicates = hygiene("Duplicate tabs", "close-duplicates");
     duplicates->SetEnabled(!DuplicateTabs(HygieneTabs()).empty());
-    menu->AddItem(duplicates);
-    auto* sort = new BMenu("Sort tabs");
-    sort->AddItem(hygiene("By site", "sort-site"));
-    sort->AddItem(hygiene("By title", "sort-title"));
-    sort->SetTargetForItems(this);
-    menu->AddItem(new BMenuItem(sort));
-    AddTabChangeItems(menu, false);
-    menu->AddSeparatorItem();
+    closing->AddItem(duplicates);
+    addSubmenu(menu, closing);
     auto* reopen = new BMenuItem("Reopen closed tab", new BMessage(kReopenTab));
     reopen->SetEnabled(HasClosedTab());
     menu->AddItem(reopen);
+    menu->AddSeparatorItem();
+    menu->AddItem(new BMenuItem("Bookmark all tabs", new BMessage(kBookmarkAllTabs)));
+    auto* sort = new BMenu("Sort and tidy");
+    sort->AddItem(hygiene("Sort by site", "sort-site"));
+    sort->AddItem(hygiene("Sort by title", "sort-title"));
+    sort->AddSeparatorItem();
+    AddTidyItem(sort);
+    addSubmenu(menu, sort);
+    AddTabChangeItems(menu, false);
     // The extensions' items for the tab (menus context "tab", #374).
     if (items) {
         const int32 before = menu->CountItems();

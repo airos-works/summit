@@ -322,7 +322,15 @@ On air/OS and on Linux (GNOME and KDE). The rules are shared in
   Left**, **Close Tabs to the Right**, **Close Duplicate Tabs** and **Sort
   Tabs › By Site / By Title**. The same commands (with **New Tab** and
   **Reopen Closed Tab**) are in the menu of the strip's or sidebar's empty
-  part, for horizontal and vertical tabs alike.
+  part, for horizontal and vertical tabs alike. On air/OS and Haiku the tab's
+  menu groups such commands, so that it fits a screen 800 points high:
+  **Close tabs ▸** (Other tabs, Tabs to the left, Tabs to the right,
+  Duplicate tabs), **Unload ▸** (This tab, Other tabs), **Sort and tidy ▸**
+  (Sort by site, Sort by title, Tidy tabs), **Move ▸** (To folder, To space,
+  To new window, To window, To profile), **This site ▸** (Always open in,
+  Mute site, Forget this site…) and, for a pinned tab, **Pinned page ▸** (Use
+  current page as pin, Edit pin…, Separate from pin, Show unread count). A
+  group in which nothing applies is disabled.
 - Duplicates have the same address once the fragment (kept when it is a
   route, `#/…` or `#!/…`) and a trailing slash are left out. The tab kept is
   the pinned, tiled, playing or shown one, else the most recently used.
@@ -367,7 +375,7 @@ air/OS and Haiku, `src/ui/BrowserWindowTabChanges.cpp`; the rules are in [tabs-a
   tab strips, the tab list, the address field's tab search, Ctrl+Tab and the window's title show them; the page's title
   still finds the tab. An empty name gives the page's title back. They are saved with the session, stay with a closed tab
   that is reopened and with a tab that moves to another window.
-- **Tidy Tabs** (tab menu, tab strip menu, Window menu, `tidy tabs` in the address field) sorts loose tabs into groups;
+- **Tidy Tabs** (tab menu › Sort and tidy, tab strip menu, Window menu, `tidy tabs` in the address field) sorts loose tabs into groups;
   the notice below the toolbar has Undo. A new group is named after what its tabs share.
 - **Undo** and **Redo** of a tab change (Window menu, with the change's name; also Edit › Undo's key while neither the
   address field nor a field of the page has the focus): closed tabs come back unloaded where they were, moved, pinned,
@@ -424,11 +432,11 @@ stays saved, and opens with the first ordinary window (`LetSessionWait()` in `sr
 
 air/OS and Haiku, `src/ui/BrowserWindowTabMoves.cpp`.
 
-- **Move Tab to Window** (tab and Window menus, while there is another window) lists the other windows by the tab each shows;
+- **Move Tab to Window** (Window menu, tab menu › Move › To window, while there is another window) lists the other windows by the tab each shows;
   **Merge All Windows** (Window menu, address field) brings every other window's tabs into this one. The pages move with
   their history, groups, names and pins. Private windows only take tabs of private ones, and windows with Tor of those with
   Tor; web app windows and pop-ups are left alone, and so are off-the-record tabs.
-- **Move Tab to Profile** (tab menu, with more than one profile) opens the address in the other profile and closes the tab: a
+- **Move Tab to Profile** (tab menu › Move › To profile, with more than one profile) opens the address in the other profile and closes the tab: a
   profile has its own cookies, so the page itself cannot move. Not in private windows.
 - Files, links and addresses dropped on the tab strip or sidebar open in new tabs at the line shown there (in the group, when
   dropped between two of its tabs; after the pinned tabs otherwise); on the toolbar, at the end. A drag that rests half a

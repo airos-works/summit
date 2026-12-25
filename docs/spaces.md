@@ -40,7 +40,7 @@ Front ends: air/OS, GNOME and KDE (#685).
   hard to read it is shown weaker, and a line under the picture says so. No
   Theme takes it off again, and so does choosing a colour. With a high
   contrast setting no theme shows.
-- **Tab menu › Move Tab to Space ▸** (Linux: **Move Tab to ▸**, with the
+- **Tab menu › Move ▸ To Space ▸** (Linux: **Move Tab to ▸**, with the
   windows) moves a tab to another space or a new one. A moved tab leaves its tiling (on GNOME and KDE its group too). Pinned tabs are not moved: they show by
   their container (below).
 - **New tabs** open in the window's space. New Tab (Command-T, the **+**)

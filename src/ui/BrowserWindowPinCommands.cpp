@@ -44,40 +44,35 @@ void BrowserWindow::AddFavoriteItem(BMenu* menu, int64 id)
     menu->AddItem(Command(favorite ? "Remove from favorites" : "Add to favorites", favorite ? "unfavorite" : "favorite", id));
 }
 
-// Where else it can go: each drag in the sidebar has its item here. A pin's
-// menu is long, so there they are in one of their own; a folder's is short.
+// Where else it can go: each drag in the sidebar has its item here. For a tab
+// and a pin they are in the menu "Move"; a folder's menu is short.
 void BrowserWindow::AddPinPlaceItems(BMenu* menu, int64 id)
 {
     const std::string pin = PinOrFolder(id);
     const auto* place = PlaceOfPin(pin);
     const std::string space = place ? place->space : ActiveSpace().id;
-    const bool own = place && !fPins.at(pin).folder;
-    auto* folders = new BMenu(own ? "Move pin" : "Move to folder");
-    const auto steps = [&](BMenu* into) {
-        for (const bool down : { false, true }) {
-            auto pins = fPins;
-            auto* move = Command(down ? "Move down" : "Move up", down ? "down" : "up", id);
-            move->SetEnabled(ShiftPin(pins, fSpaceList, pin, down));
-            into->AddItem(move);
-        }
-        if (!place->parent.empty()) into->AddItem(Command("Remove from folder", "out", id));
-    };
-    if (own) {
-        steps(folders);
-        folders->AddSeparatorItem();
-    }
-    folders->AddItem(Command(own ? "To a new folder…" : "New folder…", "new", id));
+    const bool folder = place && fPins.at(pin).folder;
+    auto* folders = new BMenu(folder ? "Move to folder" : "To folder");
+    folders->AddItem(Command("New folder…", "new", id));
     bool separated = false;
     for (const auto& each : fPlacedPins) {
         if (each.space != space || !fPins.at(each.id).folder || (place && place->parent == each.id)) continue;
         if (place && !CanMovePin(fPins, fSpaceList, pin, space, each.id)) continue;
         if (!std::exchange(separated, true)) folders->AddSeparatorItem();
-        const int64 folder = PinNumber(each.id);
-        folders->AddItem(Command((own ? "To “" + PinFolderTitle(folder) + "”" : PinFolderTitle(folder)).c_str(), "into", id, folder));
+        const int64 into = PinNumber(each.id);
+        folders->AddItem(Command(PinFolderTitle(into).c_str(), "into", id, into));
     }
     folders->SetTargetForItems(this);
+    if (place) {
+        for (const bool down : { false, true }) {
+            auto pins = fPins;
+            auto* move = Command(folder ? down ? "Move down" : "Move up" : down ? "Down" : "Up", down ? "down" : "up", id);
+            move->SetEnabled(ShiftPin(pins, fSpaceList, pin, down));
+            menu->AddItem(move);
+        }
+        if (!place->parent.empty()) menu->AddItem(Command(folder ? "Remove from folder" : "Out of the folder", "out", id));
+    }
     menu->AddItem(folders);
-    if (place && !own) steps(menu);
 }
 
 void BrowserWindow::FillPinFolderCommands(BMenu* menu, int64 folder)

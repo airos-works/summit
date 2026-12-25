@@ -81,7 +81,7 @@ longer temporary). A website rule cannot name a temporary container.
 
 A rule sends a site and its subdomains to a container
 (`containerRules`: `{host, container, name}` in profile.json). The tab menu's
-**Always Open This Site in ▸** sets one for the tab's site (its registrable
+**Always Open This Site in ▸** (on air/OS This Site ▸ Always Open in ▸) sets one for the tab's site (its registrable
 domain, `www.facebook.com` → `facebook.com`) and moves the tab now; Any
 Container removes it. Preferences › Containers lists and edits them. The
 longest matching host wins (`mail.example.com` over `example.com`).

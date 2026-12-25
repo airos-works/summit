@@ -49,9 +49,10 @@ extension's name when it has more than one (as in Safari). *Save … As* opens
 a save panel in Downloads; the file is downloaded as usual and then moved to
 the chosen place.
 
-A secondary click on a tab offers New Tab, Reload Tab, Duplicate Tab, Move Tab
-to New Window, Close Tab and Close Other Tabs. A double click on the empty
-part of the tab bar opens a tab.
+A secondary click on a tab offers New Tab, Reload Tab, Duplicate Tab, Close
+Tab and groups of further commands such as Move ▸ and Close Tabs ▸
+([browser-ui.md](browser-ui.md)). A double click on the empty part of the tab
+bar opens a tab.
 
 ### Many tabs (#135)
 
@@ -165,7 +166,7 @@ Browsing) and **Don't let sites ask to send notifications**
 saved, so the site may ask again once the box is cleared. Sites already
 allowed or blocked keep their answer; private windows follow the default too.
 
-**Mute Site** in a tab's menu (`mute-site` in the command list) silences
+**Mute Site** in a tab's menu (on air/OS under This Site ▸; `mute-site` in the command list) silences
 every tab of the site, now and after a restart (`mutedSites`, by host name).
 Unmute Tab lets one of its tabs be heard until it leaves the site. Muted
 sites are in the Site Permissions list as Sound: Muted, where Allow or Remove

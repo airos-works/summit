@@ -1773,6 +1773,7 @@ private:
     void PinFolderMessage(const BMessage& message);
     void FillPinFolderMenu(BMenu* menu, int64 folder);
     void AddPinFolderItems(BMenu* menu, const Tab& tab);
+    void AddPinFolderMenu(BMenu* menu, const Tab& tab);
     void SavePinFolders(summit::WindowSession& session) const;
     // The panel that lists the tabs of a closed group or a folder.
     class GroupPanelWindow* fGroupPanel = nullptr;
@@ -1927,6 +1928,7 @@ private:
     void TidyTabs();
     // Tidy Tabs, Undo and Redo of the last change, for a menu; without all
     // (a tab's long menu) no Redo, and Undo only when there is something.
+    void AddTidyItem(BMenu* menu);
     void AddTabChangeItems(BMenu* menu, bool all);
     std::vector<summit::TidyTab> TidyableTabs() const;
     // Switch to the open tab (#731, core FindOpenTab): what each ordinary

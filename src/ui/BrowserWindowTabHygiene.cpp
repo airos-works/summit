@@ -332,6 +332,7 @@ void BrowserWindow::ShowStripMenu(BPoint where)
     sort->SetTargetForItems(this);
     menu->AddItem(new BMenuItem(sort));
     menu->AddItem(new BMenuItem("Unload other tabs", Hygiene("unload-others", SelectedTabID())));
+    AddTidyItem(menu);
     AddTabChangeItems(menu, true);
     menu->AddSeparatorItem();
     auto* reopen = new BMenuItem("Reopen closed tab", new BMessage(kReopenTab));
