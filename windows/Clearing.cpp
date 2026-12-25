@@ -85,7 +85,7 @@ void Application::clearTabLists()
                 tab->changed();
             }
             // Loads its address again.
-            if (!tab->page || tab->failed) tab->record.sessionState.clear();
+            if (!tab->page || tab->failed || tab->waitingForExtensions) tab->record.sessionState.clear();
         }
 }
 

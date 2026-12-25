@@ -175,6 +175,9 @@ struct WinExtensions::Impl {
     std::map<std::string, std::string> failures;
     std::map<std::string, Reply> replies;
     uint64_t nextRequest = 0;
+    // The tabs have waited for the extensions at the start: long enough, or all are there.
+    bool waited = false;
+    UINT_PTR waitTimer = 0;
     bool ready = false, starting = false, busy = false, turnedOn = false; // after Safe Mode
     std::wstring status;
     HWND manager = nullptr;
@@ -243,6 +246,7 @@ struct WinExtensions::Impl {
             return;
         }
         starting = true;
+        tabsWait();
         startNext(Application::safeMode ? entries.size() : 0);
         if (off()) status = L"Summit started in Safe Mode: no extension runs until you turn them back on or start Summit again.";
     }
@@ -253,11 +257,13 @@ struct WinExtensions::Impl {
         if (!ready || !off() || starting) return;
         turnedOn = starting = true;
         status.clear();
+        tabsWait();
         startNext(0);
     }
 
     ~Impl()
     {
+        if (waitTimer) KillTimer(nullptr, waitTimer);
         if (download) *download = true;
         *stopping = true;
         WKSummitExtensionsDisconnect();
@@ -349,14 +355,34 @@ struct WinExtensions::Impl {
             if (!entry.source.empty() && !entry.autoUpdate && !entry.checked
                 && catalog.Modify(entry.identifier, [](InstalledExtension& record) { record.autoUpdate = true; }, error)) entry.autoUpdate = true;
         }
+        tabsGo();
+        redraw();
+    }
+
+    // Tabs that are shown now wait for the extensions, but not for ever.
+    void tabsWait()
+    {
+        waited = false;
+        if (waitTimer) KillTimer(nullptr, waitTimer);
+        waitTimer = SetTimer(nullptr, 0, 20000, [](HWND, UINT, UINT_PTR timer, DWORD) {
+            KillTimer(nullptr, timer);
+            auto* app = Application::shared;
+            if (!app || !app->extensions || app->extensions->m_impl->waitTimer != timer) return;
+            app->extensions->m_impl->waitTimer = 0;
+            app->extensions->m_impl->tabsGo();
+        });
+    }
+
+    // The tabs that waited for the extensions load now.
+    void tabsGo()
+    {
+        if (waitTimer) KillTimer(nullptr, std::exchange(waitTimer, 0));
+        waited = true;
         for (const auto& window : app.windows) {
             if (window->privateMode || window->closing) continue;
             sync(*window);
-            for (const auto& tab : window->tabs) {
-                if (tab->waitingForExtensions) tab->navigate(tab->asked.empty() ? tab->record.url : tab->asked);
-            }
+            for (const auto& tab : window->tabs) tab->extensionsReady();
         }
-        redraw();
     }
 
     void restore(const InstalledExtension& entry, Done done)
@@ -1415,7 +1441,7 @@ std::wstring extensionPermission(const std::string& name) { return permissionLab
 
 WinExtensions::WinExtensions(Application& app) : m_impl(std::make_unique<Impl>(app)) { }
 WinExtensions::~WinExtensions() = default;
-bool WinExtensions::starting() const { return m_impl->starting; }
+bool WinExtensions::starting() const { return m_impl->starting && !m_impl->waited; }
 bool WinExtensions::offForSafeMode() const { return m_impl->off(); }
 void WinExtensions::turnOnAfterSafeMode() { m_impl->turnOn(); }
 std::string WinExtensions::describe() const

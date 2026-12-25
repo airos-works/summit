@@ -44,7 +44,8 @@ std::wstring label(const Tab& tab)
 
 void Tab::keepSession()
 {
-    if (!page || failed || !std::exchange(sessionChanged, false)) return;
+    // One that waits for the extensions has the list it came with.
+    if (!page || failed || waitingForExtensions || !std::exchange(sessionChanged, false)) return;
     // Without a context the engine gives the state as data.
     auto data = adopt(static_cast<WKDataRef>(WKPageCopySessionState(page, nullptr, nullptr)));
     record.sessionState.clear();
@@ -59,12 +60,14 @@ void Tab::load()
     const bool again = loadStart == LoadStart::Person;
     // Needed again soon after it went: Memory Saver leaves it for a while.
     if (const auto at = std::exchange(unloadedAt, 0); at && TabUseNow() - at < 30 * 60) reopened = TabUseNow();
-    // Tor windows wait for tor, and pages for their extensions, with the
-    // address alone.
-    if (saved.sessionState.empty() || pagesource::is(saved.url) || window.tor || (window.app.extensions && !apart() && window.app.extensions->starting())) {
+    // Tor windows wait for tor with the address alone. Pages that wait for
+    // their extensions get their list when those are there.
+    const bool alone = saved.sessionState.empty() || pagesource::is(saved.url) || window.tor;
+    if (alone || (window.app.extensions && !apart() && window.app.extensions->starting())) {
         navigate(saved.url);
         // A warning has its own.
         if (!failed) record.title = saved.title;
+        if (!alone && waitingForExtensions) record.sessionState = saved.sessionState;
         return;
     }
     if (const auto found = window.app.warningFor(*this, saved.url); !found.url.empty()) return warn(found);
@@ -74,16 +77,41 @@ void Tab::load()
     progress = 0;
     create(nullptr, saved.url);
     show(window.onScreen(*this) && !window.minimized);
-    auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
-    asked = saved.url;
     // Not by the person, except for the button that sends a form again.
     loadStart = again ? LoadStart::Person : LoadStart::Summit;
+    restoreList(saved);
+}
+
+// The page as it was, with its Back and Forward.
+void Tab::restoreList(const PageRecord& saved)
+{
+    auto data = adopt(WKDataCreate(reinterpret_cast<const unsigned char*>(saved.sessionState.data()), saved.sessionState.size()));
+    asked = saved.url;
     WKPageRestoreFromSessionState(page, data.get());
     // A state without a page, or from another version of the engine.
     // The engine would refuse a local file that it restores (loadURL).
     if (saved.url.starts_with("file:") || BookmarkPages::is(saved.url) || (urlString(adopt(WKPageCopyActiveURL(page)).get()).empty() && urlString(adopt(WKPageCopyPendingAPIRequestURL(page)).get()).empty()))
         loadURL(page, saved.url);
     changed();
+}
+
+// The installed extensions are there, or could not start.
+void Tab::extensionsReady()
+{
+    if (!waitingForExtensions) return;
+    const auto target = asked.empty() ? record.url : asked;
+    if (!page || record.sessionState.empty() || target != record.url) return navigate(target);
+    // An extension's own page needs a page made for it.
+    if (window.app.extensions->prepare(target) != extensionPage) {
+        const auto saved = record;
+        release();
+        record = saved;
+        return load();
+    }
+    waitingForExtensions = false;
+    loadStart = LoadStart::Summit;
+    const auto saved = record;
+    restoreList(saved);
 }
 
 void Tab::unload()

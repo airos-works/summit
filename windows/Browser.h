@@ -272,6 +272,9 @@ struct Tab {
     bool unloaded() const { return !page && !failed && !record.url.empty() && record.url != "summit:home"; }
     // Its record's page, with its back list when that is known.
     void load();
+    void restoreList(const PageRecord&);
+    // For a tab that was shown before the extensions had started.
+    void extensionsReady();
     // Ends the page and keeps the address and the back list.
     void unload();
     // Brings record.sessionState up to date.
