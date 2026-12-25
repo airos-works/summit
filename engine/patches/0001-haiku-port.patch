@@ -254117,10 +254117,10 @@ index 0000000000000000000000000000000000000000..750e60825e1e49086b8fedbd93d825c6
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d6e40e1b93577214f69a5780fff50574e1b99ed
+index 0000000000000000000000000000000000000000..0c9eef2de9f44f7a21c49c06f3468c632ddad5b6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextDeclarativeNetRequestHaiku.cpp
-@@ -0,0 +1,1123 @@
+@@ -0,0 +1,1139 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionContext.h"
@@ -254679,6 +254679,13 @@ index 0000000000000000000000000000000000000000..4d6e40e1b93577214f69a5780fff5057
 +    return loads;
 +}
 +
++// The extensions whose rules are in force, or have none to wait for.
++HashSet<WebExtensionContextIdentifier>& rulesInForce()
++{
++    static NeverDestroyed<HashSet<WebExtensionContextIdentifier>> identifiers;
++    return identifiers;
++}
++
 +CompletionHandler<void(bool)> answerWithNewestLoad(WebExtensionContextIdentifier identifier, CompletionHandler<void(bool)>&& completion)
 +{
 +    static uint64_t lastLoad;
@@ -254692,6 +254699,7 @@ index 0000000000000000000000000000000000000000..4d6e40e1b93577214f69a5780fff5057
 +            return;
 +        auto waiting = std::exchange(loads->value.waiting, { });
 +        ruleLoads().remove(loads);
++        rulesInForce().add(identifier);
 +        for (auto& completion : waiting)
 +            completion(success);
 +    };
@@ -254737,6 +254745,12 @@ index 0000000000000000000000000000000000000000..4d6e40e1b93577214f69a5780fff5057
 +        });
 +}
 +} // namespace
++
++bool extensionRulesAreInForceHaiku(WebExtensionContextIdentifier identifier)
++{
++    ASSERT(RunLoop::isMain());
++    return rulesInForce().contains(identifier);
++}
 +
 +// updateStaticRules({rulesetId, disableRuleIds, enableRuleIds}) and
 +// getDisabledRuleIds({rulesetId}) (Chrome 111, Firefox; #367). The disabled ids
@@ -254927,6 +254941,7 @@ index 0000000000000000000000000000000000000000..4d6e40e1b93577214f69a5780fff5057
 +{
 +    ASSERT(RunLoop::isMain());
 +    RELEASE_ASSERT(++m_nativeDNRLoadGeneration);
++    rulesInForce().remove(identifier());
 +    removeDeclarativeNetRequestRules();
 +    m_nativeDNRRules = nullptr;
 +    m_nativeDNRTabRules.clear();
@@ -255072,6 +255087,7 @@ index 0000000000000000000000000000000000000000..4d6e40e1b93577214f69a5780fff5057
 +                        m_nativeDNRRules = WTF::move(rules);
 +                        for (Ref controller : userContentControllers())
 +                            addDeclarativeNetRequestRules(controller);
++                        rulesInForce().add(identifier());
 +#if USE(SUMMIT)
 +                        refreshPrivateSplitRules();
 +#endif
@@ -260413,13 +260429,14 @@ index 0000000000000000000000000000000000000000..cfdaa2824260f606a86a5b426fb4363d
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.h b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..297d4f6e38eaec7404428b6ce9e390668b741447
+index 0000000000000000000000000000000000000000..921e2ecd8a4c91ae188e83c50aa5587893e9f9a7
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.h
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,59 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
++#include "WebExtensionContextIdentifier.h"
 +#include <wtf/HashMap.h>
 +#include <wtf/HashSet.h>
 +#include <wtf/JSONValues.h>
@@ -260468,6 +260485,11 @@ index 0000000000000000000000000000000000000000..297d4f6e38eaec7404428b6ce9e39066
 +std::expected<WebExtensionDeclarativeNetRequestTranslationHaiku, String> translateDeclarativeNetRequestRulesHaiku(
 +    const Vector<WebExtensionDeclarativeNetRequestRulesetHaiku>&, WebExtensionDeclarativeNetRequestLimitsHaiku = { }, bool reportMatchedRules = false,
 +    const std::optional<Vector<String>>& hostAccessPatterns = std::nullopt, std::optional<double> tab = std::nullopt);
++
++// Whether an extension's rules are in force, a kept older list of them
++// included, or its first load of them is over. Until then a browser that knows
++// of a kept list can let its first pages wait (summit#1072).
++bool extensionRulesAreInForceHaiku(WebExtensionContextIdentifier);
 +} // namespace WebKit
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestURLFilter.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestURLFilter.cpp
@@ -268675,10 +268697,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..96035f7db2bf7c1c7fd3932e8fd1a7211f50a56d
+index 0000000000000000000000000000000000000000..b79144a426826a0c374850aecf8defec5b150655
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,872 @@
+@@ -0,0 +1,886 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -268708,6 +268730,7 @@ index 0000000000000000000000000000000000000000..96035f7db2bf7c1c7fd3932e8fd1a721
 +#include "APIWebsitePolicies.h"
 +#include "WebExtensionContext.h"
 +#include "WebExtensionController.h"
++#include "WebExtensionDeclarativeNetRequestRulesHaiku.h"
 +#include "WebPreferences.h"
 +#include "WebExtensionControllerConfiguration.h"
 +#include "WebKitBrowserCommandCodes.h"
@@ -269029,6 +269052,19 @@ index 0000000000000000000000000000000000000000..96035f7db2bf7c1c7fd3932e8fd1a721
 +        // subdomains), "off". As air/OS's "extensions" site permission.
 +        WebExtensionController::setExtensionsOffForSiteHaiku(request.getString("site"_s), request.getBoolean("off"_s).value_or(false));
 +        return "{}"_s;
++    }
++    if (op == "rulesInForce"_s) {
++        // "extension", at a start: {"rulesInForce": true} once its blocking rules work, or it has none to wait for
++        // (summit#1072). false while it is not loaded yet.
++        String extension = request.getString("extension"_s);
++        bool inForce = false;
++        for (Ref context : h.controller->extensionContexts()) {
++            if (context->uniqueIdentifier() == extension)
++                inForce = extensionRulesAreInForceHaiku(context->identifier());
++        }
++        Ref answer = JSON::Object::create();
++        answer->setBoolean("rulesInForce"_s, inForce);
++        return answer->toJSONString();
 +    }
 +    if (op == "createContainer"_s || op == "updateContainer"_s || op == "removeContainer"_s) {
 +        // The browser's own changes to the containers (#634, #635), as
