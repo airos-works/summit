@@ -3968,9 +3968,14 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
                         m_address->selectAll();
                 });
         }
-    } else if (object == m_findEntry && event->type() == QEvent::KeyPress) {
-        if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-            showFindBar(false);
+    } else if (object == m_findEntry && (event->type() == QEvent::KeyPress || event->type() == QEvent::ShortcutOverride)) {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape && !key->modifiers()) {
+            // Escape is the field's before it is Stop.
+            if (event->type() == QEvent::ShortcutOverride)
+                event->accept();
+            else
+                showFindBar(false);
             return true;
         }
     }
