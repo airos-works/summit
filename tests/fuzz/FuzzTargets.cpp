@@ -2,6 +2,7 @@
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
 #include "core/BrowserImport.h"
+#include "core/Calculator.h"
 #include "core/CertificateRevocations.h"
 #include "core/ContentBlocker.h"
 #include "core/DevToolsFormat.h"
@@ -21,6 +22,7 @@
 #include "core/UpdateCheck.h"
 #include "core/WebAppManifest.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <nlohmann/json.hpp>
@@ -169,6 +171,14 @@ void WebApp(std::string_view input)
     PlanWebApp(std::string(input));
 }
 
+void Calculator(std::string_view input)
+{
+    if (auto value = Evaluate(input); value && !std::isfinite(*value))
+        Broken("arithmetic result must be finite");
+    if (auto text = Calculate(input); text && !Evaluate(*text))
+        Broken("a displayed number must parse as a number");
+}
+
 void URLs(std::string_view input)
 {
     std::string text(input);
@@ -245,7 +255,7 @@ const std::vector<Target>& Targets()
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
         { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
-        { "updates", Updates }, { "live-folder", LiveFolder },
+        { "updates", Updates }, { "live-folder", LiveFolder }, { "calculator", Calculator },
     };
     return targets;
 }

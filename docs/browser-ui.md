@@ -402,12 +402,17 @@ command bars), on air/OS, GNOME and KDE:
   Private and Tor windows and off-the-record tabs record nothing; clearing
   history clears what was recorded in that time (`commandPicks` in
   `profile.json`).
-- **Calculator.** Arithmetic ("2*(3+4)", "1,000 × 1.2", "2^10", "sqrt(2)",
-  "10 % 3") shows its result as the first row ("= 14"); Enter copies the
-  result. A small evaluator in `src/core/Calculator.cpp`, never JavaScript:
-  numbers, + − × ÷ % ^, parentheses, pi, e and sqrt, abs, round, floor,
-  ceil, exp, ln, log, sin, cos, tan. A plain number, an IP address or a
-  version ("1.2.3") is not a calculation; units are not done.
+- **Calculator.** Arithmetic ("2*(3+4)", "1,000 × 1.2", "2^10", "sqrt(2)")
+  shows its result as the first row ("= 14"). Enter copies the result.
+  `src/core/Calculator.cpp` evaluates the expression locally. "20% of 50"
+  gives 10, "50%" gives 0.5 and "10 % 3" gives the remainder 1. Use "5!"
+  for a factorial, "sin(90°)" for degrees or "sin(π/2)" for radians.
+  Functions include min, max, pow, log (base 10 or "log(8, 2)"), log2,
+  log10, ln, exp, sqrt, cbrt, abs, round, floor, ceil, and trigonometric
+  functions. Commas separate arguments in min, max and pow. Use a space
+  after a comma in log to distinguish a base from a thousands group.
+  A plain number, IP address, version or date stays available for search.
+  To subtract the parts of a date, put "=" first or use spaces around "-".
 - **Quick create.** "new doc", "new sheet", "new meeting", "new repo" and the
   like offer the site's `.new` address (doc.new, sheet.new, meet.new,
   repo.new: 19 of them), which opens a new document there.

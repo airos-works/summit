@@ -65,6 +65,35 @@ int main(int argc, char** argv)
     Calc("10/4", "2.5");
     Calc("1/3", "0.333333333333");
     Calc("7 % 3", "1");
+    Calc("50%", "0.5");
+    Calc("20% of 50", "10");
+    Calc("(5+5) % OF (200+30)", "23");
+    Calc("2 / 50%", "4");
+    Calc("5% * 500", "25");
+    Calc("7%3", "1");
+    Calc("7 % -3", "1");
+    Calc("5!", "120");
+    Calc("-3!", "-6");
+    Calc("(2+3)!/4!", "5");
+    Calc("0!", "1");
+    Expect(Evaluate("170!").has_value(), "largest finite factorial");
+    Calc("sin(90°)", "1");
+    Calc("sin(π / 2)", "1");
+    Calc("τ/pi + tau/π", "4");
+    Calc("atan(1) / 45°", "1");
+    Calc("asin(0)+acos(1)+sinh(0)+cosh(0)+tanh(0)", "1");
+    Calc("LOG2(8) + log10(1000) + cbrt(-27)", "3");
+    Calc("log(8, 2)", "3");
+    Calc("log(1,000)", "3");
+    Calc("pow(2,3^2)", "512");
+    Calc("max(1, 2 * 4, -7) + min(4, 2)", "10");
+    Calc("min(max(1,234), pow(2, 10), 250)", "234");
+    Calc("max(sqrt(1,600), 7) + 1,000", "1040");
+    Calc("max(10%, 25% of 8)", "2");
+    for (const auto* invalid : { "50% off", "20% of", "20 of 50", "50%%", "70% cotton", "4%0", "(-1)!", "1.5!",
+             "171!", "5!bang", "90°C", "τ", "π", "log(1, 1)", "log(2, 0)", "pow(2)", "pow(-2,0.5)", "pow(1,2,3)",
+             "min()", "max(2,)", "min(,1)", "max(2,,1)", "max(sqrt(-1), 2)", "sqrt(2, 3)", "log2(3, 2)" })
+        Calc(invalid, std::nullopt);
     Calc("1,000 * 3", "3000");
     Calc("1.5e3 + 1", "1501");
     Calc("sqrt(16) + abs(-2)", "6");
@@ -142,6 +171,8 @@ int main(int argc, char** argv)
     rows = commands::Suggest("2*(3+4)", {}, {}, 0, 5, {});
     Expect(!rows.empty() && rows[0].kind == Suggestion::Kind::Calculator && rows[0].url == "14" && rows[0].title == "= 14", "calculator row");
     Expect(commands::Suggest("2026-12-25", {}, {}, 0, 5, {}).empty(), "leave a date for search");
+    rows = commands::Suggest("20% of 50", {}, {}, 0, 5, {});
+    Expect(!rows.empty() && rows[0].kind == Suggestion::Kind::Calculator && rows[0].url == "10" && rows[0].title == "= 10", "percentage row");
 
     // Quick create.
     rows = commands::Suggest("new doc", {}, {}, 0, 5, {});
