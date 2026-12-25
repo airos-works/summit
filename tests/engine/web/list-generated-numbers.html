@@ -1,0 +1,12 @@
+<!doctype html>
+<style>
+body { font: 20px/24px monospace }
+ol, ul, menu { list-style: none; margin: 0; padding: 0 }
+li::before { content: counter(list-item) }
+</style>
+<ol start="10"><li></li><li></li></ol>
+<ol start="-1"><li></li><li></li></ol>
+<ol start="10" style="counter-reset: list-item 40"><li></li><li value="5"></li><li></li></ol>
+<ol reversed start="8"><li></li><li></li></ol>
+<ol reversed><li></li><li></li></ol>
+<ol><li><menu><li></li><li></li></menu></li><li></li></ol>

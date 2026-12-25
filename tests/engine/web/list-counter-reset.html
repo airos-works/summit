@@ -1,0 +1,42 @@
+<!doctype html>
+<title>Testing list counter reset</title>
+<ol start="10xyz"><li>Item</li></ol>
+<ul></ul><menu></menu>
+<script>
+function check(list, expected) {
+    const reset = getComputedStyle(list).counterReset;
+    if (reset !== expected)
+        throw new Error(list.outerHTML + " reset to " + reset + ", expected " + expected);
+}
+try {
+    const list = document.querySelector("ol");
+    check(list, "list-item 9");
+    check(document.querySelector("ul"), "list-item 0");
+    check(document.querySelector("menu"), "list-item 0");
+    list.start = -2;
+    check(list, "list-item -3");
+    list.start = 0;
+    check(list, "list-item -1");
+    list.setAttribute("start", "not a number");
+    check(list, "list-item 0");
+    list.setAttribute("start", "  +27e2");
+    check(list, "list-item 26");
+    list.style.counterReset = "list-item 76";
+    list.start = 8;
+    check(list, "list-item 76");
+    list.style.counterReset = "none";
+    check(list, "none");
+    list.style.counterReset = "";
+    check(list, "list-item 7");
+    list.reversed = true;
+    if (getComputedStyle(list).counterReset === "list-item 7")
+        throw new Error("Retained a forward reset while reversed");
+    list.reversed = false;
+    check(list, "list-item 7");
+    list.removeAttribute("start");
+    check(list, "list-item 0");
+    document.title = "PASS";
+} catch (error) {
+    document.title = "FAIL " + error;
+}
+</script>

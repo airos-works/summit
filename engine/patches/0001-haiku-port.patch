@@ -10333,7 +10333,7 @@ index 42a08f454800d74ae105fa80b756742858002199..50f93b2e5b8a18ce00b3af0eac14ce25
      return true;
  }
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index 2c48fbc2ad8b1392f8501544f8f03b37db982277..143ff8345e7f986d1a856a615d9fb4ba2f80b480 100644
+index 2c48fbc2ad8b1392f8501544f8f03b37db982277..3306ee09daa8b6cf8a0fe4a301e982cb2ef01631 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -68,6 +68,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -10559,7 +10559,24 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..143ff8345e7f986d1a856a615d9fb4ba
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoClassAndCompatibilityElementMap.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoElementMap.cpp)
-@@ -3120,6 +3205,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
+@@ -3095,11 +3180,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
+ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.h)
+ 
+ # Generate user agent styles
++set(USER_AGENT_STYLE_DEFINES "${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
++if (USE_SUMMIT)
++    string(APPEND USER_AGENT_STYLE_DEFINES " USE_SUMMIT")
++endif ()
+ add_custom_command(
+     OUTPUT ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheets.h
+     MAIN_DEPENDENCY ${WEBCORE_DIR}/css/make-css-file-arrays.pl
+     DEPENDS ${WebCore_USER_AGENT_STYLE_SHEETS} ${WEBCORE_DIR}/bindings/scripts/preprocessor.pm ${_platform_defines_file_dep}
+-    COMMAND ${PERL_EXECUTABLE} ${WEBCORE_DIR}/css/make-css-file-arrays.pl --defines "${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}" ${_platform_defines_file_arg} ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheets.h ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp ${WebCore_USER_AGENT_STYLE_SHEETS}
++    COMMAND ${PERL_EXECUTABLE} ${WEBCORE_DIR}/css/make-css-file-arrays.pl --defines "${USER_AGENT_STYLE_DEFINES}" ${_platform_defines_file_arg} ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheets.h ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp ${WebCore_USER_AGENT_STYLE_SHEETS}
+     VERBATIM)
+ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp)
+ 
+@@ -3120,6 +3209,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
  endif ()
  
  set(FEATURE_DEFINES_JAVASCRIPT "LANGUAGE_JAVASCRIPT ${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
@@ -10569,7 +10586,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..143ff8345e7f986d1a856a615d9fb4ba
  
  set(SETTINGS_TEMPLATES
      ${WEBCORE_DIR}/Scripts/SettingsTemplates/InternalSettingsGenerated.cpp.erb
-@@ -3353,6 +3441,19 @@ endif ()
+@@ -3353,6 +3445,19 @@ endif ()
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -10589,7 +10606,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..143ff8345e7f986d1a856a615d9fb4ba
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3383,6 +3484,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3383,6 +3488,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -39395,10 +39412,24 @@ index 9b01549c50484fac3d6b924b7cd67921bb32e650..fd6fb865ef20b32c288dc4011816ffb2
                          layerValues.skip(j) = false;
                  }
 diff --git a/Source/WebCore/css/html.css b/Source/WebCore/css/html.css
-index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..d009f1f3e0e6d9d91c3f1f19e21f8ec13bfb7dc8 100644
+index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..da6b30b9992f0b5642bb1172f473e24c2e963f24 100644
 --- a/Source/WebCore/css/html.css
 +++ b/Source/WebCore/css/html.css
-@@ -534,6 +534,7 @@ input::-webkit-datetime-edit-fields-wrapper {
+@@ -287,6 +287,13 @@ caption {
+ 
+ /* lists */
+ 
++#if defined(USE_SUMMIT) && USE_SUMMIT
++/* Reversed lists still use the renderer's implicit descending counter. */
++ol:not([reversed]), ul, menu {
++    counter-reset: list-item;
++}
++#endif
++
+ ul, menu, dir {
+     display: block;
+     list-style-type: disc;
+@@ -534,6 +541,7 @@ input::-webkit-datetime-edit-fields-wrapper {
  
  input::-webkit-datetime-edit-year-field,
  input::-webkit-datetime-edit-month-field,
@@ -39406,7 +39437,7 @@ index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..d009f1f3e0e6d9d91c3f1f19e21f8ec1
  input::-webkit-datetime-edit-day-field,
  input::-webkit-datetime-edit-hour-field,
  input::-webkit-datetime-edit-minute-field,
-@@ -548,6 +549,7 @@ input::-webkit-datetime-edit-meridiem-field {
+@@ -548,6 +556,7 @@ input::-webkit-datetime-edit-meridiem-field {
  
  input::-webkit-datetime-edit-year-field:focus,
  input::-webkit-datetime-edit-month-field:focus,
@@ -39414,7 +39445,7 @@ index eaffb7a48dcbc6d20c8709b4e477d8cb7534d35b..d009f1f3e0e6d9d91c3f1f19e21f8ec1
  input::-webkit-datetime-edit-day-field:focus,
  input::-webkit-datetime-edit-hour-field:focus,
  input::-webkit-datetime-edit-minute-field:focus,
-@@ -567,6 +569,7 @@ input::-webkit-datetime-edit-meridiem-field:focus {
+@@ -567,6 +576,7 @@ input::-webkit-datetime-edit-meridiem-field:focus {
  
  input[disabled]::-webkit-datetime-edit-year-field,
  input[disabled]::-webkit-datetime-edit-month-field,
@@ -44471,6 +44502,59 @@ index d0bcc5f943d0f8e8f8cf9183a065f15861606b0e..bb086c6541804231f937524e32e59e1f
  
      // tracks
      TextTrack addTextTrack([AtomString] DOMString kind, optional [AtomString] DOMString label = "", optional [AtomString] DOMString language = "");
+diff --git a/Source/WebCore/html/HTMLOListElement.cpp b/Source/WebCore/html/HTMLOListElement.cpp
+index f839897debf4492b99f6ea5caef0e3293cbdb9da..030133179ea9058fee629a9554ab849d08e3b69f 100644
+--- a/Source/WebCore/html/HTMLOListElement.cpp
++++ b/Source/WebCore/html/HTMLOListElement.cpp
+@@ -29,6 +29,9 @@
+ #include "HTMLParserIdioms.h"
+ #include "NodeName.h"
+ #include "RenderListItem.h"
++#if USE(SUMMIT)
++#include <wtf/SaturatingArithmetic.h>
++#endif
+ #include <wtf/TZoneMallocInlines.h>
+ 
+ // FIXME: There should be a standard way to turn a std::expected into a Optional.
+@@ -62,6 +65,10 @@ Ref<HTMLOListElement> HTMLOListElement::create(const QualifiedName& tagName, Doc
+ 
+ bool HTMLOListElement::hasPresentationalHintsForAttribute(const QualifiedName& name) const
+ {
++#if USE(SUMMIT)
++    if (name == startAttr || name == reversedAttr)
++        return true;
++#endif
+     if (name == typeAttr)
+         return true;
+     return HTMLElement::hasPresentationalHintsForAttribute(name);
+@@ -69,6 +76,15 @@ bool HTMLOListElement::hasPresentationalHintsForAttribute(const QualifiedName& n
+ 
+ void HTMLOListElement::collectPresentationalHintsForAttribute(const QualifiedName& name, const AtomString& value, MutableStyleProperties& style)
+ {
++#if USE(SUMMIT)
++    // https://html.spec.whatwg.org/multipage/rendering.html#lists
++    // A forward list increments before displaying the first item.
++    if (name == startAttr && !isReversed()) {
++        if (auto start = parseHTMLInteger(value))
++            addPropertyToPresentationalHintStyle(style, CSSPropertyID::CounterReset, makeString("list-item "_s, saturatingSum<int>(*start, -1)));
++        return;
++    }
++#endif
+     if (name == typeAttr) {
+         if (value == "a"_s)
+             addPropertyToPresentationalHintStyle(style, CSSPropertyID::ListStyleType, CSSValueID::LowerAlpha);
+@@ -86,6 +102,11 @@ void HTMLOListElement::collectPresentationalHintsForAttribute(const QualifiedNam
+ 
+ void HTMLOListElement::attributeChanged(const QualifiedName& name, const AtomString& oldValue, const AtomString& newValue, AttributeModificationReason attributeModificationReason)
+ {
++#if USE(SUMMIT)
++    // Changing either attribute can replace or remove the same CSS hint.
++    if (name == startAttr || name == reversedAttr)
++        HTMLElement::attributeChanged(name, oldValue, newValue, attributeModificationReason);
++#endif
+     switch (name.nodeName()) {
+     case AttributeNames::startAttr: {
+         int oldStart = start();
 diff --git a/Source/WebCore/html/HTMLOptionElement.cpp b/Source/WebCore/html/HTMLOptionElement.cpp
 index 47d4d230192fede9e45353e244b7d7bb7a41f7bc..6f22e3eb8cb54f1fb9971343c399443b3d2d2b40 100644
 --- a/Source/WebCore/html/HTMLOptionElement.cpp
@@ -154780,10 +154864,37 @@ index 7c455ef73785e6581b06cf06217d949f019e1253..5e96b5323ecde287e62b5d53842f06ba
  
      // Choose a decodingMode such that the image does not flicker.
 diff --git a/Source/WebCore/rendering/RenderCounter.cpp b/Source/WebCore/rendering/RenderCounter.cpp
-index 1e3e2739954ad2506656328caa5e38cd69e35e4b..bb22575ebb7e84e5f6767e4a9b11d0d1a9239076 100644
+index 1e3e2739954ad2506656328caa5e38cd69e35e4b..c5df446b030c7a9829eeded4d564c1ed349b01cc 100644
 --- a/Source/WebCore/rendering/RenderCounter.cpp
 +++ b/Source/WebCore/rendering/RenderCounter.cpp
-@@ -439,21 +439,26 @@ ASCIILiteral RenderCounter::renderName() const
+@@ -157,6 +157,18 @@ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
+         };
+     }
+     if (RefPtr element = renderer.element()) {
++#if USE(SUMMIT)
++        // Forward lists get their reset from the cascade. Applying the
++        // legacy -1 here as well would shift counter(list-item) by one.
++        if (RefPtr list = dynamicDowncast<HTMLOListElement>(*element); list && list->isReversed()) {
++            auto start = list->hasExplicitStart() ? list->start() : RenderListItem::startForReversedOrderedList(*list);
++            return {
++                .resetValue = saturatingSum<int>(start, 1),
++                .incrementValue = std::nullopt,
++                .setValue = std::nullopt
++            };
++        }
++#else
+         if (RefPtr list = dynamicDowncast<HTMLOListElement>(*element)) {
+             auto resetValue = (list->isReversed() && !list->hasExplicitStart()) ? RenderListItem::startForReversedOrderedList(*list) : list->start();
+             return {
+@@ -171,6 +183,7 @@ static CounterDirectives listItemCounterDirectives(RenderElement& renderer)
+                 .incrementValue = std::nullopt,
+                 .setValue = std::nullopt
+             };
++#endif
+     }
+     return { };
+ }
+@@ -439,21 +452,26 @@ ASCIILiteral RenderCounter::renderName() const
  
  String RenderCounter::originalText() const
  {
@@ -154817,7 +154928,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..bb22575ebb7e84e5f6767e4a9b11d0d1
              counterNode = parent;
          }
      }
-@@ -461,6 +466,14 @@ String RenderCounter::originalText() const
+@@ -461,6 +479,14 @@ String RenderCounter::originalText() const
      return text;
  }
  
@@ -156868,6 +156979,78 @@ index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..734dadb01bfc7617e0aa58247a0ba169
              auto clampedScrollOffset = clampScrollOffset(scrollOffset);
              if (clampedScrollOffset != scrollOffset)
                  scrollToOffset(clampedScrollOffset);
+diff --git a/Source/WebCore/rendering/RenderListItem.cpp b/Source/WebCore/rendering/RenderListItem.cpp
+index ae0799ebee2b35618609589c291343c66cdc017e..65a4e3fbe51a0276b4f1185cbae81479acb12a8e 100644
+--- a/Source/WebCore/rendering/RenderListItem.cpp
++++ b/Source/WebCore/rendering/RenderListItem.cpp
+@@ -31,6 +31,9 @@
+ #include "DocumentInlines.h"
+ #include "ElementInlines.h"
+ #include "ElementTraversal.h"
++#if USE(SUMMIT)
++#include "HTMLMenuElement.h"
++#endif
+ #include "HTMLOListElement.h"
+ #include "HTMLUListElement.h"
+ #include "InlineIteratorBoxInlines.h"
+@@ -62,6 +65,9 @@
+ #include "StyleListStyleType.h"
+ #include "TextUtil.h"
+ #include "UnicodeBidi.h"
++#if USE(SUMMIT)
++#include <wtf/SaturatingArithmetic.h>
++#endif
+ #include <wtf/ScopedLambda.h>
+ #include <wtf/StackStats.h>
+ #include <wtf/StdLibExtras.h>
+@@ -226,7 +232,11 @@ UniqueRef<Style::ComputedStyle> RenderListItem::computeMarkerStyle() const
+ 
+ bool isHTMLListElement(const Node& node)
+ {
++#if USE(SUMMIT)
++    return isAnyOf<HTMLUListElement, HTMLOListElement, HTMLMenuElement>(node);
++#else
+     return isAnyOf<HTMLUListElement, HTMLOListElement>(node);
++#endif
+ }
+ 
+ // Returns the enclosing list with respect to the DOM order.
+@@ -370,9 +380,13 @@ void RenderListItem::updateValueNow() const
+         if (directives.setValue)
+             return *directives.setValue;
+         int increment = directives.incrementValue.value_or(defaultIncrement);
++#if USE(SUMMIT)
++        return saturatingSum<int>(directives.resetValue.value_or(previousValue), increment);
++#else
+         if (directives.resetValue)
+             return *directives.resetValue + increment;
+         return previousValue + increment;
++#endif
+     };
+ 
+     auto& startValue = startItem->m_value;
+@@ -381,12 +395,21 @@ void RenderListItem::updateValueNow() const
+         // FIXME: This can be a lot more simple when lists use presentational hints.
+         if (list && list->renderer()) {
+             auto listDirectives = list->renderer()->style().usedCounterDirectives().map.get("list-item"_s);
++#if USE(SUMMIT)
++            // Counters on the enclosing list are reset, incremented, then
++            // set, before the first list item adds its own increment.
++            int reset = listDirectives.resetValue.value_or(0);
++            if (!listDirectives.resetValue && orderedList && orderedList->isReversed())
++                reset = saturatingSum<int>(orderedList->hasExplicitStart() ? orderedList->start() : startForReversedOrderedList(*orderedList), 1);
++            startValue = listDirectives.setValue.value_or(saturatingSum<int>(reset, listDirectives.incrementValue.value_or(0)));
++#else
+             if (listDirectives.resetValue)
+                 startValue = *listDirectives.resetValue;
+             else if (orderedList && orderedList->isReversed() && !orderedList->hasExplicitStart())
+                 startValue = startForReversedOrderedList(*orderedList) - defaultIncrement;
+             else
+                 startValue = orderedList ? orderedList->start() - defaultIncrement : 0;
++#endif
+         }
+         auto directives = startItem->style().usedCounterDirectives().map.get("list-item"_s);
+         startValue = valueForItem(startValue.value_or(0), directives);
 diff --git a/Source/WebCore/rendering/RenderObject.cpp b/Source/WebCore/rendering/RenderObject.cpp
 index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59afb0f4a874 100644
 --- a/Source/WebCore/rendering/RenderObject.cpp
