@@ -317,7 +317,7 @@ public:
         fBrowser.sinceLastVisit().forgetAll();
         fBrowser.updateFamiliarHosts();
         fBrowser.clearSiteIcons();
-        fBrowser.saveAndScrub(removal, true);
+        fBrowser.saveAndScrub(removal, 0);
     }
 
 private:

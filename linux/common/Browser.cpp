@@ -3195,7 +3195,7 @@ void Browser::saveProfile()
     fWriter.Schedule(fProfile, fProfilePath);
 }
 
-void Browser::saveAndScrub(std::function<void(summit::Profile&)> removal, bool history)
+void Browser::saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince)
 {
     // Saved first, as air/OS's SharedProfile does: the save makes the file
     // it replaces profile.json.1 (#93), with what was just removed still in
@@ -3204,13 +3204,13 @@ void Browser::saveAndScrub(std::function<void(summit::Profile&)> removal, bool h
     fTypedRedirects.Clear();
     for (auto& window : fWindows)
         window->fSearchSuggestions.Clear();
-    if (history) {
+    if (historySince) {
         // The copies also list tabs that were open when they were made and
         // are closed since: they get the tabs open now.
         saveSession();
-        removal = [removal = std::move(removal), windows = fProfile.windows](summit::Profile& copy) {
+        removal = [removal = std::move(removal), since = *historySince, windows = fProfile.windows](summit::Profile& copy) {
             removal(copy);
-            copy.windows = windows;
+            copy.ReplaceTabsUsedSince(since, windows);
         };
     } else
         saveProfile();
@@ -9371,7 +9371,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         updateFamiliarHosts();
         // The Privacy Report's counts say which sites were visited.
         fProtections->forgetStatisticsSince(since);
-        saveAndScrub(removal, true);
+        saveAndScrub(removal, since);
     }
     if (choices.downloads)
         fDownloads->clear();
@@ -9880,7 +9880,7 @@ void Browser::forgetSite(const std::string& site)
     applyHardened();
     applyCrossSiteCookies();
     fLiveFolders->changed();
-    saveAndScrub(forget, true);
+    saveAndScrub(forget, 0);
 }
 
 void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<void()> done)
@@ -9896,7 +9896,7 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
     if (work.Has("downloads"))
         fDownloads->clear();
     if (removal)
-        saveAndScrub(removal, true);
+        saveAndScrub(removal, 0);
     else
         saveProfile();
     if (removal) {

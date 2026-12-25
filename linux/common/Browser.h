@@ -1466,9 +1466,10 @@ public:
     void saveNow();
     // Saves the profile now, then removes from its backup copies what
     // removal removed from it (and deletes the damaged copies): for what
-    // was cleared or forgotten (#530). history: pages were removed, so the
-    // copies also lose the tabs that are closed since.
-    void saveAndScrub(std::function<void(summit::Profile&)> removal, bool history = false);
+    // was cleared or forgotten (#530). historySince: pages used since then
+    // were removed (seconds since the epoch, 0: from all time), so a copy with
+    // tabs of that time gets the tabs open now.
+    void saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince = { });
     // Removes the history of the last seconds since the epoch (0: all of it,
     // with the recently closed tabs).
     static std::function<void(summit::Profile&)> historyRemoval(int64_t since);
