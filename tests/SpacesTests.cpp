@@ -81,6 +81,21 @@ int main()
     for (int i = 0; i < 40; ++i) AddSpace(spaces, "S" + std::to_string(i), "", "");
     Check(spaces.size() == kMaxSpaces, "at most kMaxSpaces");
 
+    // What a tab names once the list has changed.
+    {
+        SpaceMap map;
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), "").empty() && SpaceAfterChange(OrderedSpaces(map, {}), "gone").empty(),
+            "without spaces: none");
+        const auto added = AddSpace(map, "Added", "", "");
+        // Home is a real space now, and need not stay the first.
+        Check(MoveSpace(map, added, -1) && OrderedSpaces(map, {})[0].id == added, "Home is second");
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), "") == kDefaultSpaceID, "tabs from before are Home's, wherever it is");
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), added) == added, "a space that is there stays");
+        Check(SpaceAfterChange(OrderedSpaces(map, {}), "gone") == added, "a deleted space's tabs go to the first");
+        Check(RemoveSpace(map, containers, kDefaultSpaceID) && SpaceAfterChange(OrderedSpaces(map, {}), "") == added
+            && SpaceAfterChange(OrderedSpaces(map, {}), kDefaultSpaceID) == added, "without Home: the first");
+    }
+
     // The profile keeps the list, the containers and Compact Mode; a
     // window keeps its tabs' spaces, its space and its modes.
     Profile profile;

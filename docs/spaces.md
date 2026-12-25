@@ -80,7 +80,8 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   default space is "home" on every device, so two devices that each make a
   first space share one Home). `OrderedSpaces` sorts them (a profile
   without spaces has one unsaved Home), `ResolveSpace` maps a missing or
-  deleted id to the first space, `TabInSpace` decides what a strip shows,
+  deleted id to the first space, `SpaceAfterChange` says which space an open
+  tab names once the list has changed, `TabInSpace` decides what a strip shows,
   `NeighbourSpace` wraps around, and Add/Rename/SetColor/SetIcon/Move/Remove
   edit the list (never the last space; at most 32).
 - `src/core/Profile`: `spaces` (id → space) and `spaceContainers` (id →

@@ -48,6 +48,11 @@ const SpaceEntry& ResolveSpace(const std::vector<SpaceEntry>&, const std::string
 // Whether an id names one of the spaces: not the empty one of a profile
 // without any.
 bool HasSpace(const std::vector<SpaceEntry>&, const std::string& id);
+// What a tab or a window that names a space names once the list has changed:
+// the same space while it is there; Home for one that named none, now that
+// Home is a real space (AddSpace); else the first space. The list is
+// OrderedSpaces', never empty.
+std::string SpaceAfterChange(const std::vector<SpaceEntry>&, const std::string& id);
 // Whether a tab shows in a space's strip. A tab of a space shows in it
 // alone. A pinned tab shows in the spaces with its container, or in every
 // space when no space has its container (so pins without a container show

@@ -288,18 +288,10 @@ void Browser::refreshSpaces()
     // The tabs of the unsaved default space are in Home once it is a real
     // one; those of a deleted space (here or on another device) are the
     // first space's.
-    auto known = [&](const std::string& id) {
-        return std::any_of(fSpaces.begin(), fSpaces.end(), [&](const auto& entry) { return entry.id == id; });
-    };
-    auto now = [&](const std::string& id) {
-        if (known(id))
-            return id;
-        return id.empty() && known(summit::kDefaultSpaceID) ? std::string(summit::kDefaultSpaceID) : fSpaces.front().id;
-    };
     for (const auto& window : fWindows) {
         for (const auto& tab : window->fTabs)
-            tab->fSpace = now(tab->fSpace);
-        window->fSpace = now(window->fSpace);
+            tab->fSpace = summit::SpaceAfterChange(fSpaces, tab->fSpace);
+        window->fSpace = summit::SpaceAfterChange(fSpaces, window->fSpace);
         window->stripChanged();
     }
     tabsChanged();

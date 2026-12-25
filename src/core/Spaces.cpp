@@ -82,6 +82,13 @@ bool HasSpace(const std::vector<SpaceEntry>& spaces, const std::string& id)
     return !id.empty() && std::any_of(spaces.begin(), spaces.end(), [&](const SpaceEntry& entry) { return entry.id == id; });
 }
 
+std::string SpaceAfterChange(const std::vector<SpaceEntry>& spaces, const std::string& id)
+{
+    if (HasSpace(spaces, id)) return id;
+    if (id.empty() && HasSpace(spaces, kDefaultSpaceID)) return kDefaultSpaceID;
+    return ResolveSpace(spaces, id).id;
+}
+
 bool TabInSpace(const std::vector<SpaceEntry>& spaces, const std::string& active, const std::string& tabSpace,
     bool pinned, uint32_t tabContainer)
 {
