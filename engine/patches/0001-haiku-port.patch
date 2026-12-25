@@ -215085,7 +215085,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..3d4076452be02dd8add5710f3182d41ea0f365a0 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b565e4d97fe588d7a490574b832d0d149dfbb6f7 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -27,6 +27,7 @@
@@ -215498,7 +215498,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..3d4076452be02dd8add5710f3182d41e
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3963,228 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3963,247 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -215511,6 +215511,25 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..3d4076452be02dd8add5710f3182d41e
 +{
 +    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
 +    getPage(webView).setTextZoomFactor(zoom > 0 ? zoom : 1);
++}
++#endif
++
++#if PLATFORM(WPE) && ENABLE(WPE_PLATFORM) && USE(SUMMIT)
++// Whether the page used a key that was pressed in the view (summit#1224): one
++// call for each key, in the order they came. The view must not be freed in it.
++typedef void (*WebKitSummitKeyFunc)(WebKitWebView*, guint keyval, gboolean control, gboolean handled, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_set_key_handler(WebKitWebView*, WebKitSummitKeyFunc, gpointer userData);
++
++void webkit_summit_web_view_set_key_handler(WebKitWebView* webView, WebKitSummitKeyFunc function, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    if (!function) {
++        webView->priv->view->setSummitKeyHandler(nullptr);
++        return;
++    }
++    webView->priv->view->setSummitKeyHandler([webView, function, userData](unsigned keyval, bool control, bool handled) {
++        function(webView, keyval, control, handled, userData);
++    });
 +}
 +#endif
 +
@@ -215727,7 +215746,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..3d4076452be02dd8add5710f3182d41e
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6727,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6746,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -225627,10 +225646,18 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +};
 +
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..6a1b80e0d3199f591cd91ebacefdff0e2aa07132 100644
+index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..5cfc49c59f8ad7dc4612c655891c31e139bee470 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-@@ -173,6 +173,26 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
+@@ -28,6 +28,7 @@
+ 
+ #include "APIViewClient.h"
+ #include "DrawingAreaProxyCoordinatedGraphics.h"
++#include "NativeWebKeyboardEvent.h"
+ #include "NativeWebMouseEvent.h"
+ #include "NativeWebTouchEvent.h"
+ #include "NativeWebWheelEvent.h"
+@@ -173,6 +174,26 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
  {
  }
  
@@ -225657,7 +225684,24 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..6a1b80e0d3199f591cd91ebacefdff0e
  void PageClientImpl::didChangeContentSize(const WebCore::IntSize&)
  {
  }
-@@ -513,6 +533,13 @@ bool PageClientImpl::isFullScreen()
+@@ -243,8 +264,15 @@ WebCore::IntRect PageClientImpl::rootViewToAccessibilityScreen(const WebCore::In
+     return rootViewToScreen(rect);
+ }
+ 
+-void PageClientImpl::doneWithKeyEvent(const NativeWebKeyboardEvent&, bool)
++void PageClientImpl::doneWithKeyEvent(const NativeWebKeyboardEvent& event, bool wasEventHandled)
+ {
++#if USE(SUMMIT)
++    if (event.type() == WebEventType::KeyDown || event.type() == WebEventType::RawKeyDown)
++        m_view.summitDidHandleKeyPress(event.nativeVirtualKeyCode(), event.controlKey(), wasEventHandled);
++#else
++    UNUSED_PARAM(event);
++    UNUSED_PARAM(wasEventHandled);
++#endif
+ }
+ 
+ #if ENABLE(COORDINATED_TOUCH_EVENTS)
+@@ -513,6 +541,13 @@ bool PageClientImpl::isFullScreen()
  
  void PageClientImpl::enterFullScreen(WebCore::FloatSize, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -226254,7 +226298,7 @@ index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..6bfbbc9a7bcc59c160f42cdd79e738d0
      if (event.type() == WebKit::WebEventType::MouseUp) {
          page().performDragOperation(dragData, { }, { }, { });
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
-index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95fcbabfaa 100644
+index 17faa577b107fe154c654d8f6155b82a0b5905c3..3dd9d80bdfd78e0880a22cf875765003add58744 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 @@ -48,6 +48,7 @@ class ViewClient;
@@ -226275,7 +226319,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95
      void willEnterFullScreen(CompletionHandler<void(bool)>&&);
      void willExitFullScreen(CompletionHandler<void()>&&);
  #endif
-@@ -87,6 +91,38 @@ public:
+@@ -87,6 +91,48 @@ public:
      void selectionDidChange();
      void close();
  
@@ -226303,6 +226347,16 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95
 +            m_summitScrollHandler(offset.x(), offset.y());
 +    }
 +
++    // Whether the page used a key that was pressed: once for each key, in the
++    // order they came. Summit's own command runs for keys the page leaves.
++    using SummitKeyHandler = Function<void(unsigned keyval, bool control, bool handled)>;
++    void setSummitKeyHandler(SummitKeyHandler&& handler) { m_summitKeyHandler = WTF::move(handler); }
++    void summitDidHandleKeyPress(unsigned keyval, bool control, bool handled)
++    {
++        if (m_summitKeyHandler)
++            m_summitKeyHandler(keyval, control, handled);
++    }
++
 +    // navigator.share() (Summit for Linux's share menu): the handler answers
 +    // the completion (shared or not) now or later. Without one, nothing is
 +    // shared.
@@ -226314,7 +226368,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95
      WebKit::WebPageProxy& page() { return *m_pageProxy; }
  
  #if ENABLE(DRAG_SUPPORT)
-@@ -130,6 +166,13 @@ protected:
+@@ -130,6 +176,14 @@ protected:
  #endif
      WebKit::InputMethodFilter m_inputMethodFilter;
      WebKit::KeyAutoRepeatHandler m_keyAutoRepeatHandler;
@@ -226324,12 +226378,13 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..d4f4192a47455d414f4ad68a021dee95
 +#if USE(SUMMIT)
 +    SummitScrollHandler m_summitScrollHandler;
 +    SummitShareHandler m_summitShareHandler;
++    SummitKeyHandler m_summitKeyHandler;
 +#endif
  };
  
  } // namespace WKWPE
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
-index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..5afd985920f2dd8211a0cb57b4c2e5cfe71b03ba 100644
+index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17c425375d 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 @@ -33,6 +33,9 @@
@@ -226342,7 +226397,33 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..5afd985920f2dd8211a0cb57b4c2e5cf
  #include "NativeWebWheelEvent.h"
  #include "ScreenManager.h"
  #include "UIGamepadProvider.h"
-@@ -478,6 +481,9 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+@@ -460,14 +463,25 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+     case WPE_EVENT_KEYBOARD_KEY_DOWN: {
+         auto modifiers = wpe_event_get_modifiers(event);
+         auto keyval = wpe_event_keyboard_get_keyval(event);
++#if !USE(SUMMIT)
+         if (modifiers & WPE_MODIFIER_KEYBOARD_CONTROL && modifiers & WPE_MODIFIER_KEYBOARD_SHIFT && keyval == WPE_KEY_G) {
+             auto& preferences = page().preferences();
+             preferences.setResourceUsageOverlayVisible(!preferences.resourceUsageOverlayVisible());
+             return TRUE;
+         }
++#endif
+         auto filterResult = m_inputMethodFilter.filterKeyEvent(event);
++#if USE(SUMMIT)
++        // An input method that takes the key uses it. Without a web process
++        // nobody does.
++        if (filterResult.handled)
++            summitDidHandleKeyPress(keyval, modifiers & WPE_MODIFIER_KEYBOARD_CONTROL, true);
++        else if (!page().handleKeyboardEvent(WebKit::NativeWebKeyboardEvent::create(event, filterResult.keyText, m_keyAutoRepeatHandler.keyPress(wpe_event_keyboard_get_keycode(event)))))
++            summitDidHandleKeyPress(keyval, modifiers & WPE_MODIFIER_KEYBOARD_CONTROL, false);
++#else
+         if (!filterResult.handled)
+             page().handleKeyboardEvent(WebKit::NativeWebKeyboardEvent::create(event, filterResult.keyText, m_keyAutoRepeatHandler.keyPress(wpe_event_keyboard_get_keycode(event))));
++#endif
+         return TRUE;
+     }
+     case WPE_EVENT_KEYBOARD_KEY_UP: {
+@@ -478,6 +492,9 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
          return TRUE;
      }
      case WPE_EVENT_TOUCH_DOWN:
@@ -226352,7 +226433,7 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..5afd985920f2dd8211a0cb57b4c2e5cf
  #if ENABLE(TOUCH_EVENTS)
          m_touchEvents.set(wpe_event_touch_get_sequence_id(event), event);
          page().handleTouchEvent(nullptr, NativeWebTouchEvent::create(event, touchPointsForEvent(event)));
-@@ -505,27 +511,65 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+@@ -505,27 +522,65 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
  
  void ViewPlatform::cancelGesture()
  {
@@ -226419,7 +226500,7 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..5afd985920f2dd8211a0cb57b4c2e5cf
  
      bool longPressFired = m_longPressFired;
      switch (wpe_event_get_event_type(event)) {
-@@ -588,10 +632,17 @@ void ViewPlatform::handleGesture(WPEEvent* event)
+@@ -588,10 +643,17 @@ void ViewPlatform::handleGesture(WPEEvent* event)
                  return;
  #endif
  
