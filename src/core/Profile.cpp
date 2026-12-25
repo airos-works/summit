@@ -758,6 +758,9 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                         }
                     if (auto space = item.find("space"); space != item.end() && space->is_string()) window.space = space->get<std::string>().substr(0, 32);
                     if (auto compact = item.find("compact"); compact != item.end() && compact->is_boolean()) window.compact = compact->get<bool>();
+                    if (auto closed = item.find("closedPins"); closed != item.end() && closed->is_array())
+                        for (const auto& id : *closed)
+                            if (id.is_string() && window.closedPins.size() < kMaxPins) window.closedPins.push_back(id.get<std::string>().substr(0, 32));
                     if (auto only = item.find("onlyPins"); only != item.end() && only->is_boolean()) window.onlyPins = only->get<bool>();
                     if (auto focus = item.find("focus"); focus != item.end() && focus->is_boolean()) window.focus = focus->get<bool>();
                     if (auto tilings = item.find("tilings"); tilings != item.end() && tilings->is_array() && tilings->size() <= 256)
@@ -2412,6 +2415,7 @@ std::string Profile::Serialize(uint64_t count) const
                 item["tabSpaces"] = window.tabSpaces;
             if (!window.space.empty()) item["space"] = window.space;
             if (window.compact) item["compact"] = true;
+            if (!window.closedPins.empty()) item["closedPins"] = window.closedPins;
             if (window.onlyPins) item["onlyPins"] = true;
             if (window.focus) item["focus"] = true;
             if (!window.tilings.empty()) {

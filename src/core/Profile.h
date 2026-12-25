@@ -62,6 +62,8 @@ struct WindowSession {
     // belongs to; parallel to the pins, empty before MakePins(). The lists
     // above repeat what the pins say, for older versions.
     std::vector<std::string> pinIDs;
+    // The folders among the profile's pins that this window shows closed.
+    std::vector<std::string> closedPins;
     // When each tab was last used (#633, TabHygiene.h TabUseNow), seconds
     // since the epoch; parallel to tabs, possibly shorter (0: unknown).
     std::vector<int64_t> lastUsed;

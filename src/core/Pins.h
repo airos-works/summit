@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -58,12 +59,17 @@ struct PlacedPin {
 // the order of the spaces, a folder before what is in it.
 std::vector<PlacedPin> PlacePins(const PinMap&, const std::vector<SpaceEntry>&);
 // Those of one space (or kFavorites), without what is in the closed folders.
-std::vector<PlacedPin> PinRows(const std::vector<PlacedPin>&, const std::string& space, const std::set<std::string>& closed = {});
+// selected: the pin whose tab is selected, which stays in sight below the
+// folder that is closed around it, as a closed group's selected tab does.
+std::vector<PlacedPin> PinRows(const std::vector<PlacedPin>&, const std::string& space, const std::set<std::string>& closed = {}, const std::string& selected = {});
 // Whether other devices get it: a folder or a web page, not a file, a page of
 // an extension or one of Summit's own.
 bool PinTravels(const Pin&);
 // What a pin is called: its name, the page's title, or its address.
 std::string PinLabel(const Pin&);
+// What a screen reader says of a folder: "Reading, folder, 3 tabs". Whether
+// it is open is for the toolkit's own state, or for a reader without one.
+std::string PinFolderSays(const std::string& title, size_t pages);
 
 // Editing. before: the pin to put it in front of, empty for the end. False or
 // empty when nothing changed: the list is full, there is no such pin or
@@ -80,6 +86,33 @@ PinList RemovePin(PinMap&, const std::vector<SpaceEntry>&, const std::string& id
 PinList UngroupPin(PinMap&, const std::vector<SpaceEntry>&, const std::string& id);
 // Undo: as they were. Pins made since then stay.
 bool RestorePins(PinMap&, const PinList&);
+// Where a drag would drop: the rows as they are shown (or the favorites'
+// tiles, each a row without depth, its folders closed), the row the pointer is
+// over and how far it is through it, from 0 to 1. The rows' numbers: parent
+// (-1: the top) and before (-1: the end). The upper part of a row is before it
+// and the lower after it; the middle of a folder is into it. dragged: the row
+// that is dragged (-1: a tab); what is in it is no place for it: nothing.
+struct PinRowShape {
+    int depth = 0;
+    bool folder = false, closed = false;
+};
+struct PinDrop {
+    int parent = -1, before = -1;
+    bool into = false; // the folder is lit, else a line is drawn:
+    size_t line = 0;   // above this row, or below the last one,
+    int depth = 0;     // that far in
+    bool operator==(const PinDrop&) const = default;
+};
+std::optional<PinDrop> PinDropAt(const std::vector<PinRowShape>& rows, size_t row, double share, int dragged = -1);
+// One place up or down among those in the same folder. False at the end.
+bool ShiftPin(PinMap&, const std::vector<SpaceEntry>&, const std::string& id, bool down);
+// Undo and Redo of what the user did, in any of the windows: each pin that a
+// change touched, as it was before and after it (none: it was not there). A
+// pin that somebody changed again since, in another window or on another
+// device, stays as it is now, and so do all the others.
+using PinChange = std::map<std::string, std::pair<std::optional<Pin>, std::optional<Pin>>>;
+void AddPinChange(PinChange&, const PinMap& before, const PinMap& after);
+bool StepPinChange(PinMap&, const PinChange&, bool redo);
 // Drops what is no pin (no address, an id of another form, too many) and
 // cleans names. For lists from a file or another device.
 void NormalizePins(PinMap&);
@@ -182,4 +215,12 @@ struct GonePin {
     bool loaded = false;
 };
 bool ClosesWithPin(const GonePin&);
+// The last ordinary tab that a window shows in its space was closed, or the
+// tab of a pin beside which there is none: the pin that is selected then, so
+// that a window with pins does not close with it. shown: the pages the
+// sidebar has now, favorites first; used: those of them that have a tab, the
+// one used last first; closed: the pin whose tab was closed, or empty. That is
+// the pin used last, else the nearest one: the pages are above the tabs, so
+// the last. Empty when the space shows no pins; the window may close.
+std::string PinAfterClose(const std::vector<std::string>& shown, const std::vector<std::string>& used, const std::string& closed = {});
 }

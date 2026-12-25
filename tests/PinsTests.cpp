@@ -78,6 +78,11 @@ static void Editing()
     const auto c = AddPin(pins, spaces, Page("c", work), a);
     CHECK(Shape(pins, spaces, work) == "c a Outer(Inner(b))" && Shape(pins, spaces, kFavorites) == "mail" && Shape(pins, spaces, home).empty());
     CHECK(PinRows(PlacePins(pins, spaces), work, { outer }).size() == 3 && PinRows(PlacePins(pins, spaces), work, { inner }).size() == 4);
+    // The selected one stays in sight, below the folder that hides it.
+    const auto rows = PinRows(PlacePins(pins, spaces), work, { outer }, b);
+    CHECK(rows.size() == 4 && rows[2].id == outer && rows[3].id == b && rows[3].depth == 1);
+    CHECK(PinRows(PlacePins(pins, spaces), work, { outer }, a).size() == 3 && PinRows(PlacePins(pins, spaces), work, {}, b)[4].depth == 2);
+    CHECK(PinFolderSays("Reading", 3) == "Reading, folder, 3 tabs" && PinFolderSays("Reading", 1) == "Reading, folder, 1 tab" && PinFolderSays("", 0) == "Folder, empty");
 
     // Not allowed: a script, a folder of another space, a folder in itself.
     auto script = Page("x", work);
@@ -487,6 +492,94 @@ static void LongNames()
         }
 }
 
+// Undo and Redo, and one place up or down.
+static void Changes()
+{
+    SpaceMap map;
+    std::string home;
+    const auto work = AddSpace(map, "Work", "blue", "", &home);
+    const auto spaces = OrderedSpaces(map, {});
+    PinMap pins;
+    const auto a = AddPin(pins, spaces, Page("a", work)), b = AddPin(pins, spaces, Page("b", work)), c = AddPin(pins, spaces, Page("c", work));
+    const auto folder = AddPin(pins, spaces, Folder("F", work)), d = AddPin(pins, spaces, Page("d", work, folder));
+    CHECK(Shape(pins, spaces, work) == "a b c F(d)");
+    CHECK(!ShiftPin(pins, spaces, a, false) && !ShiftPin(pins, spaces, folder, true) && !ShiftPin(pins, spaces, d, true) && !ShiftPin(pins, spaces, "gone", true));
+    CHECK(ShiftPin(pins, spaces, a, true) && Shape(pins, spaces, work) == "b a c F(d)");
+    CHECK(ShiftPin(pins, spaces, c, true) && Shape(pins, spaces, work) == "b a F(d) c");
+    CHECK(ShiftPin(pins, spaces, c, false) && ShiftPin(pins, spaces, a, false) && Shape(pins, spaces, work) == "a b c F(d)");
+
+    // A folder goes with its pin; meanwhile another window pins and renames.
+    const auto start = pins;
+    PinChange change;
+    auto step = pins;
+    RemovePin(step, spaces, folder);
+    AddPinChange(change, pins, step);
+    pins = step;
+    MovePin(step, spaces, c, work, "", a);
+    AddPinChange(change, pins, step);
+    pins = step;
+    CHECK(Shape(pins, spaces, work) == "c a b");
+    const auto fresh = AddPin(pins, spaces, Page("fresh", work));
+    pins.at(b).title = "Mine";
+    CHECK(StepPinChange(pins, change, false) && pins.at(folder) == start.at(folder) && pins.at(d) == start.at(d));
+    auto others = pins;
+    others.erase(fresh);
+    CHECK(Shape(others, spaces, work) == "a Mine c F(d)");
+    CHECK(pins.contains(fresh) && pins.at(b).title == "Mine" && !StepPinChange(pins, change, false));
+    CHECK(StepPinChange(pins, change, true) && !pins.contains(folder) && !pins.contains(d) && Shape(pins, spaces, work) == "c a Mine fresh");
+    // Changed again since, it is left alone.
+    pins.at(c).title = "Named";
+    const auto position = pins.at(c).position;
+    CHECK(StepPinChange(pins, change, false) && pins.at(c).position == position && pins.contains(folder));
+    // One that was made, and nothing at all.
+    PinChange made;
+    const auto before = pins;
+    const auto one = AddPin(pins, spaces, Page("one", work));
+    AddPinChange(made, before, pins);
+    CHECK(made.size() == 1 && StepPinChange(pins, made, false) && !pins.contains(one) && pins == before && StepPinChange(pins, made, true) && pins.contains(one));
+    CHECK(!StepPinChange(pins, {}, false));
+}
+
+// a, F open (b, G closed), c: where a drag drops.
+static void Drops()
+{
+    const std::vector<PinRowShape> rows { { 0 }, { 0, true }, { 1 }, { 1, true, true }, { 0 } };
+    const auto at = [&](size_t row, double share, int dragged = -1) { return PinDropAt(rows, row, share, dragged); };
+    using Drop = PinDrop;
+    CHECK(at(0, 0.1) == Drop({ .before = 0, .line = 0 }) && at(0, 0.9) == Drop({ .before = 1, .line = 1 }));
+    // Before the folder, into it, and first in it.
+    CHECK(at(1, 0.1) == Drop({ .before = 1, .line = 1 }));
+    CHECK(at(1, 0.5) == Drop({ .parent = 1, .into = true, .line = 4, .depth = 1 }));
+    CHECK(at(1, 0.9) == Drop({ .parent = 1, .before = 2, .line = 2, .depth = 1 }));
+    CHECK(at(2, 0.4) == Drop({ .parent = 1, .before = 2, .line = 2, .depth = 1 }) && at(2, 0.6) == Drop({ .parent = 1, .before = 3, .line = 3, .depth = 1 }));
+    // Below the last one in the folder it is still in it, below them all at the top.
+    CHECK(at(3, 0.9) == Drop({ .parent = 1, .line = 4, .depth = 1 }) && at(3, 0.5) == Drop({ .parent = 3, .into = true, .line = 4, .depth = 2 }));
+    CHECK(at(4, 0.9) == Drop({ .line = 5 }) && at(9, 0) == Drop({ .line = 5 }) && PinDropAt({}, 0, 0) == Drop({}));
+    // A folder not into itself nor into what is in it, but beside it.
+    CHECK(!at(1, 0.5, 1) && !at(2, 0.4, 1) && !at(3, 0.5, 1) && at(4, 0.1, 1) && at(1, 0.1, 1) && at(1, 0.5, 0) && !at(3, 0.5, 3) && at(2, 0.4, 3));
+}
+
+// The window's last ordinary tab closes, or a pin's.
+static void AfterClose()
+{
+    using Names = std::vector<std::string>;
+    CHECK(PinAfterClose({}, {}).empty() && PinAfterClose({}, { "other" }).empty() && PinAfterClose({}, {}, "a").empty());
+    // The one used last, among those that are shown.
+    CHECK(PinAfterClose({ "a", "b", "c" }, { "elsewhere", "b", "a" }) == "b");
+    // None was used: the nearest.
+    CHECK(PinAfterClose({ "a", "b", "c" }, {}) == "c" && PinAfterClose({ "a", "b", "c" }, { "elsewhere" }) == "c");
+    // A pin's own tab was closed.
+    CHECK(PinAfterClose({ "a", "b", "c" }, { "b", "a" }, "b") == "a");
+    CHECK(PinAfterClose({ "a", "b", "c" }, { "b" }, "b") == "c" && PinAfterClose({ "a", "b", "c" }, {}, "c") == "b" && PinAfterClose({ "a" }, { "a" }, "a") == "a");
+    CHECK(PinAfterClose(Names { "a", "b" }, {}, "gone") == "b");
+    // Which folders are closed is the window's.
+    Profile profile;
+    profile.windows.emplace_back();
+    profile.windows[0].tabs.push_back({ "https://a.test/", "a" });
+    profile.windows[0].closedPins = { "one", "two" };
+    CHECK(Read(Json(profile)).windows.at(0).closedPins == Names({ "one", "two" }));
+}
+
 // Pins without a tab, and what is saved of them.
 static void Unused()
 {
@@ -609,6 +702,9 @@ int main()
     Reopening();
     ThereAndBack();
     LongNames();
+    Changes();
+    Drops();
+    AfterClose();
     Unused();
     MoreThanOlderOpens();
     Gone();

@@ -214,13 +214,18 @@ std::vector<PlacedPin> PlacePins(const PinMap& pins, const std::vector<SpaceEntr
     return placed;
 }
 
-std::vector<PlacedPin> PinRows(const std::vector<PlacedPin>& placed, const std::string& space, const std::set<std::string>& closed)
+std::vector<PlacedPin> PinRows(const std::vector<PlacedPin>& placed, const std::string& space, const std::set<std::string>& closed, const std::string& selected)
 {
     std::vector<PlacedPin> rows;
     int hidden = INT_MAX; // deeper than this is in a closed folder
     for (const auto& pin : placed) {
         if (pin.space != space) continue;
-        if (pin.depth > hidden) continue;
+        if (pin.depth > hidden) {
+            if (selected.empty() || pin.id != selected) continue;
+            rows.push_back(pin);
+            rows.back().depth = hidden + 1;
+            continue;
+        }
         hidden = closed.contains(pin.id) ? pin.depth : INT_MAX;
         rows.push_back(pin);
     }
@@ -236,6 +241,11 @@ std::string PinLabel(const Pin& pin)
 {
     if (pin.folder) return pin.title.empty() ? "Folder" : pin.title;
     return TabLabel(pin.title, pin.pageTitle, pin.url);
+}
+
+std::string PinFolderSays(const std::string& title, size_t pages)
+{
+    return (title.empty() ? "Folder" : title + ", folder") + (pages ? ", " + std::to_string(pages) + (pages == 1 ? " tab" : " tabs") : ", empty");
 }
 
 std::string AddPin(PinMap& pins, const std::vector<SpaceEntry>& spaces, Pin pin, const std::string& before)
@@ -334,6 +344,97 @@ bool RestorePins(PinMap& pins, const PinList& before)
         const auto found = pins.find(id);
         if (found != pins.end() ? found->second == pin : pins.size() >= kMaxPins) continue;
         pins[id] = pin;
+        changed = true;
+    }
+    return changed;
+}
+
+std::optional<PinDrop> PinDropAt(const std::vector<PinRowShape>& rows, size_t row, double share, int dragged)
+{
+    PinDrop drop;
+    if (row >= rows.size()) {
+        // Below them all: the last at the top.
+        drop.line = rows.size();
+        return drop;
+    }
+    const auto parentOf = [&](size_t of) {
+        for (size_t i = of; i-- > 0;) if (rows[i].folder && rows[i].depth < rows[of].depth) return int(i);
+        return -1;
+    };
+    // The first row after this one and what is in it.
+    const auto pastOf = [&](size_t of) {
+        size_t next = of + 1;
+        while (next < rows.size() && rows[next].depth > rows[of].depth) ++next;
+        return next;
+    };
+    const auto& over = rows[row];
+    drop.depth = over.depth;
+    drop.parent = parentOf(row);
+    if (over.folder && share >= 0.25 && share < 0.75) {
+        drop.into = true;
+        drop.parent = int(row);
+        drop.depth = over.depth + 1;
+        drop.line = pastOf(row);
+    } else if (share < 0.5) {
+        drop.before = int(row);
+        drop.line = row;
+    } else if (over.folder && !over.closed && row + 1 < rows.size() && rows[row + 1].depth > over.depth) {
+        // Below an open folder's row: the first in it.
+        drop.parent = int(row);
+        drop.before = int(row) + 1;
+        drop.line = row + 1;
+        drop.depth = over.depth + 1;
+    } else {
+        const size_t next = pastOf(row);
+        drop.line = next;
+        if (next < rows.size() && rows[next].depth == over.depth) drop.before = int(next);
+    }
+    if (dragged >= 0 && size_t(dragged) < rows.size()) {
+        const int past = int(pastOf(size_t(dragged)));
+        if (drop.parent >= dragged && drop.parent < past) return std::nullopt;
+    }
+    return drop;
+}
+
+bool ShiftPin(PinMap& pins, const std::vector<SpaceEntry>& spaces, const std::string& id, bool down)
+{
+    const auto placed = PlacePins(pins, spaces);
+    const auto* place = Find(placed, id);
+    if (!place) return false;
+    const auto all = Siblings(placed, place->space, place->parent);
+    const size_t at = std::find(all.begin(), all.end(), id) - all.begin();
+    if (down ? at + 1 >= all.size() : at == 0) return false;
+    const std::string before = !down ? all[at - 1] : at + 2 < all.size() ? all[at + 2] : std::string();
+    return MovePin(pins, spaces, id, place->space, place->parent, before);
+}
+
+void AddPinChange(PinChange& change, const PinMap& before, const PinMap& after)
+{
+    const auto note = [&](const std::string& id, const Pin* was, const Pin* is) {
+        if (was && is && *was == *is) return;
+        auto [entry, first] = change.try_emplace(id);
+        if (first && was) entry->second.first = *was;
+        entry->second.second = is ? std::optional(*is) : std::nullopt;
+    };
+    for (const auto& [id, pin] : before) {
+        const auto found = after.find(id);
+        note(id, &pin, found == after.end() ? nullptr : &found->second);
+    }
+    for (const auto& [id, pin] : after) if (!before.contains(id)) note(id, nullptr, &pin);
+}
+
+bool StepPinChange(PinMap& pins, const PinChange& change, bool redo)
+{
+    bool changed = false;
+    for (const auto& [id, both] : change) {
+        const auto& from = redo ? both.first : both.second;
+        const auto& to = redo ? both.second : both.first;
+        const auto found = pins.find(id);
+        const bool there = found != pins.end();
+        if (from == to || there != from.has_value() || (there && found->second != *from)) continue;
+        if (!to) pins.erase(found);
+        else if (there || pins.size() < kMaxPins) pins[id] = *to;
+        else continue;
         changed = true;
     }
     return changed;
@@ -732,5 +833,16 @@ PinPlan PlanPins(const PinMap& pins, const std::vector<PlacedPin>& placed, const
 bool ClosesWithPin(const GonePin& tab)
 {
     return tab.atPin && !tab.onScreen && !tab.loaded;
+}
+
+std::string PinAfterClose(const std::vector<std::string>& shown, const std::vector<std::string>& used, const std::string& closed)
+{
+    for (const auto& pin : used)
+        if (pin != closed && std::find(shown.begin(), shown.end(), pin) != shown.end()) return pin;
+    if (shown.empty()) return {};
+    const auto at = closed.empty() ? shown.end() : std::find(shown.begin(), shown.end(), closed);
+    if (at == shown.end()) return shown.back();
+    // Beside the one that was closed; that one itself when it is the only one.
+    return at + 1 != shown.end() ? at[1] : at != shown.begin() ? at[-1] : *at;
 }
 }
