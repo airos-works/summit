@@ -4004,6 +4004,9 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     if (const auto found = m_commands.find(id); found != m_commands.end()) return found->second;
     if (id == "redo-tabs") return m_redoTabs;
     if (id == "merge-windows") return m_mergeWindows;
+    // In their menu only while it is open.
+    if (id == "next-space") return m_nextSpace;
+    if (id == "previous-space") return m_previousSpace;
     if (id == "mute-site") return m_muteSite;
     if (id == "back") return m_back;
     if (id == "forward") return m_forward;

@@ -1341,6 +1341,7 @@ private:
     // on the menu items, the registry command a key press would run, and
     // "press again" after the page used a command's keys.
     void ApplyShortcutSettings();
+    void SetCommandKeys(BMenuItem*, const std::string& id, char key, uint32 modifiers);
     std::string CommandForKey(const BMessage& keyDown) const;
     bool ShortcutReserved(const BMessage& keyDown, const std::string& command);
     // An "ask" command's keys went to the page, which answers that it used

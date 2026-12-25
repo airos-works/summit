@@ -195,6 +195,9 @@ int main(int argc, char** argv)
     Expect(FirstCommand("wheel") == "setting:command-wheel-zoom" || FirstCommand("wheel") == "setting:wheel-zoom", "one setting: wheel zoom");
     Expect(FirstCommand("camera") == "settings:sites", "sections stay");
     Expect(FirstCommand("devtools") == "developer-tools", "synonyms");
+    Expect(FirstCommand("next space") == "next-space" && FirstCommand("previous space") == "previous-space", "the spaces' commands");
+    for (const auto& row : commands::Suggest("next space", {true, true, false}, {}, 0, 5, {}))
+        Expect(row.command != "next-space", "no spaces in a private window");
     // In a Tor window, Tor's own command is there too.
     commands::Where tor{true, true, true};
     bool circuit = false;

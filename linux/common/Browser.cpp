@@ -1926,6 +1926,8 @@ std::vector<summit::Suggestion> Window::commandRows(const std::string& typed, co
             return shownTiling() || stripTabs().size() > 1;
         if (id == "next-pane" || id == "previous-pane")
             return shownTiling() != nullptr;
+        if (id == "next-space" || id == "previous-space")
+            return spacesOn() && fBrowser->spaces().size() > 1;
         if (id == "media-controls")
             return !fBrowser->look().mediaCards(*this).empty();
         return true;

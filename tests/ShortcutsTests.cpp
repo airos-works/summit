@@ -242,6 +242,15 @@ int main()
         for (const auto* command : sc::Editable()) holders += sc::ShortcutFor(loaded.shortcuts, command->id) == "Mod+L";
         Expect(holders == 1, "one command has Mod+L");
     }
+    {
+        // Keys given to a command before a newer Summit had them as a default.
+        Profile::ShortcutSettings before;
+        before.keys = { { "preferences", "Mod+Option+PageDown" } };
+        sc::Sanitize(before);
+        Equal(sc::ShortcutFor(before, "preferences"), "Mod+Option+PageDown", "the user's keys stay");
+        Equal(sc::ShortcutFor(before, "next-space"), "", "the new default gives way");
+        Equal(sc::ShortcutFor(before, "previous-space"), "Mod+Option+PageUp", "the other default is there");
+    }
     std::filesystem::remove_all(dir);
 
     if (failures) {

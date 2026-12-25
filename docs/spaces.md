@@ -20,9 +20,10 @@ Front ends: air/OS, GNOME and KDE (#685).
   and **Previous Space** (Command-Option-Right and Command-Option-Left:
   Control-Command-arrows switch air/OS's workspaces; on GNOME and KDE
   Ctrl+Alt+Page Down and Ctrl+Alt+Page Up, as those desktops use Super with
-  the arrows), **New Space…** and
+  the arrows; Preferences › Shortcuts changes them), **New Space…** and
   **Current Space ▸** (the space menu below). The menu works with the tabs
-  across the top too, where there is no foot.
+  across the top too, where there is no foot. Typing "next space" in the
+  address field offers the two as well.
 - **A sideways swipe** (two fingers on a touchpad, a tilted wheel) over the
   sidebar goes to the next or previous space, one space per swipe.
 - **The space menu**: Rename… (name and icon: an emoji or a letter or two),

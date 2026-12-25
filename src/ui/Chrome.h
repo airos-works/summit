@@ -64,6 +64,9 @@ constexpr uint32 kShowGroupPanel = 'gpsh';
 // ("id", "space"; "new": to a new one).
 constexpr uint32 kSelectSpace = 'spsl';
 constexpr uint32 kSwitchSpace = 'spnx';
+// Command-Option-arrows: Control-Command-arrows switch air/OS's workspaces.
+constexpr char kNextSpaceKey = B_RIGHT_ARROW, kPreviousSpaceKey = B_LEFT_ARROW;
+constexpr uint32 kSwitchSpaceModifiers = B_OPTION_KEY;
 constexpr uint32 kSpaceMenu = 'spmn';
 constexpr uint32 kNewSpace = 'spnw';
 constexpr uint32 kSpaceAction = 'spce';

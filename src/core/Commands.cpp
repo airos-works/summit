@@ -21,6 +21,10 @@ const std::vector<Command> kCommands {
     {"duplicate-tab", "Duplicate Tab", "clone tab, copy tab", "", kPage},
     {"next-tab", "Next Tab", "", "", 0},
     {"previous-tab", "Previous Tab", "", "", 0},
+    // Mod+Option+Right and Left on air/OS, where Linux desktops have keys of
+    // their own (#685).
+    {"next-space", "Next Space", "switch space, workspace", "Mod+Option+PageDown", kOrdinary},
+    {"previous-space", "Previous Space", "switch space, workspace", "Mod+Option+PageUp", kOrdinary},
     {"rename-tab", "Rename Tab", "name tab, tab title", "", 0},
     {"tab-icon", "Change Tab Icon", "tab emoji", "", 0},
     {"tidy-tabs", "Tidy Tabs", "organize tabs, group tabs by site, sort into groups", "", 0},

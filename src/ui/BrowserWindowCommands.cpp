@@ -64,6 +64,7 @@ constexpr Binding kBindings[] = {
     {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
     {"compact-mode", kToggleCompactMode}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
     {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
+    {"next-space", kSwitchSpace, true, "next"}, {"previous-space", kSwitchSpace, true, "previous"},
     {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs},
     {"split-view", kTileCommand, false, "toggle"}, {"next-pane", kTileCommand, true, "next-tile"}, {"previous-pane", kTileCommand, true, "previous-tile"},
     {"device-tabs", kShowDeviceTabs, false}, {"undo-tabs", kUndoTabChange},
@@ -188,7 +189,12 @@ void BrowserWindow::ApplyShortcutSettings()
     // The menus' own keys, once: the defaults, and the registry's for this
     // front end where they differ (air/OS's Copy Address).
     static bool defaultsSet = false;
-    std::map<std::string, std::string> frontEndDefaults;
+    // The spaces' menu has no items in a private window, which may be the
+    // first one.
+    std::map<std::string, std::string> frontEndDefaults {
+        {"next-space", RegistryKeys(kNextSpaceKey, kSwitchSpaceModifiers)},
+        {"previous-space", RegistryKeys(kPreviousSpaceKey, kSwitchSpaceModifiers)},
+    };
     // Items whose keys change get them in a second pass: BWindow keeps one
     // shortcut per key, and an item giving up its keys removes that key's
     // shortcut, which may already be the item that took the keys.
@@ -263,6 +269,17 @@ void BrowserWindow::ApplyShortcutSettings()
     }
 }
 
+// An item of a menu that is filled again and again, before it is added: its
+// default keys, and the user's instead once they are known.
+void BrowserWindow::SetCommandKeys(BMenuItem* item, const std::string& id, char key, uint32 modifiers)
+{
+    fMenuShortcutDefaults.try_emplace(id, key, modifiers);
+    if (auto custom = fShortcutSettings.keys.find(id); fShortcutsApplied && custom != fShortcutSettings.keys.end()
+        && !MenuKeys(custom->second, key, modifiers))
+        key = 0, modifiers = 0;
+    item->SetShortcut(key, key ? modifiers | B_COMMAND_KEY : 0);
+}
+
 std::string BrowserWindow::CommandForKey(const BMessage& keyDown) const
 {
     const std::string keys = ShortcutKeysOf(keyDown);
@@ -271,6 +288,8 @@ std::string BrowserWindow::CommandForKey(const BMessage& keyDown) const
     for (const auto& binding : kBindings) {
         if (!binding.menu) continue;
         auto* item = FindItem(bar, binding.what, binding.action);
+        // One space: nothing to switch to, and the keys are the page's.
+        if (binding.what == kSwitchSpace && item && !item->IsEnabled()) continue;
         uint32 modifiers = 0;
         const char key = item ? item->Shortcut(&modifiers) : 0;
         if (key && RegistryKeys(static_cast<char>(std::tolower(static_cast<unsigned char>(key))), modifiers & kShortcutModifiers)
@@ -370,6 +389,7 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
         }
         if (id == "split-view" && (fMobile || (fTabs.size() < 2 && !TilingOf(fSelected)))) return false;
         if ((id == "next-pane" || id == "previous-pane") && !ShownTiling()) return false;
+        if ((id == "next-space" || id == "previous-space") && (!SpacesOn() || fSpaceList.size() < 2)) return false;
         const auto* binding = FindBinding(id);
         return binding && (!binding->menu || CommandMenuItem(id));
     };

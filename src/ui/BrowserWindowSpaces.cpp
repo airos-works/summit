@@ -308,12 +308,14 @@ void BrowserWindow::RefreshSpacesMenu()
     fSpacesMenu->AddSeparatorItem();
     auto* next = new BMessage(kSwitchSpace);
     next->AddInt32("direction", 1);
+    next->AddString("action", "next");
     auto* previous = new BMessage(kSwitchSpace);
     previous->AddInt32("direction", -1);
-    // Command-Option-arrows: Control-Command-arrows switch air/OS's
-    // workspaces.
-    auto* nextItem = new BMenuItem("Next space", next, B_RIGHT_ARROW, B_OPTION_KEY);
-    auto* previousItem = new BMenuItem("Previous space", previous, B_LEFT_ARROW, B_OPTION_KEY);
+    previous->AddString("action", "previous");
+    auto* nextItem = new BMenuItem("Next space", next);
+    auto* previousItem = new BMenuItem("Previous space", previous);
+    SetCommandKeys(nextItem, "next-space", kNextSpaceKey, kSwitchSpaceModifiers);
+    SetCommandKeys(previousItem, "previous-space", kPreviousSpaceKey, kSwitchSpaceModifiers);
     nextItem->SetEnabled(fSpaceList.size() > 1);
     previousItem->SetEnabled(fSpaceList.size() > 1);
     fSpacesMenu->AddItem(nextItem);
