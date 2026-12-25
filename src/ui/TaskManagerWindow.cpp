@@ -1,6 +1,7 @@
 // Window › Task Manager (#640): see TaskManagerWindow.h.
 #if SUMMIT_MODERN_WEBKIT
 #include "TaskManagerWindow.h"
+#include "FontSize.h"
 #include "FeatureMessages.h"
 #include "McpService.h"
 #include <Application.h>
@@ -97,10 +98,10 @@ TaskManagerWindow::TaskManagerWindow()
     : BWindow(BRect(140, 140, 860, 560), "Task Manager", B_TITLED_WINDOW, B_AUTO_UPDATE_SIZE_LIMITS | B_ASYNCHRONOUS_CONTROLS)
 {
     fList = new BColumnListView("tasks", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Task", 380, 120, 1000, B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("CPU", 70, 50, 120, B_TRUNCATE_END, B_ALIGN_RIGHT), 1);
-    fList->AddColumn(new BStringColumn("Memory", 90, 60, 140, B_TRUNCATE_END, B_ALIGN_RIGHT), 2);
-    fList->AddColumn(new BStringColumn("Process", 70, 50, 120, B_TRUNCATE_END, B_ALIGN_RIGHT), 3);
+    fList->AddColumn(new BStringColumn("Task", Scaled(380), Scaled(120), Scaled(1000), B_TRUNCATE_END), 0);
+    fList->AddColumn(new BStringColumn("CPU", Scaled(70), Scaled(50), Scaled(120), B_TRUNCATE_END, B_ALIGN_RIGHT), 1);
+    fList->AddColumn(new BStringColumn("Memory", Scaled(90), Scaled(60), Scaled(140), B_TRUNCATE_END, B_ALIGN_RIGHT), 2);
+    fList->AddColumn(new BStringColumn("Process", Scaled(70), Scaled(50), Scaled(120), B_TRUNCATE_END, B_ALIGN_RIGHT), 3);
     fList->SetSortingEnabled(false);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fList->SetSelectionMessage(new BMessage(kSelected));

@@ -76,10 +76,16 @@ bool IsTorWindow(const BWindow* window);
 struct ChromeColors {
     rgb_color panel, text, control, controlText;
     bool privateBrowsing;
+    // The Safari-like look's own light shades don't go with these: private
+    // windows, a dark appearance or a dark theme.
+    bool Dark() const { return privateBrowsing || panel.IsDark(); }
 };
 rgb_color ThemeColorFor(const BView*, const char* key, rgb_color fallback);
 ChromeColors ChromeColorsFor(const BView* view);
 ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor = false);
+// The toolbar's icons at the plain font's size: 20 points at 12, in steps of
+// four, which are whole pixels at every scale of the screen.
+float ToolIconSize();
 class ToolButton : public BButton {
 public:
     ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message);

@@ -1,4 +1,5 @@
 #include "AutoFillPreferences.h"
+#include "FontSize.h"
 #include "EntryProblem.h"
 #include "AutoFillStore.h"
 #include "core/AutoFill.h"
@@ -61,7 +62,7 @@ public:
         for (const auto& [key, label] : fields) {
             auto* control = new BTextControl(key.c_str(), label.c_str(), "", nullptr);
             if (auto found = values.find(key); found != values.end()) control->SetText(found->second.c_str());
-            control->TextView()->SetExplicitMinSize(BSize(260, B_SIZE_UNSET));
+            control->TextView()->SetExplicitMinSize(BSize(Scaled(260), B_SIZE_UNSET));
             BLayoutBuilder::Grid<>(grid).AddTextControl(control, 0, row++);
             fControls.emplace_back(key, control);
         }
@@ -134,11 +135,11 @@ BColumnListView* List(const char* name, std::initializer_list<std::pair<const ch
     auto* list = new BColumnListView(name, B_NAVIGABLE, B_FANCY_BORDER, true);
     int32 index = 0;
     for (const auto& [title, width] : columns)
-        list->AddColumn(new BStringColumn(title, width, 60, 600, B_TRUNCATE_END), index++);
+        list->AddColumn(new BStringColumn(title, Scaled(width), Scaled(60), Scaled(600), B_TRUNCATE_END), index++);
     list->SetSelectionMessage(new BMessage(selection));
     list->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     list->SetSortingEnabled(false);
-    list->SetExplicitMinSize(BSize(470, 90));
+    list->SetExplicitMinSize(ScaledListSize(470, 90));
     return list;
 }
 }

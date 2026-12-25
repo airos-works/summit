@@ -1,6 +1,7 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "GroupPanel.h"
 #include "Chrome.h"
+#include "FontSize.h"
 #include "FeatureMessages.h"
 #include "core/Suggest.h"
 #include <LayoutBuilder.h>
@@ -20,7 +21,6 @@ namespace {
 constexpr uint32 kFilterChanged = 'gpfl', kRowPicked = 'gprw';
 constexpr size_t kMostRows = 12;
 
-float Scale() { return std::max(1.0f, be_plain_font->Size() / 12.0f); }
 
 class TabRow final : public BListItem {
 public:
@@ -29,7 +29,7 @@ public:
     void Update(BView* owner, const BFont* font) override
     {
         BListItem::Update(owner, font);
-        SetHeight(std::ceil(24 * Scale()));
+        SetHeight(std::ceil(24 * FontScale()));
     }
     void DrawItem(BView* owner, BRect frame, bool) override
     {
@@ -83,7 +83,7 @@ GroupPanelWindow::GroupPanelWindow(BWindow* owner)
     BFont bold(be_bold_font);
     fTitle->SetFont(&bold);
     fTitle->SetTruncation(B_TRUNCATE_END);
-    fTitle->SetExplicitSize(BSize(std::ceil(264 * Scale()), B_SIZE_UNSET));
+    fTitle->SetExplicitSize(BSize(std::ceil(264 * FontScale()), B_SIZE_UNSET));
     fFilter = new BTextControl("filter", "Filter:", "", nullptr);
     fFilter->SetModificationMessage(new BMessage(kFilterChanged));
     fList = new TabList;
@@ -109,7 +109,7 @@ void GroupPanelWindow::ShowTabs(const std::string& title, std::vector<GroupPanel
     Fill();
     const size_t rows = std::clamp<size_t>(fTabs.size(), 1, kMostRows);
     // The list keeps its height while the filter hides rows.
-    fScroll->SetExplicitSize(BSize(std::ceil(264 * Scale()), rows * (std::ceil(24 * Scale()) + 1) + 3));
+    fScroll->SetExplicitSize(BSize(std::ceil(264 * FontScale()), rows * (std::ceil(24 * FontScale()) + 1) + 3));
     InvalidateLayout(true);
     Layout(true);
     const BSize size = GetLayout()->PreferredSize();

@@ -1,4 +1,5 @@
 #include "ExtensionManager.h"
+#include "FontSize.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
 #include "LossAlert.h"
@@ -46,7 +47,6 @@ std::string field(const BMessage& message, const char* name)
     const char* value = nullptr;
     return message.FindString(name, &value) == B_OK && value ? value : "";
 }
-float Scale() { return std::max(1.0f, be_plain_font->Size() / 12.0f); }
 rgb_color Mix(rgb_color a, rgb_color b, float amount)
 {
     auto channel = [&](uint8 x, uint8 y) { return static_cast<uint8>(x + (y - x) * amount); };
@@ -77,7 +77,7 @@ public:
         BListItem::Update(owner, font);
         font_height height;
         font->GetHeight(&height);
-        SetHeight(std::ceil(std::max(IconSize(), height.ascent + height.descent) + 10 * Scale()));
+        SetHeight(std::ceil(std::max(IconSize(), height.ascent + height.descent) + 10 * FontScale()));
     }
     void DrawItem(BView* owner, BRect frame, bool) override
     {
@@ -85,7 +85,7 @@ public:
         const rgb_color text = ui_color(IsSelected() ? B_LIST_SELECTED_ITEM_TEXT_COLOR : B_LIST_ITEM_TEXT_COLOR);
         owner->SetHighColor(background);
         owner->FillRect(frame);
-        const float s = Scale(), size = IconSize();
+        const float s = FontScale(), size = IconSize();
         const BRect iconFrame(frame.left + std::round(6 * s), frame.top + std::floor((frame.Height() + 1 - size) / 2),
             frame.left + std::round(6 * s) + size - 1, frame.top + std::floor((frame.Height() + 1 - size) / 2) + size - 1);
         const bool on = loaded || enabled;
@@ -121,7 +121,7 @@ public:
         owner->TruncateString(&label, B_TRUNCATE_END, std::max(0.0f, frame.right - left - 4));
         owner->DrawString(label.String(), BPoint(left, frame.top + std::floor((frame.Height() + 1 + height.ascent - height.descent) / 2)));
     }
-    static float IconSize() { return std::round(24 * Scale()); }
+    static float IconSize() { return std::round(24 * FontScale()); }
     std::string identifier, name, version, error, notice, package, source, updateNote, optionsURL, baseURL, blockReason;
     bool blockOverridden = false;
     bool enabled = false, loaded = false, installed = true, pinned = true, privateBrowsing = false;

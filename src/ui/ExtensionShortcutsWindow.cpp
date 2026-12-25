@@ -1,4 +1,5 @@
 #include "ExtensionShortcutsWindow.h"
+#include "FontSize.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ExtensionInstaller.h"
 #include "ExtensionShortcuts.h"
@@ -33,13 +34,13 @@ ExtensionShortcutsWindow::ExtensionShortcutsWindow(BMessenger owner, std::shared
     title->SetFont(be_bold_font);
     auto* hint = new BStringView("shortcuts-hint", "Summit's own shortcuts come first; keys they use do nothing for an extension.");
     fList = new BColumnListView("extension-shortcuts", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Extension", 160, 80, 400, B_TRUNCATE_END), kExtensionColumn);
-    fList->AddColumn(new BStringColumn("Command", 250, 80, 600, B_TRUNCATE_END), kCommandColumn);
-    fList->AddColumn(new BStringColumn("Keys", 130, 60, 300, B_TRUNCATE_END), kKeysColumn);
-    fList->AddColumn(new BStringColumn("Note", 200, 60, 600, B_TRUNCATE_END), kNoteColumn);
+    fList->AddColumn(new BStringColumn("Extension", Scaled(160), Scaled(80), Scaled(400), B_TRUNCATE_END), kExtensionColumn);
+    fList->AddColumn(new BStringColumn("Command", Scaled(250), Scaled(80), Scaled(600), B_TRUNCATE_END), kCommandColumn);
+    fList->AddColumn(new BStringColumn("Keys", Scaled(130), Scaled(60), Scaled(300), B_TRUNCATE_END), kKeysColumn);
+    fList->AddColumn(new BStringColumn("Note", Scaled(200), Scaled(60), Scaled(600), B_TRUNCATE_END), kNoteColumn);
     fList->SetSelectionMessage(new BMessage(selected));
     fList->SetInvocationMessage(new BMessage(change));
-    fList->SetExplicitMinSize(BSize(620, 220));
+    fList->SetExplicitMinSize(ScaledListSize(620, 220));
     fChange = new BButton("shortcut-change", "Change…", new BMessage(change));
     fClear = new BButton("shortcut-clear", "Clear", new BMessage(clear));
     fReset = new BButton("shortcut-reset", "Reset to Default", new BMessage(reset));

@@ -1,4 +1,5 @@
 #include "ContainerPreferences.h"
+#include "FontSize.h"
 #include "core/EntryProblems.h"
 #include "EntryProblem.h"
 
@@ -77,14 +78,14 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     fNewTabsMenu = new BPopUpMenu("new-tabs");
     auto* newTabs = new BMenuField("container-new-tabs", "New tabs open in:", fNewTabsMenu);
     fList = new BColumnListView("container-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Container", 220, 80, 400, B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("Colour", 90, 50, 160, B_TRUNCATE_END), 1);
-    fList->AddColumn(new BStringColumn("Sites", 60, 40, 120, B_TRUNCATE_END), 2);
-    fList->AddColumn(new BStringColumn("Website data", 110, 60, 200, B_TRUNCATE_END), 3);
+    fList->AddColumn(new BStringColumn("Container", Scaled(220), Scaled(80), Scaled(400), B_TRUNCATE_END), 0);
+    fList->AddColumn(new BStringColumn("Colour", Scaled(90), Scaled(50), Scaled(160), B_TRUNCATE_END), 1);
+    fList->AddColumn(new BStringColumn("Sites", Scaled(60), Scaled(40), Scaled(120), B_TRUNCATE_END), 2);
+    fList->AddColumn(new BStringColumn("Website data", Scaled(110), Scaled(60), Scaled(200), B_TRUNCATE_END), 3);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fList->SetSortingEnabled(false);
     fList->SetSelectionMessage(new BMessage(kSelected));
-    fList->SetExplicitMinSize(BSize(470, 150));
+    fList->SetExplicitMinSize(ScaledListSize(470, 150));
     fName = new BTextControl("container-name", "Name:", "", nullptr);
     fColors = new BPopUpMenu("colour");
     for (size_t i = 0; i < std::size(kColors); ++i) {
@@ -106,12 +107,12 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     fClear = new BButton("container-clear", "Clear Website Data…", new BMessage(kClear));
     fData = new BStringView("container-data", "");
     fSites = new BColumnListView("container-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Always opens here", 400, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fSites->AddColumn(new BStringColumn("Always opens here", Scaled(400), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     // Rows stay in the rules' order: Remove goes by the row's index.
     fSites->SetSortingEnabled(false);
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
-    fSites->SetExplicitMinSize(BSize(470, 90));
+    fSites->SetExplicitMinSize(ScaledListSize(470, 90));
     fSite = new BTextControl("container-site", nullptr, "", new BMessage(kAddSite));
     fSite->SetModificationMessage(new BMessage(kSiteEdited));
     fAddSite = new BButton("container-add-site", "Add Site", new BMessage(kAddSite));

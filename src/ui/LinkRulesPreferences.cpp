@@ -1,5 +1,6 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "LinkRulesPreferences.h"
+#include "FontSize.h"
 #include "EntryProblem.h"
 
 #include "Containers.h"
@@ -167,7 +168,7 @@ public:
             .End()
             .Add(fProblem)
             .AddGroup(B_HORIZONTAL).AddGlue().Add(cancel).Add(save).End();
-        fText->SetExplicitMinSize(BSize(320, B_SIZE_UNSET));
+        fText->SetExplicitMinSize(BSize(Scaled(320), B_SIZE_UNSET));
         SetDefaultButton(save);
         ShowMatch();
         ShowTarget();
@@ -244,14 +245,14 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
     , fProfile(std::move(profile))
 {
     fRules = new BColumnListView("link-rules-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fRules->AddColumn(new BStringColumn("Links to", 210, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fRules->AddColumn(new BStringColumn("From", 150, 60, 400, B_TRUNCATE_END), 1);
-    fRules->AddColumn(new BStringColumn("Open in", 190, 80, 500, B_TRUNCATE_END), 2);
+    fRules->AddColumn(new BStringColumn("Links to", Scaled(210), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fRules->AddColumn(new BStringColumn("From", Scaled(150), Scaled(60), Scaled(400), B_TRUNCATE_END), 1);
+    fRules->AddColumn(new BStringColumn("Open in", Scaled(190), Scaled(80), Scaled(500), B_TRUNCATE_END), 2);
     fRules->SetSortingEnabled(false);
     fRules->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fRules->SetSelectionMessage(new BMessage(kRuleSelected));
     fRules->SetInvocationMessage(new BMessage(kEdit));
-    fRules->SetExplicitMinSize(BSize(470, 120));
+    fRules->SetExplicitMinSize(ScaledListSize(470, 120));
     fAdd = new BButton("link-rule-add", "Add…", new BMessage(kAdd));
     fEdit = new BButton("link-rule-edit", "Edit…", new BMessage(kEdit));
     fRemove = new BButton("link-rule-remove", "Remove", new BMessage(kRemove));
@@ -259,12 +260,12 @@ LinkRulesPreferences::LinkRulesPreferences(std::shared_ptr<SharedProfile> profil
     fDown = new BButton("link-rule-down", "Move Down", new BMessage(kDown));
     fFallback = new BMenuField("link-fallback", "Other links from applications open in:", new BPopUpMenu("fallback"));
     fRewrites = new BColumnListView("link-rewrites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fRewrites->AddColumn(new BStringColumn("Instead of", 260, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fRewrites->AddColumn(new BStringColumn("Open", 260, 80, 600, B_TRUNCATE_MIDDLE), 1);
+    fRewrites->AddColumn(new BStringColumn("Instead of", Scaled(260), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fRewrites->AddColumn(new BStringColumn("Open", Scaled(260), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 1);
     fRewrites->SetSortingEnabled(false);
     fRewrites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fRewrites->SetSelectionMessage(new BMessage(kRewriteSelected));
-    fRewrites->SetExplicitMinSize(BSize(470, 80));
+    fRewrites->SetExplicitMinSize(ScaledListSize(470, 80));
     fFrom = new BTextControl("rewrite-from", "Instead of:", "", new BMessage(kAddRewrite));
     fTo = new BTextControl("rewrite-to", "open:", "", new BMessage(kAddRewrite));
     fFrom->SetModificationMessage(new BMessage(kRewriteEdited));

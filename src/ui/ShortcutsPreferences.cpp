@@ -1,6 +1,7 @@
 // Preferences › Shortcuts (ShortcutsPreferences.h, #642).
 #if SUMMIT_MODERN_WEBKIT
 #include "ShortcutsPreferences.h"
+#include "FontSize.h"
 #include "ExtensionInstaller.h"
 #include "ExtensionShortcuts.h"
 #include "LossAlert.h"
@@ -77,12 +78,12 @@ ShortcutsPreferences::ShortcutsPreferences(BMessenger owner, std::shared_ptr<Sha
     fSearch = new BTextControl("shortcuts-search", "Search:", "", nullptr);
     fSearch->SetModificationMessage(new BMessage(kSearchChanged));
     fList = new BColumnListView("shortcuts-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Command", 230, 80, 500, B_TRUNCATE_END), kCommandColumn);
-    fList->AddColumn(new BStringColumn("Keys", 130, 60, 300, B_TRUNCATE_END), kKeysColumn);
-    fList->AddColumn(new BStringColumn("When a page uses them", 220, 80, 500, B_TRUNCATE_END), kPolicyColumn);
+    fList->AddColumn(new BStringColumn("Command", Scaled(230), Scaled(80), Scaled(500), B_TRUNCATE_END), kCommandColumn);
+    fList->AddColumn(new BStringColumn("Keys", Scaled(130), Scaled(60), Scaled(300), B_TRUNCATE_END), kKeysColumn);
+    fList->AddColumn(new BStringColumn("When a page uses them", Scaled(220), Scaled(80), Scaled(500), B_TRUNCATE_END), kPolicyColumn);
     fList->SetSelectionMessage(new BMessage(kSelected));
     fList->SetInvocationMessage(new BMessage(kRecord));
-    fList->SetExplicitMinSize(BSize(560, 260));
+    fList->SetExplicitMinSize(ScaledListSize(560, 260));
     fRecord = new BButton("shortcuts-record", "Record Keys…", new BMessage(kRecord));
     fClear = new BButton("shortcuts-clear", "Clear", new BMessage(kClear));
     fReset = new BButton("shortcuts-reset", "Reset", new BMessage(kReset));

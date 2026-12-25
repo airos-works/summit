@@ -8,6 +8,7 @@
 #include "Messages.h"
 #include "compat/MobileKit.h"
 #include "Chrome.h"
+#include "FontSize.h"
 #include <Alert.h>
 #include <AppDefs.h>
 #include <WebKit/WebKitView.h>
@@ -52,7 +53,6 @@ rgb_color Accent(rgb_color background)
 {
     return Dark(background) ? rgb_color{96, 165, 250, 255} : rgb_color{26, 107, 214, 255};
 }
-float Scale() { return std::max(1.0f, be_plain_font->Size() / 12.0f); }
 
 struct Row {
     DownloadList::Entry entry;
@@ -120,15 +120,15 @@ public:
         Invalidate();
     }
     const std::vector<Row>& Rows() const { return fRows; }
-    float RowHeight() const { return std::ceil(56 * Scale()); }
-    float ContentHeight() const { return fRows.empty() ? std::ceil(64 * Scale()) : RowHeight() * fRows.size(); }
-    BSize MinSize() override { return BSize(std::ceil(360 * Scale()), ContentHeight()); }
+    float RowHeight() const { return std::ceil(56 * FontScale()); }
+    float ContentHeight() const { return fRows.empty() ? std::ceil(64 * FontScale()) : RowHeight() * fRows.size(); }
+    BSize MinSize() override { return BSize(std::ceil(360 * FontScale()), ContentHeight()); }
     BSize MaxSize() override { return BSize(B_SIZE_UNLIMITED, ContentHeight()); }
     BSize PreferredSize() override { return MinSize(); }
 
     void Draw(BRect update) override
     {
-        const float s = Scale();
+        const float s = FontScale();
         const rgb_color background = ui_color(B_DOCUMENT_BACKGROUND_COLOR);
         const rgb_color text = ui_color(B_DOCUMENT_TEXT_COLOR);
         const rgb_color dim = Mix(background, text, 0.62f);
@@ -231,7 +231,7 @@ public:
     {
         // (On a phone a finger's move scrolls or swipes the row away.)
         if (!fMobile && fPressed >= 0 && !fDragging && (fPressedMouse & B_PRIMARY_MOUSE_BUTTON) && fPressedButton < 0
-            && std::fabs(where.x - fPressPoint.x) + std::fabs(where.y - fPressPoint.y) > 5 * Scale()) {
+            && std::fabs(where.x - fPressPoint.x) + std::fabs(where.y - fPressPoint.y) > 5 * FontScale()) {
             StartDrag();
             return;
         }
@@ -328,7 +328,7 @@ private:
         fDragging = true;
         fHover = fHoverButton = -1;
         Invalidate();
-        const int size = int(std::round(32 * Scale()));
+        const int size = int(std::round(32 * FontScale()));
         if (const auto icon = FileIcon(entry, size)) {
             // DragMessage deletes the bitmap it is given.
             DragMessage(&message, new BBitmap(*icon), B_OP_ALPHA, BPoint(size / 2, size / 2));
@@ -345,7 +345,7 @@ private:
     // Button index of count in a row, from the left; the last is at the end.
     BRect ButtonFrame(size_t row, size_t index, size_t count) const
     {
-        const float size = std::round(30 * Scale()), padding = std::round(10 * Scale()), gap = std::round(2 * Scale());
+        const float size = std::round(30 * FontScale()), padding = std::round(10 * FontScale()), gap = std::round(2 * FontScale());
         const float top = row * RowHeight() + std::floor((RowHeight() - size) / 2);
         const float right = Bounds().right - padding - (count - 1 - index) * (size + gap);
         return BRect(right - size + 1, top, right, top + size - 1);
@@ -361,7 +361,7 @@ private:
     // restart when paused, show in folder once done, retry after a failure.
     void DrawButton(size_t row, size_t index, BRect frame, Glyph glyph, rgb_color text, rgb_color background)
     {
-        const float s = Scale();
+        const float s = FontScale();
         if (int32(row) == fHover && fHoverButton == int32(index)) {
             SetHighColor(Mix(background, text, 0.12f));
             FillEllipse(frame);
@@ -462,11 +462,12 @@ void DownloadsButton::Draw(BRect update)
     SetDrawingMode(B_OP_ALPHA);
     const BRect bounds = Bounds();
     const float offset = Value() ? 1 : 0;
-    // The icon's 20 points are centred; the bar goes in the gap under them.
-    const float left = std::floor((bounds.Width() + 1 - 20) / 2) + 1 + offset;
-    const float top = std::floor((bounds.Height() + 1 - 20) / 2) + 20 + offset;
+    // The icon is centred; the bar goes in the gap under it.
+    const float size = ToolIconSize(), s = size / 20;
+    const float left = std::floor((bounds.Width() + 1 - size) / 2) + 1 + offset;
+    const float top = std::floor((bounds.Height() + 1 - size) / 2) + size + offset;
     if (fSummary.active) {
-        const BRect track(left, top, left + 17, top + 1.6f);
+        const BRect track(left, top, left + size - 3, top + 1.6f * s);
         SetHighColor(Mix(background, colors.controlText, 0.25f));
         FillRect(track);
         SetHighColor(accent);
@@ -476,13 +477,13 @@ void DownloadsButton::Draw(BRect update)
             FillRect(done);
         } else {
             const float position = float((system_time() / 16000) % 100) / 100;
-            BRect moving(track.left + (track.Width() - 6) * position, track.top, 0, track.bottom);
-            moving.right = moving.left + 6;
+            BRect moving(track.left + (track.Width() - 6 * s) * position, track.top, 0, track.bottom);
+            moving.right = moving.left + 6 * s;
             FillRect(moving);
         }
     } else if (fSummary.unseen) {
-        SetHighColor(fSummary.unseenFailure ? rgb_color{217, 48, 37, 255} : rgb_color{46, 154, 90, 255});
-        FillEllipse(BPoint(bounds.right - 6.5f + offset, bounds.top + 6.5f + offset), 3, 3);
+        SetHighColor(ui_color(fSummary.unseenFailure ? B_FAILURE_COLOR : B_SUCCESS_COLOR));
+        FillEllipse(BPoint(bounds.right - 6.5f * s + offset, bounds.top + 6.5f * s + offset), 3 * s, 3 * s);
     }
     SetDrawingMode(B_OP_COPY);
 }
@@ -553,7 +554,7 @@ void DownloadsPanel::Refresh()
     std::map<uint64, std::tuple<DownloadStatus::State, std::string, std::shared_ptr<BBitmap>>> icons;
     for (const auto& row : fList->Rows()) icons[row.entry.identifier] = {row.entry.state, row.entry.filename, row.icon};
     float displayScale = BWebKitDisplayScale();
-    const int pixels = std::max(16, int(std::round(32 * Scale() * std::max(1.0f, displayScale))));
+    const int pixels = std::max(16, int(std::round(32 * FontScale() * std::max(1.0f, displayScale))));
     std::vector<Row> rows;
     bool finished = false;
     for (auto& entry : entries) {

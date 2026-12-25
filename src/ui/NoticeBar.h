@@ -20,7 +20,9 @@ public:
     void Clear();
     const std::string& Text() const { return fText; }
     void Draw(BRect update) override;
+    void MessageReceived(BMessage*) override;
 private:
+    void ApplyColors();
     BStringView* fLabel;
     std::vector<BButton*> fButtons;
     std::string fText;

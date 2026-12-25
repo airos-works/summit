@@ -1,4 +1,5 @@
 #include "BrowserWindow.h"
+#include "FontSize.h"
 #include "CloseQuestionWindow.h"
 #include "LossAlert.h"
 #include "MemorySaverService.h"
@@ -1055,7 +1056,7 @@ public:
             ShowSite();
             return;
         } else fFullTextFrame = TextView()->Frame();
-        constexpr float width = 28;
+        const float width = Scaled(28);
         BRect text = fFullTextFrame;
         if (HasButton(fRemoteControl)) {
             fRemoteControl->MoveTo(text.LeftTop());
@@ -1951,7 +1952,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #endif
     fReload = new ToolButton("reload", "Reload / stop", Icon::Reload, kReloadOrStop);
     fAddress = new AddressControl;
-    fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, 30));
+    fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, Scaled(30)));
     static_cast<AddressControl*>(fAddress)->SetKeyHandler([this](char key) { return AddressKey(key); });
     fSuggestions = std::make_unique<AddressSuggestions>(this);
     fZoomButton = new ZoomButton;
@@ -2021,21 +2022,24 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #endif
     fPages->SetLayout(fCards);
     fPages->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));
-    fFindBar = new BGroupView(B_HORIZONTAL, 6);
+    fFindBar = new BGroupView(B_HORIZONTAL, B_USE_HALF_ITEM_SPACING);
     fFindText = new BTextControl("find", "Find:", "", new BMessage(kFindNext));
-    BLayoutBuilder::Group<>(fFindBar).SetInsets(8, 5, 8, 5)
+    BLayoutBuilder::Group<>(fFindBar).SetInsets(B_USE_SMALL_SPACING, B_USE_HALF_ITEM_SPACING, B_USE_SMALL_SPACING, B_USE_HALF_ITEM_SPACING)
         .Add(fFindText).Add(new BButton("previous", "Previous", new BMessage(kFindPrevious)))
         .Add(new BButton("next", "Next", new BMessage(kFindNext)))
         .Add(new BButton("done", "Done", new BMessage(kCloseFind)));
     fFindBar->Hide();
     fStatus = new BStringView("status", "Ready");
-    fStatus->SetExplicitMinSize(BSize(150, 21));
-    fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 21));
+    font_height statusFont;
+    be_plain_font->GetHeight(&statusFont);
+    const float statusHeight = std::max(21.0f, std::ceil(statusFont.ascent + statusFont.descent) + 6);
+    fStatus->SetExplicitMinSize(BSize(150, statusHeight));
+    fStatus->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, statusHeight));
     fStatus->SetTruncation(B_TRUNCATE_MIDDLE);
     fStatusProgress = new BStatusBar("page-progress");
     fStatusProgress->SetExplicitMinSize(BSize(120, B_SIZE_UNSET));
-    fStatusProgress->SetExplicitMaxSize(BSize(160, 21));
-    fStatusProgress->SetBarHeight(10);
+    fStatusProgress->SetExplicitMaxSize(BSize(160, statusHeight));
+    fStatusProgress->SetBarHeight(Scaled(10));
     fStatusProgress->SetMaxValue(1.0f);
     auto* statusLine = new BGroupView(B_HORIZONTAL, 8);
     BLayoutBuilder::Group<>(statusLine).SetInsets(4, 0, 4, 0).Add(fStatus, 1).Add(fStatusProgress);
@@ -2142,7 +2146,8 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         .SetInsets(8, 7, 8, 7)
         .Add(fBack).Add(fForward).Add(homeButton)
         .Add(glue())
-        .Add(fAddress, 3).Add(fZoomButton).Add(fReload).Add(glue())
+        // The larger the text, the less of the room is left empty beside the field.
+        .Add(fAddress, 3 * FontScale() * FontScale()).Add(fZoomButton).Add(fReload).Add(glue())
         .Add(fBookmarkButton)
         .Add(downloadsButton)
 #if SUMMIT_MODERN_WEBKIT
@@ -7076,10 +7081,10 @@ void BrowserWindow::ApplyInterfaceStyle()
         auto* view = toolbar->ItemAt(i)->View();
         if (view && !std::strcmp(view->Name(), "toolbar-glue")) show(view, !haiku);
     }
-    fAddress->SetExplicitMaxSize(BSize(haiku ? B_SIZE_UNLIMITED : 660, B_SIZE_UNSET));
+    fAddress->SetExplicitMaxSize(BSize(haiku ? B_SIZE_UNLIMITED : Scaled(660), B_SIZE_UNSET));
     fAddress->TextView()->SetAlignment(haiku ? B_ALIGN_LEFT : B_ALIGN_CENTER);
-    toolbar->SetInsets(haiku ? 5 : 8, haiku ? 4 : 7, haiku ? 5 : 8, haiku ? 4 : 7);
-    toolbar->SetSpacing(haiku ? 3 : 4);
+    toolbar->SetInsets(Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7), Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7));
+    toolbar->SetSpacing(Scaled(haiku ? 3 : 4));
     show(fProgress, !haiku);
     for (BView* view : std::initializer_list<BView*>{fToolbar, fTabStrip, fBookmarksBar, fProgress})
         view->Invalidate();
@@ -8270,6 +8275,7 @@ bool BrowserWindow::QuitRequested()
 #else
     if (!fDownloads.empty()) {
         auto* prompt = new BAlert("Downloads", "Downloads are still in progress. Quit and cancel them?", "Keep Browsing", "Quit");
+        prompt->SetShortcut(0, B_ESCAPE);
         if (prompt->Go() == 0) return false;
         for (auto* download : fDownloads) download->Cancel();
     }

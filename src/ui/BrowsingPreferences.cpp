@@ -1,4 +1,5 @@
 #include "BrowsingPreferences.h"
+#include "FontSize.h"
 #include "core/EntryProblems.h"
 #include "EntryProblem.h"
 #include "MemorySaverService.h"
@@ -182,18 +183,18 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     fSavePasswords = new BCheckBox("save-passwords", "Offer to save passwords when you sign in", new BMessage(passwordsToggled));
     fSavePasswords->SetValue(savePasswords ? B_CONTROL_ON : B_CONTROL_OFF);
     fAccounts = new BColumnListView("saved-passwords", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fAccounts->AddColumn(new BStringColumn("Site", 240, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fAccounts->AddColumn(new BStringColumn("Account", 200, 60, 500, B_TRUNCATE_END), 1);
+    fAccounts->AddColumn(new BStringColumn("Site", Scaled(240), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fAccounts->AddColumn(new BStringColumn("Account", Scaled(200), Scaled(60), Scaled(500), B_TRUNCATE_END), 1);
     fAccounts->SetSelectionMessage(new BMessage(accountSelected));
     fAccounts->SetSelectionMode(B_SINGLE_SELECTION_LIST);
-    fAccounts->SetExplicitMinSize(BSize(470, 100));
+    fAccounts->SetExplicitMinSize(ScaledListSize(470, 100));
     fApps = new BColumnListView("web-apps", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fApps->AddColumn(new BStringColumn("App", 200, 80, 400, B_TRUNCATE_END), 0);
-    fApps->AddColumn(new BStringColumn("Opens", 260, 80, 600, B_TRUNCATE_MIDDLE), 1);
+    fApps->AddColumn(new BStringColumn("App", Scaled(200), Scaled(80), Scaled(400), B_TRUNCATE_END), 0);
+    fApps->AddColumn(new BStringColumn("Opens", Scaled(260), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 1);
     fApps->SetSelectionMessage(new BMessage(appSelected));
     fApps->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fApps->SetSortingEnabled(false);
-    fApps->SetExplicitMinSize(BSize(470, 60));
+    fApps->SetExplicitMinSize(ScaledListSize(470, 60));
     for (const auto& [id, name, start] : webApps) {
         auto* row = new BRow();
         row->SetField(new BStringField(name.c_str()), 0);
@@ -532,10 +533,12 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
     case checkPasswords: {
         // Password health (#423): weak and reused passwords are found here;
         // the breach check asks Have I Been Pwned, only when the user says so.
-        const int32 answer = (new BAlert("Check passwords — Summit", "Summit looks for weak and reused passwords on this "
+        auto* question = new BAlert("Check passwords — Summit", "Summit looks for weak and reused passwords on this "
             "computer.\n\nIt can also check them against passwords known from data breaches with Have I Been Pwned "
             "(haveibeenpwned.com): only the first 5 characters of each password's SHA-1 hash are sent, never the password "
-            "or the site.", "Cancel", "Check Here Only", "Also Check Breaches", B_WIDTH_AS_USUAL, B_IDEA_ALERT))->Go();
+            "or the site.", "Cancel", "Check Here Only", "Also Check Breaches", B_WIDTH_AS_USUAL, B_IDEA_ALERT);
+        question->SetShortcut(0, B_ESCAPE);
+        const int32 answer = question->Go();
         if (answer < 1) return;
         BMessage allowed(checkAllowed);
         allowed.AddBool("breaches", answer == 2);
@@ -680,9 +683,11 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
     }
     case exportPasswords: {
         // Warned before anything is written, and the user confirmed (#421).
-        const int32 answer = (new BAlert("Export passwords — Summit", "The file will hold your saved passwords unencrypted: "
+        auto* question = new BAlert("Export passwords — Summit", "The file will hold your saved passwords unencrypted: "
             "anyone and any program that can read it gets them. Keep it safe, and delete it when you no longer need it.",
-            "Cancel", "Export…", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT))->Go();
+            "Cancel", "Export…", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+        question->SetShortcut(0, B_ESCAPE);
+        const int32 answer = question->Go();
         if (answer == 1) vault::RunWhenAllowed(BMessenger(this), BMessage(exportAllowed), BMessage(), "export your saved passwords", true);
         return;
     }

@@ -1,4 +1,5 @@
 #include "Chrome.h"
+#include "FontSize.h"
 #include "BookmarkImport.h"
 #include "Messages.h"
 #include "FeatureMessages.h"
@@ -136,7 +137,11 @@ static void DrawHaikuButton(BControl* control, BRect update, bool hover)
     be_control_look->DrawButtonBackground(control, rect, update, base, flags);
 }
 
-static BSize ToolButtonSize() { return HaikuInterfaceStyle() ? BSize(30, 28) : BSize(34, 32); }
+static BSize ToolButtonSize()
+{
+    return HaikuInterfaceStyle() ? BSize(Scaled(30), Scaled(28)) : BSize(Scaled(34), Scaled(32));
+}
+float ToolIconSize() { return 4 * std::round(5 * FontScale()); }
 
 ToolButton::ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message)
     : BButton(name, "", new BMessage(message)), fIcon(icon)
@@ -227,7 +232,7 @@ static bool DevicePixelBitmaps()
 
 // Font Awesome silhouettes are native vectors, rasterized at the display's
 // density and tinted with the control's current theme/state color. Keep their
-// 20-point canvas: trimming would enlarge narrow glyphs and erase optical sizing.
+// whole canvas: trimming would enlarge narrow glyphs and erase optical sizing.
 ToolButton::~ToolButton() = default;
 void ToolButton::UpdateIconBitmap(rgb_color ink)
 {
@@ -235,7 +240,7 @@ void ToolButton::UpdateIconBitmap(rgb_color ink)
 #if SUMMIT_MODERN_WEBKIT
     scale = BWebKitDisplayScale();
 #endif
-    const int size = std::max(1, int(std::ceil(20 * scale)));
+    const int size = std::max(1, int(std::ceil(ToolIconSize() * scale)));
     if (size == fBitmapSize && fBitmapIcon == fIcon && fBitmapInk == ink) return;
     fBitmapSize = size;
     fBitmapIcon = fIcon;
@@ -289,17 +294,18 @@ void ToolButton::Draw(BRect update)
     }
     UpdateIconBitmap(ink);
     if (fBitmap) {
-        const float x = std::floor((Bounds().Width() + 1 - 20) / 2) + (Value() ? 1 : 0);
-        const float y = std::floor((Bounds().Height() + 1 - 20) / 2) + (Value() ? 1 : 0);
+        const float size = ToolIconSize();
+        const float x = std::floor((Bounds().Width() + 1 - size) / 2) + (Value() ? 1 : 0);
+        const float y = std::floor((Bounds().Height() + 1 - size) / 2) + (Value() ? 1 : 0);
         SetDrawingMode(B_OP_ALPHA);
         SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
-        // The icon has the screen's density (20 points are a whole number of
+        // The icon has the screen's density (its points are a whole number of
         // pixels at every air/OS scale): drawn one to one it stays sharp at
         // 125, 150 and 175 percent, where scaling it to fit blurred it.
-        if (fBitmapSize > 20 && DevicePixelBitmaps())
-            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + 19, y + 19), kDevicePixelBitmap);
+        if (fBitmapSize > size && DevicePixelBitmaps())
+            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + size - 1, y + size - 1), kDevicePixelBitmap);
         else
-            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + 19, y + 19), B_FILTER_BITMAP_BILINEAR);
+            DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(x, y, x + size - 1, y + size - 1), B_FILTER_BITMAP_BILINEAR);
         SetDrawingMode(B_OP_COPY);
         return;
     }
@@ -308,6 +314,11 @@ void ToolButton::Draw(BRect update)
     SetPenSize(1.6f);
     BPoint c(std::floor(Bounds().Width() / 2) + 0.5f, std::floor(Bounds().Height() / 2) + 0.5f);
     if (HaikuInterfaceStyle() && Value()) c += BPoint(1, 1);
+    // Drawn for the 20-point canvas.
+    PushState();
+    BAffineTransform larger;
+    larger.ScaleBy(c, ToolIconSize() / 20);
+    SetTransform(larger);
     auto line = [&](float x1, float y1, float x2, float y2) {
         StrokeLine(c + BPoint(x1, y1), c + BPoint(x2, y2));
     };
@@ -411,6 +422,7 @@ void ToolButton::Draw(BRect update)
             StrokeArc(BRect(c.x - 6, c.y - 4, c.x + 6, c.y + 5), 180, 180);
             line(0, 5, 0, 8); line(-3, 8, 3, 8); break;
     }
+    PopState();
     SetPenSize(1);
     SetDrawingMode(B_OP_COPY);
 }
@@ -424,7 +436,7 @@ void ZoomButton::SetZoom(double zoom)
     const std::string label = std::to_string(std::lround(zoom * 100)) + "%";
     if (label != Label()) { SetLabel(label.c_str()); Invalidate(); }
 }
-BSize ZoomButton::MinSize() { return BSize(std::ceil(StringWidth("888%")) + 18, ToolButtonSize().Height()); }
+BSize ZoomButton::MinSize() { return BSize(std::ceil(StringWidth("888%")) + Scaled(18), ToolButtonSize().Height()); }
 BSize ZoomButton::MaxSize() { return MinSize(); }
 BSize ZoomButton::PreferredSize() { return MinSize(); }
 void ZoomButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
@@ -445,9 +457,10 @@ void ZoomButton::Draw(BRect update)
         SetHighColor(colors.panel);
         FillRect(Bounds());
         SetHighColor(colors.privateBrowsing ? Mix(colors.panel, colors.control, Value() ? 1.0f : 0.7f)
+            : colors.Dark() ? Mix(colors.panel, colors.text, Value() ? 0.24f : fHover ? 0.18f : 0.12f)
             : Value() ? rgb_color{200, 216, 212, 255} : fHover ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
         FillRoundRect(Bounds().InsetByCopy(2, 4), 8, 8);
-        ink = colors.privateBrowsing ? colors.text : rgb_color{49, 69, 66, 255};
+        ink = colors.Dark() ? colors.text : rgb_color{49, 69, 66, 255};
     }
     font_height metrics;
     GetFontHeight(&metrics);
@@ -485,7 +498,7 @@ BSize VpnButton::MinSize()
 {
     BFont font(be_bold_font);
     font.SetSize(std::round(be_plain_font->Size() * 0.85f));
-    return BSize(std::ceil(font.StringWidth(fText.c_str())) + 22, ToolButtonSize().Height());
+    return BSize(std::ceil(font.StringWidth(fText.c_str())) + Scaled(22), ToolButtonSize().Height());
 }
 BSize VpnButton::MaxSize() { return MinSize(); }
 BSize VpnButton::PreferredSize() { return MinSize(); }
@@ -713,27 +726,26 @@ void ExtensionActionButton::MouseDown(BPoint where)
 void ExtensionActionButton::Draw(BRect update)
 {
     SetDrawingMode(B_OP_COPY);
+    const auto colors = ChromeColorsFor(this);
     if (HaikuInterfaceStyle()) DrawHaikuButton(this, update, false);
-    else {
-        SetHighColor(ui_color(B_PANEL_BACKGROUND_COLOR));
-        FillRect(Bounds());
-        if (Value() || IsFocus()) {
-            SetHighColor(Value() ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
-            FillRoundRect(Bounds().InsetByCopy(2, 2), 5, 5);
-        }
-    }
-    const BPoint origin((Bounds().Width() - 15) / 2, (Bounds().Height() - 15) / 2);
+    else DrawFlatButton(this, Value(), IsFocus(), colors);
+    // The icon's 16 points, larger with the font.
+    const float side = 4 * std::round(4 * FontScale()) - 1;
+    const BPoint origin(std::floor((Bounds().Width() - side) / 2), std::floor((Bounds().Height() - side) / 2));
+    const BRect icon(origin, origin + BPoint(side, side));
     if (fBitmap) {
         SetDrawingMode(B_OP_ALPHA);
         SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
-        DrawBitmap(fBitmap.get(), fBitmap->Bounds(), BRect(origin, origin + BPoint(15, 15)), B_FILTER_BITMAP_BILINEAR);
+        DrawBitmap(fBitmap.get(), fBitmap->Bounds(), icon, B_FILTER_BITMAP_BILINEAR);
         SetDrawingMode(B_OP_COPY);
     } else {
-        SetHighColor(IsEnabled() ? rgb_color{49, 99, 84, 255} : rgb_color{163, 170, 168, 255});
+        SetHighColor(IsEnabled() ? colors.Dark() ? rgb_color{131, 222, 191, 255} : rgb_color{49, 99, 84, 255}
+            : Mix(colors.text, colors.panel, 0.55f));
         SetPenSize(1.5f);
-        StrokeRoundRect(BRect(origin, origin + BPoint(15, 15)), 3, 3);
-        StrokeLine(origin + BPoint(4, 7.5f), origin + BPoint(11, 7.5f));
-        StrokeLine(origin + BPoint(7.5f, 4), origin + BPoint(7.5f, 11));
+        StrokeRoundRect(icon, 3, 3);
+        const float middle = side / 2, arm = std::floor(side * 0.23f);
+        StrokeLine(origin + BPoint(middle - arm, middle), origin + BPoint(middle + arm, middle));
+        StrokeLine(origin + BPoint(middle, middle - arm), origin + BPoint(middle, middle + arm));
         SetPenSize(1);
     }
     if (!IsEnabled() && fBitmap) {
@@ -741,16 +753,16 @@ void ExtensionActionButton::Draw(BRect update)
         SetBlendingMode(B_CONSTANT_ALPHA, B_ALPHA_OVERLAY);
         auto color = ui_color(HaikuInterfaceStyle() ? B_CONTROL_BACKGROUND_COLOR : B_PANEL_BACKGROUND_COLOR); color.alpha = 160;
         SetHighColor(color);
-        FillRect(BRect(origin, origin + BPoint(15, 15)));
+        FillRect(icon);
         SetDrawingMode(B_OP_COPY);
     }
     if (!fBadge.empty()) {
-        BFont font(be_bold_font); font.SetSize(9);
+        BFont font(be_bold_font); font.SetSize(9 * FontScale());
         SetFont(&font);
         BString badge(fBadge.c_str());
-        TruncateString(&badge, B_TRUNCATE_END, 21);
-        float width = std::max(12.0f, StringWidth(badge.String()) + 4);
-        BRect rect(Bounds().right - width, 1, Bounds().right, 13);
+        TruncateString(&badge, B_TRUNCATE_END, Scaled(21));
+        float width = std::max(Scaled(12), StringWidth(badge.String()) + 4);
+        BRect rect(Bounds().right - width, 1, Bounds().right, 1 + Scaled(12));
         auto background = fBadgeBackground;
         auto foreground = fBadgeTextColor;
         if (!IsEnabled()) {
@@ -949,16 +961,12 @@ TabStripView::TabStripView() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS)
 TabStripView::~TabStripView() = default;
 float TabStripView::Height() const
 {
-    if (!HaikuInterfaceStyle()) return 36;
+    if (!HaikuInterfaceStyle()) return Scaled(36);
     font_height metrics;
     be_plain_font->GetHeight(&metrics);
     return std::max(26.0f, std::ceil(metrics.ascent + metrics.descent) + 14);
 }
-float TabStripView::Scale() const
-{
-    if (!HaikuInterfaceStyle()) return 1;
-    return std::max(1.0f, be_plain_font->Size() / 12);
-}
+float TabStripView::Scale() const { return FontScale(); }
 void TabStripView::SetVertical(bool vertical, bool collapsed)
 {
     if (fVertical == vertical && fCollapsed == collapsed) return;
@@ -1169,17 +1177,17 @@ TabStripView::Layout TabStripView::ComputeLayout() const
         right = std::max(height, bottom - height + 1);
         arrow = 0;
     } else if (haiku) {
-        layout.list = BRect(bounds.right - 25, bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
-        layout.newTab = BRect(layout.list.left - 25, bounds.top + 3, layout.list.left - 2, bounds.bottom - 3);
+        layout.list = BRect(bounds.right - 5 - std::ceil(20 * scale), bounds.top + 3, bounds.right - 5, bounds.bottom - 3);
+        layout.newTab = BRect(layout.list.left - 2 - std::ceil(23 * scale), bounds.top + 3, layout.list.left - 2, bounds.bottom - 3);
         left = pinned * PinnedWidth();
         right = layout.newTab.left - 7;
         arrow = std::ceil(18 * scale);
     } else {
-        layout.list = BRect(bounds.right - 32, bounds.top, bounds.right - 4, bounds.bottom);
-        layout.newTab = BRect(layout.list.left - 36, bounds.top, layout.list.left - 1, bounds.bottom);
+        layout.list = BRect(bounds.right - 4 - std::ceil(28 * scale), bounds.top, bounds.right - 4, bounds.bottom);
+        layout.newTab = BRect(layout.list.left - 1 - std::ceil(35 * scale), bounds.top, layout.list.left - 1, bounds.bottom);
         left = 8 + pinned * PinnedWidth();
         right = layout.newTab.left - 4;
-        arrow = 20;
+        arrow = std::ceil(20 * scale);
     }
     // A group's label goes before its first tab; a collapsed group's other
     // tabs are not shown (its selected one is, as in Firefox).
@@ -1507,9 +1515,10 @@ BRect TabStripView::CloseRect(size_t index) const
 {
     if (!CloseShown(index)) return BRect();
     const BRect tab = TabRect(index);
-    if (!fVertical && !HaikuInterfaceStyle()) return BRect(tab.right - 24, tab.top, tab.right, tab.bottom);
+    if (!fVertical && !HaikuInterfaceStyle()) return BRect(tab.right - std::ceil(24 * Scale()), tab.top, tab.right, tab.bottom);
     const float middle = std::floor((tab.top + (Raised(index) ? 2 : 4) + tab.bottom) / 2);
-    return BRect(tab.right - 21, middle - 7, tab.right - 7, middle + 7);
+    const float half = std::round(7 * Scale());
+    return BRect(tab.right - 7 - 2 * half, middle - half, tab.right - 7, middle + half);
 }
 // The speaker sits after the site icon, before the title.
 BRect TabStripView::AudioRect(size_t index) const
@@ -1571,7 +1580,7 @@ void TabStripView::DrawButtons(const Layout& layout, rgb_color ink, rgb_color ba
     // List All Tabs: a chevron, darker under the pointer, as the "+" is.
     SetHighColor(fHoverList ? ink : Mix(ink, base, 0.35f));
     SetPenSize(fHoverList ? 2.0f : 1.6f);
-    StrokeChevron(this, centre(layout.list) + BPoint(0, 1), 0, 4);
+    StrokeChevron(this, centre(layout.list) + BPoint(0, 1), 0, 4 * Scale());
     if (layout.overflow && fVertical) {
         // No arrows: a tab opened out of sight lights the end it is past.
         SetPenSize(1);
@@ -1916,9 +1925,10 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
     const rgb_color ink = fHoverToggle ? text : Mix(text, base, 0.35f);
     SetHighColor(ink);
     SetPenSize(fHoverToggle ? 1.6f : 1.3f);
-    const BRect frame(c.x - 8, c.y - 6, c.x + 8, c.y + 6);
-    StrokeRoundRect(frame, 2.5f, 2.5f);
-    StrokeLine(BPoint(frame.left + 5.5f, frame.top + 1), BPoint(frame.left + 5.5f, frame.bottom - 1));
+    const float half = std::round(8 * Scale()), high = std::round(6 * Scale()), pane = std::round(5 * Scale()) + 0.5f;
+    const BRect frame(c.x - half, c.y - high, c.x + half, c.y + high);
+    StrokeRoundRect(frame, 2.5f * Scale(), 2.5f * Scale());
+    StrokeLine(BPoint(frame.left + pane, frame.top + 1), BPoint(frame.left + pane, frame.bottom - 1));
     SetPenSize(1);
     // The edge to drag, lit while it is held or under the pointer.
     const BRect edge = EdgeRect();
@@ -2225,8 +2235,9 @@ void TabStripView::DrawSpaces(rgb_color base, rgb_color text)
         const BPoint c(std::floor((add.left + add.right) / 2) + 0.5f, std::floor((add.top + add.bottom) / 2) + 1.5f);
         SetHighColor(fHoverSpace == int32(fSpaces.size()) ? text : Mix(text, base, 0.35f));
         SetPenSize(1.4f);
-        StrokeLine(BPoint(c.x - 5, c.y), BPoint(c.x + 5, c.y));
-        StrokeLine(BPoint(c.x, c.y - 5), BPoint(c.x, c.y + 5));
+        const float arm = 5 * Scale();
+        StrokeLine(BPoint(c.x - arm, c.y), BPoint(c.x + arm, c.y));
+        StrokeLine(BPoint(c.x, c.y - arm), BPoint(c.x, c.y + arm));
         SetPenSize(1);
     }
 }
@@ -2463,9 +2474,10 @@ void TabStripView::DrawHaiku(BRect update)
         }
         SetHighColor(hover ? text : Mix(text, base, 0.45f));
         SetPenSize(1.4f);
+        const float arm = 3 * Scale();
         const BPoint c((close.left + close.right) / 2, (close.top + close.bottom) / 2);
-        StrokeLine(c + BPoint(-3, -3), c + BPoint(3, 3));
-        StrokeLine(c + BPoint(3, -3), c + BPoint(-3, 3));
+        StrokeLine(c + BPoint(-arm, -arm), c + BPoint(arm, arm));
+        StrokeLine(c + BPoint(arm, -arm), c + BPoint(-arm, arm));
         SetPenSize(1);
     }
     ConstrainClippingRegion(&scrolled);
@@ -2488,15 +2500,15 @@ void TabStripView::DrawHaiku(BRect update)
     SetHighColor(fHoverNewTab ? text : Mix(text, base, 0.35f));
     SetPenSize(fHoverNewTab ? 2.0f : 1.6f);
     const BPoint c(std::floor((plus.left + plus.right) / 2) + 0.5f, std::floor((plus.top + plus.bottom) / 2) + 0.5f);
-    StrokeLine(c + BPoint(-5, 0), c + BPoint(5, 0));
-    StrokeLine(c + BPoint(0, -5), c + BPoint(0, 5));
+    StrokeLine(c + BPoint(-5 * Scale(), 0), c + BPoint(5 * Scale(), 0));
+    StrokeLine(c + BPoint(0, -5 * Scale()), c + BPoint(0, 5 * Scale()));
     SetPenSize(1);
     DrawButtons(layout, text, base, ui_color(B_CONTROL_HIGHLIGHT_COLOR));
 }
 void TabStripView::DrawSafari(BRect)
 {
     const auto colors = ChromeColorsFor(this);
-    const bool dark = colors.privateBrowsing;
+    const bool dark = colors.Dark();
     rgb_color strip = ThemeColorFor(this, "frame", dark ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{230, 233, 232, 255});
     if (Window() && !Window()->IsActive()) strip = ThemeColorFor(this, "frame_inactive", strip);
     const rgb_color selectedTab = ThemeColorFor(this, "tab_selected", dark ? colors.control : rgb_color{252, 253, 252, 255});
@@ -2507,6 +2519,10 @@ void TabStripView::DrawSafari(BRect)
     const Layout layout = ComputeLayout();
     BRegion scrolled(layout.area);
     size_t drawnEntry = fTabs.size();
+    font_height metrics;
+    GetFontHeight(&metrics);
+    const float middle = std::floor(Bounds().Height() / 2);
+    const rgb_color green = dark ? rgb_color{131, 222, 191, 255} : rgb_color{44, 125, 104, 255};
     for (auto i : VisibleTabs()) {
         BRect rect = TabRect(i);
         const bool selected = fTabs[i].id == fSelected;
@@ -2552,7 +2568,7 @@ void TabStripView::DrawSafari(BRect)
         }
         if (fTabs[i].loading && fTabs[i].icon) {
             // A loading page keeps its icon, with a dot on its corner.
-            SetHighColor(44, 125, 104);
+            SetHighColor(green);
             FillEllipse(icon + BPoint(15, 15), 2.5f, 2.5f);
             SetHighColor(selected ? selectedText : otherText);
         }
@@ -2578,11 +2594,12 @@ void TabStripView::DrawSafari(BRect)
         SetHighColor(selected ? selectedText : otherText);
         if (pinned) continue;
         if (fTabs[i].unloaded) SetHighColor(Mix(selected ? selectedText : otherText, selected ? selectedTab : strip, 0.4f));
-        DrawString(text, BPoint(textLeft, 22));
+        DrawString(text, BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
         SetHighColor(selected ? selectedText : otherText);
         if (!CloseShown(i)) continue;
-        StrokeLine(BPoint(rect.right - 16, 14), BPoint(rect.right - 10, 20));
-        StrokeLine(BPoint(rect.right - 10, 14), BPoint(rect.right - 16, 20));
+        const float arm = 3 * Scale(), close = rect.right - 13 * Scale();
+        StrokeLine(BPoint(close - arm, middle - arm), BPoint(close + arm, middle + arm));
+        StrokeLine(BPoint(close + arm, middle - arm), BPoint(close - arm, middle + arm));
     }
     ConstrainClippingRegion(&scrolled);
     DrawGroups(layout, strip, false);
@@ -2591,9 +2608,10 @@ void TabStripView::DrawSafari(BRect)
     const rgb_color ink = dark ? colors.text : rgb_color{63, 83, 76, 255};
     SetHighColor(ink);
     const float x = std::floor((layout.newTab.left + layout.newTab.right) / 2);
-    StrokeLine(BPoint(x - 5, 18), BPoint(x + 5, 18));
-    StrokeLine(BPoint(x, 13), BPoint(x, 23));
-    DrawButtons(layout, ink, strip, dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : rgb_color{44, 125, 104, 255});
+    const float arm = 5 * Scale();
+    StrokeLine(BPoint(x - arm, middle), BPoint(x + arm, middle));
+    StrokeLine(BPoint(x, middle - arm), BPoint(x, middle + arm));
+    DrawButtons(layout, ink, strip, dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : green);
 }
 void TabStripView::MouseDown(BPoint point)
 {
@@ -3572,8 +3590,8 @@ BMenuItem* NewBookmarkFolderItem(std::shared_ptr<const BookmarkButton> root, con
 BookmarksBar::BookmarksBar() : BView("bookmarks-bar", B_WILL_DRAW | B_FRAME_EVENTS)
 {
     SetViewColor(B_TRANSPARENT_COLOR);
-    SetExplicitMinSize(BSize(200, 27));
-    SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 27));
+    SetExplicitMinSize(BSize(200, Scaled(27)));
+    SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, Scaled(27)));
 }
 const std::vector<BookmarkButton>& BookmarksBar::Items() const
 {
@@ -3595,7 +3613,7 @@ void BookmarksBar::LayoutItems()
     float x = 6;
     for (const auto& bookmark : Items()) {
         float width = 8 + 16 + 8;
-        if (!bookmark.title.empty()) width += 5 + std::min(150.0f, std::ceil(StringWidth(bookmark.title.c_str())));
+        if (!bookmark.title.empty()) width += 5 + std::min(Scaled(150), std::ceil(StringWidth(bookmark.title.c_str())));
         if (bookmark.separator) width = 12;
         fRects.push_back(BRect(x, 2, x + width - 1, height - 3));
         x += width + 2;
@@ -3640,7 +3658,7 @@ void BookmarksBar::Draw(BRect update)
     const BRect bounds = Bounds();
     const bool haiku = HaikuInterfaceStyle();
     const auto colors = ChromeColorsFor(this);
-    const bool dark = colors.privateBrowsing;
+    const bool dark = haiku ? colors.privateBrowsing : colors.Dark();
     const rgb_color panel = colors.panel;
     const rgb_color ink = haiku || dark ? colors.text : rgb_color{49, 69, 66, 255};
     SetHighColor(panel);
@@ -3674,7 +3692,7 @@ void BookmarksBar::Draw(BRect update)
                 be_control_look->DrawButtonFrame(this, button, update, colors.control, panel, flags);
                 be_control_look->DrawButtonBackground(this, button, update, colors.control, flags);
             } else {
-                SetHighColor(dark ? Mix(panel, colors.control, int32(i) == fPressed || target ? 1.0f : 0.6f)
+                SetHighColor(dark ? Mix(panel, colors.text, int32(i) == fPressed || target ? 0.16f : 0.09f)
                     : int32(i) == fPressed || target ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
                 FillRoundRect(rect, 5, 5);
             }
@@ -3684,7 +3702,7 @@ void BookmarksBar::Draw(BRect update)
         else DrawSiteIcon(this, items[i].icon.get(), iconAt);
         if (items[i].title.empty()) continue;
         BString title(items[i].title.c_str());
-        TruncateString(&title, B_TRUNCATE_END, 150);
+        TruncateString(&title, B_TRUNCATE_END, Scaled(150));
         SetHighColor(ink);
         SetDrawingMode(B_OP_OVER);
         DrawString(title.String(), BPoint(rect.left + 29, baseline));
@@ -3694,12 +3712,12 @@ void BookmarksBar::Draw(BRect update)
         // Where a dragged page goes.
         const float x = size_t(fDropIndex) < fVisible ? fRects[fDropIndex].left - 1
             : fVisible ? fRects[fVisible - 1].right + 1 : 5;
-        SetHighColor(haiku ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : rgb_color{44, 125, 104, 255});
+        SetHighColor(haiku || dark ? ui_color(B_CONTROL_HIGHLIGHT_COLOR) : rgb_color{44, 125, 104, 255});
         FillRect(BRect(x - 1, 3, x, bounds.bottom - 3));
     }
     if (fOverflow.IsValid()) {
         if (fHover == kOverflowItem) {
-            SetHighColor(dark ? Mix(panel, colors.control, 0.6f) : haiku ? tint_color(panel, B_DARKEN_1_TINT) : rgb_color{225, 232, 230, 255});
+            SetHighColor(dark ? Mix(panel, colors.text, 0.09f) : haiku ? tint_color(panel, B_DARKEN_1_TINT) : rgb_color{225, 232, 230, 255});
             FillRoundRect(fOverflow, 5, 5);
         }
         SetHighColor(ink);
@@ -3969,10 +3987,10 @@ void ProgressLine::SetProgress(float value)
 void ProgressLine::Draw(BRect)
 {
     const auto colors = ChromeColorsFor(this);
-    SetHighColor(colors.privateBrowsing ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{214, 221, 217, 255});
+    SetHighColor(colors.Dark() ? tint_color(colors.panel, B_DARKEN_1_TINT) : rgb_color{214, 221, 217, 255});
     FillRect(Bounds());
     if (fProgress > 0 && fProgress < 1) {
-        SetHighColor(44, 125, 104);
+        SetHighColor(colors.Dark() ? rgb_color{131, 222, 191, 255} : rgb_color{44, 125, 104, 255});
         BRect progress = Bounds(); progress.right *= fProgress; FillRect(progress);
     }
 }

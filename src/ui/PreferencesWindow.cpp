@@ -1,4 +1,5 @@
 #include "PreferencesWindow.h"
+#include "FontSize.h"
 #include "core/EntryProblems.h"
 #include "EntryProblem.h"
 #if SUMMIT_MODERN_WEBKIT
@@ -127,7 +128,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     fMakeDefault->SetEnabled(false);
     fHome = new BTextControl("home-url", "Home page:", state.homeURL.c_str(), nullptr);
     fHome->SetModificationMessage(new BMessage(homeEdited));
-    fHome->SetExplicitMinSize(BSize(380, B_SIZE_UNSET));
+    fHome->SetExplicitMinSize(BSize(Scaled(380), B_SIZE_UNSET));
     fHint = new BStringView("home-hint", "");
     fHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     auto* engines = new BPopUpMenu("search-engines");
@@ -263,12 +264,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     }
     fClearRange = new BMenuField("clear-range", "Clear what was saved in:", ranges);
     fSiteData = new BColumnListView("site-data", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSiteData->AddColumn(new BStringColumn("Site", 300, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fSiteData->AddColumn(new BSizeColumn("Size", 100, 60, 200), 1);
+    fSiteData->AddColumn(new BStringColumn("Site", Scaled(300), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fSiteData->AddColumn(new BSizeColumn("Size", Scaled(100), Scaled(60), Scaled(200)), 1);
     fSiteData->SetSelectionMode(B_MULTIPLE_SELECTION_LIST);
     fSiteData->SetSelectionMessage(new BMessage('psdl'));
     fSiteData->SetSortColumn(fSiteData->ColumnAt(1), false, false);
-    fSiteData->SetExplicitMinSize(BSize(420, 120));
+    fSiteData->SetExplicitMinSize(ScaledListSize(420, 120));
     fSiteDataTotal = new BStringView("site-data-total", "Site data: measuring…");
     fSiteDataRemove = new BButton("site-data-remove", "Remove", new BMessage('psdr'));
     fSiteDataRemove->SetEnabled(false);
@@ -282,14 +283,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     };
     // Site Permissions: what sites asked for and were answered.
     fSites = new BColumnListView("site-permissions", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Site", 240, 80, 600, B_TRUNCATE_MIDDLE), kSiteColumn);
-    fSites->AddColumn(new BStringColumn("Permission", 120, 60, 300, B_TRUNCATE_END), kPermissionColumn);
-    fSites->AddColumn(new BStringColumn("Setting", 200, 50, 300, B_TRUNCATE_END), kSettingColumn);
+    fSites->AddColumn(new BStringColumn("Site", Scaled(240), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), kSiteColumn);
+    fSites->AddColumn(new BStringColumn("Permission", Scaled(120), Scaled(60), Scaled(300), B_TRUNCATE_END), kPermissionColumn);
+    fSites->AddColumn(new BStringColumn("Setting", Scaled(200), Scaled(50), Scaled(300), B_TRUNCATE_END), kSettingColumn);
     fSites->SetSelectionMessage(new BMessage(siteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     // Rows stay in fSiteEntries' order, which the buttons rely on.
     fSites->SetSortingEnabled(false);
-    fSites->SetExplicitMinSize(BSize(470, 170));
+    fSites->SetExplicitMinSize(ScaledListSize(470, 170));
     fSiteAllow = new BButton("site-allow", "Allow", new BMessage(siteAllow));
     fSiteBlock = new BButton("site-block", "Block", new BMessage(siteBlock));
     fSiteRemove = new BButton("site-remove", "Remove", new BMessage(siteRemove));
@@ -488,12 +489,12 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         .Add(pushHint)
         .Add(locationHint);
     fProtocols = new BColumnListView("link-handlers", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fProtocols->AddColumn(new BStringColumn("Link scheme", 120, 80, 200, B_TRUNCATE_END), 0);
-    fProtocols->AddColumn(new BStringColumn("Opens with", 350, 100, 800, B_TRUNCATE_MIDDLE), 1);
+    fProtocols->AddColumn(new BStringColumn("Link scheme", Scaled(120), Scaled(80), Scaled(200), B_TRUNCATE_END), 0);
+    fProtocols->AddColumn(new BStringColumn("Opens with", Scaled(350), Scaled(100), Scaled(800), B_TRUNCATE_MIDDLE), 1);
     fProtocols->SetSelectionMessage(new BMessage(protocolSelected));
     fProtocols->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fProtocols->SetSortingEnabled(false);
-    fProtocols->SetExplicitMinSize(BSize(470, 170));
+    fProtocols->SetExplicitMinSize(ScaledListSize(470, 170));
     fProtocolRemove = new BButton("link-handler-remove", "Remove", new BMessage(protocolRemove));
     ShowProtocolHandlers({});
     auto* protocols = new BGroupView("Link Handlers", B_VERTICAL, 8);
@@ -689,11 +690,11 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         "History › Show Privacy Report has the details.");
     statsHint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fCookieSites = new BColumnListView("cross-site-cookie-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fCookieSites->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fCookieSites->AddColumn(new BStringColumn("Site", Scaled(440), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     fCookieSites->SetSelectionMessage(new BMessage(cookieSiteSelected));
     fCookieSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fCookieSites->SetSortingEnabled(false);
-    fCookieSites->SetExplicitMinSize(BSize(470, 110));
+    fCookieSites->SetExplicitMinSize(ScaledListSize(470, 110));
     fCookieSiteInput = new BTextControl("cross-site-cookie-site", "Site:", "", new BMessage(cookieSiteAdd));
     fCookieSiteInput->SetModificationMessage(new BMessage(cookieSiteEdited));
     fCookieSiteAdd = new BButton("cross-site-cookie-add", "Add", new BMessage(cookieSiteAdd));
@@ -766,7 +767,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
                 ownConnections->AddChild(name);
             }
             auto* hint = wrapped(std::string("own-connection-hint-") + connection.id, text);
-            hint->SetExplicitMinSize(BSize(400, B_SIZE_UNSET));
+            hint->SetExplicitMinSize(BSize(Scaled(400), B_SIZE_UNSET));
             BLayoutBuilder::Group<>(ownConnections).AddGroup(B_VERTICAL, 0).SetInsets(24, 0, 0, 4).Add(hint).End();
         }
     }

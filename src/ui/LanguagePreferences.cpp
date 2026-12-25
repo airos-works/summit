@@ -1,6 +1,7 @@
 // Preferences › Languages (#334, LanguagePreferences.h).
 #if SUMMIT_MODERN_WEBKIT
 #include "LanguagePreferences.h"
+#include "FontSize.h"
 #include "Messages.h"
 #include "PageTranslation.h"
 #include "SharedProfile.h"
@@ -87,13 +88,13 @@ LanguagePreferences::LanguagePreferences(std::shared_ptr<SharedProfile> profile)
     fRules = new BListView("translation-rules");
     fRules->SetSelectionMessage(new BMessage(kRuleSelected));
     auto* rulesScroll = new BScrollView("translation-rules-scroll", fRules, 0, false, true);
-    rulesScroll->SetExplicitMinSize(BSize(420, 80));
+    rulesScroll->SetExplicitMinSize(ScaledListSize(420, 80));
     fRemoveRule = new BButton("remove-rule", "Remove", new BMessage(kRemoveRule));
     fPacks = new BListView("language-packs");
     fPacks->SetSelectionMessage(new BMessage(kPackSelected));
     fPacks->SetInvocationMessage(new BMessage(kDownloadPack));
     auto* packsScroll = new BScrollView("language-packs-scroll", fPacks, 0, false, true);
-    packsScroll->SetExplicitMinSize(BSize(420, 150));
+    packsScroll->SetExplicitMinSize(ScaledListSize(420, 150));
     fDownload = new BButton("download-pack", "Download", new BMessage(kDownloadPack));
     fRemovePack = new BButton("remove-pack", "Remove", new BMessage(kRemovePack));
     fPackStatus = Hint("pack-status", "");

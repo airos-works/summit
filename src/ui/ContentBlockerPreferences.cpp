@@ -1,4 +1,5 @@
 #include "ContentBlockerPreferences.h"
+#include "FontSize.h"
 #include "EntryProblem.h"
 #include "core/ContentBlockerService.h"
 #include "FeatureMessages.h"
@@ -127,7 +128,7 @@ public:
 class ListColumn : public BStringColumn {
 public:
     explicit ListColumn(BMessenger target)
-        : BStringColumn("List", 290, 160, 1000, B_TRUNCATE_END), fTarget(target)
+        : BStringColumn("List", Scaled(290), Scaled(160), Scaled(1000), B_TRUNCATE_END), fTarget(target)
     {
         SetWantsEvents(true);
     }
@@ -270,14 +271,14 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     // Lists.
     fLists = new BColumnListView("filter-lists", B_NAVIGABLE, B_FANCY_BORDER, true);
     fLists->AddColumn(new ListColumn(self), 0);
-    fLists->AddColumn(new BStringColumn("Rules", 80, 50, 140, B_TRUNCATE_END, B_ALIGN_RIGHT), 1);
-    fLists->AddColumn(new BStringColumn("Updated", 160, 80, 500, B_TRUNCATE_END), 2);
-    fLists->AddColumn(new BStringColumn("Licence", 220, 80, 600, B_TRUNCATE_END), 3);
+    fLists->AddColumn(new BStringColumn("Rules", Scaled(80), Scaled(50), Scaled(140), B_TRUNCATE_END, B_ALIGN_RIGHT), 1);
+    fLists->AddColumn(new BStringColumn("Updated", Scaled(160), Scaled(80), Scaled(500), B_TRUNCATE_END), 2);
+    fLists->AddColumn(new BStringColumn("Licence", Scaled(220), Scaled(80), Scaled(600), B_TRUNCATE_END), 3);
     fLists->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fLists->SetSortingEnabled(false);
     fLists->SetSelectionMessage(new BMessage(kListSelected));
     fLists->SetInvocationMessage(new BMessage(kListInvoked));
-    fLists->SetExplicitMinSize(BSize(560, 220));
+    fLists->SetExplicitMinSize(ScaledListSize(560, 220));
     fDetails = Hint("filter-list-details", "");
     fDetails->SetTruncation(B_TRUNCATE_END);
     fDetails->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
@@ -324,7 +325,7 @@ FilterListsWindow::FilterListsWindow(BRect near, bool myFilters)
     fFilters->SetFontAndColor(be_fixed_font);
     fFilters->SetDoesUndo(true);
     auto* filtersScroll = new BScrollView("my-filters-scroll", fFilters, 0, true, true);
-    filtersScroll->SetExplicitMinSize(BSize(400, 200));
+    filtersScroll->SetExplicitMinSize(ScaledListSize(400, 200));
     fProblemsTitle = new BStringView("my-filters-problems-title", "");
     fProblems = new BListView("my-filters-problems");
     fProblems->SetSelectionMessage(new BMessage(kProblemSelected));
@@ -839,12 +840,12 @@ ContentBlockerPreferences::ContentBlockerPreferences(BMessenger owner)
     fShowLists = new BButton("content-blocking-lists", "Filter Lists…", new BMessage(kShowLists));
     fUpdate = new BButton("content-blocking-update", "Update Now", new BMessage(kUpdate));
     fSites = new BColumnListView("content-blocking-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Site", 200, 80, 600, B_TRUNCATE_MIDDLE), 0);
-    fSites->AddColumn(new BStringColumn("Changed", 280, 80, 800, B_TRUNCATE_END), 1);
+    fSites->AddColumn(new BStringColumn("Site", Scaled(200), Scaled(80), Scaled(600), B_TRUNCATE_MIDDLE), 0);
+    fSites->AddColumn(new BStringColumn("Changed", Scaled(280), Scaled(80), Scaled(800), B_TRUNCATE_END), 1);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fSites->SetSortingEnabled(false);
-    fSites->SetExplicitMinSize(BSize(470, 70));
+    fSites->SetExplicitMinSize(ScaledListSize(470, 70));
     fSiteRemove = new BButton("content-blocking-remove", "Remove", new BMessage(kSiteRemove));
     fSiteRemove->SetEnabled(false);
     BLayoutBuilder::Group<>(this)

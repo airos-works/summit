@@ -1,5 +1,6 @@
 #if SUMMIT_MODERN_WEBKIT
 #include "MousePreferences.h"
+#include "FontSize.h"
 
 #include "BrowserWindow.h"
 #include "Messages.h"
@@ -70,12 +71,12 @@ MousePreferences::MousePreferences(std::shared_ptr<SharedProfile> profile)
     auto* hint = new BStringView("mouse-hint", "A right click without drawing opens the menu, as always.");
     hint->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
     fList = new BColumnListView("mouse-list", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Gesture or button", 220, 80, 400, B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("Command", 280, 80, 500, B_TRUNCATE_END), 1);
+    fList->AddColumn(new BStringColumn("Gesture or button", Scaled(220), Scaled(80), Scaled(400), B_TRUNCATE_END), 0);
+    fList->AddColumn(new BStringColumn("Command", Scaled(280), Scaled(80), Scaled(500), B_TRUNCATE_END), 1);
     fList->SetSortingEnabled(false);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fList->SetSelectionMessage(new BMessage(kSelected));
-    fList->SetExplicitMinSize(BSize(470, 170));
+    fList->SetExplicitMinSize(ScaledListSize(470, 170));
     auto* menu = new BPopUpMenu("command");
     std::vector<std::pair<std::string, std::string>> all;
     for (const auto& command : commands::All())

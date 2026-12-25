@@ -1,4 +1,5 @@
 #include "FingerprintingPreferences.h"
+#include "FontSize.h"
 #include "core/EntryProblems.h"
 #include "EntryProblem.h"
 
@@ -36,11 +37,11 @@ FingerprintingPreferences::FingerprintingPreferences(BMessenger owner)
     fEnabled->SetValue(B_CONTROL_ON);
     fBlendIn = new BCheckBox("fingerprinting-blend-in", "Blend in: tell protected sites this is Safari on a Mac", new BMessage(kBlendToggled));
     fSites = new BColumnListView("fingerprinting-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fSites->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fSites->AddColumn(new BStringColumn("Site", Scaled(440), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     fSites->SetSelectionMessage(new BMessage(kSiteSelected));
     fSites->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fSites->SetSortingEnabled(false);
-    fSites->SetExplicitMinSize(BSize(470, 70));
+    fSites->SetExplicitMinSize(ScaledListSize(470, 70));
     fSiteInput = new BTextControl("fingerprinting-site", "Site:", "", new BMessage(kSiteAdd));
     fSiteInput->SetModificationMessage(new BMessage(kSiteEdited));
     fSiteAdd = new BButton("fingerprinting-add", "Add", new BMessage(kSiteAdd));

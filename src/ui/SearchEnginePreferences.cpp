@@ -1,6 +1,7 @@
 // Search engines of one's own (SearchEnginePreferences.h, #721).
 #if SUMMIT_MODERN_WEBKIT
 #include "SearchEnginePreferences.h"
+#include "FontSize.h"
 #include "EntryProblem.h"
 #include "SessionRequest.h"
 #include "Messages.h"
@@ -153,15 +154,15 @@ SearchEnginePreferences::SearchEnginePreferences(std::shared_ptr<SharedProfile> 
     fSuggestNote->SetFontAndColor(be_plain_font, B_FONT_ALL, &noteColor);
     auto* title = new BStringView("own-engines-title", "Your own search engines and site searches:");
     fList = new BColumnListView("own-search-engines", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fList->AddColumn(new BStringColumn("Name", 150, 60, 400, B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("Keyword", 80, 50, 200, B_TRUNCATE_END), 1);
-    fList->AddColumn(new BStringColumn("Address", 260, 80, 900, B_TRUNCATE_MIDDLE), 2);
+    fList->AddColumn(new BStringColumn("Name", Scaled(150), Scaled(60), Scaled(400), B_TRUNCATE_END), 0);
+    fList->AddColumn(new BStringColumn("Keyword", Scaled(80), Scaled(50), Scaled(200), B_TRUNCATE_END), 1);
+    fList->AddColumn(new BStringColumn("Address", Scaled(260), Scaled(80), Scaled(900), B_TRUNCATE_MIDDLE), 2);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     // Rows stay in fEngines' order.
     fList->SetSortingEnabled(false);
     fList->SetSelectionMessage(new BMessage(kSelected));
     fList->SetInvocationMessage(new BMessage(kEdit));
-    fList->SetExplicitMinSize(BSize(470, 100));
+    fList->SetExplicitMinSize(ScaledListSize(470, 100));
     fEdit = new BButton("engine-edit", "Edit…", new BMessage(kEdit));
     fRemove = new BButton("engine-remove", "Remove…", new BMessage(kRemove));
     fDefault = new BButton("engine-default", "Make Default", new BMessage(kUsual));

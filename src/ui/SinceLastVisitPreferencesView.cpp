@@ -1,6 +1,7 @@
 // Preferences › Since Last Visit (SinceLastVisitPreferencesView.h).
 #if SUMMIT_MODERN_WEBKIT
 #include "SinceLastVisitPreferencesView.h"
+#include "FontSize.h"
 #include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
@@ -82,7 +83,7 @@ SinceLastVisitPreferencesView::SinceLastVisitPreferencesView(std::shared_ptr<Sha
     fPages = new BListView("since-last-visit-pages");
     fPages->SetSelectionMessage(new BMessage(kPageSelected));
     auto* pagesScroll = new BScrollView("since-last-visit-pages-scroll", fPages, 0, true, true);
-    pagesScroll->SetExplicitMinSize(BSize(420, 120));
+    pagesScroll->SetExplicitMinSize(ScaledListSize(420, 120));
     fStopPage = new BButton("since-last-visit-stop-page", "Stop Tracking", new BMessage(kStopPage));
     fStopAll = new BButton("since-last-visit-stop-all", "Stop Tracking All…", new BMessage(kStopAll));
     fStatus = Hint("since-last-visit-status", "");

@@ -1,4 +1,5 @@
 #include "ForgettingPreferences.h"
+#include "FontSize.h"
 #include "core/EntryProblems.h"
 #include "EntryProblem.h"
 
@@ -39,11 +40,11 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
     fDownloads = new BCheckBox("quit-downloads", "Downloads list", new BMessage(kQuitChanged));
     fOnClose = new BCheckBox("forget-on-close", "Forget sites when their last tab closes, except:", new BMessage(kOnCloseChanged));
     fKept = new BColumnListView("kept-sites", B_NAVIGABLE, B_FANCY_BORDER, true);
-    fKept->AddColumn(new BStringColumn("Site", 440, 80, 800, B_TRUNCATE_MIDDLE), 0);
+    fKept->AddColumn(new BStringColumn("Site", Scaled(440), Scaled(80), Scaled(800), B_TRUNCATE_MIDDLE), 0);
     fKept->SetSelectionMessage(new BMessage(kKeepSelected));
     fKept->SetSelectionMode(B_SINGLE_SELECTION_LIST);
     fKept->SetSortingEnabled(false);
-    fKept->SetExplicitMinSize(BSize(470, 70));
+    fKept->SetExplicitMinSize(ScaledListSize(470, 70));
     fKeepInput = new BTextControl("kept-site", "Site:", "", new BMessage(kKeepAdd));
     fKeepInput->SetModificationMessage(new BMessage(kKeepEdited));
     fKeepAdd = new BButton("kept-add", "Add", new BMessage(kKeepAdd));

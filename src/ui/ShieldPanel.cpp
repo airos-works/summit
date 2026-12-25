@@ -1,4 +1,5 @@
 #include "ShieldPanel.h"
+#include "FontSize.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "Chrome.h"
 #include "Messages.h"
@@ -184,17 +185,17 @@ void DrawShieldBadge(BView* view, BRect bounds, size_t count, bool down)
     if (!count || down) return;
     const std::string text = count > 99 ? "99+" : std::to_string(count);
     BFont font(be_bold_font);
-    font.SetSize(9);
+    font.SetSize(9 * FontScale());
     view->SetFont(&font);
-    const float width = std::max(12.0f, view->StringWidth(text.c_str()) + 4);
-    const BRect rect(bounds.right - width, bounds.top + 1, bounds.right, bounds.top + 12);
+    const float width = std::max(Scaled(12), view->StringWidth(text.c_str()) + 4);
+    const BRect rect(bounds.right - width, bounds.top + 1, bounds.right, bounds.top + Scaled(12));
     const drawing_mode mode = view->DrawingMode();
     view->SetDrawingMode(B_OP_ALPHA);
     view->SetHighColor(196, 64, 28);
     view->FillRoundRect(rect, 3, 3);
     view->SetHighColor(255, 255, 255);
     view->SetLowColor(196, 64, 28);
-    view->DrawString(text.c_str(), BPoint(rect.left + std::floor((rect.Width() + 1 - view->StringWidth(text.c_str())) / 2), rect.top + 9));
+    view->DrawString(text.c_str(), BPoint(rect.left + std::floor((rect.Width() + 1 - view->StringWidth(text.c_str())) / 2), rect.top + Scaled(9)));
     view->SetDrawingMode(mode);
     view->SetFont(be_plain_font);
 }
@@ -245,7 +246,7 @@ void ShieldButton::Draw(BRect update)
     }
     // Down: the colour of a disabled control's label.
     if (fDown) ink = Mix(ink, LowColor(), 0.55f);
-    const float size = std::min(16.0f, std::floor(Bounds().Height() - 8));
+    const float size = std::min(Scaled(16), std::floor(Bounds().Height() - 8));
     const BPoint offset = Value() ? BPoint(1, 1) : BPoint(0, 0);
     const float x = std::floor((Bounds().Width() + 1 - size) / 2) - (fCount && !fDown ? 2 : 0);
     const float y = std::floor((Bounds().Height() + 1 - size) / 2);
@@ -264,9 +265,9 @@ void ShieldButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
 }
 
 // The address field sizes it (as its other buttons).
-BSize ShieldButton::MinSize() { return BSize(28, 20); }
-BSize ShieldButton::MaxSize() { return BSize(28, B_SIZE_UNLIMITED); }
-BSize ShieldButton::PreferredSize() { return BSize(28, 26); }
+BSize ShieldButton::MinSize() { return BSize(Scaled(28), 20); }
+BSize ShieldButton::MaxSize() { return BSize(Scaled(28), B_SIZE_UNLIMITED); }
+BSize ShieldButton::PreferredSize() { return BSize(Scaled(28), Scaled(26)); }
 
 ShieldPanel::ShieldPanel(BWindow* owner, BRect anchor, const BMessage& state, float width)
     : BWindow(BRect(0, 0, 100, 100), "Shields", B_BORDERED_WINDOW_LOOK, B_FLOATING_SUBSET_WINDOW_FEEL,

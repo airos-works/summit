@@ -1,4 +1,5 @@
 #include "TorPreferences.h"
+#include "FontSize.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "Messages.h"
 #include "TorService.h"
@@ -61,7 +62,7 @@ TorPreferences::TorPreferences(BMessenger owner)
     BFont mono(be_fixed_font);
     fCustom->SetFontAndColor(&mono);
     auto* customScroll = new BScrollView("tor-custom-bridges-scroll", fCustom, 0, true, true);
-    customScroll->SetExplicitMinSize(BSize(420, 90));
+    customScroll->SetExplicitMinSize(ScaledListSize(420, 90));
     customScroll->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, 140));
     fUseCustom = new BButton("tor-use-bridges", "Use These Bridges", new BMessage(kUseCustom));
     fCustomStatus = new BStringView("tor-custom-status", "");
