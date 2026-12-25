@@ -517,8 +517,7 @@ void BrowserWindow::nameFolder(int64_t id)
         if (!g_strcmp0(response, "save"))
             self->fModel->namePinFolder(IdOf(dialog), gtk_editable_get_text(GTK_EDITABLE(g_object_get_data(G_OBJECT(dialog), "summit-entry"))));
     }), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
 // ---------------------------------------------------------------- folders of pinned tabs

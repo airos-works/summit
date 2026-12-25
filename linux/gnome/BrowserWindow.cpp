@@ -3170,8 +3170,7 @@ void BrowserWindow::editPin(uint64_t id)
         if (Tab* tab = self->fModel->find(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-tab"))); tab && !url.empty())
             self->fModel->editPin(*tab, gtk_editable_get_text(title), url);
     }), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), title);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), title);
 }
 
 void BrowserWindow::chooseFile(const std::string& title, bool save, const std::string& suggestedName,
@@ -7191,9 +7190,7 @@ void BrowserWindow::editBookmark(int64_t id, bool added)
             editor->window->toast(message);
     };
     g_signal_connect(dialog, "response", G_CALLBACK(respond), nullptr);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    // The page keeps the keyboard otherwise (it had the focus).
-    adw_dialog_set_focus(ADW_DIALOG(dialog), name);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), name);
 }
 
 void BrowserWindow::tabGroupsChanged()
@@ -7230,8 +7227,7 @@ void BrowserWindow::nameGroup(int64_t id)
         self->fModel->updateGroup(id, std::string(gtk_editable_get_text(GTK_EDITABLE(entry))), std::nullopt, std::nullopt);
     };
     g_signal_connect(dialog, "response", G_CALLBACK(respond), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
 // ---------------------------------------------------------------- Responsive Design Mode

@@ -528,8 +528,7 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
         if ((!edit->moving || tab) && !self->fModel->newSpace(name, icon, tab))
             self->notice("There can be at most " + std::to_string(summit::kMaxSpaces) + " spaces.");
     }), edit, +[](gpointer edit, GClosure*) { delete static_cast<Edit*>(edit); }, G_CONNECT_DEFAULT);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), name);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), name);
 }
 
 } // namespace summit::gnome

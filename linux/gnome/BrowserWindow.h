@@ -689,4 +689,7 @@ void ConfirmOver(GtkWidget* parent, const std::string& title, const std::string&
     std::function<void(bool)> answer);
 void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first);
 
+// Shows a dialog whose field has the focus.
+void PresentWithField(AdwDialog* dialog, GtkWidget* parent, GtkWidget* field);
+
 } // namespace summit::gnome

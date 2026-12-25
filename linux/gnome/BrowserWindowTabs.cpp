@@ -43,6 +43,20 @@ bool InTextField(GtkWidget* window)
 
 } // namespace
 
+void PresentWithField(AdwDialog* dialog, GtkWidget* parent, GtkWidget* field)
+{
+    // (Its button takes the focus when it appears.)
+    g_signal_connect(field, "map", G_CALLBACK(+[](GtkWidget* field, gpointer) {
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, +[](gpointer field) -> gboolean {
+            if (gtk_widget_get_mapped(GTK_WIDGET(field)))
+                gtk_widget_grab_focus(GTK_WIDGET(field));
+            return G_SOURCE_REMOVE;
+        }, g_object_ref(field), g_object_unref);
+    }), nullptr);
+    adw_dialog_present(dialog, parent);
+    adw_dialog_set_focus(dialog, field);
+}
+
 // A tab's chosen icon, drawn at twice its size on screen: an emoji as it
 // is, letters white on a grey tile (seen on light and dark tab strips).
 summit::desktop::Icon DrawTabIcon(const std::string& text)
@@ -265,8 +279,7 @@ void BrowserWindow::askTabName(uint64_t id)
         if (Tab* tab = self->fModel->find(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-tab"))))
             self->fModel->renameTab(*tab, gtk_editable_get_text(GTK_EDITABLE(g_object_get_data(G_OBJECT(dialog), "summit-entry"))));
     }), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
 void BrowserWindow::askTabIcon(uint64_t id)
@@ -318,8 +331,7 @@ void BrowserWindow::askTabIcon(uint64_t id)
         if (Tab* tab = self->fModel->find(GPOINTER_TO_SIZE(g_object_get_data(G_OBJECT(dialog), "summit-tab"))))
             self->fModel->setTabIcon(*tab, typed);
     }), this);
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(fWindow));
-    adw_dialog_set_focus(ADW_DIALOG(dialog), entry);
+    PresentWithField(ADW_DIALOG(dialog), GTK_WIDGET(fWindow), entry);
 }
 
 } // namespace summit::gnome
