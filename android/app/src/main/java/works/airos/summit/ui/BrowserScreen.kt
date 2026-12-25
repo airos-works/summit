@@ -97,6 +97,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -859,10 +860,13 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
     browser.addressFocus.take = take
     onDispose { if (browser.addressFocus.take === take) browser.addressFocus.take = null }
   }
-  LaunchedEffect(tab?.id, tab?.focusAddress, focused) {
+  // From the Home screen or a tile the window may not be in front yet: the page would take the focus back (#951).
+  val inFront = LocalWindowInfo.current.isWindowFocused
+  LaunchedEffect(tab?.id, tab?.focusAddress, focused, inFront) {
     // A blank tab the person opened starts with the keyboard up. Ctrl+L while editing selects the address again, as
     // in Chrome: typing replaces it (it was added to what had been typed).
     if (tab != null && tab.focusAddress) {
+      if (!inFront) return@LaunchedEffect
       if (browser.addressFocus.testDelay > 0) delay(browser.addressFocus.testDelay)
       if (focused) value = value.copy(selection = TextRange(0, value.text.length))
       else runCatching { requester.requestFocus() }
