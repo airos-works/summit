@@ -3568,6 +3568,53 @@ index 03d1091919def2aa0bfd5a9fe20e21481d41b3e9..0b9e7ab42ff1e130e91c44159c9a5529
          });
      }
  
+diff --git a/Source/JavaScriptCore/runtime/temporal/core/CalendarFields.cpp b/Source/JavaScriptCore/runtime/temporal/core/CalendarFields.cpp
+index b8c69acb97d4be8e24993431331e39b0a9229f66..c7cecdec825cab666df1cbcc70f55aab1dbb284d 100644
+--- a/Source/JavaScriptCore/runtime/temporal/core/CalendarFields.cpp
++++ b/Source/JavaScriptCore/runtime/temporal/core/CalendarFields.cpp
+@@ -99,6 +99,14 @@ static TemporalResult<void> calendarResolveFields(CalendarID calendarId, Calenda
+         // Step 1.g: month and monthCode both unset.
+         if (!fields.month && !fields.monthCode)
+             return makeUnexpected(typeError("month or monthCode property must be present"_s));
++#if USE(SUMMIT)
++        // Check the range only after all required fields are present.
++        // A month-day can use a reference year and needs no such bound.
++        if (needsYear) {
++            if (auto rangeCheck = checkYearRange(fields); !rangeCheck)
++                return makeUnexpected(rangeCheck.error());
++        }
++#endif
+         // Step 1.h: monthCode validation + consistency with month.
+         if (fields.monthCode) {
+             auto& mc = *fields.monthCode;
+@@ -268,11 +276,13 @@ TemporalResult<ResolvedCalendarDate> dateFromFields(CalendarID calendarId, const
+     bool isISO = calendarIsISO(calendarId);
+ 
+     CalendarFieldsIn resolved = fields;
++#if !USE(SUMMIT)
+     if (isISO) {
+         auto rangeCheck = checkYearRange(resolved);
+         if (!rangeCheck)
+             return makeUnexpected(rangeCheck.error());
+     }
++#endif
+     // Step 1: CalendarResolveFields.
+     if (auto validated = calendarResolveFields(calendarId, resolved, ResolveType::Date); !validated)
+         return makeUnexpected(validated.error());
+@@ -303,11 +313,13 @@ TemporalResult<ResolvedCalendarDate> yearMonthFromFields(CalendarID calendarId,
+     CalendarFieldsIn resolved = fields;
+     resolved.day = 1;
+ 
++#if !USE(SUMMIT)
+     if (isISO) {
+         auto rangeCheck = checkYearRange(resolved);
+         if (!rangeCheck)
+             return makeUnexpected(rangeCheck.error());
+     }
++#endif
+ 
+     // Step 2: CalendarResolveFields. (non-ISO: nonISOResolveFields does its own checkYearRange
+     // interleaved with its presence/consistency checks — do not range-check again here.)
 diff --git a/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp b/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
 index f64716150c5d2d59738431b18788b525014afa64..105e63bf95acbca8285ddf88128a25b8a11b0691 100644
 --- a/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
