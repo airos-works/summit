@@ -133347,7 +133347,7 @@ index 1373e6e9b7b3e517f8570d11022f02a40ce42c27..97f95743448a1c0b9baa0c092916ac81
  }
  
 diff --git a/Source/WebCore/platform/network/curl/CookieJarDB.cpp b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
-index 640d3c35f2e86d0413c5594863ecac400548b024..52ba52cfe2e6048010a78a0b9060a5334737137e 100644
+index 640d3c35f2e86d0413c5594863ecac400548b024..7c5e1eb95a8b88a3483dc8437b1bec44fc185924 100644
 --- a/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 +++ b/Source/WebCore/platform/network/curl/CookieJarDB.cpp
 @@ -33,10 +33,12 @@
@@ -133689,10 +133689,10 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..52ba52cfe2e6048010a78a0b9060a533
      else
          pstmt->bindText(6, makeString("*."_s, registrableDomain.string()));
 +    pstmt->bindText(7, firstParty.isValid() && firstParty.protocolIsInHTTPFamily() ? Site { firstParty }.toString() : emptyString());
- 
++
 +    return cookiesMatchingRequest(*pstmt, sameSiteInfo, requestHost, requestPath);
 +}
-+
+ 
 +Vector<Cookie> CookieJarDB::cookiesMatchingRequest(SQLiteStatement& statement, const SameSiteInfo& sameSiteInfo, const String& requestHost, const String& requestPath)
 +{
 +    auto* pstmt = &statement;
@@ -134157,21 +134157,28 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..52ba52cfe2e6048010a78a0b9060a533
  }
  
  bool CookieJarDB::deleteCookies(const String&)
-@@ -671,20 +1129,40 @@ bool CookieJarDB::deleteCookies(const String&)
+@@ -671,20 +1129,48 @@ bool CookieJarDB::deleteCookies(const String&)
  
  bool CookieJarDB::deleteCookiesForHostname(const String& hostname, IncludeHttpOnlyCookies includeHttpOnlyCookies)
  {
 -    if (!isEnabled() || !m_database.isOpen())
 -        return false;
--
--    auto& statement = preparedStatement(includeHttpOnlyCookies == IncludeHttpOnlyCookies::Yes ? DELETE_COOKIES_BY_DOMAIN_SQL : DELETE_COOKIES_BY_DOMAIN_EXCEPT_HTTP_ONLY_SQL);
--    statement.bindText(1, hostname);
--    return checkSQLiteReturnCode(statement.step());
 +    return deleteCookiesMatching(includeHttpOnlyCookies == IncludeHttpOnlyCookies::Yes
 +        ? SELECT_COOKIE_COLUMNS_SQL "WHERE domain = ? ORDER BY rowid"_s
 +        : SELECT_COOKIE_COLUMNS_SQL "WHERE domain = ? AND httponly = 0 ORDER BY rowid"_s,
 +        includeHttpOnlyCookies == IncludeHttpOnlyCookies::Yes ? DELETE_COOKIES_BY_DOMAIN_SQL : DELETE_COOKIES_BY_DOMAIN_EXCEPT_HTTP_ONLY_SQL,
 +        [&hostname](SQLiteStatement& statement) { return statement.bindText(1, hostname) == SQLITE_OK; }, CookieChangeCause::Explicit);
++}
+ 
+-    auto& statement = preparedStatement(includeHttpOnlyCookies == IncludeHttpOnlyCookies::Yes ? DELETE_COOKIES_BY_DOMAIN_SQL : DELETE_COOKIES_BY_DOMAIN_EXCEPT_HTTP_ONLY_SQL);
+-    statement.bindText(1, hostname);
+-    return checkSQLiteReturnCode(statement.step());
++void CookieJarDB::compact()
++{
++    if (isOnMemory() || !m_database.isOpen())
++        return;
++    m_database.runVacuumCommand();
++    m_database.checkpoint(SQLiteDatabase::CheckpointMode::Truncate);
  }
  
  bool CookieJarDB::deleteAllCookies()
@@ -134208,7 +134215,7 @@ index 640d3c35f2e86d0413c5594863ecac400548b024..52ba52cfe2e6048010a78a0b9060a533
  
  std::expected<void, CookieJarDB::DatabaseError> CookieJarDB::createPrepareStatement(ASCIILiteral sql)
 diff --git a/Source/WebCore/platform/network/curl/CookieJarDB.h b/Source/WebCore/platform/network/curl/CookieJarDB.h
-index fea7c8ba3d80f93e8186881c916223c806326e14..51e1a4863bfe06e1e4274f23d57df5bad5124136 100644
+index fea7c8ba3d80f93e8186881c916223c806326e14..99c64fe60c2d05099b1b42fba1c3393894c5e295 100644
 --- a/Source/WebCore/platform/network/curl/CookieJarDB.h
 +++ b/Source/WebCore/platform/network/curl/CookieJarDB.h
 @@ -24,14 +24,18 @@
@@ -134231,7 +134238,7 @@ index fea7c8ba3d80f93e8186881c916223c806326e14..51e1a4863bfe06e1e4274f23d57df5ba
  #include <wtf/text/StringHash.h>
  
  namespace WebCore {
-@@ -56,19 +60,37 @@ public:
+@@ -56,19 +60,39 @@ public:
      WEBCORE_EXPORT void open();
      bool isEnabled() const;
  
@@ -134261,6 +134268,8 @@ index fea7c8ba3d80f93e8186881c916223c806326e14..51e1a4863bfe06e1e4274f23d57df5ba
      bool deleteCookies(const String& url);
      WEBCORE_EXPORT bool deleteCookiesForHostname(const String& hostname, IncludeHttpOnlyCookies);
      WEBCORE_EXPORT bool deleteAllCookies();
++    // After cookies were cleared: the file keeps no bytes of theirs.
++    WEBCORE_EXPORT void compact();
 +    WEBCORE_EXPORT bool deleteCookiesModifiedSince(WallTime);
 +    WEBCORE_EXPORT bool deleteExpiredCookies();
 +
@@ -134270,7 +134279,7 @@ index fea7c8ba3d80f93e8186881c916223c806326e14..51e1a4863bfe06e1e4274f23d57df5ba
  
      WEBCORE_EXPORT CookieJarDB(const String& databasePath);
      WEBCORE_EXPORT ~CookieJarDB();
-@@ -108,7 +130,17 @@ private:
+@@ -108,7 +132,17 @@ private:
      std::expected<void, DatabaseError> executeSQLStatement(std::unique_ptr<SQLiteStatement>&&);
  
      bool deleteCookieInternal(const String& name, const String& domain, const String& path);
@@ -148882,7 +148891,7 @@ index 1aca46d3ab43faa0b02d99e9f4bf14873246af74..3cc7c785630ecbac7e498e7f7e891e0b
          ASSERT_WITH_MESSAGE(!m_statementCount, "All SQLiteTransaction objects should be destroyed before closing the database");
  
 diff --git a/Source/WebCore/platform/sql/SQLiteDatabase.h b/Source/WebCore/platform/sql/SQLiteDatabase.h
-index e3b59219be10022be98f6c6556046d80011a75ce..d8e8dbdb98f5dfb5aa474c609f5c9d393b08ca41 100644
+index e3b59219be10022be98f6c6556046d80011a75ce..8d1f3bdb6133c4673dcfc85f922c8030dbd84cb5 100644
 --- a/Source/WebCore/platform/sql/SQLiteDatabase.h
 +++ b/Source/WebCore/platform/sql/SQLiteDatabase.h
 @@ -33,6 +33,7 @@
@@ -148921,6 +148930,15 @@ index e3b59219be10022be98f6c6556046d80011a75ce..d8e8dbdb98f5dfb5aa474c609f5c9d39
      WEBCORE_EXPORT int executeSlow(StringView);
      WEBCORE_EXPORT int execute(ASCIILiteral);
      WEBCORE_EXPORT bool executeCommandSlow(StringView);
+@@ -104,7 +120,7 @@ public:
+     // locks, which can lead to unintended delays.
+     void enableAutomaticWALTruncation();
+     enum class CheckpointMode : uint8_t { Full, Truncate };
+-    void checkpoint(CheckpointMode);
++    WEBCORE_EXPORT void checkpoint(CheckpointMode);
+ 
+     // Gets/sets the maximum size in bytes
+     // Depending on per-database attributes, the size will only be settable in units that are the page size of the database, which is established at creation
 @@ -189,6 +205,10 @@ private:
  #endif
  
@@ -159226,7 +159244,7 @@ index c1cc30c8dc993fbc3b32ea271eb494c40c745b79..f5c1ff18cb45ff9e12e00c75c7ceb396
      , m_inspectorProxy(*this)
  {
 diff --git a/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp b/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp
-index 6b09eee4e99496318b8be7c5b7e158a2b6fac553..3b7026f89995b4fc1ded27f68069082596173b69 100644
+index 6b09eee4e99496318b8be7c5b7e158a2b6fac553..e7342a309663418f48ae838c63580fe0e9c33da2 100644
 --- a/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp
 +++ b/Source/WebCore/workers/service/server/SWRegistrationDatabase.cpp
 @@ -546,7 +546,11 @@ Vector<ServiceWorkerContextData> SWRegistrationDatabase::collectRegistrationsFro
@@ -159242,6 +159260,18 @@ index 6b09eee4e99496318b8be7c5b7e158a2b6fac553..3b7026f89995b4fc1ded27f680690825
  
          registrations.append(WTF::move(contextData));
      }
+@@ -607,6 +611,11 @@ std::optional<Vector<ServiceWorkerScripts>> SWRegistrationDatabase::updateRegist
+     if (auto count = recordsCount()) {
+         if (!count.value())
+             deleteAllFiles();
++        else if (!registrationsToDelete.isEmpty() && m_database) {
++            // Nothing of those removed stays in the file.
++            protect(m_database)->runVacuumCommand();
++            protect(m_database)->checkpoint(SQLiteDatabase::CheckpointMode::Truncate);
++        }
+     }
+ 
+     return result;
 diff --git a/Source/WebCore/workers/service/server/SWServer.cpp b/Source/WebCore/workers/service/server/SWServer.cpp
 index 867f3f4e8509184be499ab5efde5ae591803dc7e..7c6dc4e9aeea7b6f9b7e78674082d1ed15583f9e 100644
 --- a/Source/WebCore/workers/service/server/SWServer.cpp
@@ -163001,7 +163031,7 @@ index 0000000000000000000000000000000000000000..3b3d68faeeddad609e401fa8ff75c61e
 +
 +#endif // USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
 diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
-index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..58e5f139812594efdd3672295c60ff85ee98d90e 100644
+index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..0feca312bd8ca994d0ee935fd02f57188f481652 100644
 --- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 +++ b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.cpp
 @@ -66,6 +66,11 @@
@@ -163029,7 +163059,29 @@ index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..58e5f139812594efdd3672295c60ff85
      if (userWasPromptedEarlier == StorageAccessPromptWasShown::No) {
          if (debugLoggingEnabled()) [[unlikely]] {
              ITP_DEBUG_MODE_RELEASE_LOG("About to ask the user whether they want to grant storage access to %" PRIVATE_LOG_STRING " under %" PRIVATE_LOG_STRING " or not.", subFrameDomain.string(), topFrameDomain.string());
-@@ -2693,6 +2704,13 @@ void ResourceLoadStatisticsStore::clear(CompletionHandler<void()>&& completionHa
+@@ -2636,6 +2647,13 @@ void ResourceLoadStatisticsStore::clearDatabaseContents()
+         ITP_RELEASE_LOG_ERROR("clearDatabaseContents: failed to create schema");
+ }
+ 
++void ResourceLoadStatisticsStore::compact()
++{
++    assertIsCurrent(m_workQueue);
++    m_database->runVacuumCommand();
++    m_database->checkpoint(SQLiteDatabase::CheckpointMode::Truncate);
++}
++
+ void ResourceLoadStatisticsStore::removeDataForDomain(const RegistrableDomain& domain)
+ {
+     auto domainIDToRemove = domainID(domain);
+@@ -2681,6 +2699,7 @@ void ResourceLoadStatisticsStore::clear(CompletionHandler<void()>&& completionHa
+     assertIsCurrent(m_workQueue);
+ 
+     clearDatabaseContents();
++    compact();
+ 
+     auto callbackAggregator = CallbackAggregator::create(WTF::move(completionHandler));
+ 
+@@ -2693,6 +2712,13 @@ void ResourceLoadStatisticsStore::clear(CompletionHandler<void()>&& completionHa
  
  bool ResourceLoadStatisticsStore::areAllUnpartitionedThirdPartyCookiesBlockedUnder(const TopFrameDomain& topFrameDomain)
  {
@@ -163043,6 +163095,54 @@ index 7ffbf430fe8e5a52beba57cdf96ce29f25fae73a..58e5f139812594efdd3672295c60ff85
  #if ENABLE(OPT_IN_PARTITIONED_COOKIES)
      if (thirdPartyCookieBlockingMode() == ThirdPartyCookieBlockingMode::All || thirdPartyCookieBlockingMode() == ThirdPartyCookieBlockingMode::AllExceptPartitioned)
  #else
+diff --git a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.h b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.h
+index b9a88e10d842c96094c44a8160320d0b465a1bd4..35157b146bd1b2a731f6f45213341c43e76ec542 100644
+--- a/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.h
++++ b/Source/WebKit/NetworkProcess/Classifier/ResourceLoadStatisticsStore.h
+@@ -200,6 +200,8 @@ public:
+     bool isCorrectSubStatisticsCount(const RegistrableDomain&, const TopFrameDomain&);
+ 
+     void removeDataForDomain(const RegistrableDomain&);
++    // After data was cleared: the file keeps no bytes of it.
++    void compact();
+ 
+     Vector<RegistrableDomain> allDomains() const;
+     HashMap<RegistrableDomain, WallTime> allDomainsWithLastAccessedTime() const;
+diff --git a/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.cpp b/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.cpp
+index b2e6e94572592713d3a882e47303ac80e0e32ca9..d47fd77defa795b531c8d831a3eab9ad370e14aa 100644
+--- a/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.cpp
++++ b/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.cpp
+@@ -1595,6 +1595,18 @@ void WebResourceLoadStatisticsStore::removeDataForDomain(RegistrableDomain domai
+     });
+ }
+ 
++void WebResourceLoadStatisticsStore::compact(CompletionHandler<void()>&& completionHandler)
++{
++    RELEASE_ASSERT(RunLoop::isMain());
++
++    postTask([completionHandler = WTF::move(completionHandler)](auto& store) mutable {
++        if (RefPtr statisticsStore = store.m_statisticsStore)
++            statisticsStore->compact();
++
++        postTaskReply(WTF::move(completionHandler));
++    });
++}
++
+ void WebResourceLoadStatisticsStore::registrableDomains(CompletionHandler<void(Vector<RegistrableDomain>&&)>&& completionHandler)
+ {
+     ASSERT(RunLoop::isMain());
+diff --git a/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.h b/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.h
+index 432df267550ee049e2281f974f1fae21f58593e3..791c9d890e26afa8e61d43582efe839259e2d3ed 100644
+--- a/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.h
++++ b/Source/WebKit/NetworkProcess/Classifier/WebResourceLoadStatisticsStore.h
+@@ -137,6 +137,7 @@ public:
+     void clearUserInteraction(TopFrameDomain&&, CompletionHandler<void()>&&);
+     void setTimeAdvanceForTesting(Seconds, CompletionHandler<void()>&&);
+     void removeDataForDomain(const RegistrableDomain, CompletionHandler<void()>&&);
++    void compact(CompletionHandler<void()>&&);
+     void deleteAndRestrictWebsiteDataForRegistrableDomains(OptionSet<WebsiteDataType>, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&&, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&&);
+     void registrableDomains(CompletionHandler<void(Vector<RegistrableDomain>&&)>&&);
+     void registrableDomainsWithLastAccessedTime(CompletionHandler<void(std::optional<HashMap<RegistrableDomain, WallTime>>&&)>&&);
 diff --git a/Source/WebKit/NetworkProcess/Cookies/CookieStorage.h b/Source/WebKit/NetworkProcess/Cookies/CookieStorage.h
 index 3498558f5a876ac4be33c33cc434d1cac17f8f71..1ae56f8bd4856a70b10481560015c61651c8d378 100644
 --- a/Source/WebKit/NetworkProcess/Cookies/CookieStorage.h
@@ -164686,7 +164786,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..589e016d19781e20a27957a8f6cb9167
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a141e2c86f 100644
+index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..938c9503cb9cfc61de8bc5a8f6c270093b305627 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -165016,7 +165116,16 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
  #endif
          }
      }
-@@ -2526,6 +2701,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
+@@ -2479,6 +2654,8 @@ void NetworkProcess::deleteWebsiteDataForOrigins(PAL::SessionID sessionID, Optio
+             if (RefPtr resourceLoadStatistics = session->resourceLoadStatistics())
+                 resourceLoadStatistics->removeDataForDomain(domain, [clearTasksHandler] { });
+         }
++        if (RefPtr resourceLoadStatistics = session->resourceLoadStatistics(); resourceLoadStatistics && !borrowedRegistrableDomains->isEmpty())
++            resourceLoadStatistics->compact([clearTasksHandler] { });
+     }
+ 
+     if (NetworkStorageManager::canHandleTypes(websiteDataTypes) && session)
+@@ -2526,6 +2703,10 @@ static Vector<WebCore::SecurityOriginData> filterForRegistrableDomains(const Has
  
  void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, RegistrableDomainsToDeleteOrRestrictWebsiteDataFor&& domains, CompletionHandler<void(HashSet<RegistrableDomain>&&)>&& completionHandler)
  {
@@ -165027,7 +165136,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
      RELEASE_LOG(Storage, "NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains started to delete and restrict data for session %" PRIu64 " with candidate domains - %zu domainsToDeleteAllCookiesFor, %zu domainsToDeleteAllButHttpOnlyCookiesFor, %zu domainsToDeleteAllScriptWrittenStorageFor", sessionID.toUInt64(), domains.domainsToDeleteAllCookiesFor.size(), domains.domainsToDeleteAllButHttpOnlyCookiesFor.size(), domains.domainsToDeleteAllScriptWrittenStorageFor.size());
      CheckedPtr session = networkSession(sessionID);
  
-@@ -2635,6 +2814,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
+@@ -2635,6 +2816,9 @@ void NetworkProcess::deleteAndRestrictWebsiteDataForRegistrableDomains(PAL::Sess
                          continue;
  #endif
                      session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { securityOrigin }, [callbackAggregator](auto&&) { });
@@ -165037,7 +165146,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
  #endif
                  }
              }
-@@ -3037,6 +3219,9 @@ void NetworkProcess::prepareToSuspend(bool isSuspensionImminent, MonotonicTime e
+@@ -3037,6 +3221,9 @@ void NetworkProcess::prepareToSuspend(bool isSuspensionImminent, MonotonicTime e
      forEachNetworkSession([&] (auto& session) {
          platformFlushCookies(session.sessionID(), [callbackAggregator] { });
          session.storageManager().suspend([callbackAggregator] { });
@@ -165047,7 +165156,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
      });
  
      for (auto& storageManager : m_closingStorageManagers)
-@@ -3064,6 +3249,9 @@ void NetworkProcess::processDidResume(bool forForegroundActivity)
+@@ -3064,6 +3251,9 @@ void NetworkProcess::processDidResume(bool forForegroundActivity)
  
      forEachNetworkSession([](auto& session) {
          session.storageManager().resume();
@@ -165057,7 +165166,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
      });
  
      for (auto& storageManager : m_closingStorageManagers)
-@@ -3082,6 +3270,11 @@ void NetworkProcess::systemDidWake()
+@@ -3082,6 +3272,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -165069,7 +165178,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3162,6 +3355,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3162,6 +3357,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -165138,7 +165247,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3390,6 +3645,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3390,6 +3647,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -165154,7 +165263,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
  #endif
      callback();
  }
-@@ -3401,6 +3665,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3401,6 +3667,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -165166,7 +165275,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
  #endif
      callback(0);
  }
-@@ -3788,6 +4057,11 @@ void NetworkProcess::setCORSDisablingPatternsForPage(WebCore::ProcessIdentifier
+@@ -3788,6 +4059,11 @@ void NetworkProcess::setCORSDisablingPatternsForPage(WebCore::ProcessIdentifier
  
      parsedPatterns.shrinkToFit();
  
@@ -165178,7 +165287,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
      if (parsedPatterns.isEmpty()) {
          m_extensionCORSDisablingPatterns.remove(pageIdentifier);
          return;
-@@ -3841,6 +4115,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+@@ -3841,6 +4117,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
  
  void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
  {
@@ -165188,7 +165297,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
      if (CheckedPtr storageSession = this->storageSession(sessionID))
          storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
  
-@@ -3887,6 +4164,57 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
+@@ -3887,6 +4166,57 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
      completionHandler();
  }
  
@@ -165246,7 +165355,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a1
  void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier processID, const String& path, std::optional<WebKit::SandboxExtensionHandle> handle, CompletionHandler<void()>&& completionHandler)
  {
      if (RefPtr connection = webProcessConnection(processID)) {
-@@ -3894,6 +4222,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3894,6 +4224,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -169005,7 +169114,7 @@ index b70dada291775d37a6e188f6051715c0e2b36da3..f9c200fee9ff459b0cab3bcd1ab2086a
  
      completionHandler(std::optional<PushSubscriptionData>(std::nullopt));
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
-index 3f43d8e84ee5d0d3494db6499595706945f9755d..5c22753c15fae85d8a3cdb1e96c91fae1adf41ef 100644
+index 3f43d8e84ee5d0d3494db6499595706945f9755d..1868b614fd421aad7f95c014db016bed6f7af5c7 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
 @@ -261,8 +261,21 @@ static UseDecision makeUseDecision(PAL::SessionID sessionID, const Entry& entry,
@@ -169031,6 +169140,26 @@ index 3f43d8e84ee5d0d3494db6499595706945f9755d..5c22753c15fae85d8a3cdb1e96c91fae
  
      // We never revalidate in the case of a history navigation.
      if (cachePolicyAllowsExpired(request.cachePolicy()))
+@@ -1090,7 +1103,8 @@ void Cache::deleteData(const Vector<WebCore::SecurityOriginData>& origins, Compl
+             keysToDelete.append(key);
+     }
+ 
+-    traverseRecords([this, protectedThis = Ref { *this }, matches = WTF::move(matches), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete)](auto* traversalRecord) mutable {
++    // Not traverseRecords(): it ignores a request while three others run, and a removal has to happen.
++    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary }, std::nullopt, { }, [this, protectedThis = Ref { *this }, matches = WTF::move(matches), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete)](auto* traversalRecord) mutable {
+         if (traversalRecord) {
+             auto url = traversalRecord->url();
+             if (url && matches(*url))
+@@ -1124,7 +1138,8 @@ void Cache::deleteDataForRegistrableDomains(const Vector<WebCore::RegistrableDom
+         }
+     }
+ 
+-    traverseRecords([this, protectedThis = Ref { *this }, matchingDomain = WTF::move(matchingDomain), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete), domainsDeleted = WTF::move(domainsDeleted)](auto* traversalRecord) mutable {
++    // Not traverseRecords(): it ignores a request while three others run, and a removal has to happen.
++    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary }, std::nullopt, { }, [this, protectedThis = Ref { *this }, matchingDomain = WTF::move(matchingDomain), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete), domainsDeleted = WTF::move(domainsDeleted)](auto* traversalRecord) mutable {
+         if (traversalRecord) {
+             auto url = traversalRecord->url();
+             if (!url)
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp
 index fba968790297872772080e166618b943ec6b579e..3901b27bad36b0f4d4feb8fb9c38fe82ad8f5ddf 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp
@@ -169396,7 +169525,7 @@ index 0000000000000000000000000000000000000000..7e7d181400f7ed3017fd602d5339a209
 +} // namespace NetworkCache
 +} // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
-index 3669a3571a0efe7a23e10880ab82c18c66bcced9..76e5e4cc20551b1ff5465f204453eee9812280cc 100644
+index 3669a3571a0efe7a23e10880ab82c18c66bcced9..0749328f365195ba3e82c99dd68e6c6639ef9137 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
 @@ -502,6 +502,9 @@ void Storage::synchronize()
@@ -169442,6 +169571,25 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..76e5e4cc20551b1ff5465f204453eee9
      headerData = fileData.subrange(metaData.headerOffset, metaData.headerSize);
      if (metaData.headerHash != computeSHA1(headerData, salt)) {
          LOG(NetworkCacheStorage, "(NetworkProcess) header checksum mismatch");
+@@ -1288,11 +1303,18 @@ void Storage::clear(String&& type, WallTime modifiedSinceTime, CompletionHandler
+     RELEASE_ASSERT(RunLoop::isMain());
+     LOG(NetworkCacheStorage, "(NetworkProcess) clearing cache");
+ 
++#if USE(SUMMIT)
++    // The records from before that time stay. Without their hashes no page would find them, and remove() would skip them.
++    if (modifiedSinceTime <= WallTime { }) {
++#endif
+     if (m_recordFilter)
+         m_recordFilter->clear();
+     if (m_blobFilter)
+         m_blobFilter->clear();
+     m_approximateRecordsSize = 0;
++#if USE(SUMMIT)
++    }
++#endif
+ 
+     m_pendingWriteOperations.removeAllMatching([&type, modifiedSinceTime](auto& operation) {
+         assertIsMainThread();
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532ebd1842d 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
@@ -171091,7 +171239,7 @@ index 3cea44425b65c7a26ef0cab79dce5a859c5277b7..62f75455ad683c0f02a275756a9b3311
  
  void NetworkSessionCurl::didReceiveChallenge(WebSocketTask& webSocketTask, WebCore::AuthenticationChallenge&& challenge, CompletionHandler<void(WebKit::AuthenticationChallengeDisposition, const WebCore::Credential&)>&& challengeCompletionHandler)
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
-index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..5b956330de23ec8dc00a02fde6b53203d7940c5a 100644
+index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..44aa4f9b693d74dbba685c31fa2bf77ea42af1aa 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkStorageSessionCurl.cpp
 @@ -31,12 +31,16 @@
@@ -171431,7 +171579,11 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..5b956330de23ec8dc00a02fde6b53203
      completionHandler();
  }
  
-@@ -199,9 +435,9 @@ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& complet
+@@ -196,12 +432,14 @@ void NetworkStorageSession::deleteCookie(const URL&, const URL& url, const Strin
+ void NetworkStorageSession::deleteAllCookies(CompletionHandler<void()>&& completionHandler)
+ {
+     cookieDatabase().deleteAllCookies();
++    cookieDatabase().compact();
      completionHandler();
  }
  
@@ -171440,10 +171592,16 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..5b956330de23ec8dc00a02fde6b53203
  {
 -    // FIXME: Not yet implemented
 +    cookieDatabase().deleteCookiesModifiedSince(since);
++    cookieDatabase().compact();
      completionHandler();
  }
  
-@@ -212,6 +448,11 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> co
+@@ -209,9 +447,16 @@ void NetworkStorageSession::deleteCookiesForHostnames(std::span<const String> co
+ {
+     for (auto hostname : cookieHostNames)
+         cookieDatabase().deleteCookiesForHostname(hostname, includeHttpOnlyCookies);
++    if (!cookieHostNames.empty())
++        cookieDatabase().compact();
      completionHandler();
  }
  
@@ -171455,7 +171613,7 @@ index 6f93da32cd8804c7cd509c0fc57260aaaf4f7651..5b956330de23ec8dc00a02fde6b53203
  Vector<Cookie> NetworkStorageSession::getAllCookies()
  {
      return cookieDatabase().getAllCookies();
-@@ -222,31 +463,59 @@ void NetworkStorageSession::getHostnamesWithCookies(HashSet<String>& hostnames)
+@@ -222,31 +467,59 @@ void NetworkStorageSession::getHostnamesWithCookies(HashSet<String>& hostnames)
      hostnames = cookieDatabase().allDomains();
  }
  
@@ -179226,6 +179384,218 @@ index fdd6f0193ec66b5e1030ce2199134f57857656b8..a98786787f6e400ec6579458cf7622f6
  };
  
  }
+diff --git a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp
+index cfd3d953fa8fa5922e26de50bd98495d9a35555c..695bc0d51d1aef006a8a35d4cc7594bb28b2fd96 100644
+--- a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp
++++ b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.cpp
+@@ -36,6 +36,13 @@
+ #include <wtf/FileSystem.h>
+ #include <wtf/Scope.h>
+ #include <wtf/TZoneMallocInlines.h>
++#include <wtf/UUID.h>
++#include <wtf/WallTime.h>
++#include <wtf/text/MakeString.h>
++
++#if OS(WINDOWS)
++#include <windows.h>
++#endif
+ 
+ namespace WebKit {
+ 
+@@ -45,6 +52,67 @@ constexpr uint64_t defaultCapacityStep = 128 * MB;
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(FileSystemStorageHandle);
+ 
++static constexpr auto writableFilePrefix = "FileSystemWritableStream"_s;
++
++// The system removes the file with its handle, however the process ends.
++static FileSystem::FileHandle openUnnamedFile()
++{
++#if OS(WINDOWS)
++    wchar_t directory[MAX_PATH + 1];
++    auto length = ::GetTempPathW(std::size(directory), directory);
++    if (!length || length >= std::size(directory))
++        return { };
++    auto path = makeString(String(directory), writableFilePrefix, '-', WTF::UUID::createVersion4(), ".tmp"_s);
++    return FileSystem::FileHandle::adopt(::CreateFileW(path.wideCharacters().span().data(), GENERIC_READ | GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr));
++#else
++    auto [path, handle] = FileSystem::openTemporaryFile(writableFilePrefix);
++    if (!handle || !FileSystem::deleteFile(path.get()))
++        return { };
++    return WTF::move(handle);
++#endif
++}
++
++static bool copyContents(FileSystem::FileHandle& source, FileSystem::FileHandle& destination)
++{
++    if (!source || !destination || !source.seek(0, FileSystem::FileSeekOrigin::Beginning))
++        return false;
++
++    Vector<uint8_t> buffer(256 * KB);
++    while (true) {
++        auto bytesRead = source.read(buffer.mutableSpan());
++        if (!bytesRead)
++            return false;
++        if (!*bytesRead)
++            return true;
++        for (auto rest = buffer.span().first(*bytesRead); !rest.empty();) {
++            auto bytesWritten = destination.write(rest);
++            if (!bytesWritten || !*bytesWritten)
++                return false;
++            rest = rest.subspan(*bytesWritten);
++        }
++    }
++}
++
++void FileSystemStorageHandle::removeOldWritableFiles()
++{
++#if !OS(WINDOWS)
++    auto [path, handle] = FileSystem::openTemporaryFile(writableFilePrefix);
++    if (!handle)
++        return;
++    auto directory = FileSystem::parentPath(path.get());
++    FileSystem::deleteFile(path.get());
++    // Another program with this engine may be using a recent one.
++    auto yesterday = WallTime::now() - 24_h;
++    for (auto& name : FileSystem::listDirectory(directory.get())) {
++        if (!StringView { name.get() }.startsWith(makeString(writableFilePrefix, '-')))
++            continue;
++        auto file = FileSystem::pathByAppendingComponent(StringView { directory.get() }, StringView { name.get() });
++        if (auto time = FileSystem::fileModificationTime(file.get()); time && *time < yesterday)
++            FileSystem::deleteFile(file.get());
++    }
++#endif
++}
++
+ RefPtr<FileSystemStorageHandle> FileSystemStorageHandle::create(FileSystemStorageManager& manager, Type type, String&& path, String&& name)
+ {
+     bool canAccess = false;
+@@ -278,19 +346,21 @@ std::expected<WebCore::FileSystemWritableFileStreamIdentifier, FileSystemStorage
+             manager->releaseLockForFile(m_path);
+     });
+ 
+-    auto path = FileSystem::createTemporaryFile("FileSystemWritableStream"_s);
+-    if (keepExistingData)
+-        FileSystem::copyFile(path, m_path.impl());
+-
+     auto streamIdentifier = WebCore::FileSystemWritableFileStreamIdentifier::generate();
+     ASSERT(!m_activeWritableFiles.contains(streamIdentifier));
+ 
+-    auto activeWritableFile = FileSystem::openFile(path, FileSystem::FileOpenMode::ReadWrite);
++    auto activeWritableFile = openUnnamedFile();
+     if (!activeWritableFile)
+         return makeUnexpected(FileSystemStorageError::Unknown);
+ 
++    if (keepExistingData) {
++        auto existing = FileSystem::openFile(m_path.impl(), FileSystem::FileOpenMode::Read);
++        if (!copyContents(existing, activeWritableFile) || !activeWritableFile.seek(0, FileSystem::FileSeekOrigin::Beginning))
++            return makeUnexpected(FileSystemStorageError::Unknown);
++    }
++
+     isLockReleaseNeeded = false;
+-    m_activeWritableFiles.add(streamIdentifier, FileHandleWithPath { WTF::move(activeWritableFile), WTF::move(path) });
++    m_activeWritableFiles.add(streamIdentifier, WTF::move(activeWritableFile));
+     return streamIdentifier;
+ }
+ 
+@@ -306,14 +376,11 @@ std::optional<FileSystemStorageError> FileSystemStorageHandle::closeWritable(Web
+ 
+     manager->releaseLockForFile(m_path);
+ 
+-    if (reason == WebCore::FileSystemWriteCloseReason::Aborted) {
+-        activeWritableFile->handle = { };
+-        FileSystem::deleteFile(activeWritableFile->path.impl());
++    if (reason == WebCore::FileSystemWriteCloseReason::Aborted)
+         return std::nullopt;
+-    }
+ 
+-    ASSERT(!activeWritableFile->path.isEmpty());
+-    if (!FileSystem::copyFile(m_path.impl(), activeWritableFile->path.impl()))
++    auto file = FileSystem::openFile(m_path.impl(), FileSystem::FileOpenMode::Truncate);
++    if (!copyContents(*activeWritableFile, file))
+         return FileSystemStorageError::Unknown;
+ 
+     return std::nullopt;
+@@ -334,12 +401,12 @@ std::optional<FileSystemStorageError> FileSystemStorageHandle::executeCommandFor
+     switch (type) {
+     case WebCore::FileSystemWriteCommandType::Write: {
+         if (position) {
+-            auto result = activeWritableFile.handle.seek(*position, FileSystem::FileSeekOrigin::Beginning);
++            auto result = activeWritableFile.seek(*position, FileSystem::FileSeekOrigin::Beginning);
+             if (!result)
+                 return FileSystemStorageError::Unknown;
+         }
+ 
+-        if (!activeWritableFile.handle.write(dataBytes))
++        if (!activeWritableFile.write(dataBytes))
+             return FileSystemStorageError::Unknown;
+ 
+         return std::nullopt;
+@@ -348,7 +415,7 @@ std::optional<FileSystemStorageError> FileSystemStorageHandle::executeCommandFor
+         if (!position)
+             return FileSystemStorageError::MissingArgument;
+ 
+-        auto result = activeWritableFile.handle.seek(*position, FileSystem::FileSeekOrigin::Beginning);
++        auto result = activeWritableFile.seek(*position, FileSystem::FileSeekOrigin::Beginning);
+         if (!result)
+             return FileSystemStorageError::Unknown;
+ 
+@@ -358,13 +425,13 @@ std::optional<FileSystemStorageError> FileSystemStorageHandle::executeCommandFor
+         if (!size)
+             return FileSystemStorageError::MissingArgument;
+ 
+-        bool truncated = activeWritableFile.handle.truncate(*size);
++        bool truncated = activeWritableFile.truncate(*size);
+         if (!truncated)
+             return FileSystemStorageError::Unknown;
+ 
+-        auto currentOffset = activeWritableFile.handle.seek(0, FileSystem::FileSeekOrigin::Current);
++        auto currentOffset = activeWritableFile.seek(0, FileSystem::FileSeekOrigin::Current);
+         if (!currentOffset || *currentOffset > *size)
+-            activeWritableFile.handle.seek(*size, FileSystem::FileSeekOrigin::Beginning);
++            activeWritableFile.seek(*size, FileSystem::FileSeekOrigin::Beginning);
+ 
+         return std::nullopt;
+     }
+@@ -399,7 +466,7 @@ std::optional<size_t> FileSystemStorageHandle::computeCommandSpace(WebCore::File
+     if (position)
+         writeStart = *position;
+     else {
+-        auto currentOffset = activeWritableFile.handle.seek(0, FileSystem::FileSeekOrigin::Current);
++        auto currentOffset = activeWritableFile.seek(0, FileSystem::FileSeekOrigin::Current);
+         if (!currentOffset)
+             return { };
+         writeStart = *currentOffset;
+diff --git a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h
+index c00991e9b80e6d729b37950d2997d8c4584573b6..37b3a43bcf5b08c8b32fe7c0ba15c860936be08d 100644
+--- a/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h
++++ b/Source/WebKit/NetworkProcess/storage/FileSystemStorageHandle.h
+@@ -59,6 +59,9 @@ public:
+     enum class Type : uint8_t { File, Directory, Any };
+     static RefPtr<FileSystemStorageHandle> create(FileSystemStorageManager&, Type, String&& path, String&& name);
+ 
++    // Copies that older versions left in the folder for temporary files.
++    static void removeOldWritableFiles();
++
+     const String& path() const LIFETIME_BOUND { return m_path; }
+     const String& name() const LIFETIME_BOUND { return m_name; }
+     Type type() const { return m_type; }
+@@ -103,13 +106,9 @@ private:
+         WebCore::FileSystemSyncAccessHandleIdentifier identifier;
+         uint64_t capacity { 0 };
+     };
+-    struct FileHandleWithPath {
+-        FileSystem::FileHandle handle;
+-        String path;
+-    };
+-
+     std::optional<SyncAccessHandleInfo> m_activeSyncAccessHandle;
+-    HashMap<WebCore::FileSystemWritableFileStreamIdentifier, FileHandleWithPath> m_activeWritableFiles;
++    // What a page writes before it closes the stream, in files without a name.
++    HashMap<WebCore::FileSystemWritableFileStreamIdentifier, FileSystem::FileHandle> m_activeWritableFiles;
+     Markable<WebCore::FileSystemHandleGlobalIdentifier> m_globalIdentifier;
+ };
+ 
 diff --git a/Source/WebKit/NetworkProcess/storage/IDBStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/IDBStorageManager.cpp
 index c39b8740c8811ea514a8fe8fc436b71c810c37db..410c0453f9f1cde566b3b395bbc9e68f638b4fee 100644
 --- a/Source/WebKit/NetworkProcess/storage/IDBStorageManager.cpp
@@ -179260,7 +179630,7 @@ index fe9cafd6daad096b5e4b5609140f9b07f813a8af..4fa91563b498b50f526530e10dae56da
      void openDatabase(WebCore::IDBServer::IDBConnectionToClient&, const WebCore::IDBOpenRequestData&);
      void openDBRequestCancelled(const WebCore::IDBOpenRequestData&);
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
-index dca9250da60d348e71831029ad006ed1b4e61bf0..ca77ff8192d8db6feaf770b2b728038002ff89f5 100644
+index dca9250da60d348e71831029ad006ed1b4e61bf0..e1a2a508cb363bf2e01ec6caf989a510035ff79c 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 @@ -25,6 +25,12 @@
@@ -179276,7 +179646,24 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..ca77ff8192d8db6feaf770b2b7280380
  
  #include "BackgroundFetchChange.h"
  #include "BackgroundFetchStoreManager.h"
-@@ -1571,6 +1577,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+@@ -32,6 +38,7 @@
+ #include "CacheStorageDiskStore.h"
+ #include "CacheStorageManager.h"
+ #include "CacheStorageRegistry.h"
++#include "FileSystemStorageHandle.h"
+ #include "FileSystemStorageHandleRegistry.h"
+ #include "FileSystemStorageManager.h"
+ #include "IDBStorageConnectionToClient.h"
+@@ -275,6 +282,8 @@ NetworkStorageManager::NetworkStorageManager(NetworkProcess& process, PAL::Sessi
+ #endif
+ 
+         IDBStorageManager::createVersionDirectoryIfNeeded(protectedThis->m_customIDBStoragePath);
++        static std::once_flag oldFilesRemoved;
++        std::call_once(oldFilesRemoved, [] { FileSystemStorageHandle::removeOldWritableFiles(); });
+         if (timeBasedEvictionMode != TimeBasedEvictionMode::Disabled)
+             protectedThis->performTimeBasedEviction(timeBasedEvictionMode, timeBasedEvictionThreshold, timeBasedEvictionIntervalOverride);
+     });
+@@ -1571,6 +1580,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
      });
  }
  
@@ -179599,7 +179986,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..ca77ff8192d8db6feaf770b2b7280380
  void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
  {
      ASSERT(RunLoop::isMain());
-@@ -1633,8 +1955,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
+@@ -1633,8 +1958,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -179614,7 +180001,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..ca77ff8192d8db6feaf770b2b7280380
          }
      }, WTF::move(completionHandler));
  }
-@@ -1697,6 +2024,11 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+@@ -1697,6 +2027,11 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -206044,10 +206431,10 @@ index 0000000000000000000000000000000000000000..574ed16658f0c14b1aa2e63208e990b8
 +#define WEBKIT_ENGINE_VERSION_HAIKU "@WebKit_HAIKU_MAJOR_VERSION@.@WebKit_HAIKU_MINOR_VERSION@.@WebKit_HAIKU_TINY_VERSION@"
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e9ebed942838a43d6a885f830b3dad7da37e372b
+index 0000000000000000000000000000000000000000..2dd3da629c15e2813892e3742b84c94916938758
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitContext.cpp
-@@ -0,0 +1,2153 @@
+@@ -0,0 +1,2155 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -207741,11 +208128,11 @@ index 0000000000000000000000000000000000000000..e9ebed942838a43d6a885f830b3dad7d
 +static void websiteDataTypesHaiku(uint32 types, OptionSet<WebKit::WebsiteDataType>& timed, OptionSet<WebKit::WebsiteDataType>& byOrigin)
 +{
 +    using WebKit::WebsiteDataType;
-+    // Camera and microphone ids' salts, HTTP authentication and the hosts
++    // Camera and microphone ids' salts, media keys, HTTP authentication and the hosts
 +    // that asked for HSTS (#407) go with the cookies, the origin private file
 +    // system with the storage (#424).
 +    if (types & B_WEBKIT_DATA_COOKIES)
-+        timed.add({ WebsiteDataType::Cookies, WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::Credentials, WebsiteDataType::HSTSCache });
++        timed.add({ WebsiteDataType::Cookies, WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::MediaKeys, WebsiteDataType::Credentials, WebsiteDataType::HSTSCache });
 +    if (types & B_WEBKIT_DATA_CACHE)
 +        timed.add({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache });
 +    if (types & B_WEBKIT_DATA_TRACKING_RECORDS)
@@ -208091,18 +208478,19 @@ index 0000000000000000000000000000000000000000..e9ebed942838a43d6a885f830b3dad7d
 +        Ref store = context->dataStore();
 +        if (types & B_WEBKIT_DATA_CACHE)
 +            removeBytecodeCacheHaiku(store, { }, std::max<int64>(since, 0));
-+        auto pending = std::make_shared<unsigned>(2);
 +        beginContainerDataOperationHaiku(context);
-+        auto finished = [pending, respond, context] {
-+            if (!--*pending) {
++        // The storage goes first: tracking prevention starts anew with the
++        // sites that still have data.
++        auto finished = [store, timed, since, respond, context] {
++            auto done = [respond, context] {
 +                endContainerDataOperationHaiku(context);
 +                respond(nullptr);
-+            }
++            };
++            if (timed)
++                store->removeData(timed, WallTime::fromRawSeconds(std::max<int64>(since, 0)), WTF::move(done));
++            else
++                done();
 +        };
-+        if (timed)
-+            store->removeData(timed, WallTime::fromRawSeconds(std::max<int64>(since, 0)), [finished] { finished(); });
-+        else
-+            finished();
 +        if (!bySite || domains.isEmpty()) {
 +            finished();
 +            return;
@@ -208164,18 +208552,19 @@ index 0000000000000000000000000000000000000000..e9ebed942838a43d6a885f830b3dad7d
 +            byOrigin = { };
 +        }
 +        Ref store = context->dataStore();
-+        auto pending = std::make_shared<unsigned>(2);
 +        beginContainerDataOperationHaiku(context);
-+        auto finished = [pending, respond, context] {
-+            if (!--*pending) {
++        // The storage goes first: tracking prevention starts anew with the
++        // sites that still have data.
++        auto finished = [store, whole, respond, context] {
++            auto done = [respond, context] {
 +                endContainerDataOperationHaiku(context);
 +                respond(nullptr);
-+            }
++            };
++            if (whole)
++                store->removeData(whole, WallTime::fromRawSeconds(0), WTF::move(done));
++            else
++                done();
 +        };
-+        if (whole)
-+            store->removeData(whole, WallTime::fromRawSeconds(0), [finished] { finished(); });
-+        else
-+            finished();
 +        if (!byOrigin) {
 +            finished();
 +            return;
@@ -209771,7 +210160,7 @@ index 0000000000000000000000000000000000000000..443b286cf82b996d98a351878811062f
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h b/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..cdfa31e1f25c0d7ffa66c3ebd473d7ce6a377546
+index 0000000000000000000000000000000000000000..ec6f814b05dfad30f32738ff135b9b240aed56b9
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitEmbedding.h
 @@ -0,0 +1,94 @@
@@ -209837,7 +210226,7 @@ index 0000000000000000000000000000000000000000..cdfa31e1f25c0d7ffa66c3ebd473d7ce
 +
 +// RemoveWebsiteData(): what to remove.
 +enum : uint32 {
-+    B_WEBKIT_DATA_COOKIES = 1 << 0,         // with camera/microphone id salts and HTTP authentication
++    B_WEBKIT_DATA_COOKIES = 1 << 0,         // with camera/microphone id salts, media keys and HTTP authentication
 +    B_WEBKIT_DATA_CACHE = 1 << 1,           // disk and memory cache
 +    B_WEBKIT_DATA_LOCAL_STORAGE = 1 << 2,   // local and session storage, origin private file system
 +    B_WEBKIT_DATA_INDEXED_DB = 1 << 3,
@@ -213301,7 +213690,7 @@ index 0000000000000000000000000000000000000000..69b2a90b98715b09e2517cff1a61cd74
 +};
 diff --git a/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..d8df5f6674db71df0fc15e74f86fb21bb4c24abf
+index 0000000000000000000000000000000000000000..c9ecb7ca6bdff6164a571cd992273346e9fdc95c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/API/haiku/WebKitViewEmbedding.cpp
 @@ -0,0 +1,1827 @@
@@ -214908,7 +215297,7 @@ index 0000000000000000000000000000000000000000..d8df5f6674db71df0fc15e74f86fb21b
 +        }
 +        OptionSet<WebsiteDataType> data;
 +        if (types & B_WEBKIT_DATA_COOKIES)
-+            data.add({ WebsiteDataType::Cookies, WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::Credentials, WebsiteDataType::HSTSCache });
++            data.add({ WebsiteDataType::Cookies, WebsiteDataType::DeviceIdHashSalt, WebsiteDataType::MediaKeys, WebsiteDataType::Credentials, WebsiteDataType::HSTSCache });
 +        if (types & B_WEBKIT_DATA_CACHE)
 +            data.add({ WebsiteDataType::DiskCache, WebsiteDataType::MemoryCache });
 +        if (types & B_WEBKIT_DATA_TRACKING_RECORDS)
@@ -279779,7 +280168,7 @@ index 99c1e205bdd2f6e8b3f58e052af62dcb0082aa33..295f915b82d4a6469a1559ec3068fb40
      mutable Lock m_requestLock;
      bool m_stopped { false };
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bafe6fb89b56c67d220aedc670d5bbb676732e71 100644
+index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..e05160c3158580731451b97305ab568e77b7d8e0 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 @@ -25,20 +25,29 @@
@@ -279871,7 +280260,17 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bafe6fb89b56c67d220aedc670d5bbb6
          m_networkProcess = networkProcess.copyRef();
          networkProcess->addSession(*this, NetworkProcessProxy::SendParametersToNetworkProcess::Yes);
          propagateSettingUpdates();
-@@ -2319,6 +2351,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -1959,6 +1991,9 @@ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDire
+         String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, originDirectoryName);
+         auto mediaKeysStorageFile = computeMediaKeyFile(originDirectory);
+         auto modificationTime = FileSystem::fileModificationTime(mediaKeysStorageFile.impl());
++        // A site that asked for keys and stored none has only its name here.
++        if (!modificationTime)
++            modificationTime = FileSystem::fileModificationTime(FileSystem::pathByAppendingComponent(originDirectory, "origin"_s).get());
+         if (!modificationTime)
+             continue;
+ 
+@@ -2319,6 +2354,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
  
  void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
  {
@@ -279889,7 +280288,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bafe6fb89b56c67d220aedc670d5bbb6
      auto pending = m_pendingLocalNetworkAccessPrompts.take(key);
      if (record == RecordLocalNetworkAccessDecision::Yes)
          m_localNetworkAccessPermissions.set(key, state);
-@@ -2631,7 +2674,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
+@@ -2631,7 +2677,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
  }
  #endif
  
@@ -279898,7 +280297,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bafe6fb89b56c67d220aedc670d5bbb6
  void WebsiteDataStore::setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&& configuration)
  {
      if (RefPtr manager = dynamicDowncast<MockAuthenticatorManager>(m_authenticatorManager))
-@@ -2975,6 +3018,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
+@@ -2975,6 +3021,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
  
  bool WebsiteDataStore::showPersistentNotification(IPC::Connection* connection, const WebCore::NotificationData& notificationData)
  {
@@ -279914,7 +280313,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bafe6fb89b56c67d220aedc670d5bbb6
      if (m_client->showNotification(notificationData))
          return true;
  
-@@ -3081,11 +3133,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
+@@ -3081,11 +3136,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
          if (!updatedRequest.hasHTTPHeaderField(WebCore::HTTPHeaderName::UserAgent))
              updatedRequest.setHTTPUserAgent(initiatingPage->userAgentForURL(downloadProxy.request().url()));
      } else {
@@ -279936,7 +280335,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bafe6fb89b56c67d220aedc670d5bbb6
      updatedRequest.setIsTopSite(false);
      protect(networkProcess())->send(Messages::NetworkProcess::DownloadRequest(m_sessionID, downloadProxy.downloadID(), updatedRequest, topOrigin, isAppBound, advancedPrivacyProtections, suggestedFilename), 0);
  }
-@@ -3302,6 +3364,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+@@ -3302,6 +3367,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  
