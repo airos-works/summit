@@ -270,12 +270,25 @@ void BrowserWindow::keepPinsPlace(const std::string& focused)
 // A pin's tab looks different.
 void BrowserWindow::updatePin(const Tab& tab)
 {
+    // (Its row may be from before the pin had this tab.)
     if (fPinItems && tab.pinned())
-        for (const auto* rows : { &fPinRows, &fFavorites })
-            for (const auto& row : *rows)
-                if (row.tab == &tab)
-                    if (const auto found = fPinWidgets.find(row.id); found != fPinWidgets.end())
-                        fillPin(found->second);
+        if (auto* widget = pinWidgetOf(tab))
+            fillPin(widget);
+}
+
+// The tile of the tab on show, or of the folder it is in.
+void BrowserWindow::markFavorite(GtkWidget* tile, const Window::PinRow& row)
+{
+    const auto* tab = selectedTab();
+    Class(tile, "summit-selected", row.folder ? fModel->folderHasSelected(row.id) : tab && tab->pinned() && tab->pinID() == row.id);
+}
+
+void BrowserWindow::markFavorites()
+{
+    if (fPinItems)
+        for (const auto& row : fFavorites)
+            if (const auto found = fPinWidgets.find(row.id); found != fPinWidgets.end())
+                markFavorite(found->second, row);
 }
 
 void BrowserWindow::pinIconChanged(const std::string& url)
@@ -468,7 +481,7 @@ GtkWidget* BrowserWindow::pinOfPage(AdwTabPage* page) const
 {
     const Tab* tab = fPinItems && page && adw_tab_page_get_pinned(page) ? tabForPage(page) : nullptr;
     for (const auto& row : fPinRows)
-        if (tab && row.tab == tab)
+        if (tab && row.id == tab->pinID())
             if (const auto found = fPinWidgets.find(row.id); found != fPinWidgets.end())
                 return found->second;
     return nullptr;
@@ -553,7 +566,7 @@ void BrowserWindow::fillPin(GtkWidget* widget)
         says += ", " + std::to_string(unread) + " unread";
     gtk_widget_set_tooltip_text(widget, row->folder ? row->says.c_str() : title.c_str());
     if (tile) {
-        Class(widget, "summit-selected", shown || (row->folder && fModel->folderHasSelected(id)));
+        markFavorite(widget, *row);
         gtk_accessible_update_property(GTK_ACCESSIBLE(widget), GTK_ACCESSIBLE_PROPERTY_LABEL, says.c_str(), -1);
         return;
     }

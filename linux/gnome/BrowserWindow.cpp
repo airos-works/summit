@@ -4740,6 +4740,7 @@ void BrowserWindow::tabSelected(Tab& tab)
         websiteColorChanged();
     mediaCardsChanged();
     updateSidebarRowsSoon();
+    markFavorites();
     // The page takes the keyboard, unless the address field should.
     if (!fKeepFocus && tab.view() && !tab.url().empty() && tab.url() != "about:blank") {
         if (auto* widget = webWidget(tab))
