@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <optional>
 #include <functional>
 
 class BBitmap;
@@ -106,6 +107,12 @@ public:
     void SetIcon(Icon icon) { if (fIcon != icon) { fIcon = icon; Invalidate(); } }
     // Drawn in red: something live (the capture icons, #439).
     void SetAlert(bool alert) { if (fAlert != alert) { fAlert = alert; Invalidate(); } }
+    // Without a frame, on a field of this colour (the mobile view's address field).
+    struct Field {
+        rgb_color back, ink;
+        bool operator==(const Field&) const = default;
+    };
+    void SetField(std::optional<Field> field) { if (fField != field) { fField = field; Invalidate(); } }
     // A secondary click, or the primary button held for half a second, sends
     // message (with "where", the screen point under the button's left edge
     // where its menu goes, and "button", the button's screen frame) to the
@@ -123,6 +130,7 @@ private:
     std::unique_ptr<BMessageRunner> fHoldTimer;
     std::unique_ptr<BBitmap> fBitmap;
     rgb_color fBitmapInk { 0, 0, 0, 0 };
+    std::optional<Field> fField;
     int fBitmapSize = 0;
     Icon fBitmapIcon = Icon::More;
     Icon fIcon;

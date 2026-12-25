@@ -279,7 +279,15 @@ void ToolButton::Draw(BRect update)
 {
     rgb_color ink;
     const auto colors = ChromeColorsFor(this);
-    if (HaikuInterfaceStyle()) {
+    if (fField) {
+        SetHighColor(fField->back);
+        FillRect(Bounds());
+        if (Value() || IsFocus()) {
+            SetHighColor(Mix(fField->back, fField->ink, Value() ? 0.16f : 0.09f));
+            FillRoundRect(Bounds().InsetByCopy(1, 1), 5, 5);
+        }
+        ink = fField->ink;
+    } else if (HaikuInterfaceStyle()) {
         DrawHaikuButton(this, update, fHover);
         ink = IsEnabled() ? colors.controlText : Mix(colors.controlText, colors.control, 0.6f);
     } else {
@@ -287,7 +295,7 @@ void ToolButton::Draw(BRect update)
         ink = IsEnabled() ? colors.text : Mix(colors.text, colors.panel, 0.55f);
     }
     if (IsEnabled()) {
-        const auto background = HaikuInterfaceStyle() ? colors.control : colors.panel;
+        const auto background = fField ? fField->back : HaikuInterfaceStyle() ? colors.control : colors.panel;
         const bool dark = int(background.red) + background.green + background.blue < 384;
         if (fIcon == Icon::BookmarkFilled || fIcon == Icon::LockWarning)
             ink = dark ? rgb_color{255, 208, 112, 255} : rgb_color{151, 96, 0, 255};

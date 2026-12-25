@@ -767,9 +767,7 @@ public:
         if (!onion) return;
         fCertificate->SetIcon(Icon::Onion);
         fCertificate->SetToolTip("Onion site: the connection is end-to-end encrypted by Tor");
-        fCertificateShown = true;
-        fCertificateVerified = true;
-        SetButtonVisible(fCertificate, !fMobile);
+        SetButtonVisible(fCertificate, true);
     }
     // The capture icons (#439): on, paused for camera, microphone, screen.
     void SetCapture(const std::array<std::pair<bool, bool>, 3>& state)
@@ -827,16 +825,7 @@ public:
         fCertificate->SetIcon(verified && !insecure ? Icon::Lock : Icon::LockWarning);
         fCertificate->SetToolTip(insecure ? "Not secure: this page's connection is not encrypted"
             : verified ? "Encrypted connection — view certificate" : "Connection warning — view certificate");
-        if (fMobile && (visible != fCertificateShown || verified != fCertificateVerified)) {
-            fCertificateShown = visible;
-            fCertificateVerified = verified;
-            InvalidateLayout();
-            Layout(true);
-            Invalidate();
-        }
-        fCertificateShown = visible;
-        fCertificateVerified = verified;
-        SetButtonVisible(fCertificate, visible && !fMobile);
+        SetButtonVisible(fCertificate, visible);
     }
     void SetReader(bool visible, bool active, bool enabled)
     {
@@ -869,7 +858,7 @@ public:
     BRect MobileLockRect() const
     {
         const BRect plate = MobilePlate();
-        const float size = floorf(plate.Height() * 0.5f);
+        const float size = ToolIconSize();
         float left = plate.left + ceilf(plate.Height() * 0.25f);
         // After the shield and its count.
         if (fShieldShown) left = MobileShieldRect().right + ceilf(plate.Height() * 0.4f);
@@ -891,7 +880,7 @@ public:
             Window()->PostMessage(kToggleShieldPanel);
             return;
         }
-        if (fMobile && fCertificateShown && MobileLockRect().InsetByCopy(-8, -8).Contains(where)) {
+        if (fMobile && HasButton(fCertificate) && MobileLockRect().InsetByCopy(-8, -8).Contains(where)) {
             Window()->PostMessage(kShowCertificate);
             return;
         }
@@ -925,7 +914,6 @@ public:
         fMobile = mobile;
         SetButtonVisible(fOffTheRecord, fOffTheRecordShown && !mobile);
         SetButtonVisible(fShield, fShieldShown && !mobile);
-        SetButtonVisible(fCertificate, fCertificateShown && !mobile);
         SetButtonVisible(fReader, fReaderShown && !mobile);
         SetButtonVisible(fTranslate, fTranslateShown && !mobile);
         SetButtonVisible(fFeed, fFeedShown && !mobile);
@@ -942,6 +930,8 @@ public:
         const auto& skin = BMobileKit::CurrentSkin();
         const rgb_color background = ThemeColorFor(this, "toolbar_field", fMobile ? skin.fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR));
         const rgb_color text = FieldTextColor();
+        // The same button as on the desktop, so the same signs.
+        fCertificate->SetField(fMobile ? std::optional(ToolButton::Field { background, text }) : std::nullopt);
         if (fMobile || background != ui_color(B_DOCUMENT_BACKGROUND_COLOR)) {
             TextView()->SetViewColor(background);
             TextView()->SetLowColor(background);
@@ -999,9 +989,6 @@ public:
                 DrawShieldBadge(this, BRect(shield.left, shield.top - 5, shield.right + 10, shield.bottom), fShieldCount, fShieldDown);
                 PopState();
             }
-            if (fCertificateShown)
-                BMobileKit::DrawGlyph(this, BMobileKit::B_GLYPH_LOCK, MobileLockRect(),
-                    fCertificateVerified ? skin.fieldPlaceholder : rgb_color{214, 128, 0, 255});
             if (fReaderShown) {
                 // Safari's purple Reader pill.
                 const BRect pill = MobileReaderRect();
@@ -1062,7 +1049,12 @@ public:
             BRect text(plate.left + ceilf(plate.Height() / 4), floorf((plate.top + plate.bottom - line) / 2),
                 plate.right - ceilf(plate.Height() / 4), floorf((plate.top + plate.bottom + line) / 2));
             if (fShieldShown) text.left = MobileShieldRect().right + 12;
-            if (fCertificateShown) text.left = MobileLockRect().right + 6;
+            if (HasButton(fCertificate)) {
+                const BRect lock = MobileLockRect();
+                fCertificate->MoveTo(lock.left - 3, plate.top + 2);
+                fCertificate->ResizeTo(lock.Width() + 8, plate.Height() - 4);
+                text.left = lock.right + 6;
+            }
             if (fReaderShown) text.right = MobileReaderRect().left - 6;
             if (HasButton(fRemoteControl)) {
                 fRemoteControl->MoveTo(text.LeftTop());
@@ -1177,7 +1169,6 @@ private:
     bool fMobile = false;
     bool fEmphasized = false, fWasFocused = false;
     int32 fSiteEnd = 0;     // of the emphasised part
-    bool fCertificateShown = false, fCertificateVerified = false;
     bool fReaderShown = false, fReaderActive = false, fReaderEnabled = false;
     bool fShieldShown = false, fShieldDown = false;
     size_t fShieldCount = 0;
