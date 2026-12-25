@@ -285,7 +285,8 @@ void Window::select(size_t index)
     if (index >= tabs.size()) return;
     dismiss();
     if (tab() && index != active) {
-        tab()->lastUsed = TabUseNow();
+        // Not of the first tab when the session comes back: nobody was on it.
+        if (tab()->turn) tab()->lastUsed = TabUseNow();
         // Before the other page shows, and not for a pane that stays beside it.
         if (const auto* tiling = tilingOf(tab()->id); !drag.key && !minimized && (!tiling || tiling != tilingOf(tabs[index]->id))) app.tools->left(*tab());
         if (fullscreenTab) toggleFullscreen();
