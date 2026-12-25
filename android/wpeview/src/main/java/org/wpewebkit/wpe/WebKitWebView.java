@@ -915,6 +915,11 @@ public final class WebKitWebView {
             nativeFileChooserSelect(requestPtr, paths);
     }
 
+    /** The capture attribute of a field that asks: 0 without it, 1 for user, 2 for environment. */
+    public int fileChooserCapture(long requestPtr) {
+        return fileChoosers.contains(requestPtr) ? nativeFileChooserCapture(requestPtr) : 0;
+    }
+
     /** Cancels a file chooser request reported via {@link Listener#onRunFileChooser}, if it is not answered yet. */
     public void fileChooserCancel(long requestPtr) {
         if (fileChoosers.remove(requestPtr))
@@ -1229,6 +1234,7 @@ public final class WebKitWebView {
     private native boolean nativeCanGoForward(long nativePtr);
     private native void nativeFileChooserSelect(long requestPtr, @NonNull String[] paths);
     private native void nativeFileChooserCancel(long requestPtr);
+    private native int nativeFileChooserCapture(long requestPtr);
     private native void nativeColorChooserSetColor(long requestPtr, float red, float green, float blue, float alpha);
     private native void nativeColorChooserFinish(long requestPtr);
     private native void nativeColorChooserCancel(long requestPtr);

@@ -2065,7 +2065,7 @@ class Browser private constructor(private val appContext: Context) {
             }
           }
         }
-        if (!camera.offer(tab, accept, ::choose) { paths -> filePathCallback.onResult(paths?.toTypedArray()) }) choose()
+        if (!camera.offer(tab, accept, fileChooserParams.isCaptureEnabled, fileChooserParams.isCaptureOfUser, ::choose) { paths -> filePathCallback.onResult(paths?.toTypedArray()) }) choose()
         return true
       }
 

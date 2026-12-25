@@ -20,19 +20,22 @@ import java.io.FileNotFoundException
  */
 class PageCamera(private val browser: Browser, private val context: Context) {
   /** Asked over the page of [tab]; [done] gets what was taken or chosen, null for nothing. */
-  class Question(val tab: Tab, val photo: Boolean, val video: Boolean, val files: () -> Unit, val done: (List<String>?) -> Unit)
+  class Question(val tab: Tab, val photo: Boolean, val video: Boolean, val front: Boolean, val files: () -> Unit, val done: (List<String>?) -> Unit)
   var question by mutableStateOf<Question?>(null)
     private set
 
   /** Opens a camera app for an action of MediaStore that writes to a place; false when there is none. */
-  fun interface Camera { fun open(action: String, output: Uri): Boolean }
+  fun interface Camera { fun open(action: String, output: Uri, front: Boolean): Boolean }
   var camera: Camera? = null
 
   private class Taking(val question: Question, val file: File)
   private var taking: Taking? = null
 
-  /** Whether the person is asked; otherwise the field is for files only. */
-  fun offer(tab: Tab, accept: List<String>, files: () -> Unit, done: (List<String>?) -> Unit): Boolean {
+  /**
+   * Whether the person is asked; otherwise the field is for files only. With [capture] and one kind the camera opens at
+   * once, and the question comes only when it may not be used. [front]: the camera at the person, if the app does that.
+   */
+  fun offer(tab: Tab, accept: List<String>, capture: Boolean, front: Boolean, files: () -> Unit, done: (List<String>?) -> Unit): Boolean {
     // What a camera app makes: JPEG and MP4.
     val types = accept.map { it.trim().lowercase() }
     val photo = types.any { it == "image/*" || it == "image/jpeg" || it == "image/jpg" }
@@ -40,7 +43,8 @@ class PageCamera(private val browser: Browser, private val context: Context) {
     if ((!photo && !video) || camera == null || tab !== browser.visibleTab ||
         !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) return false
     question?.done?.invoke(null)
-    question = Question(tab, photo, video, files, done)
+    question = Question(tab, photo, video, front, files, done)
+    if (capture && photo != video) take(video)
     return true
   }
 
@@ -66,7 +70,7 @@ class PageCamera(private val browser: Browser, private val context: Context) {
       val file = Uploads.place(context, asked.tab.id, if (video) "video.mp4" else "photo.jpg")
       taking = Taking(asked, file)
       val action = if (video) MediaStore.ACTION_VIDEO_CAPTURE else MediaStore.ACTION_IMAGE_CAPTURE
-      if (camera?.open(action, CameraFiles.offer(context, file)) != true) {
+      if (camera?.open(action, CameraFiles.offer(context, file), asked.front) != true) {
         taken(false)
         browser.showBarMessage(Browser.BarMessage("There is no camera app"))
       }

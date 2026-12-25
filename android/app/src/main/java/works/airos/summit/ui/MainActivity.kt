@@ -290,12 +290,16 @@ open class MainActivity : ComponentActivity() {
       browser.leftForResult = true
       if (multiple) pickMany.launch(types) else pickOne.launch(types)
     }
-    browser.camera.camera = works.airos.summit.browser.PageCamera.Camera { action, output ->
+    browser.camera.camera = works.airos.summit.browser.PageCamera.Camera { action, output, front ->
       val flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
       browser.leftForResult = true
       runCatching {
         takePicture.launch(Intent(action).putExtra(android.provider.MediaStore.EXTRA_OUTPUT, output).addFlags(flags)
-          .apply { clipData = android.content.ClipData.newRawUri(null, output) })
+          .apply {
+            clipData = android.content.ClipData.newRawUri(null, output)
+            // Not Android's own, but many camera apps follow it.
+            if (front) putExtra("android.intent.extras.CAMERA_FACING", 1)
+          })
       }.onFailure { browser.leftForResult = false }.isSuccess
     }
     browser.pageShare.sheet = PageShare.Sheet { shareSheet.launch(it) }

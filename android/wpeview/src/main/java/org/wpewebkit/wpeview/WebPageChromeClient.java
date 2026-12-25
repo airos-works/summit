@@ -282,10 +282,12 @@ public class WebPageChromeClient {
 
         private final @Mode int mode;
         private final @NonNull String[] acceptTypes;
+        private final int capture;
 
-        FileChooserParams(@Mode int mode, @NonNull String[] acceptTypes) {
+        FileChooserParams(@Mode int mode, @NonNull String[] acceptTypes, int capture) {
             this.mode = mode;
             this.acceptTypes = acceptTypes;
+            this.capture = capture;
         }
 
         public @Mode int getMode() { return mode; }
@@ -295,6 +297,12 @@ public class WebPageChromeClient {
          * or none if the field takes any file. The file name extensions in that attribute are not given.
          */
         public @NonNull String[] getAcceptTypes() { return acceptTypes.clone(); }
+
+        /** Whether the field has the capture attribute: a new picture or recording is wanted, not a file. */
+        public boolean isCaptureEnabled() { return capture != 0; }
+
+        /** Whether that is of the person, with {@code capture="user"}. */
+        public boolean isCaptureOfUser() { return capture == 1; }
     }
 
     /** Answers the request of a color field, given to {@link #onShowColorChooser}, once. */
