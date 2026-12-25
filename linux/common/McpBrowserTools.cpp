@@ -738,7 +738,8 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
                 if (name.empty()) {
                     std::string text;
                     for (const char* program : kNames) {
-                        const auto output = Run({ "coredumpctl", "--no-pager", "-r", "list", program }, 20);
+                        // The journal has a program's name as the kernel keeps it: 15 letters ("WPENetworkProce").
+                        const auto output = Run({ "coredumpctl", "--no-pager", "-r", "list", std::string(program).substr(0, 15) }, 20);
                         if (output.ran && output.status == 0)
                             text += output.text;
                     }
