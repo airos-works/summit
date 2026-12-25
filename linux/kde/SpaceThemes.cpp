@@ -71,7 +71,7 @@ void Draw(QPainter& painter, const QRect& area, int angle, const summit::ThemePa
 
 summit::ThemeSurface Surface(uint32_t background, uint32_t text, uint32_t faded)
 {
-    return { background, { { text }, { text, summit::ThemeFade(text, faded, background) } } };
+    return { background, { { text }, { text, summit::ReadableFade({ text, summit::ThemeFade(text, faded, background) }, background) } } };
 }
 
 // One side of the editor's preview: a sidebar in Breeze's light or dark
@@ -134,6 +134,13 @@ private:
 };
 }
 
+QColor FadedText(const QPalette& palette, const QColor& background)
+{
+    QColor color = palette.color(QPalette::WindowText);
+    color.setAlphaF(Surface(RGB(background), RGB(color), RGB(palette.color(QPalette::Disabled, QPalette::WindowText))).texts[1].alpha);
+    return color;
+}
+
 void TabSidebar::setTheme(const std::optional<SpaceTheme>& theme)
 {
     if (theme == m_theme)
@@ -142,18 +149,37 @@ void TabSidebar::setTheme(const std::optional<SpaceTheme>& theme)
     refresh();
 }
 
+void TabSidebar::setTint(const QColor& tint)
+{
+    if (tint == m_tint)
+        return;
+    m_tint = tint;
+    refresh();
+}
+
+QColor TabSidebar::background() const
+{
+    const QColor base = palette().color(QPalette::Window);
+    if (!m_tint.isValid())
+        return base;
+    // A light tint of the space's colour.
+    auto part = [](int from, int to) { return static_cast<int>(from + (to - from) * 0.13 + 0.5); };
+    return QColor(part(base.red(), m_tint.red()), part(base.green(), m_tint.green()), part(base.blue(), m_tint.blue()));
+}
+
 void TabSidebar::refresh()
 {
-    const uint32_t background = RGB(palette().color(QPalette::Window)), text = RGB(palette().color(QPalette::WindowText));
-    const double before = m_faded;
+    const uint32_t window = RGB(palette().color(QPalette::Window)), text = RGB(palette().color(QPalette::WindowText));
+    const QColor before = m_faded;
     const bool themedBefore = themed();
     m_paint = {};
-    m_faded = 1;
     // Under high contrast the space has its mark's ring only.
-    if (m_theme && summit::ColorContrast(background, text) < kHighContrast) {
-        m_paint = summit::PaintTheme(*m_theme, Surface(background, text, RGB(palette().color(QPalette::Disabled, QPalette::WindowText))));
-        m_faded = m_paint.alphas[1];
-    }
+    if (m_theme && summit::ColorContrast(window, text) < kHighContrast) {
+        m_paint = summit::PaintTheme(*m_theme, Surface(window, text, RGB(palette().color(QPalette::Disabled, QPalette::WindowText))));
+        m_faded = palette().color(QPalette::WindowText);
+        m_faded.setAlphaF(m_paint.alphas[1]);
+    } else
+        m_faded = FadedText(palette(), background());
     update();
     if ((m_faded != before || themed() != themedBefore) && fadedChanged)
         fadedChanged();
@@ -161,35 +187,25 @@ void TabSidebar::refresh()
 
 QColor TabSidebar::fadedText() const
 {
-    if (m_paint.stops.empty())
-        return palette().color(QPalette::Disabled, QPalette::WindowText);
-    QColor color = palette().color(QPalette::WindowText);
-    color.setAlphaF(m_faded);
-    return color;
+    return m_faded.isValid() ? m_faded : FadedText(palette(), background());
 }
 
 bool TabSidebar::event(QEvent* event)
 {
     const bool done = QWidget::event(event);
     // Another colour scheme, or the colours of a window in the background.
-    if (m_theme && (event->type() == QEvent::PaletteChange || event->type() == QEvent::WindowActivate || event->type() == QEvent::WindowDeactivate))
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::WindowActivate || event->type() == QEvent::WindowDeactivate)
         refresh();
     return done;
 }
 
 void TabSidebar::paintEvent(QPaintEvent*)
 {
-    if (m_paint.stops.empty() && !tint.isValid())
-        return;
     QPainter painter(this);
-    if (!m_paint.stops.empty()) {
+    if (!m_paint.stops.empty())
         Draw(painter, rect(), m_theme->angle, m_paint, devicePixelRatioF());
-        return;
-    }
-    // A light tint of the space's colour.
-    const QColor base = palette().color(QPalette::Window);
-    auto part = [](int from, int to) { return static_cast<int>(from + (to - from) * 0.13 + 0.5); };
-    painter.fillRect(rect(), QColor(part(base.red(), tint.red()), part(base.green(), tint.green()), part(base.blue(), tint.blue())));
+    else if (m_tint.isValid())
+        painter.fillRect(rect(), background());
 }
 
 // The theme of a space: one to three colours, how they run and how strong

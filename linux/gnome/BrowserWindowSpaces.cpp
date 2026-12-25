@@ -254,15 +254,17 @@ void BrowserWindow::fillSpaceFoot()
     gtk_widget_set_visible(fSpaceFoot, on);
     // Its theme, or a light tint of its colour.
     const auto theme = on ? fModel->activeSpace().space.theme : std::nullopt;
-    SetColumnTheme(fTabColumn, theme);
     const std::string tint = on && !theme ? fModel->activeSpace().space.color : std::string();
+    std::optional<uint32_t> rgb;
     for (const auto& color : summit::desktop::kTabGroupColors) {
         const std::string name = std::string("space-") + color.name;
-        if (tint == color.name)
+        if (tint == color.name) {
             gtk_widget_add_css_class(fTabColumn, name.c_str());
-        else
+            rgb = color.rgb & 0xffffff;
+        } else
             gtk_widget_remove_css_class(fTabColumn, name.c_str());
     }
+    SetColumnTheme(fTabColumn, theme, {}, rgb);
     // Which mark the keyboard's focus was on.
     std::string focused;
     if (auto* focus = gtk_window_get_focus(GTK_WINDOW(fWindow)); focus && gtk_widget_is_ancestor(focus, fSpaceMarks))

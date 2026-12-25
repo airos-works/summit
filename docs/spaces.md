@@ -106,7 +106,8 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   the gradient that a sidebar in given colours shows: every text on it has a
   contrast of 4.5:1, or no less than without a theme where that is lower. For
   text at full strength it lowers the theme's strength, and faded text (tabs
-  without a page) becomes less faded. High contrast themes show none.
+  without a page) becomes less faded. `ReadableFade` is the measure for faded
+  text on a sidebar without a theme. High contrast themes show none.
   - The space's `color` becomes the one of the nine nearest to the theme's
     first colour, which versions without themes show. The theme names that
     colour too: when the space has another one, it was chosen later, and the

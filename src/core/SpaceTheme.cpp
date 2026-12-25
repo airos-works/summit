@@ -164,6 +164,13 @@ double ThemeFade(uint32_t text, uint32_t faded, uint32_t background)
     return std::clamp(((part.r - from.r) * r + (part.g - from.g) * g + (part.b - from.b) * b) / length, 0.0, 1.0);
 }
 
+double ReadableFade(const ThemeText& text, uint32_t background)
+{
+    double alpha = std::clamp(text.alpha, 0.0, 1.0);
+    while (alpha < 1 && On(text, alpha, From(background)) < kReadable) alpha = std::min(1.0, alpha + 0.01);
+    return alpha;
+}
+
 ThemePaint PaintTheme(const SpaceTheme& chosen, const ThemeSurface& surface)
 {
     const SpaceTheme theme = CleanTheme(chosen);

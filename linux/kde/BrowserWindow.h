@@ -138,15 +138,18 @@ std::string SequenceShortcut(const QKeySequence&);
 // First-run setup (#647, FirstRun.cpp) over parent.
 void showFirstRun(QWidget* parent, summit::desktop::Window* window, bool first);
 
+// The palette's faded text on a plain background, no more faded than can be
+// read.
+QColor FadedText(const QPalette&, const QColor& background);
 // The vertical tabs' sidebar: tinted with the space's colour (#685), or with
 // its theme (#1035, SpaceThemes.cpp).
 class TabSidebar final : public QWidget {
 public:
     using QWidget::QWidget;
-    QColor tint;
+    void setTint(const QColor&);
     void setTheme(const std::optional<summit::SpaceTheme>&);
-    // A faded text's colour: the palette's, or on a theme one that stays as
-    // readable. And when it is another one.
+    // The colour of a faded text, a sleeping tab's title: as the palette's
+    // disabled text, but readable (#1252). And when it is another one.
     QColor fadedText() const;
     std::function<void()> fadedChanged;
     // A theme shows: what is grey by itself is in the text's colour then.
@@ -158,9 +161,11 @@ protected:
 
 private:
     void refresh();
+    QColor background() const; // without a theme
+    QColor m_tint;
     std::optional<summit::SpaceTheme> m_theme;
     summit::ThemePaint m_paint;
-    double m_faded = 1;
+    QColor m_faded;
 };
 
 class BrowserWindow final : public QMainWindow, public summit::desktop::WindowDelegate {
@@ -493,7 +498,7 @@ private:
     bool m_tabWidthDragged = false;
     void updatePinnedTiles(); // the grid, made again
     void updatePinnedTile(summit::desktop::Tab&);
-    QIcon standInIcon(const QSize&) const;
+    QIcon standInIcon(const QSize&, bool faded) const;
     void layoutPinnedTiles();
     bool pinnedTileEvent(QObject*, QEvent*);
     void fillSidebarBookmarks();

@@ -119,6 +119,21 @@ int main()
     paint = PaintTheme(CleanTheme({ { 0x1a73e8, 0xd01884 }, 0, 60, 0, "" }), plasma);
     Check(!paint.lowered && paint.alphas[0] == 1 && paint.alphas[1] > plasma.texts[1].alpha && paint.alphas[1] < 0.8, "faded a little less");
 
+    // Without a theme: as faded as can be read, on the hovered row too.
+    for (const auto& [text, background] : { std::pair { 0x232629u, 0xd3e0eeu }, { 0xfcfcfcu, 0x1f2c3eu }, { 0x2e3436u, 0xdfe9f8u }, { 0xffffffu, 0x222c3eu } })
+        for (const double row : { 0.0, 0.07 }) {
+            const double fade = ReadableFade({ text, 0.3, text, row }, background);
+            const auto mix = [](uint32_t under, uint32_t over, double share) {
+                uint32_t mixed = 0;
+                for (int shift = 0; shift <= 16; shift += 8) mixed |= uint32_t(std::lround((under >> shift & 255) * (1 - share) + (over >> shift & 255) * share)) << shift;
+                return mixed;
+            };
+            const uint32_t under = mix(background, text, row);
+            Check(fade > 0.3 && fade < 0.85 && ColorContrast(mix(under, text, fade), under) > 4.45 && ColorContrast(mix(under, text, fade - 0.02), under) < 4.5,
+                "readable fade of " + ThemeColorText(text) + " on " + ThemeColorText(background) + ": " + std::to_string(fade));
+        }
+    Check(ReadableFade({ 0x000000, 0.9 }, 0xffffff) == 0.9 && ReadableFade({ 0x808080, 0.5 }, 0x8a8a8a) == 1, "no more faded, and never readable");
+
     // The line, from corner to corner.
     auto near = [](const std::array<double, 4>& line, double a, double b, double c, double d) {
         return std::fabs(line[0] - a) < 1e-6 && std::fabs(line[1] - b) < 1e-6 && std::fabs(line[2] - c) < 1e-6 && std::fabs(line[3] - d) < 1e-6;

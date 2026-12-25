@@ -60,6 +60,10 @@ struct ThemeText {
 // colour with alpha 1 it could not become less faded, and as hardly any faded
 // colour reaches 4.5:1, it would keep nearly every theme away.
 double ThemeFade(uint32_t text, uint32_t faded, uint32_t background);
+// The least fade, not below the text's own alpha, that gives it 4.5:1 on a
+// plain background: 1 where even the full text has less. A sleeping tab's
+// title is faded no more than this; its icon says the rest, without colours.
+double ReadableFade(const ThemeText&, uint32_t background);
 struct ThemeSurface {
     uint32_t background = 0xffffff;
     std::vector<ThemeText> texts;

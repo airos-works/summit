@@ -740,14 +740,26 @@ QIcon TabIcon(const summit::desktop::Icon& icon, bool faded, bool unread)
     return QIcon(QPixmap::fromImage(image));
 }
 
-// An icon in one colour.
-QIcon InkedIcon(const QIcon& icon, const QSize& size, double ratio, const QColor& ink)
+// An icon in one colour (its own without `ink`), and faded.
+QIcon InkedIcon(const QIcon& icon, const QSize& size, double ratio, const QColor& ink, double opacity)
 {
     QPixmap inked = icon.pixmap(size, ratio);
     QPainter painter(&inked);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.fillRect(inked.rect(), ink);
+    if (ink.isValid()) {
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(inked.rect(), ink);
+    }
+    painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    painter.fillRect(inked.rect(), QColor::fromRgbF(0, 0, 0, opacity));
     return QIcon(inked);
+}
+
+// The background of the tabs across the top: "tabStrip" in the style sheet.
+QColor StripBackground(const QPalette& palette)
+{
+    const QColor window = palette.color(QPalette::Window);
+    auto part = [](int from, int to) { return from + (to - from) * 32 / 255; };
+    return QColor(part(window.red(), 99), part(window.green(), 130), part(window.blue(), 150));
 }
 
 QString permissionQuestion(const PermissionPrompt& prompt)
@@ -3387,7 +3399,7 @@ void BrowserWindow::updateTab(Tab& tab)
     // An MCP client in control of it (#648): orange tab text.
     const auto control = browser().mcp().control(*m_model, tab);
     m_tabBar->setTabTextColor(index, control ? QColor(0xe6, 0x61, 0x00) : tab.highlighted() ? palette().color(QPalette::Highlight)
-            : !faded ? QColor() : m_tabBar->vertical() ? m_tabSidebar->fadedText() : palette().color(QPalette::Disabled, QPalette::WindowText));
+            : !faded ? QColor() : m_tabBar->vertical() ? m_tabSidebar->fadedText() : FadedText(palette(), StripBackground(palette())));
     m_tabBar->setAccessibleTabName(index, title);
     // An indicator that stays operable when the title is hidden.
     auto* mute = qobject_cast<QToolButton*>(m_tabBar->tabButton(index, QTabBar::LeftSide));
@@ -3435,7 +3447,7 @@ void BrowserWindow::updateTab(Tab& tab)
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, unread.count != 0);
     // A pinned tab in the row is its icon alone.
     if ((m_tabBar->vertical() || tab.pinned()) && icon.isNull())
-        icon = standInIcon(m_tabBar->iconSize());
+        icon = standInIcon(m_tabBar->iconSize(), faded);
     m_tabBar->setTabIcon(index, icon);
     // A pinned tab has no close button.
     // Collapsed rows are icons (middle click and the menu close them).
@@ -5114,11 +5126,13 @@ void BrowserWindow::layoutPinnedTiles()
         grid->setColumnStretch(columns, 1);
 }
 
-// The icon of a page without one.
-QIcon BrowserWindow::standInIcon(const QSize& size) const
+// The icon of a page without one; faded for a tab that is not loaded, as
+// TabIcon.
+QIcon BrowserWindow::standInIcon(const QSize& size, bool faded) const
 {
     const QIcon icon = style()->standardIcon(QStyle::SP_FileIcon);
-    return m_tabBar->vertical() && m_tabSidebar->themed() ? InkedIcon(icon, size, devicePixelRatioF(), palette().color(QPalette::WindowText)) : icon;
+    const bool themed = m_tabBar->vertical() && m_tabSidebar->themed();
+    return themed || faded ? InkedIcon(icon, size, devicePixelRatioF(), themed ? palette().color(QPalette::WindowText) : QColor(), faded ? 0.6 : 1) : icon;
 }
 
 void BrowserWindow::updatePinnedTile(Tab& tab)
@@ -5132,7 +5146,7 @@ void BrowserWindow::updatePinnedTile(Tab& tab)
     const auto unread = tab.unread();
     QIcon icon = tab.loading() ? QIcon::fromTheme(QStringLiteral("view-refresh")) : TabIcon(tab.icon(), faded, false);
     if (icon.isNull())
-        icon = standInIcon(tile->iconSize());
+        icon = standInIcon(tile->iconSize(), faded);
     tile->setIcon(icon);
     tile->badge = tab.muted() ? style()->standardIcon(QStyle::SP_MediaVolumeMuted)
         : tab.playingAudio() ? style()->standardIcon(QStyle::SP_MediaVolume) : QIcon();

@@ -448,6 +448,13 @@ void BindPageIcon(AdwTabView* view, AdwTabPage* page, GtkWidget* image)
             g_value_set_object(result, icon ? icon : adw_tab_view_get_default_icon(ADW_TAB_VIEW(view)));
             return TRUE;
         }, nullptr, view, nullptr);
+    // A page's own icon is grey and faded while the tab is not loaded
+    // (TabIconTexture); the one that stands for it fades here.
+    auto faded = +[](AdwTabPage* page, GParamSpec*, GtkWidget* image) {
+        gtk_widget_set_opacity(image, g_object_get_data(G_OBJECT(page), "summit-faded") && !adw_tab_page_get_icon(page) ? 0.6 : 1);
+    };
+    faded(page, nullptr, image);
+    g_signal_connect_object(page, "notify::icon", G_CALLBACK(faded), image, G_CONNECT_DEFAULT);
 }
 
 // The page's indicator (audio, muted, group, container), a button while it

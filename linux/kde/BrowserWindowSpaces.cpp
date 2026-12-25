@@ -189,10 +189,7 @@ void BrowserWindow::fillSpaceFoot()
     m_spaceFoot->setVisible(on);
     m_tabSidebar->setTheme(on ? m_model->activeSpace().space.theme : std::nullopt);
     const QColor tint = on ? SpaceColor(m_model->activeSpace().space) : QColor();
-    if (m_tabSidebar->tint != tint) {
-        m_tabSidebar->tint = tint;
-        m_tabSidebar->update();
-    }
+    m_tabSidebar->setTint(tint);
     if (!on)
         return;
     // Kept by the keyboard's focus: which mark had it.

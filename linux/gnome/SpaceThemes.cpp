@@ -17,6 +17,7 @@ namespace {
 struct ThemeState {
     std::optional<SpaceTheme> theme;
     std::optional<bool> preview;
+    std::optional<uint32_t> tint;
     summit::ThemePaint paint;
     GdkTexture* grain = nullptr;
     ~ThemeState() { g_clear_object(&grain); }
@@ -69,7 +70,7 @@ GdkTexture* Grain(double opacity)
     return gdk_memory_texture_new(summit::kGrainSize, summit::kGrainSize, GDK_MEMORY_R8G8B8A8, bytes, summit::kGrainSize * 4);
 }
 
-summit::ThemeSurface Surface(GtkWidget* column, std::optional<bool> preview)
+summit::ThemeSurface Surface(GtkWidget* column, std::optional<bool> preview, std::optional<uint32_t> tint)
 {
     summit::ThemeSurface surface;
     uint32_t text;
@@ -86,7 +87,12 @@ summit::ThemeSurface Surface(GtkWidget* column, std::optional<bool> preview)
         gtk_widget_get_color(column, &ink);
         text = Opaque(ink, surface.background);
     }
-    surface.texts = { { text }, { text, 1, text, kSelectedRow }, { text, kDim }, { text, kDim, text, kHoverRow } };
+    // Under the space's light tint (InstallStyle in BrowserWindowSpaces.cpp).
+    const uint32_t under = tint ? Opaque({ float(*tint >> 16 & 255) / 255, float(*tint >> 8 & 255) / 255, float(*tint & 255) / 255, 0.13f }, surface.background)
+                                : surface.background;
+    // Dimmed no more than can be read (#1252).
+    const double dim = std::max(summit::ReadableFade({ text, kDim }, under), summit::ReadableFade({ text, kDim, text, kHoverRow }, under));
+    surface.texts = { { text }, { text, 1, text, kSelectedRow }, { text, dim }, { text, dim, text, kHoverRow } };
     return surface;
 }
 
@@ -101,12 +107,17 @@ bool Refresh(SummitThemeColumn* self)
     }
     state.paint = {};
     g_clear_object(&state.grain);
-    // Under high contrast the space has its marks' ring only.
-    if (state.theme && (state.preview || !adw_style_manager_get_high_contrast(adw_style_manager_get_default()))) {
-        state.paint = summit::PaintTheme(*state.theme, Surface(widget, state.preview));
-        const double fade = std::max(state.paint.alphas[2], state.paint.alphas[3]);
+    // Under high contrast the space has its marks' ring only, and libadwaita
+    // dims less by itself.
+    if (state.preview || !adw_style_manager_get_high_contrast(adw_style_manager_get_default())) {
+        const auto surface = Surface(widget, state.preview, state.tint);
+        double fade = surface.texts[2].alpha;
+        if (state.theme) {
+            state.paint = summit::PaintTheme(*state.theme, surface);
+            fade = std::max(state.paint.alphas[2], state.paint.alphas[3]);
+            gtk_widget_add_css_class(widget, "themed");
+        }
         state.fade = "fade-" + std::to_string(std::clamp(int(std::ceil(fade * 20 - 1e-9)) * 5, 55, 100));
-        gtk_widget_add_css_class(widget, "themed");
         gtk_widget_add_css_class(widget, state.fade.c_str());
     }
     if (state.paint.grain > 0)
@@ -173,7 +184,7 @@ static void summit_theme_column_init(SummitThemeColumn* self)
     self->state = new ThemeState;
     // (Once the new style has reached the widget.)
     auto changed = +[](GObject*, GParamSpec*, SummitThemeColumn* self) {
-        if (self->state->theme && !self->state->preview)
+        if (!self->state->preview)
             g_idle_add_full(G_PRIORITY_HIGH_IDLE, +[](gpointer data) -> gboolean {
                 Refresh(static_cast<SummitThemeColumn*>(data));
                 return G_SOURCE_REMOVE;
@@ -181,7 +192,7 @@ static void summit_theme_column_init(SummitThemeColumn* self)
     };
     // (The window's colours are known once it is in one.)
     g_signal_connect(self, "map", G_CALLBACK(+[](SummitThemeColumn* self, gpointer) {
-        if (self->state->theme && !self->state->preview)
+        if (!self->state->preview)
             Refresh(self);
     }), nullptr);
     for (const char* name : { "notify::dark", "notify::high-contrast" })
@@ -205,13 +216,14 @@ GtkWidget* NewThemeColumn()
     return GTK_WIDGET(g_object_new(summit_theme_column_get_type(), "orientation", GTK_ORIENTATION_VERTICAL, nullptr));
 }
 
-bool SetColumnTheme(GtkWidget* column, const std::optional<SpaceTheme>& theme, std::optional<bool> preview)
+bool SetColumnTheme(GtkWidget* column, const std::optional<SpaceTheme>& theme, std::optional<bool> preview, std::optional<uint32_t> tint)
 {
     auto* self = reinterpret_cast<SummitThemeColumn*>(column);
-    if (self->state->theme == theme && self->state->preview == preview)
+    if (self->state->theme == theme && self->state->preview == preview && self->state->tint == tint)
         return self->state->paint.lowered;
     self->state->theme = theme;
     self->state->preview = preview;
+    self->state->tint = tint;
     return Refresh(self);
 }
 
