@@ -1,5 +1,6 @@
 // Copy Link with Highlight and Copy as Markdown (#644): the links they copy.
 #include "core/PageLinks.h"
+#include "core/LinkPrivacy.h"
 #include <iostream>
 
 using namespace summit;
@@ -48,6 +49,20 @@ int main()
         == R"md([https://example.com/a\_b?\&lt;](https://example.com/a_b?\&lt;))md", "no double escaping in a fallback title");
     Expect(MarkdownLink(std::string("a\0b", 3), "https://example.com/")
         == "[a b](https://example.com/)", "embedded nulls cannot truncate the clipboard text");
+    const std::string original = "https://www.example.org/a?utm_source=demo&page=2#top";
+    const auto shared = linkprivacy::CopiedAddress(nullptr, original, true, false);
+    const std::string clean = "[https://www.example.org/a?page=2#top](https://www.example.org/a?page=2#top)";
+    Expect(MarkdownLink(original, shared, original) == clean, "the address in a title follows link cleaning");
+    Expect(MarkdownLink("  www.example.org/a?utm_source=demo&page=2#top  ", shared, original) == clean, "without scheme");
+    Expect(MarkdownLink("example.org/a?utm_source=demo&page=2#top", shared, original) == clean, "without www");
+    Expect(MarkdownLink("example.org/a?utm_source=demo&page=2#top/", shared, original) == clean, "a trailing slash");
+    Expect(MarkdownLink("A real title", shared, original) == "[A real title](" + shared + ")", "keep an unrelated title");
+    Expect(MarkdownLink("example.org/a?utm_source=demo&page=2#top", original, original)
+        == R"md([example.org/a?utm\_source=demo&page=2#top]()md" + original + ")", "leave a URL alone when cleaning is off");
+    const std::string user = "https://guest:pass@www.example.org/a?utm_source=demo&page=2#top";
+    const auto privateLink = linkprivacy::CopiedAddress(nullptr, user, false, true);
+    Expect(MarkdownLink(user, privateLink, user) == clean, "never copy removed user info from the title");
+    Expect(MarkdownLink(original, privateLink, user) == clean, "a display title may already omit user info");
 
     if (failures) return 1;
     std::cout << "page links: ok\n";

@@ -84,7 +84,7 @@ void BrowserWindow::CopyPageLink(uint32 what)
         return;
     }
     if (what == kCopyMarkdown) {
-        CopyToClipboard(MarkdownLink(tab->ShownTitle(), address));
+        CopyToClipboard(MarkdownLink(tab->ShownTitle(), address, tab->url));
         fStatus->SetText("Copied the page as a Markdown link.");
     } else {
         CopyToClipboard(address);

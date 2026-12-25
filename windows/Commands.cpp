@@ -330,7 +330,7 @@ bool Window::pageCommand(unsigned id)
         return true;
     case CopyMarkdown:
         if (!webPage()) return true;
-        copyText(hwnd, wide(MarkdownLink(record.title, copied(record.url))));
+        copyText(hwnd, wide(MarkdownLink(record.title, copied(record.url), record.url)));
         showToast(L"Copied the page as a Markdown link.");
         return true;
     case OtherDevicesTabs: showDeviceTabs(*this); return true;

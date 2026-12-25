@@ -2034,7 +2034,7 @@ void BrowserWindow::buildMenus()
         const auto address = tab ? browser().sharingAddress(*tab, false) : std::string();
         if (address.empty())
             return;
-        QGuiApplication::clipboard()->setText(qt(summit::MarkdownLink(tab->title(), address)));
+        QGuiApplication::clipboard()->setText(qt(summit::MarkdownLink(tab->title(), address, tab->url())));
         showStatus(QStringLiteral("Copied the page as a Markdown link"), 4000);
     }, "edit-copy");
     add(edit, QStringLiteral("F&orce Paste"), {}, [this] { forcePaste(); }, "edit-paste");

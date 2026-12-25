@@ -2408,7 +2408,7 @@ void BrowserWindow::installActions()
             const auto address = tab ? browser().sharingAddress(*tab, false) : std::string();
             if (address.empty())
                 return;
-            gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), summit::MarkdownLink(tab->title(), address).c_str());
+            gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), summit::MarkdownLink(tab->title(), address, tab->url()).c_str());
             self->toast("Copied the page as a Markdown link");
         } },
         { "copy-highlight-link", [](BrowserWindow* self, GVariant*) {

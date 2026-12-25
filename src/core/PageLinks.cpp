@@ -1,4 +1,5 @@
 #include "PageLinks.h"
+#include "Address.h"
 
 namespace summit {
 std::optional<std::string> WithTextDirective(std::string_view url, std::string_view directive)
@@ -67,10 +68,25 @@ std::string EscapeMarkdown(std::string_view text, bool label)
     }
     return result;
 }
+
+bool AddressTitle(std::string_view title, std::string_view original)
+{
+    if (title.ends_with('/')) title.remove_suffix(1);
+    if (original.ends_with('/')) original.remove_suffix(1);
+    if (title == original) return true;
+    if (original.starts_with("https://")) original.remove_prefix(8);
+    else if (original.starts_with("http://")) original.remove_prefix(7);
+    else return false;
+    return title == original || (original.starts_with("www.") && title == original.substr(4));
+}
 }
 
-std::string MarkdownLink(std::string_view title, std::string_view url)
+std::string MarkdownLink(std::string_view title, std::string_view url, std::string_view originalURL)
 {
+    auto line = OneLine(title);
+    if (!line.empty() && !originalURL.empty() && url != originalURL
+        && (AddressTitle(line, originalURL) || AddressTitle(line, DisplayAddress(originalURL))))
+        line.clear();
     constexpr char hex[] = "0123456789ABCDEF";
     std::string address;
     while (!url.empty()) {
@@ -85,7 +101,6 @@ std::string MarkdownLink(std::string_view title, std::string_view url)
         } else address += url.front();
         url.remove_prefix(separator ? separator : 1);
     }
-    const auto line = OneLine(title);
     return "[" + EscapeMarkdown(line.empty() ? address : line, true) + "](" + EscapeMarkdown(address, false) + ")";
 }
 }

@@ -84,7 +84,9 @@ on GNOME, the View menu on KDE) and in the address field's commands (#631):
   tools; Ctrl+Shift+C on Linux, where nothing else uses it.
 - **Copy as Markdown** copies `[title](address)` on one line. It escapes
   formatting in the title and keeps character references such as `&copy;`
-  literal in both the title and address. Use Command+Shift+Option+C on
+  literal in both the title and address. When a page uses its URL as the
+  title, the copied label follows the same cleaning rules as the link.
+  Use Command+Shift+Option+C on
   air/OS or Ctrl+Shift+Alt+C on Linux.
 - **Copy Link with Highlight**, also in the selection's context menu, copies
   a link that opens the page scrolled to the selected passage and

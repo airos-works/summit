@@ -215,7 +215,7 @@ private fun PageItems(browser: Browser, tab: Tab, context: Context, onDismiss: (
         add(Triple(SummitIcons.Copy, if (original) "Copy Original Address" else "Copy Clean Link") { copyAddress(url) })
       }
       if (web) add(Triple(SummitIcons.Copy, "Copy as Markdown") {
-        val link = SummitCore.markdownLink(tab.title, browser.privacy.copiedAddress(tab, tab.url))
+        val link = SummitCore.markdownLink(tab.title, browser.privacy.copiedAddress(tab, tab.url), tab.url)
         context.getSystemService(android.content.ClipboardManager::class.java)
           ?.setPrimaryClip(android.content.ClipData.newPlainText("Link", link))
       })

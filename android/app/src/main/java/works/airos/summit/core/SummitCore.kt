@@ -79,7 +79,7 @@ object SummitCore {
   @JvmStatic external fun readerProbe(library: String): String
   @JvmStatic external fun readerExtraction(readability: String, purify: String, extract: String): String
   /** Copy as Markdown (#644): "[title](url)", escaped. */
-  @JvmStatic external fun markdownLink(title: String, url: String): String
+  @JvmStatic external fun markdownLink(title: String, url: String, originalURL: String): String
   /** url with a text directive (Copy Link with Highlight), or null for one that is not a directive. */
   @JvmStatic external fun linkWithTextDirective(url: String, directive: String): String?
 

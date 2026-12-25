@@ -13,5 +13,7 @@ namespace summit {
 std::optional<std::string> WithTextDirective(std::string_view url, std::string_view directive);
 // A single Markdown link. Protect literal text and character references in
 // both positions. The encoded address stands in for a blank title.
-std::string MarkdownLink(std::string_view title, std::string_view url);
+// When the title is just the original address, use the chosen sharing
+// address for both halves so removed parameters stay removed.
+std::string MarkdownLink(std::string_view title, std::string_view url, std::string_view originalURL = {});
 }

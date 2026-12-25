@@ -385,9 +385,9 @@ SUMMIT_JNI(jlongArray, updateTabHighlight)(JNIEnv* env, jclass, jlongArray highl
 }
 
 // Copy as Markdown and Copy Link with Highlight (#644, core PageLinks.h).
-SUMMIT_JNI(jstring, markdownLink)(JNIEnv* env, jclass, jstring title, jstring url)
+SUMMIT_JNI(jstring, markdownLink)(JNIEnv* env, jclass, jstring title, jstring url, jstring originalURL)
 {
-    return ToJava(env, summit::MarkdownLink(ToString(env, title), ToString(env, url)));
+    return ToJava(env, summit::MarkdownLink(ToString(env, title), ToString(env, url), ToString(env, originalURL)));
 }
 
 SUMMIT_JNI(jstring, linkWithTextDirective)(JNIEnv* env, jclass, jstring url, jstring directive)
