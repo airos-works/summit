@@ -123,8 +123,6 @@ const elementAt = (x, y) => {
 // field keeps the files from opening in tabs: they were meant for it.
 const kTexts = ['text', 'search', 'url', 'email', 'tel', 'password', 'number'];
 const own = (element, offer) => {
-    // On one that is disabled nothing happens: the window doesn't open the files
-    // either, somebody only missed.
     if (element instanceof HTMLInputElement && element.type === 'file')
         return !offer.files ? '' : element.matches(':disabled') ? 'nothing' : 'files';
     if (!offer.text && !offer.uris)
