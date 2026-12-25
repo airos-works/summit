@@ -373,6 +373,8 @@ Extensions::~Extensions()
         sInstance = nullptr;
     if (fSyncSource)
         g_source_remove(fSyncSource);
+    if (fAnnounceSource)
+        g_source_remove(fAnnounceSource);
     if (fBlocklistSource)
         g_source_remove(fBlocklistSource);
     if (fUpdateSource)
@@ -1540,6 +1542,28 @@ void Extensions::syncTabsSoon()
     }, this, nullptr);
 }
 
+void Extensions::announcePageSoon()
+{
+    if (!fReady || fAnnounceSource)
+        return;
+    // With hundreds of tabs the engine needs seconds for each announcement
+    // (#1288), and the page would have to wait for it: there it stays idle work.
+    static constexpr size_t kMany = 100;
+    size_t tabs = 0;
+    for (const auto& window : fBrowser.windows())
+        tabs += window->tabs().size();
+    if (tabs > kMany) {
+        syncTabsSoon();
+        return;
+    }
+    fAnnounceSource = g_idle_add_full(G_PRIORITY_HIGH, [](gpointer self) -> gboolean {
+        auto* extensions = static_cast<Extensions*>(self);
+        extensions->fAnnounceSource = 0;
+        extensions->reportTabs(nullptr, nullptr, false);
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
 // Tells the engine which tabs each window has (BWebKitContext::SetBrowserWindowTabs).
 // Private windows' pages are the private session's, which the extensions
 // allowed in private browsing serve too (privateSessionCreated).
@@ -1549,6 +1573,13 @@ void Extensions::syncTabs(Window* first, Tab* moved)
         g_source_remove(fSyncSource);
         fSyncSource = 0;
     }
+    reportTabs(first, moved, true);
+}
+
+// placeholders: tabs without any page get one, which takes long with many tabs;
+// without it they are left to the next sync.
+void Extensions::reportTabs(Window* first, Tab* moved, bool placeholders)
+{
     if (!fReady)
         return;
     // Tabs without a live page are tabs too: while extensions run, such a tab
@@ -1574,7 +1605,7 @@ void Extensions::syncTabs(Window* first, Tab* moved)
         uint64_t active = 0;
         for (auto& owned : window->tabs()) {
             Tab& tab = *owned;
-            if (running)
+            if (running && placeholders)
                 fBrowser.ensurePlaceholder(tab);
             uint64_t id = pageOf(tab);
             if (!id)

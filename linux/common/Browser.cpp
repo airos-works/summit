@@ -5522,6 +5522,8 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
     scheduleBudgetCheck();
     tab.fCrashed = false;
     configurePage(tab);
+    if (fExtensions && !tab.isTor())
+        fExtensions->announcePageSoon();
     if (auto* delegate = tab.window().delegate()) {
         delegate->pageCreated(tab);
         if (tab.window().indexOf(tab))

@@ -227,6 +227,10 @@ public:
     // engine knows in another one comes before that one in any case: it sees
     // a move then, rather than a closed tab and a new one (#805).
     void syncTabs(Window* first = nullptr, Tab* moved = nullptr);
+    // A tab got a page. The engine must know its tab before the page says
+    // anything: a message of its content scripts has no sender.tab otherwise,
+    // and Dark Reader then leaves the page as it is (#1045).
+    void announcePageSoon();
     // A window went: its tabs and actions are forgotten.
     void windowClosed(Window&);
     uint64_t pageIdentifier(WebKitWebView*) const;
@@ -382,6 +386,7 @@ private:
     Window* currentWindow() const;
     uint64_t pageOf(const Tab&) const;
     bool takesPage(const Window&) const;
+    void reportTabs(Window* first, Tab* moved, bool placeholders);
     Installed* findInstalled(const std::string& identifier);
     nlohmann::json bookmarkEventsJson();
 
@@ -456,6 +461,7 @@ private:
     std::map<std::string, std::optional<nlohmann::json>> fFirefoxItems;
     std::filesystem::path fTemporary;
     guint fSyncSource = 0;
+    guint fAnnounceSource = 0;
     // Notifications shown through org.freedesktop.Notifications: their ids
     // and what they are (extension, notification).
     GDBusConnection* fBus = nullptr;
