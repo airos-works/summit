@@ -1,6 +1,6 @@
 # The engine code that needs neither WebKit nor Haiku (tests/engine): the
-# media parsers and players, encrypted media, Bluetooth and extension
-# signatures, with the sanitizers. The rest of the engine's tests need the
+# media parsers and players, encrypted media, Bluetooth, extension signatures
+# and extensions' blocking rules, with the sanitizers. The rest of the engine's tests need the
 # engine itself.
 name: Engine tests
 
@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends ninja-build ffmpeg libavformat-dev libavcodec-dev libavutil-dev \
-            libopus-dev libssl-dev libxml2-dev libbrotli-dev python3-cryptography > /dev/null
+            libopus-dev libssl-dev libxml2-dev libbrotli-dev libicu-dev ruby python3-cryptography > /dev/null
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Engine files and test media
         run: tools/ci/engine-sources.sh .cache/engine-tests

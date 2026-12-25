@@ -62,6 +62,7 @@ the iOS simulator, and `airos-tests.yml` on air/OS, in QEMU
   _WIN32`, as for file modes, not whole tests.
 - `engine-tests.yml` runs the engine tests that need neither WebKit nor Haiku
   (`tests/engine`: media parsers and players, encrypted media, Bluetooth,
-  extension signatures), with fuzz targets of their own. Keep new engine code of
+  extension signatures; with WTF alone, extensions' blocking rules), with fuzz
+  targets of their own. Keep new engine code of
   that kind free of WebKit types and add it there. The other `tests/Engine*`
   need the engine and are run by hand.

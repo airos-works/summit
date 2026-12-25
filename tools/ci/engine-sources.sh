@@ -19,6 +19,11 @@ git remote add origin "$url"
 git sparse-checkout set --no-cone \
     /Source/ThirdParty/libwebrtc/Source/third_party/libwebm/ \
     /Source/ThirdParty/libwebrtc/Source/third_party/opus/src/include/ \
+    /Source/WTF/ \
+    /Source/bmalloc/ \
+    '/Source/JavaScriptCore/yarr/*.h' \
+    /Source/JavaScriptCore/runtime/JSExportMacros.h \
+    /Source/WebCore/contentextensions/ \
     /LayoutTests/imported/w3c/web-platform-tests/media-source/mp4/test.mp4
 git fetch -q --depth 1 --filter=blob:none origin "$commit"
 git checkout -q FETCH_HEAD
@@ -34,7 +39,13 @@ git apply --whitespace=nowarn \
     --include='Source/WebCore/platform/graphics/haiku/HLSPlaylistHaiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/MPEG*ParserHaiku.*' \
     --include='Source/WebCore/platform/graphics/haiku/WebMParserHaiku.*' \
+    --include='Source/WTF/*' \
+    --include='Source/bmalloc/*' \
+    --include='Source/JavaScriptCore/yarr/*.h' \
+    --include='Source/WebCore/contentextensions/*' \
     --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionCRXHaiku.*' \
+    --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.*' \
+    --include='Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestURLFilter.*' \
     "$root/engine/patches/0001-haiku-port.patch"
 
 fetch() { # URL FILE
