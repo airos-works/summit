@@ -43699,7 +43699,7 @@ index ef1ce33c97f4d93f26e795d10d263d2acdbbf048..e6646410b8a61fc94232b197efb538da
          }
      }
 diff --git a/Source/WebCore/dom/EventDispatcher.cpp b/Source/WebCore/dom/EventDispatcher.cpp
-index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab2f60f375 100644
+index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..eb2b5cd9048703a2dfa76d76993c88d0d70f5070 100644
 --- a/Source/WebCore/dom/EventDispatcher.cpp
 +++ b/Source/WebCore/dom/EventDispatcher.cpp
 @@ -35,7 +35,15 @@
@@ -43728,7 +43728,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab
  #include <wtf/UniqueRef.h>
  #include <wtf/text/TextStream.h>
  
-@@ -65,6 +76,25 @@ void EventDispatcher::dispatchScopedEvent(Node& node, Event& event)
+@@ -65,6 +76,29 @@ void EventDispatcher::dispatchScopedEvent(Node& node, Event& event)
      ScopedEventQueue::singleton().enqueueEvent({ event, *target });
  }
  
@@ -43738,6 +43738,10 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab
 +static ClickActivation clickActivation(Node& node)
 +{
 +    if (!node.hasActivationBehavior())
++        return ClickActivation::Unclaimed;
++    // A part of a control, such as the button inside a file input: the
++    // control is what the click activates.
++    if (node.isInUserAgentShadowTree())
 +        return ClickActivation::Unclaimed;
 +    // Hidden inputs are noninteractive. Clicking one in a label still
 +    // activates the label's associated control.
@@ -43754,7 +43758,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab
  static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPath& path)
  {
      if (path.isEmpty())
-@@ -72,6 +102,15 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
+@@ -72,6 +106,15 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
  
      // Non-bubbling events call only one default event handler, the one for the target.
      Ref rootNode { *path.contextAt(0).node() };
@@ -43770,7 +43774,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab
      rootNode->defaultEventHandler(event);
  
      if (event.defaultHandled() || !event.bubbles() || event.defaultPrevented())
-@@ -83,6 +122,21 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
+@@ -83,6 +126,21 @@ static void callDefaultEventHandlersInBubblingOrder(Event& event, const EventPat
          if (eventContext.isWindowContext())
              continue;
          Ref currentNode { *eventContext.node() };
@@ -43792,7 +43796,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab
          currentNode->defaultEventHandler(event);
          if (event.defaultPrevented() || event.defaultHandled())
              return;
-@@ -213,6 +267,12 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
+@@ -213,6 +271,12 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
      Ref document = node.document();
      RefPtr protectedView { document->view() };
  
@@ -43805,7 +43809,7 @@ index 8fa86f2d22060597cce08e187f3a877ad13e3cb8..2ec72a86407a87103fd455cd0bf718ab
      auto typeInfo = eventNames().typeInfoForEvent(event.type());
      auto listenerCounts = eventListenerCounts(document, event);
  
-@@ -305,7 +365,28 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
+@@ -305,7 +369,28 @@ static void dispatchEventWithoutDebuggerDeferral(Node& node, Event& event)
          // We should research this, and remove this code if possible.
          RefPtr finalTarget = event.target();
          event.setTarget(RefPtr { EventPath::eventTargetRespectingTargetRules(node) });
