@@ -1377,6 +1377,10 @@ std::wstring shortcutFor(std::string_view id);
 std::wstring tryAgainWith(const wchar_t* words); // "Press Ctrl+R ", with the person's keys
 // The keys of a WM_KEYDOWN as core/Shortcuts.h writes them, or "".
 std::string pressedKeys(const MSG&);
+// Whether Ctrl+Alt and this key type a character in the keyboard layout in
+// use, as AltGr does (Windows takes one for the other): then it is typed, and
+// is no shortcut.
+bool typesCharacter(const MSG&);
 void copyText(HWND owner, const std::wstring&);
 // Data.rc: a file built into Summit.exe.
 std::string builtIn(const wchar_t* name);

@@ -520,9 +520,10 @@ LRESULT CALLBACK recorderProc(HWND edit, UINT message, WPARAM w, LPARAM l, UINT_
         MSG msg { edit, message, w, l };
         // Alt+F4 closes, as everywhere.
         if (recorder.read && w == VK_F4 && GetKeyState(VK_MENU) < 0) break;
-        const auto [keys, label] = recorder.read ? recorder.read(msg) : std::pair(pressedKeys(msg), std::wstring());
+        const auto [keys, label] = recorder.read ? recorder.read(msg) : std::pair(typesCharacter(msg) ? std::string() : pressedKeys(msg), std::wstring());
         if (keys.empty()) {
-            if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) SetWindowTextW(recorder.said, recorder.read ? L"A shortcut has Ctrl or Alt and another key." : L"A shortcut has Ctrl and another key.");
+            if (typesCharacter(msg)) SetWindowTextW(recorder.said, L"These keys type a character on this keyboard. Choose others.");
+            else if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) SetWindowTextW(recorder.said, recorder.read ? L"A shortcut has Ctrl or Alt and another key." : L"A shortcut has Ctrl and another key.");
             return 0;
         }
         recorder.keys = keys;

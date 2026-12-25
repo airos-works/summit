@@ -403,8 +403,7 @@ std::optional<Keys> extensionKeys(const MSG& msg)
     if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return std::nullopt;
     Keys keys;
     const bool alt = GetKeyState(VK_MENU) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
-    // AltGr types characters.
-    if (alt && ctrl && GetKeyState(VK_RMENU) < 0) return std::nullopt;
+    if (typesCharacter(msg)) return std::nullopt;
     keys.modifiers = (ctrl ? unsigned(Keys::Command) : 0) | (alt ? unsigned(Keys::Control) : 0) | (GetKeyState(VK_SHIFT) < 0 ? unsigned(Keys::Shift) : 0);
     const auto key = unsigned(msg.wParam);
     if (key >= 'A' && key <= 'Z') keys.key = key + 32;

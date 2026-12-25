@@ -987,7 +987,7 @@ bool Window::handle(MSG& msg)
     if (msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN) return false;
     bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     unsigned key = unsigned(msg.wParam), id = 0;
-    if (ctrl && GetKeyState(VK_RMENU) < 0) return false; // AltGr
+    if (typesCharacter(msg)) return false; // AltGr
     // The keys of extensions' commands; none of these is Summit's.
     if (auto* commands = app.extensions ? app.extensions->commands() : nullptr; commands && commands->pressed(*this, msg)) return true;
     if (msg.hwnd == hwnd && focusKey && !ctrl && chromeKey(key, shift)) return true;

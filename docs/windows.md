@@ -701,6 +701,8 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
   input, so a page can neither call it nor pick in the person's place. The hint floats over the page: a bar would move
   the page under the pointer. `windows/BlockElement.cpp`; the rules are `src/core/BlockElement.h`.
 * **Shortcuts → Change…** records the keys you press and says which command loses them.
+  Ctrl and Alt on the left type what AltGr types, "ń" with Ctrl+Alt+N on a Polish keyboard for example. Where they type a
+  character in the layout in use they are no shortcut of Summit or an extension, and cannot be chosen (#1302).
 * **Network → Proxy** counts for pages, in private windows too, and for sync, updates, filter lists, language files and
   live folders. A proxy that fails is an error; nothing goes out without it instead. Windows' proxy
   is the server and the exceptions of Settings → Network & internet → Proxy; a change there

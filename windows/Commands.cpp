@@ -112,6 +112,18 @@ std::wstring shortcutLabel(std::string_view keys)
 
 std::wstring shortcutFor(std::string_view id) { return shortcutLabel(shortcuts::ShortcutFor(Application::shared->profile.shortcuts, id)); }
 
+bool typesCharacter(const MSG& msg)
+{
+    if (GetKeyState(VK_CONTROL) >= 0 || GetKeyState(VK_MENU) >= 0) return false;
+    if (GetKeyState(VK_RMENU) < 0) return true;
+    BYTE state[256];
+    if (!GetKeyboardState(state)) return false;
+    // 4: an accent waiting for its letter stays as it is (Windows 10 1607).
+    wchar_t text[8];
+    const int length = ToUnicodeEx(UINT(msg.wParam), UINT(msg.lParam >> 16 & 0xff), state, text, int(std::size(text)), 4, GetKeyboardLayout(0));
+    return length < 0 || (length > 0 && text[0] >= L' ' && text[0] != 0x7f);
+}
+
 std::string pressedKeys(const MSG& msg)
 {
     const bool ctrl = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
