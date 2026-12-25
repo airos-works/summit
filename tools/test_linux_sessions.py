@@ -27,7 +27,7 @@ for path in sorted((ROOT / 'linux').rglob('*')):
             inside = False
         if MAKES.search(line) and not line.startswith('extern "C"'):
             made += inside
-            if not inside and (str(path.relative_to(ROOT)), line.strip()) not in KNOWN:
+            if not inside and (path.relative_to(ROOT).as_posix(), line.strip()) not in KNOWN:
                 failures.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
 if not made:
     failures.append('Browser::makeSession was not found')
