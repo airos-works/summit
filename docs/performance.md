@@ -1,5 +1,85 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 25 December 2026 — IndexedDB no longer waits for the disk at every commit (#886)
+
+IndexedDB is a SQLite database in the network process. WebKit opened it with a
+write-ahead log but with SQLite's strictest setting (`synchronous=FULL`), so
+every commit waited until the drive had confirmed it.
+
+It now uses `synchronous=NORMAL`: a commit is written to the log, and the log is
+flushed to the disk later.
+
+Measured on a PC with an NVMe drive, air/OS `hrev60207+4608` with the engine
+told a newer revision, and an earlier build of the change with the same setting:
+
+| | Before | Now |
+|---|---|---|
+| One small transaction, until `oncomplete` | median 6 ms | under 1 ms |
+| 60 transactions one after another | about 380 ms | 25 ms |
+
+**The trade-off.** After a power cut or a crash of the whole system, the last 5
+seconds plus the time the flush takes can be missing from what pages stored,
+although the page was told that it is stored. On a very busy or slow disk a
+flush can take many seconds, and with more than 8 databases written to at once
+some also wait for their turn: half a minute was seen. Before, a finished IndexedDB transaction was safe from that.
+Chrome (since 121), Firefox and Safari don't wait for the disk by default either.
+
+- What is missing is always the newest end; the database stays whole.
+- The log is flushed 5 seconds after the first commit that is not on the disk
+  yet, whatever the page does meanwhile (`SQLiteDatabase::LogSyncer`). At most 8
+  databases are flushed at once; with more, those that are due first go first.
+  It is also flushed when the last page
+  using the database closes it, and when the browser quits.
+- Sleep: nothing tells the engine that the machine is about to sleep. Linux and
+  Android write their file systems to the disk on the way to sleep (the kernel's
+  default), and so does air/OS. For Windows we found no documentation that says
+  so: there, losing power during sleep counts like a power cut.
+- A page that needs more asks for it: a transaction with `durability: "strict"`
+  is on the disk before the page is told that it is complete.
+- If only Summit or one of its processes ends or crashes, nothing that was
+  committed is lost.
+- localStorage keeps its setting: it is written in batches in the background, so
+  no page waits for it. Cookies, tracking statistics, push subscriptions, service workers and Summit's
+  own data (passwords, bookmarks, history, sessions) keep their setting.
+
+Tried in an air/OS virtual machine (`hrev60207+4705`) whose disk writes QEMU
+records, so that a power cut can be replayed at any point:
+
+| | Old setting | New setting |
+|---|---|---|
+| Power cuts, quiet disk (80, without "strict") | nothing lost | newest transactions lost in 37, oldest 2.3 s; none damaged, no gaps |
+| Power cuts, very busy disk (80) | nothing lost | lost in 53, oldest 4.5 s; none damaged, no gaps |
+| Power cuts with "strict" transactions (60) | - | no "strict" one lost |
+| Oldest transaction not on the disk at any moment, quiet disk | - | 5.2 s (a flush took up to 0.2 s) |
+| The same, very busy disk | - | 14.1 s (that flush took 9.1 s) |
+| 200 databases written to at once, quiet disk | - | each flushed every 5.4 s, at worst 6.7 s |
+| The same, very busy disk | - | each flushed every 16.8 s, at worst after 37 s (one flush took up to 16.5 s) |
+| Browser or all processes killed while a page writes (15 rounds each) | nothing lost | nothing lost |
+| Network process killed (15 rounds) | nothing lost | nothing lost |
+| Summit quits while a page writes (300 times) | - | no process left behind, no crash |
+
+On the other systems, without power cuts:
+
+| | Old setting | New setting |
+|---|---|---|
+| Android (x86_64 emulator): flushes in 40 s while a page writes | 1674 | 24 |
+| The same: app or process killed while a page writes (15 rounds) | - | nothing lost |
+| Windows 10 (virtual machine): one small transaction, median per run | 12-27 ms | 9-15 ms |
+| The same: quit 6 times, killed 7 times while a page writes | - | no gaps; the newest transaction was not compared |
+| KDE (test container): flushes in 16 s while a page writes | 344, of which 315 for IndexedDB | 40, of which 12 for IndexedDB |
+| GNOME and KDE (test containers): network process, browser or all processes killed while a page writes (15 rounds on each) | IndexedDB: nothing lost | IndexedDB: nothing lost |
+| The same: Summit quits while a page writes (20 times on each) | KDE: no process left behind, no crash; GNOME not tried | no process left behind, no crash |
+
+Not tried: a power cut on Linux, Android or Windows, and a phone.
+
+These rows are about IndexedDB. localStorage can lose its last half second in a
+kill, and more in a power cut, with both settings.
+
+The setting relies on `fsync()`. BFS did not keep that promise until air/OS
+`hrev60207+4686` (airos-works/haiku#363), so on air/OS the engine reads the
+system's revision. Older revisions, Haiku itself and revisions it cannot read
+keep `FULL`. Linux, Android and Windows always use the new setting.
+
 ## 25 December 2026 — JavaScript modules are not parsed again on each load (#1053)
 
 Before a module can run, the engine needs the list of what it imports and
