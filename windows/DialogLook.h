@@ -28,6 +28,12 @@ const wchar_t* iconFace();
 // when that changes while it is open. Call it in WM_INITDIALOG, and again after
 // controls were added.
 void followTheme(HWND dialog);
+// For every dialog, by themeDialog(): the button that Enter presses has the
+// accent colour, and lists and text boxes the same thin edge everywhere.
+void lookOfButtons(HWND dialog);
+void lookOfControl(HWND control);
+// What a list says while nothing is in it. The text must stay: it isn't copied.
+void setEmptyText(HWND list, const wchar_t* text);
 // A sentence in such a dialog that says what is wrong: in red.
 void markProblem(HWND text);
 

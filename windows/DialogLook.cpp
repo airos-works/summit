@@ -433,6 +433,146 @@ void followTheme(HWND dialog)
     setWindowTheme(dialog, dark ? L"DarkMode_Explorer" : nullptr);
 }
 
+namespace {
+constexpr wchar_t kEmpty[] = L"SummitEmpty";
+constexpr UINT_PTR kButtons = 24, kEdge = 25;
+
+// Not the way out of a question: "Cancel" beside a button that deletes stays plain.
+bool goesOn(HWND button)
+{
+    const int id = GetDlgCtrlID(button);
+    if (id != IDCANCEL && id != IDNO) return true;
+    const auto text = PopupMenu::plain(windowText(button));
+    return text == L"Close" || text == L"OK" || text == L"Done";
+}
+
+LRESULT CALLBACK buttonsProc(HWND dialog, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
+{
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(dialog, buttonsProc, kButtons);
+    if (message != WM_NOTIFY || reinterpret_cast<const NMHDR*>(l)->code != NM_CUSTOMDRAW) return DefSubclassProc(dialog, message, w, l);
+    const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(l);
+    const auto button = draw.hdr.hwndFrom;
+    wchar_t type[16] {};
+    if (!GetClassNameW(button, type, 16) || _wcsicmp(type, L"Button") || draw.dwDrawStage != CDDS_PREPAINT
+        || (GetWindowLongW(button, GWL_STYLE) & BS_TYPEMASK) != BS_DEFPUSHBUTTON || !IsWindowEnabled(button) || appearance().highContrast || !goesOn(button))
+        return DefSubclassProc(dialog, message, w, l);
+    const UINT dpi = GetDpiForWindow(button);
+    const auto px = [dpi](int n) { return MulDiv(n, dpi, 96); };
+    const auto back = dialogBack(darkMode()), accent = accentOn(back, GetSysColor(COLOR_HIGHLIGHT));
+    const auto shade = mix(accent, back, draw.uItemState & CDIS_SELECTED ? 20 : draw.uItemState & CDIS_HOT ? 10 : 0), ink = inkOn(shade);
+    const Painter paint { draw.hdc };
+    const auto inside = [](RECT r, int by) { return RECT { r.left + by, r.top + by, r.right - by, r.bottom - by }; };
+    paint.fill(draw.rc, back);
+    const auto cues = SendMessageW(dialog, WM_QUERYUISTATE, 0, 0);
+    if ((draw.uItemState & CDIS_FOCUS) && !(cues & UISF_HIDEFOCUS)) {
+        paint.fill(draw.rc, inkOn(back), px(5));
+        paint.fill(inside(draw.rc, px(2)), back, px(4));
+        paint.fill(inside(draw.rc, px(3)), shade, px(3));
+    } else paint.fill(inside(draw.rc, px(1)), shade, px(4));
+    const auto old = SelectObject(draw.hdc, reinterpret_cast<HFONT>(SendMessageW(button, WM_GETFONT, 0, 0)));
+    SetTextColor(draw.hdc, ink);
+    SetBkMode(draw.hdc, TRANSPARENT);
+    auto words = inside(draw.rc, px(6));
+    DrawTextW(draw.hdc, windowText(button).c_str(), -1, &words, DT_SINGLELINE | DT_VCENTER | (GetWindowLongW(button, GWL_STYLE) & BS_LEFT ? DT_LEFT : DT_CENTER)
+        | (cues & UISF_HIDEACCEL ? DT_HIDEPREFIX : 0));
+    SelectObject(draw.hdc, old);
+    return CDRF_SKIPDEFAULT;
+}
+
+bool ownDrawn(HWND list) { return GetWindowLongW(list, GWL_STYLE) & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE); }
+
+enum : DWORD_PTR { List, Text, Line };
+
+LRESULT CALLBACK edgeProc(HWND control, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR kind)
+{
+    const bool list = kind == List;
+    const auto empty = [&] { return list && !ownDrawn(control) && DefSubclassProc(control, LB_GETCOUNT, 0, 0) == 0; };
+    switch (message) {
+    case WM_NCDESTROY:
+        RemovePropW(control, kEmpty);
+        RemoveWindowSubclass(control, edgeProc, kEdge);
+        break;
+    case WM_SETFOCUS: case WM_KILLFOCUS: {
+        const auto result = DefSubclassProc(control, message, w, l);
+        RedrawWindow(control, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | (empty() ? RDW_ERASE : 0));
+        return result;
+    }
+    case LB_ADDSTRING: case LB_INSERTSTRING: {
+        // The words were where there are no lines yet.
+        const bool first = empty();
+        const auto result = DefSubclassProc(control, message, w, l);
+        if (first) InvalidateRect(control, nullptr, TRUE);
+        return result;
+    }
+    case WM_PAINT: {
+        // No focus rectangle around a line that is not there.
+        if (!empty()) break;
+        PAINTSTRUCT ps {};
+        const auto dc = BeginPaint(control, &ps);
+        RECT area {};
+        GetClientRect(control, &area);
+        const auto brush = reinterpret_cast<HBRUSH>(SendMessageW(GetParent(control), WM_CTLCOLORLISTBOX, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(control)));
+        FillRect(dc, &area, brush ? brush : GetSysColorBrush(COLOR_WINDOW));
+        if (const auto text = static_cast<const wchar_t*>(GetPropW(control, kEmpty))) {
+            if (!appearance().highContrast) SetTextColor(dc, mix(GetBkColor(dc), GetTextColor(dc), 70));
+            SetBkMode(dc, TRANSPARENT);
+            const auto old = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(control, WM_GETFONT, 0, 0)));
+            DrawTextW(dc, text, -1, &area, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            SelectObject(dc, old);
+        }
+        EndPaint(control, &ps);
+        return 0;
+    }
+    case WM_NCPAINT: {
+        const auto result = DefSubclassProc(control, message, w, l);
+        const UINT dpi = GetDpiForWindow(control);
+        const int edge = (GetWindowLongW(control, GWL_EXSTYLE) & WS_EX_CLIENTEDGE ? GetSystemMetricsForDpi(SM_CXEDGE, dpi) : 0)
+            + (GetWindowLongW(control, GWL_STYLE) & WS_BORDER ? GetSystemMetricsForDpi(SM_CXBORDER, dpi) : 0);
+        const bool dark = darkMode(), contrast = appearance().highContrast;
+        // Windows' own edge is right for one line when it is light, and in contrast themes, which show no focus on the others.
+        if (!edge || (kind == Line && (contrast || !dark)) || (contrast && GetFocus() != control)) return result;
+        const auto back = dialogBack(dark), line = GetFocus() == control ? accentOn(back, GetSysColor(COLOR_HIGHLIGHT)) : mix(back, inkOn(back), 35);
+        const bool plain = !list && (GetWindowLongW(control, GWL_STYLE) & ES_READONLY);
+        const auto dc = GetWindowDC(control);
+        RECT r {};
+        GetWindowRect(control, &r);
+        OffsetRect(&r, -r.left, -r.top);
+        const Painter paint { dc };
+        if (contrast) {
+            paint.frame(r, GetSysColor(COLOR_HIGHLIGHT), edge);
+            ReleaseDC(control, dc);
+            return result;
+        }
+        const int thin = std::clamp(MulDiv(1, dpi, 96), 1, edge);
+        if (edge > thin) paint.frame(r, plain ? back : dialogField(dark), edge);
+        paint.frame(r, line, thin);
+        ReleaseDC(control, dc);
+        return result;
+    }
+    }
+    return DefSubclassProc(control, message, w, l);
+}
+}
+
+void lookOfButtons(HWND dialog) { SetWindowSubclass(dialog, buttonsProc, kButtons, 0); }
+
+void lookOfControl(HWND control)
+{
+    wchar_t type[16] {};
+    GetClassNameW(control, type, 16);
+    const bool list = !_wcsicmp(type, L"ListBox");
+    if (!list && _wcsicmp(type, L"Edit")) return;
+    SetWindowSubclass(control, edgeProc, kEdge, list ? List : GetWindowLongW(control, GWL_STYLE) & ES_MULTILINE ? Text : Line);
+    RedrawWindow(control, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE);
+}
+
+void setEmptyText(HWND list, const wchar_t* text)
+{
+    if (GetPropW(list, kEmpty) == text) return;
+    SetPropW(list, kEmpty, const_cast<wchar_t*>(text));
+    InvalidateRect(list, nullptr, TRUE);
+}
+
 void markProblem(HWND text) { SetPropW(text, kProblem, HANDLE(1)); }
 
 HRESULT showTaskDialog(const TASKDIALOGCONFIG* config, int* button, int* radio, BOOL* checked)

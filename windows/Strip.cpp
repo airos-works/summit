@@ -230,6 +230,7 @@ void Window::paintFolder(const Painter& paint, const Colors& color, const StripI
     const RECT box { middle - half - px(4), centre - half - px(4), middle + half + px(4), centre + half + px(4) };
     if (here || hot) paint.fill(area, here ? color.bar : color.over, px(8));
     if (here) paint.fill({ area.left, area.top + px(6), area.left + px(3), area.bottom - px(6) }, color.accent, px(1));
+    if (highContrast) paint.frame(area, here ? color.accent : color.ink, px(here ? 3 : 1));
     paint.fill(box, joins ? mix(color.strip, color.accent, 35) : mix(here ? color.bar : hot ? color.over : color.strip, color.ink, 12), px(6));
     for (size_t i = 0; i < std::min<size_t>(pins.size(), 4); ++i) {
         const int x = middle + (i % 2 ? (gap + 1) / 2 : -half), y = centre + (i / 2 ? (gap + 1) / 2 : -half);
@@ -243,7 +244,11 @@ void Window::paintFolder(const Painter& paint, const Colors& color, const StripI
 
 void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem& item, Tab& shown)
 {
-    const auto color = tab() == &shown ? barColors() : usual;
+    auto color = tab() == &shown ? barColors() : usual;
+    if (highContrast && tab() == &shown) {
+        color.bar = color.over = color.accent;
+        color.ink = color.soft = color.accent = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    }
     const auto* entry = strip.Find(shown.id);
     if (!entry) return;
     const bool here = tab() == &shown, side = vertical(), narrow = side && app.profile.verticalTabsCollapsed;
@@ -270,6 +275,8 @@ void Window::paintTab(const Painter& paint, const Colors& usual, const StripItem
         if (!side && here) panel.bottom += px(8);
         paint.fill(panel, here ? color.bar : color.over, px(8));
     }
+    // Where every surface has the window's colour, only a line shows where a tab ends.
+    if (highContrast && !here && drag.join != item.key) paint.frame(area, color.ink, px(1));
     if (here) {
         if (side) paint.fill({ area.left, area.top + px(6), area.left + px(3), area.bottom - px(6) }, color.accent, px(1));
         else paint.fill({ area.left + px(10), area.top, area.right - px(10), area.top + px(2) }, color.accent);

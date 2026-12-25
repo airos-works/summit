@@ -461,6 +461,7 @@ struct WinExtensions::Impl {
     {
         auto* entry = selected();
         auto available = ready && !busy && !starting;
+        setEmptyText(GetDlgItem(manager, listID), available ? L"No extensions installed" : L"");
         bool enabled = entry && running.contains(entry->identifier);
         EnableWindow(GetDlgItem(manager, installID), available);
         EnableWindow(GetDlgItem(manager, developerID), available);
@@ -1362,7 +1363,7 @@ struct WinExtensions::Impl {
             AppendMenuW(menu, MF_STRING | (enabled ? 0 : MF_GRAYED), i + 1, list[i].label.c_str());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, list.size() + 1, keyed(L"&Manage extensions…", "extensions").c_str());
+        AppendMenuW(menu, MF_STRING, list.size() + 1, keyed(L"&Manage extensions", "extensions").c_str());
         AppendMenuW(menu, MF_STRING, list.size() + 2, L"&Chrome Web Store");
         AppendMenuW(menu, MF_STRING, list.size() + 3, L"&Firefox Add-ons");
         const size_t choice = trackAtButton(window, menu, ExtensionMenu);

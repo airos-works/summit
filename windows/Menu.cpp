@@ -1,4 +1,5 @@
 #include "Menu.h"
+#include "DialogLook.h"
 #include "MenuLook.h"
 #include "Browser.h"
 #include <algorithm>
@@ -113,6 +114,9 @@ static LRESULT CALLBACK headerProc(HWND list, UINT message, WPARAM w, LPARAM l, 
     return DefSubclassProc(list, message, w, l);
 }
 
+COLORREF dialogBack(bool dark) { return dark ? darkBack : GetSysColor(COLOR_3DFACE); }
+COLORREF dialogField(bool dark) { return dark ? darkField : GetSysColor(COLOR_WINDOW); }
+
 void themeDialog(HWND dialog, bool dark)
 {
     BOOL value = dark;
@@ -131,8 +135,10 @@ void themeDialog(HWND dialog, bool dark)
             if (dark) SetWindowSubclass(child, headerProc, 8, 0);
             else RemoveWindowSubclass(child, headerProc, 8);
         }
+        lookOfControl(child);
         return TRUE;
     }, dark);
+    lookOfButtons(dialog);
     InvalidateRect(dialog, nullptr, TRUE);
 }
 

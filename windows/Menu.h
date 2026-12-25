@@ -84,6 +84,9 @@ void setCue(HWND edit, const std::wstring& text);
 bool darkMode();
 void allowDarkMenus();
 void themeDialog(HWND dialog, bool dark);
+// What is behind such a dialog's controls, and in its lists and fields.
+COLORREF dialogBack(bool dark);
+COLORREF dialogField(bool dark);
 // WM_CTLCOLOR* for a themed dialog; 0 when the default is right.
 LRESULT dialogColor(UINT message, WPARAM, LPARAM, bool dark);
 
