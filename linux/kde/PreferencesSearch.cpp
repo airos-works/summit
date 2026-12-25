@@ -3,6 +3,7 @@
 // pages, and choosing a row goes to the setting and highlights it.
 #include "Announce.h"
 #include "BrowserWindow.h"
+#include "SettingsPages.h"
 
 #include "common/Browser.h"
 #include "core/SettingsIndex.h"
@@ -21,7 +22,6 @@
 #include <QScrollArea>
 #include <QShortcut>
 #include <QStackedWidget>
-#include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -79,10 +79,10 @@ QWidget* findRow(QWidget* page, std::string_view wanted)
     return best;
 }
 
-void goTo(QTabWidget* tabs, const settings::Setting& setting)
+void goTo(SettingsPages* pages, const settings::Setting& setting)
 {
-    tabs->setCurrentIndex(preferencesTab(std::string(settings::SectionOn(setting, settings::kKDE))));
-    auto* page = tabs->currentWidget();
+    pages->show(desktop::preferencesPage(settings::SectionOn(setting, settings::kKDE)));
+    auto* page = pages->current();
     // After the page has its layout: it may never have been shown.
     QTimer::singleShot(0, page, [page, &setting] {
         auto* row = findRow(page, settings::RowOn(setting, settings::kKDE));
@@ -108,8 +108,8 @@ void goTo(QTabWidget* tabs, const settings::Setting& setting)
 
 class Search final : public QLineEdit {
 public:
-    Search(QTabWidget* tabs, QStackedWidget* stack, QListWidget* results, QLabel* none)
-        : QLineEdit(stack->parentWidget()), fTabs(tabs), fStack(stack), fResults(results), fNone(none)
+    Search(SettingsPages* pages, QStackedWidget* stack, QListWidget* results, QLabel* none)
+        : QLineEdit(stack->parentWidget()), fPages(pages), fStack(stack), fResults(results), fNone(none)
     {
         setPlaceholderText(QStringLiteral("Search settings"));
         setAccessibleName(QStringLiteral("Search settings"));
@@ -129,11 +129,11 @@ private:
             [](const settings::Setting& setting) { return !desktop::Browser::shared().settingHidden(setting.id); });
         for (const auto& result : found) {
             auto* item = new QListWidgetItem(kde::text(result.setting->label) + QLatin1Char('\n')
-                + kde::text(settings::SectionName(settings::SectionOn(*result.setting, settings::kKDE))), fResults);
+                + kde::text(settings::SectionName(desktop::preferencesPage(settings::SectionOn(*result.setting, settings::kKDE)))), fResults);
             item->setData(Qt::UserRole, QVariant::fromValue(static_cast<void*>(const_cast<settings::Setting*>(result.setting))));
         }
         if (fResults->count()) fResults->setCurrentRow(0);
-        fStack->setCurrentWidget(typed.isEmpty() ? static_cast<QWidget*>(fTabs) : found.empty() ? static_cast<QWidget*>(fNone) : fResults);
+        fStack->setCurrentWidget(typed.isEmpty() ? static_cast<QWidget*>(fPages) : found.empty() ? static_cast<QWidget*>(fNone) : fResults);
         if (typed.isEmpty()) return;
         setAccessibleDescription(found.empty() ? QStringLiteral("No settings found") : QStringLiteral("%1 settings found").arg(found.size()));
         QAccessibleEvent changed(this, QAccessible::DescriptionChanged);
@@ -146,7 +146,7 @@ private:
         // clear() empties the list, and the item with it.
         const auto* setting = static_cast<const settings::Setting*>(item->data(Qt::UserRole).value<void*>());
         clear();
-        goTo(fTabs, *setting);
+        goTo(fPages, *setting);
     }
 
     void keyPressEvent(QKeyEvent* event) override
@@ -168,7 +168,7 @@ private:
         QLineEdit::keyPressEvent(event);
     }
 
-    QTabWidget* const fTabs;
+    SettingsPages* const fPages;
     QStackedWidget* const fStack;
     QListWidget* const fResults;
     QLabel* const fNone;
@@ -176,19 +176,13 @@ private:
 
 } // namespace
 
-int preferencesTab(const std::string& section)
-{
-    const auto name = desktop::preferencesPage(section);
-    return name == "privacy" ? 1 : name == "sites" ? 2 : name == "containers" ? 3 : name == "network" ? 4 : name == "sync" ? 5 : name == "shortcuts" ? 6 : 0;
-}
-
-void showSetting(QTabWidget* tabs, const std::string& id)
+void showSetting(SettingsPages* pages, const std::string& id)
 {
     if (const auto* setting = settings::Find(id))
-        goTo(tabs, *setting);
+        goTo(pages, *setting);
 }
 
-void addPreferencesSearch(QDialog* dialog, QVBoxLayout* layout, QTabWidget* tabs)
+QWidget* addPreferencesSearch(QDialog* dialog, QVBoxLayout* layout, SettingsPages* pages)
 {
     auto* stack = new QStackedWidget(dialog);
     auto* results = new QListWidget(stack);
@@ -197,18 +191,20 @@ void addPreferencesSearch(QDialog* dialog, QVBoxLayout* layout, QTabWidget* tabs
     results->setSpacing(2);
     auto* none = new QLabel(QStringLiteral("No settings found"), stack);
     none->setAlignment(Qt::AlignCenter);
-    stack->addWidget(tabs);
+    stack->addWidget(pages);
     stack->addWidget(results);
     stack->addWidget(none);
-    auto* search = new Search(tabs, stack, results, none);
+    auto* search = new Search(pages, stack, results, none);
     layout->addWidget(search);
     layout->addWidget(stack);
+    QWidget::setTabOrder(search, results);
     auto* find = new QShortcut(QKeySequence::Find, dialog);
     QObject::connect(find, &QShortcut::activated, search, [search] {
         search->setFocus(Qt::ShortcutFocusReason);
         search->selectAll();
     });
     search->setFocus();
+    return results;
 }
 
 } // namespace summit::kde

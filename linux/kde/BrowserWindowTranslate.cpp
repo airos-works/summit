@@ -30,7 +30,7 @@ void BrowserWindow::showTranslateText(const QString& text)
 {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("Translate — Summit"));
+    dialog->setWindowTitle(QStringLiteral("Translate"));
     dialog->resize(640, 520);
     auto* layout = new QVBoxLayout(dialog);
 

@@ -228,7 +228,7 @@ void BrowserWindow::mergeWindows()
 void BrowserWindow::tabChangeUndone()
 {
     // The message's Undo link would do nothing more.
-    if (m_notice->text().contains(QLatin1String("summit:undo")))
+    if (!m_noticeUndo && m_notice->text().contains(QLatin1String("summit:undo")))
         m_notice->hide();
 }
 

@@ -39,7 +39,7 @@ void BrowserWindow::showDeviceTabs()
     }
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("Tabs from Other Devices — Summit"));
+    dialog->setWindowTitle(QStringLiteral("Tabs from Other Devices"));
     dialog->resize(560, 480);
     auto* layout = new QVBoxLayout(dialog);
     auto* search = new QLineEdit(dialog);

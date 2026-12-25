@@ -330,7 +330,7 @@ void BrowserWindow::fillSpaceMenu(QMenu* menu, const std::string& id)
     earlier->setEnabled(spaces.front().id != entry.id);
     later->setEnabled(spaces.back().id != entry.id);
     menu->addSeparator();
-    menu->addAction(QStringLiteral("Delete Space"), this, [id] { browser().removeSpace(id); })->setEnabled(spaces.size() > 1);
+    menu->addAction(QStringLiteral("Delete Space"), this, [this, id] { browser().deleteSpace(*m_model, id); })->setEnabled(spaces.size() > 1);
 }
 
 // View › Spaces: the spaces, Next and Previous Space (whose actions stay,

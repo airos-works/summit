@@ -231,8 +231,9 @@ void BrowserWindow::showTweaksPanel()
     auto* buttons = new QHBoxLayout;
     auto* reset = new QPushButton(QStringLiteral("Reset Site"), panel);
     reset->setEnabled(saved);
-    connect(reset, &QPushButton::clicked, panel, [change, panel] {
-        change([](summit::PageTweak& tweak) { tweak = { }; });
+    connect(reset, &QPushButton::clicked, panel, [this, panel] {
+        if (Tab* tab = m_model ? m_model->find(m_tweaksTab) : nullptr)
+            browser().look().resetTweak(*tab);
         panel->close();
     });
     auto* apply = new QPushButton(QStringLiteral("Apply CSS"), panel);

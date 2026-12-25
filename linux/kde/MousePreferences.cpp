@@ -59,7 +59,7 @@ void ShowGestures(QWidget* parent)
             mouse::CommandForStrokes(settings, strokes),
             [strokes](const std::string& id) { mouse::SetStrokes(Browser::shared().profile().mouse, strokes, id); }, gestures);
     column->addWidget(gestures);
-    auto* buttons = new QGroupBox(QStringLiteral("Extra buttons"), page);
+    auto* buttons = new QGroupBox(QStringLiteral("Extra Buttons"), page);
     form = new QFormLayout(buttons);
     for (int button = 4; button <= mouse::kLastButton; ++button)
         AddCommand(form, QStringLiteral("Button %1%2:").arg(button).arg(button == 4 ? QStringLiteral(" (back)") : button == 5 ? QStringLiteral(" (forward)") : QString()),

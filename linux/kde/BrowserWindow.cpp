@@ -26,6 +26,7 @@
 #include <QPlainTextEdit>
 #include <QSplitter>
 #include <QScrollArea>
+#include <QSettings>
 #include <QGridLayout>
 #include <QListWidgetItem>
 #include <QWheelEvent>
@@ -376,7 +377,7 @@ private:
     bool m_dragging = false;
 };
 
-// A pinned tab in the sidebar's grid (Arc's favourites): its site's icon on a
+// A pinned tab in the sidebar's grid: its site's icon on a
 // rounded tile, highlighted while selected (checked), its audio state as a
 // badge (which mutes or unmutes it).
 class PinnedTile final : public QToolButton {
@@ -981,7 +982,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_otrButton->setAutoRaise(true);
     m_otrButton->setPopupMode(QToolButton::InstantPopup);
     m_otrButton->setMenu(new QMenu(m_otrButton));
-    m_otrButton->setStyleSheet(QStringLiteral("QToolButton { color: #8e44ad; font-weight: bold; }"));
+    m_otrButton->setStyleSheet(QStringLiteral("QToolButton { color: palette(highlight); font-weight: bold; }"));
     m_otrAction = m_toolbar->addWidget(m_otrButton);
     m_otrAction->setVisible(false);
     // The VPN button (#333).
@@ -1052,7 +1053,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         "QToolBar#tabStrip { border: none; padding: 0; background: rgba(99, 130, 150, 32); }"
         "QToolBar#tabStrip > QWidget > QToolButton { border: none; border-radius: 7px; padding: 7px; }"
         "QToolButton:hover, QToolButton:focus { background: rgba(99, 130, 150, 40); }"));
-    // The vertical tabs' sidebar (Arc's layout), left of the pages: a fixed
+    // The vertical tabs' sidebar, left of the pages: a fixed
     // header, then the pinned tabs' tiles, the bookmarks bar's items, a
     // divider and the other tabs, which scroll together.
     m_tabSidebar = new TabSidebar(central);
@@ -1192,7 +1193,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         if (link != QLatin1String("summit:undo"))
             return;
         m_notice->hide();
-        m_model->undoClose();
+        if (const auto undo = std::exchange(m_noticeUndo, {}))
+            undo();
+        else
+            m_model->undoClose();
     });
     layout->addWidget(m_notice);
     m_blockingNotice = new QLabel(central);
@@ -1518,15 +1522,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     auto* menu = new QMenu(menuButton);
     menu->addActions(menuBar()->actions());
     menu->addSeparator();
-    auto* showBar = menu->addAction(QStringLiteral("Show Menu Bar"));
-    showBar->setCheckable(true);
-    showBar->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
-    addAction(showBar);
-    connect(showBar, &QAction::toggled, this, [this](bool shown) {
-        menuBar()->setProperty("showMenuBar", shown);
-        menuBar()->setVisible(shown && !m_fullscreenPage && (!m_model || m_model->chromeShown().top));
-    });
-    menuBar()->hide();
+    menu->addAction(m_showMenuBar);
+    menuBar()->setVisible(menuBarWanted());
     menuButton->setMenu(menu);
     auto* openMenu = new QAction(this);
     openMenu->setShortcut(QKeySequence(Qt::Key_F10));
@@ -1856,6 +1853,12 @@ void BrowserWindow::buildActions()
     }
 }
 
+// What only this interface has, beside the profile's settings.
+static QSettings shellSettings()
+{
+    return QSettings(qt((browser().configDirectory() / "kde.conf").string()), QSettings::IniFormat);
+}
+
 void BrowserWindow::buildMenus()
 {
     auto add = [this](QMenu* menu, const QString& text, QList<QKeySequence> keys, auto function, const char* icon = nullptr) {
@@ -1871,7 +1874,7 @@ void BrowserWindow::buildMenus()
     // Containers (#528): none in private and Tor windows.
     // Filled again as extensions change them (containersChanged).
     if (!m_model->isPrivate()) {
-        m_containersMenu = file->addMenu(QStringLiteral("New &Container Tab"));
+        m_containersMenu = file->addMenu(QStringLiteral("New Container Ta&b"));
         containersChanged();
     }
     add(file, QStringLiteral("&New Window"), { QKeySequence(Qt::CTRL | Qt::Key_N) }, [] {
@@ -1886,17 +1889,17 @@ void BrowserWindow::buildMenus()
         window->show();
     }, "view-private");
     // Private windows with Tor (#556).
-    add(file, QStringLiteral("New Private Window with &Tor"), { QKeySequence(Qt::SHIFT | Qt::ALT | Qt::Key_N) }, [] {
+    add(file, QStringLiteral("New Pri&vate Window with Tor"), { QKeySequence(Qt::SHIFT | Qt::ALT | Qt::Key_N) }, [] {
         auto* window = new BrowserWindow(true, true);
         window->window().newTab();
         window->show();
     }, "security-high");
     if (!m_model->isTor())
         // For a quick search: a blank page, the address field ready.
-        add(file, QStringLiteral("New &Small Window"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_N) },
+        add(file, QStringLiteral("New S&mall Window"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_N) },
             [this] { browser().openSmallWindow("about:blank", m_model->isPrivate(), 0); }, "window-new");
     if (m_model->isTor()) {
-        add(file, QStringLiteral("New Tor &Connection for This Site"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U) }, [this] {
+        add(file, QStringLiteral("New Tor Connection &for This Site"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U) }, [this] {
             if (auto* tab = selectedTab())
                 browser().newTorConnection(*tab);
         }, "view-refresh");
@@ -1904,7 +1907,7 @@ void BrowserWindow::buildMenus()
     file->addSeparator();
     add(file, QStringLiteral("&Open File…"), { QKeySequence::Open }, [this] { browser().openFileIn(*m_model); }, "document-open");
     add(file, QStringLiteral("Open &Location"), { QKeySequence(Qt::CTRL | Qt::Key_L), QKeySequence(Qt::ALT | Qt::Key_D), QKeySequence(Qt::Key_F6) },
-        [this] { focusAddressField(); });
+        [this] { focusAddressField(); }, "go-jump-locationbar");
     m_reopenTab = add(file, QStringLiteral("&Reopen Closed Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T) }, [this] {
         // The newest closed tab or window.
         if (auto closed = browser().takeClosed(0))
@@ -1912,7 +1915,7 @@ void BrowserWindow::buildMenus()
     }, "edit-undo");
     file->addSeparator();
     add(file, QStringLiteral("&Save Page As…"), { QKeySequence::Save }, [this] { browser().savePageIn(*m_model); }, "document-save-as");
-    add(file, QStringLiteral("&Print…"), { QKeySequence::Print }, [this] {
+    add(file, QStringLiteral("Pr&int…"), { QKeySequence::Print }, [this] {
         if (auto* tab = selectedTab())
             printTab(*tab, 0);
     }, "document-print");
@@ -1925,13 +1928,13 @@ void BrowserWindow::buildMenus()
         if (auto* tab = selectedTab())
             browser().sharePage(*tab);
     }, "document-share");
-    add(file, QStringLiteral("E-&mail Page Address"), {}, [this] {
+    add(file, QStringLiteral("&E-mail Page Address"), {}, [this] {
         if (auto* tab = selectedTab())
             browser().emailPage(*tab);
     }, "mail-message-new");
     // This page to another device (#725).
     if (!m_model->isPrivate()) {
-        auto* send = file->addMenu(QStringLiteral("&Send to Device"));
+        auto* send = file->addMenu(QStringLiteral("Send to Device"));
         send->menuAction()->setVisible(false);
         connect(file, &QMenu::aboutToShow, this, [this, send] {
             send->clear();
@@ -1950,8 +1953,8 @@ void BrowserWindow::buildMenus()
     }, "internet-web-browser");
     m_openInBrowser->setVisible(false);
     file->addSeparator();
-    add(file, QStringLiteral("&Import from Another Browser…"), {}, [this] { showImport(); }, "document-import");
-    add(file, QStringLiteral("&Export Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
+    add(file, QStringLiteral("Import from Another Browser…"), {}, [this] { showImport(); }, "document-import");
+    add(file, QStringLiteral("E&xport Bookmarks…"), {}, [this] { browser().exportBookmarksIn(*m_model); }, "document-export");
     file->addSeparator();
     // Profiles (#157): each opens a window of its own Summit.
     auto* profiles = file->addMenu(QIcon::fromTheme(QStringLiteral("system-users")), QStringLiteral("Pro&files"));
@@ -1987,7 +1990,7 @@ void BrowserWindow::buildMenus()
     });
     m_mergeWindows = add(file, QStringLiteral("Mer&ge All Windows"), {}, [this] { mergeWindows(); }, "window-duplicate");
     // As air/OS's Window menu (#430).
-    add(file, QStringLiteral("&Lock Private Windows"), {}, [] { browser().lockPrivateWindows(); }, "object-locked");
+    add(file, QStringLiteral("Loc&k Private Windows"), {}, [] { browser().lockPrivateWindows(); }, "object-locked");
     m_muteSite = new QAction(QStringLiteral("Mute Site"), this);
     connect(m_muteSite, &QAction::triggered, this, [this] {
         if (auto* tab = selectedTab())
@@ -2014,8 +2017,8 @@ void BrowserWindow::buildMenus()
     addTabEditMenu(edit);
     add(edit, QStringLiteral("&Find…"), { QKeySequence::Find, QKeySequence(Qt::Key_Slash) }, [this] { showFindBar(true); }, "edit-find");
     add(edit, QStringLiteral("Find and &Replace…"), {}, [this] { showReplaceBar(true); }, "edit-find-replace");
-    add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); });
-    add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); });
+    add(edit, QStringLiteral("Find &Next"), { QKeySequence::FindNext }, [this] { find(true, true); }, "go-down-search");
+    add(edit, QStringLiteral("Find Pre&vious"), { QKeySequence::FindPrevious }, [this] { find(false, true); }, "go-up-search");
     add(edit, QStringLiteral("&Use Selection for Find"), {}, [this] {
         if (auto* tab = selectedTab())
             browser().selectionForFind(*tab, [window = QPointer<BrowserWindow>(this)](const std::string& text) {
@@ -2040,10 +2043,12 @@ void BrowserWindow::buildMenus()
     // Not Ctrl+Shift+L: Bitwarden fills a login with it (#1045).
     add(edit, QStringLiteral("Copy &Clean Link"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::ALT | Qt::Key_L) }, [this] {
         // The page's address without its tracking parameters (#324).
-        if (auto* tab = selectedTab(); tab && !tab->url().empty())
+        if (auto* tab = selectedTab(); tab && !tab->url().empty()) {
             QGuiApplication::clipboard()->setText(qt(browser().protections().cleanForSharing(tab->url())));
-    }, "edit-copy");
-    add(edit, QStringLiteral("Copy Link with &Highlight"), {}, [this] { copyLinkWithHighlight(); }, "edit-copy");
+            showStatus(QStringLiteral("Copied a clean link to the page"), 4000);
+        }
+    }, "edit-copy-path");
+    add(edit, QStringLiteral("Copy Link with &Highlight"), {}, [this] { copyLinkWithHighlight(); }, "draw-highlight");
     add(edit, QStringLiteral("Copy as &Markdown"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::ALT | Qt::Key_C) }, [this] {
         auto* tab = selectedTab();
         const auto address = tab ? browser().sharingAddress(*tab, false) : std::string();
@@ -2051,7 +2056,7 @@ void BrowserWindow::buildMenus()
             return;
         QGuiApplication::clipboard()->setText(qt(summit::MarkdownLink(tab->title(), address, tab->url())));
         showStatus(QStringLiteral("Copied the page as a Markdown link"), 4000);
-    }, "edit-copy");
+    }, "text-markdown");
     add(edit, QStringLiteral("F&orce Paste"), {}, [this] { forcePaste(); }, "edit-paste");
     // As air/OS's Edit › Speech.
     edit->addSeparator();
@@ -2101,7 +2106,7 @@ void BrowserWindow::buildMenus()
         const auto key = m_reload->shortcut().toString(QKeySequence::NativeText);
         reload->setText(key.isEmpty() ? QStringLiteral("&Reload") : QStringLiteral("&Reload\t") + key);
     });
-    add(view, QStringLiteral("Reload Ignoring Cache"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), QKeySequence(Qt::SHIFT | Qt::Key_F5) }, [this] {
+    add(view, QStringLiteral("Reload Ignorin&g Cache"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R), QKeySequence(Qt::SHIFT | Qt::Key_F5) }, [this] {
         if (auto* tab = selectedTab())
             browser().reload(*tab, true);
     });
@@ -2120,11 +2125,11 @@ void BrowserWindow::buildMenus()
     });
     m_bookmarksBarToggle->setCheckable(true);
     m_bookmarksBarToggle->setChecked(browser().bookmarksBarShown());
-    m_verticalTabs = add(view, QStringLiteral("Vertical Tabs"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V) }, [] {
+    m_verticalTabs = add(view, QStringLiteral("&Vertical Tabs"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V) }, [] {
         browser().setVerticalTabs(!browser().profile().verticalTabs);
     });
     m_verticalTabs->setCheckable(true);
-    m_collapseTabs = add(view, QStringLiteral("Collapse Sidebar"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B) }, [] {
+    m_collapseTabs = add(view, QStringLiteral("Collaps&e Sidebar"), { QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B) }, [] {
         browser().setVerticalTabsCollapsed(!browser().profile().verticalTabsCollapsed);
     });
     m_collapseButton->setDefaultAction(m_collapseTabs);
@@ -2139,7 +2144,7 @@ void BrowserWindow::buildMenus()
         m_focusMode->setChecked(m_model->focusMode());
     });
     m_focusMode->setCheckable(true);
-    auto* site = new QMenu(QStringLiteral("This S&ite"), view);
+    auto* site = new QMenu(QStringLiteral("T&his Site"), view);
     // This site's look (#637), as the toolbar's paintbrush.
     add(site, QStringLiteral("Page &Tweaks…"), {}, [this] { showTweaksPanel(); }, "draw-brush");
     // Hardened mode for the selected page's site (#456), checked as the
@@ -2162,7 +2167,7 @@ void BrowserWindow::buildMenus()
     connect(m_previousSpace, &QAction::triggered, this, [this] { m_model->switchSpace(-1); });
     addAction(m_nextSpace);
     addAction(m_previousSpace);
-    m_spacesMenu = view->addMenu(QStringLiteral("Sp&aces"));
+    m_spacesMenu = view->addMenu(QStringLiteral("Spa&ces"));
     connect(m_spacesMenu, &QMenu::aboutToShow, this, [this] { spacesMenuOpens(); });
     // Tab tiling (#336).
     {
@@ -2210,7 +2215,7 @@ void BrowserWindow::buildMenus()
     }
     // View › Sidebar, as air/OS's: the extensions' sidebars (#389).
     {
-        auto* sidebar = view->addMenu(QStringLiteral("Side&bar"));
+        auto* sidebar = view->addMenu(QStringLiteral("Si&debar"));
         connect(sidebar, &QMenu::aboutToShow, this, [this, sidebar] {
             sidebar->clear();
             auto& extensions = browser().extensions();
@@ -2234,7 +2239,7 @@ void BrowserWindow::buildMenus()
         });
     }
     if (!m_model->isPrivate())
-        add(view, QStringLiteral("New Li&ve Folder…"), {}, [this] { editLiveFolder({}); });
+        add(view, QStringLiteral("New &Live Folder…"), {}, [this] { editLiveFolder({}); });
     view->addSeparator();
     view->addAction(m_reader);
     // The page's largest video (as air/OS's View menu).
@@ -2246,7 +2251,7 @@ void BrowserWindow::buildMenus()
     view->addMenu(site);
     // Accessibility aids, as air/OS's View menu (Browser::setAid).
     {
-        auto* aids = view->addMenu(QStringLiteral("Accessi&bility"));
+        auto* aids = view->addMenu(QStringLiteral("Accessibilit&y"));
         using Aid = summit::desktop::Browser::Aid;
         const std::pair<const char*, Aid> entries[] = { { "&Caret Browsing", Aid::CaretBrowsing }, { "&Zoom Text Only", Aid::ZoomTextOnly },
             { "&Reduce Motion", Aid::ReduceMotion }, { "Increase &Contrast", Aid::IncreaseContrast }, { "&Override Page Colours", Aid::OverrideColors } };
@@ -2265,7 +2270,7 @@ void BrowserWindow::buildMenus()
     go->addAction(m_back);
     go->addAction(m_forward);
     add(go, QStringLiteral("&Home"), { QKeySequence(Qt::ALT | Qt::Key_Home) }, [this] { m_model->go(browser().homeUrl()); }, "go-home");
-    add(go, QStringLiteral("Show &History"), { QKeySequence(Qt::CTRL | Qt::Key_H) }, [this] {
+    add(go, QStringLiteral("Show Histor&y"), { QKeySequence(Qt::CTRL | Qt::Key_H) }, [this] {
         browser().pages().show(*m_model, summit::kHistoryPage);
     }, "view-history");
     // Other devices' tabs (#725).
@@ -2299,12 +2304,12 @@ void BrowserWindow::buildMenus()
         browser().feeds().show(*m_model);
     }, "application-rss+xml");
     go->addSeparator();
-    add(go, QStringLiteral("Next Tab"), { QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) }, [this] {
+    add(go, QStringLiteral("&Next Tab"), { QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) }, [this] {
         m_model->selectBeside(1);
-    });
-    add(go, QStringLiteral("Previous Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp) }, [this] {
+    }, "go-next-view-page");
+    add(go, QStringLiteral("&Previous Tab"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageUp) }, [this] {
         m_model->selectBeside(-1);
-    });
+    }, "go-previous-view-page");
     for (int i = 1; i <= 9; ++i) {
         auto* action = new QAction(this);
         action->setShortcuts({ QKeySequence(Qt::ALT | (Qt::Key_0 + i)), QKeySequence(Qt::CTRL | (Qt::Key_0 + i)) });
@@ -2361,10 +2366,10 @@ void BrowserWindow::buildMenus()
     // A placeholder so the menu has an arrow before it is first shown.
     readingList->addAction(QStringLiteral("Show Reading List"));
     bookmarks->addSeparator();
-    connect(bookmarks, &QMenu::aboutToShow, this, [this, bookmarks] {
+    connect(bookmarks, &QMenu::aboutToShow, this, [this, bookmarks, kept = bookmarks->actions().size()] {
         // The bookmarks, newest at the end, as the profile keeps them.
         const auto actions = bookmarks->actions();
-        for (int i = 8; i < actions.size(); ++i) {
+        for (auto i = kept; i < actions.size(); ++i) {
             bookmarks->removeAction(actions[i]);
             delete actions[i];
         }
@@ -2400,7 +2405,7 @@ void BrowserWindow::buildMenus()
             browser().translation().translatePage(*tab);
     }, "languages");
     add(tools, QStringLiteral("Translate Te&xt…"), {}, [this] { showTranslateText(); }, "languages");
-    add(tools, QStringLiteral("Add &Search Engine…"), {}, [this] { addSearchEngine(); }, "edit-find");
+    add(tools, QStringLiteral("Add Searc&h Engine…"), {}, [this] { addSearchEngine(); }, "edit-find");
     tools->addSeparator();
     m_viewSource = add(tools, QStringLiteral("View Page &Source"), { QKeySequence(Qt::CTRL | Qt::Key_U) }, [this] {
         if (auto* tab = selectedTab()) {
@@ -2426,6 +2431,19 @@ void BrowserWindow::buildMenus()
     }, "smartphone");
 
     auto* settings = menuBar()->addMenu(QStringLiteral("&Settings"));
+    // Remembered, for every window.
+    m_showMenuBar = add(settings, QStringLiteral("Show &Menubar"), { QKeySequence(Qt::CTRL | Qt::Key_M) }, [](bool shown) {
+        shellSettings().setValue(QStringLiteral("ShowMenubar"), shown);
+        for (auto* widget : QApplication::topLevelWidgets())
+            if (auto* window = dynamic_cast<BrowserWindow*>(widget)) {
+                window->m_showMenuBar->setChecked(shown);
+                window->showChromeParts();
+            }
+    });
+    m_showMenuBar->setCheckable(true);
+    m_showMenuBar->setChecked(shellSettings().value(QStringLiteral("ShowMenubar"), false).toBool());
+    settings->addSeparator();
+    add(settings, QStringLiteral("Configure &Keyboard Shortcuts…"), {}, [this] { showPreferences(this, "shortcuts"); }, "configure-shortcuts");
     add(settings, QStringLiteral("Configure &Summit…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Comma) }, [this] { showPreferences(this); }, "configure");
 
     auto* help = menuBar()->addMenu(QStringLiteral("&Help"));
@@ -2434,7 +2452,7 @@ void BrowserWindow::buildMenus()
     add(help, QStringLiteral("&Keyboard Shortcuts"), { QKeySequence(Qt::CTRL | Qt::Key_Question), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Slash) }, [this] {
         auto* dialog = new QDialog(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle(QStringLiteral("Keyboard Shortcuts — Summit"));
+        dialog->setWindowTitle(QStringLiteral("Keyboard Shortcuts"));
         auto* layout = new QVBoxLayout(dialog);
         auto* tree = new QTreeWidget(dialog);
         tree->setColumnCount(2);
@@ -2473,14 +2491,20 @@ void BrowserWindow::buildMenus()
     add(help, QStringLiteral("Run &Setup Again…"), {}, [this] { showFirstRun(false); }, "preferences-system");
     // As air/OS's: the outcome in the window, up to date too.
     add(help, QStringLiteral("Check for &Updates…"), {}, [this] { browser().checkForUpdates(true, m_model); }, "system-software-update");
+    help->addSeparator();
+    add(help, QStringLiteral("Report &Bug…"), {}, [this] { m_model->newTab("https://github.com/airos-works/summit/issues"); }, "tools-report-bug");
+    help->addSeparator();
     add(help, QStringLiteral("&About Summit"), {}, [this] {
         QMessageBox::about(this, QStringLiteral("About Summit"),
             QStringLiteral("<h3>Summit %1</h3><p>A fast, private web browser.</p><p>WebKit %2.%3.%4</p>"
-                           "<p><a href=\"https://summitbrowser.works\">summitbrowser.works</a></p>")
+                           "<p><a href=\"https://summitbrowser.works\">summitbrowser.works</a></p>"
+                           "<p>Summit is free software under the MIT License. WebKit has the LGPL 2.1 and BSD licenses. "
+                           "Qt %5 has the LGPL 3.</p>")
                 .arg(QStringLiteral(SUMMIT_VERSION))
                 .arg(webkit_get_major_version())
                 .arg(webkit_get_minor_version())
-                .arg(webkit_get_micro_version()));
+                .arg(webkit_get_micro_version())
+                .arg(QString::fromLatin1(qVersion())));
     }, "help-about");
     // The keys the user gave commands (#642).
     applyShortcuts();
@@ -2558,7 +2582,7 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     dialog->setWindowTitle(QStringLiteral("Block Element"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     auto* layout = new QVBoxLayout(dialog);
-    auto* text = new QLabel(QStringLiteral("Choose a rule for what you picked, or edit it. It goes to My filters (Settings › Preferences › Privacy)."), dialog);
+    auto* text = new QLabel(QStringLiteral("Choose a rule for what you picked, or edit it. It goes to My filters (Settings › Configure Summit › Privacy)."), dialog);
     text->setWordWrap(true);
     layout->addWidget(text);
     auto* list = new QListWidget(dialog);
@@ -2572,7 +2596,7 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
     auto* rule = new QLineEdit(rules.isEmpty() ? qt(request.host + "##") : rules.front(), dialog);
     layout->addWidget(rule);
     auto* row = new QHBoxLayout;
-    auto* note = new QLabel(qt(ElementPicker::idleNote()), dialog);
+    auto* note = new QLabel(qt(browser().nameSettings(ElementPicker::idleNote())), dialog);
     note->setWordWrap(true);
     auto* preview = new QPushButton(QStringLiteral("Preview"), dialog);
     preview->setCheckable(true);
@@ -2598,7 +2622,7 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
                                          : QStringLiteral("Hides %1 on this page.").arg(count == 1 ? QStringLiteral("1 element") : QStringLiteral("%1 elements").arg(count)));
         });
         if (!on)
-            noteGuard->setText(qt(ElementPicker::idleNote()));
+            noteGuard->setText(qt(browser().nameSettings(ElementPicker::idleNote())));
     };
     connect(list, &QListWidget::currentItemChanged, dialog, [rule](QListWidgetItem* item) {
         if (item)
@@ -2612,7 +2636,7 @@ void BrowserWindow::showBlockElement(const summit::desktop::ElementPicker::Reque
         else if (preview->isChecked())
             showPreview();
         else
-            note->setText(qt(ElementPicker::idleNote()));
+            note->setText(qt(browser().nameSettings(ElementPicker::idleNote())));
     });
     connect(preview, &QPushButton::toggled, dialog, [showPreview](bool) { showPreview(); });
     connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
@@ -2959,7 +2983,7 @@ void BrowserWindow::updateCapture()
         m_captureButton->setText(QString::fromLatin1(firstLabel));
         // The word where the theme has no such icon.
         m_captureButton->setToolButtonStyle(themed.isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
-        m_captureButton->setStyleSheet(active ? QStringLiteral("QToolButton { color: #c01c28; }") : QString());
+        m_captureButton->setStyleSheet(active ? QStringLiteral("QToolButton { color: #da4453; }") : QString());
         m_captureButton->setToolTip(tip);
     }
 }
@@ -3736,7 +3760,7 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
             } else {
                 const auto* command = summit::commands::Find(found.command);
                 const bool settings = command && summit::commands::OpensPreferences(*command);
-                auto* item = addItem(qt(found.title), settings ? QStringLiteral("Preferences") : qt(found.label), trimmed,
+                auto* item = addItem(qt(found.title), settings ? QStringLiteral("Configure Summit") : qt(found.label), trimmed,
                     settings ? "configure" : "system-run", found.preferred ? calculated : at);
                 ++at;
                 item->setData(Qt::UserRole + 3, qt(found.command));
@@ -4010,7 +4034,7 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     close->setAutoRaise(true);
     close->setFixedSize(24, 22);
     close->setIconSize(QSize(13, 13));
-    close->setIcon(navigationIcon(NavigationIcon::Stop));
+    close->setIcon(navigationIcon(NavigationIcon::Close));
     close->setAccessibleName(QStringLiteral("Close Tab"));
     close->setToolTip(close->accessibleName());
     close->setFocusPolicy(Qt::NoFocus);
@@ -4624,7 +4648,7 @@ void BrowserWindow::updateTabLayout()
     const bool compact = vertical && browser().profile().verticalTabsCollapsed;
     m_verticalTabs->setChecked(vertical);
     m_collapseTabs->setEnabled(vertical);
-    m_collapseTabs->setText(compact ? QStringLiteral("Expand Sidebar") : QStringLiteral("Collapse Sidebar"));
+    m_collapseTabs->setText(compact ? QStringLiteral("&Expand Sidebar") : QStringLiteral("Collaps&e Sidebar"));
     m_collapseTabs->setIcon(SidebarIcon(palette().color(QPalette::WindowText)));
     m_collapseButton->setToolTip(m_collapseTabs->text());
     m_collapseButton->setAccessibleName(m_collapseTabs->text());
@@ -5543,12 +5567,17 @@ bool BrowserWindow::showOptionMenu(Tab& tab, WebKitOptionMenu* menu, const WebKi
 void BrowserWindow::notice(const std::string& text)
 {
     if (!text.empty())
-        showNotice(qt(text));
+        showNotice(qt(browser().nameSettings(text)));
 }
 
 void BrowserWindow::offerUndoClose(const std::string& text)
 {
     showUndoNotice(qt(text));
+}
+
+void BrowserWindow::offerUndo(const std::string& text, std::function<void()> undo)
+{
+    showUndoNotice(qt(text), std::move(undo));
 }
 
 void BrowserWindow::showLinkPreview(Tab& preview)

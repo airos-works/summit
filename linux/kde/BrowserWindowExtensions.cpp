@@ -234,11 +234,13 @@ void BrowserWindow::showNotice(const QString& text)
     m_noticeTimer->start(6000);
 }
 
-void BrowserWindow::showUndoNotice(const QString& text)
+void BrowserWindow::showUndoNotice(const QString& text, std::function<void()> undo)
 {
-    // Its Undo link: the window's undoClose (connected where m_notice is made).
+    // Its Undo link: undo, or the window's undoClose (connected where m_notice
+    // is made).
+    m_noticeUndo = std::move(undo);
     m_notice->setTextFormat(Qt::RichText);
-    m_notice->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
+    m_notice->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
     m_notice->setText(text.toHtmlEscaped() + QStringLiteral(" &nbsp;<a href=\"summit:undo\">Undo</a>"));
     m_notice->show();
     announce(this, text);
@@ -546,7 +548,7 @@ void BrowserWindow::showExtensions()
     switches->addStretch(1);
     layout->addLayout(switches);
 
-    auto* siteBox = new QGroupBox(QStringLiteral("Site access"), dialog);
+    auto* siteBox = new QGroupBox(QStringLiteral("Site Access"), dialog);
     siteBox->setObjectName(QStringLiteral("siteAccess"));
     auto* siteLayout = new QVBoxLayout(siteBox);
     auto* modeRow = new QHBoxLayout;

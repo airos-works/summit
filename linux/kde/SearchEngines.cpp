@@ -133,13 +133,13 @@ QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing)
         suggest->setAccessibleDescription(note);
     };
 
-    auto* group = new QGroupBox(QStringLiteral("Your search engines"), dialog);
+    auto* group = new QGroupBox(QStringLiteral("Your Search Engines"), dialog);
     auto* layout = new QVBoxLayout(group);
     auto* note = new QLabel(QStringLiteral("Type a site's address or an engine's keyword in the address field and press Tab to search only there."), group);
     note->setWordWrap(true);
     layout->addWidget(note);
     auto* list = new QTreeWidget(group);
-    list->setAccessibleName(QStringLiteral("Your search engines"));
+    list->setAccessibleName(QStringLiteral("Your Search Engines"));
     list->setHeaderLabels({ QStringLiteral("Name"), QStringLiteral("Keyword"), QStringLiteral("Address") });
     list->setRootIsDecorated(false);
     list->setMinimumHeight(110);

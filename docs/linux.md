@@ -1450,7 +1450,7 @@ fits, it shows the host's end, which names the site (`AddressHostEnd`).
   [browser-ui.md](browser-ui.md#address-field-type-ahead); private windows add nothing to it.
 - A site's address or an engine's keyword, then **Tab**, searches that site only (#721). The field shows a chip with the
   site's name; Backspace in the empty field, Escape or a click on the chip leaves it.
-- **Your search engines** in Preferences › Browsing adds, edits and removes engines. **Add Search Engine…** (the address
+- **Your Search Engines** in Preferences › Browsing adds, edits and removes engines. **Add Search Engine…** (the address
   field's menu, KDE's Tools menu, or typed as a command) reads the page's own (OpenSearch) and shows the form filled in.
 
 `linux/common/AddressField.cpp` is shared by both desktops; `SearchEngines.cpp` of each has the dialogs and the chip.

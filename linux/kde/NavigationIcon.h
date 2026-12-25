@@ -5,16 +5,69 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmapCache>
+#include <algorithm>
+#include <cmath>
 
 namespace summit::kde {
 
-// The Qt shell can run without a desktop icon theme, or with only part of
-// one. Keep the navigation controls legible and at the same optical size.
+// The toolbar's icons are the desktop's theme's. The Qt shell can run without
+// one, with only part of one, or with one made for the other colour scheme:
+// then all of them are drawn here, legible and at the same optical size.
 enum class NavigationIcon { Back, Forward, Reload, Stop, Star, Saved, Shield, ShieldOff, NewTab, Menu,
-    Download, Tweaks, Vpn, Reader, Tabs, Pin, MainWindow };
+    Download, Tweaks, Vpn, Reader, Tabs, Pin, MainWindow,
+    Close };
+
+inline QString navigationIconName(NavigationIcon glyph)
+{
+    static constexpr const char* names[] = { "go-previous", "go-next", "view-refresh", "process-stop", "rating-unrated", "rating",
+        "security-high", "security-low", "list-add", "application-menu", "download", "draw-brush", "network-vpn", "view-readermode",
+        "arrow-down", "window-pin", "window",
+        "tab-close" };
+    return QString::fromLatin1(names[int(glyph)]);
+}
+
+// Whether the theme has all of them (but those after MainWindow, which fewer
+// themes have), in a colour that shows on the window's.
+inline bool themeHasNavigationIcons()
+{
+    const auto window = QApplication::palette().color(QPalette::Window);
+    static QString known;
+    static bool has = false;
+    const QString now = QIcon::themeName() + window.name();
+    if (now == known)
+        return has;
+    known = now;
+    has = false;
+    for (int glyph = 0; glyph <= int(NavigationIcon::MainWindow); ++glyph) {
+        const auto name = navigationIconName(NavigationIcon(glyph));
+        if (!QIcon::hasThemeIcon(name))
+            return false;
+    }
+    const auto image = QIcon::fromTheme(navigationIconName(NavigationIcon::Back)).pixmap(QSize(32, 32), 1.0).toImage().convertToFormat(QImage::Format_ARGB32);
+    auto light = [](const QColor& color) {
+        auto part = [](qreal value) { return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4); };
+        return 0.2126 * part(color.redF()) + 0.7152 * part(color.greenF()) + 0.0722 * part(color.blueF());
+    };
+    qreal sum = 0;
+    int solid = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (const auto color = image.pixelColor(x, y); color.alpha() > 200) {
+                sum += light(color);
+                ++solid;
+            }
+    if (!solid)
+        return false;
+    const qreal a = sum / solid + 0.05, b = light(window) + 0.05;
+    return has = std::max(a, b) / std::min(a, b) >= 3;
+}
 
 inline QIcon navigationIcon(NavigationIcon glyph, QColor ink = QApplication::palette().color(QPalette::WindowText))
 {
+    // Another colour is a state of Summit's (the VPN is connected).
+    if ((glyph == NavigationIcon::Saved || ink == QApplication::palette().color(QPalette::WindowText)) && themeHasNavigationIcons()
+        && (glyph <= NavigationIcon::MainWindow || QIcon::hasThemeIcon(navigationIconName(glyph))))
+        return QIcon::fromTheme(navigationIconName(glyph));
     const QString key = QStringLiteral("summit-nav-%1-%2").arg(int(glyph)).arg(ink.rgba());
     QPixmap pixmap;
     if (QPixmapCache::find(key, &pixmap))
@@ -41,6 +94,7 @@ inline QIcon navigationIcon(NavigationIcon glyph, QColor ink = QApplication::pal
         p.drawPolyline(QPolygonF{{16, 2}, {16, 6}, {12, 6}});
         break;
     case NavigationIcon::Stop:
+    case NavigationIcon::Close:
         line(4, 4, 16, 16);
         line(4, 16, 16, 4);
         break;

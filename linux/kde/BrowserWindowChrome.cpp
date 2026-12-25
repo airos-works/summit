@@ -141,6 +141,12 @@ bool BrowserWindow::bookmarksBarWanted() const
         && !browser().profile().verticalTabs;
 }
 
+// Pop-ups and web apps have the menu of their toolbar's button alone.
+bool BrowserWindow::menuBarWanted() const
+{
+    return m_showMenuBar->isChecked() && (!m_model || (m_model->type() != "popup" && m_model->webApp().empty()));
+}
+
 // What of the bars and the tabs shows now.
 void BrowserWindow::showChromeParts()
 {
@@ -149,7 +155,7 @@ void BrowserWindow::showChromeParts()
     const bool top = shown.top && !m_fullscreenPage && !m_barsAway;
     const bool tabs = !m_fullscreenPage && m_model->type() != "popup" && m_model->webApp().empty();
     const bool vertical = browser().profile().verticalTabs;
-    menuBar()->setVisible(top && menuBar()->property("showMenuBar").toBool());
+    menuBar()->setVisible(top && menuBarWanted());
     m_tabRow->parentWidget()->setVisible(top && tabs && !vertical);
     m_toolbar->setVisible(top);
     m_bookmarksBar->setVisible(top && bookmarksBarWanted() && !browser().profile().bookmarks.Bar().children.empty());
@@ -205,7 +211,7 @@ void BrowserWindow::slideBars()
         picture.fill(palette().color(QPalette::Window));
         QPainter painter(&picture);
         const bool tabs = m_model->type() != "popup" && m_model->webApp().empty() && !browser().profile().verticalTabs;
-        for (const auto& [bar, shown] : { std::pair<QWidget*, bool> { menuBar(), menuBar()->property("showMenuBar").toBool() },
+        for (const auto& [bar, shown] : { std::pair<QWidget*, bool> { menuBar(), menuBarWanted() },
                  { m_tabRow->parentWidget(), tabs }, { m_toolbar, true },
                  { m_bookmarksBar, bookmarksBarWanted() && !browser().profile().bookmarks.Bar().children.empty() } })
             if (bar && shown)

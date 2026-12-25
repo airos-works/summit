@@ -41,7 +41,7 @@ public:
         // Modal as the setup is, which has a button for it: a window under a
         // modal one gets no input.
         setWindowModality(Qt::WindowModal);
-        setWindowTitle(QStringLiteral("Import from Another Browser — Summit"));
+        setWindowTitle(QStringLiteral("Import from Another Browser"));
         auto* layout = new QVBoxLayout(this);
         m_stack = new QStackedWidget(this);
         layout->addWidget(m_stack, 1);

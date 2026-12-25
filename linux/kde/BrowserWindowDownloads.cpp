@@ -107,16 +107,21 @@ public:
         return height;
     }
 
-    // The texts of the selected row, on its highlight.
+    // The texts of the selected row, on its highlight, which is another one
+    // while the list doesn't have the focus.
     void colorRows()
     {
+        auto colors = palette();
+        colors.setColor(QPalette::Active, QPalette::HighlightedText, colors.color(QPalette::Inactive, QPalette::HighlightedText));
         for (int row = 0; row < count(); ++row) {
             const bool selected = item(row)->isSelected();
             auto* widget = itemWidget(item(row));
             if (!widget)
                 continue;
-            for (auto* label : widget->findChildren<QLabel*>())
+            for (auto* label : widget->findChildren<QLabel*>()) {
+                label->setPalette(selected && !hasFocus() ? colors : QPalette());
                 label->setForegroundRole(selected ? QPalette::HighlightedText : label->objectName() == QLatin1String("status") ? QPalette::PlaceholderText : QPalette::Text);
+            }
         }
     }
 
@@ -131,6 +136,18 @@ protected:
     {
         QListWidget::resizeEvent(event);
         scheduleDelayedItemsLayout();
+    }
+
+    void focusInEvent(QFocusEvent* event) override
+    {
+        QListWidget::focusInEvent(event);
+        colorRows();
+    }
+
+    void focusOutEvent(QFocusEvent* event) override
+    {
+        QListWidget::focusOutEvent(event);
+        colorRows();
     }
 
 private:
@@ -429,6 +446,7 @@ void BrowserWindow::downloadsChanged()
     size_t running = std::count_if(downloads.items().begin(), downloads.items().end(),
         [](auto& item) { return item->record.state == State::Active; });
     m_downloadsButton->setToolTip(running ? QStringLiteral("Downloads (%1 in progress)").arg(running) : QStringLiteral("Downloads"));
+    m_downloadsButton->setAccessibleName(m_downloadsButton->toolTip());
     if (m_downloadsPanel)
         fillDownloads();
 }

@@ -61,7 +61,7 @@ QString Summary(Tab& tab, const std::string& site)
     else if (choices.shields.off)
         summary = QStringLiteral("Shields are down: nothing is blocked on this site.");
     else if (summit::ContentBlockingInForce(profile, tab.isPrivate()) == "off")
-        summary = QStringLiteral("Blocking trackers and ads is off in Preferences.");
+        summary = QStringLiteral("Blocking trackers and ads is off in the settings.");
     else if (!browser().protections().blockerAvailable())
         summary = QStringLiteral("The blocker is off (SUMMIT_CONTENT_BLOCKER=0).");
     else
@@ -442,7 +442,7 @@ void BrowserWindow::showCertificate(Tab& tab)
         return;
     }
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Connection security — Summit"));
+    dialog.setWindowTitle(QStringLiteral("Connection Security"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* heading = new QLabel(QString::fromStdString(summary.heading), &dialog);
     QFont font = heading->font();

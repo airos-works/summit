@@ -32,7 +32,6 @@ class QProgressBar;
 class QPushButton;
 class QStackedWidget;
 class QSplitter;
-class QTabWidget;
 class QFormLayout;
 
 class QToolBar;
@@ -46,6 +45,7 @@ std::vector<std::string> FontFamilies();
 
 class ThemeTabBar;
 class GroupButton;
+class SettingsPages;
 
 // The profile's settings (main.cpp), and their privacy, site permission,
 // network and update parts (Preferences.cpp).
@@ -53,11 +53,11 @@ class GroupButton;
 // "setting:<id>", one setting of core/SettingsIndex (#740).
 void showPreferences(QWidget* parent, const std::string& page = {});
 // Search in Preferences (#727, PreferencesSearch.cpp): the field above the
-// pages, which it puts into the layout; and the tab a section is on.
-void addPreferencesSearch(QDialog*, QVBoxLayout*, QTabWidget*);
-int preferencesTab(const std::string& section);
+// pages (SettingsPages.h), which it puts into the layout.
+// Gives the list of the settings found, for the order of Tab.
+QWidget* addPreferencesSearch(QDialog*, QVBoxLayout*, SettingsPages*);
 // One of core/SettingsIndex's settings, in view and marked (#740).
-void showSetting(QTabWidget*, const std::string& id);
+void showSetting(SettingsPages*, const std::string& id);
 // Preferences › General (#721, #722, SearchEngines.cpp): the engine menus and
 // "Return goes to an open tab first" in the form; the user's own engines.
 QGroupBox* addSearchEngineRows(QWidget* dialog, QFormLayout* browsing);
@@ -89,6 +89,7 @@ void addMemorySaverRow(QFormLayout*, QWidget* parent);
 void addSpellingLanguageRow(QFormLayout*, QCheckBox* spelling);
 // The page's tools (#719, #720, #739; PagePreferences.cpp).
 void addPageToolRows(QWidget* parent, QFormLayout*);
+void addLookRows(QWidget* parent, QFormLayout*);
 QWidget* syncPage(QWidget* parent);
 QWidget* networkPage(QWidget* parent);
 // Preferences › Containers (#634, #635, ContainerPreferences.cpp).
@@ -280,6 +281,7 @@ public:
     void notice(const std::string&) override;
     void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
+    void offerUndo(const std::string&, std::function<void()> undo) override;
     void offerUndoClose(const std::string&) override;
     void showLinkPreview(summit::desktop::Tab&) override;
     void closeLinkPreview(summit::desktop::Tab&) override;
@@ -435,10 +437,11 @@ private:
     QToolBar* m_bookmarksBar = nullptr;
     std::multimap<std::string, QAction*> m_bookmarkIcons;
     QAction* m_bookmarksBarToggle = nullptr;
+    QAction* m_showMenuBar = nullptr;
     QAction* m_verticalTabs = nullptr;
     QAction* m_collapseTabs = nullptr;
     QToolButton* m_collapseButton = nullptr; // the sidebar header's toggle
-    // The vertical tabs' sidebar (Arc's layout): a fixed header (the toggle;
+    // The vertical tabs' sidebar: a fixed header (the toggle;
     // New Tab, the extensions' tab-strip actions and List All Tabs at its
     // end), then, scrolling together, the pinned tabs as a grid of icon
     // tiles, the bookmarks bar's items (when the bar is on), a divider and
@@ -551,7 +554,8 @@ private:
     void showNotice(const QString&);
     void showStatus(const QString& text, int milliseconds); // over the page's lower corner
     // A notice with an Undo link (Window::undoClose).
-    void showUndoNotice(const QString&);
+    void showUndoNotice(const QString&, std::function<void()> undo = {}); // by default undoClose
+    std::function<void()> m_noticeUndo;
     // The shield (BrowserWindowShield.cpp, #483).
     void buildShieldButton();
     // The VPN button (#333); its menu is made each time it opens.
@@ -612,6 +616,7 @@ private:
     ChromeInUse chromeExtent() const;
     bool focusInChrome() const;
     bool bookmarksBarWanted() const;
+    bool menuBarWanted() const;
     void showChromeParts();
     void focusPage() override;
     void copyPicture(const std::string& png) override;

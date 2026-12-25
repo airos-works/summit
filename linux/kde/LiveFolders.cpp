@@ -346,7 +346,7 @@ void BrowserWindow::liveFoldersChanged()
         }
         if (state.more)
             add(top, folder, std::to_string(state.more) + " more…", live::PageURL(folder));
-        if (const auto text = folders().message(folder); !text.empty()) {
+        if (const auto text = browser().nameSettings(folders().message(folder)); !text.empty()) {
             auto* item = add(top, folder, text, "");
             item->setData(0, kNote, true);
             item->setForeground(0, tree->palette().color(QPalette::PlaceholderText));

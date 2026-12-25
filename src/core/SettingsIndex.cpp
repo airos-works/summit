@@ -28,7 +28,7 @@ const std::vector<Setting> kSettings {
     {"open-tab-first", "Return goes to an open tab first", "general", "switch to tab, address field, enter key, already open", All4, "", "", "", "", "browsing"},
     {"search-suggestions", "Show suggestions from the search engine", "general", "search suggestions, autocomplete, address field, typed text", A | L | W, "", "", "", "", "browsing"},
     {"own-search-engines", "Your own search engines and site searches", "general",
-        "custom search engine, add search engine, keyword search, site search, opensearch, tab to search", All4, "", "Your Search Engines", "Your search engines", "Search engines and site searches", "browsing"},
+        "custom search engine, add search engine, keyword search, site search, opensearch, tab to search", All4, "", "Your Search Engines", "Your Search Engines", "Search engines and site searches", "browsing"},
     {"bangs", "Go straight to sites with !bangs", "general", "bang, search shortcuts, site search, duckduckgo bangs", All4,
         "Go straight to sites with !bangs, such as !w or !gh", "", "", "", "browsing"},
     {"bangs-ai", "Include AI answer services in !bangs", "general", "ai, chatgpt, claude, perplexity", All4, "Include AI answer services, such as !chatgpt", "Include AI answer services, such as !chatgpt", "Include AI answer services, such as !chatgpt", "Include AI answer services, such as !chatgpt", "browsing"},
