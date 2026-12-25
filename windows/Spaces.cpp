@@ -131,6 +131,7 @@ void Window::selectSpace(const std::string& id)
         if (inSpace(*item, next) && (!best || rank(*item) > rank(*best))) best = item.get();
     if (best) selectTab(best->id);
     else open(); // An empty one starts with a new tab.
+    announce(L"Space " + wide(DisplayText(activeSpace().space.name, 60)));
 }
 
 void Window::switchSpace(int by)

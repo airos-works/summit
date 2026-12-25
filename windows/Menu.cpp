@@ -3,16 +3,19 @@
 #include "MenuLook.h"
 #include "Browser.h"
 #include <algorithm>
+#include <cmath>
 #include <commctrl.h>
 #include <dwmapi.h>
+#include <map>
+#include <tuple>
 #include <uxtheme.h>
 
 namespace summit::win {
 
 void PopupMenu::add(const std::wstring& label, std::function<void()> action, bool enabled, bool checked, bool radio)
 {
-    fActions->push_back(std::move(action));
-    const auto id = UINT(fActions->size());
+    fActions->list.push_back(std::move(action));
+    const auto id = fActions->last();
     AppendMenuW(fMenu, MF_STRING | (enabled ? 0 : MF_GRAYED) | (checked ? MF_CHECKED : 0), id, label.c_str());
     if (checked && radio) CheckMenuRadioItem(fMenu, id, id, id, MF_BYCOMMAND);
 }
@@ -22,7 +25,7 @@ void PopupMenu::icon(HBITMAP bitmap)
     MENUITEMINFOW item { sizeof(item) };
     item.fMask = MIIM_BITMAP;
     item.hbmpItem = bitmap;
-    if (bitmap) SetMenuItemInfoW(fMenu, UINT(fActions->size()), FALSE, &item);
+    if (bitmap) SetMenuItemInfoW(fMenu, fActions->last(), FALSE, &item);
 }
 
 PopupMenu PopupMenu::sub(const std::wstring& label, bool enabled)
@@ -54,11 +57,49 @@ bool PopupMenu::show(HWND owner, POINT point, UINT flags)
 {
     tidyMenu(fMenu);
     const auto choice = TrackPopupMenuEx(fMenu, flags | TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, owner, nullptr);
-    if (choice <= 0 || size_t(choice) > fActions->size()) return false;
+    return choice > 0 && run(UINT(choice));
+}
+
+bool PopupMenu::run(UINT choice)
+{
+    if (choice <= fActions->first || choice > fActions->last()) return false;
     // The action may end the object that owns this menu.
-    auto action = std::move((*fActions)[size_t(choice) - 1]);
+    auto action = std::move(fActions->list[choice - fActions->first - 1]);
     if (action) action();
     return true;
+}
+
+HBITMAP colorDot(COLORREF ink, bool ring, int side, bool ticked)
+{
+    static std::map<std::tuple<COLORREF, bool, int, bool>, HBITMAP> made;
+    if (side <= 0) return nullptr;
+    auto& bitmap = made[{ ink, ring, side, ticked }];
+    if (bitmap) return bitmap;
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB };
+    void* bits = nullptr;
+    if (!(bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0))) return nullptr;
+    auto* out = static_cast<uint8_t*>(bits);
+    const double middle = side / 2.0, outer = middle - .5, inner = ring ? outer - std::max(1.5, side / 5.0) : -1;
+    const int tickInk = GetRValue(ink) * 299 + GetGValue(ink) * 587 + GetBValue(ink) * 114 > 150000 ? 0 : 255;
+    // How far a point is from a line; its ends are parts of the side.
+    const auto away = [side](double x, double y, double ax, double ay, double bx, double by) {
+        const double dx = (bx - ax) * side, dy = (by - ay) * side, along = std::clamp(((x - ax * side) * dx + (y - ay * side) * dy) / (dx * dx + dy * dy), 0., 1.);
+        return std::hypot(x - ax * side - along * dx, y - ay * side - along * dy);
+    };
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x, out += 4) {
+            const double from = std::hypot(x + .5 - middle, y + .5 - middle);
+            const double cover = std::clamp(outer + .5 - from, 0., 1.) * (inner > 0 ? std::clamp(from - inner + .5, 0., 1.) : 1);
+            // A tick, dark on a light color.
+            const double tick = ticked ? std::clamp(side * .07 + .5 - std::min(away(x + .5, y + .5, .27, .52, .43, .68), away(x + .5, y + .5, .43, .68, .73, .34)), 0., 1.) : 0;
+            const auto part = [&](int value) { return uint8_t((value + (tickInk - value) * tick) * cover); };
+            out[0] = part(GetBValue(ink));
+            out[1] = part(GetGValue(ink));
+            out[2] = part(GetRValue(ink));
+            out[3] = uint8_t(255 * cover);
+        }
+    return bitmap;
 }
 
 // ---- Dark mode ----

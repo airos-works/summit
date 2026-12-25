@@ -31,7 +31,7 @@ struct Entry { std::string_view id; unsigned command; };
 constexpr Entry entries[] = {
     { "new-tab", NewTab }, { "new-window", NewWindow }, { "new-private-window", PrivateWindow }, { "new-tor-window", TorWindow },
     { "reopen-closed-tab", UndoClose }, { "close-tab", CloseTab }, { "duplicate-tab", DuplicateTab },
-    { "next-tab", NextTab }, { "previous-tab", PreviousTab }, { "undo-tabs", UndoTabs }, { "redo-tabs", RedoTabs },
+    { "next-tab", NextTab }, { "previous-tab", PreviousTab }, { "next-space", NextSpace }, { "previous-space", PreviousSpace }, { "undo-tabs", UndoTabs }, { "redo-tabs", RedoTabs },
     { "back", Back }, { "forward", Forward }, { "reload", Reload }, { "scroll-top", ScrollTop }, { "scroll-bottom", ScrollBottom },
     { "focus-address", AddressBar }, { "find", Find }, { "find-replace", FindReplace }, { "capture-visible", CaptureVisible }, { "capture-page", CapturePage }, { "capture-area", CaptureArea }, { "developer-tools", Inspect },
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
@@ -184,6 +184,7 @@ bool Window::available(std::string_view id) const
     if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
     if (id == "lock-private-windows") return std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; });
     if (id == "add-reading-list") return !unrecorded() && !tab()->failed && IsReadingListURL(tab()->record.url);
+    if (id == "next-space" || id == "previous-space") return spacesOn() && app.spaces().size() > 1;
     if (id == "compact-mode" || id == "focus-mode") return !compact;
     if (id == "merge-windows") return std::ranges::any_of(app.windows, [this](auto& window) { return takesTabsOf(*window); });
     if (id == "new-tor-circuit") return app.torReady();

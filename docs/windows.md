@@ -197,6 +197,12 @@ the strip is `src/core/TabStrip`.
   how many (#919, `windows/Unloading.cpp`).
 * After a close by the mouse the tabs across the top keep their width while the pointer stays over them, so that the
   next cross comes under it (#930).
+* **Spaces** (#1033, [spaces.md](spaces.md)) are named sets of tabs: **Spaces** in the Summit menu, or in the menu of
+  the strip's empty part, lists them, makes new ones and goes to the next (Ctrl+Alt+PgDn) or the one before
+  (Ctrl+Alt+PgUp). **Current space** renames, colors, orders and deletes the one on show; its tabs then go to the first
+  space and stay open. **Move tab to space** is in a tab's menu. The strip has the tabs of the space on show; the
+  others stay open behind it. Private and small windows have no spaces. Still missing here: the marks and the swipe in
+  the vertical tabs, a container for a space's new tabs, and spaces in link rules, live folders and the MCP server.
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
 * **Mute site** in a tab's menu turns a site's sound off in every tab; Settings → Sites has the list, and the
@@ -453,9 +459,9 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
 * **Sites to replace** change an address before it loads, but not in redirects, Back, Forward, Reload and forms. WebKit's
   C API does not tell a redirect, so one is taken for it when it comes while a page is on its way and nothing was pressed
   since.
-* Windows does not say which application a link comes from, and Summit has no profiles, containers or spaces here. Rules
-  from another device that name one are kept, shown with the name, and leave the link where it would open anyway. One
-  for a private window opens it there whatever else it names.
+* Windows does not say which application a link comes from, and Summit has no profiles or containers here and does not go
+  by a rule's space yet. Rules from another device that name one are kept, shown with the name, and leave the link where
+  it would open anyway. One for a private window opens it there whatever else it names.
 
 A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu under More tools
 to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a

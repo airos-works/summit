@@ -14,6 +14,10 @@ namespace summit::win {
 class PopupMenu {
 public:
     PopupMenu() : fActions(std::make_shared<Actions>()), fMenu(CreatePopupMenu()), fOwned(true) { }
+    // Items in a menu of numbered commands, which stays the caller's: they
+    // have the numbers after `first`, and run() does what a chosen one says.
+    PopupMenu(HMENU menu, UINT first) : fActions(std::make_shared<Actions>()), fMenu(menu), fOwned(false) { fActions->first = first; }
+    bool run(UINT choice);
     PopupMenu(const PopupMenu&) = delete;
     PopupMenu(PopupMenu&& other) : fActions(other.fActions), fMenu(other.fMenu), fOwned(std::exchange(other.fOwned, false)) { }
     ~PopupMenu() { if (fOwned) DestroyMenu(fMenu); }
@@ -29,12 +33,21 @@ public:
     // point: screen coordinates. False when nothing was chosen.
     bool show(HWND owner, POINT point, UINT flags = TPM_LEFTALIGN);
 private:
-    using Actions = std::vector<std::function<void()>>;
+    struct Actions {
+        std::vector<std::function<void()>> list;
+        UINT first = 0;
+        UINT last() const { return first + UINT(list.size()); }
+    };
     PopupMenu(HMENU menu, std::shared_ptr<Actions> actions) : fActions(std::move(actions)), fMenu(menu), fOwned(false) { }
     std::shared_ptr<Actions> fActions;
     HMENU fMenu;
     bool fOwned;
 };
+
+// A disc of a color for a menu's item, a ring when it is one; side pixels.
+// Ticked for the one that is chosen: a menu shows a picture in place of its
+// own mark. Kept: nobody deletes it.
+HBITMAP colorDot(COLORREF, bool ring, int side, bool ticked = false);
 
 // A small dialog of labelled text fields, in the window's font and colours
 // (Dialogs for names and addresses). nullopt when cancelled. `shown` is the

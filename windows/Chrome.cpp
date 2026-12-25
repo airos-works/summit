@@ -877,6 +877,7 @@ void Window::menu(unsigned kind)
         return menu;
     };
     auto separator = [](HMENU menu) { AppendMenuW(menu, MF_SEPARATOR, 0, nullptr); };
+    std::optional<PopupMenu> spaceItems;
     auto pages = [&](HMENU menu, const std::vector<PageRecord>& items, size_t limit) {
         if (items.empty()) add(menu, 0, L"Empty", false);
         for (size_t i = 0; i < std::min(limit, items.size()); ++i) {
@@ -978,6 +979,7 @@ void Window::menu(unsigned kind)
             separator(sidebars);
             add(sidebars, CloseExtensionPanel, L"&Close sidebar", std::ranges::any_of(panels, &ExtensionSidebars::Choice::shown));
         }
+        if (spacesOn()) spacesMenu(spaceItems.emplace(submenu(L"Spa&ces"), SpaceItem));
         auto bookmarks = submenu(L"&Bookmarks");
         const auto* marked = profile.bookmarks.FindURL(tab()->record.url);
         add(bookmarks, Star, ((marked ? L"&Remove bookmark\t" : L"&Bookmark this page\t") + shortcutFor("bookmark")).c_str(), tab()->page && !tab()->failed);
@@ -1077,7 +1079,7 @@ void Window::menu(unsigned kind)
     }
     const auto choice = trackAtButton(*this, root, kind);
     DestroyMenu(root);
-    if (choice) command(choice);
+    if (choice && !(spaceItems && spaceItems->run(choice))) command(choice);
     menuURLs.clear();
 }
 }

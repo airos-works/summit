@@ -125,6 +125,7 @@ enum Command : unsigned {
     SiteInfo = 317, // Connection.cpp
     SavePage = 318, // SavePage.cpp
     ViewSource = 327, // PageSource.cpp
+    NextSpace = 348, PreviousSpace = 349, // Spaces.cpp
     CopyHighlightLink = 328, ReadAloud = 329, // SmallCommands.cpp
     ShowTasks = 330, // TaskManager.cpp
     ShowPageTweaks = 334, // PageTweaks.cpp
@@ -141,6 +142,7 @@ enum Command : unsigned {
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
+    SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, // RecentlyCleaned.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
@@ -884,6 +886,14 @@ struct Window {
     void joinSpace(Tab&, const Tab& anchor);
     void selectSpace(const std::string& id);
     void switchSpace(int by);
+    // SpaceMenus.cpp
+    void moveTabToSpace(Tab&, const std::string& id);
+    void newSpace(int64_t moving = 0);
+    void renameSpace(const std::string& id);
+    void deleteSpace(const std::string& id);
+    void spaceMenu(PopupMenu&, const std::string& id);
+    void spacesMenu(PopupMenu&);
+    void toSpaceMenu(PopupMenu&, Tab&);
     // Startup.cpp: the questions before closing (#729).
     bool asking = false;
     bool ask(Closing, const ClosingState&);
@@ -1094,6 +1104,7 @@ struct Application {
     const std::vector<SpaceEntry>& spaces() const;
     const std::string* pinSpace(const std::string& pin) const;
     void refreshSpaces();
+    bool editSpace(const std::string& id, const std::function<bool(const std::string& key)>&);
     mutable std::vector<SpaceEntry> spaceList;
     mutable std::optional<std::map<std::string, std::string>> pinSpaces;
     // Startup.cpp (#728).

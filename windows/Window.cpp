@@ -728,6 +728,8 @@ void Window::command(unsigned id)
         break;
     case NextTab: step(1); break;
     case PreviousTab: step(-1); break;
+    case NextSpace: switchSpace(1); break;
+    case PreviousSpace: switchSpace(-1); break;
     case DuplicateTab: if (!tab()->record.url.empty()) duplicate(*tab()); break;
     case OffTheRecordMark:
         if (const auto place = std::ranges::find(buttons, unsigned(OffTheRecordMark), &Button::id); place != buttons.end()) {

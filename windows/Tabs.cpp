@@ -1044,6 +1044,10 @@ void Window::stripMenu(POINT screen)
     order.add(L"By &site", [this] { sort(TabSort::Site); }, tabs.size() > 1);
     order.add(L"By &title", [this] { sort(TabSort::Title); }, tabs.size() > 1);
     menu.separator();
+    if (spacesOn()) {
+        auto spaces = menu.sub(L"Spa&ces");
+        spacesMenu(spaces);
+    }
     menu.add(L"&Vertical tabs", [this] { command(VerticalTabs); }, true, app.profile.verticalTabs);
     if (vertical()) menu.add(L"&Icons only", [this] { command(SidebarCollapse); }, true, app.profile.verticalTabsCollapsed);
     if (!privateMode) menu.add(L"New &live folder…", [this] { command(NewLiveFolder); });

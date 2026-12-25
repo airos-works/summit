@@ -61,9 +61,9 @@ void present(Window& window)
 std::string withoutRedirector(const std::string& url) { return linkRules().Debounce(url, false).value_or(url); }
 }
 
-// Names of another device's: Summit for Windows has no profiles, containers or
-// spaces. As if the rule were not there, except that a link meant for a
-// private window never opens in an ordinary one (#715).
+// Names of another device's: Summit for Windows has no profiles or containers
+// and does not go by a rule's space yet. As if the rule were not there, except
+// that a link meant for a private window never opens in an ordinary one (#715).
 static bool elsewhere(const routing::Decision& decision)
 {
     return decision.target != routing::Target::PrivateWindow && !(decision.profile + decision.container + decision.space).empty();

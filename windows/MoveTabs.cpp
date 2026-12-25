@@ -205,6 +205,7 @@ void Window::moveMenu(PopupMenu& menu, Tab& target)
 {
     const auto id = target.id;
     menu.add(L"Move tab to new window", [this, id] { if (auto* tab = findTab(id)) app.moveToNewWindow(*tab); }, tabs.size() > 1);
+    toSpaceMenu(menu, target);
     if (canBeSmall()) menu.add(L"Open in small window", [this, id] { if (auto* tab = findTab(id)) app.moveToSmall(*tab); });
     std::vector<Window*> others;
     for (const auto& window : app.windows) if (window->takesTabsOf(*this)) others.push_back(window.get());

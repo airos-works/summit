@@ -24,6 +24,9 @@ Front ends: air/OS, GNOME and KDE (#685).
   **Current Space ▸** (the space menu below). The menu works with the tabs
   across the top too, where there is no foot. Typing "next space" in the
   address field offers the two as well.
+  Windows has all this as **Spaces** in the Summit menu and in the menu of the
+  tab strip's empty part, with Ctrl+Alt+Page Down and Page Up; its sidebar has
+  no marks, tint or swipe yet (#1033).
 - **A sideways swipe** (two fingers on a touchpad, a tilted wheel) over the
   sidebar goes to the next or previous space, one space per swipe.
 - **The space menu**: Rename… (name and icon: an emoji or a letter or two),
@@ -165,7 +168,8 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   in a second, hidden `AdwTabView`, as an `AdwTabBar` shows every page of its
   view. A tab moved to a new window opens there in its space.
 - Windows: `windows/Spaces.cpp` (#1033). `Window::inStrip` says what the strip
-  shows, and everything that goes by the strip asks it; `Window::follow` keeps
+  shows, and everything that goes by the strip asks it; the menus are in
+  `windows/SpaceMenus.cpp`; `Window::follow` keeps
   a group and a split view in one space and shows the selected tab's.
   `Application::refreshSpaces` follows a change of the list. A pinned tab that
   belongs to a pin of the profile shows where that pin is (`PlacePins`), any
