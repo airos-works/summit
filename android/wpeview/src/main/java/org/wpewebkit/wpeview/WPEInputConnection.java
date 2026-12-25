@@ -126,6 +126,13 @@ public class WPEInputConnection extends BaseInputConnection {
             holder.onKeyEvent(event);
             return true;
         }
-        return takesInput() && webView.dispatchKeyEvent(event);
+        if (!takesInput())
+            return false;
+        // A keyboard app may hand the keys of a hardware keyboard back this way. The app's shortcuts come first, as
+        // for keys that do not go through it. At once: text of the keyboard app that follows must not overtake the key.
+        int keyCode = event.getKeyCode();
+        boolean shortcut = event.isCtrlPressed() || event.isAltPressed() || event.isMetaPressed()
+            || (keyCode >= KeyEvent.KEYCODE_F1 && keyCode <= KeyEvent.KEYCODE_F12);
+        return shortcut ? webView.getRootView().dispatchKeyEvent(event) : webView.dispatchKeyEvent(event);
     }
 }
