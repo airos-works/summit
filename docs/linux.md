@@ -1405,6 +1405,11 @@ own autoplay answer (`AutoplayFor` in core's `SiteDefaults.h`) goes before that
 choice with each navigation: it is made in the shield's panel or comes from
 sync, and is in the list of answers. Private pages keep only refusals.
 
+A site's question for a permission belongs to its tab (`Browser::updatePrompts`,
+#1227): it shows while the tab is on screen, one at a time in a window, and waits
+otherwise. When the page goes, the answer is no and nothing is kept. Its buttons
+take no answer for the first half second (`kPromptSettles`).
+
 ## Memory Saver (#735)
 
 `linux/common/MemorySaver.cpp` gives core's `MemorySaver.h` the tabs and the

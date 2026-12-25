@@ -5196,7 +5196,7 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     if (!prompt.detail.empty())
         box->setInformativeText(qt(prompt.detail));
     auto* allow = box->addButton(QStringLiteral("Allow"), QMessageBox::AcceptRole);
-    box->addButton(QStringLiteral("Don't Allow"), QMessageBox::RejectRole);
+    auto* deny = box->addButton(QStringLiteral("Don't Allow"), QMessageBox::RejectRole);
     box->setDefaultButton(allow);
     QCheckBox* remember = nullptr;
     if (prompt.rememberable) {
@@ -5205,6 +5205,18 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
         remember->setChecked(false);
         box->setCheckBox(remember);
     }
+    // A click or key meant for the page answers nothing.
+    auto settle = [allow, deny, remember](bool settled) {
+        allow->setEnabled(settled);
+        deny->setEnabled(settled);
+        if (remember)
+            remember->setEnabled(settled);
+    };
+    settle(false);
+    QTimer::singleShot(summit::desktop::kPromptSettles, box, [settle, allow] {
+        settle(true);
+        allow->setFocus();
+    });
     box->setAttribute(Qt::WA_DeleteOnClose);
     auto answer = prompt.answer;
     m_prompt = &prompt;

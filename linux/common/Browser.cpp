@@ -532,6 +532,7 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
         for (const auto& other : fTabs)
             if (other->fFormQuestion && !onScreen(*other))
                 fBrowser->dropFormQuestion(*other);
+        fBrowser->updatePrompts();
         // The unresponsive page notice is the shown tab's (#640).
         fBrowser->unresponsiveChanged(tab);
         fBrowser->busyNoticesChanged();
@@ -5436,17 +5437,7 @@ void Browser::destroyPage(Tab& tab, bool keepState)
     // Its sound and capture end with it; the view says so no more.
     const bool captured = tab.capturing();
     const bool active = std::exchange(tab.fPlayingAudio, false) || captured;
-    for (auto& prompt : fPrompts) {
-        if (prompt->tab == &tab && tab.window().delegate())
-            tab.window().delegate()->permissionPromptCancelled(*prompt);
-    }
-    std::erase_if(fPrompts, [&](auto& prompt) {
-        if (prompt->tab != &tab)
-            return false;
-        webkit_permission_request_deny(prompt->request);
-        g_object_unref(prompt->request);
-        return true;
-    });
+    refusePrompts(tab);
     if (fPasswords)
         fPasswords->pageChanged(tab);
     if (fPasskeys)
@@ -5602,6 +5593,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
         if (source.fDelegate)
             source.fDelegate->tilingChanged();
     }
+    hidePrompts(tab);
     if (tab.fView && source.fDelegate)
         source.fDelegate->pageDestroying(tab);
     auto owned = std::move(source.fTabs[*position]);
@@ -5646,6 +5638,7 @@ bool Browser::transferTab(Tab& tab, Window& target, size_t index)
         target.select(tab);
         target.stripChanged();
     }
+    updatePrompts();
     if (source.fTabs.empty() && source.fDelegate)
         source.fDelegate->requestClose();
     scheduleBudgetCheck();
@@ -8387,6 +8380,7 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             return;
         auto owned = std::move(*it);
         fPrompts.erase(it);
+        owned->shownIn = nullptr;
         if (g_object_get_data(G_OBJECT(owned->request), "summit-network-permission")
             && PageOrigin(*owned->tab) != owned->origin) {
             // The page left while its question was up. Don't save an answer.
@@ -8408,9 +8402,57 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         else
             webkit_permission_request_deny(owned->request);
         g_object_unref(owned->request);
+        updatePrompts(); // the next one
     };
     fPrompts.push_back(std::move(prompt));
-    delegate->showPermissionPrompt(*raw);
+    updatePrompts();
+}
+
+void Browser::updatePrompts()
+{
+    // (A link preview's page is on screen, though in no tab.)
+    auto visible = [](const PermissionPrompt& prompt) {
+        const Window& window = prompt.tab->window();
+        return window.onScreen(*prompt.tab) || prompt.tab == window.fPreview.get();
+    };
+    for (auto& prompt : fPrompts)
+        if (prompt->shownIn && !visible(*prompt))
+            hidePrompts(*prompt->tab);
+    for (auto& window : fWindows) {
+        auto here = [&](auto& prompt) { return prompt->shownIn == window.get(); };
+        if (!window->fDelegate || std::any_of(fPrompts.begin(), fPrompts.end(), here))
+            continue;
+        auto next = std::find_if(fPrompts.begin(), fPrompts.end(),
+            [&](auto& prompt) { return !prompt->shownIn && &prompt->tab->window() == window.get() && visible(*prompt); });
+        if (next == fPrompts.end())
+            continue;
+        (*next)->shownIn = window.get();
+        window->fDelegate->showPermissionPrompt(**next);
+    }
+}
+
+void Browser::hidePrompts(const Tab& tab)
+{
+    for (auto& prompt : fPrompts) {
+        if (prompt->tab != &tab)
+            continue;
+        if (Window* window = std::exchange(prompt->shownIn, nullptr); window && window->fDelegate)
+            window->fDelegate->permissionPromptCancelled(*prompt);
+    }
+}
+
+void Browser::refusePrompts(const Tab& tab)
+{
+    hidePrompts(tab);
+    if (!std::erase_if(fPrompts, [&](auto& prompt) {
+            if (prompt->tab != &tab)
+                return false;
+            webkit_permission_request_deny(prompt->request);
+            g_object_unref(prompt->request);
+            return true;
+        }))
+        return;
+    updatePrompts();
 }
 
 namespace {
@@ -8590,6 +8632,7 @@ void Browser::configurePage(Tab& tab)
             // The page that shows from now on.
             tab->fCommitted = true;
             tab->fNetworkAnswers.clear();
+            browser.refusePrompts(*tab);
             // WebKit withdraws only the question of the page itself.
             if (const auto question = std::exchange(tab->fPageQuestion, nullptr))
                 webkit_authentication_request_cancel(question.get());
@@ -8827,6 +8870,7 @@ void Browser::configurePage(Tab& tab)
         tab->fCrashed = !tab->fEndedForSite;
         tab->fSafetyComes = tab->fSafetyShown = false;
         Browser::shared().dropFormQuestion(*tab);
+        Browser::shared().refusePrompts(*tab);
         Browser::shared().fPageTools->pageGone(*tab);
         tab->window().showScrolledChrome();
         if (std::exchange(tab->fUnresponsive, false))

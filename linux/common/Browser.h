@@ -485,7 +485,13 @@ struct PermissionPrompt {
     bool unrecorded = false;
     // The interface's answer. remember: keep it for the site.
     std::function<void(bool allow, bool remember)> answer;
+    // The window that shows it now (Browser::updatePrompts).
+    Window* shownIn = nullptr;
 };
+
+// A question of a page that has just come up takes no answer for this long, in
+// milliseconds: a click or key meant for the page must not grant anything.
+constexpr unsigned kPromptSettles = 500;
 
 // What was under the pointer when the page's context menu opened.
 // Share (summit#145), as air/OS's: File › Share… (the page, request 0) or a
@@ -2657,6 +2663,12 @@ private:
     // DuckDuckGo's onion service; nullopt for other addresses.
     static std::optional<std::string> torAddress(const std::string& text);
     void handlePermission(Tab&, WebKitPermissionRequest*);
+    // A page's question shows with its tab only, one at a time in a window; it
+    // waits while the tab is not on screen.
+    void updatePrompts();
+    void hidePrompts(const Tab&);
+    // The page that asked is gone: refused, and nothing is kept.
+    void refusePrompts(const Tab&);
     // A site's saved answer, if it has one that is still valid.
     std::optional<bool> savedPermission(const std::string& permission, const std::string& origin);
     void updateIcon(Tab&);

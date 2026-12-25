@@ -5127,6 +5127,23 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     }), this);
     fPrompt = &prompt;
     g_object_set_data(G_OBJECT(fWindow), "summit-prompt-dialog", dialog);
+    // A click or Enter meant for the page answers nothing.
+    for (const char* response : { "allow", "deny" })
+        adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, FALSE);
+    if (remember)
+        gtk_widget_set_sensitive(remember, FALSE);
+    g_timeout_add_full(G_PRIORITY_DEFAULT, summit::desktop::kPromptSettles, [](gpointer dialog) -> gboolean {
+        if (!gtk_widget_get_root(GTK_WIDGET(dialog)))
+            return G_SOURCE_REMOVE; // hidden meanwhile, with all that is in it
+        for (const char* response : { "allow", "deny" })
+            adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, TRUE);
+        if (auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember")))
+            gtk_widget_set_sensitive(remember, TRUE);
+        // Allow could not take the focus before: Enter answers from here on.
+        if (auto* allow = adw_dialog_get_default_widget(ADW_DIALOG(dialog)))
+            gtk_widget_grab_focus(allow);
+        return G_SOURCE_REMOVE;
+    }, g_object_ref(dialog), g_object_unref);
     adw_dialog_present(ADW_DIALOG(dialog), fWindow);
 }
 
