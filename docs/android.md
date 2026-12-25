@@ -1191,8 +1191,14 @@ another video does.
   query for its debug log. On a Mali-G52 that query fails, and Summit took its
   GL error for one of its own and threw the picture away. The contexts of
   Summit's picture pools make no timer queries now
-  (`GStreamerVideoFrameConverter.cpp`). Open: an ended Media Source video still
-  gives an empty picture.
+  (`GStreamerVideoFrameConverter.cpp`).
+- **Media Source and seeks (#987).** An ended Media Source video gave a canvas
+  nothing, nor did any video while it jumped to another place. At its end the
+  engine takes a Media Source video's whole player down, and a jump flushes it;
+  either way MediaCodec's texture goes. The copy that an ended file gets is now
+  made before both (`replaceDecoderTextureWithCopy()`), never within a flush:
+  while one runs, MediaCodec's decoder can wait for ever for the end of a stream
+  that nobody reads.
 
 Measured on a POCO C95 Pro, an arm64 build of main at 7c4ebc01 with these changes:
 
