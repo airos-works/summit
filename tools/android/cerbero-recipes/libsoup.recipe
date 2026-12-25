@@ -50,7 +50,8 @@ class Recipe(recipe.Recipe):
                'libsoup/0036-upstream-websocket-deflated-size.patch',
                'libsoup/0037-upstream-websocket-message-size.patch',
                'libsoup/0038-upstream-websocket-queued-pongs.patch',
-               'libsoup/0039-send-a-refused-request-again-in-order.patch']
+               'libsoup/0039-send-a-refused-request-again-in-order.patch',
+               'libsoup/0040-cookie-domain-in-small-letters.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with

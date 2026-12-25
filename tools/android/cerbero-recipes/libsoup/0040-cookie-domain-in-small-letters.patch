@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] cookies: a Domain attribute with a capital letter
+
+A cookie whose Domain attribute has a capital letter was refused, because the
+domain was compared with the host as it was written. RFC 6265 (5.2.3) turns
+the attribute into small letters first. This does the same, so that the cookie
+is also kept under one spelling only.
+
+Ours, not in 3.8.2. Upstream works on it in a branch
+(pgriffis/normalize-cookie-domains).
+
+---
+diff --git a/libsoup/cookies/soup-cookie.c b/libsoup/cookies/soup-cookie.c
+--- a/libsoup/cookies/soup-cookie.c
++++ b/libsoup/cookies/soup-cookie.c
+@@ -241,8 +241,12 @@
+                             g_free (new_domain);
+                             continue;
+                         }
++			/* Domains are compared without regard to case
++			 * (RFC 6265, 5.2.3), and the jar keeps cookies by
++			 * their domain: one spelling only. */
+ 			g_free (cookie->domain);
+-			cookie->domain = g_steal_pointer (&new_domain);
++			cookie->domain = g_ascii_strdown (new_domain, -1);
++			g_free (new_domain);
+ 			if (!*cookie->domain) {
+ 				g_free (cookie->domain);
+ 				cookie->domain = NULL;
