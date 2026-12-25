@@ -209047,7 +209047,7 @@ index e24e2b0fbef00f0d9ae1aeba6bdb0a688cc527f3..bf0fd0b8b19e43e50a69d7a57fe69a48
      bool canRunModal() const final { return true; }
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
-index f8334048d9ce4db0fcf764e2f4107399bcd048ba..f52299dd5eed70bcdeccade53ab51f06fded08bc 100644
+index f8334048d9ce4db0fcf764e2f4107399bcd048ba..595bbc92cbfb7f6c8c462eccc33085a7c2fe3424 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
 @@ -20,10 +20,13 @@
@@ -209086,7 +209086,27 @@ index f8334048d9ce4db0fcf764e2f4107399bcd048ba..f52299dd5eed70bcdeccade53ab51f06
  }
  
  static void webkitWebContextGetProperty(GObject* object, guint propID, GValue* value, GParamSpec* paramSpec)
-@@ -520,7 +530,11 @@ static void webkit_web_context_class_init(WebKitWebContextClass* webContextClass
+@@ -444,6 +454,19 @@ static void webkitWebContextConstructed(GObject* object)
+     configuration->setProcessSwapsOnNavigation(priv->psonEnabled);
+ #else
+     configuration->setProcessSwapsOnNavigation(true);
++#endif
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++    // A spare web process is kept ready for the next tab or site, but only from the first navigation that needed
++    // another process on: the first link opened after the start waited for its process to be launched. Kept from the
++    // start, the spare is launched a moment after a page has finished loading (WebPageProxy::didFinishLoadForFrame()),
++    // so that page does not share the processor with it. It costs one more web process until then. Android has its
++    // own (WebKitWebView.cpp). SUMMIT_PREWARM_PROCESS=0 leaves it to the first such navigation.
++    static const bool keepsSpareProcess = [] {
++        const char* value = g_getenv("SUMMIT_PREWARM_PROCESS");
++        return !value || g_strcmp0(value, "0");
++    }();
++    if (keepsSpareProcess)
++        configuration->setIsAutomaticProcessWarmingEnabled(true); // Of the two settings, the one that ProcessPoolConfiguration::copy() keeps.
+ #endif
+     if (priv->memoryPressureSettings) {
+         configuration->setMemoryPressureHandlerConfiguration(webkitMemoryPressureSettingsGetMemoryPressureHandlerConfiguration(priv->memoryPressureSettings));
+@@ -520,7 +543,11 @@ static void webkit_web_context_class_init(WebKitWebContextClass* webContextClass
  
      GObjectClass* gObjectClass = G_OBJECT_CLASS(webContextClass);
  
@@ -209098,7 +209118,7 @@ index f8334048d9ce4db0fcf764e2f4107399bcd048ba..f52299dd5eed70bcdeccade53ab51f06
      bind_textdomain_codeset(GETTEXT_PACKAGE, "UTF-8");
  
      s_serviceWorkerNotificationProvider = makeUnique<WebKitNotificationProvider>(&WebNotificationManagerProxy::serviceWorkerManagerSingleton(), nullptr);
-@@ -955,6 +969,22 @@ WebKitNetworkSession* webkit_web_context_get_network_session_for_automation(WebK
+@@ -955,6 +982,22 @@ WebKitNetworkSession* webkit_web_context_get_network_session_for_automation(WebK
  #endif
  }
  #endif
@@ -209121,7 +209141,7 @@ index f8334048d9ce4db0fcf764e2f4107399bcd048ba..f52299dd5eed70bcdeccade53ab51f06
  /**
   * webkit_web_context_set_cache_model:
   * @context: the #WebKitWebContext
-@@ -2072,3 +2102,38 @@ WebKitWebView* webkitWebContextGetWebViewForPage(WebKitWebContext* context, WebP
+@@ -2072,3 +2115,38 @@ WebKitWebView* webkitWebContextGetWebViewForPage(WebKitWebContext* context, WebP
  {
      return page ? context->priv->webViews.get(page->identifier()) : nullptr;
  }
@@ -281209,7 +281229,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..9ff2545cbc9b7019a73118150850e1ea
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f167044adb 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..6b344986e862abec9248148bcc682e07ab21df26 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -281908,14 +281928,14 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
 +    RefPtr pageClient = this->pageClient();
 +    if (!pageClient)
 +        return;
- 
--        auto queuedEvents = touchEventQueue.takeFirst();
++
 +    if (!connection) {
 +        discardQueuedTouchEvents();
 +        didFinishProcessingAllPendingTouchEvents();
 +        return;
 +    }
-+
+ 
+-        auto queuedEvents = touchEventQueue.takeFirst();
 +#if USE(SUMMIT)
 +    // The event stays at the head of the queue until the frame it belongs to answers.
 +    if (remoteFrameID && sendTouchEventToRemoteFrameHaiku(*connection, sourceFrameID, sentEvent, *remoteFrameID, remoteFramePoints))
@@ -281925,14 +281945,14 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
 +#endif
 +
 +    auto queuedEvents = touchEventQueue.takeFirst();
-+
-+    MESSAGE_CHECK_BASE(eventType == queuedEvents.forwardedEvent->type(), connection);
  
 -        MESSAGE_CHECK_BASE(eventType == queuedEvents.forwardedEvent->type(), connection);
-+    if (!queuedEvents.forwardedEvent->canPreventNativeGestures())
-+        handled = false;
++    MESSAGE_CHECK_BASE(eventType == queuedEvents.forwardedEvent->type(), connection);
  
 -        if (!queuedEvents.forwardedEvent->canPreventNativeGestures())
++    if (!queuedEvents.forwardedEvent->canPreventNativeGestures())
++        handled = false;
++
 +    internals().touchActions = touchActions;
 +#if USE(SUMMIT)
 +    if (internals().touchIsInRemoteFrameHaiku) {
@@ -282329,7 +282349,37 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
          protectedPageLoadState->didCommitLoad(transaction, frame->certificateInfo(), markPageInsecure, usedLegacyTLS, wasPrivateRelayed, WTF::move(proxyName), source, frame->documentSecurityOriginData(), provisionalURLIsRejected);
          m_shouldSuppressNextAutomaticNavigationSnapshot = false;
  
-@@ -12594,6 +13136,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
+@@ -12509,8 +13051,29 @@ void WebPageProxy::didFinishLoadForFrame(IPC::Connection& connection, FrameIdent
+         }
+     }
+ 
++#if USE(SUMMIT) && OS(LINUX) && !OS(ANDROID)
++    // A page has finished, but it may not be on the screen yet, and a spare process started now would take processor
++    // time from its first painting. After an empty page or the start page the first real page is often asked for at this
++    // moment. So wait for a pause; a page that loads by then starts the spare when it has finished.
++    if (isMainFrame || protect(preferences())->siteIsolationEnabled()) {
++        auto delay = frame->url().protocolIsInHTTPFamily() ? 1_s : 2_s;
++        RunLoop::mainSingleton().dispatchAfter(delay, [weakThis = WeakPtr { *this }] {
++            RefPtr page = weakThis.get();
++            if (!page || page->isClosed())
++                return;
++            for (Ref process : page->configuration().processPool().processes()) {
++                for (Ref other : process->pages()) {
++                    if (other->pageLoadState().isLoading())
++                        return;
++                }
++            }
++            page->notifyProcessPoolToPrewarm();
++        });
++    }
++#else
+     if (isMainFrame || protect(preferences())->siteIsolationEnabled())
+         notifyProcessPoolToPrewarm();
++#endif
+ }
+ 
+ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentifier frameID, FrameInfoData&& frameInfo, ResourceRequest&& request, std::optional<WebCore::NavigationIdentifier> navigationID, const ResourceError& error, const UserData& userData)
+@@ -12594,6 +13157,50 @@ void WebPageProxy::didFailLoadForFrame(IPC::Connection& connection, FrameIdentif
      }
  }
  
@@ -282380,7 +282430,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection, FrameIdentifier frameID, std::optional<WebCore::NavigationIdentifier> navigationID, SameDocumentNavigationType navigationType, IPC::Untrusted<URL>&& untrustedURL, const UserData& userData)
  {
      RefPtr protectedPageClient { pageClient() };
-@@ -12632,6 +13218,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
+@@ -12632,6 +13239,9 @@ void WebPageProxy::didSameDocumentNavigationForFrame(IPC::Connection& connection
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -282390,7 +282440,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -12706,6 +13295,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
+@@ -12706,6 +13316,9 @@ void WebPageProxy::didSameDocumentNavigationForFrameViaJS(IPC::Connection& conne
          protectedPageLoadState->didSameDocumentNavigation(transaction, url);
  
      protectedPageLoadState->clearPendingAPIRequest(transaction);
@@ -282400,7 +282450,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #if ENABLE(WEBDRIVER_BIDI)
      RefPtr automationSession = activeAutomationSession();
      URL previousURL = automationSession ? frame->url() : URL { };
-@@ -12739,6 +13331,12 @@ void WebPageProxy::didChangeMainDocument(IPC::Connection& connection, FrameIdent
+@@ -12739,6 +13352,12 @@ void WebPageProxy::didChangeMainDocument(IPC::Connection& connection, FrameIdent
  {
      RefPtr frame = WebFrameProxy::webFrame(frameID);
  
@@ -282413,7 +282463,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #if ENABLE(MEDIA_STREAM)
      if (m_userMediaPermissionRequestManager) {
          auto shouldClearAllGrantedRequests = [&] {
-@@ -12868,6 +13466,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
+@@ -12868,6 +13487,10 @@ void WebPageProxy::didReceiveTitleForFrame(IPC::Connection&, FrameIdentifier fra
  
      if (frame->isMainFrame()) {
          protectedPageLoadState->setTitle(transaction, String { title });
@@ -282424,7 +282474,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
          // FIXME: Ideally we'd enable this on iPhone as well but this currently regresses PLT.
          bool deviceClassIsSmallScreen = false;
  #if PLATFORM(IOS_FAMILY)
-@@ -13124,6 +13726,13 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13124,6 +13747,13 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
      if (navigationID)
          navigation = m_navigationState->navigation(*navigationID);
  
@@ -282438,7 +282488,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (navigation && !fromAPI)
          protectedPageLoadState->clearPendingAPIRequest(*transaction);
  
-@@ -13192,6 +13801,10 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13192,6 +13822,10 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
          provisionalPage->setNavigation(*navigation);
  
      navigation->setCurrentRequest(ResourceRequest(request));
@@ -282449,7 +282499,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      navigation->setLastNavigationAction(navigationActionData, RefPtr { hitTestJSHandle });
      if (!navigationActionData.redirectResponse.isNull() && !SecurityOrigin::create(navigationActionData.redirectResponse.url())->isSameOriginAs(SecurityOrigin::create(request.url())))
          navigation->setHasCrossOriginRedirect();
-@@ -13521,6 +14134,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
+@@ -13521,6 +14155,15 @@ void WebPageProxy::decidePolicyForNavigationAction(Ref<WebProcessProxy>&& proces
  
  void WebPageProxy::adjustAdvancedPrivacyProtectionsIfNeeded(API::WebsitePolicies& policies, const URL& destinationURL)
  {
@@ -282465,7 +282515,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (!protect(websiteDataStore())->trackingPreventionEnabled())
          return;
  
-@@ -13647,6 +14269,13 @@ void WebPageProxy::decidePolicyForNewWindowAction(IPC::Connection& connection, N
+@@ -13647,6 +14290,13 @@ void WebPageProxy::decidePolicyForNewWindowAction(IPC::Connection& connection, N
      if (userInitiatedActivity && protect(preferences())->verifyWindowOpenUserGestureFromUIProcess())
          process->consumeIfNotVerifiablyFromUIProcess(webPageIDInProcess(process), *userInitiatedActivity, navigationActionData.userGestureAuthorizationToken);
  
@@ -282479,7 +282529,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      bool shouldOpenAppLinks = m_mainFrame && m_mainFrame->url().host() != request.url().host();
      auto navigationAction = API::NavigationAction::create(WTF::move(navigationActionData), sourceFrameInfo.get(), nullptr, frameName, ResourceRequest(request), URL { }, shouldOpenAppLinks, WTF::move(userInitiatedActivity));
      navigationAction->setHitTestJSHandle(WTF::move(hitTestJSHandle));
-@@ -13658,6 +14287,11 @@ void WebPageProxy::decidePolicyForNewWindowAction(IPC::Connection& connection, N
+@@ -13658,6 +14308,11 @@ void WebPageProxy::decidePolicyForNewWindowAction(IPC::Connection& connection, N
          receivedPolicyDecision(process, policyAction, nullptr, std::nullopt, WTF::move(navigationAction), WillContinueLoadInNewProcess::No, std::nullopt, std::nullopt, WTF::move(completionHandler));
      }, ShouldExpectSafeBrowsingResult::No, ShouldExpectAppBoundDomainResult::No, ShouldWaitForInitialLinkDecorationFilteringData::No, ShouldWaitForSiteHasStorageCheck::No, ShouldWaitForEnhancedSecurityLinkCheck::No, WebFrameProxy::NavigatesThisFrame::No);
  
@@ -282491,7 +282541,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (m_policyClient)
          m_policyClient->decidePolicyForNewWindowAction(*this, *frame, navigationAction.get(), request, frameName, WTF::move(listener));
      else
-@@ -13973,7 +14607,7 @@ void WebPageProxy::performProcessSwapForNavigationResponse(API::Navigation& navi
+@@ -13973,7 +14628,7 @@ void WebPageProxy::performProcessSwapForNavigationResponse(API::Navigation& navi
          RefPtr navigation = m_navigationState->navigation(navigationID);
          RefPtr mainFrame = m_mainFrame;
          RefPtr processLoadingNavigation = navigation && mainFrame ? this->processLoadingNavigation(*navigation, *mainFrame, loadingWebProcess) : nullptr;
@@ -282500,7 +282550,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
              return completionHandler(NavigationResponseWithoutProcessSwap::CancelLoad);
  
          // A provisional page that is loading the navigation is cancelled when the navigation continues in the new process.
-@@ -14161,11 +14795,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
+@@ -14161,11 +14816,43 @@ void WebPageProxy::contentRuleListNotification(IPC::Untrusted<URL>&& untrustedUR
  {
      auto url = WTF::move(untrustedURL).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
@@ -282509,9 +282559,9 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
 +    if (RefPtr webExtensionController = this->webExtensionController())
 +        webExtensionController->handleContentRuleListNotification(identifier(), url, results);
 +#endif
-+    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
-+}
-+
+     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
+ }
+ 
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +void WebPageProxy::summitProtectionEventHaiku(const String& kind, URL&& url, const String& canonicalName, const String& type)
 +{
@@ -282531,10 +282581,10 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
 +    results.summary.blockedCookies = result.blockedCookies;
 +    results.summary.hasNotifications = true;
 +    results.results.append({ makeString("summit-network-"_s, kind), WTF::move(result) });
-     m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
- }
++    m_navigationClient->contentRuleListNotification(*this, WTF::move(url), WTF::move(results));
++}
 +#endif
- 
++
  void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRule&& matchedRule)
  {
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
@@ -282544,7 +282594,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      m_navigationClient->contentRuleListMatchedRule(*this, WTF::move(matchedRule));
  }
  #endif
-@@ -14173,7 +14839,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
+@@ -14173,7 +14860,7 @@ void WebPageProxy::contentRuleListMatchedRule(WebCore::ContentRuleListMatchedRul
  #if ENABLE(WK_WEB_EXTENSIONS) && ENABLE(CONTENT_EXTENSIONS)
  void WebPageProxy::contentRuleListDidBlockLoad(WebExtensionContentRuleListBlockedLoadInfo&& info)
  {
@@ -282553,7 +282603,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (RefPtr webExtensionController = this->webExtensionController())
          webExtensionController->resourceLoadWasBlockedByContentRuleList(identifier(), WTF::move(info));
  #endif
-@@ -14403,6 +15069,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14403,6 +15090,9 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
          shouldOpenExternalURLsPolicy = navigationActionData.shouldOpenExternalURLsPolicy,
          openedBlobURL,
          wantsNoOpener = windowFeatures.wantsNoOpener()
@@ -282563,7 +282613,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      ] (RefPtr<WebPageProxy> newPage) mutable {
  
  #if PLATFORM(MAC)
-@@ -14421,6 +15090,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14421,6 +15111,17 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              pageClient->dismissAnyOpenPicker();
  
          newPage->setOpenedByDOM();
@@ -282581,7 +282631,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  
          if (!wantsNoOpener && mainFrameURL.protocolIs("https"_s)) {
              if (Site openerSite { mainFrameURL }; !openerSite.isEmpty())
-@@ -14466,6 +15146,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
+@@ -14466,6 +15167,18 @@ void WebPageProxy::createNewPage(IPC::Connection& connection, WindowFeatures&& w
              return;
          }
  
@@ -282600,7 +282650,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
          ASSERT(newPage->m_mainFrame);
  
          auto sendReply = [
-@@ -14750,8 +15442,12 @@ void WebPageProxy::askClientToClose()
+@@ -14750,8 +15463,12 @@ void WebPageProxy::askClientToClose()
          return;
  
      WEBPAGEPROXY_RELEASE_LOG(Process, "askClientToClose:");
@@ -282613,7 +282663,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  
  #if ENABLE(DOCUMENT_PIP)
      if (isDocumentPictureInPicture()) {
-@@ -15706,6 +16402,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15706,6 +16423,9 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
      WEBPAGEPROXY_RELEASE_LOG(Media, "setMuted, app state = %d, final state = %d", state.toRaw(), newState.toRaw());
  
      internals().mutedState = newState;
@@ -282623,7 +282673,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  
      if (!hasRunningProcess())
          return completionHandler();
-@@ -15732,6 +16431,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
+@@ -15732,6 +16452,10 @@ void WebPageProxy::applyMutedState(WebCore::MediaProducerMutedStateFlags state,
  
  void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  {
@@ -282634,7 +282684,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      m_mediaCaptureEnabled = enabled;
  
      if (!hasRunningProcess())
-@@ -15744,6 +16447,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
+@@ -15744,6 +16468,10 @@ void WebPageProxy::setMediaCaptureEnabled(bool enabled)
  
  void WebPageProxy::stopMediaCapture(MediaProducerMediaCaptureKind kind, CompletionHandler<void()>&& completionHandler)
  {
@@ -282645,7 +282695,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (!hasRunningProcess())
          return completionHandler();
  
-@@ -15935,6 +16642,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
+@@ -15935,6 +16663,9 @@ void WebPageProxy::didChangeIntrinsicContentSize(const IntSize& intrinsicContent
  #if USE(APPKIT)
      if (RefPtr pageClient = this->pageClient())
          pageClient->intrinsicContentSizeDidChange(intrinsicContentSize);
@@ -282655,7 +282705,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #endif
  }
  
-@@ -16109,16 +16819,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
+@@ -16109,16 +16840,59 @@ WebInspectorUIProxy* WebPageProxy::inspector() const
      return m_inspector.get();
  }
  
@@ -282717,7 +282767,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidSendRequest(identifier(), loadInfo, request);
-@@ -16131,20 +16884,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
+@@ -16131,20 +16905,24 @@ void WebPageProxy::resourceLoadDidSendRequest(ResourceLoadInfo&& loadInfo, WebCo
  
  void WebPageProxy::resourceLoadDidPerformHTTPRedirection(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response, WebCore::ResourceRequest&& request)
  {
@@ -282744,7 +282794,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidReceiveChallenge(identifier(), loadInfo, challenge);
-@@ -16157,20 +16914,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
+@@ -16157,20 +16935,24 @@ void WebPageProxy::resourceLoadDidReceiveChallenge(ResourceLoadInfo&& loadInfo,
  
  void WebPageProxy::resourceLoadDidReceiveResponse(ResourceLoadInfo&& loadInfo, WebCore::ResourceResponse&& response)
  {
@@ -282771,7 +282821,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      if (RefPtr webExtensionController = this->webExtensionController()) {
          loadInfo.parentFrameIsMainFrame = isParentFrameMainFrame(loadInfo, mainFrame());
          webExtensionController->resourceLoadDidCompleteWithError(identifier(), loadInfo, response, error);
-@@ -16327,6 +17088,20 @@ void WebPageProxy::backForwardGoToItemShared(IPC::Connection& connection, BackFo
+@@ -16327,6 +17109,20 @@ void WebPageProxy::backForwardGoToItemShared(IPC::Connection& connection, BackFo
  #else
      backForwardList().backForwardGoToItemShared(connection, itemID);
  #endif
@@ -282792,7 +282842,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  }
  
  void WebPageProxy::compositionWasCanceled()
-@@ -16343,6 +17118,10 @@ void WebPageProxy::registerEditCommandForUndo(IPC::Connection& connection, WebUn
+@@ -16343,6 +17139,10 @@ void WebPageProxy::registerEditCommandForUndo(IPC::Connection& connection, WebUn
  {
      Ref process = WebProcessProxy::fromConnection(connection);
      auto pageIDInProcess = webPageIDInProcess(process);
@@ -282803,7 +282853,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      registerEditCommand(WebEditCommandProxy::create(commandID, WTF::move(label), *this, process, pageIDInProcess), UndoOrRedo::Undo);
  }
  
-@@ -16717,6 +17496,17 @@ void WebPageProxy::didDismissContextMenu(const FrameInfoData& frameInfo)
+@@ -16717,6 +17517,17 @@ void WebPageProxy::didDismissContextMenu(const FrameInfoData& frameInfo)
          pageClient->didDismissContextMenu();
  }
  
@@ -282821,7 +282871,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  bool WebPageProxy::handleContextMenuSettingOrPanelAction(const WebContextMenuItemData& item)
  {
      switch (item.action()) {
-@@ -17127,6 +17917,33 @@ void WebPageProxy::didChooseFilesForOpenPanel(const Vector<String>& fileURLs, co
+@@ -17127,6 +17938,33 @@ void WebPageProxy::didChooseFilesForOpenPanel(const Vector<String>& fileURLs, co
      protect(protect(websiteDataStore())->networkProcess())->sendWithAsyncReply(Messages::NetworkProcess::AllowFilesAccessFromWebProcess(process->coreProcessIdentifier(), fileURLs), WTF::move(completionHandler));
  }
  
@@ -282855,7 +282905,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  void WebPageProxy::didCancelForOpenPanel()
  {
      if (!hasRunningProcess())
-@@ -17214,6 +18031,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
+@@ -17214,6 +18052,26 @@ void WebPageProxy::checkSpellingOfString(const String& text, CompletionHandler<v
      completionHandler(misspellingLocation, misspellingLength);
  }
  
@@ -282882,7 +282932,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  void WebPageProxy::checkGrammarOfString(const String& text, CompletionHandler<void(Vector<WebCore::GrammarDetail>&&, int32_t badGrammarLocation, int32_t badGrammarLength)>&& completionHandler)
  {
      Vector<GrammarDetail> grammarDetails;
-@@ -18326,8 +19163,28 @@ void WebPageProxy::stopAllURLSchemeTasks(WebProcessProxy* process, std::optional
+@@ -18326,8 +19184,28 @@ void WebPageProxy::stopAllURLSchemeTasks(WebProcessProxy* process, std::optional
          handler->stopAllTasksForPage(*this, process, webPageID);
  }
  
@@ -282911,7 +282961,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      m_mainFrame = nullptr;
      m_focusedFrame = nullptr;
  #if ENABLE(WRITING_TOOLS)
-@@ -18470,6 +19327,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18470,6 +19348,10 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      m_webDeviceOrientationUpdateProviderProxy = nullptr;
  #endif
  
@@ -282922,7 +282972,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      for (Ref editCommand : std::exchange(m_editCommandSet, { }))
          editCommand->invalidate();
  
-@@ -18496,7 +19357,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
+@@ -18496,7 +19378,7 @@ void WebPageProxy::resetState(ResetStateReason resetStateReason)
      resetSpeechSynthesizer();
  #endif
  
@@ -282931,7 +282981,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
      protect(protect(websiteDataStore())->authenticatorManager())->cancelRequest(m_webPageID, std::nullopt);
  #endif
  
-@@ -18551,6 +19412,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
+@@ -18551,6 +19433,13 @@ void WebPageProxy::resetStateAfterProcessExited(ProcessTerminationReason termina
  {
      RefPtr protectedPageClient { pageClient() };
  
@@ -282945,7 +282995,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #if ASSERT_ENABLED
      // FIXME: It's weird that resetStateAfterProcessExited() is called even though the process is launching.
      if (terminationReason != ProcessTerminationReason::NavigationSwap)
-@@ -18965,9 +19833,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
+@@ -18965,9 +19854,9 @@ WebPageCreationParameters WebPageProxy::creationParameters(WebProcessProxy& proc
      parameters.hasResourceLoadClient = !!m_resourceLoadClient;
      parameters.portsForUpgradingInsecureSchemeForTesting = m_configuration->portsForUpgradingInsecureSchemeForTesting();
  
@@ -282958,7 +283008,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  
      if (RefPtr weakWebExtensionController = m_weakWebExtensionController.get())
          parameters.webExtensionControllerParameters = weakWebExtensionController->parameters(m_configuration, process);
-@@ -19509,6 +20377,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
+@@ -19509,6 +20398,16 @@ void WebPageProxy::queryPermission(const ClientOrigin& clientOrigin, const Permi
          name = "screen-wake-lock"_s;
          shouldChangeDeniedToPrompt = false;
      }
@@ -282975,7 +283025,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  
      if (name.isNull()) {
          completionHandler({ });
-@@ -19613,6 +20491,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
+@@ -19613,6 +20512,14 @@ void WebPageProxy::willStartCapture(UserMediaPermissionRequestProxy& request, Co
  
      activateMediaStreamCaptureInPage();
  
@@ -282990,7 +283040,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #if ENABLE(GPU_PROCESS)
      Ref preferences = m_preferences;
      if (!preferences->captureVideoInGPUProcessEnabled() && !preferences->captureAudioInGPUProcessEnabled())
-@@ -19651,6 +20537,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
+@@ -19651,6 +20558,58 @@ void WebPageProxy::microphoneMuteStatusChanged(bool isMuting)
      setMuted(mutedState, FromApplication::No);
  }
  
@@ -283049,7 +283099,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connection, UserMediaRequestIdentifier userMediaID, FrameInfoData&& frameInfo, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedUserMediaDocumentOriginIdentifier, IPC::Untrusted<WebCore::SecurityOriginData>&& untrustedTopLevelDocumentOriginIdentifier, MediaStreamRequest&& request)
  {
      Ref validationProcess = WebProcessProxy::fromConnection(connection);
-@@ -19662,6 +20600,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
+@@ -19662,6 +20621,11 @@ void WebPageProxy::requestUserMediaPermissionForFrame(IPC::Connection& connectio
      MESSAGE_CHECK(process, frame);
      MESSAGE_CHECK(process, frame->page() == this);
  
@@ -283061,7 +283111,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #if PLATFORM(MAC)
      CoreAudioCaptureDeviceManager::singleton().setFilterTapEnabledDevices(!protect(preferences())->captureAudioInGPUProcessEnabled());
  #endif
-@@ -23095,7 +24038,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
+@@ -23095,7 +24059,13 @@ void WebPageProxy::decidePolicyForSOAuthorizationLoad(const String& extension, C
  #if ENABLE(WEB_AUTHN)
  void WebPageProxy::setMockWebAuthenticationConfiguration(MockWebAuthenticationConfiguration&& configuration)
  {
@@ -283075,7 +283125,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  }
  #endif
  
-@@ -23185,11 +24134,22 @@ void WebPageProxy::completeTextManipulation(const Vector<TextManipulationItem>&
+@@ -23185,11 +24155,22 @@ void WebPageProxy::completeTextManipulation(const Vector<TextManipulationItem>&
  
  void WebPageProxy::setCORSDisablingPatterns(Vector<String>&& patterns)
  {
@@ -283098,7 +283148,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  }
  
  // We send patterns directly to the NetworkProcess rather than going through the WebContent process so that a
-@@ -24297,6 +25257,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
+@@ -24297,6 +25278,14 @@ INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::TogglePDFAccessibilityDisp
  #endif
  #if ENABLE(MEDIA_STREAM)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::UserMediaAccessWasDenied);
@@ -283113,7 +283163,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..07b9405cb5260b340741337761d933f1
  #endif
  #if ENABLE(ENCRYPTED_MEDIA)
  INSTANTIATE_SEND_TO_PROCESS_CONTAINING_FRAME(WebPage::MediaKeySystemWasGranted);
-@@ -25113,6 +26081,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
+@@ -25113,6 +26102,27 @@ void WebPageProxy::didCacheBackForwardItem(BackForwardItemIdentifier itemID, Com
          return completionHandler(false);
      }
  
