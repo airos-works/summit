@@ -52,7 +52,8 @@ class Recipe(recipe.Recipe):
                'libsoup/0038-upstream-websocket-queued-pongs.patch',
                'libsoup/0039-send-a-refused-request-again-in-order.patch',
                'libsoup/0040-cookie-domain-in-small-letters.patch',
-               'libsoup/0041-end-a-cancelled-http2-request-at-once.patch']
+               'libsoup/0041-end-a-cancelled-http2-request-at-once.patch',
+               'libsoup/0042-pause-before-a-refused-request-is-sent-again.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with
