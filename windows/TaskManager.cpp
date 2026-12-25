@@ -213,12 +213,9 @@ private:
             if (std::ranges::find(ours, DWORD(row->pid), &Process::id) != ours.end())
                 if (const Handle process(OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(row->pid))); process) TerminateProcess(process.get(), 1);
         } else if (id == Unload) {
-            for (auto* tab : tabs)
-                if (tab->page && !tab->window.onScreen(*tab)) {
-                    tab->unload();
-                    tab->unloadedAt = TabUseNow();
-                    tab->window.invalidate();
-                }
+            std::vector<int64_t> ids;
+            for (const auto* tab : tabs) ids.push_back(tab->id);
+            Application::shared->unloadByUser(std::move(ids), hwnd);
         } else if (id == ReloadTabs) {
             for (auto* tab : tabs) {
                 if (tab->page) {

@@ -132,16 +132,12 @@ void BusyTabs::command(const std::string& answer)
             app.schedule();
         }
     } else if (answer == "unload") {
-        size_t count = 0;
-        for (const auto id : about.tabs)
-            if (auto* tab = tabWithID(int64_t(id)); tab && tab->page && !tab->window.onScreen(*tab)) {
-                tab->unload();
-                tab->unloadedAt = TabUseNow();
-                tab->window.invalidate();
-                ++count;
-            }
-        if (count && window) window->showToast(L"Unloaded " + std::to_wstring(count) + (count == 1 ? L" tab of " : L" tabs of ") + wide(DisplayText(about.site, 60))
-            + (count == 1 ? L". It loads again when selected." : L". They load again when selected."));
+        std::vector<int64_t> ids(about.tabs.begin(), about.tabs.end());
+        app.unloadByUser(std::move(ids), window ? window->hwnd : nullptr, [site = about.site, id = window && window->tab() ? window->tab()->id : 0](size_t count) {
+            auto* tab = count ? tabWithID(id) : nullptr;
+            if (tab) tab->window.showToast(L"Unloaded " + std::to_wstring(count) + (count == 1 ? L" tab of " : L" tabs of ") + wide(DisplayText(site, 60))
+                + (count == 1 ? L". It loads again when selected." : L". They load again when selected."));
+        });
     } else monitor.Quiet(about.site, int64_t(GetTickCount64()));
 }
 

@@ -1055,6 +1055,9 @@ struct Application {
     void updateEnergySaver();
     void unloadUnusedTabs();
     void unloadUnlessEdited(Tab&, int64_t idle);
+    // Unloading by hand (Unloading.cpp, #919): asks before something in the
+    // tabs' pages is lost, over the window given; done gets how many went.
+    void unloadByUser(std::vector<int64_t> tabs, HWND over, std::function<void(size_t)> done = {});
     energy::Tab energyTab(const Tab&) const;
     // PrivateLock.cpp (#948)
     UINT_PTR privateTimer = 0;

@@ -428,13 +428,6 @@ void Window::sort(TabSort by)
     follow();
 }
 
-void Window::unloadOthers(Tab& keep)
-{
-    for (auto& item : tabs)
-        if (item.get() != &keep && !onScreen(*item) && !(item->audible && !item->muted) && !item->captureKinds()) item->unload();
-    invalidate();
-}
-
 void Window::scheduleCleanUp()
 {
     const auto hours = CloseUnusedHours(app.profile.tabPreferences.closeUnusedHours);
@@ -865,9 +858,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     moveMenu(menu, target);
     menu.add(L"Show tab details", on([this](Tab& t) { showDetails(t); }), !fullscreen);
     menu.add(L"&Unload tab", on([this](Tab& t) {
-        if (onScreen(t)) return;
-        t.unload();
-        invalidate();
+        app.unloadByUser({ t.id }, hwnd);
     }), target.page && !onScreen(target));
     menu.add(L"Unload o&ther tabs", on([this](Tab& t) { unloadOthers(t); }), tabs.size() > 1);
     menu.separator();

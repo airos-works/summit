@@ -1,5 +1,4 @@
 #include "Browser.h"
-#include "Extensions.h"
 #include "MainThread.h"
 #include "core/MemorySaver.h"
 #include <psapi.h>
@@ -125,21 +124,5 @@ void Application::checkMemory()
     const int64_t idle = pressure == memory::Pressure::Hard ? 60000 : pressure == memory::Pressure::Soft ? 300000 : budget.idle;
     for (const auto id : due)
         if (auto* tab = tabWithID(int64_t(id)); tab && tab->page) unloadUnlessEdited(*tab, idle);
-}
-
-// Unload tabs in a group's menu.
-void Window::unloadGroup(int64_t id)
-{
-    size_t count = 0;
-    for (auto member : strip.Members(id)) {
-        auto* tab = findTab(member);
-        if (!tab || !tab->page || onScreen(*tab) || (tab->audible && !tab->muted) || tab->captureKinds()) continue;
-        tab->unload();
-        ++count;
-    }
-    if (app.extensions) app.extensions->changed(*this);
-    invalidate();
-    showToast(!count ? std::wstring(L"No tab of the group could be unloaded.")
-        : L"Unloaded " + std::to_wstring(count) + (count == 1 ? L" tab. It loads" : L" tabs. They load") + L" again when selected.");
 }
 }
