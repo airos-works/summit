@@ -145,6 +145,7 @@ enum Command : unsigned {
     BookmarksBar = 325, BarMore = 326, BarEntry = 400, BarEntryEnd = 800, // BookmarkBar.cpp
     SpaceItem = 1520, // and the numbers after it: the menu Spaces (SpaceMenus.cpp)
     SpaceButton = 1660, MoreSpaces = 1692, AddSpaceButton = 1693, // the marks at the sidebar's foot (SpaceFoot.cpp)
+    MediaCard = 1650, MediaCardPrevious, MediaCardPlay, MediaCardNext, MediaCardMute, MediaCardPicture, MediaCardClose, // SideMedia.cpp
     CleanedTab = 1600, CleanedTabLimit = 40, CleanedAll = 1640, CleanedClear = 1641, // RecentlyCleaned.cpp
     ChooseTab = 2000,
     ChoosePage = 10000
@@ -274,6 +275,9 @@ struct Tab {
         int volume = -1;
         double time = -1, duration = -1;
         ULONGLONG heard = 0; // When it last began to sound.
+        // For the sidebar's card (SideMedia.cpp).
+        ULONGLONG dismissed = 0; // `heard` when the person hid the card
+        bool steered = false, next = false, previous = false;
     } media;
     // What the page captures (#606): WKMediaState's capture bits.
     uint32_t captureState = 0;
@@ -708,6 +712,22 @@ struct Window {
     // A tab has a player the panel can show.
     bool hasMedia() const;
     void mediaChanged();
+    // SideMedia.cpp: the card of what plays behind the tab on show (#1044).
+    Tab* sideMediaTab() const;
+    int sideMediaHeight() const;
+    void sideMediaAsk(Tab&, const char* command = "");
+    std::wstring sideMediaLook() const;
+    void sideMediaChanged();
+    void sideMediaTick();
+    void sideMediaWatch();
+    void layoutSideMedia(RECT, const std::function<void(Button)>& place);
+    void paintSideMedia(const Painter&, const Colors&);
+    void sideMediaCommand(unsigned id);
+    static constexpr UINT_PTR sideMediaTimer = 13;
+    RECT sideMediaRect {};
+    bool sideMediaTicks = false;
+    std::wstring sideMediaShown;
+    std::list<std::wstring> sideMediaTexts;
     // An APPCOMMAND_MEDIA_ command; false without a player.
     bool playPause(int command);
     std::vector<std::string> menuURLs; // or a bookmark folder to open: this and its id

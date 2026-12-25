@@ -893,6 +893,10 @@ void Window::command(unsigned id)
             if (id - ExtensionPanel < panels.size()) app.extensions->sidebars().toggle(*this, panels[id - ExtensionPanel].extension);
             break;
         }
+        if (id >= MediaCard && id <= MediaCardClose) {
+            sideMediaCommand(id);
+            break;
+        }
         if (id >= SpaceButton && id <= AddSpaceButton) {
             spaceButton(id);
             break;
@@ -1218,6 +1222,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (w == cleanUpTimer) cleanUp();
         if (w == slideTimer) stepBars();
         if (w == modesTimer) modesTick();
+        if (w == sideMediaTimer) sideMediaTick();
         if (w == cardTimer) cardDue();
         else if (w == panelTimer) panelDue();
         if (w == cycleTimer) cycleDue();

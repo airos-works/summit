@@ -1003,7 +1003,9 @@ dragging a tab with the bars hidden.
 
   GNOME and KDE show the same cards at the foot of the vertical tab list and
   the music button in the toolbar (`linux/common/Look.cpp`,
-  `linux/*/BrowserWindowLook.cpp`).
+  `linux/*/BrowserWindowLook.cpp`). Windows shows the media card
+  (`windows/SideMedia.cpp`, #1044), with the site's icon and without the
+  artwork; a call is in the tab and in the notice under the toolbar.
 
   Measured on air/OS (QEMU, one minute each): nothing playing, the browser
   used 5 ms of CPU and the window thread none; a tab playing with its card

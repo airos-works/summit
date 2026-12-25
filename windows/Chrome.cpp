@@ -143,20 +143,22 @@ void Window::layout()
     // Tor windows show tor's state beside the tabs (#609).
     if (side && column) {
         const bool narrow = app.profile.verticalTabsCollapsed;
-        const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42)), marks = spaceFoot(), upper = std::max<int>(sideRect.top, foot - marks);
+        const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42)), marks = spaceFoot(), card = sideMediaHeight(), upper = std::max<int>(sideRect.top, foot - marks - card);
         const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, upper - sideRect.top - px(4)) : 0;
         stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, upper - lists };
         layoutStrip();
         liveLine = lists ? RECT { sideRect.left + px(10), upper - lists + px(4), sideRect.right - px(10), upper - lists + px(5) } : RECT {};
         if (const auto shade = sideColors().strip; liveList && shade != std::exchange(listShade, shade)) liveList->restyle();
         if (liveList) liveList->place(lists ? RECT { sideRect.left, upper - lists + px(9), sideRect.right - 1, upper } : RECT {});
-        layoutSpaces(marks ? RECT { sideRect.left, upper, sideRect.right - 1, foot } : RECT {}, narrow, [&](Button mark) {
-            tool.uId = mark.id;
-            tool.rect = mark.rect;
-            tool.lpszText = const_cast<wchar_t*>(mark.help);
-            buttons.push_back(mark);
+        const auto place = [&](Button made) {
+            tool.uId = made.id;
+            tool.rect = made.rect;
+            tool.lpszText = const_cast<wchar_t*>(made.help);
+            buttons.push_back(made);
             SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
-        });
+        };
+        layoutSideMedia(card ? RECT { sideRect.left, upper, sideRect.right - 1, upper + card } : RECT {}, place);
+        layoutSpaces(marks ? RECT { sideRect.left, foot - marks, sideRect.right - 1, foot } : RECT {}, narrow, place);
         button(NewTab, narrow ? (column - px(32)) / 2 : px(8), foot + px(5), L"\uE710", tipFor(L"New tab", "new-tab"));
         // Beside the marks' "+" it says what it adds.
         if (!narrow) buttons.back().rect.right = tool.rect.right = std::max<int>(px(40), column - px(80));
@@ -704,6 +706,7 @@ void Window::paint(HDC target, RECT dirty)
             text({ px(14), toastRect.top, toastRect.right - px(140), toastRect.bottom }, smallFont, ink, toast.c_str(), DT_LEFT);
         }
         paintStrip(painter, vertical() ? sideColors() : color);
+        paintSideMedia(painter, sideColors());
         auto inside = addressRect;
         const bool asksOffTheRecord = tab()->warning && tab()->warning->offTheRecord;
         if (webApp.empty()) {
@@ -788,6 +791,7 @@ void Window::paint(HDC target, RECT dirty)
                 paintBookmark(painter, color, b);
                 continue;
             }
+            if (b.id == MediaCard) continue; // paintSideMedia
             if (b.id >= SpaceButton && b.id < MoreSpaces) {
                 paintSpace(painter, color, b);
                 continue;

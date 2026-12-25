@@ -60,6 +60,7 @@ void Window::mediaChanged()
         else layout();
     }
     invalidate();
+    sideMediaChanged();
     if (media) media->refresh();
     systemMediaChanged();
 }

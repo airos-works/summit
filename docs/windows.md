@@ -637,6 +637,11 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
   back and forward, a timeline, the player's volume, Mute tab, Picture in Picture and Show tab for each tab of the
   window that plays or was paused. It finds a page's player as air/OS does (`src/core/MediaControls.h`), so players in
   frames and Web Audio have only Mute tab.
+* **What plays behind the tab on show** (#1044, `windows/SideMedia.cpp`) has a card at the foot of the vertical tabs:
+  title, artist or site, how far it is, and play or pause, mute, Picture in Picture for a page with one video, and the
+  track before and after where the page offers them (these two only once the engine has Media Session's actions, #828). A
+  click on the card shows its tab, its cross hides it until it plays again. It comes after a second of sound, stays while
+  the player is paused, and is not there with icons only.
 * **Windows' media controls** (#828, `windows/SystemMedia.cpp`): the panel beside the volume, the lock screen and the media
   keys show and steer the tab that began to play last, also with Summit in the background or minimized. They show the page's
   title and site, with play, pause and the position. For private and Tor windows Windows is told only "Summit is playing",
