@@ -78952,7 +78952,7 @@ index 04616d885b50598555af4c8d42fca48488b8a51d..0e9398b70cfc60f2a30d2062af95151e
  
  #endif // ENABLE(VIDEO) && USE(GSTREAMER_GL)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
-index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..b5895efa5954d3a4d1ee4461de1d5957c12b54f3 100644
+index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..0a2d40dc64982603756c331c6b7af73d09636f2e 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 @@ -452,7 +452,11 @@ bool ensureGStreamerInitialized()
@@ -78967,7 +78967,37 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..b5895efa5954d3a4d1ee4461de1d5957
      static std::once_flag onceFlag;
      static bool isGStreamerInitialized;
      std::call_once(onceFlag, [] {
-@@ -2222,6 +2226,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
+@@ -613,6 +617,29 @@ void registerWebKitGStreamerElements()
+                 gst_registry_remove_plugin(registry, vaapiPlugin.get());
+         }
+ 
++#if USE(SUMMIT) && !OS(ANDROID)
++        // nvvp9dec gives wrong colours for 10-bit VP9 on some of NVIDIA's cards (summit#810). The browser knows the
++        // card and says so. Without that profile among its caps another decoder is found for such a video.
++        // Loading the plug-in reads the caps anew, so it is loaded first.
++        auto vp9With8BitsOnly = UTF8CStringView::unsafeFromUTF8(g_getenv("SUMMIT_NVIDIA_VP9_8BIT_ONLY"));
++        if (vp9With8BitsOnly == "1"_s) {
++            GRefPtr<GstPluginFeature> loaded;
++            if (GRefPtr factory = adoptGRef(gst_element_factory_find("nvvp9dec")))
++                loaded = adoptGRef(gst_plugin_feature_load(GST_PLUGIN_FEATURE_CAST(factory.get())));
++            if (loaded) {
++                for (auto* item = gst_element_factory_get_static_pad_templates(GST_ELEMENT_FACTORY_CAST(loaded.get())); item; item = item->next) {
++                    auto* padTemplate = static_cast<GstStaticPadTemplate*>(item->data);
++                    if (padTemplate->direction != GST_PAD_SINK)
++                        continue;
++                    GRefPtr caps = adoptGRef(gst_static_caps_get(&padTemplate->static_caps));
++                    caps = adoptGRef(gst_caps_copy(caps.get()));
++                    gst_caps_set_simple(caps.get(), "profile", G_TYPE_STRING, "0", nullptr);
++                    gst_caps_replace(&padTemplate->static_caps.caps, caps.get());
++                }
++            }
++        }
++#endif
++
+         // Disable the pipewire device provider, usually the pulseaudio and v4l2 device providers would
+         // be preferred anyway and pipewiresink is currently prone to deadlocks:
+         // https://gitlab.freedesktop.org/pipewire/pipewire/-/issues/5171
+@@ -2222,6 +2249,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
  #if USE(GSTREAMER_GL)
  static std::optional<GRefPtr<GstContext>> requestGLContext(ASCIILiteral contextType)
  {
@@ -78979,7 +79009,7 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..b5895efa5954d3a4d1ee4461de1d5957
      auto& sharedDisplay = PlatformDisplay::sharedDisplay();
      auto* gstGLDisplay = sharedDisplay.gstGLDisplay();
      auto* gstGLContext = sharedDisplay.gstGLContext();
-@@ -2299,7 +2308,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
+@@ -2299,7 +2331,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
      // Enable multi-threading in the converter.
      g_object_set(videoConvert, "n-threads", 0U, nullptr);
  
