@@ -489,7 +489,7 @@ bool askQuestion(HWND owner, const std::wstring& title, const std::wstring& text
     if (guarded) form.armed = GetTickCount64() + 500;
     form.title = title;
     form.text = text;
-    form.accept = accept;
+    form.accept = accept.find(L'&') == std::wstring::npos ? L"&" + accept : accept;
     form.question = true;
     form.optionText = optionText;
     const bool accepted = runForm(owner, form);
