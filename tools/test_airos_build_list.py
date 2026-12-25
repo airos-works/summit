@@ -16,6 +16,7 @@ NOT_BUILT = {
     'src/core/LocalSignIns.cpp': 'sync on Windows and Android, which have no key store of the system for it',
     'src/core/SafeBrowsingUpdater.cpp': 'Windows; air/OS has src/ui/SafeBrowsingService.cpp',
     'src/core/SavedDetails.cpp': 'sync on Windows and Android',
+    'src/core/WellKnown.cpp': 'Linux and Android; elsewhere the engine reads the list of related origins itself',
     'src/core/VideoCodecHelp.cpp': 'codecs from the packages of a Linux distribution',
 }
 listed = set(re.findall(r"'(src/[\w/]+\.cpp)'", LIST.read_text(encoding='utf-8')))

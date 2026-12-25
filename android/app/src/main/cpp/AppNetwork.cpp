@@ -150,6 +150,8 @@ void OpenAppNetwork()
     summit::sync::SetHelperNetworkSource(ForSync);
 }
 
+net::RequestWay OrdinaryWay() { return Follow; }
+
 PrivateRequests::PrivateRequests(bool on)
     : fBefore(tPrivate)
 {

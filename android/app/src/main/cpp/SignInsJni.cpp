@@ -1,11 +1,15 @@
 // WPE calls the store on the authenticator thread and sends questions to
 // the activity on the main thread. The sync worker uses the same store.
 #include "SignInsJni.h"
+#include "AppNetwork.h"
+#include "core/WellKnown.h"
 #include "wpe/PasskeyRecord.h"
 
 #include <atomic>
 #include <dlfcn.h>
 #include <memory>
+#include <set>
+#include <thread>
 
 namespace summit::android {
 namespace {
@@ -106,6 +110,8 @@ struct Store {
 };
 using Handler = void (*)(void*, const char*, GVariant*, gpointer);
 
+using Fetcher = void (*)(void*, const char* url, const char* userAgent, guint64 token, gpointer);
+
 struct Engine {
     void (*store)(const Store*, gpointer) = nullptr;
     void (*handler)(void*, Handler, gpointer, GDestroyNotify) = nullptr;
@@ -113,6 +119,9 @@ struct Engine {
     void (*provider)(guint64, const char*) = nullptr;
     void (*verifies)(gboolean) = nullptr;
     void (*backup)(int) = nullptr;
+    void (*fetcher)(Fetcher, gpointer) = nullptr;
+    void (*fetched)(guint64, guint, const char* mimeType, GBytes*, const char* error) = nullptr;
+    const char* (*address)(void*) = nullptr;
     Engine()
     {
         void* wk = dlopen("libWPEWebKit-2.0.so", RTLD_NOW | RTLD_NOLOAD);
@@ -123,6 +132,9 @@ struct Engine {
         provider = reinterpret_cast<decltype(provider)>(dlsym(wk, "webkit_summit_passkey_answer_provider"));
         verifies = reinterpret_cast<decltype(verifies)>(dlsym(wk, "webkit_summit_passkeys_set_verifies_users"));
         backup = reinterpret_cast<decltype(backup)>(dlsym(wk, "webkit_summit_passkeys_set_backup_enabled"));
+        fetcher = reinterpret_cast<decltype(fetcher)>(dlsym(wk, "webkit_summit_passkeys_set_fetcher"));
+        fetched = reinterpret_cast<decltype(fetched)>(dlsym(wk, "webkit_summit_passkeys_fetched"));
+        address = reinterpret_cast<decltype(address)>(dlsym(wk, "webkit_web_view_get_uri"));
     }
     explicit operator bool() const { return store && handler && answer && verifies && backup; }
 };
@@ -131,6 +143,31 @@ const Engine& WebKit()
 {
     static Engine engine;
     return engine;
+}
+
+// The views of the tabs that offer passkeys: ordinary ones. On the main thread.
+std::set<void*> gViews;
+
+// The list of sites that may use a passkey of another one (#888), as the
+// ordinary tabs' pages are fetched. The answer goes back on the main thread.
+void Fetch(void* view, const char* url, const char* userAgent, guint64 token, gpointer)
+{
+    if (!gViews.contains(view)) return WebKit().fetched(token, 0, nullptr, nullptr, "not from this tab");
+    const char* page = WebKit().address(view);
+    std::thread([page = std::string(page ? page : ""), url = std::string(url), userAgent = std::string(userAgent ? userAgent : ""), token] {
+        struct Answer {
+            guint64 token;
+            summit::network::WellKnown response;
+        };
+        auto* answer = new Answer { token, summit::network::FetchWellKnown(page, url, userAgent, summit::android::OrdinaryWay()) };
+        g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+            std::unique_ptr<Answer> answer(static_cast<Answer*>(data));
+            const auto& response = answer->response;
+            g_autoptr(GBytes) body = g_bytes_new(response.body.data(), response.body.size());
+            WebKit().fetched(answer->token, response.status, response.mimeType.c_str(), body, response.error.empty() ? nullptr : response.error.c_str());
+            return G_SOURCE_REMOVE;
+        }, answer, nullptr);
+    }).detach();
 }
 
 std::string Text(GVariant* message, const char* name)
@@ -210,6 +247,7 @@ void InstallSignIns(JNIEnv* env, const std::filesystem::path& directory, sync::S
     if (WebKit()) {
         static const Store hooks {List, Add, Remove};
         WebKit().store(&hooks, store.get());
+        if (WebKit().fetcher && WebKit().fetched && WebKit().address) WebKit().fetcher(Fetch, nullptr);
         stores.available |= Passkeys;
         stores.enablePasskeyBackup = [](bool on) {
             gBackingUp = on;
@@ -228,6 +266,13 @@ SIGNIN_JNI(void, attach)(JNIEnv*, jclass, jlong view, jboolean secure)
     if (!view || !gSignIns || !WebKit()) return;
     WebKit().verifies(secure);
     WebKit().handler(reinterpret_cast<void*>(view), Request, nullptr, nullptr);
+    gViews.insert(reinterpret_cast<void*>(view));
+}
+
+// A tab without passkeys: its view may be where another one was before.
+SIGNIN_JNI(void, without)(JNIEnv*, jclass, jlong view)
+{
+    gViews.erase(reinterpret_cast<void*>(view));
 }
 
 SIGNIN_JNI(jboolean, listUnopenable)(JNIEnv*, jclass)

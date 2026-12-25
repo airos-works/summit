@@ -6,8 +6,7 @@
 #include "Secrets.h"
 #include "core/LogText.h"
 #include "core/TestingSwitches.h"
-#include "core/OwnRequest.h"
-#include "core/WebAppIcon.h"
+#include "core/WellKnown.h"
 #include "core/AutoFill.h"
 #include "core/NetworkSettings.h"
 #include "ui/PageScripts.h"
@@ -209,62 +208,6 @@ gboolean StoreRemove(const char* keyring, const char* identifier, const char* se
     return RemovePasskeyRecord(keyring, identifier, secondary);
 }
 
-struct WellKnown {
-    long status = 0;
-    std::string mimeType, error;
-    std::vector<uint8_t> body;
-};
-
-size_t WellKnownBody(char* data, size_t size, size_t count, void* context)
-{
-    auto& body = *static_cast<std::vector<uint8_t>*>(context);
-    const size_t length = size * count;
-    // WebKit takes no more than 64 KiB of a .well-known resource.
-    if (body.size() + length > 64 * 1024)
-        return 0;
-    body.insert(body.end(), data, data + length);
-    return length;
-}
-
-// By the proxy and the name lookup of the page's own session, and not at all
-// when they fail. WebAuthn (Level 3, 5.11) wants redirects followed, https
-// only. Not in the local network, unless the page is there itself. No cookies,
-// credentials or referrer; 10 seconds in all.
-WellKnown FetchWellKnown(const std::string& page, const std::string& url, const std::string& userAgent, const RequestRoute& route)
-{
-    WellKnown response;
-    summit::network::OwnRequest request(url, route.way());
-    CURL* handle = request.Handle();
-    if (!handle) {
-        response.error = "could not start the request";
-        return response;
-    }
-    request.Protocols("https", "https", 5);
-    request.OnlyIf([&page](const std::string& address, const std::string& connected) { return summit::MayFetchForPage(page, address, connected); });
-    request.Body(WellKnownBody, &response.body);
-    request.TimeLimit(std::chrono::seconds(10));
-    if (!userAgent.empty())
-        curl_easy_setopt(handle, CURLOPT_USERAGENT, userAgent.c_str());
-    curl_easy_setopt(handle, CURLOPT_ACCEPT_ENCODING, "");
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(curl_slist_append(nullptr, "Accept: application/json"), curl_slist_free_all);
-    curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers.get());
-    if (request.Perform() != CURLE_OK) {
-        response.error = request.Error();
-        response.body.clear();
-        return response;
-    }
-    response.status = request.Status();
-    char* text = nullptr;
-    if (curl_easy_getinfo(handle, CURLINFO_CONTENT_TYPE, &text) == CURLE_OK && text) {
-        std::string mimeType(text);
-        mimeType = mimeType.substr(0, mimeType.find(';'));
-        while (!mimeType.empty() && (mimeType.back() == ' ' || mimeType.back() == '\t'))
-            mimeType.pop_back();
-        response.mimeType = std::move(mimeType);
-    }
-    return response;
-}
-
 Tab* TabOfView(Browser& browser, WebKitWebView* view)
 {
     for (auto& window : browser.windows()) {
@@ -288,7 +231,7 @@ void Fetch(WebKitWebView* view, const char* url, const char* userAgent, guint64 
     const char* page = webkit_web_view_get_uri(view);
     std::thread([page = std::string(page ? page : ""), url = std::string(url), userAgent = std::string(userAgent ? userAgent : ""),
                     route = browser.requestRoute(browser.session(*tab)), token] {
-        auto response = FetchWellKnown(page, url, userAgent, route);
+        auto response = summit::network::FetchWellKnown(page, url, userAgent, route.way());
         RunOnMain([token, response = std::move(response)] {
             GBytes* body = g_bytes_new(response.body.data(), response.body.size());
             webkit_summit_passkeys_fetched(token, response.status, response.mimeType.c_str(), body,

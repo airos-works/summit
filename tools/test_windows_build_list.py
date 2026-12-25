@@ -24,6 +24,7 @@ NOT_BUILT = {
     'Spelling': 'Hunspell dictionaries, for air/OS',
     'TestingSwitches': 'Windows does not name the switches that are set',
     'UploadFolder': 'Linux',
+    'WellKnown': 'Linux and Android; elsewhere the engine reads the list of related origins itself',
     'VideoCodecHelp': 'codecs from the packages of a Linux distribution',
     'Wording': 'its one function is called on air/OS only',
 }

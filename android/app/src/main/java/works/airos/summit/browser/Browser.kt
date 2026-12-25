@@ -1628,6 +1628,7 @@ class Browser private constructor(private val appContext: Context) {
     savedDetails.attach(tab, page)
     pageShare.attach(tab)
     if (!tab.private && !tab.tor && !tab.extensionPage) works.airos.summit.core.SignIns.attach(page.engineHandle, deviceSecure())
+    else works.airos.summit.core.SignIns.without(page.engineHandle)
     page.setScrollListener { _, y -> pageScrolled(tab, y) }
     // From its first layout the page knows what the toolbars cover.
     giveCover(page)

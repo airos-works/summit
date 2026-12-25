@@ -1,5 +1,6 @@
 #pragma once
 #include "core/NetworkSettings.h"
+#include "core/OwnRequest.h"
 
 #include <optional>
 #include <string>
@@ -14,6 +15,9 @@ std::optional<summit::network::ProxySettings> SessionProxy(const std::string& va
 // Before any request: from here on Summit's own requests go the way of the
 // ordinary tabs' session. Nothing is sent before that way is known.
 void OpenAppNetwork();
+
+// The way of the ordinary tabs' session.
+summit::network::RequestWay OrdinaryWay();
 
 // While it lives, this thread's requests are for a private tab and go the way
 // of the private tabs' session instead.

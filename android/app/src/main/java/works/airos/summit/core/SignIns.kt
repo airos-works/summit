@@ -102,6 +102,8 @@ object SignIns {
   }
 
   @JvmStatic external fun attach(view: Long, secure: Boolean)
+  /** The view belongs to a tab without passkeys. */
+  @JvmStatic external fun without(view: Long)
   @JvmStatic private external fun listUnopenable(): Boolean
   @JvmStatic private external fun setAsideList(): Boolean
   @JvmStatic private external fun answer(request: Long, account: Int, verified: Boolean)

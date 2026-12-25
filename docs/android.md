@@ -723,6 +723,9 @@ profile format matches the compiler's.
   **Continue** to use a provider through Credential Manager. The provider
   manages those passkeys, including verification and backup. Summit never
   imports them. Private and Tor tabs have no passkey prompt.
+  A site may use another site's passkey when that one lists it (#888,
+  [related origins](webauthn-passkeys.md)); Summit reads the list with the
+  proxy and DNS of the ordinary tabs.
 
   WebKit checks the site and supplies the actual web origin and the hash
   of its client data for both registration and sign-in. Only explicit
