@@ -354856,7 +354856,7 @@ index 0000000000000000000000000000000000000000..9d631661d1c582ec9f6f75ea46ab9756
 +
 +#endif // ENABLE(GPU_PROCESS) && USE(COORDINATED_GRAPHICS) && USE(TEXTURE_MAPPER) && USE(SUMMIT)
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
-index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b7563c38bfe6 100644
+index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..240c1377247c98d57843a529efb5f9122cf9f879 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.cpp
 @@ -26,6 +26,15 @@
@@ -355119,7 +355119,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  
          // GLNativeWindowType depends on the EGL implementation: reinterpret_cast works
          // for pointers (only if they are 64-bit wide and not for other cases), and static_cast for
-@@ -110,19 +292,637 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
+@@ -110,19 +292,638 @@ ThreadedCompositor::ThreadedCompositor(WebPage& webPage, LayerTreeHost& layerTre
          auto nativeSurfaceHandle = (GLNativeWindowType)m_surface->window();
          auto context = GLContext::create(PlatformDisplay::sharedDisplay(), nativeSurfaceHandle);
          if (!context || !context->makeContextCurrent()) {
@@ -355276,9 +355276,9 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
 +    RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
 +        if (m_layerTreeHost)
 +            m_layerTreeHost->recoverFromContextLossSkia();
-     });
- }
- 
++    });
++}
++
 +#if PLATFORM(WPE) && !OS(ANDROID)
 +// Main thread, while the compositor's thread draws nothing. False when the process has no software renderer or drew
 +// in software already.
@@ -355353,12 +355353,13 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
 +        m_contextStateSkia = WTF::move(contextState);
 +        m_threadSafeGrContext = grContext->threadSafeProxy();
 +        Locker locker { m_state.lock };
++        m_hasNoLayersSummit = true;
 +        m_state.renderingUpdates.clear();
 +        m_state.reasons = { };
 +        m_state.isWaitingForTiles = false;
 +        m_state.state = State::Idle;
 +        ready = true;
-+    });
+     });
 +    if (!ready) {
 +        // The driver may still be resetting: again in 200 ms.
 +        m_workQueue->dispatchAfter(200_ms, [this, protectedThis = Ref { *this }] {
@@ -355371,8 +355372,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
 +    }
 +    WTFLogAlways("Summit compositor: new GL context %.1f ms after the loss was found", (MonotonicTime::now() - m_contextLostAtSkia).milliseconds());
 +    return true;
-+}
-+
+ }
+ 
 +void ThreadedCompositor::resumeAfterContextLossSkia()
 +{
 +    ASSERT(RunLoop::isMain());
@@ -355758,23 +355759,10 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  
  uint64_t ThreadedCompositor::surfaceID() const
  {
-@@ -130,31 +930,154 @@ uint64_t ThreadedCompositor::surfaceID() const
-     return m_surface->surfaceID();
- }
+@@ -142,19 +943,142 @@ void ThreadedCompositor::invalidate()
  
--void ThreadedCompositor::invalidate()
-+void ThreadedCompositor::invalidate()
-+{
-+    ASSERT(RunLoop::isMain());
-+
-+    {
-+        Locker locker { m_state.lock };
-+        stopRenderTimer();
-+        m_state.state = State::Invalidated;
-+    }
-+
-+    m_didCompositeRunLoopObserver->invalidate();
-+    m_workQueue->dispatchSync([this] {
+     m_didCompositeRunLoopObserver->invalidate();
+     m_workQueue->dispatchSync([this] {
 +#if USE(TEXTURE_MAPPER)
 +#if PLATFORM(HAIKU)
 +        bool canFlush = m_context && m_context->makeContextCurrent();
@@ -355784,15 +355772,18 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
 +#endif
 +#endif
 +
-+        // Update the scene at this point ensures the layers state are correctly propagated.
-+        auto maxRenderingUpdateId = std::numeric_limits<uint64_t>::max();
+         // Update the scene at this point ensures the layers state are correctly propagated.
+         auto maxRenderingUpdateId = std::numeric_limits<uint64_t>::max();
 +#if PLATFORM(HAIKU) && USE(TEXTURE_MAPPER)
 +        // Lost resources still need to be retired on the compositor queue.
 +        // Their retained context state suppresses GL deletion after loss.
 +        if (canFlush)
 +#endif
-+        m_sceneState->flushCompositingState(CompositionReason::RenderingUpdate, m_sceneState->takeRenderingUpdates(maxRenderingUpdateId), maxRenderingUpdateId);
-+
+         m_sceneState->flushCompositingState(CompositionReason::RenderingUpdate, m_sceneState->takeRenderingUpdates(maxRenderingUpdateId), maxRenderingUpdateId);
+ 
+-        m_sceneState->invalidateCommittedLayers();
+-        m_surface->willDestroyGLContext();
+-        PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(nullptr);
 +        m_sceneState->invalidateCommittedLayers();
 +#if USE(TEXTURE_MAPPER)
 +        m_textureMapper = nullptr;
@@ -355903,24 +355894,8 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
 +}
 +
 +void ThreadedCompositor::setLowPowerModeHaiku(bool enabled)
- {
-     ASSERT(RunLoop::isMain());
--
--    {
--        Locker locker { m_state.lock };
--        stopRenderTimer();
--        m_state.state = State::Invalidated;
--    }
--
--    m_didCompositeRunLoopObserver->invalidate();
--    m_workQueue->dispatchSync([this] {
--        // Update the scene at this point ensures the layers state are correctly propagated.
--        auto maxRenderingUpdateId = std::numeric_limits<uint64_t>::max();
--        m_sceneState->flushCompositingState(CompositionReason::RenderingUpdate, m_sceneState->takeRenderingUpdates(maxRenderingUpdateId), maxRenderingUpdateId);
--
--        m_sceneState->invalidateCommittedLayers();
--        m_surface->willDestroyGLContext();
--        PlatformDisplay::sharedDisplay().setSkiaGLContextForCurrentThread(nullptr);
++{
++    ASSERT(RunLoop::isMain());
 +    // Frames keep to a grid of this period on the compositing thread.
 +    m_workQueue->dispatch([this, protectedThis = Ref { *this }, enabled] {
 +        m_minimumFrameInterval = enabled ? std::max(m_nominalFrameIntervalHaiku, 1_s / 30) : m_nominalFrameIntervalHaiku;
@@ -355934,7 +355909,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  
  void ThreadedCompositor::startRenderTimer()
  {
-@@ -188,8 +1111,39 @@ void ThreadedCompositor::updateRenderTimer()
+@@ -188,8 +1112,39 @@ void ThreadedCompositor::updateRenderTimer()
      }
  
      if (m_state.isRenderTimerActive) {
@@ -355976,7 +355951,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
      } else
          m_renderTimer.stop();
  }
-@@ -256,11 +1210,19 @@ void ThreadedCompositor::pendingTilesDidChange()
+@@ -256,11 +1211,19 @@ void ThreadedCompositor::pendingTilesDidChange()
          return;
  
      m_state.isWaitingForTiles = false;
@@ -355996,7 +355971,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
      m_workQueue->dispatch([this, protectedThis = Ref { *this }] {
          {
              Locker locker { m_state.lock };
-@@ -268,6 +1230,13 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -268,6 +1231,13 @@ void ThreadedCompositor::preRenderedTilesDidChange()
                  return;
          }
  
@@ -356010,7 +355985,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
          // Keep processing pending tile updates for at most 2ms while no other composition is requested.
          auto deadline = MonotonicTime::now() + 2_ms;
          Function<bool()> shouldStopProcessingTiles = [&] -> bool {
-@@ -283,6 +1252,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
+@@ -283,6 +1253,7 @@ void ThreadedCompositor::preRenderedTilesDidChange()
          if (changedPreRenderedTiles == CoordinatedSceneState::ChangedPreRenderedTiles::Yes)
              preRenderedTilesDidChange();
      });
@@ -356018,7 +355993,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  }
  
  void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<DamagePropagationFlags>> flags, unsigned rectangleThreshold)
-@@ -298,7 +1268,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
+@@ -298,7 +1269,13 @@ void ThreadedCompositor::setDamagePropagationSettings(std::optional<OptionSet<Da
  
  bool ThreadedCompositor::damageUsedForCompositing() const
  {
@@ -356032,7 +356007,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  }
  
  bool ThreadedCompositor::drawsOverlay() const
-@@ -307,6 +1283,7 @@ bool ThreadedCompositor::drawsOverlay() const
+@@ -307,6 +1284,7 @@ bool ThreadedCompositor::drawsOverlay() const
      // Damaging what it drew would feed its own rects back into what they show next, growing
      // until they cover the surface. So the frame repaints in full instead.
      // The FPS counter has no such loop and damages its own box.
@@ -356040,7 +356015,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
      return m_damage.showAccumulatedDamageOverlay;
  }
  
-@@ -326,12 +1303,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
+@@ -326,12 +1304,22 @@ void ThreadedCompositor::recordFrameDamage(Damage&& damage)
  
      // Nothing changed this frame: an empty damage contributes nothing to the targets, since Damage::add()
      // ignores empty damage. Skip it rather than replace the recorded frame damage with an empty one.
@@ -356064,7 +356039,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntSize& size, SkColor color)
  {
      SkPaint paint;
-@@ -345,9 +1332,301 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
+@@ -345,9 +1333,301 @@ static void drawDamageOverlay(SkCanvas& canvas, const Damage& damage, const IntS
      else
          canvas.drawPaint(paint);
  }
@@ -356366,7 +356341,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
      auto* canvas = m_surface->canvas();
      if (!canvas)
          return TargetContents::Invalid;
-@@ -377,9 +1656,35 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -377,9 +1657,35 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
      if (damageUsedForCompositing() && !drawsOverlay())
          priorTargetDamage = m_surface->renderTargetDamage();
  
@@ -356402,7 +356377,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  
      // Record into every target, so each one repaints this frame's damage the next time it is used.
      if (frameDamage)
-@@ -405,11 +1710,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
+@@ -405,11 +1711,19 @@ TargetContents ThreadedCompositor::paintToCurrentGLContext(const OptionSet<Compo
  
      if (auto* surface = canvas->getSurface())
          PlatformDisplay::sharedDisplay().skiaGrContext()->flushAndSubmit(surface, GrSyncCpu::kNo);
@@ -356422,7 +356397,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  }
  
  #if HAVE(OS_SIGNPOST) || USE(SYSPROF_CAPTURE) || USE(ATRACE_CAPTURE)
-@@ -435,6 +1748,57 @@ void ThreadedCompositor::renderLayerTree()
+@@ -435,6 +1749,57 @@ void ThreadedCompositor::renderLayerTree()
  
      if (m_suspendedCount > 0)
          return;
@@ -356480,7 +356455,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  
      OptionSet<CompositionReason> reasons;
      std::optional<uint64_t> renderingUpdateID;
-@@ -458,6 +1822,12 @@ void ThreadedCompositor::renderLayerTree()
+@@ -458,6 +1823,12 @@ void ThreadedCompositor::renderLayerTree()
                  auto index = m_state.renderingUpdates.reverseFindIf([&](const auto& item) {
                      return !m_sceneState->hasPendingTiles(item);
                  });
@@ -356493,8 +356468,20 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
                  ASSERT(index != notFound);
                  renderingUpdateID = m_state.renderingUpdates[index];
                  m_state.renderingUpdates.removeAt(0, index + 1);
-@@ -470,7 +1840,47 @@ void ThreadedCompositor::renderLayerTree()
+@@ -468,9 +1839,59 @@ void ThreadedCompositor::renderLayerTree()
+             }
+         }
  
++#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
++        // The timer was started for the frame before the loss.
++        if (m_hasNoLayersSummit && !renderingUpdateID) {
++            m_state.reasons.add(reasons);
++            m_state.state = State::Idle;
++            return;
++        }
++        m_hasNoLayersSummit = false;
++#endif
++
          ASSERT(m_state.state == State::Scheduled);
          m_state.state = State::InProgress;
 +#if PLATFORM(HAIKU)
@@ -356530,18 +356517,18 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
 +        contextLostHaiku();
 +#endif
 +        return;
-+    }
+     }
 +#endif
 +#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
 +    if (checkContextLossSkia()) {
 +        contextLostSkia();
 +        return;
-     }
++    }
 +#endif
  
      Vector<CoordinatedSceneState::RenderingUpdate, 2> renderingUpdates;
      if (renderingUpdateID) {
-@@ -512,28 +1922,267 @@ void ThreadedCompositor::renderLayerTree()
+@@ -512,28 +1933,267 @@ void ThreadedCompositor::renderLayerTree()
      }
  
      m_surface->willRenderFrame(m_viewportSize);
@@ -356811,7 +356798,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  
      RunLoop::mainSingleton().dispatch([this, protectedThis = Ref { *this }] {
          if (m_layerTreeHost)
-@@ -549,13 +2198,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
+@@ -549,13 +2209,32 @@ void ThreadedCompositor::requestCompositionForRenderingUpdate(uint64_t rendering
      ASSERT(m_state.renderingUpdates.size() < 2);
      m_state.renderingUpdates.append(renderingUpdateID);
      m_state.isWaitingForTiles = m_sceneState->hasPendingTiles(m_state.renderingUpdates.first());
@@ -356844,7 +356831,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
      scheduleUpdateLocked();
  }
  
-@@ -579,6 +2247,14 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
+@@ -579,6 +2258,17 @@ ASCIILiteral ThreadedCompositor::stateToString(ThreadedCompositor::State state)
  void ThreadedCompositor::scheduleUpdateLocked()
  {
      assertIsHeld(m_state.lock);
@@ -356855,11 +356842,14 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
 +#if USE(SUMMIT) && !USE(TEXTURE_MAPPER)
 +    if (m_recoveringContextSkia)
 +        return;
++    // A frame for an animation or a scroll would be black: every layer went with the lost context (#897).
++    if (m_hasNoLayersSummit && (!m_state.reasons.contains(CompositionReason::RenderingUpdate) || m_state.isWaitingForTiles))
++        return;
 +#endif
      WTFEmitSignpost(this, ScheduleComposition, "reasons: %s, state: %s, waiting for tiles: %s, render timer active: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no", m_state.isRenderTimerActive ? "yes" : "no");
  
      switch (m_state.state) {
-@@ -603,7 +2279,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
+@@ -603,7 +2293,17 @@ void ThreadedCompositor::scheduleUpdateLocked()
  void ThreadedCompositor::frameComplete()
  {
      ASSERT(m_workQueue->runLoop().isCurrent());
@@ -356877,7 +356867,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
      Locker locker { m_state.lock };
      WTFEmitSignpost(this, FrameComplete, "reasons: %s, state: %s, waiting for tiles: %s", makeUTF8CString(reasonsToString(m_state.reasons)), stateToString(m_state.state).characters(), m_state.isWaitingForTiles ? "yes" : "no");
  
-@@ -626,6 +2312,112 @@ void ThreadedCompositor::frameComplete()
+@@ -626,6 +2326,112 @@ void ThreadedCompositor::frameComplete()
      }
  }
  
@@ -356991,7 +356981,7 @@ index 682a0eebfd8237a4efbe8a27333f2277a7415f5d..f94ec7bf9658ef0a965a6e23fed5b756
  {
      return m_surface ? &m_workQueue->runLoop() : nullptr;
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
-index b7218fd1ffc66381d51828396d73b58eacdb6233..c6c0e7ca0a28a153c75fcd671d8194e935cdc93f 100644
+index b7218fd1ffc66381d51828396d73b58eacdb6233..492ddc0f054f805eac5806544d1cf481fa294ba3 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/ThreadedCompositor.h
 @@ -48,10 +48,17 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -357144,7 +357134,7 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..c6c0e7ca0a28a153c75fcd671d8194e9
      std::atomic<unsigned> m_suspendedCount { 0 };
      std::atomic<uint64_t> m_lastCompositedRenderingUpdateID { 0 };
      WebCore::IntSize m_viewportSize;
-@@ -167,6 +259,82 @@ private:
+@@ -167,6 +259,84 @@ private:
      } m_state;
  
      RunLoop::Timer m_renderTimer;
@@ -357222,6 +357212,8 @@ index b7218fd1ffc66381d51828396d73b58eacdb6233..c6c0e7ca0a28a153c75fcd671d8194e9
 +    // The share group of the compositor's GL context (PlatformDisplay holds the context for this thread).
 +    RefPtr<WebCore::GLContextState> m_contextStateSkia;
 +    bool m_recoveringContextSkia WTF_GUARDED_BY_LOCK(m_state.lock) { false };
++    // Since the lost context, until a rendering update brings the layers again: nothing to composite.
++    bool m_hasNoLayersSummit WTF_GUARDED_BY_LOCK(m_state.lock) { false };
 +    MonotonicTime m_contextLostAtSkia;
 +#endif
  
