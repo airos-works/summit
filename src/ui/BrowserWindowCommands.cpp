@@ -95,12 +95,6 @@ BMenuItem* FindItem(BMenu* menu, uint32 what, const char* action = nullptr)
     return nullptr;
 }
 
-std::string KeyText(char key)
-{
-    if (key >= 'a' && key <= 'z') return std::string(1, static_cast<char>(key - 'a' + 'A'));
-    return std::string(1, key);
-}
-
 // Keys menus can show (BMenuItem shortcuts are characters): the registry's
 // names and the characters for them.
 constexpr struct {
@@ -111,6 +105,15 @@ constexpr struct {
     {"Right", B_RIGHT_ARROW}, {"Home", B_HOME}, {"End", B_END}, {"PageUp", B_PAGE_UP}, {"PageDown", B_PAGE_DOWN},
     {"Delete", B_DELETE},
 };
+
+std::string KeyText(char key)
+{
+    for (const auto& named : kNamedKeys)
+        if (key == named.key) return named.name;
+    if (key >= 'a' && key <= 'z') return std::string(1, static_cast<char>(key - 'a' + 'A'));
+    return std::string(1, key);
+}
+
 constexpr uint32 kShortcutModifiers = B_SHIFT_KEY | B_OPTION_KEY | B_CONTROL_KEY;
 
 // "Mod+Shift+L" -> 'L' and B_SHIFT_KEY; false for keys a menu cannot have.
@@ -138,9 +141,7 @@ std::string RegistryKeys(char key, uint32 modifiers)
     keys.shift = modifiers & B_SHIFT_KEY;
     keys.option = modifiers & B_OPTION_KEY;
     keys.control = modifiers & B_CONTROL_KEY;
-    for (const auto& named : kNamedKeys)
-        if (key == named.key) keys.key = named.name;
-    if (keys.key.empty()) keys.key = KeyText(key);
+    keys.key = KeyText(key);
     return shortcuts::Format(keys);
 }
 
