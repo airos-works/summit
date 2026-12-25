@@ -72,6 +72,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QBasicTimer>
 #include <QCursor>
 #include <QMenu>
 #include <QMenuBar>
@@ -103,6 +104,7 @@
 #include <algorithm>
 #include <ctime>
 #include <functional>
+#include <map>
 
 using summit::desktop::Browser;
 using summit::desktop::ContextMenuInfo;
@@ -151,6 +153,68 @@ public:
     // their looks wait until they are drawn (#1233).
     bool many = false;
     std::function<void(int index)> pressed; // a drag may begin
+    // The tab a click closes with the tabs across the top, 0 for none (#930).
+    uint64_t closedByPointer = 0;
+    // Before that tab goes: the others keep their widths while the pointer
+    // stays here, and the next one takes this one's, so that its cross comes
+    // under the pointer. After the last tab of the row the others grow to
+    // where it ended.
+    void holdWidths(int index)
+    {
+        if (vertical() || !isTabVisible(index))
+            return;
+        // Qt tells nobody that the pointer left when what was under it, the
+        // closed tab's cross, is gone: look now and then, too.
+        m_heldTimer.start(250, this);
+        std::vector<int> others;
+        int next = -1, total = 0;
+        for (int i = 0; i < count(); ++i) {
+            if (i == index || !isTabVisible(i))
+                continue;
+            const int width = tabRect(i).width();
+            m_held[tabData(i).toULongLong()] = width;
+            total += width;
+            if (tabText(i).isEmpty())
+                continue; // pinned, its icon alone
+            others.push_back(i);
+            if (i > index && next < 0)
+                next = i;
+        }
+        if (others.empty())
+            return;
+        auto held = [this](int i) -> int& { return m_held[tabData(i).toULongLong()]; };
+        const int width = tabRect(index).width();
+        if (next < 0) {
+            const int count = static_cast<int>(others.size());
+            for (int i : others)
+                held(i) += width / count;
+            held(others.back()) += width % count;
+            return;
+        }
+        total += width - std::exchange(held(next), width);
+        // A row that got shorter than it is scrolled would be scrolled back.
+        const int scrolled = isTabVisible(0) ? -tabRect(0).left() : 0;
+        if (scrolled <= 0 || others.back() == next)
+            return;
+        QStyleOption option;
+        option.initFrom(this);
+        int shown = this->width();
+        for (auto arrow : { QStyle::SE_TabBarScrollLeftButton, QStyle::SE_TabBarScrollRightButton })
+            if (const QRect rect = style()->subElementRect(arrow, &option, this); rect.isValid() && rect.left() > 0)
+                shown = std::min(shown, rect.left());
+        held(others.back()) += std::max(0, scrolled + shown - total);
+    }
+    void releaseWidths()
+    {
+        m_heldTimer.stop();
+        if (m_held.empty())
+            return;
+        m_held.clear();
+        setIconSize(iconSize()); // lays them out
+        // Qt looks after its scrolling here.
+        QResizeEvent same(size(), size());
+        resizeEvent(&same);
+    }
     Row rowInfo(int index) const { return vertical() && rowOf ? rowOf(index) : Row(); }
     QRect rowRect(int index) const
     {
@@ -178,6 +242,18 @@ protected:
         QTabBar::resizeEvent(event);
         if (laidOut)
             laidOut();
+    }
+    void leaveEvent(QEvent* event) override
+    {
+        QTabBar::leaveEvent(event);
+        releaseWidths();
+    }
+    void timerEvent(QTimerEvent* event) override
+    {
+        if (event->timerId() != m_heldTimer.timerId())
+            QTabBar::timerEvent(event);
+        else if (!rect().contains(mapFromGlobal(QCursor::pos())))
+            releaseWidths();
     }
     // Keep QTabBar's scrolling, keyboard navigation, drag and close buttons.
     // West stacks the tabs, but each label should read horizontally.
@@ -215,6 +291,8 @@ protected:
     QSize tabSizeHint(int index) const override
     {
         if (!vertical()) {
+            if (const auto held = m_held.empty() ? m_held.end() : m_held.find(tabData(index).toULongLong()); held != m_held.end())
+                return QSize(held->second, fontMetrics().height() + 16);
             const bool empty = tabText(index).isEmpty();
             // Without their looks one is like the other: measured once, since
             // Qt asks for all of them again after each new tab.
@@ -439,6 +517,8 @@ private:
     QPointer<QWidget> m_dragged;
     bool m_painting = false;
     bool m_compact = false;
+    std::map<qulonglong, int> m_held; // by tab id (holdWidths)
+    QBasicTimer m_heldTimer;
     // While many: a tab with a title and one without, each its usual size and
     // its smallest.
     mutable QSize m_manySize[2][2];
@@ -1708,8 +1788,10 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             m_model->select(*tab);
     });
     connect(m_tabBar, &QTabBar::tabCloseRequested, this, [this](int index) {
-        if (auto* tab = tabAt(index))
+        if (auto* tab = tabAt(index)) {
+            m_tabBar->closedByPointer = tab->id(); // a middle click
             m_model->closeByUser(*tab);
+        }
     });
     connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) {
         if (m_updatingTabs)
@@ -4376,6 +4458,7 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     m_updatingTabs = true;
     if (m_model->restoring())
         m_tabBar->many = true;
+    m_tabBar->releaseWidths();
     int at = m_tabBar->insertTab(static_cast<int>(index), QString());
     m_tabBar->setTabData(at, QVariant::fromValue<qulonglong>(tab.id()));
     auto* close = new QToolButton(m_tabBar);
@@ -4387,8 +4470,10 @@ void BrowserWindow::tabInserted(Tab& tab, size_t index)
     close->setToolTip(close->accessibleName());
     close->setFocusPolicy(Qt::NoFocus);
     connect(close, &QToolButton::clicked, this, [this, id = tab.id()] {
-        if (auto* current = m_model->find(id))
+        if (auto* current = m_model->find(id)) {
+            m_tabBar->closedByPointer = m_tabBar->underMouse() ? id : 0;
             m_model->closeByUser(*current);
+        }
     });
     m_tabBar->setTabButton(at, QTabBar::RightSide, close);
     // A pinned tab is a tile in the sidebar, not a row.
@@ -4409,8 +4494,11 @@ void BrowserWindow::tabRemoving(Tab& tab)
         delete page;
     int index = indexOf(tab);
     m_updatingTabs = true;
-    if (index >= 0)
+    if (index >= 0) {
+        if (std::exchange(m_tabBar->closedByPointer, 0) == tab.id() && m_tabBar->underMouse())
+            m_tabBar->holdWidths(index);
         m_tabBar->removeTab(index);
+    }
     m_updatingTabs = false;
     updateSidebarRowsSoon();
     if (m_pinnedTiles.count(tab.id())) {
