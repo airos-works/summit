@@ -180,6 +180,9 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         if (message.GetInt32("which", 0) != 1 || site.empty()) return true;
         BMessage forget(kForgetSite);
         forget.AddString("site", site.c_str());
+        // Its name is then written nowhere.
+        forget.AddBool("private", fPrivate || std::any_of(fTabs.begin(), fTabs.end(),
+            [&](const Tab& tab) { return Unrecorded(tab) && ShieldSite(tab) == site; }));
         be_app->PostMessage(&forget);
         return true;
     }

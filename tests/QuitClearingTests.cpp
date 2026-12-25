@@ -1,9 +1,11 @@
 #include "core/QuitClearing.h"
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 
 using namespace summit;
 using quitclearing::Note;
+using quitclearing::Pending;
 #define CHECK(x) do { if (!(x)) { std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; std::exit(1); } } while (0)
 
 int main()
@@ -64,5 +66,66 @@ int main()
             CHECK(std::filesystem::is_empty(folder));
         }
     }
+    const auto asked = folder / "clear-at-start.json";
+    Pending::Clearing everything, site, other, hour;
+    everything.kinds = { "cookies", "cache" };
+    everything.kept = { "mail.example" };
+    everything.until = 1766603600;
+    site.forget = other.forget = true;
+    site.sites = { "a.example" };
+    other.sites = { "b.example" };
+    hour = { false, { "cookies" }, {}, {}, { "c.example" }, 1766600000, 1766603600 };
+    {
+        // Nothing asked for, nothing written. What is done is gone.
+        Pending pending(asked);
+        CHECK(pending.Left().empty() && std::filesystem::is_empty(folder));
+        const auto number = pending.Started(everything);
+        CHECK(std::filesystem::exists(asked) && pending.Left().empty());
+        pending.Finished(number);
+        pending.Finished(number);
+        CHECK(std::filesystem::is_empty(folder));
+    }
+    {
+        // Four were asked for, one was done. Then a kill.
+        Pending pending(asked);
+        pending.Started(everything);
+        const auto done = pending.Started(site);
+        pending.Started(hour);
+        pending.Started(other);
+        pending.Finished(done);
+        std::ifstream file(asked, std::ios::binary);
+        const std::string text { std::istreambuf_iterator<char>(file), {} };
+        CHECK(text.find("a.example") == std::string::npos && text.find("b.example") != std::string::npos);
+    }
+    {
+        // The rest is there at the next start, until it is done, also when
+        // that start is killed too. New ones go beside it.
+        for (int start = 0; start < 2; ++start) CHECK(Pending(asked).Left().size() == 3);
+        Pending pending(asked);
+        const auto left = pending.Left();
+        std::vector<Pending::Clearing> found;
+        for (const auto& [number, clearing] : left) found.push_back(clearing);
+        CHECK((found == std::vector { everything, hour, other }));
+        const auto later = pending.Started(site);
+        CHECK(!left.contains(later) && pending.Left() == left);
+        for (const auto& [number, clearing] : left) pending.Finished(number);
+        CHECK(pending.Left().empty() && Pending(asked).Left().size() == 1);
+        pending.Finished(later);
+        CHECK(std::filesystem::is_empty(folder));
+    }
+    // A damaged file clears nothing, and never more than was asked for.
+    for (const char* text : { "", "[{\"kinds\":", "{\"kinds\":[\"cookies\"]}", "[3,null,{}]", "[{\"kinds\":[]}]", "[{\"kinds\":[1]}]",
+             "[{\"kinds\":\"cookies\"}]", "[{\"kinds\":[\"cookies\"],\"sites\":[]}]", "[{\"kinds\":[\"cookies\"],\"sites\":[1]}]",
+             "[{\"kinds\":[\"cookies\"],\"kept\":[]}]", "[{\"kinds\":[\"cookies\"],\"since\":\"x\"}]", "[{\"forget\":true}]",
+             "[{\"kinds\":[\"cookies\"],\"unknown\":1}]" }) {
+        std::ofstream(asked, std::ios::binary) << text;
+        CHECK(Pending(asked).Left().empty());
+    }
+    // One damaged entry does not take the others with it.
+    std::ofstream(asked, std::ios::binary) << "[{\"forget\":true},{\"forget\":true,\"sites\":[\"a.example\"]}]";
+    CHECK(Pending(asked).Left().size() == 1 && Pending(asked).Left().begin()->second == site);
+    // No room for the note: the clearing goes on.
+    Pending nowhere(folder / "missing" / "clear-at-start.json");
+    nowhere.Finished(nowhere.Started(site));
     std::filesystem::remove_all(folder);
 }

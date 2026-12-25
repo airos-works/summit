@@ -2057,7 +2057,6 @@ public:
             const uint32 types = message->what == summit::kClearCacheRequest ? B_WEBKIT_DATA_CACHE
                 : B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB | B_WEBKIT_DATA_SERVICE_WORKERS
                     | B_WEBKIT_DATA_TRACKING_RECORDS;
-            fDataRequests[++fNextDataRequest] = message->what;
             // Chosen sites of the Site data list: all they keep, caches too.
             std::vector<std::string> sites;
             const char* site = nullptr;
@@ -2083,16 +2082,7 @@ public:
             }
             // From the profile's store and every container's, as Firefox
             // clears them all.
-            fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
-                if (!sites.empty())
-                    context.RemoveWebsiteDataOfSites(types | B_WEBKIT_DATA_CACHE, sites, BMessenger(this), identifier);
-                // A time range: cookies and caches by their times, the
-                // storage of the sites visited then.
-                else if (since > 0)
-                    context.RemoveWebsiteDataSince(types, since, visited, BMessenger(this), identifier);
-                else
-                    context.RemoveWebsiteData(types, BMessenger(this), identifier);
-            });
+            Clear(message->what, { sites.empty() ? types : types | B_WEBKIT_DATA_CACHE, sites, std::max<int64>(since, 0), visited });
             return;
         }
         if (message->what == summit::kUpdateLinkPrivacyLists) {
@@ -2244,7 +2234,7 @@ public:
             return;
         }
         if (message->what == summit::kForgetSite) {
-            ForgetSite(message->GetString("site", ""));
+            ForgetSite(message->GetString("site", ""), message->GetBool("private", false));
             return;
         }
         if (message->what == summit::kSiteStepDone || message->what == kSiteStepLate) {
@@ -2290,12 +2280,14 @@ public:
 #endif
             auto answered = fStoreRequests.Reply(*message);
             if (!answered) return;
+            ClearingAnswered(answered->key, answered->error.empty());
             auto request = fDataRequests.find(answered->key);
             if (request == fDataRequests.end()) return;
             if (request->second == kInternalForget || request->second == kQuitClearing || request->second == kSiteForget) {
                 if (!answered->error.empty()) std::fprintf(stderr, "Summit: could not forget site data: %s\n", answered->error.c_str());
                 const uint32 kind = request->second;
                 fDataRequests.erase(request);
+                if (kind == kSiteForget && !answered->error.empty() && !fSitesToStop.empty()) fSiteNotes.erase(fSitesToStop.front());
                 if (kind == kQuitClearing) QuitClearingAnswered();
                 if (kind == kSiteForget) NextSiteStep();
                 return;
@@ -2335,13 +2327,8 @@ public:
             // visited and used are a copy of the history (#424).
             int64 since = 0;
             if ((message->GetUInt32("changes", 0) & summit::SharedProfile::kHistoryCleared)
-                && message->FindInt64("history_since", &since) == B_OK && fWebKitContext) {
-                fDataRequests[++fNextDataRequest] = kInternalForget;
-                fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
-                    if (since > 0) context.RemoveWebsiteDataSince(B_WEBKIT_DATA_TRACKING_RECORDS, since, {}, BMessenger(this), identifier);
-                    else context.RemoveWebsiteData(B_WEBKIT_DATA_TRACKING_RECORDS, BMessenger(this), identifier);
-                });
-            }
+                && message->FindInt64("history_since", &since) == B_OK && fWebKitContext)
+                Clear(kInternalForget, { B_WEBKIT_DATA_TRACKING_RECORDS, {}, std::max<int64>(since, 0), {} });
 #endif
             if (message->GetUInt32("changes", 0) & (summit::SharedProfile::kSettingsChanged | summit::SharedProfile::kHistoryChanged
                     | summit::SharedProfile::kUpdateCheckChanged))
@@ -2557,14 +2544,18 @@ public:
             }
             // When Summit quits, clear (#328): waited for briefly, else
             // finished at the next start.
-            if (fQuitClearing == QuitClearing::None && StartQuitClearing()) {
-                fWaitingForNativeUI = true;
-                SetPulseRate(100000);
-                return false;
-            }
-            if (fQuitClearing == QuitClearing::Started && system_time() < fQuitClearDeadline) {
-                fWaitingForNativeUI = true;
-                return false;
+            // The same for what was being cleared already (Clear).
+            if (fQuitClearing == QuitClearing::None) StartQuitClearing();
+            if (fQuitClearing == QuitClearing::Started || !fClearings.empty()) {
+                if (!fQuitClearDeadline) fQuitClearDeadline = system_time() + 800000;
+                if (system_time() < fQuitClearDeadline) {
+                    fWaitingForNativeUI = true;
+                    SetPulseRate(100000);
+                    return false;
+                }
+                // The rest stays noted, whatever is answered from here on.
+                fClearings.clear();
+                fSiteNotes.clear();
             }
             SaveBounces();
             if (fUpdatesThroughTor) {
@@ -4676,10 +4667,64 @@ private:
         if (sites.empty() || !fWebKitContext) return;
         // Since Last Visit's pages of the sites are their data too.
         fShared->SinceLastVisit().ForgetSiteData(sites, 0);
+        // The other two are noted already: kSitesToForget, fSiteNotes.
+        Clear(kind, { B_WEBKIT_DATA_ALL, sites, 0, {} }, kind == kInternalForget);
+    }
+    // What the engine is asked to clear, in the profile's store and every
+    // container's.
+    struct EngineClearing {
+        uint32 types = 0;
+        std::vector<std::string> sites;     // empty: every site
+        int64 since = 0;
+        std::vector<std::string> visited;   // with since: the sites visited then
+    };
+    static constexpr std::pair<const char*, uint32> kDataKinds[] = { { "cookies", B_WEBKIT_DATA_COOKIES }, { "cache", B_WEBKIT_DATA_CACHE },
+        { "local-storage", B_WEBKIT_DATA_LOCAL_STORAGE }, { "indexed-db", B_WEBKIT_DATA_INDEXED_DB },
+        { "service-workers", B_WEBKIT_DATA_SERVICE_WORKERS }, { "tracking-records", B_WEBKIT_DATA_TRACKING_RECORDS } };
+    // Noted for the next start until the engine has answered.
+    void Clear(uint32 kind, const EngineClearing& clearing, bool note = true)
+    {
         fDataRequests[++fNextDataRequest] = kind;
-        fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
-            context.RemoveWebsiteDataOfSites(B_WEBKIT_DATA_ALL, sites, BMessenger(this), identifier);
+        if (note && fPendingClears) {
+            summit::quitclearing::Pending::Clearing noted;
+            noted.forget = clearing.types == B_WEBKIT_DATA_ALL;
+            if (!noted.forget)
+                for (const auto& [name, type] : kDataKinds) if (clearing.types & type) noted.kinds.insert(name);
+            noted.sites = { clearing.sites.begin(), clearing.sites.end() };
+            noted.visited = { clearing.visited.begin(), clearing.visited.end() };
+            noted.since = clearing.since;
+            noted.until = std::time(nullptr);
+            fClearings[fNextDataRequest] = fPendingClears->Started(std::move(noted));
+        }
+        IssueClearing(fNextDataRequest, clearing);
+    }
+    void IssueClearing(uint64 request, const EngineClearing& clearing)
+    {
+        fStoreRequests.Issue(request, fWebKitContext, [&](BWebKitContext& context, uint64 identifier) {
+            if (!clearing.sites.empty())
+                context.RemoveWebsiteDataOfSites(clearing.types, clearing.sites, BMessenger(this), identifier);
+            // A time range: cookies and caches by their times, the storage of
+            // the sites visited then.
+            else if (clearing.since > 0)
+                context.RemoveWebsiteDataSince(clearing.types, clearing.since, clearing.visited, BMessenger(this), identifier);
+            else
+                context.RemoveWebsiteData(clearing.types, BMessenger(this), identifier);
         });
+    }
+    // What failed stays noted: the next start asks again.
+    void ClearingAnswered(uint64 request, bool cleared)
+    {
+        const auto noted = fClearings.find(request);
+        if (noted == fClearings.end()) return;
+        if (cleared) fPendingClears->Finished(noted->second);
+        fClearings.erase(noted);
+    }
+    void SiteForgotten(const std::string& site)
+    {
+        const auto noted = fSiteNotes.find(site);
+        if (noted == fSiteNotes.end()) return;
+        fPendingClears->Finished(noted->second);
+        fSiteNotes.erase(noted);
     }
     // The forgetting pulse (#328, #326, #344, #430) ran every 5 s. It now
     // runs when something is due (#621): a closed site's grace time, a timed
@@ -4872,10 +4917,11 @@ private:
         else {
             BeginSiteStep(summit::kSiteStart);
             fSitesToStop.pop_front();
+            if (std::find(fSitesToStop.begin(), fSitesToStop.end(), sites.front()) == fSitesToStop.end()) SiteForgotten(sites.front());
             if (!fSitesToStop.empty()) BeginSiteStep(summit::kSiteProcesses);
         }
     }
-    void ForgetSite(const std::string& host)
+    void ForgetSite(const std::string& host, bool privateWindow)
     {
         // The shield names the page's host ("mail.example.com"); its data,
         // history and exceptions are kept by site (example.com), and all of
@@ -4884,6 +4930,14 @@ private:
         const std::string site = summit::RegistrableDomain(host);
         if (site.empty()) return;
         fSitesToStop.push_back(site);
+        // A private window's sites are written nowhere.
+        if (!privateWindow && fPendingClears && !fSiteNotes.contains(site)) {
+            summit::quitclearing::Pending::Clearing noted;
+            noted.forget = true;
+            noted.sites = { site };
+            noted.until = std::time(nullptr);
+            fSiteNotes[site] = fPendingClears->Started(std::move(noted));
+        }
         if (fSitesToStop.size() == 1) BeginSiteStep(summit::kSiteProcesses);
         fShared->ForgetSiteHistory(site, BMessenger());
         std::vector<std::string> forgottenHosts;
@@ -4957,14 +5011,14 @@ private:
             return summit::quitclearing::WorkOf(profile);
         });
         auto waiting = fClosedSites.Due(std::numeric_limits<int64>::max());
-        // Forget This Site was still ending pages.
-        waiting.insert(waiting.end(), fSitesToStop.begin(), fSitesToStop.end());
-        fSitesToStop.clear();
-        if (work.choices.empty() && waiting.empty()) return false;
         if (!waiting.empty()) {
             std::ofstream file(fProfile / kSitesToForget, std::ios::binary | std::ios::trunc);
             file << nlohmann::json(waiting).dump();
         }
+        // Forget This Site was still ending pages; its sites are noted.
+        waiting.insert(waiting.end(), fSitesToStop.begin(), fSitesToStop.end());
+        fSitesToStop.clear();
+        if (work.choices.empty() && waiting.empty()) return false;
         if (!ClearNow(work, waiting)) {
             ClearingDone();
             return false;
@@ -5028,6 +5082,7 @@ private:
         fLeftOver = false;
         if (fQuitClearing != QuitClearing::None) {
             if (fQuitNote) fQuitNote->End();
+            while (!fSiteNotes.empty()) SiteForgotten(std::string(fSiteNotes.begin()->first));
             fQuitClearing = QuitClearing::Done;
             return;
         }
@@ -5057,13 +5112,31 @@ private:
         std::vector<std::string> waiting;
         if (sites.is_array())
             for (const auto& site : sites) if (site.is_string()) waiting.push_back(site.get<std::string>());
-        if (!left && waiting.empty()) return;
-        std::fprintf(stderr, "Summit: clearing what the last run was to clear when it quit\n");
+        // What it was asked to clear, and ended before that was done.
+        fPendingClears.emplace(fProfile / "clear-at-start.json");
+        const auto unfinished = fPendingClears->Left();
+        if (!left && waiting.empty() && unfinished.empty()) return;
+        std::fprintf(stderr, "Summit: clearing what the last run was to clear\n");
+        fLeftOver = true;
+        for (const auto& [number, clearing] : unfinished) {
+            EngineClearing again { clearing.forget ? B_WEBKIT_DATA_ALL : 0, { clearing.sites.begin(), clearing.sites.end() }, clearing.since,
+                { clearing.visited.begin(), clearing.visited.end() } };
+            for (const auto& [name, type] : kDataKinds) if (clearing.kinds.contains(name)) again.types |= type;
+            // Another version's kinds, or sites to keep, which this one never notes.
+            if (!again.types || !clearing.kept.empty()) {
+                fPendingClears->Finished(number);
+                continue;
+            }
+            ++fQuitClearRemaining;
+            fDataRequests[++fNextDataRequest] = kQuitClearing;
+            fClearings[fNextDataRequest] = number;
+            IssueClearing(fNextDataRequest, again);
+        }
         if (!ClearNow(left.value_or(summit::quitclearing::Work {}), waiting)) {
             ClearingDone();
             return;
         }
-        fLeftOver = fHoldForClearing = true;
+        fHoldForClearing = true;
         BMessage due(kLeftOverDue);
         fLeftOverDue = std::make_unique<BMessageRunner>(BMessenger(this), &due, 10000000, 1);
     }
@@ -5080,6 +5153,9 @@ private:
     static constexpr const char* kSitesToForget = "forget-at-start.json";
     static constexpr uint32 kLeftOverDue = 'fgld';
     std::optional<summit::quitclearing::Note> fQuitNote;
+    std::optional<summit::quitclearing::Pending> fPendingClears;
+    std::map<uint64, uint64> fClearings;            // a request -> its note
+    std::map<std::string, uint64> fSiteNotes;       // Forget This Site, until its pages load again
     bool fLeftOver = false, fHoldForClearing = false;
     std::unique_ptr<BMessageRunner> fLeftOverDue;
     std::vector<BMessage*> fHeldMessages;

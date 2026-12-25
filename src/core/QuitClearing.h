@@ -14,11 +14,14 @@
 // With nothing chosen there is no file.
 #include "Profile.h"
 #include <nlohmann/json.hpp>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace summit::quitclearing {
 
@@ -110,6 +113,115 @@ private:
     std::filesystem::path fPath;
     std::optional<Work> fLeft, fWritten;
     bool fEnded = false;
+};
+
+// What was asked to be cleared while Summit runs (Forget This Site, Clear
+// Website Data) and is not done yet: clear-at-start.json beside the profile.
+// Written before the clearing starts, so that a quit, a crash or a kill right
+// after it loses nothing; gone when the engine has answered.
+//
+//   start:   for what Left() gives: clear it before the first page loads,
+//            then Finished(its number)
+//   running: number = Started(clearing); clear; Finished(number)
+//   quit:    wait for the answers for a moment. What is left stays noted.
+//
+// Not for private windows: their data is in no file, and neither is this.
+class Pending {
+public:
+    struct Clearing {
+        bool forget = false;            // Forget This Site: all kinds
+        std::set<std::string> kinds;    // else these, with the front end's names
+        std::set<std::string> sites;    // empty: every site
+        std::set<std::string> kept;     // but not these
+        std::set<std::string> visited;  // with since: the sites visited in that time
+        int64_t since = 0;              // seconds; 0: from the beginning
+        int64_t until = 0;              // when it was asked for: what came later stays, where the engine can tell
+        bool operator==(const Clearing&) const = default;
+    };
+    using Clearings = std::map<uint64_t, Clearing>;
+
+    explicit Pending(std::filesystem::path path) : fPath(std::move(path))
+    {
+        std::ifstream file(fPath, std::ios::binary);
+        if (!file) return;
+        const auto json = nlohmann::json::parse(file, nullptr, false);
+        if (json.is_array())
+            for (const auto& item : json)
+                if (auto clearing = Read(item)) fAll[++fLast] = std::move(*clearing);
+        fLeft = fAll;
+    }
+    // What another run left over. It stays noted until Finished.
+    const Clearings& Left() const { return fLeft; }
+    // When the note cannot be written, the clearing goes on all the same.
+    uint64_t Started(Clearing clearing)
+    {
+        fAll[++fLast] = std::move(clearing);
+        Write();
+        return fLast;
+    }
+    void Finished(uint64_t number)
+    {
+        fLeft.erase(number);
+        if (fAll.erase(number)) Write();
+    }
+
+private:
+    // A damaged entry is dropped: without its sites, say, it would clear more
+    // than was asked for.
+    static std::optional<Clearing> Read(const nlohmann::json& item)
+    {
+        if (!item.is_object()) return std::nullopt;
+        Clearing clearing;
+        for (const auto& [name, value] : item.items()) {
+            if (name == "forget" && value.is_boolean()) clearing.forget = value.get<bool>();
+            else if (name == "since" && value.is_number_integer()) clearing.since = value.get<int64_t>();
+            else if (name == "until" && value.is_number_integer()) clearing.until = value.get<int64_t>();
+            else if (auto* into = name == "kinds" ? &clearing.kinds : name == "sites" ? &clearing.sites : name == "kept" ? &clearing.kept
+                    : name == "visited" ? &clearing.visited : nullptr; into && value.is_array() && !value.empty()) {
+                for (const auto& string : value) {
+                    if (!string.is_string() || string.get_ref<const std::string&>().empty()) return std::nullopt;
+                    into->insert(string.get<std::string>());
+                }
+            } else return std::nullopt;
+        }
+        if (clearing.forget ? clearing.sites.empty() : clearing.kinds.empty()) return std::nullopt;
+        return clearing;
+    }
+    void Write() const
+    {
+        std::error_code error;
+        if (fAll.empty()) {
+            std::filesystem::remove(fPath, error);
+            return;
+        }
+        auto json = nlohmann::json::array();
+        for (const auto& [number, clearing] : fAll) {
+            auto item = nlohmann::json::object();
+            if (clearing.forget) item["forget"] = true;
+            for (const auto& [name, strings] : { std::pair { "kinds", &clearing.kinds }, { "sites", &clearing.sites }, { "kept", &clearing.kept },
+                     { "visited", &clearing.visited } })
+                if (!strings->empty()) item[name] = *strings;
+            for (const auto& [name, time] : { std::pair { "since", clearing.since }, { "until", clearing.until } })
+                if (time) item[name] = time;
+            json.push_back(std::move(item));
+        }
+        auto temporary = fPath;
+        temporary += ".new";
+        bool written = false;
+        {
+            std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+            file << json.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+            file.flush();
+            written = bool(file);
+        }
+        if (written) std::filesystem::rename(temporary, fPath, error);
+        // A site's name stays in no file longer than needed.
+        if (!written || error) std::filesystem::remove(temporary, error);
+    }
+
+    std::filesystem::path fPath;
+    Clearings fAll, fLeft;
+    uint64_t fLast = 0;
 };
 
 } // namespace summit::quitclearing
