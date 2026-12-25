@@ -57,6 +57,10 @@ Policy DefaultPolicy(std::string_view id);
 Policy PolicyFor(const Profile::ShortcutSettings&, std::string_view id);
 // The editable command that has these keys now ("" for none), but except.
 std::string CommandWith(const Profile::ShortcutSettings&, std::string_view shortcut, std::string_view except = {});
+// The same for the keys of an extension's command: Summit's keys win over
+// those. A command that only Tor windows have does not count with its default
+// keys: no extension runs there.
+std::string CommandKeptFromExtensions(const Profile::ShortcutSettings&, std::string_view shortcut);
 // What the system keeps these keys for ("Copy"), or "".
 std::string_view Protected(std::string_view shortcut);
 

@@ -628,7 +628,8 @@ bool Extensions::hasShortcut(const summit::ExtensionShortcutKeys& keys) const
 
 bool Extensions::handleShortcut(const summit::ExtensionShortcutKeys& keys, Window& window)
 {
-    const auto* binding = summit::FindExtensionShortcut(fCommands, keys);
+    // Ctrl+Shift+U makes a new Tor connection there (#1045).
+    const auto* binding = window.isTor() ? nullptr : summit::FindExtensionShortcut(fCommands, keys);
     if (!binding || !fReady)
         return false;
     performCommand(binding->extension, binding->command, window);

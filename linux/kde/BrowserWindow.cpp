@@ -732,7 +732,7 @@ public:
         // whose digits need Shift, Ctrl+Shift+8 for Summit's Ctrl+8. The
         // extension that has such keys gets them; Summit's own, such as KDE's
         // Ctrl+Shift+, for its settings, are never an extension's.
-        if (event->type() == QEvent::ShortcutOverride && (key->modifiers() & Qt::ShiftModifier)) {
+        if (event->type() == QEvent::ShortcutOverride && (key->modifiers() & Qt::ShiftModifier) && !window->window().isTor()) {
             if (const auto keys = ExtensionKeys(*key); keys && browser().extensions().hasShortcut(*keys)) { event->accept(); return true; }
         }
         if (event->type() != QEvent::KeyPress) return false;

@@ -193,6 +193,17 @@ std::string CommandWith(const Profile::ShortcutSettings& settings, std::string_v
     return {};
 }
 
+std::string CommandKeptFromExtensions(const Profile::ShortcutSettings& settings, std::string_view shortcut)
+{
+    const std::string wanted = Normalize(shortcut);
+    if (wanted.empty()) return {};
+    for (const auto* command : Editable()) {
+        if ((command->needs & commands::kTor) && !Customized(settings, command->id)) continue;
+        if (ShortcutFor(settings, command->id) == wanted) return std::string(command->id);
+    }
+    return {};
+}
+
 std::string_view Protected(std::string_view shortcut)
 {
     const std::string keys = Normalize(shortcut);

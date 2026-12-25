@@ -115,6 +115,21 @@ int main()
     Equal(again.Take("Mod+L", 4001), "", "too late");
     Equal(sc::PressAgainText("Command+L", "Focus Address"), "Press Command+L again to Focus Address", "notice text");
 
+    // Keys an extension's command cannot have: Summit's, but not the default
+    // of a command that only Tor windows have (Bitwarden's Ctrl+Shift+U, #1045).
+    {
+        Profile::ShortcutSettings chosen;
+        Equal(sc::CommandWith(chosen, "Mod+Shift+U"), "new-tor-circuit", "who has Mod+Shift+U");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "", "free for extensions");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+T"), "new-tab", "New Tab's are not");
+        Equal(sc::CommandKeptFromExtensions(chosen, ""), "", "no keys");
+        Expect(sc::Assign(chosen, "reload", "Mod+Shift+U").ok, "chosen for another command");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "reload", "then they are Summit's");
+        chosen.keys = { { "new-tor-circuit", "Mod+Shift+K" } };
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+K"), "new-tor-circuit", "chosen for the Tor command");
+        Equal(sc::CommandKeptFromExtensions(chosen, "Mod+Shift+U"), "", "and its default is free");
+    }
+
     // The profile keeps them, and drops what makes no sense.
     const auto dir = std::filesystem::temp_directory_path() / ("summit-shortcuts-" + std::to_string(getpid()));
     std::filesystem::create_directories(dir);

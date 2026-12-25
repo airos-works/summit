@@ -2989,7 +2989,9 @@ windows; the others do not. `SUMMIT_EXTENSIONS_DEBUG=1` with
   every window, read from the engine's `commands` list after each change:
   `core/ExtensionShortcut` matches the keys, Ctrl on Linux standing for
   Command, and Alt for Control. A key Summit itself uses is not given to an
-  extension, nor one the user chose for a command of Summit.
+  extension, nor one the user chose for a command of Summit. The keys of a
+  command that only Tor windows have are free for extensions, which do not run
+  there: Bitwarden opens with Ctrl+Shift+U.
 - *Preferences › Shortcuts › Extension Shortcuts* (#952) lists the running
   extensions' commands with their keys, and gives a command other keys, none,
   or its own again (`common/ExtensionKeys.cpp`, `gnome|kde/ExtensionKeys.cpp`;

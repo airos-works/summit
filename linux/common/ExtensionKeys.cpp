@@ -70,7 +70,7 @@ std::string Extensions::keysUsedBy(const Keys& keys) const
     // The person's own keys for Summit's commands count (#642).
     if (const auto registry = RegistryKeys(keys); !registry.empty()) {
         const auto& settings = fBrowser.profile().shortcuts;
-        if (const auto* command = summit::commands::Find(summit::shortcuts::CommandWith(settings, registry)))
+        if (const auto* command = summit::commands::Find(summit::shortcuts::CommandKeptFromExtensions(settings, registry)))
             return std::string(command->label);
         if (const auto kept = summit::shortcuts::Protected(registry); !kept.empty())
             return std::string(kept);
