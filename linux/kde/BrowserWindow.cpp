@@ -3622,7 +3622,11 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
                 }
             });
         } else if (event->type() == QEvent::FocusIn) {
-            QTimer::singleShot(0, m_address, &QLineEdit::selectAll);
+            // Not what was typed since: on a busy computer letters can come first.
+            QTimer::singleShot(0, this, [this] {
+                if (!m_editingAddress)
+                    m_address->selectAll();
+            });
         }
     } else if (object == m_findEntry && event->type() == QEvent::KeyPress) {
         if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {

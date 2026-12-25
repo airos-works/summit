@@ -1606,8 +1606,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (self->downloadsClosing())
             return;
         // Select it all, as other browsers do, once GTK has placed the cursor.
+        // Not what was typed since: on a busy computer letters come before
+        // the idle callback, and the next key would replace them all.
         g_idle_add_once([](gpointer data) {
             auto* self = static_cast<BrowserWindow*>(data);
+            if (self->fEditingAddress)
+                return;
             gtk_editable_select_region(GTK_EDITABLE(self->fAddress), 0, -1);
         }, self);
     }), this);
