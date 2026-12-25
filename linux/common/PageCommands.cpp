@@ -18,11 +18,15 @@ namespace {
 
 constexpr const char* kWorld = "summit-page-commands";
 
-// Lets the page's own listeners see a wheel event like the one that waits,
-// where the pointer is. "page": one of them used it, "zoom": none did,
-// "frame": it is over a frame of another site, which cannot be asked.
+// AskWheel(). In a page that is pinched larger (#921) the view shows a part of
+// what clientX and clientY count in.
 constexpr const char* kWheelScript = R"js(((x, y, deltaX, deltaY) => {
 let tree = document, element;
+const shown = window.visualViewport;
+if (shown) {
+    x = x / shown.scale + shown.offsetLeft;
+    y = y / shown.scale + shown.offsetTop;
+}
 for (;;) {
     const found = tree.elementFromPoint(x, y);
     if (!found && !element) return 'zoom';
@@ -50,6 +54,19 @@ struct WheelTurn {
 
 } // namespace
 
+void AskWheel(WebKitWebView* webView, double x, double y, double deltaX, double deltaY, std::function<void(std::optional<std::string>)> done)
+{
+    const double zoom = std::max(webkit_web_view_get_zoom_level(webView), 0.01);
+    char numbers[4][G_ASCII_DTOSTR_BUF_SIZE];
+    const double values[] = { x / zoom, y / zoom, deltaX, deltaY };
+    std::string call = kWheelScript;
+    for (int i = 0; i < 4; ++i)
+        call += std::string(i ? "," : "(") + g_ascii_dtostr(numbers[i], sizeof(numbers[i]), values[i]);
+    call += ")";
+    // (The view stays alive until its answer: the call holds it.)
+    EvaluateText(webView, call, kWorld, std::move(done));
+}
+
 bool WheelZoom(WebKitWebView* webView, WPEView* view, WPEEvent* event)
 {
     if (wpe_event_get_event_type(event) != WPE_EVENT_SCROLL || !webView)
@@ -75,16 +92,9 @@ bool WheelZoom(WebKitWebView* webView, WPEView* view, WPEEvent* event)
     if (turn->asking || (!turn->deltaX && !turn->deltaY))
         return true;
     turn->asking = true;
-    const double zoom = std::max(webkit_web_view_get_zoom_level(webView), 0.01);
-    char numbers[4][G_ASCII_DTOSTR_BUF_SIZE];
-    const double values[] = { x / zoom, y / zoom, std::exchange(turn->deltaX, 0), std::exchange(turn->deltaY, 0) };
-    std::string call = kWheelScript;
-    for (int i = 0; i < 4; ++i)
-        call += std::string(i ? "," : "(") + g_ascii_dtostr(numbers[i], sizeof(numbers[i]), values[i]);
-    call += ")";
-    // (The view stays alive until its answer: the call holds it.)
-    EvaluateText(webView, call, kWorld,
-        [webView, view, turned = values[3], waiting = std::shared_ptr<WPEEvent>(wpe_event_ref(event), wpe_event_unref)](std::optional<std::string> answer) {
+    const double turned = std::exchange(turn->deltaY, 0);
+    AskWheel(webView, x, y, std::exchange(turn->deltaX, 0), turned,
+        [webView, view, turned, waiting = std::shared_ptr<WPEEvent>(wpe_event_ref(event), wpe_event_unref)](std::optional<std::string> answer) {
             auto* turn = static_cast<WheelTurn*>(g_object_get_data(G_OBJECT(webView), kKey));
             Tab* tab = Browser::shared().tabForView(webView);
             if (turn)

@@ -8,6 +8,7 @@
 #include "SiteForgetting.h"
 #include "PageDrops.h"
 #include "StartGuard.h"
+#include "PagePinch.h"
 #include "DesktopProxy.h"
 #include "core/HttpSignIn.h"
 #include "Secrets.h"
@@ -6063,6 +6064,8 @@ void Browser::setZoom(Tab& tab, double zoom)
 void Browser::zoom(Tab& tab, int direction)
 {
     setZoom(tab, direction ? summit::NextZoomLevel(tab.fZoom, direction) : 1.0);
+    if (!direction)
+        UnpinchPage(tab.fView);
 }
 
 bool Browser::isExternalLink(const std::string& url)

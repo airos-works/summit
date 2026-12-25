@@ -64,6 +64,8 @@ public:
     Event Up(uint32_t finger, uint32_t time);
     // The page took a touch after all, or the system took them away.
     Event Cancel();
+    // No finger is on it.
+    bool Idle() const { return fFingers.empty(); }
 
 private:
     struct Finger {

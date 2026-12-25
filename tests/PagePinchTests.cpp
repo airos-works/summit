@@ -110,6 +110,7 @@ using Touch = TouchPinch::Kind;
 void Touches()
 {
     TouchPinch touch;
+    Expect(touch.Idle(), "no finger yet");
     Expect(!touch.Down(1, 100, 100, 0).taken && !touch.Moved(1, 100, 140).taken, "one finger scrolls");
     Expect(!touch.Down(2, 200, 140, 50).taken, "the second finger alone is no pinch");
     auto event = touch.Moved(2, 206, 140);
@@ -127,7 +128,7 @@ void Touches()
     event = touch.Moved(2, 220, 300);
     Expect(event.kind == Touch::None && event.taken, "the other one does not scroll then");
     Expect(touch.Down(4, 0, 0, 110).taken && touch.Moved(4, 90, 0).kind == Touch::None, "nor does a new one begin");
-    Expect(touch.Up(4, 115).taken && touch.Up(2, 120).taken, "until all left");
+    Expect(touch.Up(4, 115).taken && !touch.Idle() && touch.Up(2, 120).taken && touch.Idle(), "until all left");
     Expect(!touch.Down(5, 0, 0, 200).taken && !touch.Moved(5, 0, 50).taken, "after that one finger scrolls again");
     touch.Up(5, 900);
 
