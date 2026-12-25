@@ -1,5 +1,49 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 25 December 2026 — A web font that arrives restyles only what uses it (#1188)
+
+When a web font had arrived, WebKit computed the style of the whole page again.
+On a POCO C95 Pro (Android 16) such a pass takes 270 to 430 ms on nytimes.com,
+whose fonts arrive at four or five moments. The page has more passes of that
+size than that, about 15 in its first 15 seconds; the others have other causes
+and are not changed by this.
+
+Now only the elements that can use the new font are restyled: those whose font
+family names it and whose weight, width and slant select that face, also in a
+pseudo-element, and all elements with animations. Everything is restyled as
+before when that can't be told, for example when the root element uses the font.
+
+On nytimes.com 504 of 127,597 elements were restyled in one visit, counted over
+all fonts. How much that saves depends on the page:
+
+| POCO, medians of 24 loads each (CNN: 84) | Everything | Only what uses it |
+|---|---|---|
+| nytimes.com, DOMContentLoaded | 4,339 ms | 3,852 ms (p 0.016) |
+| nytimes.com, first picture | 844 ms | 838 ms (no difference shown) |
+| theverge.com, DOMContentLoaded | 1,871 ms | 1,792 ms (no difference shown) |
+| theverge.com, first picture | 994 ms | 1,006 ms (no difference shown) |
+| edition.cnn.com, DOMContentLoaded | 5,436 ms | 5,707 ms (scatters by seconds, p 0.20) |
+| edition.cnn.com, first picture | 2,622 ms | 2,648 ms (no difference shown) |
+
+CNN's load times don't say whether it got slower: DOMContentLoaded came 206 ms
+later on average, with a 95 % interval of -76 to +494 ms. So the processor time
+of its page thread was measured too, in the 14 seconds after the tap: 9,972 ms with
+everything and 9,960 ms with only what uses the font (means of 32 loads each,
+95 % interval of the difference -207 to +191 ms).
+The phone's hardware video decoder had stopped working by then (#1251), in both
+modes alike.
+
+Checked on the same phone: `tests/font-arrival.html` (sizes that depend on a font
+in many ways, compared with a full restyle), six news and documentation sites
+with a full restyle after each font, and the 478 font tests of WPT.
+
+One thing is different inside: while a `content-visibility: auto` section is off
+screen, a box in it can wait longer for its `transform`. It did so before too,
+until the next full restyle. Layout applies it when the section is shown.
+
+`SUMMIT_FONT_LOAD_RESTYLE=all` restyles everything as before, and `=verify`
+restyles everything after each font and logs what differs.
+
 ## 25 December 2026 — IndexedDB no longer waits for the disk at every commit (#886)
 
 IndexedDB is a SQLite database in the network process. WebKit opened it with a

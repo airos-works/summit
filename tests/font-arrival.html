@@ -1,0 +1,34 @@
+<!doctype html><meta charset=utf-8><title>Font arrival</title>
+<!-- Summit #1188. Serve this folder over HTTP. A web font that arrives restyles only the elements it concerns. The page takes the sizes of
+     everything here once the fonts are in, forces a restyle of the whole page (designMode) and takes them again: it ends with [] when
+     nothing was missed. Two engines can also be compared by window.result. -->
+<style>
+@font-face{font-family:F;src:url(fixtures/Ahem.ttf?f)} @font-face{font-family:G;src:url(fixtures/Ahem.ttf?g4);font-weight:400} @font-face{font-family:G;src:url(fixtures/isolation-lab.ttf?g7);font-weight:700}
+@font-face{font-family:"Q 6 x";src:url(fixtures/Ahem.ttf?q)} @font-face{font-family:H;src:url(missing.ttf?h);font-weight:400} @font-face{font-family:H;src:url(fixtures/Ahem.ttf?h7);font-weight:700}
+@font-face{font-family:R;src:url(fixtures/Ahem.ttf?r1);unicode-range:U+61-6A} @font-face{font-family:R;src:url(fixtures/isolation-lab.ttf?r2);unicode-range:U+6B-7A}
+@font-face{font-family:Bef;src:url(fixtures/Ahem.ttf?bef)} @font-face{font-family:Mark;src:url(fixtures/Ahem.ttf?mark)} @font-face{font-family:Line;src:url(fixtures/Ahem.ttf?line)} @font-face{font-family:Let;src:url(fixtures/Ahem.ttf?let)}
+@font-face{font-family:Pla;src:url(fixtures/Ahem.ttf?pla)} @font-face{font-family:Sh;src:url(fixtures/Ahem.ttf?sh)} @font-face{font-family:Svg;src:url(fixtures/Ahem.ttf?svg)} @font-face{font-family:Con;src:url(fixtures/Ahem.ttf?con)}
+@font-face{font-family:Hid;src:url(fixtures/Ahem.ttf?hid)} @font-face{font-family:Ani;src:url(fixtures/Ahem.ttf?ani)} @font-face{font-family:Ex;src:url(fixtures/Ahem.ttf?ex)} @font-face{font-family:Emp;src:url(fixtures/Ahem.ttf?emp)}
+@font-face{font-family:Slow;src:url(fixtures/Ahem.ttf?slow);font-display:optional} @font-face{font-family:Late;src:url(fixtures/Ahem.ttf?late)} @font-face{font-family:Has;src:url(fixtures/Ahem.ttf?has)}
+body{font:16px serif} .i{display:inline-block} li{width:max-content;list-style-position:inside}
+#f{font-family:F,serif}#g4{font-family:G}#g7{font-family:G;font-weight:700}#g9{font-family:g;font-weight:900}#q{font-family:"Q 6 x"}#h4{font-family:H}#h7{font-family:H;font-weight:700}
+#r{font-family:Nope,R,serif}#bef::before{content:"xyz";font-family:Bef}#aft::after{content:"xyz";font-family:Bef;display:inline-block;width:3ch}#mark::marker{content:"mmm ";font-family:Mark}
+#line::first-line{font-family:Line}#let::first-letter{font-family:Let;font-size:2em}#pla::placeholder{font-family:Pla}#inp{font-family:F;width:10ch}#ta{font-family:F}#sel{font-family:F}
+#svg text{font-family:Svg}#con{display:contents;font-family:Con}#hid{display:none;font-family:Hid;width:10ch}#hid b{width:3ch}#ani{animation:x 1000s steps(1) -1s}@keyframes x{0%,100%{font-family:Ani}}
+#ex{font-family:Ex}#ex span{font:2ex monospace}#ex i{display:inline-block;height:2lh;width:4ch}#emp{text-emphasis:"x";font-family:Emp}#sc{font-family:F;font-variant-caps:small-caps}#adj{font-family:F;font-size-adjust:.3}
+#slow{font-family:Slow,Late}#cq{container-type:inline-size;width:8ch;font-family:F}#cq div{height:1px;width:50cqw}#grid{display:inline-grid;grid-template-columns:auto auto;font-family:F}
+#has:has(b){font-family:Has}#ff{font-family:F}#ff *{font-family:inherit}#rb{font-family:F} #inl{font-family:inherit}
+</style><body>
+<p><span class=i id=f>abcmxyz</span> <span class=i id=g4>abcmxyz</span> <span class=i id=g7>abcmxyz</span> <span class=i id=g9>abcmxyz</span> <span class=i id=q>abcmxyz</span> <span class=i id=h4>abcmxyz</span> <span class=i id=h7>abcmxyz</span> <span class=i id=r>abcmxyz</span></p>
+<p><span class=i id=bef>a</span> <span class=i id=aft>a</span></p><ul><li id=mark>a</ul><div class=i id=line>abc<br>abc</div> <div class=i id=let>abc</div>
+<p><input id=pla placeholder=abcdefghijkl> <input id=inp value=abc> <textarea id=ta cols=5>abc</textarea> <select id=sel><option>abc</select></p><div class=i id=host><b>slot</b></div>
+<svg id=svg width=200 height=30><text id=st y=20>abcmxyz</text><defs><text id=dt>abc</text></defs><use id=us href=#dt y=20 x=100 /></svg> <div class=i><div id=con>abc<span id=conc>xyz</span></div></div><div id=hid><b id=hidb>a</b></div>
+<p><span class=i id=ani>abcmxyz</span> <span class=i id=ex>a<span id=exs>abc</span><i id=exi></i></span> <span class=i id=emp>abc</span> <span class=i id=sc>abc</span> <span class=i id=adj>abc</span> <span class=i id=slow>abcmxyz</span></p>
+<div id=cq><div id=cqd></div></div><div id=grid><span id=gr1>abc</span><span id=gr2>x</span></div> <span class=i id=has>abc<b></b></span> <span class=i id=ff>a<em id=ffe>b<u id=ffu>c</u></em></span> <ruby id=rb>abc<rt id=rt>x</rt></ruby> <details id=det open><summary id=sum style="font-family:F;width:max-content">abc</summary></details>
+<script>
+const sr=document.getElementById("host").attachShadow({mode:"open"}); sr.innerHTML="<style>::slotted(b){font-family:Sh} p{font-family:Sh;display:inline-block;margin:0}</style><p>abc</p><slot></slot>";
+const P=["width","height","fontSize","lineHeight"], all=()=>{const o={};for(const e of [...document.querySelectorAll("[id]"),...sr.querySelectorAll("p")]){const r=e.getBoundingClientRect(),c=getComputedStyle(e);o[e.id||"shadow"]=[r.width.toFixed(1),r.height.toFixed(1),...P.map(p=>c[p])].join(" ")}for(const [i,p] of [["bef","::before"],["aft","::after"],["mark","::marker"]])o[i+p]=getComputedStyle(document.getElementById(i),p).width;return o};
+const nx=ms=>new Promise(r=>setTimeout(r,ms)), dif=(a,b)=>Object.keys(b).filter(k=>a[k]!=b[k]).map(k=>k+": "+a[k]+" | "+b[k]);
+(async()=>{const first=all(); await new Promise(r=>document.readyState=="complete"?r():onload=r); await nx(2500); const got=all(); document.designMode="on"; document.body.offsetWidth; document.designMode="off"; document.body.offsetWidth; const full=all();
+ const out={changed:dif(first,got).map(x=>x.split(":")[0]).join(" "),wrong:dif(got,full),fonts:[...document.fonts].map(f=>f.family+f.weight+":"+f.status).join(" "),got}; document.body.append(JSON.stringify(out.wrong)); window.result=out; })();
+</script>
