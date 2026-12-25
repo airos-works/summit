@@ -127,6 +127,17 @@ class BuildInputs(unittest.TestCase):
                 # The others are Cerbero's own, from its folder of that name.
                 self.assertEqual([name for name in listed if name in ours], ours)
 
+    def test_windows_libraries_may_be_imported(self):
+        # stage.py ends a release build whose program needs a DLL it does not
+        # know, after hours of compiling. It knows each one linked by name.
+        source = re.sub(r"(?m)#.*$", "", (ROOT / "windows/CMakeLists.txt").read_text())
+        system = re.search(r'(?s)^system = set\("""(.*?)"""', (ROOT / "tools/windows/stage.py").read_text(), re.M)
+        allowed = set(system.group(1).split())
+        linked = {name for block in re.findall(r"target_link_libraries\((?:Summit|SummitUpdate|summit-cli|summit_\w+) (?:PRIVATE|PUBLIC) ([^)]*)\)", source)
+                  for name in re.sub(r'"[^"]*"', "", block).split() if not name.startswith(("summit_", "${"))}
+        self.assertIn("ws2_32", linked)
+        self.assertEqual(sorted(linked - allowed), [])
+
 
 if __name__ == "__main__":
     unittest.main()

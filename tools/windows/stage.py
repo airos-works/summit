@@ -14,7 +14,7 @@ advapi32 avrt bcrypt bcryptprimitives comctl32 comdlg32 cfgmgr32 credui crypt32 
 d2d1 d3d9 d3d11 d3d12 d3dcompiler_47 dbghelp dcomp dnsapi dwrite dwmapi dxgi dxva2
 evr gdi32 gdiplus glu32 imm32 iphlpapi kernel32 kernelbase mfuuid mf mfcore mfplat
 mfreadwrite mmdevapi msimg32 msvcrt ncrypt netapi32 normaliz ntdll ole32 oleaut32
-opengl32 powrprof propsys psapi rpcrt4 runtimeobject secur32 setupapi shell32 shlwapi
+opengl32 powrprof prntvpt propsys psapi rpcrt4 runtimeobject secur32 setupapi shell32 shlwapi
 shcore user32 userenv usp10 uxtheme version winhttp wininet winmm winspool wintrust
 winusb wsock32 ws2_32 wtsapi32 windowscodecs xinput1_4 xaudio2_9 combase rometadata urlmon
 """.split())
