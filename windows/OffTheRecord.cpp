@@ -5,6 +5,7 @@
 #include "Downloads.h"
 #include "MainThread.h"
 #include "Menu.h"
+#include "PageFocus.h"
 #include "Script.h"
 #include "SiteQuestions.h"
 #include "SiteWarnings.h"
@@ -105,6 +106,7 @@ void Tab::visitOffTheRecord(const std::string& url)
     window.app.applyProxy();
     window.app.applyTracking();
     ContentBlockerService::Shared().SetPrivateSessions(true);
+    const PageFocus focus(*this);
     changeSession(std::move(next));
     navigate(url, true);
     window.layout();

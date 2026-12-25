@@ -13,6 +13,7 @@
 #include "Extensions.h"
 #include "ExtensionCommands.h"
 #include "Menu.h"
+#include "PageFocus.h"
 #include "PageTools.h"
 #include "ReplaceBar.h"
 #include "PageCaptures.h"
@@ -445,6 +446,7 @@ void Tab::navigate(std::string url, bool forPage)
         httpsSentAt = GetTickCount64();
     }
     takeSignIn(next.url);
+    const PageFocus focus(*this);
     // Another site ends the visit for this tab.
     if (offTheRecord && !offTheRecord->covers(next.url)) {
         changeSession(nullptr);
