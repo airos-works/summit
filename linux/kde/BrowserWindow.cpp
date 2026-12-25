@@ -25,6 +25,7 @@
 #include "core/Tor.h"
 #include <QPlainTextEdit>
 #include <QSplitter>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSettings>
 #include <QGridLayout>
@@ -176,6 +177,22 @@ protected:
     // West stacks the tabs, but each label should read horizontally.
     void initStyleOption(QStyleOptionTab* option, int index) const override
     {
+        // Qt asks for every row, the hidden ones too, whenever it places their
+        // buttons: without the text then, whose shaping took most of the time
+        // that a window with many tabs needs to open (#1233). While a button
+        // is held, Qt may draw the row it drags with this.
+        if (vertical() && !m_painting && !(QGuiApplication::mouseButtons() & Qt::LeftButton)) {
+            option->initFrom(this);
+            option->rect = rowRect(index);
+            option->shape = RoundedNorth;
+            option->position = QStyleOptionTab::OnlyOneTab;
+            option->iconSize = iconSize();
+            if (const auto* button = tabButton(index, LeftSide))
+                option->leftButtonSize = button->size();
+            if (const auto* button = tabButton(index, RightSide))
+                option->rightButtonSize = button->size();
+            return;
+        }
         QTabBar::initStyleOption(option, index);
         if (vertical()) {
             option->rect = rowRect(index);
@@ -221,6 +238,7 @@ protected:
             // Each row has its own bounds. The normal north-facing paint
             // pass clips neighbours of the selected tab along the wrong axis.
             QPainter painter(this);
+            const QScopedValueRollback painting(m_painting, true);
             for (int i = 0; i < count(); ++i) {
                 if (!isTabVisible(i))
                     continue; // a pinned tab, in the sidebar's grid
@@ -325,6 +343,7 @@ private:
     }
 
     QPixmap m_frame;
+    bool m_painting = false;
     bool m_compact = false;
     int m_pressed = -1, m_shown = -1;
 };
