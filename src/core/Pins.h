@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace summit {
+struct ClosedPlace;
 struct Profile;
 struct WindowSession;
 
@@ -108,6 +109,13 @@ bool MakePins(Profile&, const ContainerName&);
 // and for a closed window that opens again, where a pin that was removed since
 // is not to come back (not add). True when pins were added.
 bool AdoptPins(PinMap&, const std::vector<SpaceEntry>&, WindowSession&, const ContainerName&, bool add);
+
+// The same for one tab that was closed and opens again (Reopen Closed Tab):
+// the pin it was, from its own address and container, or its name where the
+// page is pinned more than once. open: the pins that tabs of the window have.
+// Empty when it was no pin, or that pin is open or was removed meanwhile: the
+// tab then opens as an ordinary one of the window's space, not as a new pin.
+std::string PinOfClosed(const PinMap&, const std::vector<SpaceEntry>&, const ClosedPlace&, const ContainerName&, const std::set<std::string>& open);
 
 // Brings a saved window in line with the profile's pins: its pinned tabs are
 // then the profile's pages, in their order. A tab whose pin is there keeps its

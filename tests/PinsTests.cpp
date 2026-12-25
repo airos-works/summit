@@ -328,6 +328,42 @@ static void Adopting()
     CHECK(!AdoptPins(pins, spaces, none, name, true) && none.pinIDs.empty());
 }
 
+// A closed pinned tab that opens again.
+static void Reopening()
+{
+    const auto spaces = OrderedSpaces({}, {});
+    const auto name = [](uint32_t id) { return std::string(id == 5 ? "Office" : ""); };
+    PinMap pins;
+    const auto a = AddPin(pins, spaces, Page("a", kFavorites));
+    auto second = Page("a", "");
+    second.title = "Mine";
+    const auto again = AddPin(pins, spaces, second);
+    auto office = Page("a", kFavorites);
+    office.container = "Office";
+    const auto other = AddPin(pins, spaces, office);
+    ClosedPlace place;
+    place.pinned = true;
+    place.pinTarget = "https://a.test/";
+    CHECK(PinOfClosed(pins, spaces, place, name, {}) == a);
+    CHECK(PinOfClosed(pins, spaces, place, name, { a }) == again && PinOfClosed(pins, spaces, place, name, { a, again }).empty());
+    place.pinTitle = "Mine";
+    CHECK(PinOfClosed(pins, spaces, place, name, {}) == again);
+    place.container = 5;
+    CHECK(PinOfClosed(pins, spaces, place, name, {}) == other && PinOfClosed(pins, spaces, place, name, { other }).empty());
+    place.container = 0;
+    // Removed meanwhile, never one, and a profile without its own pins.
+    RemovePin(pins, spaces, a);
+    RemovePin(pins, spaces, again);
+    CHECK(PinOfClosed(pins, spaces, place, name, {}).empty() && pins.size() == 1);
+    place.pinned = false;
+    place.container = 5;
+    CHECK(PinOfClosed(pins, spaces, place, name, {}).empty());
+    place.pinned = true;
+    CHECK(PinOfClosed({}, spaces, place, name, {}).empty());
+    place.pinTarget.clear();
+    CHECK(PinOfClosed(pins, spaces, place, name, {}).empty());
+}
+
 // To a version that does not know the pins and back: what is in which space
 // and folder is still so, once each.
 static void ThereAndBack()
@@ -492,6 +528,7 @@ int main()
     Making();
     Fitting();
     Adopting();
+    Reopening();
     ThereAndBack();
     LongNames();
     Gone();

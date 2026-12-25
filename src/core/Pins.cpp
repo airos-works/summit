@@ -124,6 +124,18 @@ const PlacedPin* Find(const std::vector<PlacedPin>& placed, const std::string& i
     for (const auto& pin : placed) if (pin.id == id) return &pin;
     return nullptr;
 }
+// The pin of a page, one with its name first, that is none of those taken.
+std::string SamePage(const PinMap& pins, const std::vector<PlacedPin>& placed, const Pin& wanted, const std::set<std::string>& taken)
+{
+    std::string found;
+    for (const auto& entry : placed) {
+        const auto& pin = pins.at(entry.id);
+        if (pin.folder || pin.url != wanted.url || pin.container != wanted.container || taken.contains(entry.id)) continue;
+        if (pin.title == wanted.title) return entry.id;
+        if (found.empty()) found = entry.id;
+    }
+    return found;
+}
 // A folder's place in the list and the place after what is in it.
 std::pair<size_t, size_t> Range(const std::vector<PlacedPin>& placed, const std::string& id)
 {
@@ -441,15 +453,10 @@ bool AdoptPins(PinMap& pins, const std::vector<SpaceEntry>& spaces, WindowSessio
         wanted.url = window.PinTarget(i).empty() ? window.tabs[i].url : window.PinTarget(i);
         const auto container = i < window.containers.size() ? window.containers[i] : 0;
         if (container && name) wanted.container = name(container);
+        wanted.title = window.PinTitle(i);
         if (!Clean(wanted)) continue;
-        for (const auto& entry : placed) {
-            const auto& pin = pins.at(entry.id);
-            if (pin.folder || pin.url != wanted.url || pin.container != wanted.container || taken.contains(entry.id)) continue;
-            window.pinIDs[i] = entry.id;
-            break;
-        }
+        window.pinIDs[i] = SamePage(pins, placed, wanted, taken);
         if (window.pinIDs[i].empty() && add) {
-            wanted.title = window.PinTitle(i);
             wanted.pageTitle = window.tabs[i].title;
             wanted.space = SpaceShowing(spaces, container);
             window.pinIDs[i] = AddPin(pins, spaces, std::move(wanted));
@@ -458,6 +465,17 @@ bool AdoptPins(PinMap& pins, const std::vector<SpaceEntry>& spaces, WindowSessio
         taken.insert(window.pinIDs[i]);
     }
     return added;
+}
+
+std::string PinOfClosed(const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ClosedPlace& place, const ContainerName& name,
+    const std::set<std::string>& open)
+{
+    if (!place.pinned) return {};
+    Pin wanted;
+    wanted.url = place.pinTarget;
+    wanted.title = place.pinTitle;
+    if (place.container && name) wanted.container = name(place.container);
+    return Clean(wanted) ? SamePage(pins, PlacePins(pins, spaces), wanted, open) : std::string();
 }
 
 void KeepForOlder(WindowSession& window, const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ContainerNumber& number)
