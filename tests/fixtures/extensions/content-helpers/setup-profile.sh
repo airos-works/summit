@@ -6,7 +6,8 @@ U=${EXT106_ORIGIN:-http://192.168.1.200:8851}/ext106/ext
 rm -rf -- "$P"
 package=$P/Extensions/packages/pkg-ext106/package
 mkdir -p "$package"
-chmod 700 "$P/Extensions" "$P/Extensions/packages"
+# air/OS packages do not start with a profile folder that others may enter (#522).
+chmod 700 "$P" "$P/Extensions" "$P/Extensions/packages"
 for f in manifest.json background.js content.js rules.json; do
     curl -fsS -o "$package/$f" "$U/$f"
 done
