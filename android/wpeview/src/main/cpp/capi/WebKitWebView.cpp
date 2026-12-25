@@ -515,6 +515,7 @@ public:
             JNI::NativeMethod<jstring(jlong, jstring, jstring)>("nativeTranslationOrigin", nativeTranslationOrigin),
             JNI::NativeMethod<void(jlong, jlong, jstring)>("nativeScriptMessageReply", nativeScriptMessageReply),
             JNI::NativeMethod<void(jlong)>("nativeTerminateWebProcess", nativeTerminateWebProcess),
+            JNI::NativeMethod<jboolean(jlong)>("nativeClearBackForwardList", nativeClearBackForwardList),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoBack", nativeCanGoBack),
@@ -712,6 +713,7 @@ private:
     static void nativeScriptMessageReply(JNIEnv*, jobject, jlong nativePtr, jlong replyId, jstring value);
     static void answerScriptMessage(WebKitWebViewBridge* bridge, jlong replyId, const char* value);
     static void nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr);
+    static jboolean nativeClearBackForwardList(JNIEnv*, jobject, jlong nativePtr);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
     static jboolean nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr);
@@ -3006,6 +3008,17 @@ void JNIWebKitWebViewCache::nativeScriptMessageReply(JNIEnv*, jobject, jlong nat
 void JNIWebKitWebViewCache::nativeTerminateWebProcess(JNIEnv*, jobject, jlong nativePtr)
 {
     webkit_web_view_terminate_web_process(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+}
+
+// Weak: an engine built before the function does not have it.
+extern "C" __attribute__((weak)) void webkit_summit_web_view_clear_back_forward_list(WebKitWebView*);
+
+jboolean JNIWebKitWebViewCache::nativeClearBackForwardList(JNIEnv*, jobject, jlong nativePtr)
+{
+    if (!webkit_summit_web_view_clear_back_forward_list)
+        return JNI_FALSE;
+    webkit_summit_web_view_clear_back_forward_list(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView);
+    return JNI_TRUE;
 }
 
 // The icon of the page shown that best fits a size by size square, scaled down to fit it, or null if it has none.

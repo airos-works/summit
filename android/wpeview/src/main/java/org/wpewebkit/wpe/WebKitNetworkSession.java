@@ -78,6 +78,12 @@ public final class WebKitNetworkSession {
 
     public boolean isEphemeral() { return nativeIsEphemeral(mNativePtr); }
 
+    /** Forgets the names and passwords typed for the servers of a site (a registrable domain). */
+    public void forgetSiteSignIns(@NonNull String site) {
+        if (mNativePtr != 0 && !site.isEmpty())
+            nativeForgetSiteSignIns(mNativePtr, site);
+    }
+
     /** A site that WebKit's tracking prevention saw in pages of other sites, with those sites. */
     public static final class ITPThirdParty {
         public final @NonNull String domain;
@@ -185,6 +191,7 @@ public final class WebKitNetworkSession {
     private native void nativeSetITPEnabled(long nativePtr, boolean enabled);
     private native boolean nativeIsITPEnabled(long nativePtr);
     private native boolean nativeIsEphemeral(long nativePtr);
+    private native void nativeForgetSiteSignIns(long nativePtr, @NonNull String site);
     private native void nativeGetITPSummary(long nativePtr, @NonNull ITPSummaryCallbackHolder callbackHolder);
     private static native @NonNull String nativeGetRegistrableDomain(@NonNull String host);
     private static native @NonNull String nativeGetWebsiteDataName(@NonNull String host);

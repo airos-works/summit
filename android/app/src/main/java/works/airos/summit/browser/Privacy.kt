@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import org.wpewebkit.wpeview.WebContext
 import org.wpewebkit.wpeview.WebsiteDataType
 import works.airos.summit.core.SummitCore
 import java.io.File
@@ -272,19 +273,30 @@ class Privacy private constructor(private val appContext: Context, private val b
     saveAndScrub("site", site)
     clearIcons()
     browser.downloads.remove { PrivacyNative.domainOf(it.url) == site }
-    val all = EnumSet.allOf(WebsiteDataType::class.java)
-    val sessions = browser.persistentContexts()
-    val pending = AtomicInteger(sessions.size)
-    for (context in sessions) context.clearWebsiteDataForSite("https://$site/", all) {
-      if (pending.decrementAndGet() != 0) return@clearWebsiteDataForSite
-      // Sooner, its pages read the old cookies and storage, and a page that writes as it loads stores them again.
-      for (tab in browser.tabs.toList()) {
-        if (!tab.private && !tab.tor && PrivacyNative.domainOf(tab.url) == site) tab.page?.reload()
-      }
+    browser.siteStopping.whileStopped(site, { cleared -> clearData(site, cleared) }) {
+      Log.i(TAG, "forgot $site")
       done()
     }
-    Log.i(TAG, "forgot $site")
     return site
+  }
+
+  /** What of the site's pages still runs or is kept, then its data and the sign-ins typed for it. */
+  private fun clearData(site: String, done: () -> Unit) {
+    val url = "https://$site/"
+    val sessions = browser.persistentContexts()
+    fun each(steps: List<(WebContext, () -> Unit) -> Unit>, then: () -> Unit) {
+      val pending = AtomicInteger(sessions.size * steps.size)
+      for (context in sessions) for (step in steps) step(context) { if (pending.decrementAndGet() == 0) then() }
+    }
+    each(listOf(
+      { context, finished -> context.dropKeptPages { finished() } },
+      { context, finished -> context.clearWebsiteDataForSite(url, EnumSet.of(WebsiteDataType.ServiceWorkers)) { finished() } },
+    )) {
+      each(listOf({ context, finished ->
+        context.forgetSignInsOfSite(url)
+        context.clearWebsiteDataForSite(url, EnumSet.allOf(WebsiteDataType::class.java)) { finished() }
+      }), done)
+    }
   }
 
   // ---------------------------------------------------------------- quitting

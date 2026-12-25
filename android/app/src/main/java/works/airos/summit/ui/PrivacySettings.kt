@@ -158,7 +158,7 @@ fun ForgetSiteDialog(browser: Browser, site: String, onDismiss: () -> Unit, onFo
     onDismissRequest = onDismiss,
     title = { Text("Forget $site?") },
     text = {
-      Text("Its cookies, stored data and cache, its pages in History, its downloads in the list and its permissions and " +
+      Text("Its cookies, sign-ins, stored data and cache, its pages in History, its downloads in the list and its permissions and " +
         "protection choices are removed. Saved passwords and bookmarks stay.")
     },
     confirmButton = {

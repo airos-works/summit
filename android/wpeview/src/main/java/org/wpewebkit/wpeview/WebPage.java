@@ -751,6 +751,15 @@ public final class WebPage {
     }
 
     /**
+     * Empties the back/forward list of the page: Back and Forward lead nowhere, and the page shown stays. Returns
+     * false, with the list as it was, if the engine cannot do it.
+     */
+    public boolean clearBackForwardList() {
+        checkThread();
+        return webKitWebView.clearBackForwardList();
+    }
+
+    /**
      * Saves the history of the page, for {@link #restoreState} to give it to a new page later, as
      * {@link WebView#saveState()} does. Returns null only once the page is destroyed.
      */

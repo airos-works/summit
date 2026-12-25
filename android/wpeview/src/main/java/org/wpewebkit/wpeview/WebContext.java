@@ -338,6 +338,24 @@ public class WebContext {
     }
 
     /**
+     * Forgets the names and passwords that the user typed for the servers of the site of {@code url}, which WebKit
+     * keeps for as long as the context runs. The next page of the site that needs them asks again.
+     */
+    public void forgetSignInsOfSite(@NonNull String url) {
+        checkUsable();
+        networkSession.forgetSiteSignIns(getWebsiteDataSite(url));
+    }
+
+    /**
+     * Drops the pages that WebKit keeps in memory for going back to them, and the resources that it keeps there, of
+     * every site: WebKit has no way to drop the pages of one site alone. Going back then loads the page.
+     */
+    public void dropKeptPages(@Nullable WPECallback<Boolean> callback) {
+        checkUsable();
+        websiteDataManager.clear(EnumSet.of(WebKitWebsiteDataManager.WebsiteDataType.MemoryCache), whileAlive(callback));
+    }
+
+    /**
      * The site that WebKit files the website data of {@code url} under, which {@link #clearWebsiteDataForSite} clears:
      * {@code example.com} for {@code https://www.example.com/page}, or the host itself for an IPv4 address or
      * {@code localhost}. An app can name it, for example in a button that clears the data of the site of the page

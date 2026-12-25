@@ -32,6 +32,9 @@ extern "C" __attribute__((weak)) void webkit_web_context_set_network_session_for
     WebKitWebContext*, WebKitNetworkSession*);
 // Summit's engine (WebKitNetworkSession.cpp, #515): a network process of the session's own.
 extern "C" __attribute__((weak)) gboolean webkit_summit_network_session_use_own_network_process(WebKitNetworkSession*);
+// The typed sign-ins of a site's hosts go; site is a registrable domain.
+extern "C" __attribute__((weak)) void webkit_summit_network_session_forget_site_sign_ins(
+    WebKitNetworkSession*, const char* site);
 
 DECLARE_JNI_CLASS_SIGNATURE(JNIWebKitNetworkSession, "org/wpewebkit/wpe/WebKitNetworkSession");
 DECLARE_JNI_CLASS_SIGNATURE(
@@ -159,6 +162,7 @@ public:
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetITPEnabled", nativeSetITPEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsITPEnabled", nativeIsITPEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsEphemeral", nativeIsEphemeral),
+            JNI::NativeMethod<void(jlong, jstring)>("nativeForgetSiteSignIns", nativeForgetSiteSignIns),
             JNI::NativeMethod<void(jlong, JNIWebKitNetworkSessionITPSummaryCallbackHolder)>(
                 "nativeGetITPSummary", nativeGetITPSummary),
             JNI::StaticNativeMethod<jstring(jstring)>("nativeGetRegistrableDomain", nativeGetRegistrableDomain),
@@ -244,6 +248,18 @@ private:
     static jboolean nativeIsEphemeral(JNIEnv*, jobject, jlong sessionPtr)
     {
         return webkit_network_session_is_ephemeral(JNI::from_jlong<WebKitNetworkSession>(sessionPtr));
+    }
+
+    static void nativeForgetSiteSignIns(JNIEnv*, jobject, jlong sessionPtr, jstring site)
+    {
+        // An engine without the function keeps them until Summit ends.
+        if (!webkit_summit_network_session_forget_site_sign_ins)
+            return;
+        auto javaSite = JNI::String(site);
+        auto siteContent = javaSite.getContent();
+        if (siteContent)
+            webkit_summit_network_session_forget_site_sign_ins(
+                JNI::from_jlong<WebKitNetworkSession>(sessionPtr), siteContent.get());
     }
 
     static void onITPSummaryReady(GObject* object, GAsyncResult* result, gpointer userData)

@@ -228,6 +228,7 @@ class Browser private constructor(private val appContext: Context) {
   val fingerprinting = Fingerprinting()
   internal val translation = PageTranslation(appContext, this)
   internal val reader = Reader(this, appContext)
+  internal val siteStopping = SiteStopping(this)
   val hardened = Hardened()
   /** The built-in ad and tracker blocker (#346, the same lists and rules as air/OS's). */
   val contentBlocker = ContentBlocker(appContext, this)
@@ -1454,6 +1455,9 @@ class Browser private constructor(private val appContext: Context) {
     return page
   }
 
+  /** The tab's page has not asked for anything yet. */
+  internal fun holdsBack(tab: Tab) = tab in waiting
+
   private fun waitsToLoad(tab: Tab) = !tab.tor && (privacy.clearing && !tab.private || extensions.proxyAwaited(tab.private))
 
   /**
@@ -1697,6 +1701,7 @@ class Browser private constructor(private val appContext: Context) {
         if (!tab.private && AddressNative.committed(tab.id, url, tab.title)) SummitCore.save()
         tab.canGoBack = PageHistory.has(tab, page, forward = false)
         tab.canGoForward = PageHistory.has(tab, page, forward = true)
+        siteStopping.committed(tab)
         sessionChanged(tab)
       }
 
@@ -1748,10 +1753,16 @@ class Browser private constructor(private val appContext: Context) {
         tab.loading = false
         // A hidden tab whose process Android ended to free memory just loads
         // again when shown; the shown one says what happened.
-        if (tab === visibleTab) tab.crashed = true else destroyPage(tab, keepState = true)
+        if (tab !== visibleTab) destroyPage(tab, keepState = true) else if (!siteStopping.ended(tab)) tab.crashed = true
       }
     })
     page.setChromeClient(object : WebPageChromeClient() {
+      override fun onJsBeforeUnload(page: WebPage, url: String?, message: String?, result: org.wpewebkit.wpeview.WPEJsResult): Boolean {
+        if (!siteStopping.empties(tab)) return false
+        result.confirm()
+        return true
+      }
+
       override fun onContextMenu(page: WebPage, menu: org.wpewebkit.wpeview.WPEContextMenu) {
         if (tab === preview) {
           extensions.contextMenuClosed()

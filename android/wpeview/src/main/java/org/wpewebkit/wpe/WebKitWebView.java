@@ -227,6 +227,9 @@ public final class WebKitWebView {
         }
     }
 
+    /** Empties the back/forward list but for the page shown. Returns false if the engine cannot. */
+    public boolean clearBackForwardList() { return mNativePtr != 0 && nativeClearBackForwardList(mNativePtr); }
+
     public @Nullable byte[] saveState() { return mNativePtr != 0 ? nativeSaveState(mNativePtr) : null; }
 
     // Restores the Back/Forward list and loads its current page. Returns false if WebKit cannot read the state, or if
@@ -1159,6 +1162,7 @@ public final class WebKitWebView {
     private native void nativeExitPictureInPicture(long nativePtr);
     private native void nativeScriptMessageReply(long nativePtr, long replyId, @Nullable String value);
     private native void nativeTerminateWebProcess(long nativePtr);
+    private native boolean nativeClearBackForwardList(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
     private native boolean nativeCanGoBack(long nativePtr);

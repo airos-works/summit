@@ -871,10 +871,14 @@ profile format matches the compiler's.
   for libsoup patch 0006 before rebuilding the engine. It stores the last
   write in the previously unused `moz_cookies.lastAccessed` column in Unix
   microseconds. The shield's *Forget This Site…*
-  removes the registrable domain's cookies, data and cache, history,
+  removes the registrable domain's cookies, sign-ins, data and cache, history,
   downloads, saved choices of each of its hosts, permissions and http
-  allowance, and loads its normal tabs again (as Linux: the pages would
-  otherwise store what they read again).
+  allowance. The site's pages end first (`SiteStopping.kt`, as Linux's
+  `SiteStopping.cpp`): the processes of its normal tabs, its frames in other
+  sites' pages, the pages kept for Back and its service workers. A page that
+  shares its process with another site's page gets an empty one instead. Then
+  the tab on the screen and the frames load again; the other tabs load when
+  they are shown.
 - **Clearing when Summit quits**: Settings › *When Summit quits, clear*
   history, cookies and site data, the cache and/or the downloads list; sites
   set to *Stay signed in* in the shield keep their cookies and data. Android
