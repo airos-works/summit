@@ -1,0 +1,21 @@
+From 29fba4dc5606554e391a616bbc51943ad4c8e46f Mon Sep 17 00:00:00 2001
+From: GStreamer developers <gstreamer@localhost>
+Date: Fri, 06 Nov 2026 00:00:00 +0000
+Subject: [PATCH] h265parser-hrd: upstream's change
+
+Upstream's commit, in 1.28.10. Drop with that version.
+
+---
+diff --git a/gst-libs/gst/codecparsers/gsth265parser.c b/gst-libs/gst/codecparsers/gsth265parser.c
+index 32fbff520d9ed8c30b57091ec21eea632d579c0d..899efbbd9d7374ef44a99ff645cdd4b0fa8e7fa2 100644
+--- a/gst-libs/gst/codecparsers/gsth265parser.c
++++ b/gst-libs/gst/codecparsers/gsth265parser.c
+@@ -2021,7 +2021,7 @@ gst_h265_parse_vps (GstH265NalUnit * nalu, GstH265VPS * vps)
+     for (i = 1; i < vps->num_hrd_parameters; i++) {
+       guint16 hrd_layer_set_idx;
+       guint8 cprms_present_flag;
+-      GstH265HRDParams hrd_params;
++      GstH265HRDParams hrd_params = { 0 };
+ 
+       READ_UE_MAX (&nr, hrd_layer_set_idx, 1023);
+       CHECK_ALLOWED_MAX (hrd_layer_set_idx, vps->num_layer_sets_minus1);

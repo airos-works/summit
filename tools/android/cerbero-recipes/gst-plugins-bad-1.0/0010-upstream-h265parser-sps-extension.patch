@@ -1,0 +1,30 @@
+From 7fcaaeb629979cc4cb8d9930d1a6e17464c9f6b3 Mon Sep 17 00:00:00 2001
+From: GStreamer developers <gstreamer@localhost>
+Date: Fri, 06 Nov 2026 00:00:00 +0000
+Subject: [PATCH] h265parser-sps-extension: upstream's change
+
+Upstream's commit, in 1.28.10. Drop with that version.
+
+---
+diff --git a/gst-libs/gst/codecparsers/gsth265parser.c b/gst-libs/gst/codecparsers/gsth265parser.c
+index 899efbbd9d7374ef44a99ff645cdd4b0fa8e7fa2..619c6aea76024e6c3d53328e7eee7406e7e7dae7 100644
+--- a/gst-libs/gst/codecparsers/gsth265parser.c
++++ b/gst-libs/gst/codecparsers/gsth265parser.c
+@@ -2091,7 +2091,7 @@ GstH265ParserResult
+ gst_h265_parser_parse_sps (GstH265Parser * parser, GstH265NalUnit * nalu,
+     GstH265SPS * sps, gboolean parse_vui_params)
+ {
+-  GstH265SPSEXT sps_ext;
++  GstH265SPSEXT sps_ext = { 0 };
+ 
+   return gst_h265_parser_parse_sps_ext (parser, nalu, sps, &sps_ext,
+       parse_vui_params);
+@@ -3216,7 +3216,7 @@ GstH265ParserResult
+ gst_h265_parser_parse_slice_hdr (GstH265Parser * parser,
+     GstH265NalUnit * nalu, GstH265SliceHdr * slice)
+ {
+-  GstH265SPSEXT sps_ext;
++  GstH265SPSEXT sps_ext = { 0 };
+ 
+   return gst_h265_parser_parse_slice_hdr_ext (parser, nalu, slice, &sps_ext);
+ }
