@@ -420,6 +420,8 @@ void Browser::removeUnusedTemporaryContainers()
             kept.insert(window.containers.begin(), window.containers.end());
         held.push_back(std::move(kept));
     }
+    // And the downloads that need them.
+    held.push_back(fDownloads->containers());
     const int64_t now = MonotonicSeconds();
     const std::vector<std::pair<uint32_t, int64_t>> made(fTemporaryMade.begin(), fTemporaryMade.end());
     const auto unused = summit::UnusedTemporaryContainers(fProfile.temporaryContainers, held, made, now, kTemporaryGraceSeconds);

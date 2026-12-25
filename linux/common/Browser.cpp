@@ -173,6 +173,7 @@ constexpr const char* kPagePart = "summit-page-part";
 constexpr const char* kAskedWhere = "summit-asked-where";
 constexpr const char* kFile = "summit-file"; // Browser::FileDownload
 constexpr const char* kSessionKind = "summit-kind"; // of a session: Browser::SessionKind + 1
+constexpr const char* kSessionContainer = "summit-container"; // of a session: its container, 0 for none
 constexpr const char* kAskWhere = "summit-ask-where"; // its session, not in the list yet
 
 // A file that is part of a page (a data: or blob: address) has no name of its
@@ -2628,7 +2629,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
 {
     g_signal_connect(session, "download-started", G_CALLBACK((+[](WebKitNetworkSession* session, WebKitDownload* download, Browser* browser) {
         if (auto* file = Browser::fileOf(download); !(file && file->again) && browser->holdDownload(download)) {
-            webkit_download_cancel(download);
+            CancelDownload(download);
             return;
         }
         // One the page began: what it is sent on to follows the rule too.
@@ -2649,7 +2650,7 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
             g_message("Summit: safe browsing stopped a download from a %s address: %s", log::Plain(summit::safebrowsing::ThreatName(threat)), log::Address(source));
             if (!webkit_network_session_is_ephemeral(session))
                 browser->fProtections->recordDangerousBlocked();
-            webkit_download_cancel(download);
+            CancelDownload(download);
             return;
         }
         // Asked for in a menu of Summit's (downloadAddress, saveLinkAs).
@@ -2725,7 +2726,7 @@ void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::pat
     // Without an answer (its window went) it ends too.
     std::shared_ptr<WebKitDownload> download(WEBKIT_DOWNLOAD(g_object_ref(started)), [](WebKitDownload* download) {
         if (!webkit_download_get_destination(download))
-            webkit_download_cancel(download);
+            CancelDownload(download);
         g_object_unref(download);
     });
     // Not inside the engine's question: KDE's file dialog runs its own loop.
@@ -2759,9 +2760,15 @@ void Browser::askWhereToSave(WebKitDownload* started, const std::filesystem::pat
                 return;
             if (g_object_get_data(G_OBJECT(download.get()), kPagePart) && !webkit_download_get_web_view(download.get()))
                 return; // its tab was closed meanwhile
+            auto* session = WEBKIT_NETWORK_SESSION(g_object_get_data(G_OBJECT(download.get()), kAskWhere));
+            if (const uint32_t container = containerOf(session); container && !findContainer(container)) {
+                if (auto* window = focusedWindow(); window && window->delegate())
+                    window->delegate()->notice("The download was not started: its container has been removed");
+                return;
+            }
             if (auto* file = Browser::fileOf(download.get()))
                 file->saveAs = path; // (not asked for again when it starts once more)
-            fDownloads->track(download.get(), WEBKIT_NETWORK_SESSION(g_object_get_data(G_OBJECT(download.get()), kAskWhere)));
+            fDownloads->track(download.get(), session);
             webkit_download_set_allow_overwrite(download.get(), TRUE);
             webkit_download_set_destination(download.get(), fDownloads->destination(download.get(), path, true).c_str());
         }, unrecorded);
@@ -2780,6 +2787,7 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         auto* session = kind == SessionKind::Container
             ? webkit_summit_network_session_new_for_container((data / "website-data").c_str(), (fCacheDir / folder).c_str(), container)
             : webkit_network_session_new((data / "website-data").c_str(), (fCacheDir / "website-data").c_str());
+        g_object_set_data(G_OBJECT(session), kSessionContainer, GUINT_TO_POINTER(container));
         g_object_set_data(G_OBJECT(session), kSessionKind, GINT_TO_POINTER(static_cast<int>(kind) + 1));
         if (kind == SessionKind::Profile)
             fSession = session;
@@ -2830,6 +2838,11 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
 bool Browser::madeAs(WebKitNetworkSession* session, SessionKind kind)
 {
     return session && g_object_get_data(G_OBJECT(session), kSessionKind) == GINT_TO_POINTER(static_cast<int>(kind) + 1);
+}
+
+uint32_t Browser::containerOf(WebKitNetworkSession* session)
+{
+    return session ? GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(session), kSessionContainer)) : 0;
 }
 
 // What every session but the Tor one gets besides its way to the network:
@@ -3036,6 +3049,7 @@ void Browser::containersChanged(const std::string& event, uint32_t container)
             }
             window->closeTabs(closing);
         }
+        fDownloads->containerRemoved(container);
         if (auto found = fContainerSessions.find(container); found != fContainerSessions.end()) {
             webkit_summit_extensions_attach_container_session(found->second, FALSE);
             g_object_unref(found->second);
@@ -6545,6 +6559,7 @@ std::unique_ptr<Browser::FileDownload> Browser::FileDownload::following() const
     next->saveAs = saveAs;
     next->tab = tab;
     next->isPrivate = isPrivate;
+    next->container = container;
     g_set_object(&next->session, session);
     next->again = true;
     return next;
@@ -6556,6 +6571,7 @@ std::unique_ptr<Browser::FileDownload> Browser::fileIn(const Tab& tab, const std
     wanted->file = summit::SecureFile(url, kindOf(tab), siteHttpsOnly(url));
     wanted->tab = tab.id();
     wanted->isPrivate = tab.isPrivate();
+    wanted->container = tab.isPrivate() ? 0 : tab.container();
     return wanted;
 }
 
@@ -6565,14 +6581,18 @@ WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
     const bool tor = wanted->file.From() == summit::HttpsOnly::Window::Tor;
     WebKitWebView* view = nullptr;
     for (auto& window : fWindows)
-        if (Tab* tab = window->find(wanted->tab); tab && tab->isTor() == tor)
+        if (Tab* tab = window->find(wanted->tab); tab && tab->isTor() == tor
+            && containerOf(webkit_web_view_get_network_session(tab->view())) == wanted->container)
             view = tab->view();
     // Its own session, or that of the open windows of its kind: a Tor window's
     // goes through tor only, and none is made for a private window that has gone.
     WebKitNetworkSession* files = view ? webkit_web_view_get_network_session(view)
-        : wanted->session ? wanted->session : tor ? fTorSession : wanted->isPrivate ? fPrivateSession : session(false);
+        : wanted->session ? wanted->session : tor ? fTorSession : wanted->isPrivate ? fPrivateSession : session(false, false, wanted->container);
     // Nor in a session of another kind, whatever led here.
     if (!files || madeAs(files, SessionKind::Tor) != tor || (wanted->isPrivate && !webkit_network_session_is_ephemeral(files)))
+        return nullptr;
+    // In its container or not at all, also when that has been removed.
+    if (containerOf(files) != wanted->container || (wanted->container && !findContainer(wanted->container)))
         return nullptr;
     g_autoptr(WebKitDownload) download = view ? webkit_web_view_download_uri(view, address.c_str()) : webkit_network_session_download_uri(files, address.c_str());
     if (wanted->file.Upgraded()) {
@@ -6585,7 +6605,7 @@ WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
             file->timer = 0;
             if (!webkit_download_get_response(download)) {
                 file->late = true;
-                webkit_download_cancel(download);
+                CancelDownload(download);
             }
             return G_SOURCE_REMOVE;
         }, download);
@@ -6598,6 +6618,7 @@ WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
 void Browser::guardFile(WebKitDownload* download, WebKitNetworkSession* session, std::unique_ptr<FileDownload> wanted)
 {
     g_set_object(&wanted->session, session);
+    wanted->container = containerOf(session);
     g_object_set_data_full(G_OBJECT(download), kFile, wanted.release(), [](gpointer data) { delete static_cast<FileDownload*>(data); });
     webkit_summit_download_set_redirect_handler(download, [](const char* url, gpointer data) -> char* {
         auto* download = WEBKIT_DOWNLOAD(data);
@@ -6609,7 +6630,7 @@ void Browser::guardFile(WebKitDownload* download, WebKitNetworkSession* session,
             return nullptr;
         }
         file->stopped = true;
-        webkit_download_cancel(download);
+        CancelDownload(download);
         return g_strdup("");
     }, download);
     // Before the list's own (Downloads::watch).

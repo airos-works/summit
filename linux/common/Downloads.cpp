@@ -41,6 +41,15 @@ using State = summit::DownloadStatus::State;
 
 } // namespace
 
+void CancelDownload(WebKitDownload* download)
+{
+    constexpr const char* kCancelled = "summit-cancelled";
+    if (g_object_get_data(G_OBJECT(download), kCancelled))
+        return;
+    g_object_set_data(G_OBJECT(download), kCancelled, GINT_TO_POINTER(1));
+    webkit_download_cancel(download);
+}
+
 Downloads::Downloads(Browser& browser)
     : fBrowser(browser)
 {
@@ -164,6 +173,7 @@ void Downloads::track(WebKitDownload* download, WebKitNetworkSession* session)
     item->id = fNextId++;
     item->isPrivate = isPrivate;
     item->isTor = isTor;
+    item->record.container = Browser::containerOf(session);
     // (Not an off-the-record visit's: that is in an ordinary window.)
     item->ofWindows = isTor || Browser::madeAs(session, Browser::SessionKind::Private) || (file && file->isPrivate);
     item->leaves = item->ofWindows && session != (isTor ? fBrowser.fTorSession : fBrowser.fPrivateSession);
@@ -279,6 +289,25 @@ void Downloads::replace(WebKitDownload* download, WebKitDownload* next)
     item->download = WEBKIT_DOWNLOAD(g_object_ref(next));
     item->sampleTime = NowMs();
     watch(next);
+}
+
+std::set<uint32_t> Downloads::containers() const
+{
+    std::set<uint32_t> containers;
+    for (const auto& item : fItems)
+        if (item->download && item->record.container)
+            containers.insert(item->record.container);
+    return containers;
+}
+
+void Downloads::containerRemoved(uint32_t container)
+{
+    // (They end later: the list stays as it is meanwhile.)
+    for (const auto& item : fItems)
+        if (item->download && item->record.container == container) {
+            item->stopped = "Its container has been removed";
+            CancelDownload(item->download);
+        }
 }
 
 uint64_t Downloads::stopped(WebKitDownload* download, const std::string& why)
@@ -423,6 +452,8 @@ void Downloads::finish(Item& item)
     g_signal_handlers_disconnect_by_data(item.download, this);
     g_object_unref(item.download);
     item.download = nullptr;
+    if (item.record.container)
+        fBrowser.scheduleTemporaryCheck();
     if (item.leaves && !fBrowser.fQuitting) {
         const bool tor = item.isTor;
         remove(item.id);
@@ -481,7 +512,7 @@ void Downloads::cancel(uint64_t id)
         if (item->move)
             item->move->stop = true;
         else
-            webkit_download_cancel(item->download);
+            CancelDownload(item->download);
     }
 }
 
@@ -497,10 +528,18 @@ void Downloads::retry(uint64_t id)
     WebKitNetworkSession* session = isTor ? fBrowser.fTorSession : fBrowser.session(isPrivate);
     if (!session)
         return;
+    // Nor a container's outside it (#528).
+    const uint32_t container = item->record.container;
+    if (container && !fBrowser.findContainer(container)) {
+        if (auto* window = fBrowser.focusedWindow(); window && window->delegate())
+            window->delegate()->notice("The download was not started: its container has been removed");
+        return;
+    }
     auto wanted = std::make_unique<Browser::FileDownload>();
     wanted->file = summit::SecureFile(url, summit::BrowsingKindOf(isPrivate, isTor),
         item->record.httpsOnly || fBrowser.siteHttpsOnly(url));
     wanted->isPrivate = isPrivate;
+    wanted->container = container;
     // The download made again takes its place at the top of the list.
     remove(id);
     fBrowser.startFile(std::move(wanted));

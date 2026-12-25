@@ -1615,6 +1615,8 @@ public:
     // What it was made as, also once its last window has closed and
     // fPrivateSession or fTorSession is empty or another one.
     static bool madeAs(WebKitNetworkSession*, SessionKind);
+    // The container it was made for, 0 for none.
+    static uint32_t containerOf(WebKitNetworkSession*);
     WebKitNetworkSession* session(const Tab& tab) { return tab.fOtr ? tab.fOtr->session : session(tab.fPrivate, tab.isTor(), tab.fContainer); }
     // The profile's own sessions made so far: the normal one and each
     // container's (#528). Settings and site choices go to all of them.
@@ -2132,6 +2134,8 @@ public:
         std::string saveAs;
         uint64_t tab = 0;
         bool isPrivate = false;
+        // Its tab's (#528): it goes on there or not at all.
+        uint32_t container = 0;
         // Its session, which it keeps when the last window of its kind closes.
         WebKitNetworkSession* session = nullptr;
         // It follows from one the person or the page began: not another one.

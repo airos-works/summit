@@ -12,12 +12,17 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace summit::desktop {
 
 class Browser;
+
+// Ends it, the only way to do so: the engine does not survive a second
+// webkit_download_cancel before it has answered the first.
+void CancelDownload(WebKitDownload*);
 
 class Downloads {
 public:
@@ -60,6 +65,10 @@ public:
     // A download the engine started in that session.
     void track(WebKitDownload*, WebKitNetworkSession*);
     bool tracks(WebKitDownload* download) { return itemFor(download); }
+    // The containers of those that run.
+    std::set<uint32_t> containers() const;
+    // Those that run in it end.
+    void containerRemoved(uint32_t);
     // Its row goes on with another download of the same file.
     void replace(WebKitDownload*, WebKitDownload* next);
     // Summit ends it, and says why in its row; 0 when it has none.
