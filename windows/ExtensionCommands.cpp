@@ -437,7 +437,7 @@ std::string ExtensionCommands::usedBy(const Application& app, const Keys& keys)
         own.option = keys.modifiers & Keys::Control;
         own.key = name == "Comma" ? "," : name == "Period" ? "." : name;
         const auto text = shortcuts::Normalize(shortcuts::Format(own));
-        if (const auto command = shortcuts::CommandWith(app.profile.shortcuts, text); commandNumber(command))
+        if (const auto command = shortcuts::CommandKeptFromExtensions(app.profile.shortcuts, text); commandNumber(command))
             if (const auto* known = commands::Find(command)) return std::string(known->label);
         if (const auto kept = shortcuts::Protected(text); !kept.empty()) return std::string(kept);
     }
