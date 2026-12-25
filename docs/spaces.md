@@ -115,17 +115,20 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
     version between two syncs leaves the theme, as nothing shows that it was
     gone.
 - **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}`; the shared part,
-  no front end uses it yet): favourites, which every space shows, and pinned
+  no front end shows them yet): favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).
-  `Profile::pins` keeps them by id; each window has one tab per pin, loaded or
-  not, and `WindowSession::pinIDs` says which. `MakePins` makes them once of
+  `Profile::pins` keeps them by id. A window has a tab only for the pins that
+  were used in it, and `WindowSession::pinIDs` says which; it draws the others
+  from the profile (`PinRows`). `LoadPins` is what one start does,
+  `WindowsForSaving` what is written. `MakePins` makes them once of
   the windows' pinned tabs, with ids taken from what they are, so that two
   devices that do it apart have one set. `PlacePins` works out what is shown
   where: two devices can change folders at the same time, and a folder that is
   gone, inside itself or too deep is put right there and never written back.
-  `FitPins` brings a saved window in line, `PlanPins` an open one. The older
-  keys of the session (`pinned`, `pinTargets`, `pinFolders`…) are still
-  written, for a version of Summit without pins.
+  `PlanPins` brings an open window in line. In the file `FitPins` gives every
+  pin a tab, 500 tabs a window at most, and the older keys of the session
+  (`pinned`, `pinTargets`, `pinFolders`…) are still written, for a version of
+  Summit without pins.
 - **Sync**: spaces are a Preferences setting kept as one record per space
   (`s/spaces/<hash of id>`, as site settings are), so two devices can add,
   rename or delete different spaces; containers are not synced. A remote
