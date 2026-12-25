@@ -1,0 +1,173 @@
+// Run tests/engine/web against the same WPE WebKit as the Linux browser.
+#include <wpe/webkit.h>
+#include <wpe/headless/wpe-headless.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+
+struct Page {
+    WebKitWebView* view;
+    bool loaded = false;
+
+    void Load(const char* uri)
+    {
+        loaded = false;
+        webkit_web_view_load_uri(view, uri);
+        while (!loaded)
+            g_main_context_iteration(nullptr, TRUE);
+    }
+
+    std::string CheckTitle()
+    {
+        for (;;) {
+            const char* title = webkit_web_view_get_title(view);
+            if (title && g_str_equal(title, "PASS"))
+                return {};
+            if (title && g_str_has_prefix(title, "FAIL "))
+                return title[5] ? title + 5 : "No failure message";
+            g_main_context_iteration(nullptr, TRUE);
+        }
+    }
+
+    static void Complete(GObject*, GAsyncResult* result, gpointer data)
+    {
+        *static_cast<GAsyncResult**>(data) = G_ASYNC_RESULT(g_object_ref(result));
+    }
+
+    std::string Script(const fs::path& path, const char* uri)
+    {
+        g_autofree char* source = nullptr;
+        g_autoptr(GError) error = nullptr;
+        if (!g_file_get_contents(path.c_str(), &source, nullptr, &error))
+            return error->message;
+        Load("about:blank");
+        GAsyncResult* result = nullptr;
+        webkit_web_view_evaluate_javascript(view, source, -1, nullptr, uri, nullptr, Complete, &result);
+        while (!result)
+            g_main_context_iteration(nullptr, TRUE);
+        g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(view, result, &error);
+        g_object_unref(result);
+        return error ? error->message : "";
+    }
+
+    WebKitImage* Snapshot(const char* uri, GError** error)
+    {
+        Load(uri);
+        GAsyncResult* result = nullptr;
+        webkit_web_view_get_snapshot(view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_NONE,
+            nullptr, Complete, &result);
+        while (!result)
+            g_main_context_iteration(nullptr, TRUE);
+        auto* image = webkit_web_view_get_snapshot_finish(view, result, error);
+        g_object_unref(result);
+        return image;
+    }
+
+    std::string Run(const fs::path& path)
+    {
+        g_autofree char* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+        if (!uri)
+            return "Invalid path";
+        if (path.extension() == ".js")
+            return Script(path, uri);
+
+        auto reference = path.parent_path() / (path.stem().string() + "-ref.html");
+        if (!fs::exists(reference)) {
+            Load(uri);
+            return CheckTitle();
+        }
+
+        g_autoptr(GError) error = nullptr;
+        g_autoptr(WebKitImage) actual = Snapshot(uri, &error);
+        if (!actual)
+            return error->message;
+        g_autofree char* referenceURI = g_filename_to_uri(reference.c_str(), nullptr, nullptr);
+        if (!referenceURI)
+            return "Invalid reference path";
+        g_autoptr(WebKitImage) expected = Snapshot(referenceURI, &error);
+        if (!expected)
+            return error->message;
+        // WebKitImage's GIcon comparison skips any padding at the end of each row.
+        if (!webkit_image_get_width(actual) || !webkit_image_get_height(actual)
+            || !g_icon_equal(G_ICON(actual), G_ICON(expected)))
+            return "Rendering differs from " + reference.filename().string();
+        return {};
+    }
+};
+}
+
+int main(int argc, char** argv)
+{
+    if (argc != 2 || !fs::is_directory(argv[1])) {
+        std::fprintf(stderr, "Usage: summit-web-tests tests/engine/web\n");
+        return 2;
+    }
+    std::vector<fs::path> tests;
+    for (const auto& entry : fs::directory_iterator(fs::absolute(argv[1]))) {
+        const auto& path = entry.path();
+        if (entry.is_regular_file() && (path.extension() == ".js"
+            || (path.extension() == ".html" && !path.string().ends_with("-ref.html"))))
+            tests.push_back(path);
+    }
+    if (tests.empty()) {
+        std::fprintf(stderr, "No web tests found\n");
+        return 2;
+    }
+    std::sort(tests.begin(), tests.end());
+
+    g_autoptr(WPEDisplay) display = wpe_display_headless_new();
+    g_autoptr(GError) error = nullptr;
+    if (!wpe_display_connect(display, &error)) {
+        std::fprintf(stderr, "%s\n", error->message);
+        return 2;
+    }
+    g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();
+    unsigned failed = 0;
+    for (auto& path : tests) {
+        const auto name = path.filename().string();
+        g_autoptr(WebKitWebView) view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
+            "display", display, "network-session", session, nullptr));
+        auto* platformView = webkit_web_view_get_wpe_view(view);
+        wpe_view_resized(platformView, 640, 480);
+        wpe_view_map(platformView);
+        Page page { view };
+        g_signal_connect(view, "load-changed", G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, Page* page) {
+            if (event == WEBKIT_LOAD_FINISHED)
+                page->loaded = true;
+        }), &page);
+        g_signal_connect(view, "load-failed", G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent,
+            const char* uri, GError* error, gpointer) -> gboolean {
+            std::fprintf(stderr, "FAIL %s %s\n", uri, error->message);
+            std::exit(1);
+        }), nullptr);
+        g_signal_connect(view, "web-process-terminated", G_CALLBACK(+[](WebKitWebView* view,
+            WebKitWebProcessTerminationReason, gpointer) {
+            std::fprintf(stderr, "FAIL web process terminated loading %s\n", webkit_web_view_get_uri(view));
+            std::exit(1);
+        }), nullptr);
+        auto timer = g_timeout_add_seconds(10, [](gpointer data) -> gboolean {
+            auto* path = static_cast<const fs::path*>(data);
+            std::fprintf(stderr, "FAIL %s timed out\n", path->c_str());
+            std::exit(1);
+        }, &path);
+        const auto result = page.Run(path);
+        g_source_remove(timer);
+        g_signal_handlers_disconnect_by_data(view, &page);
+        wpe_view_unmap(platformView);
+        if (result.empty())
+            std::printf("PASS %s\n", name.c_str());
+        else {
+            std::fprintf(stderr, "FAIL %s %s\n", name.c_str(), result.c_str());
+            ++failed;
+        }
+    }
+    std::printf("%zu tests, %u failures\n", tests.size(), failed);
+    return failed ? 1 : 0;
+}

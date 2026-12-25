@@ -182,3 +182,7 @@ endif ()
 # tools/linux/build-app.sh x86_64 summit-frame-fence-tests.
 add_executable(summit-frame-fence-tests EXCLUDE_FROM_ALL tests/FrameFenceTests.cpp)
 target_link_libraries(summit-frame-fence-tests PRIVATE summit_desktop)
+
+# Local engine regression pages, scripts and rendering references.
+add_executable(summit-web-tests EXCLUDE_FROM_ALL tests/WebTests.cpp)
+target_link_libraries(summit-web-tests PRIVATE PkgConfig::SUMMIT_WPE)

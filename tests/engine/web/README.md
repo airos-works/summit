@@ -1,0 +1,23 @@
+# Engine web tests
+
+After building the [Linux engine](../../../docs/linux.md) for x86_64, run
+`tools/linux/test-web.sh` from the checkout. Use the same `SUMMIT_LINUX_ROOT`
+as the engine build. The script builds the optional `summit-web-tests` target,
+then runs the cases in an offline Docker container with a headless WPE display
+at 640 × 480. The tests use the installed engine, so rebuild it after changing
+the engine patch.
+
+The runner opens a fresh view for each case in this directory.
+
+* An HTML page sets its title to `PASS` when it finishes. Set the title to
+  `FAIL` followed by a space and an explanation to report an error immediately.
+  A page that never reports a result times out after ten seconds.
+* For a rendering comparison, place `name-ref.html` beside `name.html`.
+  The visible pixels must match exactly when each file finishes loading.
+  Use self-contained, static pages for these tests.
+* A JavaScript file runs synchronously in a blank page. Throw an exception
+  on failure. Keep the scripts compatible with the standalone `jsc` shell.
+
+The executable also accepts a different local test directory as its sole
+argument. A missing or empty directory, a failed case, a timeout or a web
+process exit makes the command fail.
