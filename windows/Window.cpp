@@ -797,8 +797,9 @@ void Window::command(unsigned id)
     case DefaultBrowser: ShellExecuteW(hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); break;
     case Inspect: if (page) WKInspectorShow(WKPageGetInspector(page)); break;
     case About:
-        showMessage(hwnd, (L"Summit for Windows  " SUMMIT_WVERSION L"  •  x64\nWebKit  •  "
-            + wide(SUMMIT_COMMIT).substr(0, 12) + L"\n\nsummitbrowser.works").c_str(), L"About Summit", MB_ICONINFORMATION);
+        if (showMessage(hwnd, L"Summit for Windows  " SUMMIT_WVERSION L"  •  x64\nWebKit  •  "
+                + wide(SUMMIT_COMMIT).substr(0, 12) + L"\n\nsummitbrowser.works", L"About Summit", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
+                L"Check for &updates", L"Close") == IDOK) command(CheckUpdates);
         break;
     case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
     case StopCapture:

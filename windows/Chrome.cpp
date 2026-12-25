@@ -931,11 +931,8 @@ void Window::menu(unsigned kind)
         add(root, PrivateWindow, L"New &private window\tCtrl+Shift+N");
         add(root, TorWindow, L"New private window with T&or\tAlt+Shift+N");
         if (std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; })) add(root, LockPrivate, L"&Lock private windows");
-        add(root, NewSmallWindow, (L"New s&mall window\t" + shortcutFor("new-small-window")).c_str());
         add(root, OpenFile, L"&Open file…\tCtrl+O");
         const bool shown = tab() && tab()->page && !tab()->failed;
-        add(root, SavePage, (L"Save pa&ge as…\t" + shortcutFor("save-page")).c_str(), shown);
-        add(root, SavePDF, (L"Save as P&DF…\t" + shortcutFor("save-pdf")).c_str(), shown);
         add(root, PrintPage, (L"P&rint…\t" + shortcutFor("print")).c_str(), shown);
         separator(root);
         if (!compact) {
@@ -972,7 +969,7 @@ void Window::menu(unsigned kind)
                 add(unused, choice++, !one ? L"Never" : (std::to_wstring(one < 24 ? one : one / 24) + (one < 24 ? L" hours" : one == 24 ? L" day" : L" days")).c_str(), true, hours == one);
         }
         if (const auto panels = app.extensions ? app.extensions->sidebars().choices(*this) : std::vector<ExtensionSidebars::Choice>(); !panels.empty()) {
-            auto sidebars = submenu(L"S&idebar");
+            auto sidebars = submenu(L"Sid&ebar");
             for (size_t i = 0; i < panels.size() && i < ExtensionPanelLimit; ++i) add(sidebars, ExtensionPanel + unsigned(i), escape(panels[i].title).c_str(), true, panels[i].shown);
             separator(sidebars);
             add(sidebars, CloseExtensionPanel, L"&Close sidebar", std::ranges::any_of(panels, &ExtensionSidebars::Choice::shown));
@@ -1010,6 +1007,9 @@ void Window::menu(unsigned kind)
         add(zoom, ZoomReset, L"Reset zoom\tCtrl+0");
         auto page = submenu(L"Pa&ge");
         const bool web = webPage();
+        add(page, SavePage, (L"Sa&ve page as…\t" + shortcutFor("save-page")).c_str(), shown);
+        add(page, SavePDF, (L"Save as P&DF…\t" + shortcutFor("save-pdf")).c_str(), shown);
+        separator(page);
         add(page, ReaderView, tab()->readerActive ? L"Leave &Reader view\tCtrl+Alt+R" : L"&Reader view\tCtrl+Alt+R", web && (tab()->readerAvailable || tab()->readerActive));
         add(page, ReaderAlways, L"&Always use Reader on this site", web && !unrecorded(), web && readerAlways());
         if (tab()->offTheRecord) add(page, EndOffTheRecord, L"End off-the-record &visit");
@@ -1027,10 +1027,11 @@ void Window::menu(unsigned kind)
             add(page, ShowPageTweaks, L"Page t&weaks", web && !PageTweakHost(tab()->record.url).empty());
         }
         separator(page);
-        add(page, CaptureVisible, L"Capture &visible page", web);
-        add(page, CapturePage, L"Capture &full page", web);
-        add(page, CaptureArea, L"Capture a&rea", web);
-        separator(page);
+        auto capture = CreatePopupMenu();
+        AppendMenuW(page, MF_POPUP, reinterpret_cast<UINT_PTR>(capture), L"&Capture");
+        add(capture, CaptureVisible, L"Capture &visible page", web);
+        add(capture, CapturePage, L"Capture &full page", web);
+        add(capture, CaptureArea, L"Capture a&rea", web);
         add(page, JumpToSelection, L"&Jump to selection", tab()->page);
         add(page, FindSelection, L"&Use selection for find", tab()->page);
         add(page, CopyHighlightLink, L"Copy link with high&light", web);
@@ -1038,19 +1039,26 @@ void Window::menu(unsigned kind)
         add(page, SharePage, L"S&hare…", web);
         if (!privateMode && webApp.empty()) add(page, InstallApp, L"&Install as app…", available("install-app"));
         add(page, EmailPage, L"&E-mail page address", web);
-        add(root, MediaMenu, L"&Media controls");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
-        add(root, FindReplace, L"Fin&d and replace", tab()->page && !tab()->popped);
         add(root, Fullscreen, L"Full screen\tF11", true, fullscreen);
         if (!compact) {
             add(root, CompactModeOn, (L"C&ompact mode\t" + shortcutFor("compact-mode")).c_str(), true, compactMode);
             add(root, FocusModeOn, (L"Foc&us mode\t" + shortcutFor("focus-mode")).c_str(), true, focusMode);
         }
-        add(root, ViewSource, (L"&View page source\t" + shortcutFor("view-source")).c_str(), tab()->page && !tab()->failed);
-        add(root, Inspect, L"Web &Inspector\tF12", tab()->page);
-        if (!tor) add(root, ResponsiveMode, (L"Respo&nsive design mode\t" + shortcutFor("responsive-design")).c_str(), canBeResponsive(), tab()->responsive.active);
+        // What is used now and then: the menu must fit on a small screen.
+        auto tools = submenu(L"More too&ls");
+        add(tools, NewSmallWindow, (L"New s&mall window\t" + shortcutFor("new-small-window")).c_str());
+        add(tools, MediaMenu, L"Media &controls");
+        add(tools, FindReplace, L"Fin&d and replace", tab()->page && !tab()->popped);
         // Since Last Visit: the next visit shows what changed since now.
-        if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->pageItem(root, *tab());
+        if (!privateMode && app.sinceLastVisit) app.sinceLastVisit->pageItem(tools, *tab());
+        separator(tools);
+        add(tools, ShowPrivacyReport, L"&Privacy report");
+        add(tools, ShowTasks, L"Tas&k manager\tShift+Esc");
+        separator(tools);
+        add(tools, ViewSource, (L"&View page source\t" + shortcutFor("view-source")).c_str(), tab()->page && !tab()->failed);
+        add(tools, Inspect, L"Web &Inspector\tF12", tab()->page);
+        if (!tor) add(tools, ResponsiveMode, (L"Respo&nsive design mode\t" + shortcutFor("responsive-design")).c_str(), canBeResponsive(), tab()->responsive.active);
         if (tab()->captureChoiceSaved()) add(root, ForgetCapture, L"Forget camera and microphone choice for this site");
         separator(root);
         if (!privateMode) {
@@ -1059,10 +1067,6 @@ void Window::menu(unsigned kind)
             add(root, CloudSync, L"Summit S&ync", !!app.sync);
         }
         add(root, Preferences, L"&Settings\tCtrl+,");
-        add(root, ShowPrivacyReport, L"Privacy repor&t");
-        add(root, ShowTasks, L"Tas&k manager\tShift+Esc");
-        if (!privateMode) add(root, RunSetup, L"Run setu&p again");
-        add(root, CheckUpdates, L"Check for &updates");
         add(root, About, L"&About Summit");
         if (!webApp.empty()) add(root, RemoveApp, (L"Remove “" + wide(webAppName) + L"”…").c_str());
         add(root, Exit, L"Close window\tAlt+F4");

@@ -65,7 +65,7 @@ with #640); either ends the page's process.
   `TakeTaskSnapshot()` for the MCP tool): windows answer
   `kTaskManagerTabs`, `BWebKitDiagnostics()` names the engine's other
   pages, `McpSummitTeams()` the processes.
-- Windows: `windows/TaskManager.cpp` (rows and window, **⋯ → Task manager**, #948) and `windows/Processes.cpp`: Summit and
+- Windows: `windows/TaskManager.cpp` (rows and window, **⋯ → More tools → Task manager**, #948) and `windows/Processes.cpp`: Summit and
   every process it and they started.
 - Linux: `linux/common/TaskManager.cpp` (rows, actions, the MCP tool) and
   `Energy.cpp` (busy tabs, the unresponsive notice), with

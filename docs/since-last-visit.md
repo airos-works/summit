@@ -41,7 +41,7 @@ nothing in the background, and marks the changes on the page where you read.
   next visit compares with. Summit confirms it in the status bar (air/OS,
   Haiku), a toast (GNOME), a notice (KDE) or the notice bar (Windows).
   On Android it is **Track Changes** under **More** in the ⋮ menu. On Windows
-  it is **Track changes**, above Reload, and in the ⋯ menu too.
+  it is **Track changes**, above Reload, and in the ⋯ menu under More tools too.
 - The same place offers **Stop Tracking Changes** on a tracked page.
 - The tracked pages are listed in Preferences, where each can stop being
   tracked, or all of them at once.

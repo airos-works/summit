@@ -36,8 +36,7 @@ to the entry for its exact filename.
 The browser checks for updates once a day while regular windows are open.
 It waits a random 2 to 60 minutes after startup and checks the saved time
 every 60 to 70 minutes. A failed check can retry at the next interval.
-Use the toolbar menu's **Check for
-updates** to see progress and the result of a manual check. Choosing
+Use **Check for updates** in **About Summit** or in Settings to see progress and the result of a manual check. Choosing
 **Continue in background** or closing the progress window lets the update
 finish silently. **Settings → Automatically install updates** controls
 background checks.
@@ -458,7 +457,7 @@ line there, and its keys follow the registry and the profile (`src/core/Shortcut
   from another device that name one are kept, shown with the name, and leave the link where it would open anyway. One
   for a private window opens it there whatever else it names.
 
-A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu
+A small window (#716) has one page and its address, without tabs: **New small window** (Ctrl+Alt+N) in the Summit menu under More tools
 to search from, **Open in small window** in a tab's menu, **Open Link in Small Window** in a page's. What it opens in a
 tab goes to the browser window used last. **Open in main window**, the button beside the address, moves the page there as
 it is. Small windows do not come back at the next start. The code is `Window::compact`.
@@ -542,12 +541,12 @@ their names in the address field.
   background, also into folders and with a notification from Windows when you
   want one; OPML files are read and written. See [feeds.md](feeds.md). Private
   windows have no button.
-* **Privacy Report** (menu, `summit:privacy-report`): the trackers, ads and cookies
+* **Privacy Report** (menu › More tools, `summit:privacy-report`): the trackers, ads and cookies
   stopped in ordinary windows in the last 30 days, kept in `privacy-stats.json`.
   Clear History clears its counts for the same time. Refused cookies and trackers
   behind another name of the site are not counted on Windows yet.
 * **The setup** ([first-run.md](first-run.md)) comes over the first window of a new
-  profile, and again with menu › Run setup again. Summit fetches nothing by
+  profile, and again with Settings › General › Run setup again. Summit fetches nothing by
   itself until it is answered. A profile of an earlier Summit does not get it, nor
   a start with `--no-first-run` or `--private-window`. The file `setup-pending`
   beside the profile says that it was not finished.
@@ -599,13 +598,14 @@ above, can read (#823).
 
 ## Page features
 
-The Summit menu's **Page** has what can be done with the page shown (#745).
+The Summit menu's **Page** has what can be done with the page shown (#745), and its **More tools** what is used now and
+then: the menu itself must fit on a small laptop's screen at 150 %.
 
-* **Find and replace** (#710, `windows/ReplaceBar.cpp`) in the Summit menu opens a bar for the text field of the page
+* **Find and replace** (#710, `windows/ReplaceBar.cpp`) in the Summit menu under More tools opens a bar for the text field of the page
   that has the focus: Enter for the next match, Shift+Enter for the previous one, and in the lower field Enter to replace.
   **Match case**, **Whole words**, **Replace all** and its **Undo** have Alt keys. The page's own undo takes
   replacements back too. Password fields and fields in frames of other sites are left alone.
-* **Captures** (#711): **Page › Capture visible page**, **Capture full page** and **Capture area** in the
+* **Captures** (#711): **Page › Capture › Capture visible page**, **Capture full page** and **Capture area** in the
   Summit menu, or the same commands in the address field, take a picture of a page, from the rules of
   `src/core/PageCapture`. A full page is scrolled through first, so that pictures that load late are in it, and its fixed bars show once. An area is dragged with the
   mouse, or moved and sized with the arrow keys (Shift sizes) and taken with Enter. A bar above the page then has
@@ -620,7 +620,7 @@ The Summit menu's **Page** has what can be done with the page shown (#745).
 * **Picture in Picture** (Ctrl+Shift+P, the button on a video, its context menu, or the page's own button) shows a
   video in a small window above all others. The page moves there with it, so its tab shows a note until the video is
   back: [picture-in-picture.md](picture-in-picture.md#on-windows-745).
-* **Media controls** (the note in the toolbar while something plays, or the Summit menu): play and pause, ten seconds
+* **Media controls** (the note in the toolbar while something plays, or the Summit menu under More tools): play and pause, ten seconds
   back and forward, a timeline, the player's volume, Mute tab, Picture in Picture and Show tab for each tab of the
   window that plays or was paused. It finds a page's player as air/OS does (`src/core/MediaControls.h`), so players in
   frames and Web Audio have only Mute tab.

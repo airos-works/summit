@@ -375,6 +375,14 @@ PreferencePage general(Application& app)
     rows.push_back(toggle(app, "check-for-updates", L"Automatically install updates", profile.checkForUpdates, L"Checked once a day while a window is open. Every update is signed."));
     rows.push_back(action("check-now", L"This version", L"Summit " SUMMIT_WVERSION, { { L"Check for updates", [](int) { update(owner(), false); } } }));
     rows.back().words = L"about summit, version, upgrade";
+    rows.push_back(action("run-setup", L"First-run setup", L"Summit’s own connections, the search engine, protection, passwords and the default browser, one after the other.",
+        { { L"Run setup again", [&app](int) {
+            // It belongs to an ordinary window, as at the first start.
+            const auto window = std::ranges::find_if(app.windows, [](const auto& one) { return !one->privateMode && !one->compact && !one->closing; });
+            if (window != app.windows.end()) (*window)->command(RunSetup);
+            else showMessage(owner(), L"Open an ordinary window first.", L"Settings", MB_ICONINFORMATION);
+        } } }));
+    rows.back().words = L"welcome, first start, onboarding";
     rows.push_back(heading(L"After a crash"));
     rows.push_back(toggle(app, "ask-after-crash", L"Ask to send a report after a crash", profile.askAfterCrash, L"The next start shows the report and asks. Nothing is sent without you."));
     return page;
