@@ -1,0 +1,29 @@
+<!doctype html>
+<title>FAIL</title>
+<div style="display:none">
+    <hr width="200.7">
+    <div id="box" style="width:200.7px; height:123.4567px; margin-left:-200.7px"></div>
+</div>
+<script>
+const box = document.querySelector("#box");
+const style = getComputedStyle(box);
+const failures = [];
+function check(actual, expected) {
+    if (actual !== expected)
+        failures.push(actual + " instead of " + expected);
+}
+check(getComputedStyle(document.querySelector("hr")).width, "200.7px");
+check(style.width, "200.7px");
+check(style.height, "123.4567px");
+check(style.marginLeft, "-200.7px");
+box.style.width = "200.700001px";
+check(box.style.width, "200.700001px");
+box.style.width = "0.000001px";
+check(style.width, "0.000001px");
+box.style.width = "123.456789%";
+check(box.style.width, "123.456789%");
+if (!failures.length)
+    document.title = "PASS";
+else
+    document.title = "FAIL " + failures.join(", ");
+</script>

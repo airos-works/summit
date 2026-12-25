@@ -37953,6 +37953,55 @@ index 3b618932b7f192d68e3adc43fc8f1003a14327de..e409b3d832b1424561850d823572da47
          case Packing::Sparse:
              return visitor(CSS::Keyword::Row { });
          }
+diff --git a/Source/WebCore/css/values/primitives/CSSPrimitiveNumericTypes+Serialization.cpp b/Source/WebCore/css/values/primitives/CSSPrimitiveNumericTypes+Serialization.cpp
+index 213fc351ec617a80fa137a1812ee8c31e60b3594..01ce9a4d95121488c6141c68685bedeae27ebe32 100644
+--- a/Source/WebCore/css/values/primitives/CSSPrimitiveNumericTypes+Serialization.cpp
++++ b/Source/WebCore/css/values/primitives/CSSPrimitiveNumericTypes+Serialization.cpp
+@@ -50,18 +50,44 @@ NEVER_INLINE WTF::String formatNonfiniteCSSNumberValue(const SerializableNumber&
+     return makeString(formatNonfiniteCSSNumberValuePrefix(number.value), number.suffix.isEmpty() ? ""_s : " * 1"_s, number.suffix);
+ }
+ 
++#if USE(SUMMIT)
++static double serializedLengthValue(const SerializableNumber& number)
++{
++    // Computed pixel lengths can be floats promoted to doubles. Use a shorter
++    // decimal only when it round-trips to exactly the same float. Specified
++    // doubles and layout values retain their precision.
++    double value = number.value;
++    if (number.suffix == "px"_s && value != std::trunc(value) && value == static_cast<float>(value)) {
++        for (double scale = 10; scale < 1'000'000; scale *= 10) {
++            double candidate = std::round(value * scale) / scale;
++            if (static_cast<float>(candidate) == value)
++                return candidate;
++        }
++    }
++    return value;
++}
++#endif
++
+ NEVER_INLINE void formatCSSNumberValue(StringBuilder& builder, const SerializableNumber& number)
+ {
+     if (!std::isfinite(number.value))
+         return formatNonfiniteCSSNumberValue(builder, number);
++#if USE(SUMMIT)
++    return builder.append(FormattedCSSNumber::create(serializedLengthValue(number)), number.suffix);
++#else
+     return builder.append(FormattedCSSNumber::create(number.value), number.suffix);
++#endif
+ }
+ 
+ NEVER_INLINE WTF::String formatCSSNumberValue(const SerializableNumber& number)
+ {
+     if (!std::isfinite(number.value))
+         return formatNonfiniteCSSNumberValue(number);
++#if USE(SUMMIT)
++    return makeString(FormattedCSSNumber::create(serializedLengthValue(number)), number.suffix);
++#else
+     return makeString(FormattedCSSNumber::create(number.value), number.suffix);
++#endif
+ }
+ 
+ void Serialize<SerializableNumber>::operator()(StringBuilder& builder, const SerializationContext&, const SerializableNumber& number)
 diff --git a/Source/WebCore/cssjit/SelectorCompiler.cpp b/Source/WebCore/cssjit/SelectorCompiler.cpp
 index f657b92b433c747087711fbadd83e55de8967ec4..751a8e79c10e1cb635a78ac711f7ac44277bdb6a 100644
 --- a/Source/WebCore/cssjit/SelectorCompiler.cpp
