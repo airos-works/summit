@@ -153653,10 +153653,21 @@ index 49cb9ee78b912d2e578daf8d7112567255943b4d..b9fda4281762a8d701bc80c5037d04a3
      // How far below its line-over edge a box without baselines of its own has the given baseline.
      // https://drafts.csswg.org/css-inline-3/#baseline-synthesis-box
 diff --git a/Source/WebCore/rendering/CounterNode.cpp b/Source/WebCore/rendering/CounterNode.cpp
-index f1da865cef2555be9f8f817ddc7c8d1eda589c4e..0be87f841fc4d52e398d62c0e7888eb069cff4a0 100644
+index f1da865cef2555be9f8f817ddc7c8d1eda589c4e..47f03c9ead19343c815ac5eeae1ce4d40da77cb6 100644
 --- a/Source/WebCore/rendering/CounterNode.cpp
 +++ b/Source/WebCore/rendering/CounterNode.cpp
-@@ -150,6 +150,12 @@ int CounterNode::computeCountInParent() const
+@@ -25,6 +25,10 @@
+ #include "LayoutIntegrationLineLayout.h"
+ #include "RenderCounter.h"
+ #include "RenderElement.h"
++#if USE(SUMMIT)
++#include "RenderListItem.h"
++#include "RenderTreeBuilder.h"
++#endif
+ #include "RenderObjectDocument.h"
+ #include "RenderView.h"
+ #include <stdio.h>
+@@ -150,6 +154,12 @@ int CounterNode::computeCountInParent() const
          return m_value;
  
      int increment = actsAsReset() ? 0 : m_value;
@@ -153669,8 +153680,29 @@ index f1da865cef2555be9f8f817ddc7c8d1eda589c4e..0be87f841fc4d52e398d62c0e7888eb0
      // In case the sum overflows we need to ignore the operation instead
      // of just clamping the result, as per spec resolution.
      // See https://github.com/w3c/csswg-drafts/issues/9029
+@@ -189,6 +199,20 @@ void CounterNode::removeRenderer(RenderCounter& renderer)
+ 
+ void CounterNode::resetRenderers()
+ {
++#if USE(SUMMIT)
++    // Default markers have no RenderCounter child. Schedule them alongside
++    // generated text when an earlier increment or reset changes their value.
++    if (m_type.contains(Type::HasListMarker)) {
++        m_type.remove(Type::HasListMarker);
++        if (auto* builder = RenderTreeBuilder::current()) {
++            auto& item = downcast<RenderListItem>(owner());
++            if (item.parent() && !item.beingDestroyed() && !item.renderTreeBeingDestroyed() && &builder->view() == &item.view()) {
++                item.updateValue();
++                builder->addListItemNeedingMarkerUpdate(item);
++            }
++        }
++    }
++#endif
+     if (!m_rootRenderer)
+         return;
+     CheckedPtr current = m_rootRenderer;
 diff --git a/Source/WebCore/rendering/CounterNode.h b/Source/WebCore/rendering/CounterNode.h
-index a66b903223c305c02870b89a992e6d3afda41cb5..b119ad831ec00a3b46fc07dc85bd4083bc1c5506 100644
+index a66b903223c305c02870b89a992e6d3afda41cb5..31c052e406af2f84813e1fdde495f920a13b2a4b 100644
 --- a/Source/WebCore/rendering/CounterNode.h
 +++ b/Source/WebCore/rendering/CounterNode.h
 @@ -43,7 +43,12 @@ class RenderElement;
@@ -153681,12 +153713,22 @@ index a66b903223c305c02870b89a992e6d3afda41cb5..b119ad831ec00a3b46fc07dc85bd4083
 +    enum class Type : uint8_t {
 +        Increment, Reset, Set,
 +#if USE(SUMMIT)
-+        Reversed = 4, ImplicitListItem = 8,
++        Reversed = 4, ImplicitListItem = 8, HasListMarker = 16,
 +#endif
 +    };
  
      NODELETE static Ref<CounterNode> create(RenderElement&, OptionSet<Type>, int value);
      ~CounterNode();
+@@ -52,6 +57,9 @@ public:
+     bool hasSetType() const { return m_type.contains(Type::Set); }
+     int value() const { return m_value; }
+     int countInParent() const { return m_countInParent; }
++#if USE(SUMMIT)
++    void didUseForListMarker() { m_type.add(Type::HasListMarker); }
++#endif
+     NODELETE RenderElement& owner() const;
+     NODELETE void addRenderer(RenderCounter&);
+     NODELETE void removeRenderer(RenderCounter&);
 diff --git a/Source/WebCore/rendering/Grid.h b/Source/WebCore/rendering/Grid.h
 index fadb46aadc7a6893a7289f1e56ac459a412e0d87..1cc714e92053130ac05686a0121b07f2cf11bb7e 100644
 --- a/Source/WebCore/rendering/Grid.h
@@ -156388,7 +156430,7 @@ index 7c455ef73785e6581b06cf06217d949f019e1253..5e96b5323ecde287e62b5d53842f06ba
  
      // Choose a decodingMode such that the image does not flicker.
 diff --git a/Source/WebCore/rendering/RenderCounter.cpp b/Source/WebCore/rendering/RenderCounter.cpp
-index 1e3e2739954ad2506656328caa5e38cd69e35e4b..91fa5e2b652e5c52b083bcad66f5883e2449c65a 100644
+index 1e3e2739954ad2506656328caa5e38cd69e35e4b..384063b3f20fcb2c4577bc006a6aaf164e31095a 100644
 --- a/Source/WebCore/rendering/RenderCounter.cpp
 +++ b/Source/WebCore/rendering/RenderCounter.cpp
 @@ -147,6 +147,40 @@ static CheckedPtr<RenderElement> nextInPreOrder(const RenderElement& renderer, c
@@ -156475,7 +156517,50 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..91fa5e2b652e5c52b083bcad66f5883e
  
      if (directives.setValue)
          type.add(CounterNode::Type::Set);
-@@ -439,21 +493,26 @@ ASCIILiteral RenderCounter::renderName() const
+@@ -259,11 +313,26 @@ static CounterInsertionPoint findPlaceForCounter(RenderElement& counterOwner, co
+ 
+     // Establish counter nodes previous to currentRenderer in order that calling
+     // makeCounterNode on currentRenderer does not recurse into this function.
++#if USE(SUMMIT)
++    // List items need a node even without explicit CSS. Build the prefix
++    // iteratively, including items whose only existing node is for another
++    // counter. A document may ask for the last marker first.
++    bool listItem = identifier == "list-item"_s;
++    auto needsCounter = [&](const RenderElement& element) {
++        return !element.hasCounterNodeMap() || (listItem && !counterMaps().find(element)->value->contains(identifier));
++    };
++    if (currentRenderer && needsCounter(*currentRenderer)) {
++        Vector<CheckedRef<RenderElement>> previousRenderers;
++        CheckedPtr current = currentRenderer;
++        while (current && needsCounter(*current)) {
++            if ((listItem && is<RenderListItem>(*current)) || !current->style().usedCounterDirectives().map.isEmpty())
++#else
+     if (currentRenderer && !currentRenderer->hasCounterNodeMap()) {
+         Vector<CheckedRef<RenderElement>> previousRenderers;
+         CheckedPtr current = currentRenderer;
+         while (current && !current->hasCounterNodeMap()) {
+             if (!current->style().usedCounterDirectives().map.isEmpty())
++#endif
+                 previousRenderers.append(*current);
+             current = previousInPreOrderRespectingContainment(*current);
+         }
+@@ -411,6 +480,15 @@ static RefPtr<CounterNode> makeCounterNode(RenderElement& renderer, const AtomSt
+     return newNode;
+ }
+ 
++#if USE(SUMMIT)
++int RenderCounter::listItemValue(RenderListItem& item)
++{
++    auto node = makeCounterNode(item, "list-item"_s, true);
++    node->didUseForListMarker();
++    return node->actsAsReset() ? node->value() : node->countInParent();
++}
++#endif
++
+ RenderCounter::RenderCounter(Document& document, const Style::Content::Counter& counter)
+     : RenderText(Type::Counter, document, emptyString())
+     , m_counter(counter)
+@@ -439,21 +517,26 @@ ASCIILiteral RenderCounter::renderName() const
  
  String RenderCounter::originalText() const
  {
@@ -156509,7 +156594,7 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..91fa5e2b652e5c52b083bcad66f5883e
              counterNode = parent;
          }
      }
-@@ -461,6 +520,14 @@ String RenderCounter::originalText() const
+@@ -461,6 +544,14 @@ String RenderCounter::originalText() const
      return text;
  }
  
@@ -156524,7 +156609,19 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..91fa5e2b652e5c52b083bcad66f5883e
  void RenderCounter::updateCounter()
  {
      if (!m_counterNode) {
-@@ -534,6 +601,13 @@ void RenderCounter::rendererStyleChanged(RenderElement& renderer, const Style::C
+@@ -497,6 +588,11 @@ static void destroyCounterNodeWithoutMapRemoval(const AtomString& identifier, Co
+ 
+ void RenderCounter::createCounterNodes(RenderElement& owner)
+ {
++#if USE(SUMMIT)
++    // A list item increments even if it has no marker to request its value.
++    if (is<RenderListItem>(owner) && !owner.style().usedCounterDirectives().map.contains("list-item"_s))
++        makeCounterNode(owner, "list-item"_s, false);
++#endif
+     for (auto& identifier : borrow(owner.style().usedCounterDirectives().map).keys())
+         makeCounterNode(owner, identifier, false);
+ }
+@@ -534,6 +630,13 @@ void RenderCounter::rendererStyleChanged(RenderElement& renderer, const Style::C
      if (oldStyle.usedCounterDirectives().map.isEmpty() && newStyle.usedCounterDirectives().map.isEmpty())
          return;
  
@@ -156538,16 +156635,50 @@ index 1e3e2739954ad2506656328caa5e38cd69e35e4b..91fa5e2b652e5c52b083bcad66f5883e
      rendererStyleChangedSlowCase(renderer, &oldStyle, newStyle);
  }
  
+@@ -552,6 +655,10 @@ void RenderCounter::rendererStyleChangedSlowCase(RenderElement& renderer, const
+                         continue;
+                     RenderCounter::destroyCounterNode(renderer, keyValue.key);
+                 }
++#if USE(SUMMIT)
++                else if (is<RenderListItem>(renderer) && keyValue.key == "list-item"_s)
++                    RenderCounter::destroyCounterNode(renderer, keyValue.key);
++#endif
+                 // We must create this node here, because the changed node may be a node with no display such as
+                 // as those created by the increment or reset directives and the re-layout that will happen will
+                 // not catch the change if the node had no children.
+@@ -566,6 +673,11 @@ void RenderCounter::rendererStyleChangedSlowCase(RenderElement& renderer, const
+             if (renderer.hasCounterNodeMap())
+                 RenderCounter::destroyCounterNodes(renderer);
+         }
++#if USE(SUMMIT)
++        // Removing the last explicit directive restores the implicit increment.
++        if (is<RenderListItem>(renderer) && !newStyle.usedCounterDirectives().map.contains("list-item"_s))
++            makeCounterNode(renderer, "list-item"_s, false);
++#endif
+     } else {
+         if (renderer.hasCounterNodeMap())
+             RenderCounter::destroyCounterNodes(renderer);
 diff --git a/Source/WebCore/rendering/RenderCounter.h b/Source/WebCore/rendering/RenderCounter.h
-index c6ea11e962ba89f910d0b5109a180574cac0c4eb..176440f6460d0e10ca5971d80756f91f72867163 100644
+index c6ea11e962ba89f910d0b5109a180574cac0c4eb..79236bbcb453baf1125d0e4f8769c4ee017e83d9 100644
 --- a/Source/WebCore/rendering/RenderCounter.h
 +++ b/Source/WebCore/rendering/RenderCounter.h
-@@ -38,11 +38,18 @@ public:
+@@ -29,6 +29,9 @@ namespace WebCore {
+ 
+ class CSSRegisteredCounterStyle;
+ class CounterNode;
++#if USE(SUMMIT)
++class RenderListItem;
++#endif
+ 
+ class RenderCounter final : public RenderText {
+     WTF_MAKE_TZONE_ALLOCATED(RenderCounter);
+@@ -38,11 +41,19 @@ public:
      virtual ~RenderCounter();
  
      static void createCounterNodes(RenderElement&);
 +#if USE(SUMMIT)
 +    static int automaticReversedStart(const RenderElement&, const AtomString&);
++    static int listItemValue(RenderListItem&);
 +#endif
      static void destroyCounterNodes(RenderElement&);
      static void destroyCounterNode(RenderElement&, const AtomString& identifier);
@@ -156561,7 +156692,7 @@ index c6ea11e962ba89f910d0b5109a180574cac0c4eb..176440f6460d0e10ca5971d80756f91f
      bool canBeSelectionLeaf() const final { return false; }
  
  private:
-@@ -53,6 +60,7 @@ private:
+@@ -53,6 +64,7 @@ private:
      String originalText() const override;
  
      Ref<CSSRegisteredCounterStyle> counterStyle() const;
@@ -158583,7 +158714,7 @@ index a2a4fe5806c50cb8e0380482048e2d3675f0ee6e..734dadb01bfc7617e0aa58247a0ba169
              if (clampedScrollOffset != scrollOffset)
                  scrollToOffset(clampedScrollOffset);
 diff --git a/Source/WebCore/rendering/RenderListItem.cpp b/Source/WebCore/rendering/RenderListItem.cpp
-index ae0799ebee2b35618609589c291343c66cdc017e..38e2b23917acfb20af6bbcabcc48a0d9aff1abf7 100644
+index ae0799ebee2b35618609589c291343c66cdc017e..2da307c08278ba06fce46921d0da2a371c0481bb 100644
 --- a/Source/WebCore/rendering/RenderListItem.cpp
 +++ b/Source/WebCore/rendering/RenderListItem.cpp
 @@ -31,6 +31,9 @@
@@ -158606,17 +158737,7 @@ index ae0799ebee2b35618609589c291343c66cdc017e..38e2b23917acfb20af6bbcabcc48a0d9
  #include "RenderDescendantIterator.h"
  #include "RenderElementStyleInlines.h"
  #include "RenderImage.h"
-@@ -62,6 +68,9 @@
- #include "StyleListStyleType.h"
- #include "TextUtil.h"
- #include "UnicodeBidi.h"
-+#if USE(SUMMIT)
-+#include <wtf/SaturatingArithmetic.h>
-+#endif
- #include <wtf/ScopedLambda.h>
- #include <wtf/StackStats.h>
- #include <wtf/StdLibExtras.h>
-@@ -226,7 +235,11 @@ UniqueRef<Style::ComputedStyle> RenderListItem::computeMarkerStyle() const
+@@ -226,7 +232,11 @@ UniqueRef<Style::ComputedStyle> RenderListItem::computeMarkerStyle() const
  
  bool isHTMLListElement(const Node& node)
  {
@@ -158628,7 +158749,7 @@ index ae0799ebee2b35618609589c291343c66cdc017e..38e2b23917acfb20af6bbcabcc48a0d9
  }
  
  // Returns the enclosing list with respect to the DOM order.
-@@ -322,6 +335,13 @@ static CheckedPtr<RenderListItem> previousListItem(const Element& list, const Re
+@@ -322,6 +332,13 @@ static CheckedPtr<RenderListItem> previousListItem(const Element& list, const Re
  
  void RenderListItem::updateItemValuesForOrderedList(const HTMLOListElement& list)
  {
@@ -158642,62 +158763,41 @@ index ae0799ebee2b35618609589c291343c66cdc017e..38e2b23917acfb20af6bbcabcc48a0d9
      for (CheckedPtr listItem = firstListItem(list); listItem; listItem = nextListItem(list, *listItem))
          listItem->updateValueAndMarkerContent();
  }
-@@ -350,7 +370,9 @@ int RenderListItem::startForReversedOrderedList(const HTMLOListElement& list)
+@@ -349,6 +366,11 @@ int RenderListItem::startForReversedOrderedList(const HTMLOListElement& list)
+ 
  void RenderListItem::updateValueNow() const
  {
++#if USE(SUMMIT)
++    // The list-item counter belongs to the box tree. A wrapper, a sibling
++    // or a pseudo-element can change it between two ordinary list items.
++    m_value = RenderCounter::listItemValue(const_cast<RenderListItem&>(*this));
++#else
      RefPtr list = enclosingList(*this);
-+#if !USE(SUMMIT)
      RefPtr orderedList = dynamicDowncast<HTMLOListElement>(list);
-+#endif
  
-     // The start item is either the closest item before this one in the list that already has a value,
-     // or the first item in the list if none have before this have values yet.
-@@ -365,14 +387,22 @@ void RenderListItem::updateValueNow() const
-         }
+@@ -402,6 +424,7 @@ void RenderListItem::updateValueNow() const
+         if (!directives.resetValue)
+             value = *item->m_value;
      }
++#endif
+ }
  
+ void RenderListItem::updateValue()
+@@ -510,6 +533,13 @@ void RenderListItem::updateMarkerContent()
+ void RenderListItem::updateValueAndMarkerContent()
+ {
+     updateValue();
 +#if USE(SUMMIT)
-+    int defaultIncrement = isInReversedOrderedList() ? -1 : 1;
-+#else
-     int defaultIncrement = orderedList && orderedList->isReversed() ? -1 : 1;
++    // The counter tree is updated after all style and tree changes.
++    if (auto* builder = RenderTreeBuilder::current(); builder && &builder->view() == &view()) {
++        builder->addListItemNeedingMarkerUpdate(*this);
++        return;
++    }
 +#endif
-     auto valueForItem = [&](int previousValue, CounterDirectives& directives) {
-         if (directives.setValue)
-             return *directives.setValue;
-         int increment = directives.incrementValue.value_or(defaultIncrement);
-+#if USE(SUMMIT)
-+        return saturatingSum<int>(directives.resetValue.value_or(previousValue), increment);
-+#else
-         if (directives.resetValue)
-             return *directives.resetValue + increment;
-         return previousValue + increment;
-+#endif
-     };
- 
-     auto& startValue = startItem->m_value;
-@@ -381,12 +411,21 @@ void RenderListItem::updateValueNow() const
-         // FIXME: This can be a lot more simple when lists use presentational hints.
-         if (list && list->renderer()) {
-             auto listDirectives = list->renderer()->style().usedCounterDirectives().map.get("list-item"_s);
-+#if USE(SUMMIT)
-+            // Counters on the enclosing list are reset, incremented, then
-+            // set, before the first list item adds its own increment.
-+            int reset = listDirectives.resetValue.value_or(0);
-+            if (listDirectives.resetMode == CounterResetMode::ReversedAutomatic)
-+                reset = RenderCounter::automaticReversedStart(*list->renderer(), "list-item"_s);
-+            startValue = listDirectives.setValue.value_or(saturatingSum<int>(reset, listDirectives.incrementValue.value_or(0)));
-+#else
-             if (listDirectives.resetValue)
-                 startValue = *listDirectives.resetValue;
-             else if (orderedList && orderedList->isReversed() && !orderedList->hasExplicitStart())
-                 startValue = startForReversedOrderedList(*orderedList) - defaultIncrement;
-             else
-                 startValue = orderedList ? orderedList->start() - defaultIncrement : 0;
-+#endif
-         }
-         auto directives = startItem->style().usedCounterDirectives().map.get("list-item"_s);
-         startValue = valueForItem(startValue.value_or(0), directives);
-@@ -763,6 +802,14 @@ void RenderListItem::usedCounterDirectivesChanged()
+     // Nothing is changing the render tree here, so there is nothing to wait for: fill the marker's text in right away
+     // rather than leave it to layout (see RenderTreeBuilder::updateListMarkerContents()).
+     updateMarkerContent();
+@@ -763,6 +793,14 @@ void RenderListItem::usedCounterDirectivesChanged()
      RefPtr list = enclosingList(*this);
      if (!list)
          return;
@@ -158712,7 +158812,7 @@ index ae0799ebee2b35618609589c291343c66cdc017e..38e2b23917acfb20af6bbcabcc48a0d9
      CheckedPtr item = this;
      while ((item = nextListItem(*list, *item)))
          item->updateValueAndMarkerContent();
-@@ -777,8 +824,14 @@ Vector<CheckedRef<RenderListItem>> RenderListItem::updateListMarkerNumbers()
+@@ -777,8 +815,14 @@ Vector<CheckedRef<RenderListItem>> RenderListItem::updateListMarkerNumbers()
      bool isInReversedOrderedList = false;
      if (auto* orderedList = dynamicDowncast<HTMLOListElement>(*list)) {
          orderedList->itemCountChanged();
@@ -158727,7 +158827,7 @@ index ae0799ebee2b35618609589c291343c66cdc017e..38e2b23917acfb20af6bbcabcc48a0d9
  
      // If an item has been marked for update before, we know that all following items have, too.
      // This gives us the opportunity to stop and avoid marking the same nodes again.
-@@ -794,8 +847,13 @@ Vector<CheckedRef<RenderListItem>> RenderListItem::updateListMarkerNumbers()
+@@ -794,8 +838,13 @@ Vector<CheckedRef<RenderListItem>> RenderListItem::updateListMarkerNumbers()
  
  bool RenderListItem::isInReversedOrderedList() const
  {
@@ -160344,7 +160444,7 @@ index 54ac95fdb3eab49073afbcb4e17dd56158baa0e1..3b9d5d67abf60c8d514e09de8a8d55bf
      auto renderingOptions(renderer.settings().showDebugBorders() ? std::make_optional(FilterRenderingOption::ShowDebugOverlay) : std::nullopt);
  
 diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp b/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
-index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..fdabce96718a8f65b92e003be1db0b4d7d4120f9 100644
+index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..21f5903c538c86e1a2d7580932ff6eaaf4effb17 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
 +++ b/Source/WebCore/rendering/updating/RenderTreeBuilder.cpp
 @@ -87,6 +87,11 @@
@@ -160359,20 +160459,25 @@ index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..fdabce96718a8f65b92e003be1db0b4d
  namespace WebCore {
  
  RenderTreeBuilder* RenderTreeBuilder::s_current;
-@@ -520,6 +525,12 @@ void RenderTreeBuilder::attachToRenderElementInternal(RenderElement& parent, Ren
+@@ -520,8 +525,17 @@ void RenderTreeBuilder::attachToRenderElementInternal(RenderElement& parent, Ren
                  addListItemNeedingMarkerUpdate(listItem);
          }
          // Skip this until a renderer has counter nodes, as the first counter placed creates them for every renderer before it.
 +#if USE(SUMMIT)
-+        if (parent.view().hasAutomaticReversedCounter()) {
-+            if (CheckedPtr renderer = dynamicDowncast<RenderElement>(*newChild); renderer && (is<RenderListItem>(*renderer) || !renderer->style().usedCounterDirectives().map.isEmpty()))
++        if (CheckedPtr renderer = dynamicDowncast<RenderElement>(*newChild); renderer && (is<RenderListItem>(*renderer) || !renderer->style().usedCounterDirectives().map.isEmpty())) {
++            if (parent.view().hasAutomaticReversedCounter())
 +                protect(parent.view())->invalidateAutomaticReversedCounters();
++            if (parent.view().hasRenderersWithCounterNodes())
++                protect(parent.view())->addRendererNeedingCounterNodes(*renderer);
 +        }
-+#endif
++#else
          if (CheckedPtr renderer = dynamicDowncast<RenderElement>(*newChild); renderer && parent.view().hasRenderersWithCounterNodes() && !renderer->style().usedCounterDirectives().map.isEmpty())
              protect(parent.view())->addRendererNeedingCounterNodes(*renderer);
++#endif
      }
-@@ -1084,6 +1095,13 @@ RenderPtr<RenderObject> RenderTreeBuilder::detachFromRenderElement(RenderElement
+ 
+     newChild->setNeedsLayoutAndInvalidateContentLogicalWidths();
+@@ -1084,6 +1098,13 @@ RenderPtr<RenderObject> RenderTreeBuilder::detachFromRenderElement(RenderElement
      if (child.everHadLayout())
          resetRendererStateOnDetach(parent, child, willBeDestroyed);
  
@@ -160386,7 +160491,7 @@ index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..fdabce96718a8f65b92e003be1db0b4d
      if (CheckedPtr listItemRenderer = dynamicDowncast<RenderListItem>(child); listItemRenderer && child.everHadLayout() && m_internalMovesType == IsInternalMove::No) {
          for (auto& listItem : listItemRenderer->updateListMarkerNumbers())
              addListItemNeedingMarkerUpdate(listItem);
-@@ -1124,15 +1142,76 @@ void RenderTreeBuilder::attachToRenderGrid(RenderGrid& parent, RenderPtr<RenderO
+@@ -1124,15 +1145,76 @@ void RenderTreeBuilder::attachToRenderGrid(RenderGrid& parent, RenderPtr<RenderO
      blockBuilder().attach(parent, WTF::move(child), beforeChild);
  }
  
@@ -160465,6 +160570,21 @@ index adf11936ec19f3bb2b135b71ae094f2e0d1e6611..fdabce96718a8f65b92e003be1db0b4d
          return;
      }
      if (isAnyOf<RenderHTMLCanvas, RenderEmbeddedObject>(child)) {
+diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilder.h b/Source/WebCore/rendering/updating/RenderTreeBuilder.h
+index cb8fb6c32c84f99bfdeaa192b7c74cebdd2fa754..80303a81c53ba4135f0ffcf06008dfea3cb787c3 100644
+--- a/Source/WebCore/rendering/updating/RenderTreeBuilder.h
++++ b/Source/WebCore/rendering/updating/RenderTreeBuilder.h
+@@ -74,6 +74,10 @@ public:
+     void updateListMarkerContents();
+ 
+ private:
++#if USE(SUMMIT)
++    friend class CounterNode;
++    friend class RenderListItem;
++#endif
+     // Collected while the tree is being built: a marker's text is made of its list item's list-item counter value,
+     // which is only settled once the tree is done changing.
+     void addListItemNeedingMarkerUpdate(RenderListItem&);
 diff --git a/Source/WebCore/rendering/updating/RenderTreeBuilderList.cpp b/Source/WebCore/rendering/updating/RenderTreeBuilderList.cpp
 index 6b29826e689195d3f7bab8497435b4898dabea3a..2e9816b6c9e0c6f52e5af24d63bcd9ccd399b5ed 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeBuilderList.cpp
@@ -160504,7 +160624,7 @@ index 6b29826e689195d3f7bab8497435b4898dabea3a..2e9816b6c9e0c6f52e5af24d63bcd9cc
              RenderTreeUpdater::GeneratedContent::updateStyleForContentRenderers(inlineMarkerRenderer, protect(inlineMarkerRenderer->style()));
              m_builder.addListItemNeedingMarkerUpdate(listItemRenderer);
 diff --git a/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp b/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
-index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc545642600 100644
+index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..d8cfd851a7f8e2269d9e6a6d77ca9d753b299750 100644
 --- a/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
 +++ b/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
 @@ -33,6 +33,7 @@
@@ -160515,7 +160635,17 @@ index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc5
  #include "HTMLSlotElement.h"
  #include "LayoutState.h"
  #include "LayoutTreeBuilder.h"
-@@ -66,6 +67,8 @@
+@@ -43,6 +44,9 @@
+ #include "PseudoElement.h"
+ #include "RenderBoxInlines.h"
+ #include "RenderDescendantIterator.h"
++#if USE(SUMMIT)
++#include "RenderCounter.h"
++#endif
+ #include "RenderElementInlines.h"
+ #include "RenderFlexibleBox.h"
+ #include "RenderLayer.h"
+@@ -66,6 +70,8 @@
  #include "StyleTreeResolver.h"
  #include "TextManipulationController.h"
  #include <wtf/Scope.h>
@@ -160524,7 +160654,7 @@ index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc5
  #include <wtf/SystemTracing.h>
  
  #if ENABLE(CONTENT_CHANGE_OBSERVER)
-@@ -190,6 +193,44 @@ void RenderTreeUpdater::updateAnimationsForNewlyRegisteredAnchors()
+@@ -190,6 +196,44 @@ void RenderTreeUpdater::updateAnimationsForNewlyRegisteredAnchors()
      }
  }
  
@@ -160569,7 +160699,7 @@ index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc5
  void RenderTreeUpdater::updateRebuildRoots()
  {
      auto findNewRebuildRoot = [&](auto& root) -> RefPtr<Element> {
-@@ -212,6 +253,16 @@ void RenderTreeUpdater::updateRebuildRoots()
+@@ -212,6 +256,16 @@ void RenderTreeUpdater::updateRebuildRoots()
                  return false;
              return rootRenderer && rootRenderer->isInFlow() && !rootRenderer->isInline();
          };
@@ -160586,7 +160716,7 @@ index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc5
          if (isInsideAnonymousFlexItemWithSiblings() || isBlockInInline() || RenderTreeBuilder::isRebuildRootForChildren(*renderingAncestor->renderer()))
              return renderingAncestor;
          return nullptr;
-@@ -495,6 +546,16 @@ void RenderTreeUpdater::updateElementRenderer(Element& element, const Style::Ele
+@@ -495,6 +549,16 @@ void RenderTreeUpdater::updateElementRenderer(Element& element, const Style::Ele
      }();
  
      if (shouldTearDownRenderers) {
@@ -160603,7 +160733,7 @@ index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc5
          if (!element.renderer()) {
              // We may be tearing down a descendant renderer cached in renderTreePosition.
              renderTreePosition().invalidateNextSibling();
-@@ -867,6 +928,14 @@ void RenderTreeUpdater::tearDownRenderersAfterSlotChange(Element& host)
+@@ -867,6 +931,14 @@ void RenderTreeUpdater::tearDownRenderersAfterSlotChange(Element& host)
      if (!host.renderer() && !host.hasDisplayContents())
          return;
  
@@ -160618,7 +160748,7 @@ index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc5
      RenderTreeBuilder builder(*view);
  
      tearDownDescendantRenderers(host, TeardownType::RendererUpdate, builder);
-@@ -1007,6 +1076,13 @@ template<RenderTreeUpdater::TeardownScope scope>
+@@ -1007,6 +1079,13 @@ template<RenderTreeUpdater::TeardownScope scope>
  void RenderTreeUpdater::tearDownRenderersInternal(Element& root, TeardownType teardownType, RenderTreeBuilder& builder)
  {
      Vector<Element*, 30> teardownStack;
@@ -160632,6 +160762,20 @@ index 1646cd49eb9ed9f7b94cc11b3fa6cc2e1261b84f..db62c3b94eef41996802a49544857bc5
  
      auto push = [&](Element& element) {
          if constexpr (scope == TeardownScope::DescendantsOnly) {
+@@ -1017,6 +1096,13 @@ void RenderTreeUpdater::tearDownRenderersInternal(Element& root, TeardownType te
+         }
+         if (element.hasCustomStyleResolveCallbacks())
+             element.willDetachRenderers();
++#if USE(SUMMIT)
++        // Remove a whole list's counter scope before tearing down its
++        // children. Removing the children first recounts all remaining
++        // siblings after each removal.
++        if (CheckedPtr renderer = element.renderer(); renderer && renderer->hasCounterNodeMap() && renderer->style().usedCounterDirectives().map.get("list-item"_s).resetValue)
++            RenderCounter::destroyCounterNode(*renderer, "list-item"_s);
++#endif
+         teardownStack.append(&element);
+     };
+ 
 diff --git a/Source/WebCore/rendering/updating/StyleChangeInvalidation.cpp b/Source/WebCore/rendering/updating/StyleChangeInvalidation.cpp
 index 1491b3dffc84841a3a30ab79b6cb4fed898ee9ce..aff987bbf9f8eaad8a67ad08801aa51f50b9fc94 100644
 --- a/Source/WebCore/rendering/updating/StyleChangeInvalidation.cpp
