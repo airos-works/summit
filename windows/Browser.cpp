@@ -168,7 +168,7 @@ std::string externalURL(std::wstring_view input)
     if (path.is_absolute() && path.root_name().wstring().size() == 2) {
         auto suffix = path.extension().wstring();
         // The kinds the installer offers Summit for (Installer.nsi).
-        for (const auto* kind : { L".htm", L".html", L".xhtml", L".svg", L".pdf" })
+        for (const auto* kind : { L".htm", L".html", L".xhtml", L".svg", L".pdf", L".mhtml", L".mht" })
             if (!_wcsicmp(suffix.c_str(), kind)) return fileURL(path);
         return {};
     }
@@ -342,9 +342,10 @@ Application::Application()
     downloads = std::make_unique<DownloadList>(*this);
     bookmarkPages = std::make_unique<BookmarkPages>(*this);
     readingList = std::make_unique<win::ReadingList>(*this);
+    offlineCopies = std::make_unique<OfflineCopies>(*this);
     privacyReport = std::make_unique<PrivacyReport>(*this);
     feeds = std::make_unique<Feeds>(*this);
-    for (OwnPage* page : { static_cast<OwnPage*>(readingList.get()), static_cast<OwnPage*>(privacyReport.get()), static_cast<OwnPage*>(feeds.get()) }) bookmarkPages->add(*page);
+    for (OwnPage* page : { static_cast<OwnPage*>(readingList.get()), static_cast<OwnPage*>(offlineCopies.get()), static_cast<OwnPage*>(privacyReport.get()), static_cast<OwnPage*>(feeds.get()) }) bookmarkPages->add(*page);
     takeProxy();
     watchProxy();
     startBlocker();

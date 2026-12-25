@@ -96,6 +96,7 @@ void Tab::release()
     if (window.app.feeds) window.app.feeds->removed(id);
     dropForm();
     loadStart = LoadStart::Page;
+    if (window.app.readingList) window.app.readingList->removed(id);
     dropQuestion();
     asked.clear();
     startsOver = false;
@@ -842,6 +843,7 @@ void Tab::finished()
     changed();
     window.app.bookmarkPages->finished(*this);
     if (window.app.feeds) window.app.feeds->loaded(*this);
+    if (window.app.readingList) window.app.readingList->loaded(*this);
     if (window.app.extensions) window.app.extensions->offer(*this);
 }
 

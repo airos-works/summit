@@ -700,7 +700,7 @@ void Window::command(unsigned id)
         wchar_t path[32768] {};
         OPENFILENAMEW panel { sizeof(panel) };
         panel.hwndOwner = hwnd;
-        panel.lpstrFilter = L"Web pages\0*.html;*.htm;*.svg;*.xhtml;*.xml\0All files\0*.*\0";
+        panel.lpstrFilter = L"Web pages\0*.html;*.htm;*.mhtml;*.mht;*.svg;*.xhtml;*.xml\0All files\0*.*\0";
         panel.lpstrFile = path;
         panel.nMaxFile = std::size(path);
         panel.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST;

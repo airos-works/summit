@@ -3,13 +3,15 @@
 #include "FileDialogs.h"
 #include "MainThread.h"
 #include "SavePage.h"
+#include <WebKit/WKData.h>
 #include <WebKit/WKFrame.h>
 #include <WebKit/WKPage.h>
 #include <WebKit/WKString.h>
 #include <shlobj.h>
 #include <thread>
 
-// Save page as (#944): the page's source or its text, in one file. Other
+// Save page as (#944): the page with its pictures, styles and frames (MHTML),
+// its source or its text, in one file. Other
 // kinds (a picture, a PDF) are saved as the file they are, as a download.
 namespace summit::win {
 void writePage(HWND owner, fs::path path, std::wstring source, std::string content)
@@ -67,6 +69,15 @@ void got(WKStringRef text, WKErrorRef, void* context)
     // The mark says UTF-8, whatever the page's own meta element says.
     writePage(saving->owner, saving->path, saving->source, "\xEF\xBB\xBF" + (text ? utf8(string(text)) : std::string()));
 }
+
+void gotArchive(WKDataRef data, WKErrorRef, void* context)
+{
+    std::unique_ptr<Saving> saving(static_cast<Saving*>(context));
+    if (data && WKDataGetSize(data)) return writePage(saving->owner, saving->path, saving->source, { reinterpret_cast<const char*>(WKDataGetBytes(data)), WKDataGetSize(data) });
+    if (!Application::shared) return;
+    for (const auto& window : Application::shared->windows)
+        if (window->hwnd == saving->owner && !window->closing) window->showToast(L"The page could not be saved.");
+}
 }
 
 void Window::savePage()
@@ -80,7 +91,7 @@ void Window::savePage()
         return;
     }
 
-    auto name = pageFileName(current->record.title, current->record.url, L".html");
+    auto name = pageFileName(current->record.title, current->record.url, L".mhtml");
     name.resize(32768);
     const auto folder = downloadsPlace();
     OPENFILENAMEW panel { sizeof(panel) };
@@ -89,8 +100,8 @@ void Window::savePage()
     panel.lpstrFile = name.data();
     panel.nMaxFile = DWORD(name.size());
     panel.lpstrTitle = L"Save page as";
-    panel.lpstrFilter = L"Web page, source only\0*.html;*.htm\0Text\0*.txt\0";
-    panel.lpstrDefExt = L"html";
+    panel.lpstrFilter = L"Web page, one file\0*.mhtml;*.mht\0Web page, source only\0*.html;*.htm\0Text\0*.txt\0";
+    panel.lpstrDefExt = L"mhtml";
     panel.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_EXPLORER | OFN_NOCHANGEDIR;
     const auto id = current->id;
     auto saving = std::make_unique<Saving>(Saving { hwnd, {}, current->unrecorded() ? std::wstring(L"about:internet") : wide(current->record.url) });
@@ -99,8 +110,10 @@ void Window::savePage()
     auto* saved = chosen.empty() || !Application::shared ? nullptr : tabWithID(id);
     if (!saved || !saved->page || saved->failed) return;
     saving->path = chosen.front();
-    const bool text = !_wcsicmp(saving->path.extension().c_str(), L".txt");
-    if (text) WKPageGetContentsAsString(saved->page, saving.release(), got);
+    const auto suffix = saving->path.extension();
+    const auto ends = [&suffix](const wchar_t* kind) { return !_wcsicmp(suffix.c_str(), kind); };
+    if (ends(L".mhtml") || ends(L".mht")) WKPageGetContentsAsMHTMLData(saved->page, saving.release(), gotArchive);
+    else if (ends(L".txt")) WKPageGetContentsAsString(saved->page, saving.release(), got);
     else WKPageGetSourceForFrame(saved->page, WKPageGetMainFrame(saved->page), saving.release(), got);
 }
 }

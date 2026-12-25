@@ -8,13 +8,7 @@ ReadingList::ReadingList(Application& app) : fApp(app), fToken(BookmarkPageToken
 
 std::string ReadingList::render(const std::string&)
 {
-    // No copies for reading offline here yet: the page is not to speak of them.
-    auto list = fApp.profile.readingList;
-    for (auto& item : list) item.archived = 0;
-    auto page = RenderReadingListPage(list, std::time(nullptr), [](const std::string&) { return std::string(); }, fToken);
-    constexpr std::string_view copies = ", with a copy saved for reading offline";
-    if (const auto at = page.find(copies); at != page.npos) page.erase(at, copies.size());
-    return page;
+    return RenderReadingListPage(fApp.profile.readingList, std::time(nullptr), [](const std::string&) { return std::string(); }, fToken);
 }
 
 void ReadingList::changed()
@@ -23,8 +17,6 @@ void ReadingList::changed()
     fApp.bookmarkPages->reload(kReadingListPage);
 }
 
-// Another device may have saved a copy here under the item's name (Sync gives
-// none, but the folder is the same as on the other platforms).
 void ReadingList::remove(const std::function<bool(const ReadingListItem&)>& gone)
 {
     std::erase_if(fApp.profile.readingList, [&](const ReadingListItem& item) {
@@ -34,13 +26,13 @@ void ReadingList::remove(const std::function<bool(const ReadingListItem&)>& gone
     });
 }
 
-bool ReadingList::keep(const std::string& url, const std::string& title)
+std::string ReadingList::keep(const std::string& url, const std::string& title)
 {
-    if (!fApp.writable) return false;
+    if (!fApp.writable) return {};
     std::vector<std::string> dropped;
-    const bool added = !AddToReadingList(fApp.profile.readingList, url, title, std::time(nullptr), &dropped).empty();
+    auto added = AddToReadingList(fApp.profile.readingList, url, title, std::time(nullptr), &dropped);
     for (const auto& id : dropped) RemoveReadingListArchive(fApp.path.parent_path() / L"ReadingList", id);
-    if (added) changed();
+    if (!added.empty()) changed();
     return added;
 }
 
@@ -48,7 +40,13 @@ void ReadingList::add(Window& window, const std::string& url, const std::string&
 {
     if (window.privateMode) return;
     if (!IsReadingListURL(url)) return window.showToast(L"The Reading List keeps web pages (http and https addresses).");
-    if (!keep(url, title)) return;
+    const auto item = keep(url, title);
+    if (item.empty()) return;
+    // The page itself has its copy at once, a link once it was opened from the list.
+    if (auto* tab = window.tab(); tab && SameReadingListPage(url, tab->record.url)) {
+        if (tab->loading) fWaiting[tab->id] = item;
+        else copy(*tab, item);
+    }
     window.showToast(L"Added to the Reading List", L"Show", [&app = fApp, id = window.id] {
         for (auto& window : app.windows)
             if (window->id == id && !window->closing) return BookmarkPages::show(*window, kReadingListPage);
@@ -65,7 +63,10 @@ void ReadingList::act(Tab& tab, const std::string& text)
     if (action == "clear-read") remove([](const ReadingListItem& item) { return item.read != 0; });
     else if (!item) return;
     else if (action == "open" || action == "offline") {
-        const auto url = item->url;
+        const bool offline = action == "offline";
+        if (offline && !item->archived) return tab.window.showToast(L"There is no offline copy of this page.");
+        const auto url = offline ? OfflineCopies::link(item->id) : item->url;
+        if (!offline && !item->archived && !tab.unrecorded()) fWaiting[tab.id] = item->id;
         // Opening it is reading it.
         if (!item->read) item->read = std::time(nullptr);
         fApp.schedule();

@@ -20,7 +20,13 @@ public:
     void act(Tab&, const std::string& link) override;
     // Says so in the window. Pages of private windows are not kept.
     void add(Window&, const std::string& url, const std::string& title);
-    bool keep(const std::string& url, const std::string& title);
+    // The item's id, or empty.
+    std::string keep(const std::string& url, const std::string& title);
+    // Saves the tab's page as the item's copy for reading offline.
+    void copy(Tab&, const std::string& id);
+    // The tab's page has loaded: the copy that waited for it.
+    void loaded(Tab&);
+    void removed(int64_t tab) { fWaiting.erase(tab); }
     // Also after Sync.
     void changed();
 
@@ -28,6 +34,24 @@ private:
     void remove(const std::function<bool(const ReadingListItem&)>&);
     Application& fApp;
     const std::string fToken;
+    std::map<int64_t, std::string> fWaiting; // a tab, and the item whose page it loads
+};
+
+// The copies for reading offline (OfflineCopies.cpp), which ask nothing.
+class OfflineCopies final : public OwnPage {
+public:
+    explicit OfflineCopies(Application&);
+    static std::string link(const std::string& id);
+    static bool shows(const std::string& url);
+    bool is(const std::string& url) const override { return shows(url); }
+    const char* scheme() const override { return "summit-reading-list-copy"; }
+    std::string name(const std::string&) const override;
+    std::string address(std::string_view name) const override;
+    std::string render(const std::string&) override;
+    void act(Tab&, const std::string&) override { }
+
+private:
+    const fs::path fFolder;
 };
 
 // What the blocker and the warnings did in ordinary windows (#342).

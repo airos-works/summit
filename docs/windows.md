@@ -525,7 +525,7 @@ their names in the address field.
 
 * **Reading List** (menu › Bookmarks, `summit:reading-list`): Ctrl+Alt+D, the menu
   and a link's menu add a page; Sync shares the list. Opening an entry marks it as
-  read. There is no copy for reading offline yet. Private windows add nothing.
+  read. Each page is saved for reading offline as MHTML in the profile's `ReadingList` folder: one added from its tab at once, a link when it is first opened from the list (`windows/OfflineCopies.cpp`). Private windows add nothing.
 * **Feeds** (menu › Bookmarks, `summit:feeds`): a page with a feed has a button in the
   address field, which shows the feed before you follow it; with several it has
   a menu. A feed's own address shows the same. Followed feeds are fetched in the
