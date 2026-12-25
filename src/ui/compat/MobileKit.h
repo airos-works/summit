@@ -6762,6 +6762,19 @@ public:
 		_Relayout();
 	}
 
+	// A pin on the card's picture (Summit's addition). A card that is not
+	// closable has no close button and is not closed by a swipe or a key.
+	void SetPin(int32 index, bool closable)
+	{
+		if (index < 0 || index >= (int32)fCards.size())
+			return;
+		fCards[index].pinned = true;
+		fCards[index].closable = closable;
+		Invalidate();
+	}
+
+	void SetPinIcon(const Icon& icon) { fPinIcon = icon; Invalidate(); }
+
 	int32 IndexAt(BPoint where) const
 	{
 		for (size_t i = 0; i < fCards.size(); i++) {
@@ -6867,7 +6880,7 @@ public:
 	{
 		MakeFocus(true);
 		fDown = IndexAt(where);
-		fDownOnClose = fDown >= 0
+		fDownOnClose = fDown >= 0 && fCards[fDown].closable
 			&& _CloseRect(CardRect(fDown)).InsetByCopy(-6, -6).Contains(where);
 		if (fDown >= 0) {
 			SetMouseEventMask(B_POINTER_EVENTS, B_NO_POINTER_HISTORY);
@@ -6993,7 +7006,11 @@ private:
 		if (fSelected == fCards[index].id)
 			item.states |= B_ACCESSIBLE_STATE_SELECTED;
 		item.actions = fOpen != NULL ? B_ACCESSIBLE_ACTION_PRESS : 0;
-		if (fClose != NULL)
+		if (fCards[index].pinned) {
+			item.name << (fCards[index].closable ? " (pinned)"
+				: " (pinned, not loaded)");
+		}
+		if (fClose != NULL && fCards[index].closable)
 			item.close = _CloseRect(item.frame);
 	}
 
@@ -7008,6 +7025,8 @@ private:
 		BString title;
 		BBitmap* picture;
 		BBitmap* icon;
+		bool pinned = false;
+		bool closable = true;
 	};
 
 	float _Gap() const { return ceilf(be_plain_font->Size() * 1.2f); }
@@ -7194,14 +7213,17 @@ private:
 		BRect crossRect(0, 0, cross, cross);
 		crossRect.OffsetTo(floorf((close.left + close.right - cross) / 2),
 			floorf((close.top + close.bottom - cross) / 2));
-		DrawGlyph(this, B_GLYPH_STOP, crossRect,
-			index == fDown && fDownOnClose ? skin.displayActive
-				: skin.controlText);
+		if (item.closable) {
+			DrawGlyph(this, B_GLYPH_STOP, crossRect,
+				index == fDown && fDownOnClose ? skin.displayActive
+					: skin.controlText);
+		}
 		BFont font(be_bold_font);
 		font.SetSize(be_plain_font->Size());
 		SetFont(&font);
 		BRect title(Detail::LayoutRect(card, icon).right + floorf(strip * 0.2f),
-			header.top, Detail::LayoutRect(card, close).left, header.bottom);
+			header.top, item.closable ? Detail::LayoutRect(card, close).left
+				: card.right - floorf(strip * 0.25f), header.bottom);
 		BString shown(item.title);
 		font.TruncateString(&shown, B_TRUNCATE_END, title.Width());
 		font_height height;
@@ -7235,6 +7257,20 @@ private:
 				floorf((picture.top + picture.bottom - glyph) / 2));
 			DrawGlyph(this, B_GLYPH_GLOBE, box, skin.pageSecondary);
 		}
+		if (item.pinned) {
+			float size = floorf(strip * 0.8f);
+			BRect sign(0, 0, size - 1, size - 1);
+			sign.OffsetTo(card.right - floorf(strip * 0.2f) - size,
+				header.bottom + 1 + floorf(strip * 0.2f));
+			sign = Detail::LayoutRect(card, sign);
+			SetHighColor(bottom);
+			FillEllipse(sign);
+			SetHighColor(skin.controlBorder);
+			StrokeEllipse(sign);
+			float inset = floorf(size * 0.2f);
+			fPinIcon.Draw(this, sign.InsetByCopy(inset, inset),
+				skin.controlText);
+		}
 		SetHighColor(MixColors(skin.controlBorder, paper, 0.3f));
 		StrokeRoundRect(card, radius, radius);
 		PopState();
@@ -7243,6 +7279,8 @@ private:
 	void _Send(const BMessage* source, int32 index)
 	{
 		if (source == NULL || index < 0 || index >= (int32)fCards.size())
+			return;
+		if (source == fClose && !fCards[index].closable)
 			return;
 		BMessage message(*source);
 		message.AddInt64("id", fCards[index].id);
@@ -7256,6 +7294,7 @@ private:
 	BMessenger fTarget;
 	Glyph fEmptyGlyph = B_GLYPH_NONE;
 	std::vector<Card> fCards;
+	Icon fPinIcon;
 	int64 fSelected;
 	float fAspect;
 	int32 fColumns;

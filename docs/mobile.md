@@ -32,7 +32,7 @@ and forth keeps everything.
 **Tabs** shows a grid of the open pages (two columns on a phone, three on a
 tablet), each card with the page's icon, title, ✕ and a picture of the page
 as it was last seen. Tap a card to go to it, tap ✕ or swipe the card
-sideways to close it. Under the grid: **Close All** (asks first), **+** and
+sideways to close it. A pinned tab's card has a pin on its picture. Under the grid: **Close All** (asks first), **+** and
 **Done**. The grid is also keyboard-driven (arrows, Enter, Delete).
 
 On a tablet the row of tabs under the bar works like the iPad's: tap a tab,

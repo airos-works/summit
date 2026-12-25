@@ -34,6 +34,7 @@
 #include <Clipboard.h>
 #include <LayoutBuilder.h>
 #include <MenuBar.h>
+#include <Resources.h>
 #include <Screen.h>
 #include <SpaceLayoutItem.h>
 #include <StringView.h>
@@ -296,6 +297,14 @@ void BrowserWindow::BuildMobileChrome()
     ui.tabMode->SetExplicitMinSize(BSize(TargetSize() * 5, B_SIZE_UNSET));
     BLayoutBuilder::Group<>(tabsTop->GroupLayout()).AddGlue().Add(ui.tabMode).AddGlue();
     ui.grid = new CardGrid("mobile-tab-grid", Message(kMobileOpenTab), Message(kMobileCloseTab));
+    // toolbar/pin-filled.hvif
+    size_t bytes = 0;
+    if (auto* resources = be_app->AppResources())
+        if (const void* data = resources->LoadResource('VICN', 227, &bytes)) {
+            BMobileKit::Icon pin;
+            pin.SetVector(data, bytes);
+            ui.grid->SetPinIcon(pin);
+        }
     auto* tabsBottom = new MetalBar("mobile-tabs-bottom", B_MOBILE_BOTTOM_BAR);
     ui.closeAll = new MetalButton("mobile-close-all", "Close all", Message(kMobileCloseAll));
     ui.add = new MetalButton("mobile-add-tab", nullptr, Message(kMobileAddTab), B_PILL_BUTTON, B_GLYPH_ADD);
@@ -682,7 +691,11 @@ void BrowserWindow::RefreshMobileChrome()
         ui.tabBar->RemoveTabs();
         for (const auto* listed : ListedTabs(false)) {
             const auto& tab = *listed;
+#if SUMMIT_MODERN_WEBKIT
+            std::string title = TabListTitle(tab);
+#else
             std::string title = tab.ShownTitle();
+#endif
             if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New tab" : HostOf(tab.url);
             ui.tabBar->AddTab(tab.id, title.c_str(), TabListIcon(tab).get());
         }
@@ -732,10 +745,18 @@ void BrowserWindow::RefreshMobileTabs()
     cards.reserve(listed.size());
     for (const auto* each : listed) {
         const auto& tab = *each;
+#if SUMMIT_MODERN_WEBKIT
+        // The name the user gave it, as in the desktop's strip.
+        std::string title = TabListTitle(tab);
+        // A pin that no page is loaded for stays, whatever is closed.
+        const bool pinned = tab.pinned, open = tab.pinID.empty() || !PinsOn() || (FindTabByID(tab.id) && tab.deferredURL.empty());
+#else
         std::string title = tab.ShownTitle();
+        const bool pinned = false, open = true;
+#endif
         if (title.empty()) title = tab.url.empty() || tab.url == NewTabAddress() ? "New tab" : HostOf(tab.url);
         const auto picture = tab.picture && tab.pictureURL == tab.url && !tab.errorView ? tab.pictureOrder : 0;
-        cards.push_back({tab.id, std::move(title), tab.url, picture, tab.errorView != nullptr});
+        cards.push_back({tab.id, std::move(title), tab.url, picture, tab.errorView != nullptr, pinned, open});
     }
     // Progress and selection changes need no new bitmaps or card layout.
     if (cards != ui.cards || ui.iconChanges != fFavicons->Changes()) {
@@ -744,6 +765,7 @@ void BrowserWindow::RefreshMobileTabs()
             const auto& card = cards[i];
             ui.grid->AddCard(card.id, card.title.c_str(), card.picture ? listed[i]->picture.get() : nullptr,
                 card.error ? nullptr : fFavicons->Icon(card.url).get());
+            if (card.pinned) ui.grid->SetPin(int32(i), card.open);
         }
         ui.cards = std::move(cards);
         ui.iconChanges = fFavicons->Changes();

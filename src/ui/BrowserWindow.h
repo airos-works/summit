@@ -2680,6 +2680,8 @@ private:
             std::string title, url;
             uint64_t picture;
             bool error;
+            // A pinned tab, and whether it has a page to close (#1030).
+            bool pinned, open;
             bool operator==(const Card&) const = default;
         };
         std::vector<Card> cards;
