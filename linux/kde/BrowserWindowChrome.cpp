@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QDragMoveEvent>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -21,7 +22,9 @@
 #include <QStyle>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVariantAnimation>
+#include <QWidgetAction>
 
 #include <cmath>
 #include <utility>
@@ -257,11 +260,83 @@ void BrowserWindow::chromeChanged()
     // The focus does not stay in bars that go.
     if (!m_model->chromeShown().top && focusInChrome())
         focusPage();
+    // Focus Mode has the address field in the toolbar.
+    if (m_model->addressInSidebar() != m_addressAside)
+        updateTabLayout();
     slideBars();
     showChromeParts();
     revealSelectedTab();
     // Its cards are in the shown sidebar, else on the toolbar's button.
     mediaCardsChanged();
+}
+
+// Moves the toolbar to the vertical tabs' sidebar and back (#1036): Back,
+// Forward, Reload and the main menu, the address field under them. What the
+// menus have too has no room there, and extensions' buttons go into their
+// menu.
+void BrowserWindow::placeAddress()
+{
+    const bool aside = m_model && m_model->addressInSidebar();
+    if (aside == m_addressAside || !m_menuAction)
+        return;
+    // What is typed goes on after the move: the text stays, not selected.
+    if (m_address->hasFocus() && !m_movingAddress) {
+        m_movingAddress = true;
+        const int from = m_address->selectionStart(), length = m_address->selectionLength(), cursor = m_address->cursorPosition();
+        // Once its new place shows.
+        QTimer::singleShot(0, this, [this, from, length, cursor] {
+            m_address->setFocus();
+            if (from >= 0)
+                m_address->setSelection(from, length);
+            else
+                m_address->setCursorPosition(cursor);
+            m_movingAddress = false;
+        });
+    }
+    m_addressAside = aside;
+    hideSuggestions();
+    auto* bar = static_cast<QHBoxLayout*>(m_sideBar->layout());
+    auto* row = static_cast<QHBoxLayout*>(m_sideAddress->layout());
+    const QList<QAction*> fields { m_shieldAction, m_containerChipAction, m_siteChipAction, m_addressAction };
+    if (aside) {
+        m_toolbarActions = m_toolbar->actions();
+        const QList<QAction*> kept { m_back, m_forward, m_reload, m_actionMenu, m_stopAgent, m_captureAction, m_otrAction, m_downloadsAction };
+        for (QAction* action : std::as_const(m_toolbarActions))
+            if (auto* widget = m_toolbar->widgetForAction(action); !kept.contains(action) && !(widget && widget->objectName() == QLatin1String("torBadge")))
+                m_toolbar->removeAction(action);
+        // (Their widgets are free now; an action no longer shows or hides its own.)
+        for (QAction* action : fields) {
+            auto* widget = static_cast<QWidgetAction*>(action)->defaultWidget();
+            row->addWidget(widget, widget == m_address ? 1 : 0);
+            widget->setVisible(action->isVisible());
+            connect(action, &QAction::changed, m_sideAddress, [widget, action] { widget->setVisible(action->isVisible()); });
+        }
+        removeToolBar(m_toolbar);
+        bar->addWidget(m_toolbar, 1);
+        bar->addWidget(m_menuButton);
+        m_menuButton->show();
+        m_toolbar->installEventFilter(this);
+    } else {
+        m_toolbar->removeEventFilter(this);
+        for (QAction* action : fields) {
+            disconnect(action, &QAction::changed, m_sideAddress, nullptr);
+            row->removeWidget(static_cast<QWidgetAction*>(action)->defaultWidget());
+        }
+        bar->removeWidget(m_menuButton);
+        bar->removeWidget(m_toolbar);
+        insertToolBar(m_bookmarksBar, m_toolbar);
+        insertToolBarBreak(m_bookmarksBar);
+        const auto present = m_toolbar->actions();
+        QAction* before = nullptr;
+        for (auto it = m_toolbarActions.crbegin(); it != m_toolbarActions.crend(); before = *it++)
+            if (!present.contains(*it))
+                m_toolbar->insertAction(before, *it);
+    }
+    m_sideBar->setVisible(aside);
+    m_sideAddress->setVisible(aside);
+    updateInsecure();
+    extensionActionsChanged();
+    tintIcons();
 }
 
 void BrowserWindow::focusPage()

@@ -1104,6 +1104,23 @@ they carry the run's random token and come from the page itself.
   GtkFlowBox of tiles and the GtkListView of rows; KDE: the QTabBar's rows
   (pinned tabs hidden) under the tiles in a QScrollArea, a drawn edge.
   Full screen, pop-ups and web apps have no sidebar.
+- **The address field in the sidebar** (#1036, Preferences › Appearance,
+  "Show the address field in the sidebar", off by default;
+  `Profile::addressInSidebar`). With vertical tabs that are not collapsed,
+  nothing is above the page: the sidebar begins with Back, Forward, Reload
+  and the main menu (GNOME: with the window's buttons, and its free room
+  moves the window), then the shield and the address field, whose
+  suggestions go on over the page. Extensions' buttons are in the Extension
+  Actions menu; what the narrow header bar gives up is in the menus (KDE:
+  Go › Feeds of This Page… and Open .onion Address, Tools › VPN, while
+  there is one). On KDE an open padlock in the field marks a page without a
+  secure connection there, as its http:// has no room. Text being typed
+  stays when the field moves. The parts are the toolbar's own, moved
+  (`placeAddress` of each interface), so Ctrl+L, F10 and the panels work in
+  both places. Collapsed, in Focus Mode and in a GNOME window too narrow
+  for more than icons, they are in the toolbar as before
+  (`Window::addressInSidebar`). In Compact Mode the sidebar comes with
+  Ctrl+L and at the top edge as at the left one.
 - **Keyboard Shortcuts**: GNOME's main menu and KDE's Help ›
   Keyboard Shortcuts (Ctrl+?), every menu command with keys, read from the
   menus.

@@ -92,6 +92,7 @@ GtkWidget* BrowserWindow::buildShieldButton()
 {
     fShield = gtk_menu_button_new();
     auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_set_halign(box, GTK_ALIGN_CENTER);
     fShieldIcon = gtk_image_new_from_icon_name("security-high-symbolic");
     fShieldCount = gtk_label_new("");
     gtk_widget_add_css_class(fShieldCount, "caption");

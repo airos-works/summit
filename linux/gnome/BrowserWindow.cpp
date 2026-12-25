@@ -374,6 +374,8 @@ constexpr int kMinimumTabWidth = 150;
 constexpr int kMaximumTabWidth = 480;
 constexpr int kDefaultTabWidth = 220;
 constexpr int kCollapseTabWidth = 120;
+// The suggestions' width at least, with the address field in the sidebar.
+constexpr int kSideSuggestions = 440;
 
 } // namespace
 
@@ -799,10 +801,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         }), this);
         gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(hold));
     }
-    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fBack);
-    adw_header_bar_pack_start(ADW_HEADER_BAR(header), headerSlot(fForward, 2));
-    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fReload);
-
+    // The parts that go to the sidebar with the address field (#1036,
+    // placeAddress), else in the toolbar.
+    fNavigation = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_append(GTK_BOX(fNavigation), fBack);
+    gtk_box_append(GTK_BOX(fNavigation), headerSlot(fForward, 2));
+    gtk_box_append(GTK_BOX(fNavigation), fReload);
+    fToolbarEnd = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fNavigation);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), buildShieldButton());
     fAddress = gtk_entry_new();
     gtk_widget_add_css_class(fAddress, "summit-address");
@@ -876,41 +882,43 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 900);
     adw_clamp_set_child(ADW_CLAMP(clamp), addressBox);
     gtk_widget_set_hexpand(clamp, TRUE);
+    fAddressArea = clamp;
     adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), clamp);
 
     fMenuButton = buildMainMenu();
     fillMainMenus();
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fMenuButton);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildDownloadsButton());
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fToolbarEnd);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), buildDownloadsButton());
     fBookmark = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fBookmark), "non-starred-symbolic");
     gtk_widget_set_tooltip_text(fBookmark, "Bookmark This Page");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fBookmark), "win.bookmark");
     gtk_widget_add_css_class(fBookmark, "summit-bookmark");
     // Page Tweaks (#637) and what other tabs play (#646).
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(buildTweaksButton(), 1));
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(buildMediaButton(), 1));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(buildTweaksButton(), 1));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(buildMediaButton(), 1));
     // The VPN button (#333), left of the shield.
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(buildVpnButton(), 2));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(buildVpnButton(), 2));
     // Reader view, shown for pages with an article.
     fReader = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fReader), "view-paged-symbolic");
     gtk_widget_set_tooltip_text(fReader, "Show Reader View");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fReader), "win.reader");
     gtk_widget_set_visible(fReader, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fReader, 2));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fReader, 2));
     // The capture button (#439): shown while the page uses the camera,
     // microphone or screen; its menu pauses or stops each.
     // The page's feeds (#335): one opens its preview, more a menu of them.
     fFeed = gtk_button_new_from_icon_name("application-rss+xml-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fFeed), "win.feed");
     gtk_widget_set_visible(fFeed, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fFeed, 2));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fFeed, 2));
     // A site's .onion address (Onion-Location, #556): opens it with Tor.
     fOnion = gtk_button_new_with_label(".onion");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fOnion), "win.onion-location");
     gtk_widget_set_visible(fOnion, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fOnion, 1));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fOnion, 1));
     // An off-the-record tab (#345): the mask, whose menu names the site and
     // ends the visit (as air/OS's address-field indicator).
     fOffTheRecord = gtk_menu_button_new();
@@ -918,20 +926,20 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_menu_button_set_always_show_arrow(GTK_MENU_BUTTON(fOffTheRecord), FALSE);
     gtk_widget_add_css_class(fOffTheRecord, "accent");
     gtk_widget_set_visible(fOffTheRecord, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fOffTheRecord);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fOffTheRecord);
     // Translation (#334): shown for a page in another language; its menu
     // translates, restores and sets the rules.
     // The window's profile, once there is more than one (#157).
     fProfileLabel = gtk_label_new(nullptr);
     gtk_widget_set_margin_start(fProfileLabel, 6);
     gtk_widget_set_visible(fProfileLabel, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fProfileLabel, 1));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fProfileLabel, 1));
     if (fModel->isTor()) {
         auto* badge = gtk_label_new("Tor");
         gtk_widget_add_css_class(badge, "summit-tor-badge");
         gtk_widget_set_valign(badge, GTK_ALIGN_CENTER);
         gtk_widget_set_tooltip_text(badge, "A private window with Tor: its pages go through the Tor network");
-        adw_header_bar_pack_end(ADW_HEADER_BAR(header), badge);
+        gtk_box_prepend(GTK_BOX(fToolbarEnd), badge);
     }
     profilesChanged();
     // An MCP client in control of the tab (#648): Stop ends its session.
@@ -944,21 +952,21 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         if (!self->fAgentSession.empty())
             browser().mcp().stop(self->fAgentSession);
     }), this);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fStopAgent);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fStopAgent);
     fTranslate = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fTranslate),
         gtk_icon_theme_has_icon(gtk_icon_theme_get_for_display(gdk_display_get_default()), "translate-symbolic")
             ? "translate-symbolic" : "preferences-desktop-locale-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fTranslate), "win.translate-menu");
     gtk_widget_set_visible(fTranslate, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fTranslate, 2));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fTranslate, 2));
     fCapture = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), "camera-web-symbolic");
     gtk_widget_set_visible(fCapture, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fCapture);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fCapture);
     // Extension actions.
     fActionButtons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fActionButtons);
     fActionMenuButton = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fActionMenuButton), "view-more-symbolic");
     gtk_widget_set_tooltip_text(fActionMenuButton, "Extension Actions");
@@ -972,9 +980,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(actionScroll), fMenuActions);
     gtk_popover_set_child(GTK_POPOVER(actionPanel), actionScroll);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(fActionMenuButton), actionPanel);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionMenuButton);
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), fActionMenuButton);
     gtk_widget_set_visible(fActionMenuButton, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fBookmark, 2));
+    gtk_box_prepend(GTK_BOX(fToolbarEnd), headerSlot(fBookmark, 2));
 
     fTabView = GTK_WIDGET(adw_tab_view_new());
     fTabBar = GTK_WIDGET(adw_tab_bar_new());
@@ -1354,6 +1362,9 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             gtk_css_provider_load_from_string(provider,
                 ".summit-tab-sidebar-header { padding: 4px 6px; }"
                 ".summit-tab-sidebar-header button { min-width: 28px; min-height: 28px; padding: 2px; }"
+                ".summit-side-toolbar { padding: 4px 6px 0 6px; border-spacing: 2px; }"
+                ".summit-side-toolbar button { min-width: 28px; min-height: 28px; padding: 2px; }"
+                ".summit-side-toolbar windowcontrols > button { min-width: 22px; min-height: 22px; padding: 3px; }"
                 ".summit-pinned-grid { padding: 4px 8px 2px 8px; }"
                 ".summit-pinned-grid > flowboxchild { padding: 2px; background: none; }"
                 "button.summit-pinned-tile { min-width: 36px; min-height: 32px; padding: 0; border-radius: 8px;"
@@ -1397,6 +1408,29 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_box_append(GTK_BOX(fTabHeader), fCollapseTabs);
     gtk_box_append(GTK_BOX(fTabHeader), fTabHeaderSpace);
     gtk_box_append(GTK_BOX(fTabHeader), fAllTabsButton);
+    // Above it, with the address field in the sidebar: the window's buttons,
+    // Back, Forward, Reload and the main menu; then the field.
+    fSideBar = gtk_window_handle_new();
+    {
+        auto* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_add_css_class(row, "toolbar");
+        gtk_widget_add_css_class(row, "summit-side-toolbar");
+        auto* space = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_hexpand(space, TRUE);
+        auto* start = gtk_window_controls_new(GTK_PACK_START);
+        auto* end = gtk_window_controls_new(GTK_PACK_END);
+        for (auto* controls : { start, end })
+            g_object_bind_property(controls, "empty", controls, "visible", static_cast<GBindingFlags>(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
+        gtk_box_append(GTK_BOX(row), start);
+        gtk_box_append(GTK_BOX(row), space);
+        gtk_box_append(GTK_BOX(row), end);
+        gtk_window_handle_set_child(GTK_WINDOW_HANDLE(fSideBar), row);
+    }
+    fSideAddress = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_add_css_class(fSideAddress, "toolbar");
+    gtk_widget_add_css_class(fSideAddress, "summit-side-toolbar");
+    gtk_widget_set_visible(fSideBar, FALSE);
+    gtk_widget_set_visible(fSideAddress, FALSE);
 
     // Not a pin inside a folder, nor a tab of a closed group (#736).
     fPinnedFilter = GTK_FILTER(gtk_custom_filter_new(+[](gpointer page, gpointer self) -> gboolean {
@@ -1448,6 +1482,8 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_set_vexpand(fTabSections, TRUE);
     fTabColumn = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(fTabColumn, "summit-tab-sidebar");
+    gtk_box_append(GTK_BOX(fTabColumn), fSideBar);
+    gtk_box_append(GTK_BOX(fTabColumn), fSideAddress);
     gtk_box_append(GTK_BOX(fTabColumn), fTabHeader);
     gtk_box_append(GTK_BOX(fTabColumn), fTabSections);
     // The media and call cards (#646) at the sidebar's foot.
@@ -1481,10 +1517,12 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         gtk_event_controller_set_propagation_phase(release, GTK_PHASE_CAPTURE);
         g_signal_connect(release, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* event, BrowserWindow* self) -> gboolean {
             const auto type = gdk_event_get_event_type(event);
-            if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN)
+            if (type == GDK_BUTTON_PRESS || type == GDK_TOUCH_BEGIN) {
                 self->fTabPanePressed = true;
-            else if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL) {
+                self->limitTabPane();
+            } else if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL) {
                 self->fTabPanePressed = false;
+                self->limitTabPane();
                 self->tabPaneDragEnded();
             }
             return FALSE;
@@ -1610,14 +1648,14 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_widget_add_controller(fAddress, addressKeys);
     auto* addressFocus = gtk_event_controller_focus_new();
     g_signal_connect(addressFocus, "leave", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
-        if (self->downloadsClosing())
+        if (self->fMovingAddress || self->downloadsClosing())
             return;
         self->hideSuggestions();
         self->fEditingAddress = false;
         self->updateAddress(true);
     }), this);
     g_signal_connect(addressFocus, "enter", G_CALLBACK(+[](GtkEventControllerFocus*, BrowserWindow* self) {
-        if (self->downloadsClosing())
+        if (self->fMovingAddress || self->downloadsClosing())
             return;
         // Select it all, as other browsers do, once GTK has placed the cursor.
         // Not what was typed since: on a busy computer letters come before
@@ -4218,7 +4256,8 @@ std::string BrowserWindow::updateSuggestions(bool complete)
             }
         }
     }
-    gtk_widget_set_size_request(fSuggestions, gtk_widget_get_width(fAddress), -1);
+    // Under a field in the sidebar they go on over the page.
+    gtk_widget_set_size_request(fSuggestions, std::max(gtk_widget_get_width(fAddress), fAddressAside ? kSideSuggestions : 0), -1);
     if (addressHasFocus())
         gtk_popover_popup(GTK_POPOVER(fSuggestions));
     // Shown already, it keeps the height of a longer list until it is placed again.
@@ -4859,6 +4898,7 @@ void BrowserWindow::updateTabLayout()
     const char* description = collapsed ? "Expand Sidebar" : "Collapse Sidebar";
     gtk_accessible_update_property(GTK_ACCESSIBLE(fCollapseTabs), GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
     gtk_widget_set_tooltip_text(fCollapseTabs, description);
+    placeAddress();
     // Collapsed: the header's icons stacked, one column of tiles, icons only.
     if (collapsed)
         gtk_widget_add_css_class(fTabColumn, "collapsed");
@@ -4880,9 +4920,11 @@ void BrowserWindow::updateTabLayout()
         vertical && collapsed ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
     // The strip has the window's buttons; without it, the toolbar has them.
     gtk_widget_set_visible(fTitleBar, shown && !vertical);
+    gtk_widget_set_visible(fToolbar, !fAddressAside);
     adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(fToolbar), !shown || vertical);
     gtk_widget_set_visible(fTabSidebar, shown && vertical && fModel->chromeShown().side);
+    refocusAddress();
     if (vertical != !!fTabSelection) {
         if (vertical) {
             // The view's pages: the pinned ones as the grid's tiles, the

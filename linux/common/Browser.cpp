@@ -3923,7 +3923,8 @@ Window& Browser::newWindow(bool isPrivate, WindowDelegate* delegate, bool tor)
     giveFirstSize(*fWindows.back());
     // Compact Mode as last chosen (#686); the interface is made after this.
     fWindows.back()->fCompact = fProfile.compactMode;
-    fWindows.back()->fReveal.setModes({ fProfile.compactMode, false, fProfile.verticalTabs, false });
+    fWindows.back()->fReveal.setModes({ fProfile.compactMode, false, fProfile.verticalTabs,
+        fProfile.addressInSidebar && !fProfile.verticalTabsCollapsed, false });
     if (!fFocused)
         fFocused = fWindows.back().get();
     if (!fEnergySource && !fQuitting)
@@ -6345,6 +6346,20 @@ void Browser::setVerticalTabsCollapsed(bool collapsed)
     fProfile.verticalTabsCollapsed = collapsed;
     saveSoon();
     for (auto& window : fWindows) {
+        window->updateChrome();
+        if (window->fDelegate)
+            window->fDelegate->windowChromeChanged();
+    }
+}
+
+void Browser::setAddressInSidebar(bool on)
+{
+    if (fProfile.addressInSidebar == on)
+        return;
+    fProfile.addressInSidebar = on;
+    saveSoon();
+    for (auto& window : fWindows) {
+        window->updateChrome();
         if (window->fDelegate)
             window->fDelegate->windowChromeChanged();
     }

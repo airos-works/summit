@@ -835,6 +835,16 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().setVerticalTabs(adw_switch_row_get_active(row));
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), vertical);
+    auto* sideAddress = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(sideAddress), "Show the address field in the sidebar");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(sideAddress),
+        "With vertical tabs: Back, Forward, Reload and the address above the tabs. While the sidebar is collapsed they are in the toolbar.");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(sideAddress), profile.addressInSidebar);
+    g_object_bind_property(vertical, "active", sideAddress, "sensitive", G_BINDING_SYNC_CREATE);
+    g_signal_connect(sideAddress, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().setAddressInSidebar(adw_switch_row_get_active(row));
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), sideAddress);
     // As air/OS's Preferences (also the menu's Bookmarks Bar, Ctrl+Shift+B).
     auto* barRow = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(barRow), "Show the bookmarks bar under the toolbar");

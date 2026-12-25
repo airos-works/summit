@@ -493,6 +493,17 @@ private:
     GtkWidget* fTabSidebar = nullptr; // the paned's start child (shrinkable)
     GtkWidget* fTabColumn = nullptr; // header and sections
     GtkWidget* fTabHeader = nullptr;
+    // The address field in that sidebar (#1036): two rows above the header
+    // that take the toolbar's parts, whose other buttons go into the header.
+    GtkWidget *fSideBar = nullptr, *fSideAddress = nullptr;
+    GtkWidget *fNavigation = nullptr, *fAddressArea = nullptr, *fToolbarEnd = nullptr;
+    bool fAddressAside = false;
+    // A move while the field has the focus: its text and selection stay.
+    bool fMovingAddress = false;
+    int fMovedFrom = 0, fMovedTo = 0;
+    void placeAddress();
+    void refocusAddress();
+    void limitTabPane();
     GtkWidget* fTabHeaderSpace = nullptr;
     GtkWidget* fAllTabsButton = nullptr; // GtkMenuButton: List All Tabs
     GtkWidget* fTabSections = nullptr; // GtkScrolledWindow
@@ -613,6 +624,7 @@ private:
     void setNarrow(int narrow);
     // The vertical tabs' sidebar as icons only: set so, or for want of room.
     bool sidebarCollapsed() const;
+    int narrow() const { return fAddressAside ? 2 : fNarrow; }
     void addBreakpoints();
     // Runs show once the button is there, to open its menu; hideRevealed when
     // that closed.

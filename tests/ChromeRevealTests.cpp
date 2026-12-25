@@ -108,6 +108,24 @@ int main()
     Check(chrome.setModes({.compact = true}) && !chrome.shown().top, "hidden again after full screen");
     Check(chrome.setModes({}) && chrome.shown() == ChromeReveal::Shown {}, "off: everything back");
 
+    // The address field in the sidebar: either edge brings the sidebar, and
+    // so does what asks for the toolbar.
+    ChromeReveal side;
+    side.setModes({.compact = true, .sidebar = true, .barsInSidebar = true});
+    Check(!side.shown().top && !side.shown().side, "address in the sidebar: hidden");
+    Check(side.reveal(true, false) && side.shown().top && side.shown().side && side.tabsShown(), "address in the sidebar: Ctrl+L shows the sidebar");
+    move(side, 600, 400);
+    Check(!run(side, 500, true) && side.shown().side, "address in the sidebar: stays while typed in");
+    Check(run(side, 500) && !side.shown().side && !side.shown().top, "address in the sidebar: goes");
+    move(side, 600, 2);
+    Check(run(side, 200) && side.shown().side, "address in the sidebar: the top edge shows it");
+    move(side, 600, 400);
+    Check(run(side, 1500) && !side.shown().side, "address in the sidebar: goes after the top edge");
+    move(side, 2, 400);
+    Check(run(side, 200) && side.shown().side && side.shown().top, "address in the sidebar: the left edge shows it");
+    side.setModes({.focus = true, .sidebar = true, .barsInSidebar = true});
+    Check(side.reveal(true, false) && side.shown().top && !side.shown().side, "Focus Mode keeps the toolbar at the top");
+
     std::cout << "chrome reveal: " << checks << " checks ok\n";
     return 0;
 }

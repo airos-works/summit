@@ -60,8 +60,7 @@ void BrowserWindow::installLinkActions()
     gtk_widget_set_tooltip_text(fMainWindowButton, "Open in Main Window");
     gtk_accessible_update_property(GTK_ACCESSIBLE(fMainWindowButton), GTK_ACCESSIBLE_PROPERTY_LABEL, "Open in Main Window", -1);
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fMainWindowButton), "win.main-window");
-    if (auto* header = gtk_widget_get_ancestor(fMenuButton, ADW_TYPE_HEADER_BAR))
-        adw_header_bar_pack_end(ADW_HEADER_BAR(header), fMainWindowButton);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(fToolbar), fMainWindowButton);
     if (Browser::shared().canKeepAbove) {
         fKeepAboveButton = gtk_toggle_button_new();
         gtk_button_set_icon_name(GTK_BUTTON(fKeepAboveButton), "view-pin-symbolic");
@@ -71,8 +70,7 @@ void BrowserWindow::installLinkActions()
             if (self->fModel)
                 self->fModel->setKeepAbove(gtk_toggle_button_get_active(button));
         }), this);
-        if (auto* header = gtk_widget_get_ancestor(fMenuButton, ADW_TYPE_HEADER_BAR))
-            adw_header_bar_pack_end(ADW_HEADER_BAR(header), fKeepAboveButton);
+        adw_header_bar_pack_end(ADW_HEADER_BAR(fToolbar), fKeepAboveButton);
         // The window manager forgets it while the window is hidden.
         g_signal_connect_after(fWindow, "map", G_CALLBACK(+[](GtkWidget* window, BrowserWindow* self) {
             if (self->fModel && self->fModel->keepsAbove())

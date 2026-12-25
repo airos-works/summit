@@ -80,7 +80,7 @@ void BrowserWindow::buildShieldButton()
     m_shield->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_shield->setAccessibleName(QStringLiteral("Site protections"));
     connect(m_shield, &QToolButton::clicked, this, [this] { showShieldPanel(); });
-    m_toolbar->addWidget(m_shield);
+    m_shieldAction = m_toolbar->addWidget(m_shield);
 }
 
 void BrowserWindow::updateShield()

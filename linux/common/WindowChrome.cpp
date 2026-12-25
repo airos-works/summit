@@ -63,7 +63,7 @@ bool Window::chromeTracksPointer() const
 void Window::pageScrolled(const summit::scrollchrome::Position& position)
 {
     // Compact and Focus Mode have their own rules.
-    if (!fDelegate || fReveal.hides() || fPageFullscreen || !fBrowser->profile().hideToolbarWhileScrolling)
+    if (!fDelegate || fReveal.hides() || fPageFullscreen || addressInSidebar() || !fBrowser->profile().hideToolbarWhileScrolling)
         return;
     const auto use = fDelegate->chromeInUse();
     if (!fScrolled.Hidden())
@@ -84,12 +84,26 @@ void Window::showScrolledChrome()
 void Window::updateChrome(bool modeChanged)
 {
     const summit::ChromeReveal::Modes modes { fCompact, fFocus, fBrowser->profile().verticalTabs && fWebApp.empty(),
-        fPageFullscreen || fType == "popup" };
+        addressInSidebar(), fPageFullscreen || fType == "popup" };
     const bool modesChanged = fReveal.setModes(modes), shown = fScrolled.Show();
     const bool changed = modesChanged || shown;
     timeChrome();
     if ((changed || modeChanged) && fDelegate)
         fDelegate->chromeChanged();
+}
+
+void Window::setNarrow(bool narrow)
+{
+    if (fNarrow == narrow)
+        return;
+    fNarrow = narrow;
+    updateChrome();
+}
+
+bool Window::addressInSidebar() const
+{
+    const auto& profile = fBrowser->profile();
+    return profile.addressInSidebar && !fNarrow && profile.verticalTabs && !profile.verticalTabsCollapsed && !fFocus && !fSmall && fWebApp.empty() && fType != "popup";
 }
 
 void Window::setPageFullscreen(bool fullscreen)

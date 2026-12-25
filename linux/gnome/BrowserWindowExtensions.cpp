@@ -348,7 +348,7 @@ void BrowserWindow::extensionActionsChanged()
             box = fBookmarkActions;
             hasBookmarkAction = true;
         }
-        else if (action.area == "menupanel" || fNarrow) box = fMenuActions;
+        else if (action.area == "menupanel" || narrow()) box = fMenuActions;
         auto* button = gtk_button_new();
         gtk_widget_add_css_class(button, "flat");
         gtk_widget_set_tooltip_text(button, action.title.c_str());

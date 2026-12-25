@@ -266,7 +266,7 @@ void BrowserWindow::extensionActionsChanged()
                     return;
                 }
         };
-        if (action.area == "menupanel") {
+        if (action.area == "menupanel" || (m_addressAside && action.area != "tabstrip" && action.area != "personaltoolbar")) {
             auto* item = menu->addAction(actionIcon(action, m_actionMenuButton), qt(action.title));
             item->setEnabled(action.enabled);
             item->setData(qt(action.extension));
@@ -325,7 +325,8 @@ void BrowserWindow::openExtensionPopup(const Extensions::Popup& popup)
     for (auto* item : m_actionMenuButton->menu()->actions())
         if (item->data().toString() == qt(popup.extension)) anchor = m_actionMenuButton;
     QPoint corner = anchor->mapToGlobal(QPoint(anchor->width(), anchor->height()));
-    frame->move(corner.x() - frame->width(), corner.y());
+    // (Not past the window's left edge, from a button in the sidebar.)
+    frame->move(std::max(mapToGlobal(QPoint()).x(), corner.x() - frame->width()), corner.y());
     frame->setProperty("summitPopupAnchor", corner);
     // Closed by a click elsewhere or Escape: the popup goes (Extensions then
     // asks this window to take it away, which it has done).
@@ -356,7 +357,7 @@ void BrowserWindow::resizeExtensionPopup(const Extensions::Popup&, int width, in
         && QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
     if (remap)
         m_popup->hide();
-    m_popup->setGeometry(QRect(QPoint(corner.x() - size.width(), corner.y()), size));
+    m_popup->setGeometry(QRect(QPoint(std::max(mapToGlobal(QPoint()).x(), corner.x() - size.width()), corner.y()), size));
     if (remap)
         m_popup->show();
 }

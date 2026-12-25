@@ -21,6 +21,9 @@ public:
         bool compact = false, focus = false;
         // The tabs are in a sidebar at the left, not in a row at the top.
         bool sidebar = false;
+        // The address field and its buttons are in that sidebar too, with
+        // nothing above the page (#1036): the bars show and hide with it.
+        bool barsInSidebar = false;
         // The page is full screen (its own rules), or the window has no
         // chrome to hide.
         bool suspended = false;
@@ -53,7 +56,7 @@ public:
     {
         if (!hides()) return {};
         // Focus Mode shows the toolbar alone.
-        return {fTop, fSide && !fModes.focus, !fModes.focus, fModes.focus && !fTop};
+        return {barsInSide() ? fSide : fTop, fSide && !fModes.focus, !fModes.focus, fModes.focus && !fTop};
     }
     bool tabsShown() const { return fModes.sidebar ? shown().side : shown().top; }
 
@@ -61,6 +64,10 @@ public:
     bool reveal(bool top, bool side)
     {
         if (!hides()) return false;
+        if (barsInSide()) {
+            side |= top;
+            top = false;
+        }
         side = side && sideReveals();
         if ((!top || fTop) && (!side || fSide)) return false;
         fTop |= top;
@@ -79,7 +86,7 @@ public:
         fInside = true;
         fX = x, fY = y;
         const bool within = x >= 0 && y >= 0 && x < width && y < height;
-        enter(!within ? Zone::None : !fTop && y < kEdgeZone ? Zone::Top : sideReveals() && !fSide && x < kEdgeZone ? Zone::Side : Zone::None, now);
+        enter(!within ? Zone::None : topHidden() && y < kEdgeZone ? Zone::Top : sideReveals() && !fSide && x < kEdgeZone ? Zone::Side : Zone::None, now);
     }
     void pointerLeft(int64_t now)
     {
@@ -89,7 +96,7 @@ public:
         // desktop's panel is above a maximised window), and a quick move
         // may have jumped over the zone.
         if (fZone != Zone::None) return;
-        if (!fTop && fStepY < 0 && fY + 2 * fStepY < kEdgeZone) enter(Zone::Top, now);
+        if (topHidden() && fStepY < 0 && fY + 2 * fStepY < kEdgeZone) enter(Zone::Top, now);
         else if (sideReveals() && !fSide && fStepX < 0 && fX + 2 * fStepX < kEdgeZone) enter(Zone::Side, now);
     }
 
@@ -131,6 +138,8 @@ public:
 private:
     enum class Zone { None, Top, Side };
     bool sideReveals() const { return fModes.sidebar && !fModes.focus; }
+    bool barsInSide() const { return fModes.barsInSidebar && sideReveals(); }
+    bool topHidden() const { return barsInSide() ? !fSide : !fTop; }
     void enter(Zone zone, int64_t now)
     {
         if (zone == fZone) return;

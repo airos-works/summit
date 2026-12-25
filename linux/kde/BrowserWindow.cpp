@@ -493,6 +493,16 @@ public:
     }
 
     QLabel* robot = new QLabel(this);
+    QAction* padlock = nullptr; // before it, while it shows
+
+    void placeRobot()
+    {
+        if (robot->parentWidget() != this)
+            return;
+        // (The room QLineEdit gives an action.)
+        const int before = padlock && padlock->isVisible() ? style()->pixelMetric(QStyle::PM_LineEditIconSize, nullptr, this) + 10 : 0;
+        robot->move(11 + before, (height() - robot->height()) / 2);
+    }
 
     // From its start; when the host does not fit, up to the host's end.
     void showHost()
@@ -522,8 +532,7 @@ protected:
         QLineEdit::resizeEvent(event);
         if (!hasFocus() && event->oldSize().width() != width())
             showHost();
-        if (robot->parentWidget() == this)
-            robot->move(11, (height() - robot->height()) / 2);
+        placeRobot();
     }
 
     void paintEvent(QPaintEvent* event) override
@@ -559,6 +568,24 @@ QIcon PasswordIcon(const QColor& color)
     painter.drawLine(QPointF(16, 16), QPointF(28, 16));
     painter.drawLine(QPointF(24, 16), QPointF(24, 21));
     painter.drawLine(QPointF(28, 16), QPointF(28, 21));
+    return QIcon(pixmap);
+}
+
+// An open padlock, in the same way.
+QIcon InsecureIcon(const QColor& color)
+{
+    QIcon icon = QIcon::fromTheme(QStringLiteral("object-unlocked"));
+    if (!icon.isNull())
+        return icon;
+    QPixmap pixmap(32, 32);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(color, 3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawArc(QRectF(9, 3, 12, 14), 10 * 16, 170 * 16);
+    painter.drawLine(QPointF(9, 10), QPointF(9, 15));
+    painter.setBrush(color);
+    painter.drawRoundedRect(QRectF(6, 15, 20, 13), 2, 2);
     return QIcon(pixmap);
 }
 
@@ -844,6 +871,12 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_passwords->setToolTip(QStringLiteral("Fill a Saved Password"));
     m_passwords->setVisible(false);
     connect(m_passwords, &QAction::triggered, this, [this] { showPasswordMenu(); });
+    m_insecure = m_address->addAction(InsecureIcon(palette().color(QPalette::Text)), QLineEdit::LeadingPosition);
+    static_cast<AddressField*>(m_address)->padlock = m_insecure;
+    m_insecure->setText(QStringLiteral("Not secure"));
+    m_insecure->setToolTip(QStringLiteral("Not secure: others on the network can see and change this page"));
+    m_insecure->setVisible(false);
+    connect(m_insecure, &QAction::triggered, this, [this] { m_shield->click(); });
 
     buildActions();
     m_toolbar->addSeparator();
@@ -871,7 +904,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
     m_actionBar = actionBar(m_toolbar);
     m_toolbar->addWidget(m_actionBar);
     m_actionMenuButton = new QToolButton(m_toolbar);
-    m_actionMenuButton->setIcon(QIcon::fromTheme(QStringLiteral("view-more-symbolic")));
+    m_actionMenuButton->setIcon(navigationIcon(NavigationIcon::More));
     m_actionMenuButton->setText(QStringLiteral("Extension actions"));
     m_actionMenuButton->setToolTip(QStringLiteral("Extension actions"));
     m_actionMenuButton->setPopupMode(QToolButton::InstantPopup);
@@ -937,7 +970,8 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
                     browser().feeds().openPreview(*tab, url);
             });
         }
-        menu->popup(m_feedButton->mapToGlobal(QPoint(0, m_feedButton->height())));
+        const QWidget* anchor = m_feedButton->isVisible() ? static_cast<QWidget*>(m_feedButton) : m_address;
+        menu->popup(anchor->mapToGlobal(QPoint(0, anchor->height())));
     });
     m_feedAction = m_toolbar->addWidget(m_feedButton);
     m_feedAction->setVisible(false);
@@ -1087,6 +1121,22 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
             m_allTabsButton->setDown(false);
         });
         header->addWidget(m_allTabsButton);
+        // The address field's place in the sidebar (placeAddress).
+        m_sideBar = new QWidget(m_tabSidebar);
+        m_sideBar->setObjectName(QStringLiteral("sideToolbar"));
+        auto* sideBar = new QHBoxLayout(m_sideBar);
+        sideBar->setContentsMargins(0, 0, 4, 0);
+        sideBar->setSpacing(0);
+        m_sideBar->hide();
+        sidebarLayout->addWidget(m_sideBar);
+        m_sideAddress = new QWidget(m_tabSidebar);
+        m_sideAddress->setObjectName(QStringLiteral("sideToolbar"));
+        m_sideAddress->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        auto* sideAddress = new QHBoxLayout(m_sideAddress);
+        sideAddress->setContentsMargins(4, 0, 6, 2);
+        sideAddress->setSpacing(2);
+        m_sideAddress->hide();
+        sidebarLayout->addWidget(m_sideAddress);
         sidebarLayout->addWidget(m_tabHeader);
         m_tabScroll = new QScrollArea(m_tabSidebar);
         m_tabScroll->setFrameShape(QFrame::NoFrame);
@@ -1515,6 +1565,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         connect(action, &QAction::changed, this, [this] { tintIcons(); });
     // Share the existing menus, including extensions and custom shortcuts.
     auto* menuButton = new QToolButton(m_toolbar);
+    m_menuButton = menuButton;
     menuButton->setIcon(navigationIcon(NavigationIcon::Menu));
     menuButton->setAccessibleName(QStringLiteral("Main Menu"));
     menuButton->setToolTip(QStringLiteral("Main Menu (F10)"));
@@ -1531,11 +1582,12 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         if (!m_fullscreenPage)
             withChrome([this, menuButton, menu] {
                 auto* anchor = menuButton->isVisible() ? static_cast<QWidget*>(menuButton) : m_toolbar;
-                menu->popup(anchor->mapToGlobal(QPoint(anchor->width() - menu->sizeHint().width(), anchor->height())));
+                const QPoint corner = anchor->mapToGlobal(QPoint(anchor->width() - menu->sizeHint().width(), anchor->height()));
+                menu->popup(QPoint(std::max(corner.x(), mapToGlobal(QPoint()).x()), corner.y()));
             });
     });
     addAction(openMenu);
-    m_toolbar->addWidget(menuButton);
+    m_menuAction = m_toolbar->addWidget(menuButton);
     updateTabLayout();
     updateToolbar();
     updateBookmarksBar();
@@ -1545,6 +1597,7 @@ BrowserWindow::BrowserWindow(bool isPrivate, bool tor)
         setWindowTitle(QStringLiteral("Summit — Private with Tor"));
         // Tor windows' purple toolbar and badge (#556).
         auto* badge = new QLabel(QStringLiteral(" Tor "), this);
+        badge->setObjectName(QStringLiteral("torBadge"));
         badge->setToolTip(QStringLiteral("A private window with Tor: its pages go through the Tor network"));
         badge->setStyleSheet(QStringLiteral("QLabel { background: #7d4698; color: white; border-radius: 6px; padding: 1px 6px; font-weight: bold; }"));
         if (m_toolbar)
@@ -1595,6 +1648,17 @@ void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
         + rule("QToolBar", "toolbar", "toolbar_text") + rule("QToolBar QToolButton", nullptr, "toolbar_text")
         + states("QToolBar#navigation > QToolButton:hover, QToolBar#navigation > QToolButton:focus", 0x1f)
         + states("QToolBar#navigation > QToolButton:pressed, QToolBar#navigation > QToolButton#keepAbove:checked", 0x33));
+    // The rows in the sidebar look as the toolbar does.
+    const auto side = QStringLiteral(
+        "QWidget#sideToolbar > QToolButton { border: none; padding: 7px; border-radius: 7px; }"
+        "QWidget#sideToolbar > QToolButton:hover, QWidget#sideToolbar > QToolButton:focus { background: palette(midlight); }"
+        "QWidget#sideToolbar > QToolButton:pressed { background: palette(mid); }"
+        "QWidget#sideToolbar > QToolButton::menu-indicator { image: none; }")
+        + rule("QWidget#sideToolbar", "toolbar", "toolbar_text") + rule("QWidget#sideToolbar QToolButton", nullptr, "toolbar_text")
+        + states("QWidget#sideToolbar > QToolButton:hover, QWidget#sideToolbar > QToolButton:focus", 0x1f)
+        + states("QWidget#sideToolbar > QToolButton:pressed", 0x33);
+    m_sideBar->setStyleSheet(side);
+    m_sideAddress->setStyleSheet(side);
     m_address->setStyleSheet(QStringLiteral(
         "QLineEdit { background: rgba(99, 130, 150, 23); border: 2px solid transparent; padding: 5px 11px; border-radius: 15px; }"
         "QLineEdit:focus { background: palette(base); border-color: palette(highlight); }")
@@ -1672,8 +1736,9 @@ void BrowserWindow::tintIcons()
         button->setIcon(icon);
         button->setProperty("summitTintedIcon", static_cast<qlonglong>(button->icon().cacheKey()));
     };
-    for (auto* button : m_toolbar->findChildren<QToolButton*>(Qt::FindDirectChildrenOnly))
-        tint(button, m_toolbarInk);
+    for (QWidget* bar : { static_cast<QWidget*>(m_toolbar), m_sideBar, m_sideAddress })
+        for (auto* button : bar->findChildren<QToolButton*>(Qt::FindDirectChildrenOnly))
+            tint(button, m_toolbarInk);
     for (int i = 0; i < m_tabBar->count(); ++i)
         if (auto* close = qobject_cast<QToolButton*>(m_tabBar->tabButton(i, QTabBar::RightSide)))
             tint(close, i == m_tabBar->currentIndex() ? m_tabInk : QColor());
@@ -2303,6 +2368,14 @@ void BrowserWindow::buildMenus()
     add(go, QStringLiteral("Show &Feeds"), {}, [this] {
         browser().feeds().show(*m_model);
     }, "application-rss+xml");
+    // What the toolbar has buttons for while there is one: with the address
+    // field in the sidebar only the menus do.
+    auto* pageFeeds = add(go, QStringLiteral("Feeds of This Page…"), {}, [this] { m_feedButton->click(); }, "application-rss+xml");
+    auto* onion = add(go, QStringLiteral("Open .onion Address"), {}, [this] { m_onion->trigger(); });
+    connect(go, &QMenu::aboutToShow, this, [this, pageFeeds, onion] {
+        pageFeeds->setVisible(m_feedAction->isVisible());
+        onion->setVisible(m_onion->isVisible());
+    });
     go->addSeparator();
     add(go, QStringLiteral("&Next Tab"), { QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown) }, [this] {
         m_model->selectBeside(1);
@@ -2400,6 +2473,10 @@ void BrowserWindow::buildMenus()
     add(tools, QStringLiteral("Task &Manager"), { QKeySequence(Qt::SHIFT | Qt::Key_Escape) }, [this] { showTaskManager(this); },
         "utilities-system-monitor");
     tools->addSeparator();
+    auto* vpn = m_vpnButton->menu();
+    vpn->setTitle(QStringLiteral("VPN"));
+    tools->addMenu(vpn);
+    connect(tools, &QMenu::aboutToShow, this, [this, vpn] { vpn->menuAction()->setVisible(m_vpnAction->isVisible()); });
     add(tools, QStringLiteral("&Translate Page…"), {}, [this] {
         if (auto* tab = selectedTab())
             browser().translation().translatePage(*tab);
@@ -2561,6 +2638,7 @@ void BrowserWindow::becomeWebApp()
     if (!m_model || m_model->webApp().empty())
         return;
     m_tabRow->parentWidget()->hide();
+    placeAddress();
     // Web apps have no address field. Keep the warning in their toolbar.
     if (!m_remoteControlAction)
         m_remoteControlAction = m_toolbar->insertWidget(m_addressAction, m_remoteControl);
@@ -2883,7 +2961,8 @@ void BrowserWindow::showTranslateMenu()
         } else
             add(menu, item);
     }
-    menu->popup(m_translateButton->mapToGlobal(QPoint(0, m_translateButton->height())));
+    const QWidget* anchor = m_translateButton->isVisible() ? static_cast<QWidget*>(m_translateButton) : m_address;
+    menu->popup(anchor->mapToGlobal(QPoint(0, anchor->height())));
 }
 
 void BrowserWindow::updateOnion()
@@ -3059,6 +3138,7 @@ void BrowserWindow::updateToolbar()
     }
     setWindowTitle(title);
     updateShield();
+    updateInsecure();
     tintIcons();
 }
 
@@ -3086,6 +3166,22 @@ void BrowserWindow::updateAddress(bool force)
         static_cast<AddressField*>(m_address)->showHost();
     m_settingAddress = false;
     m_typed = url;
+}
+
+// The toolbar has room for the address with its http://, the sidebar only for
+// the host's end: there an open padlock says it (#1036).
+void BrowserWindow::updateInsecure()
+{
+    Tab* tab = selectedTab();
+    const std::string url = tab ? tab->url() : std::string();
+    const bool show = m_addressAside && tab && !tab->entering() && !(tab->isTor() && summit::tor::IsOnionURL(url))
+        && (url.starts_with("http:") || (url.starts_with("https:") && !tab->secure()));
+    if (show == m_insecure->isVisible())
+        return;
+    m_insecure->setVisible(show);
+    static_cast<AddressField*>(m_address)->placeRobot();
+    if (!m_editingAddress && !m_address->hasFocus())
+        static_cast<AddressField*>(m_address)->showHost();
 }
 
 void BrowserWindow::updatePasswords()
@@ -3511,6 +3607,12 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
     // Closed: its widgets still get their last events (palette, hiding).
     if (!m_model)
         return QMainWindow::eventFilter(object, event);
+    // Another of its buttons shows or goes: the sidebar has room for them all.
+    if (m_addressAside && object == m_toolbar && event->type() == QEvent::LayoutRequest)
+        QTimer::singleShot(0, this, [this] {
+            if (m_addressAside && m_model)
+                setTabSidebarWidth(tabSidebarWidth());
+        });
     // The hidden chrome's edges (#686): seen, not taken.
     if (m_chromeWindow && object == m_chromeWindow) {
         // Once the window has seen to it.
@@ -3656,10 +3758,11 @@ bool BrowserWindow::eventFilter(QObject* object, QEvent* event)
             });
         } else if (event->type() == QEvent::FocusIn) {
             // Not what was typed since: on a busy computer letters can come first.
-            QTimer::singleShot(0, this, [this] {
-                if (!m_editingAddress)
-                    m_address->selectAll();
-            });
+            if (!m_movingAddress)
+                QTimer::singleShot(0, this, [this] {
+                    if (!m_editingAddress)
+                        m_address->selectAll();
+                });
         }
     } else if (object == m_findEntry && event->type() == QEvent::KeyPress) {
         if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
@@ -3789,7 +3892,9 @@ void BrowserWindow::placeSuggestions()
 {
     int rowHeight = m_suggestions->sizeHintForRow(0) > 0 ? m_suggestions->sizeHintForRow(0) : 24;
     QPoint origin = m_address->mapToGlobal(QPoint(0, m_address->height()));
-    m_suggestions->setGeometry(origin.x(), origin.y(), m_address->width(), rowHeight * m_suggestions->count() + 4);
+    // Under a field in the sidebar they go on over the page.
+    const int width = std::max(m_address->width(), m_addressAside ? 440 : 0);
+    m_suggestions->setGeometry(origin.x(), origin.y(), width, rowHeight * m_suggestions->count() + 4);
 }
 
 void BrowserWindow::hideSuggestions()
@@ -4646,6 +4751,7 @@ void BrowserWindow::updateTabLayout()
 {
     const bool vertical = browser().profile().verticalTabs;
     const bool compact = vertical && browser().profile().verticalTabsCollapsed;
+    placeAddress();
     m_verticalTabs->setChecked(vertical);
     m_collapseTabs->setEnabled(vertical);
     m_collapseTabs->setText(compact ? QStringLiteral("&Expand Sidebar") : QStringLiteral("Collaps&e Sidebar"));
@@ -4694,7 +4800,7 @@ void BrowserWindow::updateTabLayout()
         if (const int width = browser().profile().verticalTabsWidth)
             m_expandedTabWidth = std::clamp(width, kMinimumTabWidth, kMaximumTabWidth);
     }
-    setTabSidebarWidth(compact ? kCollapsedTabWidth : m_expandedTabWidth);
+    setTabSidebarWidth(tabSidebarWidth());
     updatePinnedTiles();
     fillSpaceFoot();
     fillSidebarBookmarks();
@@ -4704,6 +4810,14 @@ void BrowserWindow::updateTabLayout()
     // Live folders, and what is due now that they show (#737).
     liveFoldersChanged();
     browser().liveFoldersShown();
+}
+
+int BrowserWindow::tabSidebarWidth() const
+{
+    if (browser().profile().verticalTabsCollapsed)
+        return kCollapsedTabWidth;
+    // All of the toolbar's buttons that show, with the address field there.
+    return m_addressAside ? std::max(m_expandedTabWidth, m_toolbar->sizeHint().width() + m_menuButton->sizeHint().width() + 8) : m_expandedTabWidth;
 }
 
 void BrowserWindow::setTabSidebarWidth(int width)
@@ -4736,7 +4850,7 @@ void BrowserWindow::tabEdgeDragged(int width)
         return;
     }
     m_expandedTabWidth = std::clamp(width, kMinimumTabWidth, kMaximumTabWidth);
-    setTabSidebarWidth(m_expandedTabWidth);
+    setTabSidebarWidth(tabSidebarWidth());
 }
 
 void BrowserWindow::tabEdgeReleased()

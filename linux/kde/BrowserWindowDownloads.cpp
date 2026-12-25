@@ -381,7 +381,7 @@ void BrowserWindow::showDownloads(bool byItself)
         toolbarLayout->activate();
     const QPoint below(m_downloadsButton->width(), m_downloadsButton->height());
     const QPoint corner = byItself ? m_downloadsButton->mapTo(this, below) : m_downloadsButton->mapToGlobal(below);
-    panel->move(byItself ? std::max(0, corner.x() - panel->width()) : corner.x() - panel->width(), corner.y());
+    panel->move(byItself ? std::max(0, corner.x() - panel->width()) : std::max(mapToGlobal(QPoint()).x(), corner.x() - panel->width()), corner.y());
     panel->show();
     panel->raise();
     if (!byItself)

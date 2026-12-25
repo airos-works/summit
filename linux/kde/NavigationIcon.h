@@ -15,14 +15,14 @@ namespace summit::kde {
 // then all of them are drawn here, legible and at the same optical size.
 enum class NavigationIcon { Back, Forward, Reload, Stop, Star, Saved, Shield, ShieldOff, NewTab, Menu,
     Download, Tweaks, Vpn, Reader, Tabs, Pin, MainWindow,
-    Close };
+    Close, More };
 
 inline QString navigationIconName(NavigationIcon glyph)
 {
     static constexpr const char* names[] = { "go-previous", "go-next", "view-refresh", "process-stop", "rating-unrated", "rating",
         "security-high", "security-low", "list-add", "application-menu", "download", "draw-brush", "network-vpn", "view-readermode",
         "arrow-down", "window-pin", "window",
-        "tab-close" };
+        "tab-close", "overflow-menu" };
     return QString::fromLatin1(names[int(glyph)]);
 }
 
@@ -163,6 +163,11 @@ inline QIcon navigationIcon(NavigationIcon glyph, QColor ink = QApplication::pal
     case NavigationIcon::MainWindow:
         p.drawRoundedRect(QRectF(2, 3, 16, 14), 2, 2);
         line(2, 7, 18, 7);
+        break;
+    case NavigationIcon::More:
+        p.setBrush(ink);
+        for (int y : {4, 10, 16})
+            p.drawEllipse(QPointF(10, y), 0.8, 0.8);
         break;
     }
     p.end();

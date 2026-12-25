@@ -1153,6 +1153,12 @@ public:
     bool chromeScrolledAway() const { return fScrolled.Hidden() && !fReveal.hides(); }
     // Compact Mode or Focus Mode does.
     bool chromeModeHides() const { return fReveal.hides(); }
+    // Back, Forward, Reload and the address field are at the top of the
+    // vertical tabs' sidebar, with nothing above the page (#1036): not while
+    // the sidebar is collapsed nor in Focus Mode, which shows the toolbar.
+    bool addressInSidebar() const;
+    // Too narrow for more of the sidebar than icons (GNOME's breakpoints).
+    void setNarrow(bool narrow);
     bool chromeTracksPointer() const;
     void pageScrolled(const summit::scrollchrome::Position&);
     void showScrolledChrome();
@@ -1255,7 +1261,7 @@ private:
     // nobody has to be asked.
     bool fAskingToClose = false, fCloseAnswered = false;
     bool fRestoring = false; // no page is made (beginRestoring)
-    bool fSmall = false, fKeepAbove = false;
+    bool fSmall = false, fKeepAbove = false, fNarrow = false;
     WindowFrame fFrame;
     int fAskedWidth = 0, fAskedHeight = 0;
     bool keepsSize() const;
@@ -2232,6 +2238,8 @@ public:
     // Ctrl+Shift+B). Changing it tells every window (bookmarksChanged).
     void setVerticalTabs(bool);
     void setVerticalTabsCollapsed(bool);
+    // Preferences › Appearance (#1036): Window::addressInSidebar says when.
+    void setAddressInSidebar(bool);
     // The expanded sidebar's width in logical pixels (Profile::verticalTabsWidth);
     // saved without telling the windows, whose sidebar was just dragged.
     void setVerticalTabsWidth(int);

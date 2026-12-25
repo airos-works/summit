@@ -77,7 +77,7 @@ const std::vector<Setting> kSettings {
     {"check-for-updates", "Check for updates", "general", "update, upgrade, new version, automatic updates", All4,
         "Check for a new build of Summit once a day", "", "", "Automatically install updates"},
     {"vertical-tabs", "Show vertical tabs on the left", "general", "sidebar, side tabs, tab list, appearance", All4, "", "", "", "", "appearance"},
-    {"address-in-sidebar", "Show the address field in the sidebar", "general", "address bar, url field, location bar, vertical tabs, appearance", A},
+    {"address-in-sidebar", "Show the address field in the sidebar", "general", "address bar, url field, location bar, hide toolbar, vertical tabs, appearance", A | G | K, "", "", "", "", "appearance"},
     {"tab-icons-only", "Show only icons in the vertical tabs", "general", "collapse sidebar, narrow sidebar, tab icons, appearance", W},
     {"show-bookmarks-bar", "Show the bookmarks bar under the toolbar", "general", "favorites bar, bookmark toolbar, appearance", All4, "", "", "", "", "appearance"},
     {"website-colors", "Use website colours for the toolbar and the selected tab", "general", "website colors, theme, tint, appearance", All4, "", "", "", "", "appearance"},

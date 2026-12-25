@@ -449,6 +449,18 @@ private:
     // (m_tabEdge) sizes, collapses and expands it.
     class TabSidebar* m_tabSidebar = nullptr;
     QWidget* m_tabHeader = nullptr;
+    // The address field in that sidebar (#1036, placeAddress): above its
+    // header the toolbar, with what has its place in the menus taken out, and
+    // the main menu's button; under them the shield, the chips and the field.
+    QWidget *m_sideBar = nullptr, *m_sideAddress = nullptr;
+    QToolButton* m_menuButton = nullptr;
+    QAction *m_menuAction = nullptr, *m_shieldAction = nullptr;
+    QList<QAction*> m_toolbarActions; // all of the toolbar's, in their order
+    bool m_addressAside = false, m_movingAddress = false;
+    void placeAddress();
+    QAction* m_insecure = nullptr; // the field's open padlock there
+    void updateInsecure();
+    int tabSidebarWidth() const;
     QScrollArea* m_tabScroll = nullptr;
     QVBoxLayout* m_tabSections = nullptr;
     QWidget* m_pinnedGrid = nullptr;

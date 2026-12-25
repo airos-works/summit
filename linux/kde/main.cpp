@@ -451,6 +451,14 @@ void showPreferences(QWidget* parent, const std::string& page)
     vertical->setChecked(profile.verticalTabs);
     QObject::connect(vertical, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setVerticalTabs(on); });
     appearanceForm->addRow(vertical);
+    auto* sideAddress = new QCheckBox(QStringLiteral("Show the address field in the sidebar"), appearance);
+    sideAddress->setToolTip(QStringLiteral("With vertical tabs: Back, Forward, Reload and the address above the tabs.\n"
+        "While the sidebar is collapsed they are in the toolbar."));
+    sideAddress->setChecked(profile.addressInSidebar);
+    sideAddress->setEnabled(profile.verticalTabs);
+    QObject::connect(vertical, &QCheckBox::toggled, sideAddress, &QCheckBox::setEnabled);
+    QObject::connect(sideAddress, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setAddressInSidebar(on); });
+    appearanceForm->addRow(sideAddress);
     // As air/OS's Preferences (also View › Bookmarks Bar, Ctrl+Shift+B).
     auto* bar = new QCheckBox(QStringLiteral("Show the bookmarks bar under the toolbar"), appearance);
     bar->setChecked(Browser::shared().bookmarksBarShown());
