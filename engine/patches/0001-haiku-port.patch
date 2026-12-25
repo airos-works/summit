@@ -128328,7 +128328,7 @@ index e0903afff74518a85c235ce632310a255f0f8c9f..04c1072b7e22ce544300048629eb7153
      return factories;
  }
 diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
-index fe80879cb540a61b42f832c701b2643bfca64340..68345ef58bade733c074b7d4ea770e9a82a53d13 100644
+index fe80879cb540a61b42f832c701b2643bfca64340..d89fd593ea1753b0ea6737f7aa239aca8d03ebd9 100644
 --- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
 @@ -107,10 +107,30 @@ String MediaRecorderPrivateGStreamer::mimeType() const
@@ -128362,7 +128362,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..68345ef58bade733c074b7d4ea770e9a
          isSupported = false;
      return isSupported;
  }
-@@ -282,8 +302,113 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
+@@ -282,8 +302,115 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
      });
  }
  
@@ -128471,12 +128471,14 @@ index fe80879cb540a61b42f832c701b2643bfca64340..68345ef58bade733c074b7d4ea770e9a
 +        Locker locker { m_timeLock };
 +        m_isPaused = true;
 +    }
++    if (m_src)
++        webkitMediaStreamSrcSetRecordingPausedSummit(WEBKIT_MEDIA_STREAM_SRC(m_src.get()), true);
 +    completionHandler();
 +#else
      GST_INFO_OBJECT(m_pipeline.get(), "Pausing");
      if (m_pipeline)
          gst_element_set_state(m_pipeline.get(), GST_STATE_PAUSED);
-@@ -294,10 +419,19 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
+@@ -294,10 +421,21 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
      if (RefPtr videoTrack = selectedTracks.videoTrack.get())
          videoTrack->setMuted(true);
      completionHandler();
@@ -128491,12 +128493,14 @@ index fe80879cb540a61b42f832c701b2643bfca64340..68345ef58bade733c074b7d4ea770e9a
 +        m_isPaused = false;
 +        m_didResume = true;
 +    }
++    if (m_src)
++        webkitMediaStreamSrcSetRecordingPausedSummit(WEBKIT_MEDIA_STREAM_SRC(m_src.get()), false);
 +    completionHandler();
 +#else
      GST_INFO_OBJECT(m_pipeline.get(), "Resuming");
      auto selectedTracks = MediaRecorderPrivate::selectTracks(stream());
      if (RefPtr audioTrack = selectedTracks.audioTrack.get())
-@@ -308,6 +442,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
+@@ -308,6 +446,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
          gst_element_set_state(m_pipeline.get(), GST_STATE_PLAYING);
      m_positionTimer.startRepeating(100_ms);
      completionHandler();
@@ -128504,7 +128508,20 @@ index fe80879cb540a61b42f832c701b2643bfca64340..68345ef58bade733c074b7d4ea770e9a
  }
  
  GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfile()
-@@ -427,6 +562,16 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
+@@ -407,7 +546,11 @@ GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfi
+             // appears to be an unexpected behaviour from the encoding profile "restriction" API.
+             // https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/4054
+             auto sampleRate = audioCapsName == "audio/x-opus"_s ? 48000 : settings.sampleRate();
+-
++#if USE(SUMMIT)
++            // A microphone has the rate 0 unless the page asked for one. No encoder takes that, and the recording stays empty.
++            if (sampleRate <= 0)
++                sampleRate = 48000;
++#endif
+             GRefPtr restrictionCaps = adoptGRef(gst_caps_new_simple("audio/x-raw", "rate", G_TYPE_INT, sampleRate, nullptr));
+             GST_DEBUG("Setting audio restriction caps to %" GST_PTR_FORMAT, restrictionCaps.get());
+             gst_encoding_profile_set_restriction(m_audioEncodingProfile.get(), restrictionCaps.leakRef());
+@@ -427,6 +570,16 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
          webkitMediaStreamSrcAddTrack(src, audioTrack.get());
      if (RefPtr videoTrack = selectedTracks.videoTrack.get())
          webkitMediaStreamSrcAddTrack(src, videoTrack.get());
@@ -128521,7 +128538,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..68345ef58bade733c074b7d4ea770e9a
      if (m_selectTracksCallback) {
          auto& callback = *m_selectTracksCallback;
          callback(selectedTracks);
-@@ -550,6 +695,18 @@ bool MediaRecorderPrivateBackend::preparePipeline()
+@@ -550,6 +703,18 @@ bool MediaRecorderPrivateBackend::preparePipeline()
              return;
          }
  
@@ -131387,10 +131404,20 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8e1a0394d 100644
+index 205a281fbb6f6a857f79404db47600657f19fcc8..954461539d77e9825faeffb21228fecd99b37e72 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.cpp
-@@ -144,6 +144,9 @@ private:
+@@ -38,6 +38,9 @@
+ #include <gst/base/gstbasesrc.h>
+ #include <gst/base/gstflowcombiner.h>
+ #include <wtf/CheckedRef.h>
++#if USE(SUMMIT)
++#include <atomic>
++#endif
+ #include <wtf/HashMap.h>
+ #include <wtf/TZoneMallocInlines.h>
+ #include <wtf/ThreadSafeWeakPtr.h>
+@@ -144,6 +147,9 @@ private:
  };
  
  static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSrc*, bool isEmpty = false);
@@ -131400,7 +131427,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
  
  
  class InternalSource final : public MediaStreamTrackPrivateObserver,
-@@ -289,9 +292,65 @@ public:
+@@ -289,9 +295,65 @@ public:
          }
  
          m_hasPushedInitialSample = true;
@@ -131443,8 +131470,8 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
 +            if (RefPtr protectedThis = weakThis.get())
 +                protectedThis->startAgainSummit();
 +        });
-     }
- 
++    }
++
 +    void startAgainSummit()
 +    {
 +        ASSERT(isMainThread());
@@ -131454,8 +131481,8 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
 +        m_enoughData = false;
 +        m_needsDiscont = true;
 +        flush();
-+    }
-+
+     }
+ 
 +    bool isPlayingSummit()
 +    {
 +        auto locker = GstObjectLocker(m_src.get());
@@ -131466,7 +131493,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
      void trackStarted(MediaStreamTrackPrivate&) final { };
      void trackMutedChanged(MediaStreamTrackPrivate&) final { };
      void trackSettingsChanged(MediaStreamTrackPrivate&) final { };
-@@ -306,7 +365,11 @@ public:
+@@ -306,7 +368,11 @@ public:
          GST_INFO_OBJECT(m_src.get(), "Track ended, parent: %" GST_PTR_FORMAT, parent.get());
          sourceStopped();
          m_isEnded = true;
@@ -131478,7 +131505,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
      }
  
      void sourceStopped() final
-@@ -333,7 +396,11 @@ public:
+@@ -333,7 +399,11 @@ public:
  
          createGstStream();
          if (auto parent = m_parent.get())
@@ -131490,7 +131517,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
  
          if (track.isVideo()) {
              m_enoughData = false;
-@@ -362,6 +429,8 @@ public:
+@@ -362,8 +432,20 @@ public:
              captureSize.setWidth(roundUpToMultipleOf(2, captureSize.width()));
              captureSize.setHeight(roundUpToMultipleOf(2, captureSize.height()));
              sample = gstVideoFrame->resizedSample(captureSize);
@@ -131498,8 +131525,42 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
 +                return;
          }
  
++#if USE(SUMMIT)
++        // Received pictures can come without a time on the clock that the sound uses. They come when they are due,
++        // so a recording takes that moment. The buffer is not ours alone: a player may have it too.
++        if (m_isIncomingVideoSource && !m_consumerIsVideoPlayer && sample) {
++            GRefPtr buffer = adoptGRef(gst_buffer_copy(gst_sample_get_buffer(sample.get())));
++            GST_BUFFER_PTS(buffer.get()) = GST_BUFFER_DTS(buffer.get()) = gst_util_get_timestamp();
++            sample = adoptGRef(gst_sample_new(buffer.get(), gst_sample_get_caps(sample.get()), gst_sample_get_segment(sample.get()), nullptr));
++        }
++#endif
++
          if (!m_track)
-@@ -653,6 +722,9 @@ private:
+             return;
+ 
+@@ -417,6 +499,11 @@ public:
+         if (receivedAudioSampleBeforeVideo())
+             return;
+ 
++#if USE(SUMMIT)
++        if (!m_consumerIsVideoPlayer && m_trackSource && isFromBeforeResumeSummit())
++            return;
++#endif
++
+         const auto& data = static_cast<const GStreamerAudioData&>(audioData);
+         GRefPtr<GstSample> sample = data.getSample();
+         if (m_track->enabled()) {
+@@ -448,6 +535,9 @@ public:
+ 
+     void updateFirstVideoSampleSeenFlag();
+     bool receivedAudioSampleBeforeVideo();
++#if USE(SUMMIT)
++    bool isFromBeforeResumeSummit();
++#endif
+ 
+ private:
+     InternalSource(GstElement* parent, MediaStreamTrackPrivate& track, const String& padName, bool consumerIsVideoPlayer)
+@@ -653,6 +743,9 @@ private:
      bool m_hasPushedInitialSample { false };
      bool m_enoughData { false };
      bool m_needsDiscont { false };
@@ -131509,7 +131570,13 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
      String m_padName;
      bool m_isObserving { false };
      const RefPtr<AudioTrackPrivateMediaStream> m_audioTrack;
-@@ -721,6 +793,11 @@ struct _WebKitMediaStreamSrcPrivate {
+@@ -718,9 +811,17 @@ struct _WebKitMediaStreamSrcPrivate {
+     Atomic<unsigned> audioPadCounter;
+     Atomic<unsigned> videoPadCounter;
+     unsigned groupId;
++#if USE(SUMMIT)
++    std::atomic<GstClockTime> resumedAt { GST_CLOCK_TIME_NONE };
++#endif
      bool firstVideoSampleSeen { false };
      Vector<RefPtr<PadProbeHandle<PadProbeData>>> probes;
      Vector<RefPtr<PadProbeData>> probeData;
@@ -131521,7 +131588,34 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
  };
  
  enum {
-@@ -768,7 +845,11 @@ void WebKitMediaStreamObserver::activeStatusChanged()
+@@ -739,6 +840,26 @@ void InternalSource::updateFirstVideoSampleSeenFlag()
+     src->priv->firstVideoSampleSeen = true;
+ }
+ 
++#if USE(SUMMIT)
++void webkitMediaStreamSrcSetRecordingPausedSummit(WebKitMediaStreamSrc* self, bool isPaused)
++{
++    if (!isPaused)
++        self->priv->resumedAt = gst_util_get_timestamp();
++}
++
++// What a microphone delivers right after a pause was still heard during it.
++bool InternalSource::isFromBeforeResumeSummit()
++{
++    static constexpr GstClockTime microphoneDelay = 150 * GST_MSECOND; // Up to 115 ms were measured.
++
++    auto parent = m_parent.get();
++    if (!parent)
++        return false;
++    GstClockTime resumedAt = WEBKIT_MEDIA_STREAM_SRC_CAST(parent.get())->priv->resumedAt;
++    return GST_CLOCK_TIME_IS_VALID(resumedAt) && gst_util_get_timestamp() < resumedAt + microphoneDelay;
++}
++#endif
++
+ bool InternalSource::receivedAudioSampleBeforeVideo()
+ {
+     auto parent = m_parent.get();
+@@ -768,7 +889,11 @@ void WebKitMediaStreamObserver::activeStatusChanged()
      GST_DEBUG_OBJECT(element, "MediaStream active status changed to %s", boolForPrinting(isActive));
      if (isActive)
          return;
@@ -131533,7 +131627,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
  }
  
  static void webkitMediaStreamSrcCleanup(WebKitMediaStreamSrc* self, const RefPtr<InternalSource>& source)
-@@ -949,6 +1030,15 @@ static void webkitMediaStreamSrcDispose(GObject* object)
+@@ -949,6 +1074,15 @@ static void webkitMediaStreamSrcDispose(GObject* object)
      // This can be called from a thread with malloc restrictions and callOnMainThread implies a
      // malloc when creating the Function parameter.
      DisableMallocRestrictionsForCurrentThreadScope disableMallocRestrictions;
@@ -131549,7 +131643,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
      callOnMainThreadAndWait([self] {
          auto priv = self->priv;
  
-@@ -979,8 +1069,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -979,8 +1113,19 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      switch (transition) {
      case GST_STATE_CHANGE_READY_TO_PAUSED: {
          noPreroll = true;
@@ -131557,19 +131651,19 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
 +#endif
-+        break;
-+    }
+         break;
+     }
 +#if USE(SUMMIT)
 +    case GST_STATE_CHANGE_PLAYING_TO_PAUSED: {
 +        auto locker = GstObjectLocker(self);
 +        self->priv->isPaused = true;
-         break;
-     }
++        break;
++    }
 +#endif
      default:
          break;
      }
-@@ -992,8 +1093,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
+@@ -992,8 +1137,30 @@ static GstStateChangeReturn webkitMediaStreamSrcChangeState(GstElement* element,
      }
  
      switch (transition) {
@@ -131600,7 +131694,7 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
          gst_flow_combiner_reset(self->priv->flowCombiner.get());
          break;
      }
-@@ -1124,6 +1247,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
+@@ -1124,6 +1291,37 @@ static void webkitMediaStreamSrcEnsureStreamCollectionPosted(WebKitMediaStreamSr
      GST_DEBUG_OBJECT(self, "Stream collection posted");
  }
  
@@ -131638,6 +131732,19 @@ index 205a281fbb6f6a857f79404db47600657f19fcc8..9656179767119ac60c3ee2f06afd89c8
  void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc* self, MediaStreamTrackPrivate* track, bool consumerIsVideoPlayer)
  {
      ASCIILiteral sourceType;
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h
+index d95d127fed4956bc1d7b0e2927d57e3050b6b54b..56a3fa4fc438d261b4598b786651f7e19c39b32d 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerMediaStreamSource.h
+@@ -57,5 +57,8 @@ void webkitMediaStreamSrcAddTrack(WebKitMediaStreamSrc*, WebCore::MediaStreamTra
+ void webkitMediaStreamSrcConfigureAudioTracks(WebKitMediaStreamSrc*, float volume, bool isMuted, bool isPlaying);
+ bool webkitMediaStreamSrcSignalEndOfStream(WebKitMediaStreamSrc*);
+ bool webkitMediaStreamSrcHasPrerolled(WebKitMediaStreamSrc*);
++#if USE(SUMMIT)
++void webkitMediaStreamSrcSetRecordingPausedSummit(WebKitMediaStreamSrc*, bool isPaused);
++#endif
+ 
+ #endif // ENABLE(VIDEO) && ENABLE(MEDIA_STREAM) && USE(GSTREAMER)
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8ac2e1323 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
