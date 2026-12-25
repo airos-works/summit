@@ -52,6 +52,17 @@ persistent licenses, or commercial streaming-service certification. Those
 key systems and unsupported configurations are rejected. Keys remain in
 memory and are removed when their temporary session closes or is removed.
 
+**What pages are told, as a test.** `tests/fixtures/protected-media.html` asks
+both ways, `requestMediaKeySystemAccess()` and `decodingInfo()`, and wants them
+to agree. Serve `tests/fixtures` over http and open the page from `localhost`,
+and once from the computer's own address for a page that is not secure. `?has=`
+with a list names the key systems there must be. On GNOME (25 December, the page
+script's stand-in) every key system is a clear no. Of 32 rows 7 are wrong, and 1
+of 4 on the page that is not secure: a worker and a page without https are told
+that protected video can be decoded, five faulty questions get an answer instead
+of a `TypeError`, and a frame without permission gets `NotSupportedError` instead
+of `SecurityError`. No engine with a key system has run it yet.
+
 ## Windows (#608)
 
 Summit for Windows is built without EME (`ENABLE_ENCRYPTED_MEDIA` keeps
