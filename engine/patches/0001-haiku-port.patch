@@ -17268,6 +17268,45 @@ index 5cf496c26ec279e803f5722cd4b0f68f44d4eb68..11141eabfa2ba634d70403e584f95cc8
  #endif
      bool m_isInitialized { false };
  };
+diff --git a/Source/WebCore/Modules/compression/CompressionStream.js b/Source/WebCore/Modules/compression/CompressionStream.js
+index 8ab18361fea43c82e5cd68030d3df450d86101a5..2d7cd97271ad97b677de3459119714d8a8456a79 100644
+--- a/Source/WebCore/Modules/compression/CompressionStream.js
++++ b/Source/WebCore/Modules/compression/CompressionStream.js
+@@ -32,6 +32,12 @@ function initializeCompressionStream(format)
+     if (arguments.length < 1)
+         @throwTypeError(errorMessage);
+ 
++#if USE(SUMMIT)
++    // Web IDL matches CompressionFormat exactly. Keep these indices in
++    // sync with Formats.h and avoid calling mutable prototype methods.
++    const name = @toString(arguments[0]);
++    const index = name === "brotli" ? 0 : name === "gzip" ? 1 : name === "deflate" ? 2 : name === "deflate-raw" ? 3 : -1;
++#else
+     const algorithms = ['brotli', 'gzip', 'deflate', 'deflate-raw'];
+     const lowercaseFormat = @toString(arguments[0]).toLowerCase();
+     const findAlgorithm = (element) => element === lowercaseFormat;
+@@ -39,6 +45,7 @@ function initializeCompressionStream(format)
+     // Pass the index to our new CompressionStreamEncoder, so we do not need to reparse the string.
+     // We need to ensure that the Formats.h and this file stay in sync.
+     const index = algorithms.findIndex(findAlgorithm);
++#endif
+ 
+     if (index === -1)
+         @throwTypeError(errorMessage);
+@@ -48,8 +55,13 @@ function initializeCompressionStream(format)
+         return @promiseResolve(@Promise, @undefined);
+     };
+     const transformAlgorithm = (chunk) => {
++#if USE(SUMMIT)
++        // The private binding converts BufferSource, including views from
++        // another realm, without reading a user-defined buffer property.
++#else
+         if (!@isObject(chunk) || (!(chunk instanceof @ArrayBuffer) && !(chunk.buffer instanceof @ArrayBuffer)))
+             return @promiseReject(@Promise, @makeTypeError("Invalid type should be ArrayBuffer"));
++#endif
+ 
+         try {
+             const encoder = @getByIdDirectPrivate(this, "CompressionStreamEncoder");
 diff --git a/Source/WebCore/Modules/compression/CompressionStreamEncoder.cpp b/Source/WebCore/Modules/compression/CompressionStreamEncoder.cpp
 index 7062e76dd0d7ac75a57c323e38c56aa2a8927abb..537ab558437d4c4b5f86e6e536e37ecd959c37b1 100644
 --- a/Source/WebCore/Modules/compression/CompressionStreamEncoder.cpp
@@ -17295,6 +17334,45 @@ index 8dbdefbfdb5b434236a89b6f84447dec8c6c62d5..3e911596026729934726912db8fd1458
          if (format == Formats::CompressionFormat::Brotli)
              return Exception { ExceptionCode::NotSupportedError, "Unsupported algorithm"_s };
  #endif
+diff --git a/Source/WebCore/Modules/compression/DecompressionStream.js b/Source/WebCore/Modules/compression/DecompressionStream.js
+index e088a2aad54b75dc1896c3c65ee7f31143a90049..87f44d4efb72a795ad8c9fd11cbbe0f6e0f3adf9 100644
+--- a/Source/WebCore/Modules/compression/DecompressionStream.js
++++ b/Source/WebCore/Modules/compression/DecompressionStream.js
+@@ -32,6 +32,12 @@ function initializeDecompressionStream(format)
+     if (arguments.length < 1)
+         @throwTypeError(errorMessage);
+ 
++#if USE(SUMMIT)
++    // Web IDL matches CompressionFormat exactly. Keep these indices in
++    // sync with Formats.h and avoid calling mutable prototype methods.
++    const name = @toString(arguments[0]);
++    const index = name === "brotli" ? 0 : name === "gzip" ? 1 : name === "deflate" ? 2 : name === "deflate-raw" ? 3 : -1;
++#else
+     const algorithms = ['brotli', 'gzip', 'deflate', 'deflate-raw'];
+     const lowercaseFormat = @toString(arguments[0]).toLowerCase();
+     const findAlgorithm = (element) => element === lowercaseFormat;
+@@ -39,6 +45,7 @@ function initializeDecompressionStream(format)
+     // Pass the index to our new DecompressionStreamDecoder, so we do not need to reparse the string.
+     // We need to ensure that the Formats.h and this file stay in sync.
+     const index = algorithms.findIndex(findAlgorithm);
++#endif
+ 
+     if (index === -1)
+         @throwTypeError(errorMessage);
+@@ -48,8 +55,13 @@ function initializeDecompressionStream(format)
+         return @promiseResolve(@Promise, @undefined);
+     };
+     const transformAlgorithm = (chunk) => {
++#if USE(SUMMIT)
++        // The private binding converts BufferSource, including views from
++        // another realm, without reading a user-defined buffer property.
++#else
+         if (!@isObject(chunk) || (!(chunk instanceof @ArrayBuffer) && !(chunk.buffer instanceof @ArrayBuffer)))
+             return @promiseReject(@Promise, @makeTypeError("Invalid type should be ArrayBuffer"));
++#endif
+ 
+         try {
+             const decoder = @getByIdDirectPrivate(this, "DecompressionStreamDecoder");
 diff --git a/Source/WebCore/Modules/compression/DecompressionStreamDecoder.cpp b/Source/WebCore/Modules/compression/DecompressionStreamDecoder.cpp
 index a98afd3fde73afc1fbe1e0fe6dbaacf82d8a345e..7d84cfdb239a15ddd9df5936004a7f0ef7d3bdc7 100644
 --- a/Source/WebCore/Modules/compression/DecompressionStreamDecoder.cpp

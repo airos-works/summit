@@ -1,0 +1,63 @@
+<!doctype html>
+<title>Testing compression stream conversions</title>
+<iframe></iframe>
+<script>
+async function run() {
+    for (const Constructor of [CompressionStream, DecompressionStream]) {
+        for (const value of ["GZip", "DEFLATE", "Deflate-Raw", "Brotli", " gzip", "br"]) {
+            try {
+                new Constructor(value);
+                throw new Error("Accepted " + value);
+            } catch (error) {
+                if (!(error instanceof TypeError))
+                    throw error;
+            }
+        }
+        let calls = 0;
+        new Constructor({ toString() { ++calls; return "gzip"; } });
+        if (calls !== 1)
+            throw new Error("Converted the format " + calls + " times");
+        const sentinel = new Error("Conversion failed");
+        try {
+            new Constructor({ toString() { throw sentinel; } });
+            throw new Error("Lost the conversion error");
+        } catch (error) {
+            if (error !== sentinel)
+                throw error;
+        }
+        let accessed = false;
+        const invalid = { get buffer() { accessed = true; return new ArrayBuffer(1); } };
+        try {
+            await process(invalid, new Constructor("gzip"));
+            throw new Error("Accepted a plain object");
+        } catch (error) {
+            if (!(error instanceof TypeError) || accessed)
+                throw new Error("Invalid chunk conversion " + error);
+        }
+    }
+
+    const other = frames[0];
+    const bytes = new other.Uint8Array([1, 2, 3, 4]);
+    Object.defineProperty(bytes, "buffer", { get() { throw new Error("Observed buffer"); } });
+    for (const [input, expected] of [
+        [bytes, "1,2,3,4"],
+        [new other.Uint8Array([5, 6]).buffer, "5,6"],
+        [new other.DataView(new other.Uint8Array([7, 8, 9, 10]).buffer, 1, 2), "8,9"],
+    ]) {
+        const compressed = await process(input, new CompressionStream("gzip"));
+        const otherBytes = new other.Uint8Array(compressed.byteLength + 2);
+        otherBytes.set(new Uint8Array(compressed), 1);
+        const decompressed = await process(otherBytes.subarray(1, -1), new DecompressionStream("gzip"));
+        if (new Uint8Array(decompressed).join() !== expected)
+            throw new Error("Wrong byte range for " + expected);
+    }
+}
+function process(input, transform) {
+    const source = new ReadableStream({ start(controller) {
+        controller.enqueue(input);
+        controller.close();
+    } });
+    return new Response(source.pipeThrough(transform)).arrayBuffer();
+}
+run().then(() => document.title = "PASS", error => document.title = "FAIL " + error);
+</script>
