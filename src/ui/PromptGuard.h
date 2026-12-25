@@ -19,6 +19,33 @@ constexpr bigtime_t kPromptInputDelay = 700000;
 constexpr uint32 kPromptArm = 'pgar';
 constexpr uint32 kPromptOwner = 'pgow';
 constexpr uint32 kPromptWatch = 'pgwt';
+constexpr uint32 kPromptPlace = 'pgpl';
+
+// Puts a prompt at the top left of the asking page's view (under the
+// address field, as Chrome's and Firefox's are), floating over that window
+// only. B_WOULD_BLOCK: the browser window was too busy to be asked.
+inline status_t PlacePrompt(BWindow* prompt, const BMessenger& view)
+{
+    BLooper* looper = nullptr;
+    auto* target = dynamic_cast<BView*>(view.Target(&looper));
+    auto* owner = dynamic_cast<BWindow*>(looper);
+    if (!owner) return B_BAD_VALUE;
+    const status_t locked = owner->LockWithTimeout(100000);
+    if (locked != B_OK) return locked == B_TIMED_OUT || locked == B_WOULD_BLOCK ? B_WOULD_BLOCK : B_BAD_VALUE;
+    BRect frame = owner->Frame();
+    if (target && target->Window() == owner) frame = target->ConvertToScreen(target->Bounds());
+    prompt->Lock();
+    prompt->SetFeel(B_FLOATING_SUBSET_WINDOW_FEEL);
+    prompt->AddToSubset(owner);
+    prompt->ResizeToPreferred();
+    prompt->MoveTo(frame.left + 24, frame.top + 8);
+    BMessage watch(kPromptOwner);
+    watch.AddMessenger("owner", BMessenger(owner));
+    prompt->PostMessage(&watch);
+    prompt->Unlock();
+    owner->Unlock();
+    return B_OK;
+}
 
 // The buttons of a guarded window: disabled until kPromptArm with the
 // current serial arrives.
@@ -53,6 +80,21 @@ public:
             message->FindMessenger("owner", &fOwner);
             BMessage watch(kPromptWatch);
             fWatch = std::make_unique<BMessageRunner>(BMessenger(window), &watch, 100000);
+            return true;
+        }
+        case kPromptPlace: {
+            // AnchorPrompt found the browser window busy.
+            BMessenger view;
+            if (message->FindMessenger("view", &view) != B_OK) return true;
+            const status_t placed = PlacePrompt(window, view);
+            // It moved, perhaps to under the pointer.
+            if (placed == B_OK) Disarm(window, true);
+            const int32 tries = message->GetInt32("tries", 0);
+            if (placed != B_WOULD_BLOCK || tries >= 100) return true;
+            BMessage again(kPromptPlace);
+            again.AddMessenger("view", view);
+            again.AddInt32("tries", tries + 1);
+            BMessageRunner::StartSending(BMessenger(window), &again, 100000, 1);
             return true;
         }
         case kPromptWatch: {
@@ -113,26 +155,17 @@ private:
     PromptGuard fGuard;
 };
 
-// Puts a prompt at the top left of the asking page's view (under the
-// address field, as Chrome's and Firefox's are), floating over that window
-// only. view: the page's BWebKitView messenger.
+// Places the prompt over the asking page. view: the page's BWebKitView
+// messenger. While the browser window is too busy to answer, the prompt is in
+// the middle of the screen, and moves as soon as it can (PromptGuard).
 inline void AnchorPrompt(BWindow* prompt, BMessenger view)
 {
-    BLooper* looper = nullptr;
-    auto* target = dynamic_cast<BView*>(view.Target(&looper));
-    auto* owner = dynamic_cast<BWindow*>(looper);
-    if (!owner || owner->LockWithTimeout(100000) != B_OK) return;
-    BRect frame = owner->Frame();
-    if (target && target->Window() == owner) frame = target->ConvertToScreen(target->Bounds());
+    if (PlacePrompt(prompt, view) != B_WOULD_BLOCK) return;
     prompt->Lock();
-    prompt->SetFeel(B_FLOATING_SUBSET_WINDOW_FEEL);
-    prompt->AddToSubset(owner);
-    prompt->ResizeToPreferred();
-    prompt->MoveTo(frame.left + 24, frame.top + 8);
-    BMessage watch(kPromptOwner);
-    watch.AddMessenger("owner", BMessenger(owner));
-    prompt->PostMessage(&watch);
+    prompt->CenterOnScreen();
+    BMessage place(kPromptPlace);
+    place.AddMessenger("view", view);
+    prompt->PostMessage(&place);
     prompt->Unlock();
-    owner->Unlock();
 }
 }
