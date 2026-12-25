@@ -2,6 +2,7 @@
 #include "core/TabStrip.h"
 #include "ItemAccess.h"
 #include <Button.h>
+#include <GroupView.h>
 #include <Message.h>
 #include <Messenger.h>
 #include <PopUpMenu.h>
@@ -87,6 +88,12 @@ ChromeColors ChromeColorsFor(bool privateBrowsing, bool tor = false);
 // The toolbar's icons at the plain font's size: 20 points at 12, in steps of
 // four, which are whole pixels at every scale of the screen.
 float ToolIconSize();
+// What is over the tabs of a sidebar (#1036), with the sidebar's edge.
+class SidebarTop final : public BGroupView {
+public:
+    explicit SidebarTop(const char* name) : BGroupView(name, B_VERTICAL, 0) { SetFlags(Flags() | B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE); }
+    void Draw(BRect update) override;
+};
 class ToolButton : public BButton {
 public:
     ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message);
@@ -385,6 +392,8 @@ public:
     void SetVertical(bool, bool collapsed = false);
     // The expanded sidebar's width in points at 100 % (0: the default).
     void SetSidebarWidth(int points);
+    // The sidebar is no narrower than this, in pixels (0: than its own least).
+    void SetMinimumWidth(float width);
     // The bookmarks bar's folder for the sidebar (null: no bookmarks there).
     void SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar);
     // The window's current menu-cancel flag, for the bookmark folders' menus.
@@ -441,7 +450,8 @@ private:
     // The expanded sidebar: its width, its narrowest and widest, and the
     // width under which a dragged edge collapses it.
     float SidebarWidth() const;
-    float MinimumSidebarWidth() const { return std::ceil(150 * Scale()); }
+    float MinimumSidebarWidth() const { return std::max(std::ceil(150 * Scale()), fMinimumWidth); }
+    float fMinimumWidth = 0;
     float MaximumSidebarWidth() const { return std::ceil(480 * Scale()); }
     float CollapseWidth() const { return std::ceil(120 * Scale()); }
     int fSidebarPoints = 0;

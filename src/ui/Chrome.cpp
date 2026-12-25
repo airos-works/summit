@@ -144,6 +144,12 @@ static BSize ToolButtonSize()
 }
 float ToolIconSize() { return 4 * std::round(5 * FontScale()); }
 
+void SidebarTop::Draw(BRect)
+{
+    // The line that TabStripView draws at its own edge.
+    SetHighColor(Mix(ThemeColorFor(this, "tab_background_text", ChromeColorsFor(this).text), ViewColor(), 0.82f));
+    StrokeLine(Bounds().RightTop(), Bounds().RightBottom());
+}
 ToolButton::ToolButton(const char* name, const char* tooltip, Icon icon, uint32 message)
     : BButton(name, "", new BMessage(message)), fIcon(icon)
 {
@@ -1003,6 +1009,12 @@ void TabStripView::SetSidebarWidth(int points)
     // Not while its edge is dragged: the drag's own width is the newer one.
     if (points == fSidebarPoints || fResizing) return;
     fSidebarPoints = points;
+    if (fVertical && !fCollapsed) InvalidateLayout();
+}
+void TabStripView::SetMinimumWidth(float width)
+{
+    if (width == fMinimumWidth) return;
+    fMinimumWidth = width;
     if (fVertical && !fCollapsed) InvalidateLayout();
 }
 void TabStripView::SetSidebarBookmarks(std::shared_ptr<const BookmarkButton> bar)

@@ -153,6 +153,33 @@ working like Firefox's address bar:
   focus; `BrowserWindow::AddressModified()` drives both from the field's
   modification messages.
 
+### In the sidebar (#1036)
+
+*Show the address field in the sidebar* (Settings › General; off at first,
+`addressInSidebar` in the profile) puts the field over the tabs while the
+vertical tabs are shown and not collapsed, with Back, Forward, Reload, the
+bookmark and the downloads button above it. Only the menu bar is then above
+the page. Every other button keeps a place:
+
+- The shield, the lock or the warning sign, and the camera, microphone and
+  screen icons stay in the field. In a narrow field the site's own part of
+  the address stays in view, as in the toolbar (#434).
+- Reader, Translate, the feed and the .onion button, the zoom, the VPN
+  button, page actions and the badges of a profile or a private window are in
+  a line under the field, while they apply.
+- Extensions' buttons have the next line, those that do not fit its menu.
+- Home and Page tweaks are not shown: they are in the View menu.
+
+The sidebar's edge stops where the buttons need the room.
+
+With the tabs in a row, with the sidebar collapsed, in Focus Mode, in small
+windows and in the mobile view all of it is in the toolbar as ever. Moving it
+keeps what is being typed. Command+L and F6 reach it in both places, in
+Compact Mode with the sidebar sliding in, where the top edge brings the menu
+bar alone. *Hide the toolbar while scrolling down* does nothing then. The
+suggestions under the field are wider than a narrow sidebar
+(`BrowserWindow::PlaceAddress()`).
+
 ## Reload and Stop while a page loads (#812, #813, #821)
 
 Reload (Command-R, View › Reload) always reloads. While an address the user

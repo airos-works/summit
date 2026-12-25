@@ -121,7 +121,7 @@ bool BrowserWindow::PageToolMessage(Tab* tab, const std::string& name, const BMe
     }
     if (name == scrollchrome::kHandlerName) {
         if (token) BWebKitView::ReplyToScriptMessage(token, "");
-        if (!tab || tab->id != fSelected || !fScrollHides || fMobile || fPopup || fFullScreenTab || !fWebApp.empty() || fCompact || fFocus) return true;
+        if (!tab || tab->id != fSelected || !fScrollHides || fMobile || fPopup || fFullScreenTab || !fWebApp.empty() || fCompact || fFocus || AddressInSidebar()) return true;
         const auto position = scrollchrome::ParseMessage(body);
         if (!position) return true;
         if (!fScrollToolbar.Hidden()) fScrollToolbar.SetHeight(fToolbar->Bounds().Height() + 1);

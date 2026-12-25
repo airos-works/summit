@@ -734,6 +734,25 @@ public:
         fOffTheRecordShown = visible;
         SetButtonVisible(fOffTheRecord, visible && !fMobile);
     }
+    // In the sidebar (#1036) the buttons for what a page offers are in a line
+    // under the field: beside the text they would leave no room for the site.
+    // The shield, the lock and the capture icons stay.
+    void LendPageButtons(BGroupLayout* line)
+    {
+        for (auto* button : { fReader, fTranslate, fFeed, fOnionLocation }) {
+            button->RemoveSelf();
+            line->AddView(line->CountItems() - 1, button, 0);
+        }
+        InvalidateLayout();
+    }
+    void TakePageButtons()
+    {
+        for (auto* button : { fReader, fTranslate, fFeed, fOnionLocation }) {
+            button->RemoveSelf();
+            AddChild(button);
+        }
+        InvalidateLayout();
+    }
     ToolButton* TranslateButton() const { return fTranslate; }
     ToolButton* FeedButton() const { return fFeed; }
     void SetOnionLocation(bool visible, const char* tip)
@@ -1136,7 +1155,7 @@ private:
     AddressEnterFilter* fFilter;
     AddressPasteFilter* fPasteFilter;
 #if SUMMIT_MODERN_WEBKIT
-    static bool HasButton(BView* button) { return button && !button->IsHidden(button); }
+    bool HasButton(BView* button) const { return button && button->Parent() == this && !button->IsHidden(button); }
     SiteSearchChip* fSiteSearch = nullptr;
     RemoteControlIcon* fRemoteControl = nullptr;
     ToolButton* fOffTheRecord = nullptr;
@@ -1613,6 +1632,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         return std::make_tuple(profile.showBookmarksBar, profile.interfaceStyle, profile.verticalTabs, profile.verticalTabsCollapsed);
     });
     fVerticalTabsWidth = fShared->Read([](const Profile& profile) { return profile.verticalTabsWidth; });
+    fAddressInSidebar = fShared->Read([](const Profile& profile) { return profile.addressInSidebar; });
     // A private window shows icons it already knows but writes none.
     fFavicons = std::make_unique<FaviconCache>(fShared->Path().parent_path() / "Favicons", !fPrivate);
 #if SUMMIT_MODERN_WEBKIT
@@ -1952,7 +1972,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     menu->AddItem(fWindowMenu);
 
     fToolbar = new BGroupView(B_HORIZONTAL, 4);
-    auto* homeButton = new ToolButton("home", "Home", Icon::Home, kHome);
+    auto* homeButton = fHomeButton = new ToolButton("home", "Home", Icon::Home, kHome);
     fBack = new ToolButton("back", "Back", Icon::Back, kBack);
     fForward = new ToolButton("forward", "Forward", Icon::Forward, kForward);
 #if SUMMIT_MODERN_WEBKIT
@@ -2004,6 +2024,18 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fMediaButton->Hide();
     fLiveFolders = new LiveFoldersView(fShared, [this] { return OrdinaryPage(); });
     static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(1, fLiveFolders, 0);
+    fAddressRow = new SidebarTop("address-row");
+    fAddressRow->GroupLayout()->SetInsets(Scaled(4), Scaled(4), Scaled(4), Scaled(4));
+    fAddressExtras = new BGroupView("address-extras", B_HORIZONTAL, Scaled(3));
+    fExtensionRow = new BGroupView("address-extensions", B_HORIZONTAL, 0);
+    for (auto* line : {fAddressExtras, fExtensionRow}) {
+        // Cut off, rather than making the sidebar wider.
+        line->SetExplicitMinSize(BSize(0, B_SIZE_UNSET));
+        line->GroupLayout()->AddItem(BSpaceLayoutItem::CreateGlue());
+        fAddressRow->GroupLayout()->AddView(line, 0);
+    }
+    static_cast<BGroupLayout*>(fTabRow->GetLayout())->AddView(0, fAddressRow, 0);
+    fAddressRow->Hide();
     fBookmarksRow = actionRow("bookmarks-row", fBookmarksBar, fBookmarkActions);
 #else
     fTabRow = fTabStrip;
@@ -2221,7 +2253,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         // Views that Summit does not draw itself take the private colours too.
         const auto colors = ChromeColorsFor(true, fTor);
         const rgb_color panel = colors.panel;
-        for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, statusLine, fStatus, fStatusProgress}) {
+        for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, fAddressRow, fAddressExtras, fExtensionRow, statusLine, fStatus, fStatusProgress}) {
             view->SetViewColor(panel);
             view->SetLowColor(panel);
         }
@@ -6052,13 +6084,17 @@ void BrowserWindow::ApplyExtensionColors()
         view->Invalidate();
         for (int32 i = 0; i < view->CountChildren(); ++i) view->ChildAt(i)->Invalidate();
     };
-    for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, fBookmarksRow, fBookmarksBar, fPageActions, fExtensionActions, fBookmarkActions})
+    // In the sidebar the toolbar's parts are on the tabs' ground (#1036).
+    const char* bar = AddressInSidebar() ? "frame" : "toolbar";
+    for (BView* view : std::initializer_list<BView*>{fToolbar, fAddress, fPageActions, fExtensionActions})
+        tint(view, bar);
+    for (BView* view : std::initializer_list<BView*>{fBookmarksRow, fBookmarksBar, fBookmarkActions})
         tint(view, "toolbar");
-    for (BView* view : std::initializer_list<BView*>{fTabRow, fTabActions, fTabStrip})
+    for (BView* view : std::initializer_list<BView*>{fTabRow, fAddressRow, fAddressExtras, fExtensionRow, fTabActions, fTabStrip})
         tint(view, "frame");
     for (int32 i = 0; i < fToolbar->CountChildren(); ++i) {
         auto* child = fToolbar->ChildAt(i);
-        if (child->Name() && !std::strcmp(child->Name(), "toolbar-glue")) tint(child, "toolbar");
+        if (child->Name() && !std::strcmp(child->Name(), "toolbar-glue")) tint(child, bar);
     }
     static_cast<AddressControl*>(fAddress)->ApplyMobileColors();
 }
@@ -6474,6 +6510,12 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
             if (!fMobile) UpdateTabSidebar();
 #endif
         }
+#if SUMMIT_MODERN_WEBKIT
+        if (const bool wanted = fShared->Read([](const Profile& profile) { return profile.addressInSidebar; }); wanted != fAddressInSidebar) {
+            fAddressInSidebar = wanted;
+            PlaceAddress();
+        }
+#endif
 #if SUMMIT_MODERN_WEBKIT
         SetUpVpnButton();
         // Spaces added, renamed, deleted here, in another window or by Sync (#629).
@@ -7078,6 +7120,8 @@ void BrowserWindow::ApplyInterfaceStyle()
     fVerticalTabsItem->SetEnabled(!fPopup && fWebApp.empty());
     fVerticalTabsItem->SetMarked(vertical);
     UpdateTabSidebar();
+    // Arranged in the toolbar, then moved again.
+    PlaceAddress(false);
     static_cast<BGroupView*>(fTabRow)->GroupLayout()->SetOrientation(vertical ? B_VERTICAL : B_HORIZONTAL);
     if (vertical) {
         fTabSplit->AddChild(0, fTabRow, 0.23f);
@@ -7120,6 +7164,9 @@ void BrowserWindow::ApplyInterfaceStyle()
     fAddress->TextView()->SetAlignment(haiku ? B_ALIGN_LEFT : B_ALIGN_CENTER);
     toolbar->SetInsets(Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7), Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7));
     toolbar->SetSpacing(Scaled(haiku ? 3 : 4));
+#if SUMMIT_MODERN_WEBKIT
+    PlaceAddress();
+#endif
     show(fProgress, !haiku);
     for (BView* view : std::initializer_list<BView*>{fToolbar, fTabStrip, fBookmarksBar, fProgress})
         view->Invalidate();
@@ -7305,8 +7352,107 @@ void BrowserWindow::UpdateTabSidebar()
     fTabStrip->SetSidebarBookmarks(vertical && fBookmarksBarVisible ? fBookmarksBar->Bookmarks() : nullptr);
     UpdateBookmarksRow();
     PlaceLiveFolders();
+    PlaceAddress();
     // The bookmarks toolbar's extension buttons move to the sidebar and back.
     if (changed && fExtensionActionRevision) RefreshExtensionActions();
+}
+#endif
+#if SUMMIT_MODERN_WEBKIT
+bool BrowserWindow::AddressInSidebar() const
+{
+    return fAddressRow && fAddress->Parent() == fAddressRow;
+}
+void BrowserWindow::PlaceAddress(bool allowed)
+{
+    if (fMobile || !fAddressRow) return;
+    const bool sidebar = allowed && fAddressInSidebar && fTabSidebar && !fVerticalTabsCollapsed && !fFocus && !fSmall;
+    if (sidebar == AddressInSidebar()) return;
+    ChromeLift lift(*this);
+    // What is being typed goes along.
+    auto* text = fAddress->TextView();
+    const bool focused = text->IsFocus();
+    int32 from = 0, to = 0;
+    text->GetSelection(&from, &to);
+    HideSuggestions();
+    auto* toolbar = fToolbar->GroupLayout();
+    auto* rows = fAddressRow->GroupLayout();
+    const bool haiku = fInterfaceStyle == "haiku";
+    BView* firstGlue = nullptr;
+    BView* lastGlue = nullptr;
+    for (int32 i = 0; i < fToolbar->CountChildren(); ++i)
+        if (auto* child = fToolbar->ChildAt(i); child->Name() && !std::strcmp(child->Name(), "toolbar-glue"))
+            (firstGlue ? lastGlue : firstGlue) = child;
+    // IsHidden(view): the window itself is still hidden while it is built.
+    auto show = [](BView* view, bool visible) {
+        if (view && visible == view->IsHidden(view)) visible ? view->Show() : view->Hide();
+    };
+    if (sidebar) {
+        // The toolbar that went with the scrolling has nowhere to go here.
+        fScrollToolbar.Show();
+        fToolbarOrder.clear();
+        for (int32 i = 0; i < toolbar->CountItems(); ++i)
+            if (auto* view = toolbar->ItemAt(i)->View()) fToolbarOrder.push_back({view, toolbar->ItemWeight(i)});
+        fToolbar->RemoveSelf();
+        fAddress->RemoveSelf();
+        // What a page offers, buttons that come and go, and what names the
+        // window have a line under the field, extensions' buttons the next
+        // one: the sidebar can be too narrow for all of them side by side.
+        auto* extras = fAddressExtras->GroupLayout();
+        static_cast<AddressControl*>(fAddress)->LendPageButtons(extras);
+        for (int32 i = 0; i < fToolbar->CountChildren();) {
+            auto* child = fToolbar->ChildAt(i);
+            const bool stays = child == fBack || child == fForward || child == fReload || child == firstGlue || child == lastGlue
+                || child == fBookmarkButton || child == fDownloadsButton || child == fHomeButton || child == fTweaksButton;
+            if (stays) { ++i; continue; }
+            child->RemoveSelf();
+            // Before the glue at the end.
+            if (child == fExtensionActions) fExtensionRow->GroupLayout()->AddView(0, child, 0);
+            else extras->AddView(extras->CountItems() - 1, child, 0);
+        }
+        // Again in the order they are seen in, which is Tab's.
+        for (const auto& part : fToolbarOrder) {
+            if (part.view->Parent() != fToolbar) continue;
+            part.view->RemoveSelf();
+            toolbar->AddView(part.view, part.weight);
+        }
+        fAddressExtras->RemoveSelf();
+        fExtensionRow->RemoveSelf();
+        for (BView* line : std::initializer_list<BView*>{fToolbar, fAddress, fAddressExtras, fExtensionRow}) rows->AddView(line, 0);
+        // The View menu has these two.
+        show(fHomeButton, false);
+        show(fTweaksButton, false);
+        show(firstGlue, false);
+        show(lastGlue, true);
+        toolbar->SetInsets(0, 0, 0, Scaled(4));
+        fAddress->SetExplicitMinSize(BSize(Scaled(80), Scaled(30)));
+        fAddress->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+        fAddress->TextView()->SetAlignment(B_ALIGN_LEFT);
+    } else {
+        fToolbar->RemoveSelf();
+        fAddress->RemoveSelf();
+        for (const auto& part : fToolbarOrder) part.view->RemoveSelf();
+        for (const auto& part : fToolbarOrder) toolbar->AddView(part.view, part.weight);
+        fToolbarOrder.clear();
+        static_cast<AddressControl*>(fAddress)->TakePageButtons();
+        // Above the bookmarks bar, in both looks.
+        fLayout->AddView(fLayout->IndexOfView(fBookmarksRow), fToolbar);
+        show(fHomeButton, true);
+        show(fTweaksButton, true);
+        show(firstGlue, !haiku);
+        show(lastGlue, !haiku);
+        toolbar->SetInsets(Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7), Scaled(haiku ? 5 : 8), Scaled(haiku ? 4 : 7));
+        fAddress->SetExplicitMinSize(BSize(fPopup ? 120 : 240, Scaled(30)));
+        fAddress->SetExplicitMaxSize(BSize(haiku ? B_SIZE_UNLIMITED : Scaled(660), B_SIZE_UNSET));
+        fAddress->TextView()->SetAlignment(haiku ? B_ALIGN_LEFT : B_ALIGN_CENTER);
+    }
+    show(fAddressRow, sidebar);
+    // Its edge stops where the buttons need the room.
+    fTabStrip->SetMinimumWidth(sidebar ? fAddressRow->MinSize().Width() + 1 : 0);
+    ApplyExtensionColors();
+    if (focused) {
+        fAddress->MakeFocus();
+        text->Select(from, to);
+    }
 }
 #endif
 void BrowserWindow::UpdateBookmarksRow()
@@ -8980,8 +9126,8 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
         case kFocusAddress:
 #if SUMMIT_MODERN_WEBKIT
-            // Compact and Focus Mode: the toolbar comes for it (#630).
-            RevealChrome(true, false);
+            // Compact and Focus Mode: the toolbar or the sidebar comes for it (#630).
+            RevealChrome(!AddressInSidebar(), AddressInSidebar());
 #endif
             fAddress->MakeFocus();
             fAddress->TextView()->SelectAll();

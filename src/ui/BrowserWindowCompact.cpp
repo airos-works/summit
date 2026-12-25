@@ -92,6 +92,8 @@ void BrowserWindow::SetFocusMode(bool on)
         ChromeLift lift(*this);
         fFocus = on;
         fRevealTop = fRevealSide = false;
+        // Focus Mode has no sidebar for it (#1036).
+        PlaceAddress();
     }
     if (fFocusItem) fFocusItem->SetMarked(on);
     // A web app's windows open as its last one was (#630).
@@ -130,7 +132,8 @@ void BrowserWindow::ConcealChrome()
     std::vector<BView*> wanted;
     if (hides && !fRevealTop) {
         for (BView* view : {static_cast<BView*>(fDesktopMenu), static_cast<BView*>(fToolbar), fBookmarksRow, static_cast<BView*>(fProgress)})
-            wanted.push_back(view);
+            // In the sidebar the toolbar comes and goes with it (#1036).
+            if (view != fToolbar || !AddressInSidebar()) wanted.push_back(view);
         if (!sidebar) wanted.push_back(fTabRow);
     }
     // Gone while the page is scrolled down (#732).
@@ -212,12 +215,12 @@ bool BrowserWindow::FocusNextPane(bool back)
         return concealed ? view->IsHidden(view) == (view == row) && !(fFocus && sidebar && row == fTabRow) : !view->IsHidden();
     };
     const auto bookmarks = fBookmarksBar->Bookmarks();
-    const bool panes[] = { reachable(fToolbar, fToolbar), reachable(fTabRow, fTabStrip),
+    const bool panes[] = { AddressInSidebar() ? reachable(fTabRow, fAddressRow) : reachable(fToolbar, fToolbar), reachable(fTabRow, fTabStrip),
         reachable(fBookmarksRow, fBookmarksBar) && bookmarks && !bookmarks->children.empty(), true };
     constexpr int kPanes = 4;
     int at = 3;
     for (BView* view = CurrentFocus(); view; view = view->Parent()) {
-        if (view == fToolbar) at = 0;
+        if (view == fToolbar || view == fAddressRow) at = 0;
         else if (view == fTabStrip) at = 1;
         else if (view == fBookmarksBar) at = 2;
     }
@@ -329,7 +332,7 @@ void BrowserWindow::ChromeTick()
     if (fRevealTop) {
         float bottom = bounds.top + kEdgeZone;
         for (BView* view : {static_cast<BView*>(fDesktopMenu), static_cast<BView*>(fToolbar), fBookmarksRow, static_cast<BView*>(fProgress), fTabRow})
-            if (view->Parent() != static_cast<BView*>(fTabSplit) && !view->IsHidden(view) && view->Window() == this)
+            if (view->Parent() != static_cast<BView*>(fTabSplit) && view->Parent() != fAddressRow && !view->IsHidden(view) && view->Window() == this)
                 bottom = std::max(bottom, view->ConvertToScreen(view->Bounds()).bottom - ConvertToScreen(BPoint(0, 0)).y);
         over |= where.y <= bottom;
     }

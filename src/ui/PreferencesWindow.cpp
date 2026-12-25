@@ -411,6 +411,14 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fHaikuStyle)
             .Add(fSafariStyle)
             .Add(fVerticalTabs)
+#if SUMMIT_MODERN_WEBKIT
+            .AddGroup(B_HORIZONTAL, 0).SetInsets(B_USE_BIG_INSETS, 0, 0, 0)
+                .Add(fAddressInSidebar = new ProfileCheckBox("address-in-sidebar", "Show the address field in the sidebar", state.profile,
+                    [](const Profile& profile) { return profile.addressInSidebar; },
+                    [](Profile& profile, bool on) { profile.addressInSidebar = on; }))
+                .AddGlue()
+            .End()
+#endif
             .Add(fWebsiteColors)
 #if SUMMIT_MODERN_WEBKIT
             .Add(new ProfileCheckBox("dark-pages", "Show light pages dark in the dark appearance", state.profile,
@@ -436,6 +444,10 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
             .Add(fUpdateInfo)
         .End()
         .AddGlue();
+#if SUMMIT_MODERN_WEBKIT
+    // It has a place there only with vertical tabs.
+    fAddressInSidebar->SetEnabled(state.verticalTabs);
+#endif
     auto* data = new BGroupView("History and data", B_VERTICAL, 10);
     BLayoutBuilder::Group<>(data)
         .SetInsets(18)
@@ -1397,6 +1409,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         case verticalTabsToggled: {
             BMessage changed(kPreferencesChanged);
             changed.AddBool("vertical_tabs", fVerticalTabs->Value() == B_CONTROL_ON);
+#if SUMMIT_MODERN_WEBKIT
+            fAddressInSidebar->SetEnabled(fVerticalTabs->Value() == B_CONTROL_ON);
+#endif
             fOwner.SendMessage(&changed);
             break;
         }
@@ -1599,8 +1614,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (bool website = false; message->FindBool("website_colors", &website) == B_OK)
                 fWebsiteColors->SetValue(website ? B_CONTROL_ON : B_CONTROL_OFF);
             bool vertical = false;
-            if (message->FindBool("vertical_tabs", &vertical) == B_OK)
+            if (message->FindBool("vertical_tabs", &vertical) == B_OK) {
                 fVerticalTabs->SetValue(vertical ? B_CONTROL_ON : B_CONTROL_OFF);
+#if SUMMIT_MODERN_WEBKIT
+                fAddressInSidebar->SetEnabled(vertical);
+#endif
+            }
             bool bar = false;
             if (message->FindBool("show_bookmarks_bar", &bar) == B_OK)
                 fBookmarksBar->SetValue(bar ? B_CONTROL_ON : B_CONTROL_OFF);

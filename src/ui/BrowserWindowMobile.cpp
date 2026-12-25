@@ -465,6 +465,14 @@ void BrowserWindow::SetMobileView(bool mobile)
     // Move the omnibox itself so its URL, selection and submit target survive.
     if (mobile) {
         fDesktopFrame = Frame();
+#if SUMMIT_MODERN_WEBKIT
+        // From the sidebar by way of the toolbar (#1036).
+        fMobile = false;
+        const bool inSidebar = std::exchange(fAddressInSidebar, false);
+        PlaceAddress();
+        fAddressInSidebar = inSidebar;
+        fMobile = true;
+#endif
         fAddressIndex = fToolbar->GroupLayout()->IndexOfView(fAddress);
         fToolbar->GroupLayout()->RemoveView(fAddress);
         SetAddressMobile(true);

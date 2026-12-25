@@ -2566,6 +2566,20 @@ private:
     // the bookmarks bar's bookmarks and extension buttons, the bar goes.
     bool fTabSidebar = false;
     void UpdateTabSidebar();
+    // The address field (#1036): in the toolbar, or, where the profile says
+    // so, over the tabs of an expanded sidebar with the toolbar itself, and
+    // nothing above the page but the menu bar. PlaceAddress moves them when
+    // that changed (false: to the toolbar's own place); Focus Mode, which has
+    // no sidebar, and the mobile view have them in the window's.
+    bool fAddressInSidebar = false;
+    BGroupView* fAddressRow = nullptr;
+    BGroupView* fAddressExtras = nullptr;
+    BGroupView* fExtensionRow = nullptr;
+    BButton* fHomeButton = nullptr;
+    struct ToolbarPart { BView* view; float weight; };
+    std::vector<ToolbarPart> fToolbarOrder;
+    bool AddressInSidebar() const;
+    void PlaceAddress(bool allowed = true);
     void UpdateBookmarksRow();
     BGroupLayout* fLayout = nullptr;
     void SetMobileView(bool mobile);

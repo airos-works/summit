@@ -1,4 +1,5 @@
 #include "AddressSuggestions.h"
+#include "FontSize.h"
 #include "core/AddressField.h"
 #include "Messages.h"
 #include <Bitmap.h>
@@ -327,7 +328,7 @@ void AddressSuggestions::Place(BRect field, std::vector<SuggestionRow> rows)
     view->SetRows(std::move(rows), fSelected);
     // Under the field, as wide as it, kept on the field's screen.
     BRect screen = BScreen(fOwner).Frame();
-    float width = std::max(field.Width(), 320.0f);
+    float width = std::max(field.Width(), Scaled(360));
     float left = std::clamp(field.left, screen.left, std::max(screen.left, screen.right - width));
     fWindow->MoveTo(left, field.bottom + 2);
     fWindow->ResizeTo(width, height);

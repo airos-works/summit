@@ -215,6 +215,7 @@ private:
     BStringView* fUpdateInfo;
     BCheckBox* fBookmarksBar;
     BCheckBox* fVerticalTabs;
+    BCheckBox* fAddressInSidebar = nullptr;
     BCheckBox* fVpnButton = nullptr;
     BCheckBox* fWebsiteColors = nullptr;
     BRadioButton* fHaikuStyle;
