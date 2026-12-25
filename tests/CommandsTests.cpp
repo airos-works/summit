@@ -130,6 +130,48 @@ int main(int argc, char** argv)
     Calc(std::string(200, '(') + "1" + std::string(200, ')'), std::nullopt);
     Expect(Evaluate("2*(3+4)") == 14.0, "Evaluate");
 
+    // The conversion provider accepts only complete requests with units on
+    // both sides. Keep bare numbers and ordinary searches out of this row.
+    auto convert = [](std::string_view text, std::optional<std::string> expected) {
+        const auto result = ConvertUnits(text);
+        Expect(result == expected, "ConvertUnits(" + std::string(text) + ") = " + result.value_or("(none)")
+            + ", expected " + expected.value_or("(none)"));
+    };
+    convert("5 km in miles", "3.10685596119 mi");
+    convert("  5 in in cm  ", "12.7 cm");
+    convert("12in to feet", "1 ft");
+    convert("1,000 mm → m", "1 m");
+    convert("1 nautical   mile\tTO\tkm", "1.852 km");
+    convert("= (2+3) mi -> km", "8.04672 km");
+    convert("1.e2 metres in kilometers", "0.1 km");
+    convert("2 LB in g", "907.18474 g");
+    convert("1 stone to ounces", "224 oz");
+    convert("90 min as h", "1.5 h");
+    convert("1 week in days", "7 d");
+    convert("60mph into km/h", "96.56064 km/h");
+    convert("1 kn in kph", "1.852 km/h");
+    convert("36 km/h in m/s", "10 m/s");
+    convert("100°C to f", "212 °F");
+    convert("0 Celsius in Kelvin", "273.15 K");
+    convert("273.15 K to °C", "0 °C");
+    convert("−40 °F→°C", "-40 °C");
+    convert("1 gallon in litres", "3.785411784 L");
+    convert("1 UK gal to L", "4.54609 L");
+    convert("2 fl oz to ml", "59.147059125 mL");
+    convert("1 cup in tbsp", "16 US tbsp");
+    convert("1 imperial pint in UK fl oz", "20 imp fl oz");
+    convert("1 GiB to MB", "1073.741824 MB");
+    convert("1 KB to bytes", "1000 B");
+    convert("8 Mb to MB", "1 MB");
+    convert("1MB=Mb", "8 Mb");
+    convert("1 Kib to B", "128 B");
+    convert("2 MiB to bits", "16777216 b");
+    for (const auto* invalid : { "5 kg in miles", "5 in miles", "in to cm", "0.5", "5 km", "5 km in", "kg in lb",
+             "5 km to miles today", "10 km in 2 hours", "60 min to h?", "1 mile to cm/s", "1 oz to fl oz",
+             "2* km to cm", "1/0 m to km", "1e308 km to mm", "12 kmtoin", "1.2.3 m to ft", "2 days to Christmas" })
+        convert(invalid, std::nullopt);
+    convert(std::string(250, '1') + "0 km in m", std::nullopt);
+
     // The scorer.
     Expect(commands::Score("reader view", "Reader View") == 1e6, "whole name");
     Expect(commands::Score("read", "Reader View") > 9e4, "start of the name");
@@ -173,6 +215,9 @@ int main(int argc, char** argv)
     Expect(commands::Suggest("2026-12-25", {}, {}, 0, 5, {}).empty(), "leave a date for search");
     rows = commands::Suggest("20% of 50", {}, {}, 0, 5, {});
     Expect(!rows.empty() && rows[0].kind == Suggestion::Kind::Calculator && rows[0].url == "10" && rows[0].title == "= 10", "percentage row");
+    rows = commands::Suggest("5 mi to km", {}, {}, 0, 5, {});
+    Expect(!rows.empty() && rows[0].kind == Suggestion::Kind::Calculator && rows[0].url == "8.04672 km"
+        && rows[0].title == "= 8.04672 km", "conversion row copies the unit");
 
     // Quick create.
     rows = commands::Suggest("new doc", {}, {}, 0, 5, {});

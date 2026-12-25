@@ -177,6 +177,11 @@ void Calculator(std::string_view input)
         Broken("arithmetic result must be finite");
     if (auto text = Calculate(input); text && !Evaluate(*text))
         Broken("a displayed number must parse as a number");
+    if (auto converted = ConvertUnits(input)) {
+        auto space = converted->find(' ');
+        if (space == converted->npos || space + 1 == converted->size() || !Evaluate(converted->substr(0, space)))
+            Broken("a conversion must have a number and a unit");
+    }
 }
 
 void URLs(std::string_view input)

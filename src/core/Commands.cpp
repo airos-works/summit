@@ -303,7 +303,9 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
     while (!typed.empty() && typed.front() == ' ') typed.remove_prefix(1);
     while (!typed.empty() && typed.back() == ' ') typed.remove_suffix(1);
     if (typed.empty() || typed.size() > 256) return rows;
-    if (auto result = Calculate(typed)) {
+    auto result = Calculate(typed);
+    if (!result) result = ConvertUnits(typed);
+    if (result) {
         Suggestion row{*result, "= " + *result, Suggestion::Kind::Calculator};
         rows.push_back(std::move(row));
     }

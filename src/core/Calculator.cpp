@@ -308,8 +308,13 @@ std::optional<std::string> Calculate(std::string_view text)
     if (text.empty() || text.size() > 256) return std::nullopt;
     Parser parser(text);
     auto value = parser.Run();
-    if (!value || !std::isfinite(*value) || !parser.Operated()) return std::nullopt;
-    double result = *value;
+    if (!value || !parser.Operated()) return std::nullopt;
+    return FormatCalculation(*value);
+}
+
+std::optional<std::string> FormatCalculation(double result)
+{
+    if (!std::isfinite(result)) return std::nullopt;
     if (result == 0) result = 0; // no "-0"
     // With a point whatever the locale (to_chars), 12 significant digits.
     char shown[64];

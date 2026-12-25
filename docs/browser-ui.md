@@ -413,6 +413,12 @@ command bars), on air/OS, GNOME and KDE:
   after a comma in log to distinguish a base from a thousands group.
   A plain number, IP address, version or date stays available for search.
   To subtract the parts of a date, put "=" first or use spaces around "-".
+- **Unit conversions.** Enter "5 mi to km", "(30+15) min in hours",
+  "100 °C → °F" or "1 GiB to MB" for a local result. Enter copies the number
+  and unit. Length, mass, volume, speed, time, temperature and data sizes
+  are supported. "Mb" means megabits, "MB" megabytes and "MiB" mebibytes.
+  Gallons, pints, cups, fluid ounces and spoons use US liquid measures.
+  Specify "UK gal", "UK pt" or "UK fl oz" for Imperial measures.
 - **Quick create.** "new doc", "new sheet", "new meeting", "new repo" and the
   like offer the site's `.new` address (doc.new, sheet.new, meet.new,
   repo.new: 19 of them), which opens a new document there.
