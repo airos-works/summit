@@ -264359,10 +264359,10 @@ index 0000000000000000000000000000000000000000..714e6e4bde757d6847d3835a65165ae6
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..b911b27ddb00b9019f83af8a4072518d74961ae7
+index 0000000000000000000000000000000000000000..96035f7db2bf7c1c7fd3932e8fd1a7211f50a56d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/SummitExtensionsWPE.cpp
-@@ -0,0 +1,862 @@
+@@ -0,0 +1,872 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -264381,6 +264381,7 @@ index 0000000000000000000000000000000000000000..b911b27ddb00b9019f83af8a4072518d
 +#include "BrowserTabRegistryHaiku.h"
 +#include "DownloadRegistryHaiku.h"
 +#include "ExtensionPackageRegistryHaiku.h"
++#include "ExtensionPermissionPromptHaiku.h"
 +#include "WebExtensionDownloadsHaiku.h"
 +#include "WebExtensionManagementHaiku.h"
 +#include "WebExtensionPrivacyControllerHaiku.h"
@@ -264418,13 +264419,15 @@ index 0000000000000000000000000000000000000000..b911b27ddb00b9019f83af8a4072518d
 +// reach it as JSON through the sink given to
 +// webkit_summit_extensions_initialize(), as the BMessages a Haiku host gets:
 +// {"target": "<id>", "what": <code>, "fields": {...}}. Targets: 1 the browser
-+// (browser commands), 2 the action listener, 3 the replies to requests.
++// (browser commands), 2 the action listener, 3 the replies to requests, 5 what
++// an extension asks the person for (WebKitExtensionPermission.h).
 +
 +namespace WebKit {
 +
 +static constexpr uint64_t browserTarget = 1;
 +static constexpr uint64_t actionTarget = 2;
 +static constexpr uint64_t replyTarget = 3;
++static constexpr uint64_t permissionTarget = 5; // 4: downloadsTargetWPE
 +
 +struct SummitExtensionsHost {
 +    RefPtr<WebsiteDataStore> dataStore;
@@ -264810,7 +264813,14 @@ index 0000000000000000000000000000000000000000..b911b27ddb00b9019f83af8a4072518d
 +        // "requested", "granted" [{origin, expires}] and "permissions".
 +        h.packages->setHostAccess(request.getString("extension"_s), request.getString("changes"_s), reply, identifier);
 +    }
-+    else if (op == "userActivity"_s) {
++    else if (op == "askPermissions"_s) {
++        // BWebKitContext::SetExtensionPermissionListener (summit#1055): the embedder asks the person when an extension
++        // calls permissions.request(). Without this every such call fails, as before.
++        h.controller->nativePermissionPrompts()->setListener(NativeBrowserTarget { permissionTarget });
++    } else if (op == "respondPermission"_s) {
++        // BWebKitContext::RespondToExtensionPermissionRequest: "identifier" (the request's), "allowed".
++        h.controller->nativePermissionPrompts()->respond(request.getString("identifier"_s), request.getBoolean("allowed"_s).value_or(false));
++    } else if (op == "userActivity"_s) {
 +        // {"locked": true} when the screen locks; input, or unlocking, is activity.
 +        screenLocked = request.getBoolean("locked"_s).value_or(false);
 +        if (!screenLocked)
