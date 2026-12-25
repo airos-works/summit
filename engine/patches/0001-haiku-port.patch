@@ -205528,6 +205528,29 @@ index 6eb5e74ad277d4e5ed10bc7347d3a1ffade6eee1..a0a6aaed5b1f9b0b1c6874ac260a3591
          m_hasPreciseScrollingDeltas = webEvent.hasPreciseScrollingDeltas();
  #endif
  #if PLATFORM(COCOA)
+diff --git a/Source/WebKit/Shared/WebEventModifier.cpp b/Source/WebKit/Shared/WebEventModifier.cpp
+index 151461814fc361b211acb3e0f34b11d1580116e8..e23e283bed3f41e461d242c5203d4b21ae6568af 100644
+--- a/Source/WebKit/Shared/WebEventModifier.cpp
++++ b/Source/WebKit/Shared/WebEventModifier.cpp
+@@ -64,9 +64,17 @@ OptionSet<WebEventModifier> modifiersForNavigationAction(const WebCore::Navigati
+         // and then fire a "cloned" version of the event, which is no longer trusted. In such case, we want to carry forward
+         // the modifiers from the original event as this is what the user intended. This is particularly important when the
+         // user CMD + clicks a link and rightfully expects the link to open in a new tab.
+-        auto shouldMaintainModifier = [isTrusted = keyStateEventData->isTrusted, lastMouseClickEvent](WebCore::PlatformEventModifier modifier) {
++#if USE(SUMMIT)
++        // Not in a sandboxed frame, as in other browsers: there a click of the page's own has no modifiers.
++        const bool isSandboxed = document && (document->isSandboxed(WebCore::SandboxFlag::Popups) || document->isSandboxed(WebCore::SandboxFlag::PropagatesToAuxiliaryBrowsingContexts));
++#else
++        constexpr bool isSandboxed = false;
++#endif
++        auto shouldMaintainModifier = [isTrusted = keyStateEventData->isTrusted, isSandboxed, lastMouseClickEvent](WebCore::PlatformEventModifier modifier) {
+             if (isTrusted)
+                 return true;
++            if (isSandboxed)
++                return false;
+             if (!lastMouseClickEvent || (MonotonicTime::now() - lastMouseClickEvent->time) > WebCore::LocalDOMWindow::transientActivationDuration())
+                 return false;
+             return lastMouseClickEvent->modifiers.contains(modifier);
 diff --git a/Source/WebKit/Shared/WebKit2Initialize.cpp b/Source/WebKit/Shared/WebKit2Initialize.cpp
 index ad4ee4d1f3bea2c98fcef952860df7df3bef47e4..55dd6e0986111bb934bd5049c0820c639f9d9d86 100644
 --- a/Source/WebKit/Shared/WebKit2Initialize.cpp
