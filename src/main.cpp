@@ -462,7 +462,10 @@ public:
         }
         std::error_code error;
 #if SUMMIT_MODERN_WEBKIT
+        // Without symbolic links: the network process may only open its own
+        // folders, and keeps no cookie or site data in one reached through a link.
         fProfile = std::filesystem::absolute(fProfile, error);
+        if (!error) fProfile = std::filesystem::weakly_canonical(fProfile, error);
         if (error) {
             StartupError("Could not resolve the profile folder: " + error.message());
             return;
@@ -7705,10 +7708,11 @@ static std::filesystem::path StartProfileFolder(int argc, char** argv)
 {
     std::filesystem::path folder;
     for (int i = 1; i + 1 < argc; ++i) if (!std::strcmp(argv[i], "--profile")) folder = argv[++i];
-    if (folder.empty()) return DefaultProfileFolder();
+    if (folder.empty()) folder = DefaultProfileFolder();
     std::error_code error;
-    auto absolute = std::filesystem::absolute(folder, error);
-    return error ? folder : absolute;
+    auto resolved = std::filesystem::absolute(folder, error);
+    if (!error) resolved = std::filesystem::weakly_canonical(resolved, error);
+    return error ? folder : resolved;
 }
 
 // A start of the same Summit just after it quit would read the profile while
