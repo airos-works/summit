@@ -199,6 +199,11 @@ sections.
 | `webRequest` | 25 | all | all |
 | `windows` | 16 | all | all |
 
+An extension's own page may close its popup, window or tab with
+`window.close()` whatever pages of the extension it went through, as in Chrome
+(#1078; Bitwarden does after filling in a login). A web page may only when a
+script opened it or its history has one entry. Tried on GNOME, KDE and Android.
+
 ## Tested store extensions
 
 A password manager, a content blocker and a page changer, taken from the
