@@ -72,7 +72,8 @@ void Finish(const std::shared_ptr<Stopping>& stopping)
         return;
     if (stopping->timer)
         g_source_remove(std::exchange(stopping->timer, 0));
-    stopping->done();
+    // What else knows of it may live on with a tab.
+    std::exchange(stopping->done, nullptr)();
 }
 
 void FinishIfDone(const std::shared_ptr<Stopping>& stopping)
@@ -190,6 +191,8 @@ void Browser::stopSite(const std::string& site, std::function<void(std::vector<u
 
 void Browser::startSite(const std::string& site, const std::vector<uint64_t>& frames)
 {
+    if (fQuitting)
+        return;
     for (auto& window : fWindows) {
         for (auto& tab : window->tabs()) {
             const bool ended = std::exchange(tab->fEndedForSite, false);
@@ -208,14 +211,14 @@ void Browser::startSite(const std::string& site, const std::vector<uint64_t>& fr
 
 // In this order: the site's pages, what is kept of them for Back and its
 // workers, its data. Then its tabs load again.
-void Browser::forgetSitePages(const std::string& site)
+void Browser::forgetSitePages(const std::string& site, std::shared_ptr<Clearing> held)
 {
-    stopSite(site, [this, site](std::vector<uint64_t> frames) {
+    stopSite(site, [this, site, held = std::move(held)](std::vector<uint64_t> frames) {
         const auto sessions = sessionsForClearing();
         auto remaining = std::make_shared<size_t>(sessions.size() + 1);
-        auto next = [this, site, frames = std::move(frames), remaining] {
+        auto next = [this, site, frames = std::move(frames), remaining, held] {
             if (--*remaining == 0)
-                clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, [this, site, frames] { startSite(site, frames); });
+                clearWebsiteData(WEBKIT_WEBSITE_DATA_ALL, { }, { site }, [this, site, frames, held] { startSite(site, frames); });
         };
         // Pages kept for Back go for all sites: the engine drops them only as a whole.
         for (auto* each : sessions)

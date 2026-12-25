@@ -3680,6 +3680,7 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         Respond respond;
         size_t remaining = 0;
         std::string error;
+        std::shared_ptr<void> held;
         void finished(bool done, const std::string& message)
         {
             if (!done && error.empty())
@@ -3694,7 +3695,7 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         std::vector<std::string> hosts, excluded;
     };
     const auto sessions = fBrowser.sessionsForClearing();
-    auto answer = std::make_shared<Answer>(Answer { fAlive, std::move(respond), sessions.size(), { } });
+    auto answer = std::make_shared<Answer>(Answer { fAlive, std::move(respond), sessions.size(), { }, fBrowser.holdQuit() });
     auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
         std::unique_ptr<Removal> removal(static_cast<Removal*>(data));
         GError* error = nullptr;

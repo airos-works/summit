@@ -305,18 +305,29 @@ void Startup(GApplication* application, gpointer)
             }
         adw_dialog_present(ADW_DIALOG(dialog), parent);
     };
+    Browser::shared().quitTakesTime = [application] {
+        for (GList* windows = gtk_application_get_windows(GTK_APPLICATION(application)); windows; windows = windows->next)
+            gtk_widget_set_visible(GTK_WIDGET(windows->data), FALSE);
+    };
     Browser::shared().openWebAppWindow = [application](const std::string& id) { OpenWebApp(application, id); };
     {
         // --app=ID of a later launch, in this Summit.
         GSimpleAction* openApp = g_simple_action_new("open-app", G_VARIANT_TYPE_STRING);
         g_signal_connect(openApp, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
-            OpenWebApp(g_application_get_default(), g_variant_get_string(parameter, nullptr));
+            const std::string id = g_variant_get_string(parameter, nullptr);
+            if (!Browser::leaveToNextStart({ "--app=" + id }))
+                OpenWebApp(g_application_get_default(), id);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openApp));
         g_object_unref(openApp);
         GSimpleAction* openPrivate = g_simple_action_new("open-private", G_VARIANT_TYPE_STRING_ARRAY);
         g_signal_connect(openPrivate, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
-            Browser::shared().openInPrivateWindow(summit::desktop::Strings(parameter));
+            const auto urls = summit::desktop::Strings(parameter);
+            std::vector<std::string> arguments;
+            for (const auto& url : urls)
+                arguments.push_back("--private-url=" + url);
+            if (!Browser::leaveToNextStart(arguments))
+                Browser::shared().openInPrivateWindow(urls);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(openPrivate));
         g_object_unref(openPrivate);
@@ -328,10 +339,15 @@ void Startup(GApplication* application, gpointer)
     };
     static const AppAction actions[] = {
         { "new-window", [](GApplication* app) {
+            if (Browser::leaveToNextStart({ "--new-window" }))
+                return;
             Browser::shared().openWaitingSession(); // (only an app's or private window is open, #978)
             NewWindow(app, false);
         } },
-        { "new-private-window", [](GApplication* app) { NewWindow(app, true); } },
+        { "new-private-window", [](GApplication* app) {
+            if (!Browser::leaveToNextStart({ "--private-window" }))
+                NewWindow(app, true);
+        } },
         { "new-tor-window", [](GApplication* app) { NewWindow(app, true, nullptr, true); } },
         { "quit", [](GApplication* app) {
             if (!Browser::shared().askBeforeQuitting([app] {
@@ -529,6 +545,8 @@ void Activate(GApplication* application, gpointer)
 {
     if (!Browser::started())
         return; // (the sandbox's message is open)
+    if (Browser::leaveToNextStart({ }))
+        return;
     if (Browser::shared().automation()) {
         // WebDriver's sessions open the windows (as air/OS's); Summit runs
         // on without any until the driver ends it.
@@ -583,6 +601,8 @@ void Open(GApplication* application, GFile** files, int count, const char*, gpoi
         g_autofree char* uri = g_file_get_uri(files[i]);
         urls.push_back(uri);
     }
+    if (Browser::leaveToNextStart(urls))
+        return;
     if (auto* window = Browser::shared().openFromOutside(urls))
         SafeModeNotice(BrowserWindow::fromWindowId(window->id()));
 }
@@ -1082,5 +1102,6 @@ int main(int argc, char** argv)
     if (auto* display = gdk_display_get_default(); display && !gdk_display_is_closed(display))
         gdk_display_sync(display); // the windows go now, not at the end
     summit::desktop::RecentFiles::Finish();
+    Browser::startNext();
     return status;
 }

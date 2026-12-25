@@ -741,6 +741,8 @@ int main(int argc, char** argv)
             if (!Browser::started())
                 return; // (the sandbox's message is open)
             const bool isPrivate = !strcmp(g_action_get_name(G_ACTION(action)), "new-private-window");
+            if (Browser::leaveToNextStart({ isPrivate ? "--private-window" : "--new-window" }))
+                return;
             if (!isPrivate)
                 Browser::shared().openWaitingSession(); // (#978)
             newWindow(isPrivate);
@@ -753,7 +755,9 @@ int main(int argc, char** argv)
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
             if (!Browser::started())
                 return;
-            openWebApp(g_variant_get_string(parameter, nullptr));
+            const std::string id = g_variant_get_string(parameter, nullptr);
+            if (!Browser::leaveToNextStart({ "--app=" + id }))
+                openWebApp(id);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
@@ -761,7 +765,12 @@ int main(int argc, char** argv)
         g_signal_connect(action, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* parameter, gpointer) {
             if (!Browser::started())
                 return;
-            Browser::shared().openInPrivateWindow(summit::desktop::Strings(parameter));
+            const auto urls = summit::desktop::Strings(parameter);
+            std::vector<std::string> arguments;
+            for (const auto& url : urls)
+                arguments.push_back("--private-url=" + url);
+            if (!Browser::leaveToNextStart(arguments))
+                Browser::shared().openInPrivateWindow(urls);
         }), nullptr);
         g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
         g_object_unref(action);
@@ -839,6 +848,10 @@ int main(int argc, char** argv)
     Browser::shared().inspectorWindow = InspectorWindow::event;
     // Extensions' windows.create.
     Browser::shared().canKeepAbove = QGuiApplication::platformName() == QLatin1String("xcb");
+    Browser::shared().quitTakesTime = [] {
+        for (auto* widget : QApplication::topLevelWidgets())
+            widget->hide();
+    };
     Browser::shared().windowFactory = [](bool isPrivate) -> summit::desktop::Window* {
         auto* window = new BrowserWindow(isPrivate);
         if (Browser::shared().openingOrdinary())
@@ -947,6 +960,8 @@ int main(int argc, char** argv)
 
     if (unique) {
         g_signal_connect(application, "activate", G_CALLBACK(+[](GApplication*, gpointer) {
+            if (Browser::leaveToNextStart({ }))
+                return;
             // As other browsers do: a new window; running without windows
             // (for notifications), the windows as a start opens them.
             if (gBackground || !activeWindow())
@@ -961,7 +976,8 @@ int main(int argc, char** argv)
                 urls.emplace_back(uri);
                 g_free(uri);
             }
-            openUrls(urls);
+            if (!Browser::leaveToNextStart(urls))
+                openUrls(urls);
         }), nullptr);
     }
 
@@ -1030,6 +1046,7 @@ int main(int argc, char** argv)
     g_object_unref(application);
     QGuiApplication::sync(); // the windows go now, not at the end
     summit::desktop::RecentFiles::Finish();
+    Browser::startNext();
     return status;
 }
 

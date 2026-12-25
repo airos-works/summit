@@ -951,8 +951,8 @@ struct Profile {
     void ClearHistory();
     // Forgets the visits from since (seconds since the epoch) on, and the
     // pages visited only then (and the commands chosen then, #631); returns
-    // how many visits went.
-    size_t ForgetVisitsSince(int64_t since);
+    // how many visits went. What came after the second until stays.
+    size_t ForgetVisitsSince(int64_t since, int64_t until = INT64_MAX);
     // Forgets the pages of a site (registrable domain, #328 Forget This
     // Site); returns how many pages went.
     size_t ForgetSiteHistory(const std::string& site);

@@ -106,6 +106,11 @@ int main(int argc,char** argv)
     Profile deletion;PageRecord visits{url,"Mixed",0,false,1};visits.visitCountKnown=true;
     visits.visitTransitions={{100000000,1},{200000000,7},{300000000,9}};
     SetHistoryVisitTimes(visits,{100000000,200000000,300000000});deletion.history={visits};
+    // A range with an end: the later visit stays.
+    Profile range=deletion;
+    CHECK(range.ForgetVisitsSince(200,299)==1);
+    CHECK(HistoryVisitTimes(range.history.front())==(std::vector<int64_t>{300000000,100000000}));
+    CHECK(range.ForgetVisitsSince(101,299)==0);
     CHECK(deletion.ForgetVisitsSince(200)==2);
     CHECK(deletion.history.size()==1 && HistoryVisitCount(deletion.history.front())==1);
     CHECK((deletion.history.front().visitTransitions==std::vector<std::pair<int64_t,uint32_t>>({{100000000,1}})));

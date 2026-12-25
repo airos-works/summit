@@ -3246,17 +3246,18 @@ bool Profile::RememberTypedRedirect(TypedRedirect redirect, int64_t now)
     return true;
 }
 
-size_t Profile::ForgetVisitsSince(int64_t since)
+size_t Profile::ForgetVisitsSince(int64_t since, int64_t until)
 {
-    std::erase_if(typedRedirects, [&](const auto& redirect) { return redirect.visited >= since; });
-    std::erase_if(closedSessions, [&](const ClosedSession& session) { return session.time >= since; });
+    const auto within = [&](int64_t time) { return time >= since && time <= until; };
+    std::erase_if(typedRedirects, [&](const auto& redirect) { return within(redirect.visited); });
+    std::erase_if(closedSessions, [&](const ClosedSession& session) { return within(session.time); });
     // Tabs closed as unused then (#633).
-    std::erase_if(recentlyCleaned, [&](const PageRecord& page) { return page.visited >= since; });
+    std::erase_if(recentlyCleaned, [&](const PageRecord& page) { return within(page.visited); });
     // Tabs other devices sent here since then that wait for a window (#725).
-    ForgetSentTabs([&](const sync::SentTab& tab) { return tab.sent >= since; });
+    ForgetSentTabs([&](const sync::SentTab& tab) { return within(tab.sent); });
     // What was typed to choose commands then goes too (#631).
     for (auto command = commandPicks.begin(); command != commandPicks.end();) {
-        std::erase_if(command->second, [&](const auto& pick) { return pick.second.last >= since; });
+        std::erase_if(command->second, [&](const auto& pick) { return within(pick.second.last); });
         command = command->second.empty() ? commandPicks.erase(command) : std::next(command);
     }
     size_t forgotten = 0;
@@ -3264,7 +3265,7 @@ size_t Profile::ForgetVisitsSince(int64_t since)
         auto times = HistoryVisitTimes(page);
         const size_t before = times.size();
         int counted = 0;
-        for (auto time : times) if (time / 1000000 >= since) {
+        for (auto time : times) if (within(time / 1000000)) {
             bool known = false, counts = false;
             for (const auto& visit : page.visitTransitions) if (visit.first == time) {
                 known = true;
@@ -3272,7 +3273,7 @@ size_t Profile::ForgetVisitsSince(int64_t since)
             }
             if (!known || counts) ++counted;
         }
-        times.erase(std::remove_if(times.begin(), times.end(), [&](int64_t time) { return time / 1000000 >= since; }), times.end());
+        times.erase(std::remove_if(times.begin(), times.end(), [&](int64_t time) { return within(time / 1000000); }), times.end());
         const int removed = static_cast<int>(before - times.size());
         if (!removed) return false; // Unknown legacy dates remain unknown.
         forgotten += removed;

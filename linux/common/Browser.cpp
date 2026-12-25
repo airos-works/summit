@@ -2967,7 +2967,7 @@ void Browser::clearSiteIcons(std::function<void()> done)
     auto remaining = std::make_shared<size_t>(sessions.size());
     auto shared = std::make_shared<std::function<void()>>(std::move(done));
     for (auto* each : sessions)
-        ClearSiteIcons(each, [remaining, shared] {
+        ClearSiteIcons(each, [remaining, shared, held = holdQuit()] {
             if (--*remaining == 0 && *shared)
                 (*shared)();
         });
@@ -3247,14 +3247,14 @@ void Browser::savingTrouble(const std::string& reason)
     tell(0, "Your changes are saved again.");
 }
 
-std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since)
+std::function<void(summit::Profile&)> Browser::historyRemoval(int64_t since, int64_t until)
 {
     // All time: every page, also those of older profiles that have no visit
     // times, and the recently closed tabs (as air/OS's ClearHistory).
     if (since <= 0) {
         return [](summit::Profile& profile) { profile.ClearHistory(); };
     }
-    return [since](summit::Profile& profile) { profile.ForgetVisitsSince(since); };
+    return [since, until](summit::Profile& profile) { profile.ForgetVisitsSince(since, until); };
 }
 
 namespace {
@@ -3537,13 +3537,18 @@ std::string Browser::openProfile(const std::string& id, const std::string& url, 
         return "There is no such profile.";
     // That profile's Summit: started, or (its D-Bus name taken) asked for a
     // new window.
+    return startSummit(id, { url.empty() ? (isPrivate ? "--private-window" : "--new-window") : isPrivate ? "--private-url=" + url : url });
+}
+
+std::string Browser::startSummit(const std::string& id, const std::vector<std::string>& more)
+{
     g_autofree char* binary = g_file_read_link("/proc/self/exe", nullptr);
     if (!binary)
         return "Summit could not find itself.";
     std::vector<std::string> arguments { binary };
     if (id != summit::BrowserProfiles::kDefaultID)
         arguments.push_back("--profile=" + id);
-    arguments.push_back(url.empty() ? (isPrivate ? "--private-window" : "--new-window") : isPrivate ? "--private-url=" + url : url);
+    arguments.insert(arguments.end(), more.begin(), more.end());
     std::vector<char*> argv;
     for (auto& argument : arguments)
         argv.push_back(argument.data());
@@ -9341,7 +9346,7 @@ void Browser::configurePage(Tab& tab)
 // The cookies and data of a time range, by site (SiteForgetting.h). uses: what
 // the history says; the dates of the cookies are added, and the sites that have
 // data. One decision for the profile and every container.
-void Browser::clearSitesSince(int64_t since, bool usedBefore, summit::forgetting::SiteUses uses, std::function<void(const std::string&)> done)
+void Browser::clearSitesSince(int64_t since, int64_t until, bool usedBefore, summit::forgetting::SiteUses uses, std::function<void(const std::string&)> done)
 {
     struct Gathering {
         int count = 1;
@@ -9360,12 +9365,15 @@ void Browser::clearSitesSince(int64_t since, bool usedBefore, summit::forgetting
     using Shared = std::shared_ptr<Gathering>;
     auto all = std::make_shared<Gathering>();
     all->uses = std::move(uses);
-    all->decide = [this, since, usedBefore, done = std::move(done)](Gathering& all) {
+    all->decide = [this, since, until, usedBefore, done = std::move(done)](Gathering& all) {
         // Without the cookies' dates a site used before may look new.
         if (!all.error.empty()) {
+            ++fClearingErrors;
             done(all.error);
             return;
         }
+        // First used after the range.
+        std::erase_if(all.uses, [&](const auto& entry) { return !entry.second.unknown && entry.second.first > until; });
         std::set<std::string> kept;
         for (const auto& [site, shields] : fProfile.siteShields) {
             if (shields.keepSignedIn)
@@ -9422,14 +9430,34 @@ void Browser::clearSitesSince(int64_t since, bool usedBefore, summit::forgetting
     all->gathered(nullptr);
 }
 
-void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done)
+void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std::function<void(const std::string&)> done, std::shared_ptr<Clearing> left)
 {
     // A time range clears cookies and data by site (#1007): what the history
     // says of the sites, before it goes.
     const bool bySite = choices.cookies && since > 0;
     auto uses = bySite ? summit::forgetting::UsesOf(fProfile.history) : summit::forgetting::SiteUses();
+    // Noted first, with a fixed end: what comes later stays when the next
+    // start has to do it again.
+    if (!left) {
+        summit::quitclearing::Pending::Clearing what;
+        for (const auto& [chosen, kind] : { std::pair { choices.history, "history" }, { choices.cookies, "cookies" }, { choices.cache, "cache" },
+                 { choices.downloads, "downloads" }, { choices.usedBefore, "used-before" } })
+            if (chosen)
+                what.kinds.insert(kind);
+        what.since = std::max<int64_t>(since, 0);
+        what.until = std::time(nullptr);
+        // The history's word for these sites goes at once.
+        for (const auto& [site, use] : uses)
+            if (use.last >= since)
+                what.visited.insert(site);
+        left = noteClearing(std::move(what));
+    } else if (bySite) {
+        for (const auto& site : left->what.visited)
+            uses[site].At(left->what.until);
+    }
+    const int64_t until = left->what.until;
     if (choices.history) {
-        auto removal = historyRemoval(since);
+        auto removal = historyRemoval(since, until);
         removal(fProfile);
         clearTabLists();
         dropTabChanges();
@@ -9461,7 +9489,11 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         }
     };
     auto pending = std::make_shared<Pending>();
-    pending->done = std::move(done);
+    pending->done = [done = std::move(done), left = std::move(left)](const std::string& error) mutable {
+        left.reset();
+        if (done)
+            done(error);
+    };
     // The engine forgets the names and passwords typed for websites and
     // proxies with the cookies; Summit's own requests do as well. What the
     // person chose to remember stays in the keyring.
@@ -9485,7 +9517,8 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         auto cleared = [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<std::shared_ptr<Pending>> pending(static_cast<std::shared_ptr<Pending>*>(data));
             GError* error = nullptr;
-            webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error);
+            if (!webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error))
+                ++Browser::shared().fClearingErrors;
             std::string message = error && error->message ? error->message : "";
             g_clear_error(&error);
             (*pending)->finished(message);
@@ -9498,7 +9531,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     }
     if (bySite) {
         ++pending->count;
-        clearSitesSince(since, choices.usedBefore, std::move(uses), [pending](const std::string& error) { pending->finished(error); });
+        clearSitesSince(since, until, choices.usedBefore, std::move(uses), [pending](const std::string& error) { pending->finished(error); });
     }
     pending->finished();
 }
@@ -9830,12 +9863,17 @@ void Browser::clearWebsiteData(unsigned types, std::set<std::string> kept, std::
 void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done)
 {
     auto* manager = webkit_network_session_get_website_data_manager(session);
-    auto* callback = new std::function<void()>(std::move(done));
+    auto* callback = new std::function<void()>([done = std::move(done), held = holdQuit()] {
+        if (done)
+            done();
+    });
     auto finished = [](GObject* object, GAsyncResult* result, gpointer data) {
         std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(data));
         GError* error = nullptr;
-        if (!webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error) && error)
-            g_warning("Summit: clearing website data: %s", log::Plain(error->message));
+        if (!webkit_website_data_manager_clear_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error)) {
+            ++Browser::shared().fClearingErrors;
+            g_warning("Summit: clearing website data: %s", error ? log::Plain(error->message) : "?");
+        }
         g_clear_error(&error);
         if (*done)
             (*done)();
@@ -9879,8 +9917,10 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
                 [](GObject* object, GAsyncResult* result, gpointer data) {
                     std::unique_ptr<std::function<void()>> done(static_cast<std::function<void()>*>(data));
                     GError* error = nullptr;
-                    if (!webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error) && error)
-                        g_warning("Summit: removing website data: %s", log::Plain(error->message));
+                    if (!webkit_website_data_manager_remove_finish(WEBKIT_WEBSITE_DATA_MANAGER(object), result, &error)) {
+                        ++Browser::shared().fClearingErrors;
+                        g_warning("Summit: removing website data: %s", error ? log::Plain(error->message) : "?");
+                    }
                     g_clear_error(&error);
                     if (*done)
                         (*done)();
@@ -9905,14 +9945,21 @@ std::string Browser::forgetSiteText(const std::string& site) const
         + (live ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay.";
 }
 
-void Browser::forgetSite(const std::string& site)
+void Browser::forgetSite(const std::string& site, std::shared_ptr<Clearing> left)
 {
     if (site.empty())
         return;
-    clearSiteIcons();
+    if (!left) {
+        summit::quitclearing::Pending::Clearing what;
+        what.forget = true;
+        what.sites = { site };
+        what.until = std::time(nullptr);
+        left = noteClearing(std::move(what));
+    }
+    clearSiteIcons([left] { });
     // Its data goes, and its tabs load again once that is done
     // (SiteStopping.cpp).
-    forgetSitePages(site);
+    forgetSitePages(site, left);
     // Its history and everything the profile keeps about it, also in the
     // profile's backup copies; certificate exceptions too.
     // Shields and the like are kept by host: those of all its hosts go.
@@ -9990,10 +10037,71 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
         done();
 }
 
+Browser::Clearing::~Clearing()
+{
+    --browser.fClearings;
+    if (note && browser.fPending && errors == browser.fClearingErrors)
+        browser.fPending->Finished(*note);
+}
+
+std::shared_ptr<Browser::Clearing> Browser::holdQuit()
+{
+    ++fClearings;
+    return std::shared_ptr<Clearing>(new Clearing { *this, { }, fClearingErrors, { } });
+}
+
+std::shared_ptr<Browser::Clearing> Browser::noteClearing(summit::quitclearing::Pending::Clearing what)
+{
+    auto clearing = holdQuit();
+    if (fPending)
+        clearing->note = fPending->Started(what);
+    clearing->what = std::move(what);
+    return clearing;
+}
+
+namespace {
+std::optional<std::vector<std::string>> gStartNext;
+}
+
+bool Browser::leaveToNextStart(const std::vector<std::string>& arguments)
+{
+    if (!sShared || !sShared->fQuitting)
+        return false;
+    if (!gStartNext)
+        gStartNext.emplace();
+    gStartNext->insert(gStartNext->end(), arguments.begin(), arguments.end());
+    return true;
+}
+
+void Browser::startNext()
+{
+    if (!gStartNext)
+        return;
+    // This one's D-Bus name is given back before the new one asks for it.
+    if (g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr))
+        g_dbus_connection_flush_sync(bus, nullptr, nullptr);
+    startSummit(sProfileID, *std::exchange(gStartNext, std::nullopt));
+}
+
 void Browser::clearOnQuit()
 {
     if (std::exchange(fQuitCleared, true))
         return;
+    auto wait = [this, start = NowMs()](int64_t span, const std::function<bool()>& goesOn) {
+        const int64_t deadline = NowMs() + span;
+        while (goesOn() && NowMs() < deadline) {
+            if (quitTakesTime && NowMs() - start > 300)
+                std::exchange(quitTakesTime, nullptr)();
+            if (!g_main_context_iteration(nullptr, FALSE))
+                g_usleep(5000);
+        }
+    };
+    // What was cleared or forgotten just before.
+    wait(2000, [this] { return fClearings > 0; });
+    if (fClearings) {
+        g_message("Summit: what was still being cleared is cleared at the next start");
+        fPending.reset(); // the note stays
+    }
     const auto work = summit::quitclearing::WorkOf(fProfile);
     const auto closed = fSiteForgetting ? fSiteForgetting->closing() : std::vector<std::string>();
     if (work.choices.empty() && closed.empty())
@@ -10019,11 +10127,7 @@ void Browser::clearOnQuit()
         });
     }
     // Up to two seconds for the network process.
-    const int64_t deadline = NowMs() + 2000;
-    while (*left && NowMs() < deadline) {
-        if (!g_main_context_iteration(nullptr, FALSE))
-            g_usleep(5000);
-    }
+    wait(2000, [left] { return *left > 0; });
     if (*left)
         g_message("Summit: website data is cleared at the next start");
 }
@@ -10052,12 +10156,39 @@ void Browser::clearLeftOver()
     }
     fQuitNote = std::make_unique<summit::quitclearing::Note>(path);
     const auto left = fQuitNote->Begin(fProfile);
+    // What was cleared or forgotten and not finished.
+    fPending = std::make_unique<summit::quitclearing::Pending>(fConfigDir / "clear-at-start.json");
+    const auto unfinished = fPending->Left();
+    if (!left && unfinished.empty())
+        return;
+    // Pages wait until the last of these is done.
+    fHoldForClearing = true;
+    std::shared_ptr<void> pages(this, [](Browser* browser) { browser->fHoldForClearing = false; });
+    for (const auto& [id, what] : unfinished) {
+        g_message("Summit: clearing what the last run did not finish");
+        auto clearing = holdQuit();
+        clearing->note = id;
+        clearing->what = what;
+        if (what.forget) {
+            for (const auto& site : what.sites)
+                forgetSite(site, clearing);
+            clearing->pages = pages;
+            continue;
+        }
+        // Another version's: not known what it would clear.
+        const std::set<std::string> known { "history", "cookies", "cache", "downloads", "used-before" };
+        if (!std::includes(known.begin(), known.end(), what.kinds.begin(), what.kinds.end()))
+            continue;
+        ClearChoices choices { what.kinds.contains("history"), what.kinds.contains("cookies"), what.kinds.contains("cache"),
+            what.kinds.contains("downloads"), what.kinds.contains("used-before") };
+        clearBrowsingData(what.since, choices, [pages](const std::string&) { }, std::move(clearing));
+    }
     if (!left)
         return;
     g_message("Summit: clearing what the last run was to clear when it quit");
-    fLeftOver = fHoldForClearing = true;
-    clearChosen(*left, [this] {
-        fLeftOver = fHoldForClearing = false;
+    fLeftOver = true;
+    clearChosen(*left, [this, pages] {
+        fLeftOver = false;
         fQuitNote->Cleared(fProfile);
     });
 }

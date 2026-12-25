@@ -1485,7 +1485,7 @@ public:
     void saveAndScrub(std::function<void(summit::Profile&)> removal, std::optional<int64_t> historySince = { });
     // Removes the history of the last seconds since the epoch (0: all of it,
     // with the recently closed tabs).
-    static std::function<void(summit::Profile&)> historyRemoval(int64_t since);
+    static std::function<void(summit::Profile&)> historyRemoval(int64_t since, int64_t until = INT64_MAX);
     // The open tabs' Back and Forward lead to no cleared page (#915): their
     // lists are emptied, with a site only those that lead to one of its pages.
     // The page that shows stays. Call it before the session is saved.
@@ -1793,12 +1793,25 @@ public:
     // session. done(error) on the main loop ("" when it went).
     // For a range, cookies and data go by site: core's SiteForgetting.h says which.
     // History goes from the profile's backup copies too.
+    // Something chosen to be cleared that is not all gone: a quit waits for
+    // it, and with an entry in clear-at-start.json (QuitClearing.h) the next
+    // start does it again, also after a crash or a kill. Ends with its last
+    // holder.
+    struct Clearing {
+        Browser& browser;
+        std::optional<uint64_t> note;
+        int errors; // fClearingErrors when it began
+        summit::quitclearing::Pending::Clearing what;
+        std::shared_ptr<void> pages { }; // that wait for it at the start
+        ~Clearing();
+    };
     struct ClearChoices {
         bool history = true, cookies = true, cache = true, downloads = false;
         // For a time range: the data of sites used before it too (#1007).
         bool usedBefore = false;
     };
-    void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done);
+    // left: one an earlier run did not finish, done again (clearLeftOver).
+    void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done, std::shared_ptr<Clearing> left = { });
 
     // The shield panel (#319, #483). The site its choices are kept for
     // (registrable domain of a web page, "" for other pages).
@@ -1816,7 +1829,7 @@ public:
     // The whole site with every host under it ("example.com" for
     // mail.example.com), as its data and history are kept; "" for none.
     static std::string siteToForget(const Tab&);
-    void forgetSite(const std::string& site);
+    void forgetSite(const std::string& site, std::shared_ptr<Clearing> left = { });
     // What the question before it says is removed.
     std::string forgetSiteText(const std::string& site) const;
 
@@ -1926,6 +1939,15 @@ public:
     void updateFamiliarHosts();
     // The engine's site icons go with the history (SiteIconStore.h).
     void clearSiteIcons(std::function<void()> done = { });
+    // Clearing that nothing is noted for: the quit waits only.
+    std::shared_ptr<Clearing> holdQuit();
+    // Called when a quit takes a moment: the windows go, the process finishes.
+    std::function<void()> quitTakesTime;
+    // Another start that comes while Summit quits: true, and what it asked
+    // for is opened by a new Summit once this one has let go of the profile
+    // (startNext, at main's end).
+    static bool leaveToNextStart(const std::vector<std::string>& arguments);
+    static void startNext();
     // Turns it on or off for the site of the tab's page (normal windows only:
     // the choice is kept in the profile) and loads the page again.
     void setSiteHardened(Tab&, bool on);
@@ -2395,6 +2417,7 @@ public:
     ProfileLabel profileLabel() const;
     // url: a page to open there, instead of a new window.
     std::string openProfile(const std::string& id, const std::string& url = {}, bool isPrivate = false);
+    static std::string startSummit(const std::string& id, const std::vector<std::string>& arguments);
     std::string createProfile(const std::string& name, std::string& id);
     std::string deleteProfile(const std::string& id);
     // Deletions that were cut short (#826), at the start.
@@ -2523,7 +2546,7 @@ private:
     void loadErrorPage(Tab&, const std::string& html, const char* uri);
     // Forget This Site (SiteStopping.cpp): the site's pages end, its data
     // goes, its tabs load again.
-    void forgetSitePages(const std::string& site);
+    void forgetSitePages(const std::string& site, std::shared_ptr<Clearing>);
     void stopSite(const std::string& site, std::function<void(std::vector<uint64_t> frames)> done);
     void startSite(const std::string& site, const std::vector<uint64_t>& frames);
     void endPageOf(Tab&);
@@ -2710,11 +2733,15 @@ private:
     // then, or after a crash all of it, goes at the next start (#819,
     // QuitClearing.h).
     void clearOnQuit();
+    std::shared_ptr<Clearing> noteClearing(summit::quitclearing::Pending::Clearing);
+    int fClearings = 0; // under way
+    int fClearingErrors = 0; // the engine's; what it could not clear stays noted
+    std::unique_ptr<summit::quitclearing::Pending> fPending;
     void clearLeftOver();
     void clearChosen(const summit::quitclearing::Work&, std::function<void()> done);
     std::unique_ptr<summit::quitclearing::Note> fQuitNote;
     bool fLeftOver = false, fHoldForClearing = false; // under way; pages wait for it
-    void clearSitesSince(int64_t since, bool usedBefore, summit::forgetting::SiteUses, std::function<void(const std::string& error)> done);
+    void clearSitesSince(int64_t since, int64_t until, bool usedBefore, summit::forgetting::SiteUses, std::function<void(const std::string& error)> done);
     void clearWebsiteData(unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     void clearWebsiteDataOf(WebKitNetworkSession*, unsigned types, std::set<std::string> kept, std::vector<std::string> sites, std::function<void()> done);
     bool fQuitCleared = false;
