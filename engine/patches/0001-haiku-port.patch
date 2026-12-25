@@ -1645,7 +1645,7 @@ index b2a3be8d9b484443240507c4ebbb4001cfdf1287..c46a1fbbe719c0698621ff9c86dc21df
  
  
 diff --git a/Source/JavaScriptCore/runtime/IntlLocale.cpp b/Source/JavaScriptCore/runtime/IntlLocale.cpp
-index 71c1998a203fee812f945ef6637db181e6c62e9a..116fbd60fe0071203b5592ca946bf140a6aa501b 100644
+index 71c1998a203fee812f945ef6637db181e6c62e9a..811e8e02b6d9e4d205386656837dad0d6fb27c3d 100644
 --- a/Source/JavaScriptCore/runtime/IntlLocale.cpp
 +++ b/Source/JavaScriptCore/runtime/IntlLocale.cpp
 @@ -36,6 +36,10 @@
@@ -1744,7 +1744,7 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..116fbd60fe0071203b5592ca946bf140
      if (U_FAILURE(status)) {
          throwTypeError(globalObject, scope, "invalid locale"_s);
          return nullptr;
-@@ -944,7 +995,11 @@ JSArray* IntlLocale::numberingSystems(JSGlobalObject* globalObject)
+@@ -944,11 +995,44 @@ JSArray* IntlLocale::numberingSystems(JSGlobalObject* globalObject)
  
      Vector<String, 1> elements;
      String preferred = numberingSystem();
@@ -1756,7 +1756,48 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..116fbd60fe0071203b5592ca946bf140
          elements.append(WTF::move(preferred));
          RELEASE_AND_RETURN(scope, createArrayFromStringVector(globalObject, WTF::move(elements)));
      }
-@@ -999,6 +1054,27 @@ JSValue IntlLocale::timeZones(JSGlobalObject* globalObject)
+ 
++#if USE(SUMMIT)
++    // NumberingSystemsOfLocale (tc39/ecma402#1074). Keep the default
++    // first and intersect CLDR's other preferences with NumberFormat's
++    // supported systems. Different preferences can name the same system.
++    auto matched = bestAvailableLocale(intlNumberFormatAvailableLocales(), baseName());
++    if (matched.isEmpty())
++        elements.append("latn"_s);
++    else {
++        auto supported = numberingSystemsForLocale(matched);
++        elements.append(supported.first());
++        LocaleIDBuilder builder;
++        if (builder.initialize(matched)) {
++            for (auto preference : { "native"_s, "traditional"_s, "finance"_s }) {
++                if (!builder.setKeywordValue("numbers"_s, preference))
++                    continue;
++                auto id = builder.toCanonical();
++                if (id.isNull())
++                    continue;
++                UErrorCode status = U_ZERO_ERROR;
++                auto system = std::unique_ptr<UNumberingSystem, ICUDeleter<unumsys_close>>(unumsys_open(id.data(), &status));
++                if (U_FAILURE(status) || !system)
++                    continue;
++                auto name = String::fromLatin1(unumsys_getName(system.get()));
++                if (!elements.contains(name) && supported.contains(name))
++                    elements.append(WTF::move(name));
++            }
++        }
++    }
++#else
+     UErrorCode status = U_ZERO_ERROR;
+     auto numberingSystem = std::unique_ptr<UNumberingSystem, ICUDeleter<unumsys_close>>(unumsys_open(m_localeID.data(), &status));
+     if (!U_SUCCESS(status)) {
+@@ -956,6 +1040,7 @@ JSArray* IntlLocale::numberingSystems(JSGlobalObject* globalObject)
+         return nullptr;
+     }
+     elements.append(String::fromLatin1(unumsys_getName(numberingSystem.get())));
++#endif
+ 
+     RELEASE_AND_RETURN(scope, createArrayFromStringVector(globalObject, WTF::move(elements)));
+ }
+@@ -999,6 +1084,27 @@ JSValue IntlLocale::timeZones(JSGlobalObject* globalObject)
  JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
  {
      VM& vm = globalObject->vm();
@@ -1784,7 +1825,7 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..116fbd60fe0071203b5592ca946bf140
      auto scope = DECLARE_THROW_SCOPE(vm);
  
      UErrorCode status = U_ZERO_ERROR;
-@@ -1025,6 +1101,7 @@ JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
+@@ -1025,6 +1131,7 @@ JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
          break;
      }
  
