@@ -1,0 +1,46 @@
+<!doctype html>
+<title>FAIL</title>
+<iframe></iframe>
+<script>
+const other = document.querySelector("iframe").contentWindow;
+
+async function check(api, body, method, expected) {
+    const read = api.prototype[method];
+    const result = read.call(body);
+    if (!(result instanceof Promise) || result instanceof other.Promise)
+        throw new Error("Changed the returned promise's realm");
+    const value = await result;
+    if (method === "bytes" && (!(value instanceof other.Uint8Array) || value instanceof Uint8Array))
+        throw new Error("Wrong Uint8Array prototype");
+    const buffer = method === "arrayBuffer" ? value : value.buffer;
+    if (!(buffer instanceof other.ArrayBuffer) || buffer instanceof ArrayBuffer)
+        throw new Error("Wrong ArrayBuffer prototype");
+    if (new TextDecoder().decode(value) !== expected)
+        throw new Error("Wrong bytes");
+    if (body.body !== null) {
+        try {
+            await read.call(body);
+            throw new Error("Second read succeeded");
+        } catch (error) {
+            if (!(error instanceof TypeError))
+                throw error;
+        }
+    }
+}
+
+(async () => {
+    for (const method of ["arrayBuffer", "bytes"]) {
+        await check(Response, new other.Response(null), method, "");
+        await check(Response, new other.Response("abc"), method, "abc");
+        await check(Response, new other.Response(new other.ReadableStream({
+            start(controller) {
+                controller.enqueue(Uint8Array.of(120, 121));
+                controller.close();
+            },
+        })), method, "xy");
+        const request = new other.Request("https://example.com/", {method: "POST", body: "post"});
+        await check(Request, request, method, "post");
+    }
+    document.title = "PASS";
+})().catch(error => document.title = "FAIL " + error.message);
+</script>

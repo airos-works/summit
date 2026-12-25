@@ -15854,10 +15854,24 @@ index 68a1a29246098cfc9419873ff8c97d5683e89bc3..f57b77f9c687600922678c45e550bb0c
              if (result.hasException()) {
                  pendingActivity->object().m_error = result.releaseException();
 diff --git a/Source/WebCore/Modules/fetch/FetchBody.idl b/Source/WebCore/Modules/fetch/FetchBody.idl
-index f444d17a399c1b278eca030ad4a2cde3d8cc3fb3..8b883f5b71258a3c7948535ff12f8dd71a54bf19 100644
+index f444d17a399c1b278eca030ad4a2cde3d8cc3fb3..cfb1035ef3e7ddb0769a22f12a93f4b79b4b4a89 100644
 --- a/Source/WebCore/Modules/fetch/FetchBody.idl
 +++ b/Source/WebCore/Modules/fetch/FetchBody.idl
-@@ -39,4 +39,7 @@
+@@ -33,10 +33,21 @@
+ ] interface mixin FetchBody {
+     [ImplementedAs=readableStream, CallWith=CurrentGlobalObject] readonly attribute ReadableStream? body;
+     readonly attribute boolean bodyUsed;
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    [NewObject, CallWith=RelevantGlobalObject] Promise<ArrayBuffer> arrayBuffer();
++#else
+     [NewObject] Promise<ArrayBuffer> arrayBuffer();
++#endif
+     [NewObject] Promise<Blob> blob();
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    [NewObject, CallWith=RelevantGlobalObject] Promise<Uint8Array> bytes();
++#else
+     [NewObject] Promise<Uint8Array> bytes();
++#endif
      [NewObject] Promise<DOMFormData> formData();
      [NewObject] Promise<any> json();
      [NewObject] Promise<USVString> text();
@@ -15866,7 +15880,7 @@ index f444d17a399c1b278eca030ad4a2cde3d8cc3fb3..8b883f5b71258a3c7948535ff12f8dd7
 +#endif
  };
 diff --git a/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp b/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
-index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..782d528d1805f770097c7123b6c0b16df0199fda 100644
+index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..777c45c9fa6c8327b7fd8fe30252e00f951b0841 100644
 --- a/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
 +++ b/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
 @@ -43,6 +43,9 @@
@@ -15879,7 +15893,35 @@ index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..782d528d1805f770097c7123b6c0b16d
  #include "ResourceError.h"
  #include "ResourceResponse.h"
  #include "Settings.h"
-@@ -260,7 +263,11 @@ void FetchBodyOwner::json(Ref<DeferredPromise>&& promiseMoveIn)
+@@ -110,6 +113,27 @@ bool FetchBodyOwner::isDisturbedOrLocked() const
+     return false;
+ }
+ 
++#if USE(SUMMIT)
++// Fetch creates binary values in the body's relevant realm. Keep the JS
++// promise created by the method, including its realm for immediate errors.
++static Ref<DeferredPromise> promiseForBinaryBody(const FetchBodyOwner& owner, JSDOMGlobalObject& realm, Ref<DeferredPromise>&& promise)
++{
++    if (promise->globalObject() == &realm || owner.hasLoadingError() || owner.isDisturbedOrLocked())
++        return WTF::move(promise);
++    return DeferredPromise::create(realm, *downcast<JSC::JSPromise>(promise->promise()));
++}
++
++void FetchBodyOwner::arrayBuffer(JSDOMGlobalObject& realm, Ref<DeferredPromise>&& promise)
++{
++    arrayBuffer(promiseForBinaryBody(*this, realm, WTF::move(promise)));
++}
++
++void FetchBodyOwner::bytes(JSDOMGlobalObject& realm, Ref<DeferredPromise>&& promise)
++{
++    bytes(promiseForBinaryBody(*this, realm, WTF::move(promise)));
++}
++#endif
++
+ void FetchBodyOwner::arrayBuffer(Ref<DeferredPromise>&& promiseMoveIn)
+ {
+     Ref promise = WTF::move(promiseMoveIn);
+@@ -260,7 +284,11 @@ void FetchBodyOwner::json(Ref<DeferredPromise>&& promiseMoveIn)
      }
  
      if (isBodyNullOrOpaque()) {
@@ -15891,7 +15933,7 @@ index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..782d528d1805f770097c7123b6c0b16d
          return;
      }
      if (isDisturbedOrLocked()) {
-@@ -393,6 +400,29 @@ void FetchBodyOwner::BlobLoader::didReceiveData(const SharedBuffer& buffer)
+@@ -393,6 +421,29 @@ void FetchBodyOwner::BlobLoader::didReceiveData(const SharedBuffer& buffer)
          owner->blobChunk(buffer);
  }
  
@@ -15922,14 +15964,16 @@ index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..782d528d1805f770097c7123b6c0b16d
  {
      if (isBodyNullOrOpaque())
 diff --git a/Source/WebCore/Modules/fetch/FetchBodyOwner.h b/Source/WebCore/Modules/fetch/FetchBodyOwner.h
-index 1fdcef8d659fffc0b03af1b593b4ae8caf3e783d..3beff52172b3a9790c9f130b70ce1da43e4205c1 100644
+index 1fdcef8d659fffc0b03af1b593b4ae8caf3e783d..78cfe0c6054884588603ea2e8395ee59105935be 100644
 --- a/Source/WebCore/Modules/fetch/FetchBodyOwner.h
 +++ b/Source/WebCore/Modules/fetch/FetchBodyOwner.h
-@@ -61,6 +61,9 @@ public:
+@@ -61,6 +61,11 @@ public:
      void formData(Ref<DeferredPromise>&&);
      void json(Ref<DeferredPromise>&&);
      void text(Ref<DeferredPromise>&&);
 +#if USE(SUMMIT)
++    void arrayBuffer(JSDOMGlobalObject&, Ref<DeferredPromise>&&);
++    void bytes(JSDOMGlobalObject&, Ref<DeferredPromise>&&);
 +    ExceptionOr<Ref<ReadableStream>> textStream(JSDOMGlobalObject&);
 +#endif
  
