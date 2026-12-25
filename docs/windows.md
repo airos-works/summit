@@ -65,7 +65,10 @@ that directory. Quit Summit before uninstalling.
 Everything the engine stores is in the `Data` folder there
 (`engine/windows/profile-folders.patch`). HTTP/3 is remembered in memory for
 each session. Each session also has its own connections, as on air/OS
-(`engine/windows/session-connections.patch`).
+(`engine/windows/session-connections.patch`). Those without use stay open
+for the next page, 256 in all, and close after about a minute, or at once
+when the proxy or the network changes (`engine/windows/connections.patch`,
+#1094).
 
 ## Using the preview
 
