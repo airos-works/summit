@@ -82,10 +82,10 @@ on GNOME, the View menu on KDE) and in the address field's commands (#631):
 - **Copy Address** copies the page's address: Command+Option+C on air/OS,
   where Command+Shift+C selects an element in the page for the developer
   tools; Ctrl+Shift+C on Linux, where nothing else uses it.
-- **Copy as Markdown** copies `[title](address)`, the title's brackets and
-  backslashes escaped and the address's spaces, parentheses and angle
-  brackets percent-encoded: Command+Shift+Option+C on air/OS,
-  Ctrl+Shift+Alt+C on Linux.
+- **Copy as Markdown** copies `[title](address)` on one line. It escapes
+  formatting in the title and keeps character references such as `&copy;`
+  literal in both the title and address. Use Command+Shift+Option+C on
+  air/OS or Ctrl+Shift+Alt+C on Linux.
 - **Copy Link with Highlight**, also in the selection's context menu, copies
   a link that opens the page scrolled to the selected passage and
   highlighted: the address with a text fragment,

@@ -18,36 +18,74 @@ std::optional<std::string> WithTextDirective(std::string_view url, std::string_v
     return link + ":~:" + std::string(directive);
 }
 
-std::string MarkdownLink(std::string_view title, std::string_view url)
+namespace {
+// CommonMark interprets character references in both parts of a link.
+// Escape only a possible reference, leaving ordinary query separators alone.
+bool LooksLikeReference(std::string_view tail)
 {
-    std::string text, address;
+    tail = tail.substr(0, 32);
+    if (tail.starts_with('#')) tail.remove_prefix(1);
+    const auto end = tail.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    return end != 0 && end != tail.npos && tail[end] == ';';
+}
+
+size_t LineSeparator(std::string_view text)
+{
+    if (text.starts_with("\u2028") || text.starts_with("\u2029")) return 3;
+    if (text.starts_with("\u0085")) return 2;
+    return 0;
+}
+
+std::string OneLine(std::string_view title)
+{
+    std::string line;
     bool space = false;
-    for (const char c : title) {
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-            space = !text.empty();
+    while (!title.empty()) {
+        const size_t separator = LineSeparator(title);
+        if (separator || static_cast<unsigned char>(title.front()) <= ' ' || title.front() == 127) {
+            title.remove_prefix(separator ? separator : 1);
+            space = !line.empty();
             continue;
         }
-        if (space) text += ' ';
+        if (space) line += ' ';
         space = false;
-        if (c == '[' || c == ']' || c == '\\') text += '\\';
-        text += c;
+        line += title.front();
+        title.remove_prefix(1);
     }
-    for (const char c : url) {
-        switch (c) {
-        case ' ': address += "%20"; break;
-        case '(': address += "%28"; break;
-        case ')': address += "%29"; break;
-        case '<': address += "%3C"; break;
-        case '>': address += "%3E"; break;
-        default: address += c;
-        }
+    return line;
+}
+
+std::string EscapeMarkdown(std::string_view text, bool label)
+{
+    constexpr std::string_view formatting = "\\[]*_`<>~|";
+    std::string result;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if ((label && formatting.find(c) != formatting.npos) || (c == '&' && LooksLikeReference(text.substr(i + 1))))
+            result += '\\';
+        result += c;
     }
-    if (text.empty()) {
-        for (const char c : address) {
-            if (c == '[' || c == ']' || c == '\\') text += '\\';
-            text += c;
-        }
+    return result;
+}
+}
+
+std::string MarkdownLink(std::string_view title, std::string_view url)
+{
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string address;
+    while (!url.empty()) {
+        const auto c = static_cast<unsigned char>(url.front());
+        const size_t separator = LineSeparator(url);
+        if (separator || c <= ' ' || c == 127 || c == '(' || c == ')' || c == '<' || c == '>' || c == '\\') {
+            for (unsigned char byte : url.substr(0, separator ? separator : 1)) {
+                address += '%';
+                address += hex[byte >> 4];
+                address += hex[byte & 15];
+            }
+        } else address += url.front();
+        url.remove_prefix(separator ? separator : 1);
     }
-    return "[" + text + "](" + address + ")";
+    const auto line = OneLine(title);
+    return "[" + EscapeMarkdown(line.empty() ? address : line, true) + "](" + EscapeMarkdown(address, false) + ")";
 }
 }

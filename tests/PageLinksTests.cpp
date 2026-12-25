@@ -38,6 +38,16 @@ int main()
         "escaped title and address");
     Expect(MarkdownLink("", "https://example.com/") == "[https://example.com/](https://example.com/)", "the address for an empty title");
     Expect(MarkdownLink("x", "https://example.com/<b>") == "[x](https://example.com/%3Cb%3E)", "angle brackets");
+    Expect(MarkdownLink("*a* _b_ `code` <em> ~~c~~ | d", "https://example.com/")
+        == R"md([\*a\* \_b\_ \`code\` \<em\> \~\~c\~\~ \| d](https://example.com/))md", "literal formatting and tags");
+    Expect(MarkdownLink("R&D &copy; &#65; &#x42;", "https://example.com/?a=1&b=2&copy;ok")
+        == R"md([R&D \&copy; \&#65; \&#x42;](https://example.com/?a=1&b=2\&copy;ok))md", "literal entities and query separators");
+    Expect(MarkdownLink(" first\u2028second\u2029 \tthird ", "https://example.com/a\r\nb\tc\\d")
+        == "[first second third](https://example.com/a%0D%0Ab%09c%5Cd)", "one line, including Unicode line separators");
+    Expect(MarkdownLink("", "https://example.com/a_b?&lt;")
+        == R"md([https://example.com/a\_b?\&lt;](https://example.com/a_b?\&lt;))md", "no double escaping in a fallback title");
+    Expect(MarkdownLink(std::string("a\0b", 3), "https://example.com/")
+        == "[a b](https://example.com/)", "embedded nulls cannot truncate the clipboard text");
 
     if (failures) return 1;
     std::cout << "page links: ok\n";

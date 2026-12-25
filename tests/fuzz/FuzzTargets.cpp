@@ -15,6 +15,7 @@
 #include "core/HTMLCharacterReferences.h"
 #include "core/LiveFolders.h"
 #include "core/Mcp.h"
+#include "core/PageLinks.h"
 #include "core/ReleaseSignature.h"
 #include "core/SafeBrowsing.h"
 #include "core/SyncVault.h"
@@ -187,6 +188,9 @@ void Calculator(std::string_view input)
 void URLs(std::string_view input)
 {
     std::string text(input);
+    auto markdown = MarkdownLink(input, input);
+    if (markdown.find_first_of("\r\n\0", 0, 3) != markdown.npos)
+        Broken("a copied Markdown link must fit on one clipboard line");
     ResolveAddress(input);
     ResolveURL(kBase, text);
     ResolveURL(text, "../x?y#z");
