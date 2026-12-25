@@ -2,6 +2,7 @@
 // Android. All list I/O and conversion run on the service's worker thread.
 #include "Browser.h"
 #include "Extensions.h"
+#include "core/BlockingRules.h"
 #include "core/ContentBlockerService.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
@@ -219,8 +220,8 @@ void Application::startBlockerService()
     blockerStarted = true;
 }
 
-// Whether a page has to wait for rules that extensions kept from the last run
-// (#1072): a page of the web, in a tab that extensions run in.
+// Whether a page has to wait for the blocking rules of extensions (#1072,
+// #1213): the first page of the web, in a tab that extensions run in.
 bool Application::waitsForRules(WKPageRef page, WKNavigationActionRef action)
 {
     if (!extensions || (rulesSince && !rulesPending())) return false;
@@ -228,16 +229,18 @@ bool Application::waitsForRules(WKPageRef page, WKNavigationActionRef action)
     if (!url.starts_with("https://") && !url.starts_with("http://")) return false;
     for (const auto& window : windows)
         for (const auto& tab : window->tabs)
-            if (tab->page == page && !tab->apart() && extensions->blockingRulesPending()) {
-                if (!rulesSince) rulesSince = GetTickCount64();
-                return true;
+            if (tab->page == page && !tab->apart()) {
+                const bool pending = extensions->blockingRulesPending();
+                // Only the first page waits, not one after an installation.
+                if (!rulesSince) rulesSince = pending ? GetTickCount64() : 1;
+                return pending;
             }
     return false;
 }
 
 bool Application::rulesPending() const
 {
-    return extensions && rulesSince && GetTickCount64() - rulesSince < 1000 && extensions->blockingRulesPending();
+    return extensions && rulesSince && GetTickCount64() - rulesSince < ULONGLONG(kRulesWaitMs) && extensions->blockingRulesPending();
 }
 
 bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)

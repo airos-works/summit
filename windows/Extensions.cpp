@@ -6,6 +6,7 @@
 #include "MenuLook.h"
 #include "ExtensionSidebar.h"
 #include "ExtensionsWin.h"
+#include "core/BlockingRules.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
 #include "core/ExtensionPopup.h"
@@ -182,7 +183,11 @@ struct WinExtensions::Impl {
     std::vector<InstalledExtension> entries;
     std::set<std::string> running;
     std::map<std::string, std::string> failures;
-    std::vector<std::string> keptRules; // rulesPending()
+    std::map<std::string, ULONGLONG> awaited; // rulesPending(): since when
+    UINT_PTR rulesTimer = 0;
+    bool rulesSaid = false; // to a screen reader
+    HWND rulesFront = nullptr;
+    ULONGLONG rulesFrontSince = 0;
     std::map<std::string, Reply> replies;
     uint64_t nextRequest = 0;
     // The tabs have waited for the extensions at the start: long enough, or all are there.
@@ -263,7 +268,7 @@ struct WinExtensions::Impl {
             return;
         }
         for (const auto& entry : entries)
-            if (entry.enabled && !Application::safeMode && hasKeptRules(root / "Storage" / entry.identifier)) keptRules.push_back(entry.identifier);
+            if (entry.enabled && !Application::safeMode) expectRules(entry);
         starting = true;
         tabsWait();
         startNext(Application::safeMode ? entries.size() : 0);
@@ -284,7 +289,8 @@ struct WinExtensions::Impl {
 
     bool rulesPending()
     {
-        std::erase_if(keptRules, [&](const std::string& identifier) {
+        std::erase_if(awaited, [&](const auto& rules) {
+            const auto& identifier = rules.first;
             const auto entry = std::ranges::find(entries, identifier, &InstalledExtension::identifier);
             // Gone, turned off or not loadable.
             if (entry == entries.end() || !entry->enabled || failures.contains(identifier)) return true;
@@ -292,7 +298,53 @@ struct WinExtensions::Impl {
             // An older engine does not know the question.
             return answer.value("rulesInForce", false) || answer.contains("error");
         });
-        return !keptRules.empty();
+        return !awaited.empty();
+    }
+
+    // The windows say so as long as an extension that blocks does not block
+    // yet: without a list from the last run, compiling one can take minutes
+    // (#1213).
+    void expectRules(const InstalledExtension& entry)
+    {
+        // Installed before Summit noted permissions: by the list of the last run.
+        if (!MayHaveBlockingRules(entry.permissions) && !hasKeptRules(root / "Storage" / entry.identifier)) return;
+        awaited.emplace(entry.identifier, GetTickCount64());
+        if (rulesTimer) return;
+        rulesTimer = SetTimer(nullptr, 0, 500, [](HWND, UINT, UINT_PTR timer, DWORD) {
+            auto* app = Application::shared;
+            if (!app || !app->extensions || app->extensions->m_impl->rulesTimer != timer) {
+                KillTimer(nullptr, timer);
+                return;
+            }
+            auto& self = *app->extensions->m_impl;
+            if (!self.rulesPending()) KillTimer(nullptr, std::exchange(self.rulesTimer, 0));
+            const auto text = self.rulesText();
+            if (text.empty()) self.rulesSaid = false;
+            const auto front = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
+            if (front != self.rulesFront) self.rulesFrontSince = GetTickCount64();
+            self.rulesFront = front;
+            for (const auto& window : app->windows) {
+                if (window->privateMode || !window->tab()) continue;
+                window->translationChanged(*window->tab());
+                // Not at once at a start: a screen reader does not know a new
+                // window's events yet, and reads its title and field first.
+                if (!text.empty() && !self.rulesSaid && window->hwnd == front && window->accessNamed
+                    && GetTickCount64() - self.rulesFrontSince >= 2000) {
+                    self.rulesSaid = true;
+                    window->announce(wide(text));
+                }
+            }
+        });
+    }
+
+    std::string rulesText() const
+    {
+        std::vector<std::string> names;
+        for (const auto& [identifier, since] : awaited)
+            if (GetTickCount64() - since >= ULONGLONG(kBlockingNoticeAfterMs))
+                if (const auto entry = std::ranges::find(entries, identifier, &InstalledExtension::identifier); entry != entries.end())
+                    names.push_back(DisplayText(entry->name, 60));
+        return BlockingSoonText(names);
     }
 
     bool off() const { return Application::safeMode && !turnedOn && std::ranges::any_of(entries, &InstalledExtension::enabled); }
@@ -301,6 +353,8 @@ struct WinExtensions::Impl {
         if (!ready || !off() || starting) return;
         turnedOn = starting = true;
         status.clear();
+        for (const auto& entry : entries)
+            if (entry.enabled) expectRules(entry);
         tabsWait();
         startNext(0);
     }
@@ -308,6 +362,7 @@ struct WinExtensions::Impl {
     ~Impl()
     {
         if (waitTimer) KillTimer(nullptr, waitTimer);
+        if (rulesTimer) KillTimer(nullptr, rulesTimer);
         if (download) *download = true;
         *stopping = true;
         WKSummitExtensionsDisconnect();
@@ -614,6 +669,7 @@ struct WinExtensions::Impl {
                 });
             }
             failures.erase(entry.identifier);
+            expectRules(entry);
             waiting.erase(entry.identifier);
             failedUpdates.erase(entry.identifier);
             // User scripts have a switch of their own, off at first.
@@ -932,6 +988,7 @@ struct WinExtensions::Impl {
                 if (!error.empty()) return fail(error);
                 if (!catalog.SetEnabled(entry.identifier, true, error))
                     return stop(entry, [this, error](std::string) { fail(error); });
+                expectRules(entry);
                 finish(L"Enabled. Reload open tabs to use the extension.");
             });
         }
@@ -1558,6 +1615,7 @@ bool WinExtensions::starting() const { return m_impl->starting && !m_impl->waite
 bool WinExtensions::offForSafeMode() const { return m_impl->off(); }
 void WinExtensions::turnOnAfterSafeMode() { m_impl->turnOn(); }
 bool WinExtensions::blockingRulesPending() { return m_impl->rulesPending(); }
+std::string WinExtensions::blockingNotice() const { return m_impl->rulesText(); }
 std::string WinExtensions::describe() const
 {
     auto list = json::array();

@@ -8,6 +8,7 @@
 #include "MenuLook.h"
 #include "CrashNotes.h"
 #include "core/BookmarkQueries.h"
+#include "Extensions.h"
 #include "FilterLists.h"
 #include "BusyTabs.h"
 #include "OwnPages.h"
@@ -338,6 +339,8 @@ std::optional<TranslationNotice> Window::translationNotice() const
         if (auto translation = app.translation->notice(*current)) return translation;
     if (!privateMode && !compact)
         if (auto safe = app.safeNotice()) return safe;
+    if (!privateMode && app.extensions)
+        if (auto text = app.extensions->blockingNotice(); !text.empty()) return TranslationNotice { std::move(text), {} };
     if (crashReportOffered(*this))
         return TranslationNotice { "Summit ended unexpectedly the last time.", { { "See Report…", kCrashReport }, { "Don’t Ask Again", kNoCrashReports } } };
     if (app.profileBack && !privateMode)
@@ -351,8 +354,10 @@ std::wstring Window::translationLook() const
 {
     std::wstring look;
     if (tab() && app.translation && app.translation->offered(*tab())) look = app.translation->active(*tab()) ? L"active" : L"offered";
-    if (const auto notice = translationNotice())
+    if (const auto notice = translationNotice()) {
+        look += L"#"; // one without buttons needs its room too
         for (const auto& [name, command] : notice->buttons) look += L"|" + wide(name);
+    }
     return look;
 }
 
@@ -370,7 +375,10 @@ void Window::translationChanged(Tab& changed)
         return;
     }
     noticeChanged(changed);
-    if (const auto notice = translationNotice()) announce(wide(notice->text));
+    if (const auto notice = translationNotice()) {
+        // Every ordinary window has this one; Extensions.cpp says it once.
+        if (!app.extensions || notice->text != app.extensions->blockingNotice()) announce(wide(notice->text));
+    }
 }
 
 // The Tor connection, as the pill beside the tabs says it.

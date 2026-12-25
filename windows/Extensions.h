@@ -15,9 +15,11 @@ public:
     // None was loaded in Safe Mode; turning them on loads them as a start does.
     bool offForSafeMode() const;
     void turnOnAfterSafeMode();
-    // At a start: an extension that blocks has its rules from the last run, and
-    // they do not work yet (#1072).
+    // An extension that may block has its rules not working yet: at a start
+    // (#1072), after installing it, turning it on or an update (#1213).
     bool blockingRulesPending();
+    // What the ordinary windows say meanwhile; empty for nothing.
+    std::string blockingNotice() const;
     // The installed ones, as a JSON list for the debugging tools.
     std::string describe() const;
     // What they ask of the browser, their menu items and keys (#946); null while none runs.
