@@ -139,6 +139,16 @@ std::optional<bool> siteAnswer(Tab& tab, const std::string& permission, const st
     return std::nullopt;
 }
 
+void refuseForPage(Tab& tab, const std::string& permission, const std::string& origin)
+{
+    tab.siteDismissed.insert(key(permission, origin));
+}
+
+bool refusedForPage(const Tab& tab, const std::string& permission, const std::string& origin)
+{
+    return tab.siteDismissed.contains(key(permission, origin));
+}
+
 std::wstring siteInQuestion(const std::string& origin)
 {
     const auto host = AddressHost(origin);

@@ -182,6 +182,32 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
         WKUserMediaPermissionRequestDeny(request, kWKNoCaptureDevices);
         return;
     }
+    // Saved answers (as air/OS and Linux keep them); answers given for a
+    // time lapse (#344). A private window uses a saved "no" but asks again
+    // instead of using a saved "yes", and keeps nothing.
+    auto& profile = app.profile;
+    if (!profile.DropExpiredSitePermissions(static_cast<int64_t>(std::time(nullptr))).empty())
+        app.schedule();
+    std::vector<std::string> permissions;
+    if (camera) permissions.push_back("camera");
+    if (microphone) permissions.push_back("microphone");
+    bool allAllowed = !permissions.empty(), anyDenied = false;
+    const auto refuseHere = [&] {
+        for (const auto& permission : permissions) refuseForPage(tab, permission, origin);
+    };
+    for (const auto& permission : permissions) {
+        std::optional<bool> saved;
+        if (auto list = profile.sitePermissions.find(permission); list != profile.sitePermissions.end())
+            if (auto entry = list->second.find(origin); entry != list->second.end()) saved = entry->second;
+        if (!saved || !*saved) allAllowed = false;
+        // Nor does a page ask again that had a no (#1278), unless the site was
+        // allowed since.
+        if (saved ? !*saved : refusedForPage(tab, permission, origin)) anyDenied = true;
+    }
+    if (anyDenied) {
+        WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
+        return;
+    }
     // Windows' own settings come first: a page would only get an error.
     bool blockedCamera = camera && !windowsAllows(L"webcam");
     bool blockedMicrophone = microphone && !windowsAllows(L"microphone");
@@ -194,28 +220,12 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
                 L"Open Windows Settings to change that?";
             if (showMessage(parent, text.c_str(), L"Summit", MB_YESNO | MB_ICONINFORMATION, L"&Open Settings", L"Not now") == IDYES)
                 ShellExecuteW(parent, L"open", blockedCamera ? L"ms-settings:privacy-webcam" : L"ms-settings:privacy-microphone", nullptr, nullptr, SW_SHOWNORMAL);
+            else if (stillOpen(app, &tab)) refuseHere();
         }
         WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
         return;
     }
 
-    // Saved answers (as air/OS and Linux keep them); answers given for a
-    // time lapse (#344). A private window uses a saved "no" but asks again
-    // instead of using a saved "yes", and keeps nothing.
-    auto& profile = app.profile;
-    if (!profile.DropExpiredSitePermissions(static_cast<int64_t>(std::time(nullptr))).empty())
-        app.schedule();
-    std::vector<std::string> permissions;
-    if (camera) permissions.push_back("camera");
-    if (microphone) permissions.push_back("microphone");
-    bool allAllowed = !permissions.empty(), anyDenied = false;
-    for (const auto& permission : permissions) {
-        std::optional<bool> saved;
-        if (auto list = profile.sitePermissions.find(permission); list != profile.sitePermissions.end())
-            if (auto entry = list->second.find(origin); entry != list->second.end()) saved = entry->second;
-        if (!saved || !*saved) allAllowed = false;
-        if (saved && !*saved) anyDenied = true;
-    }
     auto allow = [&] {
         WKUserMediaPermissionRequestAllow(request, microphone ? wkString(audios.front()).get() : nullptr,
             camera ? wkString(videos.front()).get() : nullptr);
@@ -224,7 +234,7 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
         allow();
         return;
     }
-    if (anyDenied || !parent) {
+    if (!parent) {
         WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
         return;
     }
@@ -242,8 +252,9 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
         WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
         return;
     }
-    if (allowed) allow();
-    else WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
+    if (allowed) return allow();
+    if (!remember) refuseHere();
+    WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
 }
 }
 

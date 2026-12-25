@@ -352,21 +352,37 @@ void endWebNotifications()
     notifier.Reset();
 }
 
+namespace {
+// The engine tells the page "denied" from then on, reloads included. That is
+// right for a no that is kept; after a question that was only closed the page
+// sees "default" again (#1278).
+void refuseNotifications(WKNotificationPermissionRequestRef request, int64_t id, const std::string& origin)
+{
+    WKNotificationPermissionRequestDeny(request);
+    auto* app = Application::shared;
+    const auto* tab = app ? app->findTab(id) : nullptr;
+    if (!app || !app->context || saved(app->profile).contains(origin) || (tab && tab->siteAnswers.contains("notifications " + origin))) return;
+    WKTypeRef gone = WKSecurityOriginCreateFromString(wkString(wide(origin)).get());
+    WKNotificationManagerProviderDidRemoveNotificationPolicies(WKContextGetNotificationManager(app->context.get()), adopt(WKArrayCreateAdoptingValues(&gone, 1)).get());
+}
+}
+
 void Tab::configureSiteQuestions(WKPageUIClientV13& ui)
 {
     ui.decidePolicyForNotificationPermissionRequest = [](WKPageRef, WKSecurityOriginRef from, WKNotificationPermissionRequestRef request, const void* info) {
         auto& tab = *static_cast<Tab*>(const_cast<void*>(info));
         const auto origin = utf8(string(adopt(WKSecurityOriginCopyToString(from)).get()));
         auto known = tab.apart() ? std::optional(false) : siteAnswer(tab, "notifications", origin);
+        if (known && !*known && !tab.apart()) return refuseNotifications(request, tab.id, origin);
         // No site may ask (#730); those that were allowed were allowed.
         if (!known && tab.window.app.profile.blockNotificationRequests) known = false;
         if (known) return *known ? WKNotificationPermissionRequestAllow(request) : WKNotificationPermissionRequestDeny(request);
         WKRetain(request);
         askSite(tab.id, { "notifications", origin, L"Allow " + siteInQuestion(origin) + L" to show you notifications?",
             L"They appear as Windows notifications while Summit runs. You can change your answer in Settings, under Sites.", true, true,
-            [held = std::make_shared<Owned<WKNotificationPermissionRequestRef>>(adopt(request)), id = tab.id](bool allowed) {
+            [held = std::make_shared<Owned<WKNotificationPermissionRequestRef>>(adopt(request)), id = tab.id, origin](bool allowed) {
                 if (auto* app = Application::shared) app->syncNotificationSites();
-                if (!allowed) return WKNotificationPermissionRequestDeny(held->get());
+                if (!allowed) return refuseNotifications(held->get(), id, origin);
                 WKNotificationPermissionRequestAllow(held->get());
                 auto* tab = Application::shared ? Application::shared->findTab(id) : nullptr;
                 if (tab && !windowsShows()) tab->window.showToast(L"Notifications are switched off for Summit in Windows Settings.");

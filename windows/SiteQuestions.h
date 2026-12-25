@@ -25,6 +25,10 @@ void askSite(int64_t tab, SiteQuestion);
 HRESULT askOnPage(TASKDIALOGCONFIG&, int64_t tab, const std::string& origin, int accept, int* button, int* radio, BOOL* checked);
 // What is known without a question.
 std::optional<bool> siteAnswer(Tab&, const std::string& permission, const std::string& origin);
+// A no that is not kept holds until the tab loads a page: the page is refused
+// without a question.
+void refuseForPage(Tab&, const std::string& permission, const std::string& origin);
+bool refusedForPage(const Tab&, const std::string& permission, const std::string& origin);
 // The site as a question names it.
 std::wstring siteInQuestion(const std::string& origin);
 void showSiteQuestions();

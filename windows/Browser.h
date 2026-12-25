@@ -275,7 +275,8 @@ struct Tab {
     std::map<std::string, bool> cookieAnswers;
     // Answers to the site's questions (SiteQuestions.h) that were not to be
     // remembered, by permission and origin, while the tab is open; and
-    // questions that were only closed, until the next page.
+    // questions that were only closed, or had a no for this page (#1278),
+    // until the next page.
     std::map<std::string, bool> siteAnswers;
     std::set<std::string> siteDismissed;
     // What the blocker did on the page (SitePanel.cpp).
