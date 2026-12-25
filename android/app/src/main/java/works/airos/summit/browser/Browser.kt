@@ -1285,6 +1285,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Loads the page anew, or the address the person asked for while no page of it shows yet (#812, #821). */
   fun reload(tab: Tab, bypassCache: Boolean = false) {
     if (tab in waiting) return
+    if (stoppedWaiting.remove(tab)) tab.page?.let { return if (waitsToLoad(tab)) wait(tab) else firstLoad(tab, it) }
     tab.loadStart = FormResends.PERSON
     if (tab.page?.let { offTheRecord.restoreQuestion(tab, it) } == true) return
     val asked = if (tab.loading && tab.url != tab.committedUrl) tab.url else ""
@@ -1295,6 +1296,13 @@ class Browser private constructor(private val appContext: Context) {
   /** Stops the load. A tab without a page keeps the address it was asked for, also over a restart (#821). */
   fun stop(tab: Tab) {
     forms.drop(tab)
+    if (waiting.remove(tab)) {
+      // Its page has not asked for anything yet.
+      stoppedWaiting += tab
+      tab.loading = false
+      tab.awaitingResponse = false
+      return sessionChanged(tab)
+    }
     tab.page?.stopLoading()
     if (!tab.hasPage) tab.awaitingResponse = false
     sessionChanged(tab)
@@ -1329,10 +1337,10 @@ class Browser private constructor(private val appContext: Context) {
       page = null
     }
     if (page != null) {
-      if (target in waiting) {
-        if (waitingSaid) sayWaiting(target)
-        return
-      }
+      stoppedWaiting -= target
+      waiting -= target
+      // Also a new tab that another app's link opens at a start: it was empty until now.
+      if (waitsToLoad(target)) return wait(target)
       privacy.applyScripts(target, page, url)
       page.loadUrl(url)
     } else if (target === visibleTab) show(target)
@@ -1506,16 +1514,16 @@ class Browser private constructor(private val appContext: Context) {
     }
     configure(tab, page)
     energySaver.start()
+    stoppedWaiting -= tab
     if (waitsToLoad(tab)) {
       Log.i(TAG, "tab ${tab.id} waits for the last run's data to go, or for an extension's proxy or rules")
-      waiting += tab
-      if (waitingSaid || extensions.proxyOverdue) sayWaiting(tab)
+      wait(tab)
     } else firstLoad(tab, page)
     return page
   }
 
   /** The tab's page has not asked for anything yet. */
-  internal fun holdsBack(tab: Tab) = tab in waiting
+  internal fun holdsBack(tab: Tab) = tab in waiting || tab in stoppedWaiting
 
   private fun waitsToLoad(tab: Tab) = !tab.tor && (privacy.clearing && !tab.private || extensions.proxyAwaited(tab.private) ||
     tab.url.startsWith("http") && extensions.rulesAwaited(tab.private))
@@ -1525,6 +1533,19 @@ class Browser private constructor(private val appContext: Context) {
    * extension had set is there again; for an extension's blocking rules a few seconds at most (#1072).
    */
   private val waiting = LinkedHashSet<Tab>()
+
+  /** Tabs whose person pressed Stop meanwhile: they load when they are reloaded or get another address. */
+  private val stoppedWaiting = HashSet<Tab>()
+
+  private fun wait(tab: Tab) {
+    waiting += tab
+    // The bar and Stop, as for a page that loads.
+    if (tab.url.startsWith("http")) {
+      tab.loading = true
+      tab.progress = 1
+    }
+    if (waitingSaid || extensions.proxyOverdue) sayWaiting(tab)
+  }
 
   private var waitingSaid = false
 
@@ -1564,7 +1585,10 @@ class Browser private constructor(private val appContext: Context) {
     if (!privacy.clearing) waitingSaid = false
     val tabs = waiting.filterNot(::waitsToLoad)
     waiting -= tabs.toSet()
-    for (tab in tabs) tab.page?.let { firstLoad(tab, it) }
+    for (tab in tabs) tab.page?.let {
+      tab.loading = false
+      firstLoad(tab, it)
+    }
   }
 
   private fun firstLoad(tab: Tab, page: WebPage) {
@@ -1719,7 +1743,7 @@ class Browser private constructor(private val appContext: Context) {
       override fun shouldOverrideUrlLoading(page: WebPage, request: org.wpewebkit.wpeview.WPEResourceRequest): Boolean {
         val url = request.url.toString()
         // Whatever asks for it: a site would get the cookies that are to go (#819).
-        if (tab in waiting && url.startsWith("http")) return true
+        if (holdsBack(tab) && url.startsWith("http")) return true
         if (OwnPages.isButton(url)) {
           OwnPages.pressed(tab, page, url, request.isForMainFrame)?.let { ownPageAction(tab, page, it) }
           return true
