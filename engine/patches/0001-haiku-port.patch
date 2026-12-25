@@ -412,10 +412,21 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..3df348e74c984f59897bb97f54e29e5f
                  r0 = generator.emitLoad(nullptr, jsUndefined());
              generator.emitProfileType(r0, ProfileTypeBytecodeFunctionReturnStatement); // Do not emit expression info for this profile because it's not in the user's source code.
 diff --git a/Source/JavaScriptCore/dfg/DFGOperations.cpp b/Source/JavaScriptCore/dfg/DFGOperations.cpp
-index e79d456a533696531ad1cdb38efffafdee5422e1..7c751929d090caaa7ac55df8d179cb47debe339e 100644
+index e79d456a533696531ad1cdb38efffafdee5422e1..f4c562de31e0005141b7d8fae7e5b1d6df1de78f 100644
 --- a/Source/JavaScriptCore/dfg/DFGOperations.cpp
 +++ b/Source/JavaScriptCore/dfg/DFGOperations.cpp
-@@ -5838,7 +5838,11 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
+@@ -4669,6 +4669,10 @@ JSC_DEFINE_JIT_OPERATION(operationStringProtoFuncReplaceRegExpEmptyStr, JSCell*,
+         OPERATION_RETURN(scope, removeAllUsingRegExpSearch(vm, globalObject, thisValue, source, regExp));
+     }
+ 
++#if USE(SUMMIT)
++    if (regExp->sticky())
++        OPERATION_RETURN(scope, replaceUsingRegExpSearch(vm, globalObject, thisValue, searchValue, jsEmptyString(vm)));
++#endif
+     CallData callData;
+     String replacementString;
+     OPERATION_RETURN(scope, replaceOneWithStringUsingRegExpSearch(vm, globalObject, thisValue, source, regExp, replacementString.impl()));
+@@ -5838,7 +5842,11 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_END
  
  JSC_DEFINE_NOEXCEPT_JIT_OPERATION(operationFModOnInts, double, (int32_t a, int32_t b))
  {
@@ -428,7 +439,7 @@ index e79d456a533696531ad1cdb38efffafdee5422e1..7c751929d090caaa7ac55df8d179cb47
  
  JSC_DEFINE_JIT_OPERATION(operationStringFromCharCode, JSCell*, (JSGlobalObject* globalObject, int32_t op1))
 diff --git a/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp b/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
-index 2ae30190f2b9485a3567fe928a981e6dfa1a6972..5373eb6f9f682ba0090bc311cbc187cd66fdba8c 100644
+index 2ae30190f2b9485a3567fe928a981e6dfa1a6972..23f525bc614bb0e3a8b1c41464275f2ac8b817e8 100644
 --- a/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
 +++ b/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
 @@ -42,6 +42,9 @@
@@ -451,6 +462,18 @@ index 2ae30190f2b9485a3567fe928a981e6dfa1a6972..5373eb6f9f682ba0090bc311cbc187cd
                  // We have to call the kind of match function that the main thread would have called.
                  // Otherwise, we might not have the desired Yarr code compiled, and the match will fail.
                  if (m_node->op() == RegExpExec || m_node->op() == RegExpExecNonGlobalOrSticky) {
+@@ -1387,6 +1393,11 @@ private:
+                 break;
+             }
+ 
++#if USE(SUMMIT)
++            // Folding a single sticky replacement would discard lastIndex.
++            if (regExp->sticky() && !regExp->global())
++                break;
++#endif
+             StringBuilder builder(OverflowPolicy::RecordOverflow);
+ 
+             unsigned lastIndex = 0;
 diff --git a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h b/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
 index cd43cd452fbfd8c23b09508c0eb5e92132ba4986..cd8c5f3e52adfa61d7ab264ca8451d4ec3cbd4b1 100644
 --- a/Source/JavaScriptCore/inspector/remote/RemoteInspector.h
@@ -3419,6 +3442,29 @@ index b8cefa20acde6fc24e769279de84f834ee4980d2..cd17702cc643facce97a8a93c72f5ac3
  }
  
  ALWAYS_INLINE JSValue RegExpObject::execInline(JSGlobalObject* globalObject, JSString* string)
+diff --git a/Source/JavaScriptCore/runtime/StringPrototype.cpp b/Source/JavaScriptCore/runtime/StringPrototype.cpp
+index 7781300188acc62c12d3d7cc668ae563d995ba6b..bae3b95b18ccd3d77915637b9ef193e7a94fefb4 100644
+--- a/Source/JavaScriptCore/runtime/StringPrototype.cpp
++++ b/Source/JavaScriptCore/runtime/StringPrototype.cpp
+@@ -344,6 +344,18 @@ JSString* replaceUsingRegExpSearch(VM& vm, JSGlobalObject* globalObject, JSStrin
+     RegExpObject* regExpObject = uncheckedDowncast<RegExpObject>(searchValue);
+     RegExp* regExp = regExpObject->regExp();
+     bool global = regExp->global();
++#if USE(SUMMIT)
++    // The single-replacement helpers start at zero and do not update lastIndex.
++    // A sticky, non-global match must observe it even for an empty replacement.
++    if (!global && regExp->sticky()) {
++        // The caller already performed ToString. Do not run user code twice.
++        if (callData.type == CallData::Type::None && !replaceValue.isString())
++            replaceValue = jsString(vm, replacementString);
++        JSValue result = regExpReplaceGeneric(globalObject, regExpObject, string, replaceValue);
++        RETURN_IF_EXCEPTION(scope, nullptr);
++        return asString(result);
++    }
++#endif
+     bool hasNamedCaptures = regExp->hasNamedCaptures();
+     bool hasDuplicateNamedCaptureGroups = regExp->hasDuplicateNamedCaptureGroups();
+     Structure* groupsStructure = hasNamedCaptures ? regExp->ensureGroupsStructure(vm, globalObject) : nullptr;
 diff --git a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp b/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
 index 61090e7ad6e29a7157ac6898c48f7a22a2440179..b4b0fce4919edba91db242d95da372294f0dff9a 100644
 --- a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
