@@ -55,6 +55,47 @@ struct Page {
         }
     }
 
+    // "CLICK x y" as title: a mouse click at that point of the page, which a
+    // script's click() isn't: it lands on the inner part of a control.
+    static void Titled(WebKitWebView* view, GParamSpec*, gpointer)
+    {
+        const char* title = webkit_web_view_get_title(view);
+        double x, y;
+        if (!title || std::sscanf(title, "CLICK %lf %lf", &x, &y) != 2)
+            return;
+        auto* target = webkit_web_view_get_wpe_view(view);
+        const guint32 time = g_get_monotonic_time() / 1000;
+        auto send = [&](WPEEvent* event) {
+            wpe_view_event(target, event);
+            wpe_event_unref(event);
+        };
+        // Two movements, as from a real mouse: number arrows need one on them.
+        for (double offset : { 3., 0. })
+            send(wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, target, WPE_INPUT_SOURCE_MOUSE, time,
+                WPEModifiers(0), x - offset, y, 0, 0));
+        send(wpe_event_pointer_button_new(WPE_EVENT_POINTER_DOWN, target, WPE_INPUT_SOURCE_MOUSE, time,
+            WPEModifiers(0), WPE_BUTTON_PRIMARY, x, y, 1));
+        send(wpe_event_pointer_button_new(WPE_EVENT_POINTER_UP, target, WPE_INPUT_SOURCE_MOUSE, time + 50,
+            WPE_MODIFIER_POINTER_BUTTON1, WPE_BUTTON_PRIMARY, x, y, 0));
+    }
+
+    // The runner answers the panels: a file field gets the test's own file
+    // and a color field #123456.
+    static gboolean ChooseFile(WebKitWebView*, WebKitFileChooserRequest* request, const fs::path* path)
+    {
+        const char* files[] = { path->c_str(), nullptr };
+        webkit_file_chooser_request_select_files(request, files);
+        return TRUE;
+    }
+
+    static gboolean ChooseColor(WebKitWebView*, WebKitColorChooserRequest* request, gpointer)
+    {
+        const WebKitColor color { 0x12 / 255., 0x34 / 255., 0x56 / 255., 1 };
+        webkit_color_chooser_request_set_color(request, &color);
+        webkit_color_chooser_request_finish(request);
+        return TRUE;
+    }
+
     static void Complete(GObject*, GAsyncResult* result, gpointer data)
     {
         *static_cast<GAsyncResult**>(data) = G_ASYNC_RESULT(g_object_ref(result));
@@ -235,6 +276,9 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "FAIL web process terminated loading %s\n", webkit_web_view_get_uri(view));
             std::exit(1);
         }), nullptr);
+        g_signal_connect(view, "notify::title", G_CALLBACK(Page::Titled), nullptr);
+        g_signal_connect(view, "run-file-chooser", G_CALLBACK(Page::ChooseFile), &path);
+        g_signal_connect(view, "run-color-chooser", G_CALLBACK(Page::ChooseColor), nullptr);
         auto timer = g_timeout_add_seconds(10, [](gpointer data) -> gboolean {
             auto* path = static_cast<const fs::path*>(data);
             std::fprintf(stderr, "FAIL %s timed out\n", path->c_str());

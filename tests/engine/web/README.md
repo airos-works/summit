@@ -12,6 +12,11 @@ The runner opens a fresh view for each case in this directory.
 * An HTML page sets its title to `PASS` when it finishes. Set the title to
   `FAIL` followed by a space and an explanation to report an error immediately.
   A page that never reports a result times out after ten seconds.
+* For a real mouse click, set the title to `CLICK x y` with a point of the
+  page. A click by a script starts at the control itself, a real one at the
+  part under the pointer, such as the button inside a file field. The runner
+  answers the panels this opens: a file field gets the test's own file and a
+  color field `#123456`. See `control-parts-click.html`.
 * For HTTP tests, name the page `name.http.html`. It runs at the root of a
   private loopback server inside the offline container. A request to
   `/echo-header` returns the bytes of the `X-Summit-Test` request header.
