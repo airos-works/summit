@@ -21,3 +21,10 @@
 #define SUMMIT_TARGET_NAME "Haiku"
 #endif
 #endif
+
+// What the user is told keeps passwords.
+#if SUMMIT_AIROS
+#define SUMMIT_KEY_STORE "air/OS key store"
+#else
+#define SUMMIT_KEY_STORE "Haiku key store"
+#endif

@@ -948,7 +948,7 @@ dragging a tab with the bars hidden.
 
 ## Website colours, Page Tweaks and media cards (#643, #637, #646)
 
-- **Website colours** (Preferences › Appearance › *Use website colours for
+- **Website colours** (Preferences › Appearance › *Use website colors for
   the toolbar and the selected tab*, off by default): the toolbar and the
   selected tab take the page's `theme-color`, else the colour at the top of
   the page, with black or white text. Private and Tor windows keep their

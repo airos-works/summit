@@ -1829,7 +1829,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fIncreasedContrastItem = new BMenuItem("Increase contrast", new BMessage(kToggleIncreasedContrast));
     fIncreasedContrastItem->SetMarked(fAids.increaseContrast);
     aids->AddItem(fIncreasedContrastItem);
-    fOverrideColorsItem = new BMenuItem("Override page colours", new BMessage(kToggleOverrideColors));
+    fOverrideColorsItem = new BMenuItem("Override page colors", new BMessage(kToggleOverrideColors));
     fOverrideColorsItem->SetMarked(fAids.overrideColors);
     aids->AddItem(fOverrideColorsItem);
     view->AddItem(aids);

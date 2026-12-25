@@ -79,7 +79,7 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
     auto* newTabs = new BMenuField("container-new-tabs", "New tabs open in:", fNewTabsMenu);
     fList = new BColumnListView("container-list", B_NAVIGABLE, B_FANCY_BORDER, true);
     fList->AddColumn(new BStringColumn("Container", Scaled(220), Scaled(80), Scaled(400), B_TRUNCATE_END), 0);
-    fList->AddColumn(new BStringColumn("Colour", Scaled(90), Scaled(50), Scaled(160), B_TRUNCATE_END), 1);
+    fList->AddColumn(new BStringColumn("Color", Scaled(90), Scaled(50), Scaled(160), B_TRUNCATE_END), 1);
     fList->AddColumn(new BStringColumn("Sites", Scaled(60), Scaled(40), Scaled(120), B_TRUNCATE_END), 2);
     fList->AddColumn(new BStringColumn("Website data", Scaled(110), Scaled(60), Scaled(200), B_TRUNCATE_END), 3);
     fList->SetSelectionMode(B_SINGLE_SELECTION_LIST);
@@ -130,7 +130,7 @@ ContainerPreferences::ContainerPreferences(BMessenger owner)
         .Add(fList)
         .AddGroup(B_HORIZONTAL, 8)
             .Add(fName)
-            .Add(new BMenuField("container-colour", "Colour:", fColors))
+            .Add(new BMenuField("container-colour", "Color:", fColors))
             .Add(new BMenuField("container-icon", "Icon:", fIcons))
         .End()
         .AddGroup(B_HORIZONTAL, 8)

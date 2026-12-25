@@ -367,7 +367,7 @@ public:
             item->SetMarked(color == entry.name);
             colors->AddItem(item);
         }
-        auto* colorField = new BMenuField("color", "Colour:", colors);
+        auto* colorField = new BMenuField("color", "Color:", colors);
         auto* save = new BButton("save", id.empty() ? "Create" : "Save", new BMessage('save'));
         BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
             .SetInsets(B_USE_WINDOW_SPACING)
@@ -457,7 +457,7 @@ ProfilesPreferences::ProfilesPreferences() : BGroupView("Profiles", B_VERTICAL, 
         .SetInsets(B_USE_WINDOW_SPACING)
         .Add(title)
         .Add(Hint("profiles-hint-1", "Each profile has its own history, bookmarks, cookies, website data,"))
-        .Add(Hint("profiles-hint-2", "extensions and settings. Its windows show its name and colour."))
+        .Add(Hint("profiles-hint-2", "extensions and settings. Its windows show its name and color."))
         .Add(Hint("profiles-hint-3", "File › New window in profile opens one."))
         .Add(scroll, 1)
         .AddGroup(B_HORIZONTAL, 8)

@@ -152,7 +152,7 @@ void DrawSidebarPaint(BView* view, BRect area, const SidebarPaint& paint)
 namespace {
 constexpr uint32 kColorPicked = 'thpk', kColorShown = 'thsh', kColorAdded = 'thad', kColorRemoved = 'thrm', kSliderMoved = 'thsl',
     kDone = 'thdn', kNoTheme = 'thno';
-const char* const kOrdinals[] = { "First colour", "Second colour", "Third colour" };
+const char* const kOrdinals[] = { "First color", "Second color", "Third color" };
 
 // What comes of the theme, in air/OS's light and dark colours beside each other.
 class ThemePreview final : public BView {
@@ -160,7 +160,7 @@ public:
     ThemePreview() : BView("theme-preview", B_WILL_DRAW | B_FULL_UPDATE_ON_RESIZE)
     {
         SetViewColor(B_TRANSPARENT_COLOR);
-        SetToolTip("The sidebar in light and in dark colours");
+        SetToolTip("The sidebar in light and in dark colors");
     }
     void Show(const SpaceTheme& theme)
     {
@@ -275,7 +275,7 @@ public:
         fPreview = new ThemePreview;
         // Its place stays when it is empty, so that nothing jumps.
         fNote = new BStringView("theme-note", "");
-        const char* longest = "Shown weaker than chosen in light colours, so that text stays readable.";
+        const char* longest = "Shown weaker than chosen in light colors, so that text stays readable.";
         fNote->SetExplicitMinSize(BSize(std::ceil(be_plain_font->StringWidth(longest)) + 4, B_SIZE_UNSET));
         fNote->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
         auto* swatches = new BGroupView("theme-colours", B_HORIZONTAL, B_USE_SMALL_SPACING);
@@ -286,7 +286,7 @@ public:
             fSwatches[i]->SetBehavior(BButton::B_TOGGLE_BEHAVIOR);
             swatches->GroupLayout()->AddView(fSwatches[i]);
         }
-        fAdd = new BButton("theme-add", "Add colour", new BMessage(kColorAdded));
+        fAdd = new BButton("theme-add", "Add color", new BMessage(kColorAdded));
         fRemove = new BButton("theme-remove", "Remove", new BMessage(kColorRemoved));
         fPicker = new ThemePicker;
         fAngle = new ThemeSlider("theme-angle", "Angle:", "°", 359, 15, fTheme.angle);
@@ -295,7 +295,7 @@ public:
         fGrain = new ThemeSlider("theme-grain", "Grain:", " %", 100, 5, fTheme.grain);
         auto* done = new BButton("done", "Done", new BMessage(kDone));
         auto* none = new BButton("none", "No theme", new BMessage(kNoTheme));
-        none->SetToolTip("The space keeps the nearest colour");
+        none->SetToolTip("The space keeps the nearest color");
         none->SetEnabled(themed);
         BLayoutBuilder::Group<>(this, B_VERTICAL, B_USE_DEFAULT_SPACING)
             .SetInsets(B_USE_WINDOW_SPACING)
@@ -411,8 +411,8 @@ private:
         fPreview->Show(fTheme);
         const bool light = fPreview->Lowered(false), dark = fPreview->Lowered(true);
         fNote->SetText(light && dark ? "Shown weaker than chosen, so that text stays readable."
-            : light ? "Shown weaker than chosen in light colours, so that text stays readable."
-            : dark ? "Shown weaker than chosen in dark colours, so that text stays readable." : "");
+            : light ? "Shown weaker than chosen in light colors, so that text stays readable."
+            : dark ? "Shown weaker than chosen in dark colors, so that text stays readable." : "");
     }
     BWindow* fOwner;
     std::string fSpace;

@@ -10,6 +10,7 @@
 #include "SecretVault.h"
 #include "DownloadPlaces.h"
 #include "core/Address.h"
+#include "core/BuildTarget.h"
 #include "core/DownloadPlace.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
@@ -86,7 +87,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     fCaretBrowsing = aid("caret-browsing", "Move through pages with a text cursor (caret browsing, F7)", "caret_browsing", aids.caretBrowsing);
     fReduceMotion = aid("reduce-motion", "Ask sites to reduce motion and animation", "reduce_motion", aids.reduceMotion);
     fIncreaseContrast = aid("increase-contrast", "Ask sites for more contrast", "increase_contrast", aids.increaseContrast);
-    fOverrideColors = aid("override-colors", "Override the colours pages choose (light text on black)", "override_colors", aids.overrideColors);
+    fOverrideColors = aid("override-colors", "Override the colors pages choose (light text on black)", "override_colors", aids.overrideColors);
     auto* sizes = new BPopUpMenu("minimum-font-size");
     for (int size : kMinimumFontSizes) {
         auto* message = new BMessage(minimumFontChosen);
@@ -268,7 +269,7 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         .Add(Title("passwords-title", "Passwords"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
             .Add(fSavePasswords)
-            .Add(Hint("passwords-hint", "Saved passwords, cards and passkeys are encrypted in the Haiku key store."))
+            .Add(Hint("passwords-hint", "Saved passwords, cards and passkeys are encrypted in the " SUMMIT_KEY_STORE "."))
             .Add(Hint("passwords-hint-2", "A primary password protects them from other programs and from copies of the disk."))
             .Add(fAccounts)
             .AddGroup(B_HORIZONTAL, 8)

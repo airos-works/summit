@@ -153,9 +153,9 @@ characters, lines in a text area, "stars" for a password, "not checked",
 "expanded", the selected list item, the slider's value and the three
 live-region messages.
 
-## Override Page Colours
+## Override Page Colors
 
-View › Accessibility › Override Page Colours (also in Preferences › Browsing ›
+View › Accessibility › Override Page Colors (also in Preferences › Browsing ›
 Accessibility, saved as `overrideColors`) draws every page in the
 browser's high-contrast colours, as Firefox's "Override the colours
 specified by the page" does: light text on black, links yellow and visited

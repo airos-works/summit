@@ -233,7 +233,7 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
         return new BMenuItem(label, message);
     };
     menu->AddItem(action("Rename…", "edit"));
-    auto* colors = new BMenu("Colour");
+    auto* colors = new BMenu("Color");
     for (const auto& [name, label] : kSpaceColors) {
         auto* message = new BMessage(kSpaceAction);
         message->AddString("space", key.c_str());

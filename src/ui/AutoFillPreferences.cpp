@@ -3,6 +3,7 @@
 #include "EntryProblem.h"
 #include "AutoFillStore.h"
 #include "core/AutoFill.h"
+#include "core/BuildTarget.h"
 #include "LossAlert.h"
 #include "Messages.h"
 #include "SharedProfile.h"
@@ -183,7 +184,7 @@ AutoFillPreferences::AutoFillPreferences(std::shared_ptr<SharedProfile> profile)
         .AddStrut(6)
         .Add(Title("cards-title", "Payment cards"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
-            .Add(Hint("cards-hint", "Kept in the Haiku key store (keyring “Summit cards”). Security codes are never saved."))
+            .Add(Hint("cards-hint", "Kept in the " SUMMIT_KEY_STORE " (keyring “Summit cards”). Security codes are never saved."))
             .Add(fCards)
             .AddGroup(B_HORIZONTAL, 8)
                 .Add(new BButton("add-card", "Add…", new BMessage(addCard)))

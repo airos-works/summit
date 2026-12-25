@@ -240,7 +240,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
         return message;
     };
     // Website colours (#643): off by default, keeping the Haiku look.
-    fWebsiteColors = new BCheckBox("website-colors", "Use website colours for the toolbar and the selected tab",
+    fWebsiteColors = new BCheckBox("website-colors", "Use website colors for the toolbar and the selected tab",
         new BMessage(websiteColorsToggled));
     fHaikuStyle = new BRadioButton("style-haiku", "Haiku: buttons and tabs like other Haiku applications", styleMessage("haiku"));
     fSafariStyle = new BRadioButton("style-safari", "Safari-like: a flat toolbar with the tabs underneath", styleMessage("safari"));

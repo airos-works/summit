@@ -712,7 +712,7 @@ bool BrowserWindow::AutoFillNotice(const Tab& tab)
             : "Save this address for AutoFill? " + what;
     } else
         text = (pending.cardUpdate ? "Update the saved card " : "Save the card ") + MaskedCard(*pending.card) + " for AutoFill?";
-    if (pending.card) text += " Summit keeps cards in the Haiku key store, without the security code.";
+    if (pending.card) text += " Summit keeps cards in the " SUMMIT_KEY_STORE ", without the security code.";
     auto answer = [&](int32 which) {
         auto* message = new BMessage(kAutoFillBarAnswer);
         message->AddInt64("tab", tab.id);

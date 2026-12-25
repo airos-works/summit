@@ -39,7 +39,7 @@ constexpr uint32 kPickToggled = 'deps', kSearchRun = 'desr', kSearchPrevious = '
 class ColorPicker : public BWindow {
 public:
     ColorPicker(BMessenger target, BMessage chosen, std::array<uint8_t, 4> color, BPoint where)
-        : BWindow(BRect(where, where + BPoint(300, 120)), "Colour", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
+        : BWindow(BRect(where, where + BPoint(300, 120)), "Color", B_FLOATING_WINDOW_LOOK, B_FLOATING_APP_WINDOW_FEEL,
             B_NOT_ZOOMABLE | B_NOT_RESIZABLE | B_AUTO_UPDATE_SIZE_LIMITS | B_CLOSE_ON_ESCAPE),
           fTarget(target), fChosen(std::move(chosen)), fAlpha(color[3])
     {

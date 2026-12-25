@@ -757,7 +757,7 @@ void RegisterMcpBrowserTools(mcp::Server& server, const std::shared_ptr<McpConte
         "as the shield panel sends them; the page loads again to see it.",
         Schema().Enum("do", "list, create, update, remove, temporary, rule, new_tabs, check or site_choice",
                      {"list", "create", "update", "remove", "temporary", "rule", "new_tabs", "check", "site_choice"})
-            .Integer("container", "A container's identifier").String("name", "Name").String("color", "Firefox's colour name")
+            .Integer("container", "A container's identifier").String("name", "Name").String("color", "Firefox's color name")
             .String("icon", "Firefox's icon name").String("url", "Address for do=temporary").String("host", "Site for do=rule")
             .Integer("value", "For do=new_tabs").String("site", "For do=site_choice").String("permission", "For do=site_choice")
             .Integer("state", "For do=site_choice"),

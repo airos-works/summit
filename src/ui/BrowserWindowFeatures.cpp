@@ -999,7 +999,7 @@ void BrowserWindow::RefreshNoticeBar()
         // The user name is the page's text (#440).
         const std::string who = pending.username.empty() ? std::string() : " for " + DisplayText(pending.username, 60);
         const std::string text = (pending.update ? "Update the saved password" + who + " on " : "Save the password" + who + " on ")
-            + HostOf(pending.origin) + "? Summit keeps it in the Haiku key store.";
+            + HostOf(pending.origin) + "? Summit keeps it in the " SUMMIT_KEY_STORE ".";
         auto answer = [&](int32 which) {
             auto* message = with(kPasswordBarAnswer, tab->id);
             message->AddInt32("which", which);
