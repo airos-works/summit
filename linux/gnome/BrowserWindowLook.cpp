@@ -259,7 +259,14 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     adw_clamp_set_maximum_size(ADW_CLAMP(clamp), 420);
     adw_clamp_set_tightening_threshold(ADW_CLAMP(clamp), 420);
     adw_clamp_set_child(ADW_CLAMP(clamp), box);
-    gtk_popover_set_child(GTK_POPOVER(popover), clamp);
+    // It scrolls where the screen is not high enough: a popover with no room
+    // does not open.
+    auto* scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(scrolled), TRUE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scrolled), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), clamp);
+    gtk_popover_set_child(GTK_POPOVER(popover), scrolled);
     auto* site = gtk_label_new(host.empty() ? "Page Tweaks are for websites (http and https pages)." : host.c_str());
     gtk_widget_add_css_class(site, "title-4");
     gtk_label_set_xalign(GTK_LABEL(site), 0);
