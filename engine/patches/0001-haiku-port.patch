@@ -41482,6 +41482,86 @@ index 62e819cd54bf54112fbbea9b08afe0d74eb36e90..b8711382a8ce125787f62e2d383efe32
  
  NODELETE bool unifiedTextCheckerEnabled(const LocalFrame*);
  NODELETE bool platformDrivenTextCheckerEnabled();
+diff --git a/Source/WebCore/editing/TextIterator.cpp b/Source/WebCore/editing/TextIterator.cpp
+index b57387b023fa6a5a695580c6822451b6afee8740..d4ef1b4193c5a2e6fdc827a38b67241d92325619 100644
+--- a/Source/WebCore/editing/TextIterator.cpp
++++ b/Source/WebCore/editing/TextIterator.cpp
+@@ -219,6 +219,12 @@ static inline bool fullyClipsContents(const Node& node, TextIteratorBehaviors be
+         auto* element = dynamicDowncast<Element>(node);
+         return element && !element->hasDisplayContents();
+     }
++#if USE(SUMMIT)
++    // Overflow clipping does not remove rendered CSS boxes from innerText.
++    // Keep the visibility and skipped-content checks in the traversal.
++    if (behaviors.contains(TextIteratorBehavior::EmitsNewlinesPerInnerTextSpec))
++        return false;
++#endif
+     CheckedPtr box = dynamicDowncast<RenderBox>(*renderer);
+     if (!box || !box->hasNonVisibleOverflow() || box->isRenderSVGRoot())
+         return false;
+@@ -721,6 +727,11 @@ void TextIterator::handleTextRun()
+         auto isAfterRangeEnd = rangeEnd ? runStart > *rangeEnd : false;
+         auto hasPrecedingCollapsedWhitespace = m_lastTextNodeEndedWithCollapsedSpace || (m_textRun == firstTextRun && textRunStart == runStart && runStart && containsCollapsibleWhiteSpace(StringView { rendererText }.left(runStart), renderer));
+         auto shouldEmitWhitespace = !isAfterRangeEnd && hasPrecedingCollapsedWhitespace && m_lastCharacter && !renderer->style().isCollapsibleWhiteSpace(m_lastCharacter);
++#if USE(SUMMIT)
++        // Pre-line preserves the newline, but discards indentation on the next line.
++        if (m_behaviors.contains(TextIteratorBehavior::EmitsNewlinesPerInnerTextSpec) && m_lastCharacter == '\n' && renderer->style().preserveNewline())
++            shouldEmitWhitespace = false;
++#endif
+         if (shouldEmitWhitespace) {
+             if (m_lastTextNode == textNode.ptr() && runStart && renderer->style().isCollapsibleWhiteSpace(rendererText[runStart - 1])) {
+                 unsigned spaceRunStart = runStart - 1;
+@@ -963,8 +974,12 @@ NODELETE static bool shouldEmitReplacementInsteadOfNode(const Node& node)
+ NODELETE static bool isBlockLevelReplacedElement(Node& node)
+ {
+     auto* renderer = node.renderer();
++#if USE(SUMMIT)
++    return renderer && !renderer->isInline() && is<RenderReplaced>(*renderer);
++#else
+     return renderer && !renderer->isInline() && is<RenderReplaced>(*renderer)
+         && !renderer->isFloatingOrOutOfFlowPositioned();
++#endif
+ }
+ 
+ bool shouldEmitNewlinesBeforeAndAfterNode(Node& node, bool emitsNewlinesPerInnerTextSpec)
+@@ -1020,12 +1035,26 @@ bool shouldEmitNewlinesBeforeAndAfterNode(Node& node, bool emitsNewlinesPerInner
+ 
+     return !renderer->isInline()
+         && is<RenderBlock>(*renderer)
++#if USE(SUMMIT)
++        && (emitsNewlinesPerInnerTextSpec || !renderer->isFloatingOrOutOfFlowPositioned())
++#else
+         && !renderer->isFloatingOrOutOfFlowPositioned()
++#endif
+         && !renderer->isBody();
+ }
+ 
+ NODELETE static bool shouldEmitNewlineAfterNode(Node& node, bool emitsCharactersBetweenAllVisiblePositions = false, bool emitsNewlinesPerInnerTextSpec = false)
+ {
++#if USE(SUMMIT)
++    // An inline table has no surrounding block breaks. Only a following row
++    // in the same table requires a literal line feed.
++    if (emitsNewlinesPerInnerTextSpec) {
++        if (auto* row = dynamicDowncast<RenderTableRow>(node.renderer())) {
++            if (auto* table = row->table(); table && table->isInline())
++                return row->nextRow() || table->sectionBelow(row->section(), SkipEmptySections::Yes);
++        }
++    }
++#endif
+     // FIXME: It should be better but slower to create a VisiblePosition here.
+     if (!shouldEmitNewlinesBeforeAndAfterNode(node, emitsNewlinesPerInnerTextSpec))
+         return false;
+@@ -1154,6 +1183,10 @@ bool TextIterator::shouldRepresentNodeOffsetZero()
+ 
+ bool TextIterator::shouldEmitSpaceBeforeAndAfterNode(Node& node)
+ {
++#if USE(SUMMIT)
++    if (m_behaviors.contains(TextIteratorBehavior::EmitsNewlinesPerInnerTextSpec))
++        return false;
++#endif
+     return node.renderer() && node.renderer()->isRenderTable() && (node.renderer()->isInline() || m_behaviors.contains(TextIteratorBehavior::EmitsCharactersBetweenAllVisiblePositions));
+ }
+ 
 diff --git a/Source/WebCore/editing/glib/EditorGLib.cpp b/Source/WebCore/editing/glib/EditorGLib.cpp
 index d5090751ac1c9e19f8214d63729d882651bff5cc..ca85e0b48c8279dff79a9cd8536e0416480daa90 100644
 --- a/Source/WebCore/editing/glib/EditorGLib.cpp
