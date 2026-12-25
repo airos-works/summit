@@ -3978,6 +3978,41 @@ index 3a120f02ee6f5a67c6730042ff608a9bca628ac1..c15745a212e00d0e84337a21b704568c
      bool m_completed { false };
  };
  
+diff --git a/Source/JavaScriptCore/yarr/YarrPattern.cpp b/Source/JavaScriptCore/yarr/YarrPattern.cpp
+index 3db221548f5b29316a8d71cd6155cbc6185e28c0..412a9b0a6a00aa6a09cfd4bf4e75a264b19c3d9a 100644
+--- a/Source/JavaScriptCore/yarr/YarrPattern.cpp
++++ b/Source/JavaScriptCore/yarr/YarrPattern.cpp
+@@ -361,7 +361,30 @@ public:
+         Vector<char32_t> matches32;
+         Vector<CharacterRange> emptyRanges;
+ 
++#if USE(SUMMIT)
++        // Set operations compare sorted strings literally. Give every member of a
++        // Unicode simple-fold class the same representative before sorting. The
++        // matcher will still accept all spellings. Single characters are expanded
++        // into individual matches below.
++        if (m_isCaseInsensitive) {
++            for (auto& string : disjunctionStrings) {
++                if (string.size() < 2)
++                    continue;
++                for (auto& ch : string) {
++                    auto* info = unicodeCanonicalRangeInfoFor(ch);
++                    if (info->type == CanonicalizeSet)
++                        ch = *unicodeCanonicalCharacterSetInfo(info->value);
++                    else if (info->type != CanonicalizeUnique)
++                        ch = std::min(ch, getCanonicalPair(info, ch));
++                }
++            }
++        }
++#endif
+         sort(disjunctionStrings);
++#if USE(SUMMIT)
++        // A repeated element on the left would survive a single subtraction.
++        removeRepeatedElements(disjunctionStrings);
++#endif
+ 
+         auto addCh = [&](char32_t ch) {
+             if (isLatin1(ch))
 diff --git a/Source/ThirdParty/ANGLE/PlatformHaiku.cmake b/Source/ThirdParty/ANGLE/PlatformHaiku.cmake
 new file mode 100644
 index 0000000000000000000000000000000000000000..8047502ad11d1d3147beda2ccfe718428e4e6b7b
