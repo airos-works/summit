@@ -2038,7 +2038,7 @@ public:
             auto request = fStoreRequests.Reply(*message);
             if (!request) return;
             if (auto bounces = fBounceClearings.find(request->key); bounces != fBounceClearings.end()) {
-                const auto [since, quitting] = bounces->second;
+                const auto [since, quitting, note] = bounces->second;
                 fBounceClearings.erase(bounces);
                 std::set<std::string> withData;
                 for (const auto& [site, size] : request->sizes) withData.insert(site);
@@ -2046,6 +2046,7 @@ public:
                 fBounces.ClearSince(since, withData, since > 0 ? since - 1 : std::time(nullptr));
                 fBouncesDirty = true;
                 SaveBounces();
+                if (note) fPendingClears->Finished(note);
                 if (quitting) QuitClearingAnswered();
                 return;
             }
@@ -2590,11 +2591,9 @@ public:
                 // The rest stays noted, whatever is answered from here on.
                 fClearings.clear();
                 fSiteNotes.clear();
-                // Not this record, which has no note but the quit's own.
+                // Not the record that goes with the cookies, which has no note.
                 for (const auto& [request, since] : fClearBouncesAfter) fBounces.ClearSince(since);
-                for (const auto& [request, clearing] : fBounceClearings)
-                    if (!clearing.second) fBounces.ClearSince(clearing.first);
-                fBouncesDirty |= !fClearBouncesAfter.empty() || !fBounceClearings.empty();
+                fBouncesDirty |= !fClearBouncesAfter.empty();
                 fClearBouncesAfter.clear();
                 fBounceClearings.clear();
             }
@@ -4654,10 +4653,20 @@ private:
     // passed through, from since on (0: all of it). The sites that still have
     // something stored stay known as used, or their sign-ins would go with
     // the next page that redirects through them; so the engine is asked first.
-    void ClearBounces(int64 since, bool quitting = false)
+    // Noted until it is done, as the engine may not answer before Summit has
+    // quit. The clearing at a quit has that one's own note.
+    // note: the one of a run before, which this goes on with.
+    void ClearBounces(int64 since, bool quitting = false, uint64 note = 0)
     {
         if (!fWebKitContext) return;
-        fBounceClearings[++fNextDataRequest] = { std::max<int64>(since, 0), quitting };
+        since = std::max<int64>(since, 0);
+        if (!quitting && !note && fPendingClears) {
+            summit::quitclearing::Pending::Clearing noted;
+            noted.kinds = { kBounceRecord };
+            noted.since = since;
+            note = fPendingClears->Started(std::move(noted));
+        }
+        fBounceClearings[++fNextDataRequest] = { since, quitting, note };
         fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [this](BWebKitContext& context, uint64 identifier) {
             context.FetchWebsiteDataSizes(B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB
                 | B_WEBKIT_DATA_SERVICE_WORKERS, BMessenger(this), identifier);
@@ -4736,6 +4745,8 @@ private:
         int64 since = 0;
         std::vector<std::string> visited;   // with since: the sites visited then
     };
+    // Among the kinds of a noted clearing: Summit's own record, not the engine's data.
+    static constexpr const char* kBounceRecord = "bounces";
     static constexpr std::pair<const char*, uint32> kDataKinds[] = { { "cookies", B_WEBKIT_DATA_COOKIES }, { "cache", B_WEBKIT_DATA_CACHE },
         { "local-storage", B_WEBKIT_DATA_LOCAL_STORAGE }, { "indexed-db", B_WEBKIT_DATA_INDEXED_DB },
         { "service-workers", B_WEBKIT_DATA_SERVICE_WORKERS }, { "tracking-records", B_WEBKIT_DATA_TRACKING_RECORDS } };
@@ -5205,7 +5216,13 @@ private:
             for (const auto& site : sites) if (site.is_string()) waiting.push_back(site.get<std::string>());
         // What it was asked to clear, and ended before that was done.
         fPendingClears.emplace(fProfile / "clear-at-start.json");
-        const auto unfinished = fPendingClears->Left();
+        auto unfinished = fPendingClears->Left();
+        // Of a history that was cleared: only what the redirects went through.
+        for (auto item = unfinished.begin(); item != unfinished.end();) {
+            if (!item->second.kinds.contains(kBounceRecord)) { ++item; continue; }
+            ClearBounces(item->second.since, false, item->first);
+            item = unfinished.erase(item);
+        }
         fClearingGivenUp = fQuitNote->GivenUp() || !fPendingClears->GivenUp().empty();
         if (!left && waiting.empty() && unfinished.empty()) return;
         std::fprintf(stderr, "Summit: clearing what the last run was to clear\n");
@@ -7398,7 +7415,8 @@ private:
     // The record of bounces to clear: by the request that clears the data
     // first (since), and by the one that asks what is left (since, quitting).
     std::map<uint64, int64> fClearBouncesAfter;
-    std::map<uint64, std::pair<int64, bool>> fBounceClearings;
+    struct BounceClearing { int64 since; bool quitting; uint64 note; };
+    std::map<uint64, BounceClearing> fBounceClearings;
     summit::StoreRequests fStoreRequests;
     uint64 fNextDataRequest = 0;
     bool fAwaitingStartupPage = false;
