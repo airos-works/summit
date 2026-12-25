@@ -78528,10 +78528,10 @@ index 0000000000000000000000000000000000000000..edc41670f33c232f3f28d3bcf17e5101
 +}
 diff --git a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..ca5f86db290c052385d1e45fc50095264bae0772
+index 0000000000000000000000000000000000000000..ef649a66deaca45ffb93618e9a75120166f1c6b8
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.cpp
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,158 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#if ENABLE(MEDIA_SOURCE)
@@ -78645,7 +78645,9 @@ index 0000000000000000000000000000000000000000..ca5f86db290c052385d1e45fc5009526
 +        [weakThis = WeakPtr { *this }](const URL& url, bool passedCORS, bool opaque) {
 +            if (RefPtr loader = weakThis.get()) {
 +                auto origin = SecurityOrigin::create(url);
++                bool changed = opaque && !loader->m_hasOpaqueResponse;
 +                if (!passedCORS && !loader->m_nonCORSOrigins.contains(origin->data())) {
++                    changed = true;
 +                    if (loader->m_nonCORSOrigins.size() < 64)
 +                        loader->m_nonCORSOrigins.add(origin->data());
 +                    else
@@ -78653,6 +78655,8 @@ index 0000000000000000000000000000000000000000..ca5f86db290c052385d1e45fc5009526
 +                }
 +                loader->m_hasOpaqueResponse |= opaque;
 +                loader->m_hasInsecureResource |= !origin->isPotentiallyTrustworthy();
++                if (changed && loader->m_originsChanged)
++                    loader->m_originsChanged();
 +            }
 +        }, [weakThis = WeakPtr { *this }, identifier](bool success, auto&& data, auto&& url, double elapsed) {
 +        if (RefPtr protectedThis = weakThis.get()) protectedThis->completed(identifier, success, WTF::move(data), WTF::move(url), elapsed);
@@ -78688,10 +78692,10 @@ index 0000000000000000000000000000000000000000..ca5f86db290c052385d1e45fc5009526
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.h b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..e298c0cca4ac2e447d8be1c6077b5459eec89f37
+index 0000000000000000000000000000000000000000..e08d8096f7fd49e61b5add653b9a46e0109eb00a
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/DashResourceLoaderHaiku.h
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,40 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +#include "DashManifestHaiku.h"
@@ -78718,6 +78722,8 @@ index 0000000000000000000000000000000000000000..e298c0cca4ac2e447d8be1c6077b5459
 +    void cancelAll();
 +    bool isCrossOrigin(const SecurityOrigin&) const;
 +    bool hasInsecureResource() const { return m_hasInsecureResource; }
++    // Called when isCrossOrigin() may answer differently.
++    void setOriginsChanged(Function<void()>&& changed) { m_originsChanged = WTF::move(changed); }
 +private:
 +    DashResourceLoaderHaiku(Ref<PlatformMediaResourceLoader>&&, Completion&&);
 +    void completed(uint64_t, bool, std::vector<uint8_t>&&, std::string&&, double);
@@ -78727,8 +78733,191 @@ index 0000000000000000000000000000000000000000..e298c0cca4ac2e447d8be1c6077b5459
 +    HashSet<SecurityOriginData> m_nonCORSOrigins;
 +    bool m_hasOpaqueResponse { false };
 +    bool m_hasInsecureResource { false };
++    Function<void()> m_originsChanged;
 +};
 +}
+diff --git a/Source/WebCore/platform/graphics/haiku/ElementAudioSourceHaiku.h b/Source/WebCore/platform/graphics/haiku/ElementAudioSourceHaiku.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ba15278abfa2d70af991227592b30be59b04d13d
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/haiku/ElementAudioSourceHaiku.h
+@@ -0,0 +1,176 @@
++/*
++ * Copyright (C) 2026 Summit contributors.
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Library General Public
++ * License as published by the Free Software Foundation; either
++ * version 2 of the License, or (at your option) any later version.
++ */
++
++#pragma once
++
++#if ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && USE(SUMMIT)
++
++#include "AudioBus.h"
++#include "AudioChannel.h"
++#include "AudioSourceProvider.h"
++#include "AudioSourceProviderClient.h"
++#include "TabAudioPCMHaiku.h"
++#include <MediaDefs.h>
++#include <algorithm>
++#include <atomic>
++#include <cstring>
++#include <wtf/MainThread.h>
++#include <wtf/ThreadSafeRefCounted.h>
++#include <wtf/Vector.h>
++
++namespace WebCore {
++
++// The sound of an audio or video element that a page sends through Web Audio
++// (createMediaElementSource(), #959). The player's sound output goes on as the
++// element's clock, with silence; its blocks go to the page's graph.
++//
++// One thread writes (the player's sound output), one reads (the graph's
++// rendering, under the node's process lock). Only the reader moves the read
++// position, and only the writer the write position.
++class ElementAudioSourceHaiku final : public ThreadSafeRefCounted<ElementAudioSourceHaiku>, public AudioSourceProvider {
++public:
++    static Ref<ElementAudioSourceHaiku> create() { return adoptRef(*new ElementAudioSourceHaiku); }
++
++    // Main thread. Called with the node's process lock held, which setFormat()
++    // takes too: the format always follows from the run loop.
++    void setClient(WeakPtr<AudioSourceProviderClient>&& client) final
++    {
++        ASSERT(isMainThread());
++        m_ready = false;
++        m_client = WTF::move(client);
++        if (m_client && m_samples.isEmpty())
++            m_samples.resize(capacity * 2);
++        m_announcedRate = 0;
++        m_active.store(!!m_client, std::memory_order_release);
++    }
++
++    // Main thread, before data of a response that changed what the media came
++    // from can be decoded.
++    void originsChanged() { ++m_originGeneration; }
++
++    // The sound thread. True when the graph has the block: the output gets
++    // silence then.
++    bool take(void* data, size_t size, const media_raw_audio_format& format, float gain)
++    {
++        if (!m_active.load(std::memory_order_acquire))
++            return false;
++        size_t width = format.format & media_raw_audio_format::B_AUDIO_SIZE_MASK;
++        size_t channels = format.channel_count;
++        if (width && channels && format.frame_rate > 0) {
++            auto generation = m_originGeneration.load(std::memory_order_acquire);
++            if (format.frame_rate != m_announcedRate.load() || generation != m_announcedGeneration.load()) {
++                // The node decides again whether the page may have the sound.
++                m_ready = false;
++                announce(format.frame_rate, generation);
++            } else if (m_ready)
++                write(static_cast<const uint8_t*>(data), std::min<size_t>(size / width / channels, capacity / 4), channels, width, format, gain);
++        }
++        std::memset(data, format.format == media_raw_audio_format::B_AUDIO_UCHAR ? 0x80 : 0, size);
++        return true;
++    }
++
++    // The graph's thread.
++    void provideInput(AudioBus& bus, size_t frames) final
++    {
++        if (!m_active.load(std::memory_order_acquire) || !m_ready || bus.numberOfChannels() < 2) {
++            m_started = false;
++            bus.zero();
++            return;
++        }
++        auto read = m_read.load(std::memory_order_relaxed);
++        uint64_t available = m_written.load(std::memory_order_acquire) - read;
++        // Blocks come one at a time and are longer than what is read here: a
++        // block in hand before the first sample bridges the time to the next.
++        uint64_t reserve = m_block.load(std::memory_order_relaxed) + 2 * frames;
++        if (!m_started && available < reserve) {
++            bus.zero();
++            return;
++        }
++        if (available < frames) {
++            // Paused, or late: start again with a reserve.
++            m_started = false;
++            bus.zero();
++            return;
++        }
++        if (available > 2 * reserve + m_block.load(std::memory_order_relaxed)) {
++            // The graph was suspended or stood still: no old sound.
++            read += available - reserve;
++        }
++        m_started = true;
++        for (unsigned channel = 0; channel < bus.numberOfChannels(); ++channel) {
++            if (channel > 1) {
++                bus.channel(channel)->zero();
++                continue;
++            }
++            auto destination = bus.channel(channel)->mutableSpan();
++            auto count = std::min(frames, destination.size());
++            for (size_t frame = 0; frame < count; ++frame)
++                destination[frame] = m_samples[((read + frame) % capacity) * 2 + channel];
++        }
++        m_read.store(read + frames, std::memory_order_release);
++    }
++
++private:
++    ElementAudioSourceHaiku() = default;
++
++    void announce(float rate, unsigned generation)
++    {
++        if (m_announcing.exchange(true))
++            return;
++        callOnMainThread([protectedThis = Ref { *this }, rate, generation] {
++            // Before the answer: the sound thread asks again when it is not
++            // the one for its block.
++            protectedThis->m_announcing = false;
++            RefPtr client = protectedThis->m_client.get();
++            if (!client)
++                return;
++            client->setFormat(2, rate);
++            protectedThis->m_announcedRate = rate;
++            protectedThis->m_announcedGeneration = generation;
++            protectedThis->m_ready = true;
++        });
++    }
++
++    void write(const uint8_t* data, size_t frames, size_t channels, size_t width, const media_raw_audio_format& format, float gain)
++    {
++        auto written = m_written.load(std::memory_order_relaxed);
++        if (m_block.load(std::memory_order_relaxed) < frames)
++            m_block.store(frames, std::memory_order_relaxed);
++        if (written - m_read.load(std::memory_order_acquire) + frames > capacity)
++            return;
++        for (size_t frame = 0; frame < frames; ++frame) {
++            auto sample = stereoFrameHaiku(data + frame * channels * width, format);
++            auto* destination = &m_samples[((written + frame) % capacity) * 2];
++            destination[0] = sample[0] * gain;
++            destination[1] = sample[1] * gain;
++        }
++        m_written.store(written + frames, std::memory_order_release);
++    }
++
++    // Frames; two thirds of a second at 48 kHz.
++    static constexpr size_t capacity = 32768;
++
++    WeakPtr<AudioSourceProviderClient> m_client; // Main thread.
++    Vector<float> m_samples; // Allocated once, before m_active.
++    std::atomic<bool> m_active { false };
++    // The node knows the rate and has looked at the origins.
++    std::atomic<bool> m_ready { false };
++    std::atomic<bool> m_announcing { false };
++    std::atomic<float> m_announcedRate { 0 };
++    std::atomic<unsigned> m_originGeneration { 1 };
++    std::atomic<unsigned> m_announcedGeneration { 0 };
++    std::atomic<uint64_t> m_written { 0 };
++    std::atomic<uint64_t> m_read { 0 };
++    std::atomic<size_t> m_block { 0 };
++    bool m_started { false }; // The graph's thread.
++};
++
++} // namespace WebCore
++
++#endif // ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/graphics/haiku/FloatPointHaiku.cpp b/Source/WebCore/platform/graphics/haiku/FloatPointHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..0f50898e27a44e9d6fededd9284b9880a9f9d9d9
@@ -87203,10 +87392,10 @@ index 0000000000000000000000000000000000000000..1dcf411a68740834a50bfb4fbe0df5db
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..37819466dd091ead54c151be61ac87d7ef84c950
+index 0000000000000000000000000000000000000000..2382e2fea5d74016e467ee575b114957795fa7dd
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.cpp
-@@ -0,0 +1,2359 @@
+@@ -0,0 +1,2365 @@
 +/*
 + * Copyright (C) 2014-2016 Haiku, Inc.
 + *
@@ -87598,6 +87787,9 @@ index 0000000000000000000000000000000000000000..37819466dd091ead54c151be61ac87d7
 +    m_url = url;
 +    m_keepMediaInMemory = m_player.inPrivateBrowsingMode();
 +    m_requestContext = std::make_unique<MediaRequestContext>(m_player.mediaResourceLoader());
++#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++    m_requestContext->originsChanged = [source = m_elementAudio.copyRef()] { source->originsChanged(); };
++#endif
 +
 +    URL parsedURL { url.impl() };
 +    bool fetchThroughWebCore = parsedURL.protocolIsBlob() || parsedURL.protocolIsData();
@@ -87780,6 +87972,9 @@ index 0000000000000000000000000000000000000000..37819466dd091ead54c151be61ac87d7
 +    if (lock.IsLocked() && player.m_audioClockActive && !player.m_ended && !player.m_paused && !player.m_abort)
 +        player.fillAudioBufferLocked(buffer, size, now);
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#if ENABLE(WEB_AUDIO)
++    player.m_elementAudio->take(buffer, size, format, player.m_muted ? 0.f : player.m_volume.load());
++#endif
 +    captureTabAudioHaiku(player.m_tabAudioEndpoint.get(), player.m_tabAudioWriter, buffer, size, format, player.m_muted ? 0.f : player.m_volume.load());
 +#endif
 +}
@@ -89568,10 +89763,10 @@ index 0000000000000000000000000000000000000000..37819466dd091ead54c151be61ac87d7
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651ba58b1a8
+index 0000000000000000000000000000000000000000..55b6bbd7e25a02537024e1a2ee320d1305097249
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaiku.h
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,348 @@
 +/*
 + * Copyright (C) 2014 Haiku, Inc.
 + *
@@ -89598,6 +89793,7 @@ index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651
 +#include "MediaDecoderSelectionHaiku.h"
 +#include "MediaPlayerPrivate.h"
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "ElementAudioSourceHaiku.h"
 +#include "TabAudioOutput.h"
 +#endif
 +
@@ -89702,6 +89898,9 @@ index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651
 +        // Whether any response the media came from, redirects included, is
 +        // from another origin than origin's.
 +        std::optional<bool> isCrossOrigin(const SecurityOrigin&) const final;
++#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++        AudioSourceProvider* audioSourceProvider() final { return m_elementAudio.ptr(); }
++#endif
 +
 +        void paint(GraphicsContext&, const FloatRect&) override;
 +#if USE(SKIA)
@@ -89874,6 +90073,9 @@ index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +        const RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
 +        TabAudioEndpoint::Writer m_tabAudioWriter;
++#if ENABLE(WEB_AUDIO)
++        const Ref<ElementAudioSourceHaiku> m_elementAudio { ElementAudioSourceHaiku::create() };
++#endif
 +#endif
 +        MediaPlayer::NetworkState m_networkState;
 +        MediaPlayer::ReadyState m_readyState;
@@ -89915,10 +90117,10 @@ index 0000000000000000000000000000000000000000..5437db318814a5d368231f6dcf87d651
 +#endif
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..40767df5492921364861fc3982550ed566c1342f
+index 0000000000000000000000000000000000000000..5f8b01d60c0693272d7ef5b61a4ba2f03d136390
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.cpp
-@@ -0,0 +1,3931 @@
+@@ -0,0 +1,3947 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -91710,6 +91912,9 @@ index 0000000000000000000000000000000000000000..40767df5492921364861fc3982550ed5
 +
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +    void setTabAudioEndpoint(RefPtr<TabAudioEndpoint>&& endpoint) { m_tabAudioEndpoint = WTF::move(endpoint); }
++#if ENABLE(WEB_AUDIO)
++    void setElementAudio(Ref<ElementAudioSourceHaiku>&& source) { m_elementAudio = WTF::move(source); }
++#endif
 +#endif
 +
 +    void enqueue(Ref<MediaSampleHaiku>&& sample) { m_queue.enqueue(WTF::move(sample)); }
@@ -92140,6 +92345,10 @@ index 0000000000000000000000000000000000000000..40767df5492921364861fc3982550ed5
 +        auto& renderer = *static_cast<HaikuMSEAudioRenderer*>(cookie);
 +        renderer.fill(static_cast<uint8_t*>(buffer), size);
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#if ENABLE(WEB_AUDIO)
++        if (renderer.m_elementAudio)
++            renderer.m_elementAudio->take(buffer, size, format, renderer.m_muted ? 0.f : renderer.m_volume.load());
++#endif
 +        captureTabAudioHaiku(renderer.m_tabAudioEndpoint.get(), renderer.m_tabAudioWriter, buffer, size, format, renderer.m_muted ? 0.f : renderer.m_volume.load());
 +#endif
 +    }
@@ -92241,6 +92450,9 @@ index 0000000000000000000000000000000000000000..40767df5492921364861fc3982550ed5
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +    RefPtr<TabAudioEndpoint> m_tabAudioEndpoint;
 +    TabAudioEndpoint::Writer m_tabAudioWriter;
++#if ENABLE(WEB_AUDIO)
++    RefPtr<ElementAudioSourceHaiku> m_elementAudio;
++#endif
 +#endif
 +};
 +
@@ -92571,6 +92783,9 @@ index 0000000000000000000000000000000000000000..40767df5492921364861fc3982550ed5
 +#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
 +        if (RefPtr player = m_player.get())
 +            m_audioRenderer->setTabAudioEndpoint(player->tabAudioEndpoint());
++#if ENABLE(WEB_AUDIO)
++        m_audioRenderer->setElementAudio(m_elementAudio.copyRef());
++#endif
 +#endif
 +        m_audioRenderer->setVolume(m_volume);
 +        m_audioRenderer->setMuted(m_muted);
@@ -92679,6 +92894,9 @@ index 0000000000000000000000000000000000000000..40767df5492921364861fc3982550ed5
 +    };
 +    hooks.endTrack = [this](unsigned track) { if (track) audioRenderer().setEndOfStream(); else videoRenderer().setEndOfStream(); };
 +    hooks.reset = [this](double position) { dashReset(position); };
++#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++    m_dashLoader->setOriginsChanged([source = m_elementAudio.copyRef()] { source->originsChanged(); });
++#endif
 +    hooks.changed = [this] { dashChanged(); };
 +    hooks.error = [this](const std::string& error, bool network) {
 +        MSE_TRACE("DASH failed: %s\n", error.c_str());
@@ -93852,10 +94070,10 @@ index 0000000000000000000000000000000000000000..40767df5492921364861fc3982550ed5
 +#endif // ENABLE(MEDIA_SOURCE)
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e9503d96c58e94f1bd43d3a9694bbe7ec248838
+index 0000000000000000000000000000000000000000..85f1cb9b7a29c154b68939ea32e2f554cd394123
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaPlayerPrivateHaikuMSE.h
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,471 @@
 +/*
 + * Copyright (C) 2026 Summit contributors.
 + *
@@ -93892,6 +94110,9 @@ index 0000000000000000000000000000000000000000..4e9503d96c58e94f1bd43d3a9694bbe7
 +#include "FragmentedMP4ParserHaiku.h"
 +#include "MPEGAudioParserHaiku.h"
 +#include "MPEGTSParserHaiku.h"
++#if USE(SUMMIT) && ENABLE(MEDIA_STREAM)
++#include "ElementAudioSourceHaiku.h"
++#endif
 +#include "PlatformTimeRanges.h"
 +#include "MediaPlayerPrivate.h"
 +#include "MediaSample.h"
@@ -94125,6 +94346,9 @@ index 0000000000000000000000000000000000000000..4e9503d96c58e94f1bd43d3a9694bbe7
 +    // The video element goes full screen as an element (FULLSCREEN_API).
 +    bool supportsFullscreen() const final { return true; }
 +    std::optional<bool> isCrossOrigin(const SecurityOrigin&) const final;
++#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++    AudioSourceProvider* audioSourceProvider() final { return m_elementAudio.ptr(); }
++#endif
 +    bool hasAudio() const final;
 +    void setPageIsVisible(bool) final;
 +    // A hidden page's video (#209).
@@ -94182,6 +94406,9 @@ index 0000000000000000000000000000000000000000..4e9503d96c58e94f1bd43d3a9694bbe7
 +
 +    ThreadSafeWeakPtr<MediaPlayer> m_player;
 +    RefPtr<MediaSourcePrivateHaiku> m_mediaSourcePrivate;
++#if USE(SUMMIT) && ENABLE(WEB_AUDIO) && ENABLE(MEDIA_STREAM)
++    const Ref<ElementAudioSourceHaiku> m_elementAudio { ElementAudioSourceHaiku::create() };
++#endif
 +    std::unique_ptr<HaikuMSEVideoRenderer> m_videoRenderer;
 +    std::unique_ptr<HaikuMSEAudioRenderer> m_audioRenderer;
 +    std::unique_ptr<SummitDASH::Player> m_dash;
@@ -95025,10 +95252,10 @@ index 0000000000000000000000000000000000000000..b99c4955baff783f470c2023faf11f12
 +#endif // ENABLE(MEDIA_STREAM) && (PLATFORM(HAIKU) || PLATFORM(WIN))
 diff --git a/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h b/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b1fc7e00e4b28c795c4595b4aef8bb8bede750fc
+index 0000000000000000000000000000000000000000..39b47c920f7733563e41209023d6f27d321997da
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/MediaResourceTransferHaiku.h
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,208 @@
 +/* Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -95039,6 +95266,7 @@ index 0000000000000000000000000000000000000000..b1fc7e00e4b28c795c4595b4aef8bb8b
 +#include "SecurityOrigin.h"
 +#include "SecurityOriginData.h"
 +#include "StreamingMediaIOHaiku.h"
++#include <wtf/Function.h>
 +#include <wtf/MainThread.h>
 +#include <wtf/text/MakeString.h>
 +
@@ -95052,6 +95280,10 @@ index 0000000000000000000000000000000000000000..b1fc7e00e4b28c795c4595b4aef8bb8b
 +    {
 +        auto origin = SecurityOrigin::create(url);
 +        if (!origins.contains(origin->data())) {
++#if USE(SUMMIT)
++            if (originsChanged)
++                originsChanged();
++#endif
 +            if (origins.size() < 64)
 +                origins.add(origin->data());
 +            else
@@ -95062,6 +95294,10 @@ index 0000000000000000000000000000000000000000..b1fc7e00e4b28c795c4595b4aef8bb8b
 +    HashSet<SecurityOriginData> origins;
 +    bool opaque { false };
 +    bool allResponsesPassedCORS { true };
++#if USE(SUMMIT)
++    // The answer about the media's origins may be another one now (#959).
++    Function<void()> originsChanged;
++#endif
 +};
 +
 +// The worker can stop waiting even while the page is synchronously joining
@@ -95140,6 +95376,10 @@ index 0000000000000000000000000000000000000000..b1fc7e00e4b28c795c4595b4aef8bb8b
 +                }
 +                if (valid && m_headers(partial, total)) {
 +                    m_context->record(response.url());
++#if USE(SUMMIT)
++                    if (m_context->allResponsesPassedCORS && !resource.didPassAccessControlCheck() && m_context->originsChanged)
++                        m_context->originsChanged();
++#endif
 +                    m_context->allResponsesPassedCORS &= resource.didPassAccessControlCheck();
 +                    m_responseURL = makeUTF8CString(response.url().string()).legacyCStringPointer();
 +                    m_receivedResponse = accepted = true;
@@ -97405,10 +97645,10 @@ index 0000000000000000000000000000000000000000..d0b15296afd35faee483192d1e27495d
 +} // namespace WebCore
 diff --git a/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h b/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..0cc5ea4d7660f412fd1b0bc2b33f5969432f7923
+index 0000000000000000000000000000000000000000..e7fda42feed0ff140560f7bc5c80cffc74a654ba
 --- /dev/null
 +++ b/Source/WebCore/platform/graphics/haiku/TabAudioPCMHaiku.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,91 @@
 +/* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#pragma once
 +
@@ -97437,20 +97677,12 @@ index 0000000000000000000000000000000000000000..0cc5ea4d7660f412fd1b0bc2b33f5969
 +    return std::bit_cast<T>(bytes);
 +}
 +
-+// BSoundPlayer applies the element volume after asking the player for PCM.
-+// Feed that same block and gain to the selected page before silencing output.
-+inline void captureTabAudioHaiku(TabAudioEndpoint* endpoint, TabAudioEndpoint::Writer& writer, void* data, size_t size, const media_raw_audio_format& format, float gain)
++// A frame of a sound output's block, mixed down to two channels.
++inline std::array<float, 2> stereoFrameHaiku(const uint8_t* samples, const media_raw_audio_format& format)
 +{
-+    if (!endpoint || !endpoint->isCapturing())
-+        return;
 +    using Format = media_raw_audio_format;
 +    unsigned width = format.format & Format::B_AUDIO_SIZE_MASK;
 +    auto channels = format.channel_count;
-+    if (!width || !channels)
-+        return;
-+    auto frames = size / width / channels;
-+    if (!frames || frames > std::numeric_limits<unsigned>::max())
-+        return;
 +    bool swap = format.byte_order && format.byte_order != B_MEDIA_HOST_ENDIAN;
 +    auto read = [&](const uint8_t* sample) -> float {
 +        switch (format.format) {
@@ -97470,19 +97702,37 @@ index 0000000000000000000000000000000000000000..0cc5ea4d7660f412fd1b0bc2b33f5969
 +            return 0;
 +        }
 +    };
++    float left = read(samples);
++    float right = channels > 1 ? read(samples + width) : left;
++    if (channels == 4) {
++        left = .5f * (left + read(samples + 2 * width));
++        right = .5f * (right + read(samples + 3 * width));
++    } else if (channels == 6) {
++        constexpr float surroundGain = .70710678f;
++        float center = read(samples + 2 * width);
++        left += surroundGain * (center + read(samples + 4 * width));
++        right += surroundGain * (center + read(samples + 5 * width));
++    }
++    return { left, right };
++}
++
++// BSoundPlayer applies the element volume after asking the player for PCM.
++// Feed that same block and gain to the selected page before silencing output.
++inline void captureTabAudioHaiku(TabAudioEndpoint* endpoint, TabAudioEndpoint::Writer& writer, void* data, size_t size, const media_raw_audio_format& format, float gain)
++{
++    if (!endpoint || !endpoint->isCapturing())
++        return;
++    using Format = media_raw_audio_format;
++    unsigned width = format.format & Format::B_AUDIO_SIZE_MASK;
++    auto channels = format.channel_count;
++    if (!width || !channels)
++        return;
++    auto frames = size / width / channels;
++    if (!frames || frames > std::numeric_limits<unsigned>::max())
++        return;
 +    if (endpoint->render(writer, static_cast<unsigned>(frames), format.frame_rate, [&](unsigned frame) {
 +        auto* samples = static_cast<const uint8_t*>(data) + static_cast<size_t>(frame) * channels * width;
-+        float left = read(samples);
-+        float right = channels > 1 ? read(samples + width) : left;
-+        if (channels == 4) {
-+            left = .5f * (left + read(samples + 2 * width));
-+            right = .5f * (right + read(samples + 3 * width));
-+        } else if (channels == 6) {
-+            constexpr float surroundGain = .70710678f;
-+            float center = read(samples + 2 * width);
-+            left += surroundGain * (center + read(samples + 4 * width));
-+            right += surroundGain * (center + read(samples + 5 * width));
-+        }
++        auto [left, right] = stereoFrameHaiku(samples, format);
 +        return std::array { left * gain, right * gain };
 +    }))
 +        std::memset(data, format.format == Format::B_AUDIO_UCHAR ? 0x80 : 0, size);
