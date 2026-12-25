@@ -42,7 +42,8 @@ class Recipe(recipe.Recipe):
                'libsoup/0028-upstream-websocket-total-size-test.patch',
                'libsoup/0029-upstream-websocket-total-size-server.patch',
                'libsoup/0030-upstream-websocket-total-size-tests.patch',
-               'libsoup/0031-upstream-websocket-unmasked-frame.patch']
+               'libsoup/0031-upstream-websocket-unmasked-frame.patch',
+               'libsoup/0032-upstream-websocket-control-frames.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with
