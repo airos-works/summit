@@ -554,6 +554,7 @@ Profile Profile::Load(const std::filesystem::path& path, std::string& error)
     } catch (const std::exception& e) { error = e.what(); return {}; }
 }
 
+static std::string NewerSettings(const json& document);
 Profile Profile::FromJSON(const json& j, std::string& error)
 {
     error.clear();
@@ -567,6 +568,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                 profile.syncReceipt = text;
         }
         profile.saves = Value(j, "saves", uint64_t { 0 });
+        profile.newerSettings = NewerSettings(j);
         profile.lastClosedSessionID = Value(j, "lastClosedSessionID", uint64_t { 0 });
         if (auto closed = j.find("closedSessions"); closed != j.end() && closed->is_array()) {
             size_t before = Full(closed->size(), 26) ? closed->size() - 25 : 0; // the newest are last
@@ -2286,6 +2288,30 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
     RemoveUnfinishedProfiles(path, kUnfinishedSeconds);
     return result;
 }
+// What Serialize() adds after the rest, or only at times, and what only older
+// versions wrote and FromJSON() still reads.
+static bool WrittenApart(std::string_view name)
+{
+    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt" };
+    return std::find(std::begin(kNames), std::end(kNames), name) != std::end(kNames);
+}
+static std::string NewerSettings(const json& document)
+{
+    // The names this version writes: those of an empty profile.
+    static const std::set<std::string> known = [] {
+        std::set<std::string> names;
+        const auto written = json::parse(Profile().Serialize());
+        for (const auto& [name, value] : written.items()) names.insert(name);
+        return names;
+    }();
+    json newer = json::object();
+    for (const auto& [name, value] : document.items())
+        if (!known.contains(name) && !WrittenApart(name)) newer[name] = value;
+    if (newer.empty()) return {};
+    auto text = newer.dump(-1, ' ', false, json::error_handler_t::replace);
+    return text.size() <= Profile::kMaxNewerSettings ? text : std::string();
+}
+
 std::string Profile::Serialize(uint64_t count) const
 {
     if (!count) count = saves;
@@ -2383,7 +2409,7 @@ std::string Profile::Serialize(uint64_t count) const
         // The legacy fields need no copy of the window's back/forward lists.
         const WindowSession empty;
         const auto& first = windows.empty() ? empty : windows.front();
-        data = json{{"version", 1}, {"tabs", Encode(first.tabs, EncodeTab)}, {"selected", first.selected},
+        json saved{{"version", 1}, {"tabs", Encode(first.tabs, EncodeTab)}, {"selected", first.selected},
             {"windows", std::move(sessions)}, {"closedSessions", std::move(closed)}, {"lastClosedSessionID", lastClosedSessionID},
             {"bookmarks", Encode(bookmarks.Pages())},
             {"bookmarkTree", {{"bar", EncodeBookmarks(bookmarks.Bar().children)}, {"other", EncodeBookmarks(bookmarks.Other().children)},
@@ -2554,7 +2580,12 @@ std::string Profile::Serialize(uint64_t count) const
             // written in full on every save (#218).
             {"setupDone", setupDone}, {"h264NoticeOff", h264NoticeOff}, {"videoHelp", videoHelp},
             {"services", {{"enabled", services.enabled}, {"acceptedSchema", services.acceptedSchema}, {"off", services.off}}},
-            {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}}.dump(-1, ' ', false, json::error_handler_t::replace);
+            {"updates", {{"check", checkForUpdates}, {"lastCheck", lastUpdateCheck}}}};
+        if (!newerSettings.empty())
+            if (auto newer = json::parse(newerSettings, nullptr, false); newer.is_object())
+                for (const auto& [name, value] : newer.items())
+                    if (!saved.contains(name) && !WrittenApart(name)) saved[name] = value;
+        data = saved.dump(-1, ' ', false, json::error_handler_t::replace);
     }
     // Keep just one history row in the JSON tree at a time. The rest
     // of the object is already encoded, including its closing brace.

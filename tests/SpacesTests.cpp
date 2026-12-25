@@ -100,6 +100,23 @@ int main()
     Check(read.windows[0].focus && !read.windows[0].compact, "session modes kept");
     Check(read.webApps.size() == 1 && read.webApps[0].focusMode, "web app focus mode kept");
 
+    // What a newer Summit saved stays in the file when this one saves it.
+    {
+        auto newer = nlohmann::json::parse(profile.Serialize());
+        newer["fromTheFuture"] = { { "colors", { "#102030" } }, { "on", true } };
+        newer["alsoNew"] = 7;
+        auto older = Profile::FromJSON(newer, error);
+        Check(error.empty() && older.homeURL == profile.homeURL, "a profile with unknown names reads");
+        older.homeURL = "https://home.test/";
+        const auto saved = nlohmann::json::parse(older.Serialize());
+        Check(saved.at("fromTheFuture") == newer.at("fromTheFuture") && saved.at("alsoNew") == 7, "unknown names are kept");
+        Check(saved.at("homeURL") == "https://home.test/" && saved.at("spaces") == newer.at("spaces"), "known names are this version's");
+        Check(nlohmann::json::parse(profile.Serialize()).size() + 2 == saved.size(), "nothing else is added");
+        Check(profile.newerSettings.empty() && read.newerSettings.empty(), "own names are not taken for a newer version's");
+        newer["fromTheFuture"] = std::string(Profile::kMaxNewerSettings, 'x');
+        Check(Profile::FromJSON(newer, error).newerSettings.empty() && error.empty(), "too much of it is left out");
+    }
+
     // The sideways swipe over the sidebar: one space per swipe, not from a
     // scroll up or down.
     {

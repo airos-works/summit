@@ -891,6 +891,12 @@ struct Profile {
     // one of them was used since, or it is not known when, the copy gets
     // those that are open now.
     void ReplaceTabsUsedSince(int64_t since, const std::vector<WindowSession>& open);
+    // Settings of a newer Summit: the names in profile.json that this version
+    // does not know, as one JSON object, or empty. Save() writes them back, so
+    // that an older version in between loses nothing. Nothing reads them, they
+    // are not synced, and more than kMaxNewerSettings bytes are not kept.
+    std::string newerSettings;
+    static constexpr size_t kMaxNewerSettings = 4 * 1024 * 1024;
     // Entries that FromJSON() left out: too long, too many, or of no known
     // form. LoadOrRestore() then keeps the file as it was (#896).
     size_t leftOut = 0;
