@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] http2: send a refused request again in order, and not without
+ end
+
+A server may refuse a request without having looked at it (REFUSED_STREAM, or
+a GOAWAY that leaves it out). It is then sent again, with its body from the
+start. Two things change:
+
+The next attempt starts when the last one has reported its end, not before.
+
+A request gets at most ten further attempts, then it ends with the server's
+error. Until now a server that refuses each time got it again for ever, as
+fast as it answered.
+
+Ours, not upstream as of December 2026.
+
+---
+diff --git a/libsoup/http2/soup-client-message-io-http2.c b/libsoup/http2/soup-client-message-io-http2.c
+--- a/libsoup/http2/soup-client-message-io-http2.c
++++ b/libsoup/http2/soup-client-message-io-http2.c
+@@ -290,10 +290,16 @@
+         data->state = to;
+ }
+ 
++/* A server that refuses a request each time gets it this often again. */
++#define MAX_RETRIES 10
++
+ static gboolean
+ soup_http2_message_data_can_be_restarted (SoupHTTP2MessageData *data,
+                                           GError               *error)
+ {
++        if (data->item->retry_count >= MAX_RETRIES)
++                return FALSE;
++
+         if (data->can_be_restarted)
+                 return TRUE;
+ 
+@@ -333,9 +339,10 @@
+         if (data->error) {
+                 GError *error = g_steal_pointer (&data->error);
+ 
+-                if (soup_http2_message_data_can_be_restarted (data, error))
++                if (soup_http2_message_data_can_be_restarted (data, error)) {
+                         data->item->state = SOUP_MESSAGE_RESTARTING;
+-                else
++                        data->item->retry_count++;
++                } else
+                         soup_message_set_metrics_timestamp (data->msg, SOUP_MESSAGE_METRICS_RESPONSE_END);
+                 io->pending_io_messages = g_list_remove (io->pending_io_messages, data);
+                 data->task = NULL;
+@@ -2024,9 +2031,10 @@
+         /* The message data may have been freed while running I/O */
+         data = get_data_for_message (io, msg);
+         if (data && get_io_data (msg) == io) {
+-                if (soup_http2_message_data_can_be_restarted (data, my_error))
++                if (soup_http2_message_data_can_be_restarted (data, my_error)) {
+                         data->item->state = SOUP_MESSAGE_RESTARTING;
+-                else
++                        data->item->retry_count++;
++                } else
+                         soup_message_set_metrics_timestamp (msg, SOUP_MESSAGE_METRICS_RESPONSE_END);
+ 
+                 soup_client_message_io_http2_finished (iface, msg);
+diff --git a/libsoup/soup-message-queue-item.h b/libsoup/soup-message-queue-item.h
+--- a/libsoup/soup-message-queue-item.h
++++ b/libsoup/soup-message-queue-item.h
+@@ -41,6 +41,8 @@
+         guint async        : 1;
+         guint connect_only : 1;
+         guint resend_count : 5;
++        guint retry_count  : 5; /* sent again because an attempt failed */
++        guint reading      : 1; /* run_until_read_done() is still to come */
+         int io_priority;
+ 
+         SoupMessageQueueItemState state;
+diff --git a/libsoup/soup-session.c b/libsoup/soup-session.c
+--- a/libsoup/soup-session.c
++++ b/libsoup/soup-session.c
+@@ -1886,6 +1886,11 @@
+ 			return;
+ 
+ 		case SOUP_MESSAGE_RESTARTING:
++			/* The next attempt starts when the last one has
++			 * reported its end. */
++			if (item->reading)
++				return;
++
+ 			item->state = SOUP_MESSAGE_STARTING;
+                         soup_message_set_metrics_timestamp (item->msg, SOUP_MESSAGE_METRICS_FETCH_START);
+ 			soup_message_restarted (item->msg);
+@@ -2893,10 +2898,12 @@
+ 
+         session_debug (item, "run_until_read_done");
+ 
++	item->reading = FALSE;
+ 	soup_message_io_run_until_read_finish (msg, result, &error);
+ 	if (error && (!item->io_started || item->state == SOUP_MESSAGE_RESTARTING)) {
+ 		/* Message was restarted, we'll try again. */
+ 		g_error_free (error);
++                soup_session_kick_queue (item->session);
+                 soup_message_queue_item_unref (item);
+ 		return;
+ 	}
+@@ -2928,6 +2935,7 @@
+ {
+ 	if (item->task) {
+ 		item->io_started = TRUE;
++		item->reading = TRUE;
+ 		soup_message_io_run_until_read_async (item->msg,
+ 						      item->io_priority,
+ 						      item->cancellable,
