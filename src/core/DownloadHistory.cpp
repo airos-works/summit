@@ -83,6 +83,7 @@ std::string EncodeDownloads(const std::vector<DownloadRecord>& records)
         if (record.acceptsRanges) item["acceptsRanges"] = true;
         // An active download's file is there once it has a path.
         if (record.partial || (record.state == DownloadStatus::State::Active && !record.path.empty())) item["partial"] = true;
+        if (!record.partialFile.empty()) item["partialFile"] = record.partialFile;
         if (record.interrupted) item["interrupted"] = true;
         if (record.httpsOnly) item["httpsOnly"] = true;
         if (record.container) item["container"] = record.container;
@@ -117,6 +118,12 @@ std::vector<DownloadRecord> DecodeDownloads(const std::string& text)
         record.validator = Text(item, "validator");
         record.acceptsRanges = Flag(item, "acceptsRanges");
         record.partial = Flag(item, "partial") && !record.path.empty();
+        // Only ever a name: never a file elsewhere.
+        record.partialFile = record.partial ? Text(item, "partialFile") : "";
+        if (record.partialFile.find_first_of("/\\:") != std::string::npos || record.partialFile == "." || record.partialFile == "..") {
+            record.partialFile.clear();
+            record.partial = false;
+        }
         record.interrupted = Flag(item, "interrupted");
         record.httpsOnly = Flag(item, "httpsOnly");
         record.container = Integer<uint32_t>(item, "container", 0);

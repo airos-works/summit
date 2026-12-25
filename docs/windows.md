@@ -257,8 +257,8 @@ meter under its arrow, and on Summit's button in the taskbar, shows how much
 of the running downloads has come; it moves back and forth while a size is
 not known. The button and Ctrl+J open the list, which also shows by itself
 for five seconds when a download starts or fails. A row has the name, how
-much has come, the speed and the time left, and buttons to cancel, show the
-file in its folder, try again or take the row off the list. A click on a
+much has come, the speed and the time left, and buttons to pause and cancel it, go on,
+show the file in its folder, try again or take the row off the list. A click on a
 finished download opens it. Programs, scripts and other files that can run
 ask first, and so does every file from a Tor window.
 
@@ -269,9 +269,18 @@ the files stay. One that still runs goes on in the session it began in, tor
 with it, and leaves when it ends. A Tor window's files come over https first,
 and a question names the host before one comes over http
 (`windows/SecureFiles.cpp`). **Clear history**
-clears the list as well if you say so; the files stay. It also empties Back and Forward of the open
-tabs; the pages that show stay. A download that Summit's end interrupted
-can only be started again from the beginning.
+clears the list as well if you say so; the files stay, and so do paused downloads. It
+also empties Back and Forward of the open tabs; the pages that show stay.
+
+A paused download goes on from where it stopped (#955, `windows/ResumeDownloads.cpp`), and
+so does one whose connection was lost: that one by itself, after 2 to 120 seconds, seven
+times without new bytes at most. Ending Summit pauses what downloads, and only asks about what cannot
+go on later. What has come is in "name.ext.download" beside the place of the
+file, until then; Cancel and "Remove from the list" remove it. The rest is asked for with the
+file's ETag or date, so a file that has changed comes again from the start and is
+never mixed with the old one. A server that gives neither, or sends no parts of
+files, lets the download start over. Private and Tor windows' downloads can be paused as
+well, but not longer than their last window is open.
 
 ### Split view and link preview
 

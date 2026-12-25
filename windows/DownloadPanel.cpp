@@ -223,18 +223,20 @@ void DownloadPanel::update()
         const auto state = item->record.state;
         const auto name = wide(item->record.filename);
         set(row.parts[Main], name + L"\n" + list().statusText(*item));
-        set(row.parts[Act], state == State::Active ? L"Cancel" : state == State::Succeeded ? L"Show in folder" : L"Try again");
-        set(row.parts[Forget], L"Remove from the list");
-        const bool can = state != State::Active || item->handle, forget = state != State::Active;
-        if (bool(IsWindowEnabled(row.parts[Act])) != can) EnableWindow(row.parts[Act], can);
-        const bool shown = GetWindowLongPtrW(row.parts[Forget], GWL_STYLE) & WS_VISIBLE;
-        if (shown != forget) {
-            if (GetFocus() == row.parts[Forget]) SetFocus(row.parts[Main]);
-            ShowWindow(row.parts[Forget], forget ? SW_SHOWNA : SW_HIDE);
+        set(row.parts[Act], state == State::Active ? L"Pause" : state == State::Paused ? item->canGoOn() ? L"Resume" : L"Start again"
+            : state == State::Succeeded ? L"Show in folder" : L"Try again");
+        set(row.parts[Forget], item->pending() ? L"Cancel" : L"Remove from the list");
+        // Not while the engine lets go of a paused one's file, nor while Windows checks a finished one.
+        const bool act = state == State::Active ? bool(item->handle) : !item->closing, forget = state != State::Active || item->handle;
+        for (const auto& [part, can] : { std::pair(row.parts[Act], act), std::pair(row.parts[Forget], forget) }) {
+            if (bool(IsWindowEnabled(part)) == can) continue;
+            if (!can && GetFocus() == part) SetFocus(row.parts[Main]);
+            EnableWindow(part, can);
         }
+        if (!(GetWindowLongPtrW(row.parts[Forget], GWL_STYLE) & WS_VISIBLE)) ShowWindow(row.parts[Forget], SW_SHOWNA);
         for (auto part : row.parts) InvalidateRect(part, nullptr, FALSE);
     }
-    const bool clear = std::ranges::any_of(list().items(), [](auto& item) { return !item->active(); });
+    const bool clear = std::ranges::any_of(list().items(), [](auto& item) { return !item->pending(); });
     if (bool(IsWindowEnabled(fClear)) != clear) EnableWindow(fClear, clear);
 }
 
@@ -286,13 +288,14 @@ void DownloadPanel::act(size_t index, Part part)
     auto* item = list().find(id);
     if (!item) return;
     const auto state = item->record.state;
-    if (part == Forget) list().remove(id);
+    if (part == Forget && item->pending()) list().cancel(id);
+    else if (part == Forget) list().remove(id);
     else if (part == Main && state == State::Succeeded) {
         // A question keeps the panel; the program that opens closes it.
         fAsking = true;
         list().open(id, fWindow.hwnd);
         if (fWindow.downloadPanel.get() == this) close();
-    } else if (part == Act && state == State::Active) list().cancel(id);
+    } else if (part == Act && state == State::Active) list().pause(id);
     else if (part == Act && state == State::Succeeded) {
         list().show(id, fWindow.hwnd);
         if (fWindow.downloadPanel.get() == this) close();
@@ -314,8 +317,11 @@ void DownloadPanel::menu(size_t index, POINT screen)
     menu.add(L"&Show in folder", [&window, &downloads, id] { window.downloadPanel.reset(); downloads.show(id, window.hwnd); }, done);
     menu.add(L"&Copy download address", [&window, url = wide(item->record.requestURL.empty() ? item->record.url : item->record.requestURL)] { copyText(window.hwnd, url); });
     menu.separator();
-    if (state == State::Active) menu.add(L"Ca&ncel", [&downloads, id] { downloads.cancel(id); }, bool(item->handle));
-    else {
+    if (item->pending()) {
+        if (state == State::Active) menu.add(L"&Pause", [&downloads, id] { downloads.pause(id); }, bool(item->handle));
+        else menu.add(item->canGoOn() ? L"&Resume" : L"S&tart again", [&downloads, id] { downloads.retry(id); }, !item->closing);
+        menu.add(L"Ca&ncel", [&downloads, id] { downloads.cancel(id); }, state == State::Paused || item->handle);
+    } else {
         if (!done) menu.add(L"&Try again", [&downloads, id] { downloads.retry(id); });
         menu.add(L"&Remove from the list", [&downloads, id] { downloads.remove(id); });
     }
@@ -355,11 +361,12 @@ void DownloadPanel::paintRow(const Painter& painter, const RECT& area, const Dow
         if (SHGetFileInfoW(kind.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON | SHGFI_USEFILEATTRIBUTES)) found->second = info.hIcon;
     }
     if (found->second) DrawIconEx(painter.dc, left, area.top + (area.bottom - area.top - size) / 2, found->second, size, size, 0, nullptr, DI_NORMAL);
-    const bool running = state == State::Active;
+    const bool running = item.pending();
     const int y = area.top + px(running ? 6 : 11);
     painter.text({ text, y, right, y + px(20) }, fWindow.font, color.ink, name.c_str(), DT_LEFT);
-    if (running) meter(painter, { text, y + px(24), right, y + px(28) }, item.saving ? -1 : DownloadFraction(item.record.received, item.record.expected),
-        mix(color.bar, color.ink, 18), color.accent);
+    if (running) meter(painter, { text, y + px(24), right, y + px(28) }, item.saving ? -1
+            : state == State::Paused ? std::max(0., DownloadFraction(item.record.received, item.record.expected)) : DownloadFraction(item.record.received, item.record.expected),
+        mix(color.bar, color.ink, 18), state == State::Paused ? color.soft : color.accent);
     const int below = y + px(running ? 32 : 21);
     painter.text({ text, below, right, below + px(18) }, fWindow.smallFont, state == State::Failed ? fWindow.dark ? RGB(255, 150, 120) : RGB(180, 60, 24) : color.soft,
         list().statusText(item).c_str(), DT_LEFT);
@@ -391,7 +398,8 @@ void DownloadPanel::paintButton(const DRAWITEMSTRUCT& item)
     else if (entry && part == Main) paintRow(painter, area, *entry);
     else if (entry) {
         const auto state = entry->record.state;
-        const wchar_t* glyph = part == Forget ? L"\uE74D" : state == State::Active ? L"\uE711" : state == State::Succeeded ? L"\uE838" : L"\uE72C";
+        const wchar_t* glyph = part == Forget ? entry->pending() ? L"\uE711" : L"\uE74D" : state == State::Active ? L"\uE769"
+            : state == State::Paused && entry->canGoOn() ? L"\uE768" : state == State::Succeeded ? L"\uE838" : L"\uE72C";
         painter.text(area, fWindow.icons, off ? color.faint : color.ink, glyph);
     }
     if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) painter.frame(area, color.accent, px(2));

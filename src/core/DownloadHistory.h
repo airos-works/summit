@@ -25,6 +25,8 @@ struct DownloadRecord {
     bool acceptsRanges = false;
     // An incomplete file is kept at path: the download continues in it.
     bool partial = false;
+    // Its name when it is not at path but beside it (Windows).
+    std::string partialFile;
     // Summit stopped while it downloaded, without pausing it (a crash).
     bool interrupted = false;
     // Asked for with HTTPS-Only on: trying again keeps to it (SecureFile).

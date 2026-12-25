@@ -42,6 +42,8 @@ fs::path downloadsPlace(std::string* problem)
     return std::move(place.folder);
 }
 
+std::wstring heldName(const std::wstring& guid) { return L"Local\\SummitDownload-" + guid; }
+
 std::wstring safeFileName(std::wstring name)
 {
     for (auto& c : name)
@@ -91,14 +93,11 @@ bool saveFile(const fs::path& partial, const fs::path& target, const std::wstrin
 namespace {
 constexpr size_t kKept = 100;
 using State = DownloadStatus::State;
-DownloadList* shared;
 
 // A file that is being downloaded is "{GUID}.download", which says nothing
 // about it. When everything stops at once (a power cut, all processes ended)
 // nobody removes it; the next start does (#788).
 constexpr wchar_t kPartial[] = L".download";
-
-std::wstring heldName(const std::wstring& guid) { return L"Local\\SummitDownload-" + guid; }
 
 void removeLeftovers(const fs::path& folder, const std::stop_token& stop)
 {
@@ -158,8 +157,9 @@ struct DownloadList::Client {
     {
         auto* item = shared ? shared->find(key) : nullptr;
         if (!item) return;
-        item->record.received = uint64_t(std::max(0ll, total));
-        item->record.expected = expected > 0 && expected >= total ? expected : -1;
+        item->record.received = item->base + uint64_t(std::max(0ll, total));
+        if (expected > 0 && expected >= total) item->record.expected = int64_t(item->base) + expected;
+        else if (!item->base) item->record.expected = -1;
         const auto now = GetTickCount64();
         if (const auto passed = now - item->sampled; passed >= 1000) {
             const double rate = double(item->record.received - std::min(item->record.received, item->sampledBytes)) * 1000 / double(passed);
@@ -184,9 +184,11 @@ struct DownloadList::Client {
         if (!shared || shared->stoppedInsecure(key, false)) return;
         shared->fAsking.erase(key);
         if (auto* item = shared->find(key))
-            shared->fail(*item, error ? utf8(string(adopt(WKErrorCopyLocalizedDescription(error)).get())) : std::string());
+            shared->lost(*item, error);
     }
 };
+
+DownloadList* DownloadList::shared = nullptr;
 
 DownloadList::DownloadList(Application& app) : fApp(app), fFile(app.path.parent_path() / L"downloads.json")
 {
@@ -200,12 +202,8 @@ DownloadList::DownloadList(Application& app) : fApp(app), fFile(app.path.parent_
         auto item = std::make_unique<Item>();
         item->id = fNext++;
         item->record = std::move(record);
-        // The engine cannot continue a download of an earlier run.
-        if (item->record.state == State::Active || item->record.state == State::Paused) {
-            item->record.state = State::Failed;
-            if (!item->record.path.empty()) folders.insert(item->target().parent_path());
-            if (item->record.error.empty()) item->record.error = "Summit stopped while it downloaded";
-        }
+        if (item->pending() && !item->record.path.empty()) folders.insert(item->target().parent_path());
+        restore(*item);
         fItems.push_back(std::move(item));
     }
     try {
@@ -222,9 +220,12 @@ DownloadList::~DownloadList()
 {
     if (fCheckTimer) KillTimer(nullptr, fCheckTimer);
     if (fChangeTimer) KillTimer(nullptr, fChangeTimer);
+    if (fRetryTimer) KillTimer(nullptr, fRetryTimer);
     fCheck.reset(); // stops and joins its thread
+    // The next start goes on with these; what others hold is removed.
     for (auto& item : fItems)
-        if (!item->partial.empty()) DeleteFileW(item->partial.c_str());
+        if (item->record.partial && item->record.acceptsRanges && !item->isPrivate) item->partial.clear();
+    fItems.clear();
     if (fTaskbar) fTaskbar->Release();
     shared = nullptr;
 }
@@ -272,6 +273,10 @@ std::wstring DownloadList::statusText(const Item& item) const
     status.rate = item.rate;
     status.host = LoadFailureHost(item.record.url);
     status.error = item.record.error;
+    status.interrupted = item.record.interrupted;
+    status.resumable = item.canGoOn();
+    status.restarted = item.restarted;
+    status.reconnecting = item.retryAt != 0;
     if (item.record.state == State::Succeeded) {
         std::error_code ignored;
         status.missing = !fs::exists(item.target(), ignored);
@@ -400,6 +405,14 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
     fs::path target = item ? item->target() : fs::path();
     // One that ended without https never had a place.
     const bool placed = item && !item->record.path.empty();
+    const bool going = item && item->base;
+    const int answer = WKURLResponseHTTPStatusCode(response);
+    if (going && answer == 416) {
+        afresh(*item);
+        return nullptr;
+    }
+    // An error page is not the file: the engine fails it and leaves the file alone.
+    if (going && answer >= 400) return wkString(item->partial.wstring()).release();
     if (!placed || fs::exists(target, ignored)) {
         const auto asked = fAsking.extract(key);
         if (!item && asked.empty()) return nullptr;
@@ -410,7 +423,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         if (!problem.empty())
             for (auto& window : fApp.windows)
                 if (!window->closing && GetActiveWindow() == window->hwnd) window->showToast(wide(problem).c_str());
-        const bool ask = fApp.profile.askDownloadPlace;
+        const bool ask = fApp.profile.askDownloadPlace && !going;
         if (!ask) target = freePlace(folder, name, item);
         name.resize(32768);
         OPENFILENAMEW panel { sizeof(panel) };
@@ -449,7 +462,7 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
             made->handle.reset(key);
             item = made.get();
             fItems.insert(fItems.begin(), std::move(made));
-            while (fItems.size() > kKept && !fItems.back()->active()) fItems.pop_back();
+            while (fItems.size() > kKept && !fItems.back()->pending()) fItems.pop_back();
             item->record.requestURL = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(key)).get())).get());
         }
         item->ownName = !ask;
@@ -457,6 +470,24 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
     item->record.url = urlString(adopt(WKURLResponseCopyURL(response)).get());
     item->record.path = utf8(target.wstring());
     item->record.filename = utf8(target.filename().wstring());
+    const auto validator = adopt(WKSummitURLResponseCopyRangeValidator(response));
+    // Going on asks with GET.
+    const bool plain = item->base || string(adopt(WKURLRequestCopyHTTPMethod(adopt(WKDownloadCopyRequest(key)).get())).get()) == L"GET";
+    if (validator && plain) item->record.validator = utf8(string(validator.get()));
+    else if (answer != 206) item->record.validator.clear();
+    item->record.acceptsRanges = !item->record.validator.empty();
+    if (going) {
+        if (answer != 206) {
+            // It all comes again, over what was there.
+            item->base = item->record.received = 0;
+            item->record.expected = -1;
+            item->restarted = true;
+        }
+        item->sampled = GetTickCount64();
+        item->sampledBytes = item->record.received;
+        changed();
+        return wkString(item->partial.wstring()).release();
+    }
     GUID id {};
     wchar_t unique[40] {};
     if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, unique, std::size(unique))) {
@@ -465,6 +496,8 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
     }
     item->held.reset(CreateMutexW(nullptr, FALSE, heldName(unique).c_str()));
     item->partial = target.parent_path() / (std::wstring(unique) + kPartial);
+    item->record.partial = true;
+    item->record.partialFile = utf8(item->partial.filename().wstring());
     started(*item);
     return wkString(item->partial.wstring()).release();
 }
@@ -499,16 +532,18 @@ void DownloadList::started(Item& item)
         }
 }
 
-void DownloadList::fail(Item& item, const std::string& error)
+void DownloadList::fail(Item& item, const std::string& error, bool keep)
 {
     item.handle.reset();
     item.saving = false;
     item.rate = 0;
-    if (!item.partial.empty()) DeleteFileW(item.partial.c_str());
-    item.partial.clear();
+    if (keep) keepPartial(item);
+    else dropPartial(item);
     item.record.state = State::Failed;
     item.record.error = error.empty() ? "The download failed" : error;
     item.record.finished = int64_t(std::time(nullptr));
+    // It goes on by itself in a moment.
+    if (item.retryAt) return changed();
     fFailed = true;
     changed();
     for (auto& window : fApp.windows)
@@ -530,6 +565,8 @@ void DownloadList::check()
         else if (item) {
             item->saving = false;
             item->partial.clear();
+            dropPartial(*item);
+            item->tries = 0;
             item->record.state = State::Succeeded;
             item->record.finished = int64_t(std::time(nullptr));
             std::error_code ignored;
@@ -576,12 +613,22 @@ void DownloadList::check()
 void DownloadList::cancel(uint64_t id)
 {
     auto* item = find(id);
+    if (item && item->paused()) {
+        item->record.state = State::Cancelled;
+        item->record.finished = int64_t(std::time(nullptr));
+        // Or once the engine has let go of it.
+        if (item->closing) item->record.partial = false;
+        else dropPartial(*item);
+        return changed();
+    }
     // Once Windows checks the file it is there.
     if (!item || !item->handle) return;
     auto handle = std::move(item->handle);
     item->record.state = State::Cancelled;
     item->record.finished = int64_t(std::time(nullptr));
     item->rate = 0;
+    item->record.partial = false;
+    item->record.partialFile.clear();
     WKDownloadClientV0 empty {};
     WKDownloadSetClient(handle.get(), &empty.base);
     // The network process has the file open until it answers.
@@ -598,6 +645,8 @@ void DownloadList::retry(uint64_t id)
     if (!item || item->active()) return;
     // Asks again if there is still no https.
     if (item->secure) item->secure = std::make_shared<SecureFile>(item->secure->URL(), item->secure->From(), true);
+    item->tries = 0;
+    item->reached = 0;
     begin(id);
 }
 
@@ -610,31 +659,6 @@ bool DownloadList::start(const std::string& url, bool isPrivate, const std::shar
     WKRetain(download.get());
     fAsking[download.get()].handle.reset(download.get());
     return true;
-}
-
-void DownloadList::begin(uint64_t id)
-{
-    const auto found = std::ranges::find_if(fItems, [&](auto& item) { return item->id == id; });
-    if (found == fItems.end() || (*found)->active() || (*found)->record.requestURL.empty()) return;
-    auto& item = **found;
-    // A Tor window's download goes through tor again or not at all.
-    if (item.isTor && !torOpen()) return;
-    // A visit's has its session, or none.
-    const auto visit = item.visit ? item.visit->lock() : nullptr;
-    if (item.visit && !visit) return;
-    auto url = adopt(WKURLCreateWithUTF8CString((item.secure ? item.secure->Start(fApp.httpsOnly) : item.record.requestURL).c_str()));
-    auto download = adopt(WKSummitStartDownload(fApp.context.get(), visit ? visit->store.get() : fApp.dataStore(item.isPrivate, item.isTor), url.get()));
-    if (!download) return;
-    track(download.get(), item.isPrivate, item.isTor, item.secure, nullptr, visit);
-    fAsking.erase(download.get());
-    item.handle = std::move(download);
-    item.record.state = State::Active;
-    item.record.error.clear();
-    item.record.received = 0;
-    item.record.expected = -1;
-    item.record.finished = 0;
-    std::rotate(fItems.begin(), found, found + 1);
-    changed();
 }
 
 void DownloadList::open(uint64_t id, HWND owner)
@@ -679,19 +703,19 @@ void DownloadList::show(uint64_t id, HWND owner)
 
 void DownloadList::remove(uint64_t id)
 {
-    if (std::erase_if(fItems, [&](auto& item) { return item->id == id && !item->active(); })) changed();
+    if (std::erase_if(fItems, [&](auto& item) { return item->id == id && !item->pending(); })) changed();
 }
 
 void DownloadList::clear()
 {
-    if (std::erase_if(fItems, [](auto& item) { return !item->active(); })) changed();
+    if (std::erase_if(fItems, [](auto& item) { return !item->pending(); })) changed();
     fFailed = false;
 }
 
 void DownloadList::clearForQuit()
 {
     clear();
-    for (auto& item : fItems) item->isPrivate = true;
+    for (auto& item : fItems) item->isPrivate = true; // paused ones too: their files go
     save();
 }
 
@@ -763,6 +787,13 @@ void DownloadList::taskbar()
 void DownloadList::quit()
 {
     fQuitting = true;
+    // Those that can go on are paused.
+    for (auto& item : fItems) {
+        if (item->retryAt) item->record.state = State::Paused;
+        if (!item->handle || item->isPrivate || !item->record.acceptsRanges) continue;
+        item->record.state = State::Paused;
+    }
+    save();
     if (fCheckTimer) KillTimer(nullptr, std::exchange(fCheckTimer, 0));
     if (fCheck) fCheck->thread.request_stop();
     fCancelling = size_t(std::ranges::count_if(fItems, [](auto& item) { return bool(item->handle); }));

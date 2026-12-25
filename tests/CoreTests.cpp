@@ -367,6 +367,9 @@ int main()
         failed.error = "Transferred a partial file";
         failed.httpsOnly = true;
         failed.container = 6;
+        // Windows keeps what has come beside the file's own place.
+        failed.partial = true;
+        failed.partialFile = "b.zip.download";
         const auto records = DecodeDownloads(EncodeDownloads({paused, active, done, failed}));
         CHECK(records.size() == 4);
         if (records.size() == 4) {
@@ -380,7 +383,14 @@ int main()
             CHECK(records[2].state == DownloadStatus::State::Succeeded && !records[2].partial && records[2].finished == 1700000100
                 && records[2].expected == -1 && !records[2].CanResume());
             CHECK(records[3].state == DownloadStatus::State::Failed && records[3].error == "Transferred a partial file" && records[3].httpsOnly
-                && !records[2].httpsOnly && records[3].container == 6 && !records[2].container);
+                && !records[2].httpsOnly && records[3].container == 6 && !records[2].container
+                && records[3].partial && records[3].partialFile == "b.zip.download" && records[0].partialFile.empty());
+        }
+        // A name, never another place.
+        for (const char* name : { "../x", "C:\\x", "C:x", ".." }) {
+            failed.partialFile = name;
+            const auto read = DecodeDownloads(EncodeDownloads({failed}));
+            CHECK(read.size() == 1 && read[0].partialFile.empty() && !read[0].partial);
         }
         DownloadRecord unresumable = paused;
         unresumable.acceptsRanges = false;
