@@ -680,8 +680,11 @@ profile format matches the compiler's.
   Summit's Mozilla bundle and Android's enabled system authorities.
   When the network process starts it compares the DER certificates in the
   APK with the updatable Conscrypt module's roots
-  (`/apex/com.android.conscrypt/cacerts`, where available) and skips
-  authorities the person turned off. It writes those common roots and
+  (`/apex/com.android.conscrypt/cacerts`, where available). Where the bytes
+  differ, the same subject name and the same public key together are the
+  same authority: some are issued again, and Android 13 has the older
+  certificates of Google's roots. An authority the person turned off is
+  skipped in every copy. It writes Mozilla's certificates of those common roots and
   the Mozilla issuance cutoffs to `cache/tls-anchors.pem` (wpeview's
   `TrustAnchors`), and its native start makes that the TLS backend's default
   database (`g_tls_backend_set_default_database`, `EntryPoint.cpp`). Before,
