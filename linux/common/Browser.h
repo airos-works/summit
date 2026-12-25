@@ -2140,6 +2140,9 @@ public:
         WebKitNetworkSession* session = nullptr;
         // It follows from one the person or the page began: not another one.
         bool again = false;
+        // The rest of an unfinished one (Downloads::resume): from this byte on.
+        uint64_t from = 0;
+        std::string validator, referrer;
         // Ended by Summit: no answer in time, or on the way to http.
         bool late = false, stopped = false;
         // It failed, and another follows or Summit asks about it.

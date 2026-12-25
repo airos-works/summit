@@ -385,6 +385,23 @@ int main()
         DownloadRecord unresumable = paused;
         unresumable.acceptsRanges = false;
         CHECK(!unresumable.CanResume());
+    {
+        // What a paused download is continued by (#955).
+        summit::DownloadAnswer answer { 200, "bytes", "", "\"abc\"", "Mon, 21 Dec 2026 10:00:00 GMT" };
+        CHECK(summit::DownloadValidator(answer) == "\"abc\"");
+        answer.etag = "W/\"abc\""; // says only that it means the same
+        CHECK(summit::DownloadValidator(answer) == answer.lastModified);
+        answer.etag = answer.lastModified = "";
+        CHECK(summit::DownloadValidator(answer).empty());
+        answer.etag = "\"abc\"";
+        answer.contentEncoding = "gzip";
+        CHECK(summit::DownloadValidator(answer).empty());
+        answer.contentEncoding = "";
+        answer.acceptRanges = "none";
+        CHECK(summit::DownloadValidator(answer).empty());
+        answer.status = 206;
+        CHECK(summit::DownloadValidator(answer) == "\"abc\"");
+    }
         CHECK(DecodeDownloads("").empty() && DecodeDownloads("{\"version\":2,\"downloads\":[]}").empty()
             && DecodeDownloads("[1,2]").empty());
         const auto mixed = DecodeDownloads("{\"version\":1,\"downloads\":[{\"state\":\"bogus\",\"url\":\"x\"},"

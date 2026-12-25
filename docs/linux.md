@@ -1334,6 +1334,16 @@ A group's question names Undo Tab Change, or Reopen Closed Tab when the group
 is all of its window, which closes with it. The downloads list that shows
 when a download starts leaves the keyboard with the page, and goes after 5 s.
 
+**Pause and Resume** (#955): pausing a download ends it and keeps what has
+arrived (`FILE.wkdownload`); resuming asks for the rest (`Range`, `If-Range`) and
+the engine goes on in that file. A file that changed on the server comes whole
+and replaces the piece. The buttons show where the server sends parts and names
+the file's version (a strong `ETag`, or `Last-Modified`), never in private and
+Tor windows, whose unfinished files are always removed. A download that broke
+off, or that ran when Summit ended, can be resumed as well. The engine keeps the
+pieces only with `SUMMIT_KEEP_PARTIAL_DOWNLOADS=1`, which Summit sets when the
+engine has `webkit_summit_network_session_resume_download`.
+
 `SiteSound.cpp`: **Mute Site** in a tab's menu turns off the sound of every
 tab of the site (`mutedSites`), now and after a restart. **Block requests to
 send notifications** answers sites that were not asked about before with no.

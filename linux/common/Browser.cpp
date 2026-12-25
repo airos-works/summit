@@ -2668,6 +2668,12 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
         if (ask)
             g_object_set_data_full(G_OBJECT(download), kAskWhere, g_object_ref(session), g_object_unref);
         g_signal_connect(download, "decide-destination", G_CALLBACK((+[](WebKitDownload* download, const char* suggested, Browser* browser) -> gboolean {
+            // The rest of an unfinished file, or that file from the start.
+            if (const auto unfinished = browser->fDownloads->continues(download); !unfinished.empty()) {
+                webkit_download_set_allow_overwrite(download, TRUE);
+                webkit_download_set_destination(download, unfinished.c_str());
+                return TRUE;
+            }
             const auto place = browser->downloadPlace();
             const std::filesystem::path& dir = place.folder;
             if (!place.problem.empty()) {
@@ -6561,6 +6567,9 @@ std::unique_ptr<Browser::FileDownload> Browser::FileDownload::following() const
     next->isPrivate = isPrivate;
     next->container = container;
     g_set_object(&next->session, session);
+    next->from = from;
+    next->validator = validator;
+    next->referrer = referrer;
     next->again = true;
     return next;
 }
@@ -6594,7 +6603,13 @@ WebKitDownload* Browser::startFile(std::unique_ptr<FileDownload> wanted)
     // In its container or not at all, also when that has been removed.
     if (containerOf(files) != wanted->container || (wanted->container && !findContainer(wanted->container)))
         return nullptr;
-    g_autoptr(WebKitDownload) download = view ? webkit_web_view_download_uri(view, address.c_str()) : webkit_network_session_download_uri(files, address.c_str());
+    // Only an ordinary window's file goes on from where it stopped.
+    if (wanted->from && webkit_network_session_is_ephemeral(files))
+        return nullptr;
+    g_autoptr(WebKitDownload) download = wanted->from ? ContinueDownload(files, address, wanted->referrer, wanted->from, wanted->validator)
+        : view ? webkit_web_view_download_uri(view, address.c_str()) : DownloadAgain(files, address, wanted->referrer);
+    if (!download)
+        return nullptr;
     if (wanted->file.Upgraded()) {
         // No answer over https: as long as the engine's HTTPS-First waits for
         // a page; longer before a question (tor may be slow).
@@ -6619,6 +6634,11 @@ void Browser::guardFile(WebKitDownload* download, WebKitNetworkSession* session,
 {
     g_set_object(&wanted->session, session);
     wanted->container = containerOf(session);
+    // Asked for by a page: what it was told of the page, for asking again.
+    if (auto* request = webkit_download_get_request(download); request && wanted->referrer.empty())
+        if (auto* headers = webkit_uri_request_get_http_headers(request))
+            if (const char* sent = soup_message_headers_get_one(headers, "Referer"))
+                wanted->referrer = sent;
     g_object_set_data_full(G_OBJECT(download), kFile, wanted.release(), [](gpointer data) { delete static_cast<FileDownload*>(data); });
     webkit_summit_download_set_redirect_handler(download, [](const char* url, gpointer data) -> char* {
         auto* download = WEBKIT_DOWNLOAD(data);
@@ -9395,7 +9415,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         saveAndScrub(removal, since);
     }
     if (choices.downloads)
-        fDownloads->clear();
+        fDownloads->clear(true);
     // Since Last Visit's pages are site data, as the cookies are.
     if (choices.cookies && !bySite)
         fSinceLastVisit->forgetSiteData({ }, 0, { });
@@ -9916,7 +9936,7 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
         fProtections->forgetStatisticsSince(0);
     }
     if (work.Has("downloads"))
-        fDownloads->clear();
+        fDownloads->clear(true);
     if (removal)
         saveAndScrub(removal, 0);
     else

@@ -74,6 +74,13 @@ GdkContentProvider* PrepareDrag(GtkDragSource* source, double, double y, GtkList
     return content;
 }
 
+// What the row is made for: its state, and which buttons that brings.
+int StateOf(const Downloads::Item& item)
+{
+    const auto& downloads = browser().downloads();
+    return static_cast<int>(item.record.state) + 1 + (downloads.canPause(item) ? 100 : 0) + (downloads.canResume(item) ? 200 : 0);
+}
+
 } // namespace
 
 bool BrowserWindow::dragsDownload(GdkDrop* drop)
@@ -238,7 +245,7 @@ void BrowserWindow::fillDownloads()
         for (auto& item : downloads.items()) {
             auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), static_cast<int>(index++));
             if (!row || DownloadOf(G_OBJECT(row)) != item->id
-                || GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "summit-state")) != static_cast<int>(item->record.state) + 1) {
+                || GPOINTER_TO_INT(g_object_get_data(G_OBJECT(row), "summit-state")) != StateOf(*item)) {
                 same = false;
                 break;
             }
@@ -273,7 +280,7 @@ void BrowserWindow::fillDownloads()
         auto& item = *owned;
         auto* row = gtk_list_box_row_new();
         g_object_set_data(G_OBJECT(row), kDownloadKey, GSIZE_TO_POINTER(item.id));
-        g_object_set_data(G_OBJECT(row), "summit-state", GINT_TO_POINTER(static_cast<int>(item.record.state) + 1));
+        g_object_set_data(G_OBJECT(row), "summit-state", GINT_TO_POINTER(StateOf(item)));
         gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), item.record.state == State::Succeeded);
         auto* line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
         gtk_widget_set_margin_top(line, 6);
@@ -289,7 +296,7 @@ void BrowserWindow::fillDownloads()
         gtk_label_set_max_width_chars(GTK_LABEL(title), 36);
         gtk_box_append(GTK_BOX(text), title);
         g_object_set_data(G_OBJECT(row), "summit-title", title);
-        if (item.record.state == State::Active) {
+        if (item.record.state == State::Active || item.record.state == State::Paused) {
             auto* progress = gtk_progress_bar_new();
             double fraction = downloads.fraction(item);
             if (fraction >= 0)
@@ -309,13 +316,22 @@ void BrowserWindow::fillDownloads()
         gtk_box_append(GTK_BOX(line), text);
         switch (item.record.state) {
         case State::Active:
+            if (downloads.canPause(item))
+                gtk_box_append(GTK_BOX(line), RowButton("media-playback-pause-symbolic", "Pause", item.id, [](uint64_t id) { browser().downloads().pause(id); }));
             gtk_box_append(GTK_BOX(line), RowButton("process-stop-symbolic", "Cancel", item.id, [](uint64_t id) { browser().downloads().cancel(id); }));
             break;
         case State::Succeeded:
             gtk_box_append(GTK_BOX(line), RowButton("folder-open-symbolic", "Show in Folder", item.id, [](uint64_t id) { browser().downloads().show(id); }));
             break;
+        case State::Paused:
+            gtk_box_append(GTK_BOX(line), RowButton("media-playback-start-symbolic", "Resume", item.id, [](uint64_t id) { browser().downloads().resume(id); }));
+            gtk_box_append(GTK_BOX(line), RowButton("process-stop-symbolic", "Cancel", item.id, [](uint64_t id) { browser().downloads().cancel(id); }));
+            break;
         default:
-            gtk_box_append(GTK_BOX(line), RowButton("view-refresh-symbolic", "Try Again", item.id, [](uint64_t id) { browser().downloads().retry(id); }));
+            if (downloads.canResume(item))
+                gtk_box_append(GTK_BOX(line), RowButton("media-playback-start-symbolic", "Resume", item.id, [](uint64_t id) { browser().downloads().resume(id); }));
+            else
+                gtk_box_append(GTK_BOX(line), RowButton("view-refresh-symbolic", "Try Again", item.id, [](uint64_t id) { browser().downloads().retry(id); }));
             gtk_box_append(GTK_BOX(line), RowButton("edit-clear-symbolic", "Remove from List", item.id, [](uint64_t id) { browser().downloads().remove(id); }));
             break;
         }

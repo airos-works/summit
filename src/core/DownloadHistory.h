@@ -37,6 +37,15 @@ struct DownloadRecord {
     // over, as for a server that does not send parts of files).
     bool CanResume() const { return partial && acceptsRanges && received > 0; }
 };
+// The answer to a download, as far as resuming needs it.
+struct DownloadAnswer {
+    int status = 0;
+    std::string acceptRanges, contentEncoding, etag, lastModified;
+};
+// What the server knows this version of the file by (If-Range): a strong ETag,
+// else Last-Modified. Empty when its parts cannot be asked for, and what
+// arrived could not be continued.
+std::string DownloadValidator(const DownloadAnswer&);
 // The file's text. Private downloads are never given to it.
 std::string EncodeDownloads(const std::vector<DownloadRecord>&);
 // What EncodeDownloads wrote, newest first; unusable entries are left out,

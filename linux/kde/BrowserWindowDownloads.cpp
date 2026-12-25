@@ -56,7 +56,7 @@ std::string Shape(const Downloads& downloads)
 {
     std::string shape;
     for (auto& item : downloads.items())
-        shape += std::to_string(item->id) + ':' + std::to_string(static_cast<int>(item->record.state)) + item->record.filename + '\n';
+        shape += std::to_string(item->id) + ':' + std::to_string(static_cast<int>(item->record.state)) + (downloads.canPause(*item) ? 'p' : downloads.canResume(*item) ? 'r' : '-') + item->record.filename + '\n';
     return shape;
 }
 
@@ -368,7 +368,7 @@ void BrowserWindow::fillDownloads()
         title->setText(title->fontMetrics().elidedText(name, Qt::ElideMiddle, 300));
         title->setToolTip(qt(item.record.path.empty() ? item.record.url : item.record.path));
         text->addWidget(title);
-        if (item.record.state == State::Active) {
+        if (item.record.state == State::Active || item.record.state == State::Paused) {
             auto* progress = new QProgressBar(row);
             progress->setObjectName(QStringLiteral("progress"));
             progress->setTextVisible(false);
@@ -387,6 +387,8 @@ void BrowserWindow::fillDownloads()
         line->addLayout(text, 1);
         switch (item.record.state) {
         case State::Active:
+            if (downloads.canPause(item))
+                line->addWidget(RowButton("media-playback-pause", QStyle::SP_MediaPause, QStringLiteral("Pause"), row, [id] { browser().downloads().pause(id); }));
             line->addWidget(RowButton("dialog-cancel", QStyle::SP_DialogCancelButton, QStringLiteral("Cancel"), row, [id] { browser().downloads().cancel(id); }));
             break;
         case State::Succeeded:
@@ -396,8 +398,15 @@ void BrowserWindow::fillDownloads()
             }));
             line->addWidget(RowButton("document-open-folder", QStyle::SP_DirOpenIcon, QStringLiteral("Show in Folder"), row, [id] { browser().downloads().show(id); }));
             break;
+        case State::Paused:
+            line->addWidget(RowButton("media-playback-start", QStyle::SP_MediaPlay, QStringLiteral("Resume"), row, [id] { browser().downloads().resume(id); }));
+            line->addWidget(RowButton("dialog-cancel", QStyle::SP_DialogCancelButton, QStringLiteral("Cancel"), row, [id] { browser().downloads().cancel(id); }));
+            break;
         default:
-            line->addWidget(RowButton("view-refresh", QStyle::SP_BrowserReload, QStringLiteral("Try Again"), row, [id] { browser().downloads().retry(id); }));
+            if (downloads.canResume(item))
+                line->addWidget(RowButton("media-playback-start", QStyle::SP_MediaPlay, QStringLiteral("Resume"), row, [id] { browser().downloads().resume(id); }));
+            else
+                line->addWidget(RowButton("view-refresh", QStyle::SP_BrowserReload, QStringLiteral("Try Again"), row, [id] { browser().downloads().retry(id); }));
             line->addWidget(RowButton("edit-clear-history", QStyle::SP_LineEditClearButton, QStringLiteral("Remove from List"), row, [id] { browser().downloads().remove(id); }));
             break;
         }

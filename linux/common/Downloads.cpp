@@ -9,8 +9,11 @@
 #include "core/Address.h"
 #include "core/LogText.h"
 
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <gio/gio.h>
 #include <sys/xattr.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -39,7 +42,63 @@ int64_t NowMs()
 
 using State = summit::DownloadStatus::State;
 
+// What the engine writes while a download runs.
+std::filesystem::path PieceOf(const Downloads::Item& item)
+{
+    std::filesystem::path piece = item.held ? item.held->file() : std::filesystem::path(item.record.path);
+    if (!piece.empty())
+        piece += ".wkdownload";
+    return piece;
+}
+
+uint64_t SizeOfPiece(const Downloads::Item& item)
+{
+    const auto piece = PieceOf(item);
+    std::error_code error;
+    if (!piece.is_absolute() || !std::filesystem::is_regular_file(std::filesystem::symlink_status(piece, error)))
+        return 0;
+    const auto size = std::filesystem::file_size(piece, error);
+    return error ? 0 : size;
+}
+
+// The empty file that keeps a download's name.
+bool KeepsName(const std::filesystem::path& path)
+{
+    std::error_code error;
+    return std::filesystem::is_regular_file(std::filesystem::symlink_status(path, error)) && !std::filesystem::file_size(path, error) && !error;
+}
+
 } // namespace
+
+namespace {
+
+using ResumeCall = WebKitDownload* (*)(WebKitNetworkSession*, const char* uri, const char* referrer, guint64 from, const char* validator);
+
+ResumeCall EngineResume()
+{
+    static const auto function = reinterpret_cast<ResumeCall>(dlsym(RTLD_DEFAULT, "webkit_summit_network_session_resume_download"));
+    return function;
+}
+
+} // namespace
+
+bool CanContinueDownloads()
+{
+    return EngineResume();
+}
+
+WebKitDownload* ContinueDownload(WebKitNetworkSession* session, const std::string& url, const std::string& referrer, uint64_t from, const std::string& validator)
+{
+    return EngineResume() ? EngineResume()(session, url.c_str(), referrer.empty() ? nullptr : referrer.c_str(), from, validator.c_str()) : nullptr;
+}
+
+WebKitDownload* DownloadAgain(WebKitNetworkSession* session, const std::string& url, const std::string& referrer)
+{
+    using Call = WebKitDownload* (*)(WebKitNetworkSession*, const char* uri, const char* referrer);
+    static const auto function = reinterpret_cast<Call>(dlsym(RTLD_DEFAULT, "webkit_summit_network_session_download_again"));
+    return function ? function(session, url.c_str(), referrer.empty() ? nullptr : referrer.c_str())
+        : webkit_network_session_download_uri(session, url.c_str());
+}
 
 void CancelDownload(WebKitDownload* download)
 {
@@ -53,6 +112,9 @@ void CancelDownload(WebKitDownload* download)
 Downloads::Downloads(Browser& browser)
     : fBrowser(browser)
 {
+    // Before the engine starts a process.
+    if (CanContinueDownloads())
+        g_setenv("SUMMIT_KEEP_PARTIAL_DOWNLOADS", "1", TRUE);
 }
 
 Downloads::~Downloads()
@@ -88,9 +150,17 @@ void Downloads::load(const std::filesystem::path& file)
         auto item = std::make_unique<Item>();
         item->id = fNextId++;
         item->record = std::move(record);
-        // The engine cannot continue a download of an earlier run: one that
-        // was cut off is shown as stopped, to be started again.
-        if (item->record.state == State::Active || item->record.state == State::Paused) {
+        const uint64_t arrived = item->record.partial && CanContinueDownloads() ? SizeOfPiece(*item) : 0;
+        if (arrived)
+            item->record.received = arrived;
+        if (arrived && item->record.CanResume() && !item->record.validator.empty()) {
+            if (item->record.state == State::Active)
+                item->record.interrupted = true;
+            if (item->record.state != State::Failed)
+                item->record.state = State::Paused;
+        } else if (item->record.state == State::Active || item->record.state == State::Paused) {
+            // It cannot be continued: it is shown as stopped, to be started again.
+            item->record.partial = item->record.interrupted = false;
             item->record.state = State::Failed;
             if (item->record.error.empty())
                 item->record.error = "Summit stopped while it downloaded";
@@ -113,6 +183,8 @@ void Downloads::load(const std::filesystem::path& file)
 
 void Downloads::save()
 {
+    // One may have been the last to need a temporary container.
+    fBrowser.scheduleTemporaryCheck();
     if (fFile.empty())
         return;
     std::vector<summit::DownloadRecord> records;
@@ -185,6 +257,7 @@ void Downloads::track(WebKitDownload* download, WebKitNetworkSession* session)
     // The address asked for, which trying again starts from.
     if (file && !file->file.URL().empty()) {
         item->record.requestURL = file->file.URL();
+        item->sentReferrer = file->referrer;
         item->record.httpsOnly = file->file.Strict();
     }
     if (auto* view = webkit_download_get_web_view(download); view && !isPrivate) {
@@ -200,8 +273,10 @@ void Downloads::track(WebKitDownload* download, WebKitNetworkSession* session)
 
     report(*item, "started");
     fItems.insert(fItems.begin(), std::move(item));
-    while (fItems.size() > kKept && fItems.back()->record.state != State::Active)
+    while (fItems.size() > kKept && fItems.back()->record.state != State::Active) {
+        discard(*fItems.back());
         fItems.pop_back();
+    }
     save();
     notify();
     // The window in use shows its list, unless an extension took over
@@ -221,6 +296,7 @@ void Downloads::watch(WebKitDownload* download)
                 item->record.filename = std::filesystem::path(path).filename().string();
             }
             g_free(path);
+            self->answered(*item);
             self->report(*item, "progress");
             self->save();
             self->notify();
@@ -230,10 +306,10 @@ void Downloads::watch(WebKitDownload* download)
         auto* item = self->itemFor(download);
         if (!item)
             return;
-        item->record.received = webkit_download_get_received_data_length(download);
+        item->record.received = item->before + webkit_download_get_received_data_length(download);
         if (auto* response = webkit_download_get_response(download)) {
             guint64 length = webkit_uri_response_get_content_length(response);
-            item->record.expected = length ? static_cast<int64_t>(length) : -1;
+            item->record.expected = length ? static_cast<int64_t>(item->before + length) : -1;
             if (const char* uri = webkit_uri_response_get_uri(response))
                 item->record.url = uri;
         }
@@ -253,6 +329,26 @@ void Downloads::watch(WebKitDownload* download)
         auto* item = self->itemFor(download);
         if (!item)
             return;
+        // Paused, or cut off: what has arrived waits for the rest. A server
+        // that answers with an error keeps nothing from being tried again,
+        // unless it says that there is no such rest.
+        auto* response = webkit_download_get_response(download);
+        const int status = !item->started && response ? static_cast<int>(webkit_uri_response_get_status_code(response)) : 0;
+        const uint64_t arrived = item->record.acceptsRanges && !item->cancelled && item->stopped.empty() && status != 206 && status != 416 ? SizeOfPiece(*item) : 0;
+        const bool pausing = std::exchange(item->pausing, false);
+        if (arrived) {
+            item->record.partial = true;
+            item->record.received = arrived;
+            // Its name stays taken.
+            if (!item->held && !item->record.path.empty())
+                if (const int file = ::open(item->record.path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0666); file >= 0)
+                    ::close(file);
+        }
+        if (arrived && (pausing || self->fBrowser.fQuitting)) {
+            item->record.state = State::Paused;
+            item->record.error.clear();
+            return;
+        }
         bool cancelled = item->stopped.empty() && (item->cancelled || g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER));
         item->record.state = cancelled ? State::Cancelled : State::Failed;
         item->record.error = cancelled ? std::string() : std::string(error && error->message ? error->message : "The download failed");
@@ -266,12 +362,10 @@ void Downloads::watch(WebKitDownload* download)
                 item->record.error = item->stopped;
         }
         // The partial file is no use without a way to continue it.
-        if (item->held)
-            item->held.reset();
-        else if (!item->record.path.empty()) {
-            std::error_code ignored;
-            std::filesystem::remove(item->record.path, ignored);
-        }
+        if (arrived)
+            return;
+        item->record.partial = true;
+        self->discard(*item);
     }), this);
     g_signal_connect(download, "finished", G_CALLBACK(+[](WebKitDownload* download, Downloads* self) {
         if (auto* item = self->itemFor(download))
@@ -287,6 +381,7 @@ void Downloads::replace(WebKitDownload* download, WebKitDownload* next)
     g_signal_handlers_disconnect_by_data(download, this);
     g_object_unref(download);
     item->download = WEBKIT_DOWNLOAD(g_object_ref(next));
+    item->started = false;
     item->sampleTime = NowMs();
     watch(next);
 }
@@ -295,7 +390,7 @@ std::set<uint32_t> Downloads::containers() const
 {
     std::set<uint32_t> containers;
     for (const auto& item : fItems)
-        if (item->download && item->record.container)
+        if ((item->download || item->record.state == State::Paused) && item->record.container)
             containers.insert(item->record.container);
     return containers;
 }
@@ -304,10 +399,22 @@ void Downloads::containerRemoved(uint32_t container)
 {
     // (They end later: the list stays as it is meanwhile.)
     for (const auto& item : fItems)
-        if (item->download && item->record.container == container) {
+        if (item->record.container != container)
+            continue;
+        else if (item->download) {
             item->stopped = "Its container has been removed";
             CancelDownload(item->download);
+        } else if (item->record.partial) {
+            // Paused, or cut off: it cannot go on, and what has arrived came
+            // with the container's cookies.
+            if (item->record.state == State::Paused) {
+                item->record.state = State::Failed;
+                item->record.error = "Its container has been removed";
+            }
+            discard(*item);
         }
+    save();
+    notify();
 }
 
 uint64_t Downloads::stopped(WebKitDownload* download, const std::string& why)
@@ -413,7 +520,8 @@ void Downloads::finish(Item& item)
     // "failed" comes before "finished" for a download that failed.
     if (item.record.state == State::Active) {
         item.record.state = State::Succeeded;
-        item.record.received = webkit_download_get_received_data_length(item.download);
+        item.record.received = item.before + webkit_download_get_received_data_length(item.download);
+        item.record.partial = item.record.interrupted = false;
         item.record.expected = static_cast<int64_t>(item.record.received);
         if (item.held) {
             std::string error;
@@ -426,8 +534,10 @@ void Downloads::finish(Item& item)
             }
         }
     }
-    item.held.reset();
-    item.record.finished = Now();
+    const bool paused = item.record.state == State::Paused;
+    if (!item.record.partial)
+        item.held.reset();
+    item.record.finished = paused ? 0 : Now();
     item.rate = 0;
     // Where the file came from (#436), as Chrome and Firefox record it on
     // Linux (the freedesktop.org xattr names file managers show): normal
@@ -448,12 +558,10 @@ void Downloads::finish(Item& item)
         if (!referrer.empty())
             setxattr(item.record.path.c_str(), "user.xdg.referrer.url", referrer.data(), referrer.size(), 0);
     }
-    report(item, "finished");
+    report(item, paused ? "progress" : "finished");
     g_signal_handlers_disconnect_by_data(item.download, this);
     g_object_unref(item.download);
     item.download = nullptr;
-    if (item.record.container)
-        fBrowser.scheduleTemporaryCheck();
     if (item.leaves && !fBrowser.fQuitting) {
         const bool tor = item.isTor;
         remove(item.id);
@@ -480,6 +588,9 @@ std::string Downloads::statusText(const Item& item) const
     status.rate = item.rate;
     status.host = summit::LoadFailureHost(item.record.url);
     status.error = item.record.error;
+    status.interrupted = item.record.interrupted;
+    status.resumable = canResume(item);
+    status.restarted = item.again;
     if (item.record.state == State::Succeeded && !item.record.path.empty()) {
         std::error_code ignored;
         status.missing = !std::filesystem::exists(item.record.path, ignored);
@@ -513,7 +624,143 @@ void Downloads::cancel(uint64_t id)
             item->move->stop = true;
         else
             CancelDownload(item->download);
+    } else if (item && item->record.partial) {
+        discard(*item);
+        item->record.state = State::Cancelled;
+        item->record.finished = Now();
+        report(*item, "finished");
+        save();
+        notify();
     }
+}
+
+void Downloads::answered(Item& item)
+{
+    item.started = true;
+    auto* response = webkit_download_get_response(item.download);
+    if (!response)
+        return;
+    summit::DownloadAnswer answer;
+    answer.status = static_cast<int>(webkit_uri_response_get_status_code(response));
+    if (auto* headers = webkit_uri_response_get_http_headers(response)) {
+        const auto field = [headers](const char* name) {
+            const char* value = soup_message_headers_get_one(headers, name);
+            return std::string(value ? value : "");
+        };
+        answer.acceptRanges = field("Accept-Ranges");
+        answer.contentEncoding = field("Content-Encoding");
+        answer.etag = field("ETag");
+        answer.lastModified = field("Last-Modified");
+    }
+    // The whole file once more: it changed on the server, or that sends no parts.
+    if (item.before && answer.status != 206) {
+        item.before = 0;
+        item.again = true;
+        item.record.received = 0;
+        item.record.expected = -1;
+    }
+    item.record.validator = item.isPrivate || !CanContinueDownloads() ? std::string() : summit::DownloadValidator(answer);
+    item.record.acceptsRanges = item.record.partial = !item.record.validator.empty();
+}
+
+void Downloads::discard(Item& item)
+{
+    if (!std::exchange(item.record.partial, false))
+        return;
+    std::error_code ignored;
+    if (item.held)
+        item.held.reset();
+    else if (const std::filesystem::path path = item.record.path; path.is_absolute()) {
+        std::filesystem::remove(PieceOf(item), ignored);
+        if (KeepsName(path))
+            std::filesystem::remove(path, ignored);
+    }
+}
+
+bool Downloads::canPause(const Item& item) const
+{
+    return item.record.state == State::Active && item.download && item.started && !item.move && !item.pausing && item.record.acceptsRanges && item.record.received;
+}
+
+bool Downloads::canResume(const Item& item) const
+{
+    return (item.record.state == State::Paused || item.record.state == State::Failed) && !item.download && item.record.CanResume();
+}
+
+void Downloads::pause(uint64_t id)
+{
+    if (auto* item = findItem(id); item && canPause(*item)) {
+        item->pausing = true;
+        CancelDownload(item->download);
+    }
+}
+
+void Downloads::resume(uint64_t id)
+{
+    auto* item = findItem(id);
+    if (!item || item->download)
+        return;
+    const uint64_t arrived = canResume(*item) ? SizeOfPiece(*item) : 0;
+    // What goes on below does so in the ordinary session, as an ordinary
+    // window: never a private or Tor window's file, which retry() asks for in
+    // its own.
+    if (!arrived || item->isPrivate || item->isTor) {
+        retry(id);
+        return;
+    }
+    if (containerGone(*item))
+        return;
+    // Another file may have taken its name.
+    if (std::error_code ignored; !item->held && std::filesystem::exists(item->record.path, ignored) && !KeepsName(item->record.path)) {
+        const std::filesystem::path wanted = item->record.path, piece = PieceOf(*item);
+        auto target = wanted;
+        for (int n = 2; std::filesystem::exists(target, ignored) && n < 1000; ++n)
+            target = NumberedFile(wanted, n);
+        item->record.path = target.string();
+        item->record.filename = target.filename().string();
+        std::filesystem::rename(piece, PieceOf(*item), ignored);
+    }
+    auto file = std::make_unique<Browser::FileDownload>();
+    file->file = summit::SecureFile(item->record.requestURL, summit::HttpsOnly::Window::Ordinary, item->record.httpsOnly || fBrowser.siteHttpsOnly(item->record.requestURL));
+    file->again = true;
+    file->from = arrived;
+    file->validator = item->record.validator;
+    file->referrer = item->sentReferrer;
+    file->container = item->record.container;
+    auto* download = fBrowser.startFile(std::move(file));
+    if (!download)
+        return;
+    item->download = WEBKIT_DOWNLOAD(g_object_ref(download));
+    item->before = item->record.received = item->sampleBytes = arrived;
+    item->started = item->again = item->cancelled = false;
+    item->stopped.clear();
+    item->rate = 0;
+    item->sampleTime = NowMs();
+    item->record.state = State::Active;
+    item->record.error.clear();
+    item->record.interrupted = false;
+    item->record.finished = 0;
+    watch(download);
+    report(*item, "progress");
+    save();
+    notify();
+}
+
+std::string Downloads::continues(WebKitDownload* download)
+{
+    auto* item = itemFor(download);
+    if (!item || !item->before)
+        return {};
+    return item->held ? item->held->file().string() : item->record.path;
+}
+
+bool Downloads::containerGone(const Item& item) const
+{
+    if (!item.record.container || fBrowser.findContainer(item.record.container))
+        return false;
+    if (auto* window = fBrowser.focusedWindow(); window && window->delegate())
+        window->delegate()->notice("The download was not started: its container has been removed");
+    return true;
 }
 
 void Downloads::retry(uint64_t id)
@@ -529,17 +776,14 @@ void Downloads::retry(uint64_t id)
     if (!session)
         return;
     // Nor a container's outside it (#528).
-    const uint32_t container = item->record.container;
-    if (container && !fBrowser.findContainer(container)) {
-        if (auto* window = fBrowser.focusedWindow(); window && window->delegate())
-            window->delegate()->notice("The download was not started: its container has been removed");
+    if (containerGone(*item))
         return;
-    }
     auto wanted = std::make_unique<Browser::FileDownload>();
     wanted->file = summit::SecureFile(url, summit::BrowsingKindOf(isPrivate, isTor),
         item->record.httpsOnly || fBrowser.siteHttpsOnly(url));
     wanted->isPrivate = isPrivate;
-    wanted->container = container;
+    wanted->container = item->record.container;
+    wanted->referrer = item->sentReferrer;
     // The download made again takes its place at the top of the list.
     remove(id);
     fBrowser.startFile(std::move(wanted));
@@ -605,6 +849,7 @@ void Downloads::remove(uint64_t id)
     auto it = std::find_if(fItems.begin(), fItems.end(), [&](auto& item) { return item->id == id; });
     if (it == fItems.end() || (*it)->download)
         return;
+    discard(**it);
     fItems.erase(it);
     save();
     notify();
@@ -629,9 +874,14 @@ bool Downloads::leaving(bool tor) const
     return std::any_of(fItems.begin(), fItems.end(), [&](auto& item) { return item->leaves && item->download && item->isTor == tor; });
 }
 
-void Downloads::clear()
+void Downloads::clear(bool paused)
 {
-    std::erase_if(fItems, [](auto& item) { return !item->download; });
+    std::erase_if(fItems, [this, paused](auto& item) {
+        if (item->download || (item->record.state == State::Paused && !paused))
+            return false;
+        discard(*item);
+        return true;
+    });
     save();
     notify();
 }

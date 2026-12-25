@@ -56,6 +56,21 @@ bool Flag(const json& item, const char* key)
 }
 }
 
+std::string DownloadValidator(const DownloadAnswer& answer)
+{
+    const auto lower = [](std::string text) {
+        for (char& c : text)
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        return text;
+    };
+    // A part itself says that there are parts.
+    if (answer.status != 206 && (answer.status != 200 || lower(answer.acceptRanges) != "bytes")) return {};
+    // The file on the disk is the decoded one.
+    if (!answer.contentEncoding.empty() && lower(answer.contentEncoding) != "identity") return {};
+    if (answer.etag.size() > 2 && answer.etag.front() == '"') return answer.etag;
+    return answer.lastModified;
+}
+
 std::string EncodeDownloads(const std::vector<DownloadRecord>& records)
 {
     json list = json::array();
