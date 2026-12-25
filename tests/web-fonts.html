@@ -1,0 +1,34 @@
+<!doctype html><meta charset=utf-8><title>Web fonts</title>
+<!-- Summit #1166. Serve this folder over HTTP: the requests of file: fonts are not put off. The page prints text widths, font states
+     and requests; two engines are compared by their output. Unused, Late (until the script loads it) and the second Range face are not requested. --><link rel=preload as=font type=font/ttf href="fixtures/isolation-lab.ttf?preload" crossorigin>
+<style>
+@font-face{font-family:Unused;src:url(fixtures/isolation-lab.ttf?unused)}
+@font-face{font-family:Used;src:url(fixtures/isolation-lab.ttf?used) format("truetype")}
+@font-face{font-family:Two;src:url(fixtures/isolation-lab.ttf-missing?1),url(fixtures/isolation-lab.ttf?second)}
+@font-face{font-family:Fmt;src:url(fixtures/isolation-lab.ttf?badformat) format("nonsense"),url(fixtures/isolation-lab.ttf?goodformat) format("truetype")}
+@font-face{font-family:Loc;src:local("No Such Font At All"),url(fixtures/isolation-lab.ttf?afterlocal)}
+@font-face{font-family:Range;src:url(fixtures/isolation-lab.ttf?rangeA);unicode-range:U+41}
+@font-face{font-family:Range;src:url(fixtures/isolation-lab.ttf?rangeG);unicode-range:U+3B1}
+@font-face{font-family:Metric;src:url(fixtures/isolation-lab.ttf?metric)}
+@font-face{font-family:Gone;src:url(fixtures/isolation-lab.ttf-missing?2)}
+@font-face{font-family:Pre;src:url(fixtures/isolation-lab.ttf?preload)}
+@font-face{font-family:Blk;src:url(https://www.googletagmanager.com/gtag/js?id=x),url(fixtures/isolation-lab.ttf?afterblocked)}
+@font-face{font-family:Late;src:url(fixtures/isolation-lab.ttf?late);font-display:optional}
+span{font-size:20px;white-space:pre}
+</style><body>
+<span id=u style="font-family:Used,serif">ABiil</span><br><span id=t style="font-family:Two,serif">ABiil</span><br><span id=f style="font-family:Fmt,serif">ABiil</span><br>
+<span id=l style="font-family:Loc,serif">ABiil</span><br><span id=r style="font-family:Range,serif">AAAii</span><br><span id=g style="font-family:Gone,serif">ABiil</span><br>
+<div id=m style="font:20px Metric,serif;width:3ex;height:2ch"></div><span id=p style="font-family:Pre,serif">ABiil</span><br><span id=b style="font-family:Blk,serif">ABiil</span>
+<script>
+const o={},w=i=>Math.round(document.getElementById(i).getBoundingClientRect().width*10)/10, all=()=>"utflrgpb".split("").map(i=>i+":"+w(i)).join(" ")+" m:"+w("m");
+const st=()=>[...document.fonts].map(f=>f.family+":"+f.status).sort().join(" "), nx=ms=>new Promise(r=>setTimeout(r,ms));
+o.first=all(); o.firstStates=st(); o.events=[]; for(const e of ["loading","loadingdone","loadingerror"]) document.fonts.addEventListener(e,v=>o.events.push(e+"("+v.fontfaces.map(f=>f.family).sort()+")"));
+(async()=>{ await document.fonts.ready; o.ready=all(); await new Promise(r=>document.readyState=="complete"?r():onload=r); await nx(1500); o.loaded=all(); o.states=st();
+ const s=document.createElement("style"); s.textContent="@font-face{font-family:Extra;src:url(fixtures/isolation-lab.ttf?extra)} b{color:red}"; document.head.append(s); o.rebuilt=all(); await nx(300); o.rebuilt2=all();
+ document.querySelector("style").append(" i{color:blue}"); o.reparsed=all(); await nx(800); o.reparsed2=all(); o.states2=st();
+ o.check=[document.fonts.check("20px Unused"),document.fonts.check("20px Used"),document.fonts.check("20px Gone")];
+ try{o.load=(await document.fonts.load("20px Late")).map(f=>f.status)}catch(e){o.load=e.name} try{o.loadGone=(await document.fonts.load("20px Gone")).map(f=>f.status)}catch(e){o.loadGone=e.name}
+ try{const f=new FontFace("Js","url(fixtures/isolation-lab.ttf?js)"); document.fonts.add(f); await f.load(); o.js=f.status}catch(e){o.js=e.name} try{const f=new FontFace("Js2","url(fixtures/isolation-lab.ttf-missing?js)"); await f.load(); o.js2=f.status}catch(e){o.js2=e.name}
+ o.requested=performance.getEntriesByType("resource").map(r=>r.name.split("/").pop()).filter(n=>/ttf|gtag/.test(n)).sort(); o.events=o.events.join(" ");
+ document.body.append(JSON.stringify(o)); })();
+</script>

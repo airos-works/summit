@@ -80,6 +80,29 @@ The setting relies on `fsync()`. BFS did not keep that promise until air/OS
 system's revision. Older revisions, Haiku itself and revisions it cannot read
 keep `FULL`. Linux, Android and Windows always use the new setting.
 
+## 25 December 2026 — Fonts that a page never uses are not looked up (#1166)
+
+nytimes.com declares 227 font faces and uses 14. For each source of each face WebKit made
+a request object as soon as the style sheet was read. The download waited until the font
+was used, but the address went through all the content blocker's lists at once.
+
+The request is now made when something first asks for the face, if only for its metrics
+(`CSSFontFaceSource::makeDeferredRequestSummit()`). From then on everything is as before.
+Not put off are fonts that are there already, `data:` and `file:` addresses, SVG fonts and
+formats Summit doesn't support. A font that is declared but never used no longer appears
+in the content blocker's count or in a page's CSP reports.
+
+POCO C95 Pro (Android 16), nytimes.com, both engines in alternation, medians:
+
+| | Before | Now |
+|---|---|---|
+| DOMContentLoaded (31 and 33 loads) | 4,460 ms | 4,072 ms |
+| First picture | 822 ms | 800 ms |
+
+The first picture's change is within the scatter. `tests/web-fonts.html` prints widths, font
+states and requests for preloaded, missing, blocked, local, `unicode-range` and script-made
+fonts; both engines give the same.
+
 ## 25 December 2026 — A damaged file in the cache of compiled scripts is not used (#1071)
 
 JavaScriptCore checks only the start of a file in this cache. A file whose end was
