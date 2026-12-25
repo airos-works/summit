@@ -8,6 +8,7 @@
 #include "FeatureMessages.h"
 #include "GroupPanel.h"
 #include "core/Address.h"
+#include "core/Spaces.h"
 #include <Menu.h>
 #include <MenuItem.h>
 #include <MessageRunner.h>
@@ -243,6 +244,7 @@ ClosedPlace BrowserWindow::PlaceOf(const Tab& tab) const
 {
     ClosedPlace place;
     place.pinned = tab.pinned;
+    place.space = tab.space;
     // A temporary container ends with its tabs.
     if (tab.container && !Containers::Shared().IsTemporary(tab.container)) place.container = tab.container;
     if (tab.pinned) {
@@ -267,6 +269,12 @@ void BrowserWindow::RestoreCreatedTab(int64 before, const PageRecord& page, size
     // Part of opening the tab, not a change of its own to undo.
     ++fTabChangeDepth;
     const ClosedPlace place = page.closedPlace ? *page.closedPlace : ClosedPlace {};
+    // In its space again (#629); in the one on show when that is not known or
+    // gone. A pinned tab stays on show: its container says where it is.
+    if (SpacesOn() && HasSpace(fSpaceList, place.space)) {
+        tab->space = place.space;
+        if (id == fSelected && !place.pinned) FollowTabToSpace(*tab);
+    }
     if (place.pinned) {
         tab->pinned = true;
         tab->pinTarget = place.pinTarget;
@@ -295,8 +303,11 @@ void BrowserWindow::RestoreCreatedTab(int64 before, const PageRecord& page, size
         for (const auto& wanted : place.groups) {
             const auto same = std::find_if(fTabGroups.begin(), fTabGroups.end(), [&](const TabGroup& group) {
                 return group.parent == inside && group.title == wanted.title && group.color == wanted.color
-                    // One of the space on show (#629).
-                    && std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& each) { return each.id != id && InGroup(each, group.id) && InStrip(each); });
+                    // One of the tab's space (#629).
+                    && std::any_of(fTabs.begin(), fTabs.end(), [&](const Tab& each) {
+                        return each.id != id && InGroup(each, group.id) && !each.hidden
+                            && (!SpacesOn() || ResolveSpace(fSpaceList, each.space).id == ResolveSpace(fSpaceList, FindTabByID(id)->space).id);
+                    });
             });
             if (same == fTabGroups.end()) {
                 inside = GroupTabs({ id }, 0, wanted.title, wanted.color, inside);

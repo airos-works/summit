@@ -22,7 +22,7 @@ std::string Trim(std::string text, size_t limit)
 
 bool ValidID(const std::string& id)
 {
-    return !id.empty() && id.size() <= 32
+    return !id.empty() && id.size() <= kMaxSpaceID
         && std::all_of(id.begin(), id.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z'); });
 }
 
@@ -75,6 +75,11 @@ const SpaceEntry& ResolveSpace(const std::vector<SpaceEntry>& spaces, const std:
 {
     for (const auto& entry : spaces) if (entry.id == id) return entry;
     return spaces.front();
+}
+
+bool HasSpace(const std::vector<SpaceEntry>& spaces, const std::string& id)
+{
+    return !id.empty() && std::any_of(spaces.begin(), spaces.end(), [&](const SpaceEntry& entry) { return entry.id == id; });
 }
 
 bool TabInSpace(const std::vector<SpaceEntry>& spaces, const std::string& active, const std::string& tabSpace,

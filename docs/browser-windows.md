@@ -180,21 +180,24 @@ first; Undo brings all of them back at once. In all at most 4,096 closed tabs
 and 1 MiB of addresses and titles are kept.
 
 Each tab comes back to what it was in: pinned (with its own address and name,
-and in its folder of pins), in its group and the groups around that, and in its
-container. An open group with the same title and color in the same place is
-taken for the same group; else the group is made again. The front end sets
+and in its folder of pins), in its group and the groups around that, in its
+container and in its space ([spaces.md](spaces.md)). An open group of that space
+with the same title and color in the same place is taken for the same group;
+else the group is made again. The window goes to the tab's space. A tab whose
+space is not known (closed before this was kept) or was deleted opens in the
+space on show. The front end sets
 `PageRecord::closedPlace` (`ClosedPlace`) before `Profile::RecordClosedSession`
 and puts the tab there when it reopens it; GNOME, KDE and air/OS do.
 `ReopenedWindow()` turns the tabs of a closed window into a window session with
-its pins, folders, groups and containers. A temporary container is not kept: it
+its pins, folders, groups, containers and spaces. A temporary container is not kept: it
 ends with its tabs.
 
 In the profile file such a close is one item, a closed window with the places
 of its tabs in `indexes` (more than 512 tabs are several items). A version of
 Summit from before reads it as a closed window. Private and Tor windows' tabs
 are never written. A tab's place is in its item: `pinned`, `pinTarget`,
-`pinTitle`, `pinFolder`, `groups` (outermost first) and `container`, each only
-when it has one. Versions from before ignore them.
+`pinTitle`, `pinFolder`, `groups` (outermost first), `container` and `space`
+(its id), each only when it has one. Versions from before ignore them.
 
 ### Back/forward lists across restarts (#627)
 

@@ -150,8 +150,8 @@ int main()
             page.closedPlace = std::make_shared<const ClosedPlace>(std::move(place));
             return page;
         };
-        ClosedPlace pin { true, "https://pin.example/", "Mail", ClosedPlace::Folder { "Tools", "", "blue" }, {}, 3 };
-        ClosedPlace inner { false, "", "", {}, { { "Outer", "red" }, { "", "green" } }, 0 };
+        ClosedPlace pin { true, "https://pin.example/", "Mail", ClosedPlace::Folder { "Tools", "", "blue" }, {}, 3, "home" };
+        ClosedPlace inner { false, "", "", {}, { { "Outer", "red" }, { "", "green" } }, 0, "0a1b2c3d4e5f" };
         uint64_t together = 0;
         placed.RecordClosedSession({ at("https://p.example/now", pin) }, false, 0, &together);
         placed.RecordClosedSession({ at("https://g.example/", inner) }, false, 5, &together);
@@ -167,6 +167,8 @@ int main()
             CHECK(window.tabs.size() == 9 && window.pinned == 3 && window.PinTarget(0) == "https://pin.example/" && window.PinTitle(2) == "Mail");
             CHECK(window.pinFolders.size() == 1 && window.pinFolderOf == (std::vector<uint32_t> { 1, 0, 1 }));
             CHECK(window.containers == (std::vector<uint32_t> { 3, 0, 3, 0, 0, 0, 0, 0, 0 }));
+            CHECK(window.tabSpaces == (std::vector<std::string> { "home", "", "home", "", "0a1b2c3d4e5f", "0a1b2c3d4e5f", "", "", "" }));
+            CHECK(ReopenedWindow({ at("https://4.example/", outer), { "https://8.example/", "" } }).tabSpaces.empty());
             CHECK(window.groups.size() == 5 && window.tabGroups == (std::vector<uint32_t> { 0, 0, 0, 1, 2, 2, 4, 0, 5 }));
             CHECK(window.groups[0].parent == 0 && window.groups[1].parent == 1 && window.groups[2].title == "Other" && window.groups[3].parent == 3);
         }
@@ -182,13 +184,41 @@ int main()
         CHECK(place(3, 0) && *place(3, 0) == inner);
         CHECK(place(4, 0) && *place(4, 0) == pin && place(4, 1) && *place(4, 1) == inner && !place(4, 2));
         CHECK(!place(5, 0) && place(6, 0) && place(6, 0)->groups.empty() && place(6, 0)->container == 7);
+        // The space alone is a place; one longer than an id is not kept, and the place without it stays.
+        {
+            Profile spaced;
+            spaced.RecordClosedSession({ at("https://s1.example/", { false, "", "", {}, {}, 0, "home" }) }, false, 0);
+            spaced.RecordClosedSession({ at("https://s2.example/", { false, "", "", {}, {}, 0, std::string(kMaxSpaceID + 1, 'a') }) }, false, 0);
+            spaced.RecordClosedSession({ at("https://s3.example/", { false, "", "", {}, {}, 7, std::string("a\0b", 3) }) }, false, 0);
+            spaced.RecordClosedSession({ at("https://s4.example/", { false, "", "", {}, {}, 0, std::string(kMaxSpaceID, 'a') }) }, false, 0);
+            CHECK(spaced.closedSessions.size() == 4 && !spaced.closedSessions[1].tabs.front().closedPlace);
+            const auto spacedPath = std::filesystem::path(path.string() + ".spaces");
+            CHECK(spaced.Save(spacedPath, error, 0, false));
+            const auto spaceOf = [&](size_t session) {
+                const auto& kept = spaced.closedSessions[session].tabs.front().closedPlace;
+                return kept ? kept->space : std::string("no place");
+            };
+            spaced = Profile::Load(spacedPath, error);
+            CHECK(error.empty() && spaced.closedSessions.size() == 4 && spaceOf(0) == "home" && spaceOf(1) == "no place" && spaceOf(2).empty());
+            CHECK(spaced.closedSessions[2].tabs.front().closedPlace->container == 7 && spaceOf(3) == std::string(kMaxSpaceID, 'a'));
+            // A file from before spaces were kept, and a damaged one: the tabs stay, their space is not known.
+            auto old = nlohmann::json::parse(std::ifstream(spacedPath));
+            CHECK(old.at("closedSessions")[0].at("tabs")[0].erase("space") == 1);
+            old.at("closedSessions")[2].at("tabs")[0]["space"] = { "home" };
+            old.at("closedSessions")[3].at("tabs")[0]["space"] = std::string(5000, 'a');
+            std::ofstream(spacedPath) << old;
+            spaced = Profile::Load(spacedPath, error);
+            CHECK(error.empty() && spaced.closedSessions.size() == 4 && spaceOf(0) == "no place" && spaceOf(3) == "no place");
+            CHECK(spaceOf(2).empty() && spaced.closedSessions[2].tabs.front().closedPlace->container == 7);
+            std::filesystem::remove(spacedPath);
+        }
         // Forgetting a site forgets that a tab was pinned at it.
         again.ForgetClosedPages([](const PageRecord& page, int64_t) { return page.url.starts_with("https://pin.example/"); });
-        CHECK(again.closedSessions.size() == 7 && place(0, 0)->pinned && place(0, 0)->pinTarget.empty() && place(0, 0)->pinTitle.empty());
+        CHECK(again.closedSessions.size() == 7 && place(0, 0)->pinned && place(0, 0)->pinTarget.empty() && place(0, 0)->pinTitle.empty() && place(0, 0)->space == "home");
         // A damaged place costs only the place.
         auto damaged = nlohmann::json::parse(std::ifstream(path));
         auto& broken = damaged.at("closedSessions")[1].at("tabs")[0];
-        broken["pinned"] = "yes"; broken["groups"] = { 1, nullptr }; broken["container"] = -4; broken["pinFolder"] = { 1 };
+        broken["pinned"] = "yes"; broken["groups"] = { 1, nullptr }; broken["container"] = -4; broken["pinFolder"] = { 1 }; broken["space"] = 12;
         std::ofstream(path) << damaged;
         again = Profile::Load(path, error);
         CHECK(error.empty() && again.closedSessions.size() == 7 && again.closedSessions[3].tabs.front().url == "https://alone.example/" && !place(3, 0));

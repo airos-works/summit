@@ -29,6 +29,10 @@ struct ClosedPlace {
     std::vector<Group> groups {};
     // Its container, 0 for none.
     uint32_t container = 0;
+    // Its space's id (Spaces.h); empty when that is not known. A front end
+    // with spaces opens it in that one if it is still there (HasSpace), else
+    // in the space on show.
+    std::string space {};
     bool operator==(const ClosedPlace&) const = default;
 };
 // A page in history, a tab or a bookmark (Profile).

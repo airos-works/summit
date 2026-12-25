@@ -242,6 +242,8 @@ static std::shared_ptr<const ClosedPlace> CheckedPlace(ClosedPlace place)
     if (place.groups.size() > static_cast<size_t>(groups::kMaxDepth)
         || std::any_of(place.groups.begin(), place.groups.end(), [&](const auto& group) { return !fits(group.title, 1024) || !fits(group.color, 16); }))
         place.groups.clear();
+    // Longer than an id is: no space's.
+    if (!fits(place.space, kMaxSpaceID)) place.space.clear();
     if (place == ClosedPlace {}) return nullptr;
     return std::make_shared<const ClosedPlace>(std::move(place));
 }
@@ -250,7 +252,7 @@ static size_t PlaceBytes(const PageRecord& tab)
 {
     if (!tab.closedPlace) return 0;
     const auto& place = *tab.closedPlace;
-    size_t bytes = place.pinTarget.size() + place.pinTitle.size();
+    size_t bytes = place.pinTarget.size() + place.pinTitle.size() + place.space.size();
     if (place.pinFolder) bytes += place.pinFolder->title.size() + place.pinFolder->icon.size();
     for (const auto& group : place.groups) bytes += group.title.size();
     return bytes;
@@ -264,6 +266,7 @@ static void EncodePlace(json& item, const ClosedPlace& place)
     if (place.pinFolder) item["pinFolder"] = {{"title", place.pinFolder->title}, {"icon", place.pinFolder->icon}, {"color", place.pinFolder->color}};
     for (const auto& group : place.groups) item["groups"].push_back({{"title", group.title}, {"color", group.color}});
     if (place.container) item["container"] = place.container;
+    if (!place.space.empty()) item["space"] = place.space;
 }
 
 static std::shared_ptr<const ClosedPlace> DecodePlace(const json& item)
@@ -285,6 +288,7 @@ static std::shared_ptr<const ClosedPlace> DecodePlace(const json& item)
         }
     if (auto container = item.find("container"); container != item.end() && container->is_number_unsigned()
         && container->get<uint64_t>() <= UINT32_MAX) place.container = container->get<uint32_t>();
+    place.space = text(item, "space");
     return CheckedPlace(std::move(place));
 }
 
@@ -750,7 +754,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     if (auto spaces = item.find("tabSpaces"); spaces != item.end() && spaces->is_array())
                         for (const auto& space : *spaces) {
                             if (window.tabSpaces.size() >= window.tabs.size()) break;
-                            window.tabSpaces.push_back(space.is_string() ? space.get<std::string>().substr(0, 32) : "");
+                            window.tabSpaces.push_back(space.is_string() ? space.get<std::string>().substr(0, kMaxSpaceID) : "");
                         }
                     if (auto space = item.find("space"); space != item.end() && space->is_string()) window.space = space->get<std::string>().substr(0, 32);
                     if (auto compact = item.find("compact"); compact != item.end() && compact->is_boolean()) window.compact = compact->get<bool>();
@@ -2906,6 +2910,7 @@ WindowSession ReopenedWindow(std::vector<PageRecord> tabs)
     for (size_t i = 0; i < tabs.size(); ++i) {
         const ClosedPlace place = tabs[i].closedPlace ? *tabs[i].closedPlace : ClosedPlace {};
         session.containers.push_back(place.container);
+        session.tabSpaces.push_back(place.space);
         // Pinned tabs come first, as everywhere.
         if (place.pinned && session.pinned == i) {
             ++session.pinned;
@@ -2931,6 +2936,9 @@ WindowSession ReopenedWindow(std::vector<PageRecord> tabs)
         session.tabGroups.push_back(numbers.empty() ? 0 : numbers.back());
         before = groups;
     }
+    // As a saved window without spaces.
+    if (std::all_of(session.tabSpaces.begin(), session.tabSpaces.end(), [](const std::string& space) { return space.empty(); }))
+        session.tabSpaces.clear();
     session.tabs = std::move(tabs);
     return session;
 }

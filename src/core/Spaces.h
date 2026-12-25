@@ -27,7 +27,7 @@ using SpaceMap = std::map<std::string, Space>;
 using SpaceContainers = std::map<std::string, uint32_t>;
 
 constexpr size_t kMaxSpaces = 32;
-constexpr size_t kMaxSpaceName = 64, kMaxSpaceIcon = 16;
+constexpr size_t kMaxSpaceName = 64, kMaxSpaceIcon = 16, kMaxSpaceID = 32;
 // The space a profile without any has (and the one every tab is in until
 // the user makes a second): not saved.
 constexpr const char* kDefaultSpaceName = "Home";
@@ -45,6 +45,9 @@ std::vector<SpaceEntry> OrderedSpaces(const SpaceMap&, const SpaceContainers&);
 // The space a tab or a window names, or the first space when that one is
 // gone (deleted here or on another device) or empty.
 const SpaceEntry& ResolveSpace(const std::vector<SpaceEntry>&, const std::string& id);
+// Whether an id names one of the spaces: not the empty one of a profile
+// without any.
+bool HasSpace(const std::vector<SpaceEntry>&, const std::string& id);
 // Whether a tab shows in a space's strip. A tab of a space shows in it
 // alone. A pinned tab shows in the spaces with its container, or in every
 // space when no space has its container (so pins without a container show

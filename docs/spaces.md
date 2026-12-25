@@ -85,7 +85,10 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
 - `src/core/Profile`: `spaces` (id → space) and `spaceContainers` (id →
   container: containers are this device's) in `profile.json`; each window's
   session has `tabSpaces` (parallel to its tabs, empty for the first space)
-  and `space` (the one it shows).
+  and `space` (the one it shows). A closed tab keeps its space too
+  (`ClosedPlace::space`), and Reopen Closed Tab brings it back there. Its
+  group is looked for in that space only: one with the same name in another
+  space is another group.
 - **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}`; the shared part,
   no front end uses it yet): favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).

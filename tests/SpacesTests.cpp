@@ -42,6 +42,9 @@ int main()
     Check(TabInSpace(list, "", "removed", false, 0), "unknown space is the first");
     Check(TabInSpace(list, work, work, false, 0) && !TabInSpace(list, play, work, false, 0), "a tab shows in its space alone");
 
+    Check(HasSpace(list, home) && HasSpace(list, play) && !HasSpace(list, "") && !HasSpace(list, "removed")
+        && !HasSpace(OrderedSpaces({}, {}), ""), "which ids name a space");
+
     // Pinned tabs: in every space while no space has their container, else
     // in the spaces with it.
     Check(TabInSpace(list, play, work, true, 0) && TabInSpace(list, work, "", true, 5), "pins everywhere without containers");

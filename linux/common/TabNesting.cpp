@@ -384,6 +384,7 @@ summit::ClosedPlace Window::closedPlace(const Tab& tab) const
     summit::ClosedPlace place;
     place.pinned = tab.fPinned;
     place.container = tab.fContainer;
+    place.space = tab.fSpace;
     if (tab.fPinned) {
         place.pinTarget = tab.fPinTarget;
         place.pinTitle = tab.fPinTitle;
@@ -399,6 +400,14 @@ summit::ClosedPlace Window::closedPlace(const Tab& tab) const
 void Window::restorePlace(Tab& tab, const summit::ClosedPlace& place, size_t index)
 {
     StripChange quiet(*this, {});
+    // In its space again (#685); in the one on show when that is not known or
+    // gone.
+    if (spacesOn() && summit::HasSpace(fBrowser->spaces(), place.space) && tab.fSpace != place.space) {
+        tab.fSpace = place.space;
+        if (&tab == fSelected && !place.pinned)
+            followTabToSpace(tab);
+        stripChanged();
+    }
     if (place.pinned) {
         fBrowser->setPinned(tab, true, place.pinTarget);
         tab.fPinTitle = place.pinTitle;
@@ -421,9 +430,15 @@ void Window::restorePlace(Tab& tab, const summit::ClosedPlace& place, size_t ind
     move(tab, index);
     fGroupsBusy = false;
     int64_t inside = 0;
+    // A group of the tab's space: joining one of another would take it there.
+    auto here = [&](const TabGroup& each) {
+        return !spacesOn() || std::any_of(fTabs.begin(), fTabs.end(), [&](const auto& other) {
+            return other.get() != &tab && inGroup(*other, each.id) && spaceOf(*other).id == spaceOf(tab).id;
+        });
+    };
     for (const auto& wanted : place.groups) {
         const auto same = std::find_if(fGroups.begin(), fGroups.end(), [&](const TabGroup& each) {
-            return each.parent == inside && each.title == wanted.title && each.color == wanted.color;
+            return each.parent == inside && each.title == wanted.title && each.color == wanted.color && here(each);
         });
         if (same == fGroups.end()) {
             inside = groupTabs({ &tab }, 0, wanted.title, wanted.color, inside);
