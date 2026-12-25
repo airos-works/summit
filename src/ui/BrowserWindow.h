@@ -355,6 +355,9 @@ private:
         // way (the generation it was asked in): what Reload loads.
         bool hasPage = false;
         std::string askedURL { };
+        // Typed without a scheme and loaded over https, because the host has had
+        // it: the http address its error page offers (#1016).
+        std::string httpOffer { };
         uint64 askedGeneration = 0;
         // Sending a form again (#912, BrowserWindowFormResend.cpp): who wanted
         // the load under way (until loads later than loadStartGeneration show
@@ -2034,6 +2037,10 @@ private:
     // BrowserWindowLoadErrors.cpp): shown, updated or taken away after each
     // state notification of the tab.
     void UpdateLoadErrorView(Tab& tab);
+    // What to load for a typed address (#1016): a name without a scheme goes
+    // over https first, as an http link does, unless the host is known to have
+    // https. Then the http address comes in offer, else that is empty.
+    std::string TypedAddressToLoad(const Address& address, std::string& offer) const;
     void ShowLoadErrorView(Tab& tab);
     // Why its page did not load, with the proxy of its session in mind (#923).
     LoadFailure FailureOf(const Tab& tab) const;

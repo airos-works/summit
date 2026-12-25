@@ -2818,6 +2818,8 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
 #if SUMMIT_MODERN_WEBKIT
     // The engine loads a page another page opened; its address is only shown.
     auto address = newPage ? Address { input, "", false } : ResolveAddress(input);
+    std::string httpOffer;
+    address.url = TypedAddressToLoad(address, httpOffer);
 #else
     auto address = ResolveAddress(input);
 #endif
@@ -2894,6 +2896,7 @@ void BrowserWindow::CreateTab(const std::string& input, bool select, BWebView* a
     created.id = fNextID++;
     created.view = webView;
     created.url = address.url;
+    created.httpOffer = httpOffer;
     created.title = address.url == "summit:home" ? "Start Page" : address.url == kHistoryPage ? "History"
         : address.url == kBookmarksPage ? "Bookmarks" : address.url == kReadingListPage ? "Reading List"
         : address.url == kPrivacyReportPage ? "Privacy Report" : address.url == kFeedsPage ? "Feeds" : "Loading…";
@@ -4261,6 +4264,10 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
     // tab off the record uses too (#778).
     if (Unrecorded(ActiveTab()) && address.search) address.url = SearchURL(address.terms.empty() ? Trim(text) : address.terms, true);
     if (keyword && IsBookmarkletURL(address.url)) { RunBookmarklet(address.url); return; }
+#if SUMMIT_MODERN_WEBKIT
+    std::string httpOffer;
+    address.url = TypedAddressToLoad(address, httpOffer);
+#endif
     if (IsExternalScheme(URLScheme(address.url))) {
         if (auto* tab = ActiveTab()) fProtocolHandlers->Open(address.url, tab->id, tab->url);
         return;
@@ -4270,6 +4277,7 @@ void BrowserWindow::Navigate(const std::string& text, bool resolved)
 #endif
     if (auto* tab = ActiveTab()) {
 #if SUMMIT_MODERN_WEBKIT
+        tab->httpOffer = httpOffer;
         WatchTypedAddress(*tab, address.url, fNavigatingTyped && !keyword && !address.search && address.bang.empty());
         LeaveSiteSearch();
         // Browser-initiated navigation (including Home and protocol handlers)
@@ -9440,7 +9448,14 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kProxyScriptAgain: RetryProxyScriptLoads(); break;
         case kContinueOverHttp:
-            if (auto* target = FindTabByID(message->GetInt64("tab", 0))) ContinueOverHttp(*target, message->GetString("url", ""));
+            if (auto* target = FindTabByID(message->GetInt64("tab", 0))) {
+                // The page of a host that has had https (#1016): over https
+                // first once more, now with the step back to http.
+                if (message->GetBool("offered", false)) {
+                    if (!PrepareTabNavigation(*target)) break;
+                    LoadIn(*target, std::exchange(target->httpOffer, { }));
+                } else ContinueOverHttp(*target, message->GetString("url", ""));
+            }
             break;
         case kCheckNetwork: CheckNetworkForErrorPages(); break;
         case summit::kCaptivePortalFound: OpenCaptivePortalTab(); break;

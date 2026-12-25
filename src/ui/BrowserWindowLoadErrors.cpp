@@ -9,6 +9,7 @@
 #include "FeatureMessages.h"
 #include "core/Protocol.h"
 #include "SharedProfile.h"
+#include "core/HttpsOnly.h"
 #include "core/LoadError.h"
 #include <Application.h>
 #include <Button.h>
@@ -19,6 +20,7 @@
 #include <NetworkInterface.h>
 #include <NetworkRoster.h>
 #include <StringView.h>
+#include <Url.h>
 #include <GroupView.h>
 #include <algorithm>
 #include <cmath>
@@ -101,10 +103,11 @@ class LoadErrorView : public BView {
 public:
     // torURL: an onion site's address, which the page offers to open in a Tor window (#331).
     // httpURL: HTTPS-Only's page (#343) offers to go on to it over http.
+    // again: beside Try Again (#1016), as https may answer another time.
     // choice: a proxy script's page asks the application (kProxyScriptChoice),
     // to load it again or to go on without it.
     LoadErrorView(int64 tab, const LoadFailureText& text, const std::string& address, const std::string& torURL = {},
-        const std::string& httpURL = {}, const BMessage* choice = nullptr)
+        const std::string& httpURL = {}, bool again = false, const BMessage* choice = nullptr)
         : BView("load-error", B_WILL_DRAW), fTitle(text.title), fExplanation(text.explanation), fAddress(address)
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
@@ -144,12 +147,16 @@ public:
             auto* go = new BMessage(kContinueOverHttp);
             go->AddInt64("tab", tab);
             go->AddString("url", httpURL.c_str());
+            if (again) go->AddBool("offered", true);
             fTorButton = new BButton("continue-over-http", "Continue to http Site", go);
             fTorButton->SetExplicitAlignment(BAlignment(B_ALIGN_HORIZONTAL_CENTER, B_ALIGN_MIDDLE));
             // Go Back instead of Try Again (https will not answer either),
             // first: the safe choice has the focus.
-            fRetry->SetLabel("Go Back");
-            fRetry->SetMessage(new BMessage(kBack));
+            if (!again) {
+                fRetry->SetLabel("Go Back");
+                fRetry->SetMessage(new BMessage(kBack));
+            }
+            fGoesBack = !again;
             auto* buttons = new BGroupView(B_HORIZONTAL, 8);
             buttons->SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
             BLayoutBuilder::Group<>(buttons).AddGlue().Add(fRetry).Add(fTorButton).AddGlue();
@@ -207,7 +214,7 @@ public:
     }
     void SetLoading(bool loading)
     {
-        const char* label = fSafeFirst ? "Go Back" : loading ? "Trying Again…" : "Try Again";
+        const char* label = fGoesBack ? "Go Back" : loading ? "Trying Again…" : "Try Again";
         if (std::strcmp(fRetry->Label(), label)) fRetry->SetLabel(label);
         fRetry->SetEnabled(!loading);
         if (fWithout) fWithout->SetEnabled(!loading);
@@ -223,7 +230,7 @@ private:
     BButton* fRetry;
     BButton* fTorButton = nullptr;
     BButton* fWithout = nullptr;
-    bool fSafeFirst = false;
+    bool fSafeFirst = false, fGoesBack = false;
 };
 
 }
@@ -236,6 +243,27 @@ LoadFailure BrowserWindow::FailureOf(const Tab& tab) const
     if (fTor) return failure == LoadFailure::ByProxy ? LoadFailure::Refused : failure;
     if (failure != LoadFailure::Refused && failure != LoadFailure::HostNotFound) return failure;
     return LoadFailureThrough(SessionProxyFor(TabContext(tab).get(), tab.errorURL), failure);
+}
+
+std::string BrowserWindow::TypedAddressToLoad(const Address& address, std::string& offer) const
+{
+    offer.clear();
+    if (!address.guessed || address.search) return address.url;
+    struct Kept { bool first, only, known; };
+    // The history has names as the engine writes them.
+    BUrl asciiURL(address.url.c_str(), true);
+    asciiURL.IDNAToAscii();
+    const auto kept = fShared->Read([&](const Profile& profile) {
+        return Kept { profile.httpsFirst, profile.httpsOnly, profile.OpenedOverHttps(asciiURL.UrlString().String()) };
+    });
+    const std::string http = AddressToLoad(address, kept.first || fTor);
+    if (http == address.url || fTor || !kept.known) return http;
+    // With HTTPS-Only the page asks before http anyway, and who chose
+    // Continue on it has answered.
+    const auto shields = ShieldChoicesFor(CrossSiteCookieSite(address.url)).shields;
+    if ((kept.only && !shields.httpsOnlyOff) || shields.httpsOnly || ContinuedOverHttp(LoadFailureHost(http))) return http;
+    offer = http;
+    return address.url;
 }
 
 bool BrowserWindow::NetworkAvailable()
@@ -325,14 +353,19 @@ void BrowserWindow::ShowLoadErrorView(Tab& tab)
             }
         }
         tab.errorTitle = text.title;
+        // Typed without a scheme, and https because the host has had it (#1016).
+        const bool offered = !fTor && !tab.httpOffer.empty() && tab.errorURL.starts_with("https://") && failure != LoadFailure::HttpsOnly && failure != LoadFailure::ProxyScript
+            && failure != LoadFailure::Onion && AddressToTryAgain(tab.httpOffer, tab.errorURL) == tab.httpOffer;
+        if (offered) text.explanation += "\n" + KnownSecureText(LoadFailureHost(tab.errorURL));
         const std::string address = DisplayURL(tab.errorURL);
         if (!view || !view->Shows(text, address)) {
             // Made afresh for another failure, where it was.
             // HTTPS-Only (#343): the http address, never in Tor windows.
             std::string httpURL;
             if (failure == LoadFailure::HttpsOnly && !fTor && tab.errorURL.rfind("http://", 0) == 0) httpURL = tab.errorURL;
+            else if (offered) httpURL = tab.httpOffer;
             auto* made = new LoadErrorView(tab.id, text, address, failure == LoadFailure::Onion && !fTor ? tab.errorURL : std::string(),
-                httpURL, choice ? &*choice : nullptr);
+                httpURL, offered, choice ? &*choice : nullptr);
             const bool hadFocus = view && view->HasFocus(CurrentFocus());
             const int32 index = view ? fCards->IndexOfView(view) : -1;
             if (view) {
