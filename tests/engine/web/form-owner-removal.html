@@ -1,0 +1,32 @@
+<!doctype html>
+<title>FAIL</title>
+<!-- The parser makes the form a sibling of the rows while associating its controls. -->
+<table><form id="original"><tr><td>
+    <input name="field" value="ok">
+    <input type="image" name="submitter">
+    <img name="picture">
+    <input form="original" name="explicit">
+</td></tr></table></form>
+<script>
+const original = document.getElementById("original");
+const outer = document.createElement("form");
+document.body.append(outer);
+outer.append(document.querySelector("table"));
+const [field, submitter, explicit] = outer.querySelectorAll("input");
+const picture = outer.querySelector("img");
+if (field.form === original && submitter.form === original && explicit.form === original
+    && original.picture === picture) {
+    original.remove();
+    if (field.form === outer && submitter.form === outer && outer.picture === picture
+        && original.picture === undefined && explicit.form === null
+        && new FormData(outer).get("field") === "ok") {
+        document.body.append(original);
+        if (explicit.form === original && field.form === outer && outer.picture === picture)
+            document.title = "PASS";
+        else
+            document.title = "FAIL Incorrect owner after reinsertion";
+    } else
+        document.title = "FAIL Incorrect form data or owner after removal";
+} else
+    document.title = "FAIL Unexpected initial parser association";
+</script>

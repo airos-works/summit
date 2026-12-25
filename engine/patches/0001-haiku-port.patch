@@ -41460,6 +41460,26 @@ index 35d81009bf62c1d59a79e1cf40bbc74de75f3707..14ab16df9b07aa4122242b37f95cd7f3
      ElementDescendantIterator<Element> it { rootNode, ElementTraversal::lastWithin(rootNode) };
      while (it && !collection.elementMatches(protect(*it)))
          --it;
+diff --git a/Source/WebCore/html/FormListedElement.cpp b/Source/WebCore/html/FormListedElement.cpp
+index 3cd2e00b6dbee7e243be2ac9dd4cef804f5ad3c7..9a279812210839d3064e3fdacaadc63d29794dee 100644
+--- a/Source/WebCore/html/FormListedElement.cpp
++++ b/Source/WebCore/html/FormListedElement.cpp
+@@ -140,9 +140,15 @@ void FormListedElement::formOwnerRemovedFromTree(const Node& formRoot)
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // Controls left behind by a parser-assigned form may have another owner.
++    if (!*formHasSameRootNode)
++        resetFormOwner(FallbackToCurrentForm::No);
++#else
+     // We are no longer in the same tree as our form owner so clear our owner.
+     if (!*formHasSameRootNode)
+         setForm(nullptr);
++#endif
+ }
+ 
+ void FormListedElement::setFormInternal(RefPtr<HTMLFormElement>&& newFormMoveIn)
 diff --git a/Source/WebCore/html/HTMLAnchorElement.cpp b/Source/WebCore/html/HTMLAnchorElement.cpp
 index e6ca9467e3347c19041b9d0998adcd40c782e8e2..71f258667c590dd84538c29ef239d4422ec0c758 100644
 --- a/Source/WebCore/html/HTMLAnchorElement.cpp
@@ -41738,6 +41758,24 @@ index a036357a98ad571982b5c17742ee12c93e8bf257..cc3b2eea7c54a4b9521ee7e6ce8daef6
          fireEvents = FireEvents::No;
  
      Ref document = this->document();
+diff --git a/Source/WebCore/html/HTMLImageElement.cpp b/Source/WebCore/html/HTMLImageElement.cpp
+index d11226bb7e94ec095b94e2d76cdf5e8b6c1d6bd7..9e7b609855f9764c7ae24a3260f21feb2ee81b21 100644
+--- a/Source/WebCore/html/HTMLImageElement.cpp
++++ b/Source/WebCore/html/HTMLImageElement.cpp
+@@ -154,8 +154,13 @@ void HTMLImageElement::setFormInternal(RefPtr<HTMLFormElement>&& newFormMoveIn)
+ void HTMLImageElement::formOwnerRemovedFromTree(const Node& formRoot)
+ {
+     Ref rootNode = traverseToRootNode(); // Do not rely on rootNode() because our IsInTreeScope can be outdated.
++#if USE(SUMMIT)
++    if (rootNode.ptr() != &formRoot)
++        resetFormOwner(FallbackToCurrentForm::No);
++#else
+     if (rootNode.ptr() != &formRoot)
+         setForm(nullptr);
++#endif
+ }
+ 
+ Ref<HTMLImageElement> HTMLImageElement::createForLegacyFactoryFunction(Document& document, std::optional<unsigned> width, std::optional<unsigned> height)
 diff --git a/Source/WebCore/html/HTMLInputElement.h b/Source/WebCore/html/HTMLInputElement.h
 index c138ed0b99f096dcc0f547a2a8a1708e2d9caece..44ccd72ce3a9397bb6c8d19da1d7c1d1f10841be 100644
 --- a/Source/WebCore/html/HTMLInputElement.h
