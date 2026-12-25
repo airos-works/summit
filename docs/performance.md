@@ -1,5 +1,33 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 25 December 2026 — JavaScript modules are not parsed again on each load (#1053)
+
+Before a module can run, the engine needs the list of what it imports and
+exports. `JSModuleLoader::makeModule()` got that by parsing the whole source on
+every load, even when the module's compiled code came from the disk cache. For a
+GitHub repository page that took 330 to 380 ms on a phone. An older cache kept
+the lists of the last six modules of 64 KB or more in memory; GitHub loads more
+large modules than that, so each list was dropped before it was needed again.
+
+The lists are now part of the compiled module
+(`UnlinkedModuleProgramCodeBlock`, `ModuleAnalysisSummit.h`), so the engine's
+code cache keeps them in memory, for modules of any size, and the disk cache
+keeps them for modules from 20 KB on (`CachedTypes.cpp`). They are used under
+the same key as the code. The older cache with its copies of the sources is gone.
+`SUMMIT_MODULE_ANALYSIS_CACHE=0` parses every time, for comparisons.
+
+https://github.com/WebKit/WebKit opened by a tap on a POCO C95 Pro (Android 16),
+the same app with both engines in turn, 32 loads each. Loads fall into two
+groups: the first visits after a fresh start run in a new process, later ones in
+a process that already knows the site.
+
+| Median `DOMContentLoaded` | Before | After |
+|---|---:|---:|
+| First visits (13 and 12 loads) | 2,582 ms | 2,300 ms |
+| Later visits (19 and 20 loads) | 1,774 ms | 1,501 ms |
+
+The first picture did not change (525 and 522 ms over all loads).
+
 ## 24 December 2026 — Style rules are not built for the title and the viewport tag (#982)
 
 Each complete build of a large site's style rules takes 70 to 120 ms on a phone.
@@ -23,8 +51,11 @@ fresh start of the app, for https://github.com/WebKit/WebKit opened by a tap:
 | `DOMContentLoaded` | 1,981 ms | 1,858 ms |
 
 The packages differ by everything that landed in between (7c4ebc01) as well. The
-share of these two changes alone was not measured. Single loads vary widely, 456
-to 1,448 ms to the first picture, so compare medians of many.
+share of these two changes alone was not measured. Single loads took 456 to
+1,448 ms to the first picture. They fall into two groups: the first visits after
+a fresh start take almost twice as long as later ones, which run in a process
+that already knows the site. Compare medians of many loads with the same share
+of both.
 
 ## 24 December 2026 — Less memory after a heavy page, less work for the content blocker (#862, #868, #873)
 
@@ -3782,7 +3813,8 @@ package (signed out) on the laptop and the X399; details and test setup in
 - **A module imported into many documents was parsed again for each** just
   to find its imports and exports. The main thread keeps that analysis for
   the last six modules of 64 KB or more (`JSModuleLoader.cpp`,
-  `SUMMIT_MODULE_ANALYSIS_CACHE=0`). 1Password imports a 449 KB module into
+  `SUMMIT_MODULE_ANALYSIS_CACHE=0`; since #1053 it stays with the compiled
+  code of every module instead). 1Password imports a 449 KB module into
   every frame: main-thread CPU for 100 frames 3.0 s to 2.4 s on the laptop.
 - **Every PNG with an embedded ICC profile built its own colour transform**
   (lcms2 builds its tables with `pow()` per entry). Forty 64x64 PNGs with an

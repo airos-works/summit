@@ -274,6 +274,7 @@ parsed the whole module again for each document only to find its imports
 and exports. The main thread now keeps that analysis for the last few large
 modules (64 KB and more) and builds the record from it when the same source
 text comes again (`JSModuleLoader.cpp`, `SUMMIT_MODULE_ANALYSIS_CACHE=0`).
+Since #1053 the analysis is kept with the module's compiled code instead.
 Main-thread CPU for 100 such frames on the laptop went from 3.0 s to 2.4 s
 (two alternated profiles each); the time to the frames' load events did not
 move measurably, and on the X399 the test saturated the main thread both
