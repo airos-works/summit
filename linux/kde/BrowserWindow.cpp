@@ -3287,8 +3287,12 @@ void BrowserWindow::updateTab(Tab& tab)
         else if (tab.muted())
             title = QStringLiteral("🔇 ") + title;
     }
-    // "&" is a letter of the title, not a mnemonic.
-    m_tabBar->setTabText(index, title.replace(QLatin1Char('&'), QStringLiteral("&&")));
+    // "&" is a letter of the title, not a mnemonic. A pinned tab in the top
+    // row shows just its icon.
+    const QString text = tab.pinned() && !m_tabBar->vertical() ? QString() : title.replace(QLatin1Char('&'), QStringLiteral("&&"));
+    // Only a change: Qt lays out every tab for it (#1233).
+    if (m_tabBar->tabText(index) != text)
+        m_tabBar->setTabText(index, text);
     const auto* container = browser().findContainer(tab.container());
     QString tooltip = container ? qt(tab.displayTitle() + " — " + container->name) : qt(tab.displayTitle());
     if (unread.count > 0)
@@ -3304,9 +3308,7 @@ void BrowserWindow::updateTab(Tab& tab)
     if ((m_tabBar->vertical() || tab.pinned()) && icon.isNull())
         icon = style()->standardIcon(QStyle::SP_FileIcon);
     m_tabBar->setTabIcon(index, icon);
-    // A pinned tab has no close button. In the top row it shows just its icon.
-    if (tab.pinned() && !m_tabBar->vertical())
-        m_tabBar->setTabText(index, QString());
+    // A pinned tab has no close button.
     // Collapsed rows are icons (middle click and the menu close them).
     if (auto* close = m_tabBar->tabButton(index, QTabBar::RightSide))
         close->setVisible(!tab.pinned() && !m_tabBar->compact() && m_tabBar->isTabVisible(index) && tabRowShown(tab.id()));
@@ -4796,6 +4798,8 @@ void BrowserWindow::updateTabLayout()
     updateSidebarRows();
     for (const auto& tab : m_model->tabs())
         updateTab(*tab);
+    // Lays the tabs out again, once for all of them.
+    m_tabBar->setIconSize(m_tabBar->iconSize());
     m_tabBar->updateGeometry();
     showChromeParts();
     if (!m_tabWidthDragged && !compact) {
@@ -4885,6 +4889,16 @@ void BrowserWindow::revealSelectedTab()
 
 void BrowserWindow::tabPinnedChanged(Tab& tab)
 {
+    // A saved window's pinned tabs together (#1233): each would lay out every
+    // tab and make every tile again.
+    if (m_model->restoring()) {
+        if (!std::exchange(m_tabLayoutDue, true))
+            QTimer::singleShot(0, this, [this] {
+                m_tabLayoutDue = false;
+                updateTabLayout();
+            });
+        return;
+    }
     updateTabLayout();
     updateTab(tab);
 }

@@ -701,6 +701,7 @@ private:
     QAction* m_hardened = nullptr; // View › Hardened Mode for This Site (#456)
     QAction* m_passwords = nullptr; // the address field's key (#487)
     bool m_updatingTabs = false;
+    bool m_tabLayoutDue = false; // after a saved window is open again
     qulonglong m_pressedTab = 0; // under the pointer when a drag may have begun
     bool m_editingAddress = false;
     bool m_pageFocused = false; // the first page was given the keyboard

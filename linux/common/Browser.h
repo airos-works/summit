@@ -1221,6 +1221,7 @@ public:
     // Until Browser::selectRestored: the tabs added load no page, not even
     // the first, which is selected as long as it is the only one.
     void beginRestoring() { fRestoring = true; }
+    bool restoring() const { return fRestoring; }
     void closeWithoutAsking() { fCloseAnswered = true; }
     // A small window (#716): one page and its address, no tabs. What it
     // opens in a tab goes to tabHome(), another window (or this one, when it
