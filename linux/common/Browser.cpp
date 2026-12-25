@@ -8826,12 +8826,17 @@ void Browser::configurePage(Tab& tab)
     // (the same web process, this page its opener), in a tab after this one,
     // shown once the engine says it is ready. The tab holds the view (WebKit
     // takes no reference of its own).
-    connect("create", G_CALLBACK(+[](WebKitWebView* view, WebKitNavigationAction*, Tab* tab) -> WebKitWebView* {
+    connect("create", G_CALLBACK(+[](WebKitWebView* view, WebKitNavigationAction* action, Tab* tab) -> WebKitWebView* {
         auto& browser = Browser::shared();
         Window& window = tab->window().tabHome();
         auto owned = std::unique_ptr<Tab>(new Tab(window, browser.fNextTabId++, tab->fPrivate));
         owned->fOpenerId = tab->fId;
         owned->fOpenedByPage = true;
+        // A link in a frame with a sandbox comes here, not to decide-policy:
+        // with the middle button or Ctrl its tab opens behind too (#1020).
+        owned->fOpensBehind = webkit_navigation_action_is_user_gesture(action)
+            && webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
+            && (webkit_navigation_action_get_mouse_button(action) == 2 || (webkit_navigation_action_get_modifiers(action) & WPE_MODIFIER_KEYBOARD_CONTROL));
         // A pop-up stays in its opener's container (#528): the related view
         // shares its session.
         owned->fContainer = tab->fContainer;
@@ -8844,6 +8849,8 @@ void Browser::configurePage(Tab& tab)
         return created.fView;
     }));
     connect("ready-to-show", G_CALLBACK(+[](WebKitWebView* view, Tab* tab) {
+        if (std::exchange(tab->fOpensBehind, false))
+            return;
         // A window with a size of its own, where Preferences keep it one (#740).
         if (auto* properties = webkit_web_view_get_window_properties(view); properties && !Browser::shared().profile().PopUpsAsTabs(true)) {
             WebKitRectangle size {};

@@ -300,6 +300,7 @@ private:
     Icon fIcon;
     uint64_t fOpenerId = 0;
     bool fOpenedByPage = false; // by window.open() or a link's target: its opener may reach it
+    bool fOpensBehind = false; // the engine made its page for a middle or Ctrl click (#1020): not selected when shown
     bool fStoppedUnshown = false; // stopped before its first page came (#821)
     // Website rules (#635): a rule opened the tab, and whether its first
     // navigation was seen (Browser::routedNavigation).
