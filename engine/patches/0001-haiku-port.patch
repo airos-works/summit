@@ -253934,10 +253934,10 @@ index 0000000000000000000000000000000000000000..8a3972020185217c05fb50d314efebe8
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..694b727136df858c9e1780bfe2bcb4ac3e4f91a5
+index 0000000000000000000000000000000000000000..2da6212ff672729063cc5a8be9a0239b97cdd825
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPIScriptingHaiku.cpp
-@@ -0,0 +1,1100 @@
+@@ -0,0 +1,1109 @@
 +/*
 + * Copyright (C) 2023-2024 Apple Inc. All rights reserved.
 + *
@@ -254114,7 +254114,7 @@ index 0000000000000000000000000000000000000000..694b727136df858c9e1780bfe2bcb4ac
 +        UserStyleSheetVector matches;
 +        for (auto& candidate : injected) {
 +            auto& sheet = candidate->userStyleSheet();
-+            if (sheet.source() == styleSheet.first && sheet.injectedFrames() == frames)
++            if (candidate->page() == &page && sheet.source() == styleSheet.first && sheet.injectedFrames() == frames)
 +                matches.append(candidate);
 +        }
 +        for (auto& match : matches) {
@@ -254144,6 +254144,15 @@ index 0000000000000000000000000000000000000000..694b727136df858c9e1780bfe2bcb4ac
 +{
 +    // FIXME: <https://webkit.org/b/262491> There is currently no way to inject CSS in specific frames based on ID's. If 'frameIds' is passed, default to the main frame.
 +    return parameters.frameIdentifiers || parameters.documentIdentifiers ? WebCore::UserContentInjectedFrames::InjectInTopFrameOnly : WebCore::UserContentInjectedFrames::InjectInAllFrames;
++}
++
++// scripting.insertCSS() reaches about:blank, about:srcdoc, blob: and data: frames
++// of a page the extension may change, as scripting.executeScript() does.
++static WebCore::UserContentMatchParentFrame nativeMatchParentFrame(const WebExtensionScriptInjectionParameters& parameters, const String& apiName)
++{
++    if (apiName.startsWith("scripting."_s))
++        return WebCore::UserContentMatchParentFrame::ForOpaqueOrigins;
++    return parameters.matchAboutBlank ? WebCore::UserContentMatchParentFrame::ForAboutBlank : WebCore::UserContentMatchParentFrame::Never;
 +}
 +
 +void WebExtensionContext::insertNativeCSS(WebExtensionTab* tab, const WebExtensionScriptInjectionParameters& parameters, const String& apiName, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
@@ -254198,7 +254207,7 @@ index 0000000000000000000000000000000000000000..694b727136df858c9e1780bfe2bcb4ac
 +                        return;
 +                    }
 +                    injectNativeStyleSheets(styleSheets, *page, world, parameters.styleLevel, nativeInjectedFrames(parameters), nativeStyleSheetAllowlist(*this, tab), *this,
-+                        parameters.matchAboutBlank ? WebCore::UserContentMatchParentFrame::ForAboutBlank : WebCore::UserContentMatchParentFrame::Never);
++                        nativeMatchParentFrame(parameters, apiName));
 +                    completionHandler({ });
 +                }, page->webPageIDInProcess(process));
 +        });
@@ -254210,7 +254219,7 @@ index 0000000000000000000000000000000000000000..694b727136df858c9e1780bfe2bcb4ac
 +        return;
 +    }
 +    injectNativeStyleSheets(*styleSheets, *page, Ref { *m_contentScriptWorld }, parameters.styleLevel, nativeInjectedFrames(parameters), nativeStyleSheetAllowlist(*this, *tab), *this,
-+        parameters.matchAboutBlank ? WebCore::UserContentMatchParentFrame::ForAboutBlank : WebCore::UserContentMatchParentFrame::Never);
++        nativeMatchParentFrame(parameters, apiName));
 +    completionHandler({ });
 +}
 +
@@ -254263,7 +254272,7 @@ index 0000000000000000000000000000000000000000..694b727136df858c9e1780bfe2bcb4ac
 +                completion({ });
 +        });
 +        for (auto& target : targets) {
-+            auto url = webExtensionTabScriptPermissionURL(target, parameters.matchAboutBlank);
++            auto url = webExtensionTabScriptPermissionURL(target, nativeMatchParentFrame(parameters, apiName) != WebCore::UserContentMatchParentFrame::Never);
 +            // Adding needs access to the frame; removing never does.
 +            if (!remove && (!url || (url->protocolIs("file"_s) && !hasAccessToFileURLs()) || !hasPermission(*url, tab.ptr(), { }))) {
 +                *failure = "this extension does not have access to this frame"_s;
