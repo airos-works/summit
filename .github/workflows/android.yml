@@ -172,7 +172,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: airos-works/airos-ci
-          ref: 99df7ab1400c3f5a3a568455ad36151f5b38f472
+          ref: 064e0bb60fea2987458984d045143d96f76e5452
           path: .airos-ci
           persist-credentials: false
       - name: Update the website's download links
