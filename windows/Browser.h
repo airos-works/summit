@@ -144,6 +144,7 @@ enum Command : unsigned {
 };
 class BookmarkPages;
 class ReadingList;
+class OfflineCopies;
 class PrivacyReport;
 class Feeds;
 class WinSync;
@@ -984,6 +985,7 @@ struct Application {
     Owned<WKUserContentControllerRef> pageScripts[3];
     std::unique_ptr<PageTools> tools;
     std::unique_ptr<win::ReadingList> readingList; // OwnPages.h (#945)
+    std::unique_ptr<OfflineCopies> offlineCopies;
     std::unique_ptr<PrivacyReport> privacyReport;
     std::unique_ptr<Feeds> feeds;
     std::unique_ptr<BookmarkPages> bookmarkPages; // goes first: it knows the three
@@ -1148,8 +1150,8 @@ struct Application {
     // time (seconds since 1970); false when that is not saved.
     bool forgetHistory(int64_t since = 0);
     // Back and Forward of the open tabs lead to no cleared page (#915). Call it
-    // before the session is saved.
-    void clearTabLists();
+    // before the session is saved. site: only lists that lead to it.
+    void clearTabLists(const std::string& site = {});
     // "When Summit quits, clear" (Clearing.cpp, #819). At a start: what the
     // last end left over; pages wait (holdNavigation) until it is gone.
     std::unique_ptr<quitclearing::Note> quitNote;

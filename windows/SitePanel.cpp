@@ -547,6 +547,7 @@ void Application::forgetSite(const std::string& site)
         std::erase_if(copy.trustedCertificates, [&](const auto& certificate) { return ofSite(certificate.host); });
     };
     forget(profile);
+    clearTabLists(site);
     for (const auto& host : hosts) applySiteChoices(host);
     applyTracking();
     applyPageTools();

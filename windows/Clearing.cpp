@@ -6,6 +6,7 @@
 #include "Palette.h"
 #include "SinceLastVisit.h"
 #include "TabCards.h"
+#include <WebKit/WKBackForwardListItemRef.h>
 #include <WebKit/WKBackForwardListRef.h>
 #include <WebKit/WKMutableArray.h>
 #include <WebKit/WKPage.h>
@@ -76,11 +77,26 @@ std::optional<ClearQuestion> askWhatToClear(HWND owner)
     return ClearQuestion { seconds ? int64_t(std::time(nullptr)) - seconds : 0, downloads != FALSE };
 }
 
-void Application::clearTabLists()
+namespace {
+// Whether a page's Back and Forward lead to a page of site.
+bool listNames(WKPageRef page, const std::string& site)
+{
+    const auto list = WKPageGetBackForwardList(page);
+    for (int at = -int(WKBackForwardListGetBackListCount(list)); at <= int(WKBackForwardListGetForwardListCount(list)); ++at) {
+        const auto item = at ? WKBackForwardListGetItemAtIndex(list, at) : nullptr;
+        if (item && (RegistrableDomain(urlString(adopt(WKBackForwardListItemCopyURL(item)).get())) == site
+            || RegistrableDomain(urlString(adopt(WKBackForwardListItemCopyOriginalURL(item)).get())) == site)) return true;
+    }
+    return false;
+}
+}
+
+void Application::clearTabLists(const std::string& site)
 {
     for (const auto& window : windows)
         for (const auto& tab : window->tabs) {
             if (tab->unrecorded()) continue;
+            if (!site.empty() && !(tab->page && !tab->failed ? listNames(tab->page, site) : tab->record.sessionState.find(site) != std::string::npos)) continue;
             if (tab->page) {
                 // The page that shows stays, as the only entry.
                 WKBackForwardListClear(WKPageGetBackForwardList(tab->page));
