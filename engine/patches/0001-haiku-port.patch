@@ -149561,7 +149561,7 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..5ffa13efc247a5e8a11f6819f4d062d0
  }
  
 diff --git a/Source/WebCore/rendering/RenderBox.cpp b/Source/WebCore/rendering/RenderBox.cpp
-index 2bb7df2538b43ec3baaf6afbabc1b837d1e6cc5f..0ef7c11ea9aa50db939b0651d1e83e734093dd1c 100644
+index 2bb7df2538b43ec3baaf6afbabc1b837d1e6cc5f..81b5452b614c539b647846d98085a371ddab06cc 100644
 --- a/Source/WebCore/rendering/RenderBox.cpp
 +++ b/Source/WebCore/rendering/RenderBox.cpp
 @@ -28,6 +28,7 @@
@@ -149768,7 +149768,26 @@ index 2bb7df2538b43ec3baaf6afbabc1b837d1e6cc5f..0ef7c11ea9aa50db939b0651d1e83e73
          auto mainOrPreferredHeight = computeLogicalHeightUsing(computedLogicalHeight, intrinsicHeight).value_or(computedValues.extent);
          return constrainLogicalHeightByMinMax(mainOrPreferredHeight, intrinsicHeight, isComputingIntrinsicSize);
      };
-@@ -3082,7 +3258,11 @@ LayoutUnit RenderBox::computeIntrinsicLogicalHeight()
+@@ -3034,6 +3210,18 @@ RenderBox::LogicalExtentComputedValues RenderBox::computeLogicalHeight(LayoutUni
+         if (isDocumentElementRenderer())
+             computedValues.extent = std::max(computedValues.extent, visibleHeight - margins);
+         else if (CheckedPtr parentBox = dynamicDowncast<RenderBox>(parent)) {
++#if USE(SUMMIT)
++            // Quirks Mode §3.7. Even an auto-height body depends on the root's
++            // content height. Track that dependency before the root gains a size.
++            if (!documentState().printing && parentBox->isDocumentElementRenderer() && !isOrthogonal(*this, *parentBox)) {
++                protect(containingBlock())->addPercentHeightDescendant(const_cast<RenderBox&>(*this));
++                if (parentBox->style().logicalHeight().isSpecified()) {
++                    auto availableHeight = parentBox->availableLogicalHeight(AvailableLogicalHeightType::ExcludeMarginBorderPadding);
++                    computedValues.extent = std::max(computedValues.extent, availableHeight - margins);
++                    return computedValues;
++                }
++            }
++#endif
+             auto marginsBordersPadding = margins + parentBox->marginBefore(parentBox->writingMode()) + parentBox->marginAfter(parentBox->writingMode()) + parentBox->borderAndPaddingLogicalHeight();
+             computedValues.extent = std::max(computedValues.extent, visibleHeight - marginsBordersPadding);
+         }
+@@ -3082,7 +3270,11 @@ LayoutUnit RenderBox::computeIntrinsicLogicalHeight()
      // height. A descendant that does not resolve against this box's logical height is unaffected and need not lay out again.
      layoutIfNeeded();
      auto blockSize = logicalHeight();
@@ -149780,7 +149799,18 @@ index 2bb7df2538b43ec3baaf6afbabc1b837d1e6cc5f..0ef7c11ea9aa50db939b0651d1e83e73
      return blockSize;
  }
  
-@@ -5361,6 +5541,19 @@ bool RenderBox::hasAutoHeightOrContainingBlockWithAutoHeight(UpdatePercentageHei
+@@ -4675,6 +4867,10 @@ bool RenderBox::hasUnsplittableScrollingOverflow() const
+ 
+ bool RenderBox::stretchesToViewport() const
+ {
++#if USE(SUMMIT)
++    if (documentState().inQuirksMode() && isBody() && document().body() != element())
++        return false;
++#endif
+     return documentState().inQuirksMode() && style().logicalHeight().isAuto() && !style().logicalHeight().isCalcSize() && !isFloatingOrOutOfFlowPositioned() && (isDocumentElementRenderer() || isBody()) && !shouldComputeLogicalHeightFromAspectRatio() && !isInline();
+ }
+ 
+@@ -5361,6 +5557,19 @@ bool RenderBox::hasAutoHeightOrContainingBlockWithAutoHeight(UpdatePercentageHei
      return !containingBlock->hasDefiniteLogicalHeight();
  }
  
