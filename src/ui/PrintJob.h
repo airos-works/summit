@@ -40,7 +40,10 @@ private:
     std::unique_ptr<BPrintJob> fJob;
     BWindow* fPageWindow = nullptr;
     PrintPageView* fPageView = nullptr;
-    BRect fPrintable;
+    // In the job's units: points, which the driver multiplies by fPaperScale
+    // (the paper setup's Scale) when it draws.
+    BRect fPrintable, fPaper;
+    float fPaperScale = 1;
     float fScale = 2;
     int32 fFirst = 0, fLast = 0, fNext = 0, fPageCount = -1;
 };

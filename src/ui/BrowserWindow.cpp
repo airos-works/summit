@@ -9300,7 +9300,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             message->FindRect("margins", &margins);
             target->view->DrawFramePagesForPrinting(reply, message->GetUInt64("identifier", 0),
                 message->GetUInt64("frame_identifier", 0), message->GetUInt64("generation", 0), paper.width, paper.height, margins,
-                1, message->GetInt32("first", 0), message->GetInt32("count", 1), message->GetFloat("scale", 2), false);
+                message->GetFloat("page_scale", 1), message->GetInt32("first", 0), message->GetInt32("count", 1), message->GetFloat("scale", 2), false);
             break;
         }
         case kPictureInPicture: {

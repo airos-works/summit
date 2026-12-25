@@ -37,14 +37,19 @@ void KeepSettings(BPrintJob& job)
 class PrintPageView : public BView {
 public:
     explicit PrintPageView(BRect frame) : BView(frame, "print-page", B_FOLLOW_NONE, B_WILL_DRAW) { }
-    void SetPage(std::unique_ptr<BBitmap> bitmap, std::string header, std::string date, std::string footer, std::string number)
+    // paper: the whole sheet, which the picture shows, in the view's coordinates.
+    void SetPage(std::unique_ptr<BBitmap> bitmap, BRect paper, std::string header, std::string date, std::string footer, std::string number)
     {
         fBitmap = std::move(bitmap);
+        fPaper = paper;
+        // A page with small margins of its own may reach where these lines go.
+        fHeaderFits = IsWhite(6, 20);
+        fFooterFits = IsWhite(Bounds().bottom - 20, Bounds().bottom - 6);
         fHeader = std::move(header); fDate = std::move(date); fFooter = std::move(footer); fNumber = std::move(number);
     }
     void Draw(BRect) override
     {
-        if (fBitmap) DrawBitmap(fBitmap.get(), fBitmap->Bounds(), Bounds(), B_FILTER_BITMAP_BILINEAR);
+        if (fBitmap) DrawBitmap(fBitmap.get(), fBitmap->Bounds(), fPaper, B_FILTER_BITMAP_BILINEAR);
         BFont font(be_plain_font);
         font.SetSize(8);
         SetFont(&font);
@@ -57,15 +62,36 @@ public:
             return string;
         };
         const float half = (bounds.Width() - 36) / 2;
-        BString header = fit(fHeader, half), date = fit(fDate, half);
-        DrawString(header, BPoint(18, 16));
-        DrawString(date, BPoint(bounds.right - 18 - StringWidth(date), 16));
-        BString footer = fit(fFooter, half), number = fit(fNumber, half);
-        DrawString(footer, BPoint(18, bounds.bottom - 10));
-        DrawString(number, BPoint(bounds.right - 18 - StringWidth(number), bounds.bottom - 10));
+        if (fHeaderFits) {
+            BString header = fit(fHeader, half), date = fit(fDate, half);
+            DrawString(header, BPoint(18, 16));
+            DrawString(date, BPoint(bounds.right - 18 - StringWidth(date), 16));
+        }
+        if (fFooterFits) {
+            BString footer = fit(fFooter, half), number = fit(fNumber, half);
+            DrawString(footer, BPoint(18, bounds.bottom - 10));
+            DrawString(number, BPoint(bounds.right - 18 - StringWidth(number), bounds.bottom - 10));
+        }
     }
 private:
+    // Whether the page's picture is empty from top to bottom, in the view's coordinates.
+    bool IsWhite(float top, float bottom) const
+    {
+        if (!fBitmap || fBitmap->InitCheck() != B_OK || fPaper.Height() <= 0) return true;
+        const int32 width = fBitmap->Bounds().IntegerWidth() + 1, height = fBitmap->Bounds().IntegerHeight() + 1;
+        const float scale = height / fPaper.Height();
+        const int32 first = std::max<int32>(0, int32((top - fPaper.top) * scale));
+        const int32 last = std::min<int32>(height - 1, int32((bottom - fPaper.top) * scale));
+        for (int32 y = first; y <= last; ++y) {
+            auto* row = reinterpret_cast<const uint32*>(static_cast<const uint8*>(fBitmap->Bits()) + y * fBitmap->BytesPerRow());
+            for (int32 x = 0; x < width; ++x)
+                if ((row[x] & 0xffffff) != 0xffffff) return false;
+        }
+        return true;
+    }
+    bool fHeaderFits = true, fFooterFits = true;
     std::unique_ptr<BBitmap> fBitmap;
+    BRect fPaper;
     std::string fHeader, fDate, fFooter, fNumber;
 };
 
@@ -137,6 +163,13 @@ void PrintJob::Begin()
     KeepSettings(*fJob);
     fPrintable = fJob->PrintableRect();
     if (!fPrintable.IsValid() || fPrintable.Width() < 72 || fPrintable.Height() < 72) { Finish(false); return; }
+    fPaper = fJob->PaperRect();
+    if (!fPaper.IsValid() || !fPaper.Contains(fPrintable)) fPaper = fPrintable;
+    {
+        std::lock_guard lock(sSettingsLock);
+        const float scale = sPageSettings ? sPageSettings->GetFloat("scale", 100) / 100 : 1;
+        if (scale >= 0.1f && scale <= 10) fPaperScale = scale;
+    }
     int32 xDPI = 300, yDPI = 300;
     fJob->GetResolution(&xDPI, &yDPI);
     // Pictures at the printer's resolution, at most 200 dots an inch: text
@@ -164,9 +197,13 @@ void PrintJob::RequestPage()
     request.AddUInt64("generation", fGeneration);
     request.AddMessenger("reply", BMessenger(this));
     request.AddUInt64("identifier", sNextIdentifier++);
-    request.AddSize("paper", BSize(fPrintable.Width(), fPrintable.Height()));
-    // Room for the header and footer lines.
-    request.AddRect("margins", BRect(18, 28, 18, 28));
+    // The whole sheet, so that a page's own margins (@page) count from its
+    // edge and not from the printer's margin (#1155).
+    request.AddSize("paper", BSize(fPaper.Width() * fPaperScale, fPaper.Height() * fPaperScale));
+    request.AddFloat("page_scale", fPaperScale);
+    // The printer's margin, and room for the header and footer lines.
+    request.AddRect("margins", BRect((fPrintable.left - fPaper.left + 18) * fPaperScale, (fPrintable.top - fPaper.top + 28) * fPaperScale,
+        (fPaper.right - fPrintable.right + 18) * fPaperScale, (fPaper.bottom - fPrintable.bottom + 28) * fPaperScale));
     request.AddInt32("first", fNext);
     request.AddInt32("count", 1);
     request.AddFloat("scale", fScale);
@@ -196,7 +233,7 @@ void PrintJob::PageReceived(BMessage* message)
                 static_cast<const uint8*>(pixels) + size_t(y) * width * 4, size_t(width) * 4);
     }
     if (fPageWindow->Lock()) {
-        fPageView->SetPage(std::move(bitmap), fTitle, fDate, fURL,
+        fPageView->SetPage(std::move(bitmap), fPaper.OffsetByCopy(-fPrintable.left, -fPrintable.top), fTitle, fDate, fURL,
             std::to_string(fNext + 1) + " of " + std::to_string(fPageCount));
         fJob->DrawView(fPageView, fPageView->Bounds(), BPoint(0, 0));
         fPageWindow->Unlock();
