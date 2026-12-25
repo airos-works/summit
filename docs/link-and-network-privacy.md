@@ -963,7 +963,10 @@ From the privacy audit of 5 December 2026 (#406).
   unique-local IPv6, `.local`) or on this computer (loopback) is held until
   the user answers "*site* wants to connect to devices on your local network"
   (or "to programs on this computer"); the answer is kept per top-level
-  origin in Site Permissions (`local-network`, `loopback-network`). WebKit's
+  origin in Site Permissions (`local-network`, `loopback-network`). A frame
+  of another site may ask only if the page passes the permission on with
+  `allow`; the question names the page, and the answer counts for that page
+  only, not for the same frame in another page. WebKit's
   Local Network Access does the check in the network process on the address
   the request actually connected to (DNS rebinding cannot hide a local
   server behind a public name), for fetch/XHR, subresources, frames,
