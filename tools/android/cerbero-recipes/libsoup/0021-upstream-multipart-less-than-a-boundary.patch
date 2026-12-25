@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Patrick Griffis <pgriffis@igalia.com>
+Date: Fri, 04 Sep 2026 19:26:44 +0000
+Subject: filter-input-stream: Fix underflow when less data than the boundary
+ is buffered
+
+soup_filter_input_stream_read_until() computed the end of the scan range
+as buf->len - boundary_length. Both are unsigned, so when fewer bytes
+than the boundary length had been buffered the subtraction wrapped, the
+MIN() against the requested length no longer bounded it, and the scan
+loop read past the buffered data. A server could trigger this against
+SoupMultipartInputStream by using a long boundary and sending a part
+body shorter than it.
+
+Skip the scan entirely when the buffer cannot contain the boundary yet.
+
+Fixes #532 (CVE-2026-66337)
+
+(cherry picked from commit f973bd140d5c9742a8db573b950c43cf5166ac1c)
+---
+ libsoup/soup-filter-input-stream.c | 11 ++++--
+ tests/multipart-test.c             | 54 ++++++++++++++++++++++++++++++
+ 2 files changed, 62 insertions(+), 3 deletions(-)
+
+diff --git a/libsoup/soup-filter-input-stream.c b/libsoup/soup-filter-input-stream.c
+index 22541aa0..c8957785 100644
+--- a/libsoup/soup-filter-input-stream.c
++++ b/libsoup/soup-filter-input-stream.c
+@@ -316,12 +316,17 @@ soup_filter_input_stream_read_until (SoupFilterInputStream  *fstream,
+ 	} else
+ 		buf = priv->buf->data;
+ 
+-	/* Scan for the boundary within the range we can possibly return. */
+-	if (include_boundary)
++	/* Scan for the boundary within the range we can possibly return.
++	 * If we have fewer bytes than the boundary is long there is nothing
++	 * to scan yet; the subtractions below would underflow otherwise.
++	 */
++	if (priv->buf->len < boundary_length)
++		end = NULL;
++	else if (include_boundary)
+ 		end = buf + MIN (priv->buf->len, length) - boundary_length;
+ 	else
+ 		end = buf + MIN (priv->buf->len - boundary_length, length);
+-	for (p = buf; p <= end; p++) {
++	for (p = buf; end && p <= end; p++) {
+ 		if (*p == *(guint8*)boundary &&
+ 		    !memcmp (p, boundary, boundary_length)) {
+ 			if (include_boundary)
+diff --git a/tests/multipart-test.c b/tests/multipart-test.c
+index 6f9daf5d..9d7bfba9 100644
+--- a/tests/multipart-test.c
++++ b/tests/multipart-test.c
+@@ -629,6 +629,59 @@ test_multipart_bounds_bad_4 (void)
+         g_free (boundary);
+ }
+ 
++/* A part body shorter than the boundary. soup_filter_input_stream_read_until()
++ * used to compute buf->len - boundary_length unsigned, wrapping and scanning
++ * far past the buffered data. Only detectable under ASan/valgrind.
++ */
++static void
++test_multipart_short_body (void)
++{
++        SoupMessage *msg;
++        SoupMessageHeaders *headers;
++        GInputStream *in;
++        GInputStream *part;
++        SoupMultipartInputStream *multipart;
++        GError *error = NULL;
++        char boundary[61];
++        char *content_type;
++        char *raw_data;
++        char buffer[4096];
++        gssize nread;
++
++        memset (boundary, 'A', sizeof (boundary) - 1);
++        boundary[sizeof (boundary) - 1] = '\0';
++
++        msg = soup_message_new (SOUP_METHOD_GET, "http://foo/multipart");
++        headers = soup_message_get_response_headers (msg);
++        content_type = g_strconcat ("multipart/x-mixed-replace; boundary=", boundary, NULL);
++        soup_message_headers_replace (headers, "Content-Type", content_type);
++
++        /* One part whose body is a single byte, then EOF without a closing boundary */
++        raw_data = g_strconcat ("--", boundary, "\r\nContent-Type: text/plain\r\n\r\nX", NULL);
++        in = g_memory_input_stream_new_from_data (raw_data, strlen (raw_data), NULL);
++        multipart = soup_multipart_input_stream_new (msg, in);
++        g_object_unref (in);
++
++        part = soup_multipart_input_stream_next_part (multipart, NULL, &error);
++        g_assert_no_error (error);
++        g_assert_nonnull (part);
++
++        nread = g_input_stream_read (part, buffer, sizeof (buffer), NULL, &error);
++        g_assert_no_error (error);
++        g_assert_cmpint (nread, ==, 1);
++        g_assert_cmpint (buffer[0], ==, 'X');
++
++        nread = g_input_stream_read (part, buffer, sizeof (buffer), NULL, &error);
++        g_assert_no_error (error);
++        g_assert_cmpint (nread, ==, 0);
++
++        g_object_unref (part);
++        g_object_unref (multipart);
++        g_object_unref (msg);
++        g_free (raw_data);
++        g_free (content_type);
++}
++
+ static void
+ test_multipart_too_large (void)
+ {
+@@ -700,6 +753,7 @@ main (int argc, char **argv)
+ 	g_test_add_func ("/multipart/bounds-bad-2", test_multipart_bounds_bad_2);
+         g_test_add_func ("/multipart/bounds-bad-3", test_multipart_bounds_bad_3);
+         g_test_add_func ("/multipart/bounds-bad-4", test_multipart_bounds_bad_4);
++        g_test_add_func ("/multipart/short-body", test_multipart_short_body);
+ 	g_test_add_func ("/multipart/too-large", test_multipart_too_large);
+ 
+ 	ret = g_test_run ();

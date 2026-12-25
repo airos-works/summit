@@ -30,7 +30,9 @@ class Recipe(recipe.Recipe):
                'libsoup/0016-upstream-keep-the-uploads-cancellable.patch',
                'libsoup/0017-upstream-free-the-uploads-cancellable.patch',
                'libsoup/0018-upstream-send-no-more-than-asked-for.patch',
-               'libsoup/0019-upstream-keep-the-message-while-reading.patch']
+               'libsoup/0019-upstream-keep-the-message-while-reading.patch',
+               'libsoup/0020-upstream-multipart-a-very-long-boundary.patch',
+               'libsoup/0021-upstream-multipart-less-than-a-boundary.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with
