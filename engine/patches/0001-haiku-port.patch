@@ -12,23 +12,30 @@ index e97b19abe50e561560507ce4c8c701f2cfb5df56..c865ed88fcaf3358f1b0f8cfd747b7bb
  
  if (ENABLE_WEBGL OR USE_ANGLE_EGL)
 diff --git a/Source/JavaScriptCore/CMakeLists.txt b/Source/JavaScriptCore/CMakeLists.txt
-index e54aea6f210adf521afcfb081709696d4cec6e13..23b97f115e5156e0dd3c5729dcf5e094e552d1a5 100644
+index e54aea6f210adf521afcfb081709696d4cec6e13..fca1b9617754c9c11c783f747db3488274a97ed6 100644
 --- a/Source/JavaScriptCore/CMakeLists.txt
 +++ b/Source/JavaScriptCore/CMakeLists.txt
-@@ -166,6 +166,12 @@ list(APPEND JavaScriptCore_SOURCES
+@@ -166,6 +166,19 @@ list(APPEND JavaScriptCore_SOURCES
      ${JavaScriptCore_DERIVED_SOURCES_DIR}/JSCBuiltins.cpp
  )
  
 +if (USE_SUMMIT)
-+    # This translation unit needs ICU's C++ API before any ICU headers are parsed.
-+    list(APPEND JavaScriptCore_SOURCES runtime/IntlLocaleCanonicalizer.cpp)
-+    set_source_files_properties(runtime/IntlLocaleCanonicalizer.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
++    # These translation units need ICU's C++ API before any ICU headers are parsed.
++    set(SUMMIT_ICU_SOURCES runtime/IntlLocaleCanonicalizer.cpp runtime/IntlLunisolarCalendar.cpp)
++    list(APPEND JavaScriptCore_SOURCES ${SUMMIT_ICU_SOURCES})
++    set_source_files_properties(${SUMMIT_ICU_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
++    # ICU uses dynamic_cast on Calendar instances passed to its C API.
++    if (MSVC)
++        set_property(SOURCE runtime/IntlLunisolarCalendar.cpp APPEND PROPERTY COMPILE_OPTIONS /GR)
++    else ()
++        set_property(SOURCE runtime/IntlLunisolarCalendar.cpp APPEND PROPERTY COMPILE_OPTIONS -frtti)
++    endif ()
 +endif ()
 +
  set(JavaScriptCore_FRAMEWORKS
      WTF
      bmalloc
-@@ -761,6 +767,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -761,6 +774,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      bytecode/TrackedReferences.h
      bytecode/TypeLocation.h
      bytecode/UnlinkedCodeBlock.h
@@ -36,7 +43,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..23b97f115e5156e0dd3c5729dcf5e094
      bytecode/UnlinkedEvalCodeBlock.h
      bytecode/UnlinkedFunctionExecutable.h
      bytecode/UnlinkedGlobalCodeBlock.h
-@@ -1084,6 +1091,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -1084,6 +1098,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      runtime/CacheableIdentifier.h
      runtime/CacheableIdentifierInlines.h
      runtime/CachedBytecode.h
@@ -44,7 +51,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..23b97f115e5156e0dd3c5729dcf5e094
      runtime/CachedTypes.h
      runtime/CacheUpdate.h
      runtime/CagedBarrierPtr.h
-@@ -1143,6 +1151,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -1143,6 +1158,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      runtime/ExecutableBaseInlines.h
      runtime/Float16Array.h
      runtime/Float32Array.h
@@ -52,7 +59,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..23b97f115e5156e0dd3c5729dcf5e094
      runtime/Forward.h
      runtime/FunctionConstructor.h
      runtime/FunctionExecutable.h
-@@ -1194,6 +1203,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
+@@ -1194,6 +1210,7 @@ set(JavaScriptCore_PRIVATE_FRAMEWORK_HEADERS
      runtime/JSBigIntInlines.h
      runtime/JSBoundFunction.h
      runtime/JSCConfig.h
@@ -60,7 +67,7 @@ index e54aea6f210adf521afcfb081709696d4cec6e13..23b97f115e5156e0dd3c5729dcf5e094
      runtime/JSCInlines.h
      runtime/JSCJSValue.h
      runtime/JSCJSValueBigInt.h
-@@ -1799,6 +1809,16 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(JavaScriptCore JavaScriptCoreJIT
+@@ -1799,6 +1816,16 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(JavaScriptCore JavaScriptCoreJIT
  
  WEBKIT_FRAMEWORK(JavaScriptCore)
  
@@ -1291,6 +1298,73 @@ index 03a4fef8a5946d35ed87e64d6e94d2c9d9f48fca..248e9745fad814fd6f791c17a40bc10f
  }
  
  const Vector<StackFrame>& Exception::stackForReporting(VM& vm)
+diff --git a/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp b/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp
+index b2a3be8d9b484443240507c4ebbb4001cfdf1287..e576f749909c42e6ee441f0ded595f2451debc48 100644
+--- a/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp
++++ b/Source/JavaScriptCore/runtime/IntlDateTimeFormat.cpp
+@@ -30,6 +30,9 @@
+ 
+ #include "ISO8601.h"
+ #include "IntlCache.h"
++#if USE(SUMMIT)
++#include "IntlLunisolarCalendar.h"
++#endif
+ #include "IntlObjectInlines.h"
+ #include "IntlPartObject.h"
+ #include "JSBoundFunction.h"
+@@ -98,6 +101,10 @@ static std::unique_ptr<UDateFormat, UDateFormatDeleter> openDateFormat(const ASC
+     if (U_FAILURE(status))
+         return nullptr;
+ 
++#if USE(SUMMIT)
++    Lunisolar::configureDateFormat(dateFormat);
++#endif
++
+     // Gregorian calendar should be used from the beginning of ECMAScript time.
+     // Failure here means unsupported calendar, and can safely be ignored.
+     UErrorCode calStatus = U_ZERO_ERROR;
+@@ -1762,6 +1769,9 @@ UDateIntervalFormat* IntlDateTimeFormat::createDateIntervalFormatIfNecessary(JSG
+         return nullptr;
+     }
+ 
++#if USE(SUMMIT)
++    Lunisolar::configureDateIntervalFormat(m_dateIntervalFormat.get());
++#endif
+     vm.heap.reportExtraMemoryAllocated(this, estimatedUDateIntervalFormatSize);
+ 
+     return m_dateIntervalFormat.get();
+@@ -1795,7 +1805,13 @@ static std::unique_ptr<UFormattedDateInterval, UFormattedDateIntervalDeleter> fo
+     // calendar change date does not affect on the formatted string.
+     //
+     // https://unicode-org.atlassian.net/browse/ICU-20705
++#if USE(SUMMIT)
++    // The default interval formatter creates a fresh ICU calendar and loses
++    // the lunar month data installed on the single-date formatter.
++    if (definitelyAfterGregorianCalendarChangeDate(startDate) && !Lunisolar::hasReferenceCalendar(dateFormat))
++#else
+     if (definitelyAfterGregorianCalendarChangeDate(startDate))
++#endif
+         udtitvfmt_formatToResult(&dateIntervalFormat, startDate, endDate, result.get(), &status);
+     else {
+         auto createCalendarForDate = [](const UCalendar* calendar, double date, UErrorCode& status) -> std::unique_ptr<UCalendar, ICUDeleter<ucal_close>> {
+@@ -2638,9 +2654,17 @@ IntlDateTimeFormat::createTemporalIntervalFormat(UDateFormat* tempFormat, Tempor
+         localeBuilder.append("-hc-"_s, hourCycleString(m_impl->m_hourCycle));
+     auto localeWithExt = makeASCIICString(localeBuilder.toString());
+ 
++#if USE(SUMMIT)
++    auto* format = udtitvfmt_open(localeWithExt.data(), tempSkeleton.span().data(), tempSkeleton.size(),
++        tzView.upconvertedCharacters(), tzView.length(), &status);
++    if (format && U_SUCCESS(status))
++        Lunisolar::configureDateIntervalFormat(format);
++    return std::unique_ptr<UDateIntervalFormat, UDateIntervalFormatDeleter>(format);
++#else
+     return std::unique_ptr<UDateIntervalFormat, UDateIntervalFormatDeleter>(
+         udtitvfmt_open(localeWithExt.data(), tempSkeleton.span().data(), tempSkeleton.size(),
+         tzView.upconvertedCharacters(), tzView.length(), &status));
++#endif
+ }
+ 
+ 
 diff --git a/Source/JavaScriptCore/runtime/IntlLocale.cpp b/Source/JavaScriptCore/runtime/IntlLocale.cpp
 index 71c1998a203fee812f945ef6637db181e6c62e9a..116fbd60fe0071203b5592ca946bf140a6aa501b 100644
 --- a/Source/JavaScriptCore/runtime/IntlLocale.cpp
@@ -1470,6 +1544,831 @@ index 0000000000000000000000000000000000000000..df9bd5d2cfd16a0352031bdb5f1404f3
 +}
 +
 +} // namespace JSC
++
++#endif
+diff --git a/Source/JavaScriptCore/runtime/IntlLunisolarCalendar.cpp b/Source/JavaScriptCore/runtime/IntlLunisolarCalendar.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..20f8f6e4d49182d7ea46c6a186ea1e72a62291fc
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/IntlLunisolarCalendar.cpp
+@@ -0,0 +1,281 @@
++#include "config.h"
++
++#if USE(SUMMIT)
++
++// This translation unit stays out of the prefix header and unified sources.
++#undef U_SHOW_CPLUSPLUS_API
++#define U_SHOW_CPLUSPLUS_API 1
++#undef U_SHOW_CPLUSPLUS_HEADER_API
++#define U_SHOW_CPLUSPLUS_HEADER_API 1
++#include <unicode/calendar.h>
++#include <unicode/dtitvfmt.h>
++#include <unicode/timezone.h>
++
++#include "IntlLunisolarCalendar.h"
++#include "IntlLunisolarYear.h"
++#include <algorithm>
++#include <memory>
++#include <span>
++#include <string_view>
++
++namespace JSC::Lunisolar {
++
++#if U_ICU_VERSION_MAJOR_NUM >= 78
++namespace {
++
++// Use one calendar for both Temporal's UTC calculations and ICU date
++// formatting. ICU continues to resolve time zones, times of day and weeks.
++// Keep its original calendar for dates outside the reference data.
++class TableCalendar final : public icu::Calendar {
++public:
++    TableCalendar(const Calendar& source, std::unique_ptr<Calendar> native, std::span<const Year> years)
++        : Calendar(source)
++        , m_native(std::move(native))
++        , m_years(years)
++    {
++        m_native->setTimeZone(*icu::TimeZone::getGMT());
++    }
++
++    TableCalendar* clone() const final
++    {
++        std::unique_ptr<Calendar> native { m_native->clone() };
++        return native ? new TableCalendar(*this, std::move(native), m_years) : nullptr;
++    }
++
++    static UClassID classID()
++    {
++        static char type;
++        return &type;
++    }
++
++    UClassID getDynamicClassID() const final { return classID(); }
++    const char* getType() const final { return m_native->getType(); }
++    UBool haveDefaultCentury() const final { return m_native->haveDefaultCentury(); }
++    UDate defaultCenturyStart() const final { return m_native->defaultCenturyStart(); }
++    int32_t defaultCenturyStartYear() const final { return m_native->defaultCenturyStartYear(); }
++
++    using Calendar::add;
++    void add(UCalendarDateFields field, int32_t amount, UErrorCode& status) final
++    {
++        if (U_FAILURE(status) || !amount)
++            return;
++        bool addYears = field == UCAL_EXTENDED_YEAR || field == UCAL_YEAR;
++        if (!addYears && field != UCAL_MONTH && field != UCAL_ORDINAL_MONTH) {
++            Calendar::add(field, amount, status);
++            return;
++        }
++
++        auto day = get(UCAL_DAY_OF_MONTH, status);
++        int64_t index = static_cast<int64_t>(get(UCAL_EXTENDED_YEAR, status)) - firstYear;
++        int64_t ordinal = get(UCAL_ORDINAL_MONTH, status);
++        if (U_FAILURE(status))
++            return;
++        auto count = static_cast<int64_t>(m_years.size());
++        if (addYears) {
++            // Resolve the month before setting a day. Asking ICU to change
++            // the year first can normalize day 30 into the following year.
++            index += amount;
++            if (index >= 0 && index < count) {
++                auto month = get(UCAL_MONTH, status);
++                auto leap = get(UCAL_IS_LEAP_MONTH, status);
++                if (U_FAILURE(status))
++                    return;
++                ordinal = ordinalForMonth(m_years[index], month, leap);
++            }
++        } else if (index >= 0 && index < count) {
++            // Month arithmetic counts the repeated month as a separate step.
++            ordinal += amount;
++            while (index < count && ordinal >= monthCount(m_years[index]))
++                ordinal -= monthCount(m_years[index++]);
++            while (index > 0 && ordinal < 0)
++                ordinal += monthCount(m_years[--index]);
++        }
++        if (index >= 0 && index < count && ordinal >= 0) {
++            auto& year = m_years[index];
++            auto month = static_cast<int>(ordinal);
++            set(UCAL_JULIAN_DAY, monthStart(year, month) + std::min(day, monthLength(year, month)) - 1);
++            // Temporal can set month and day immediately after adding a
++            // year. Resolve the Julian day before those fields supersede it.
++            complete(status);
++            return;
++        }
++
++        // Cross the edge of the table at mid-month, never on a disputed
++        // boundary. Restore the day of month in the destination calendar.
++        auto middle = get(UCAL_JULIAN_DAY, status) - day + 15;
++        m_native->clear();
++        m_native->set(UCAL_JULIAN_DAY, middle);
++        m_native->add(field, amount, status);
++        auto target = m_native->get(UCAL_JULIAN_DAY, status);
++        if (U_FAILURE(status))
++            return;
++        set(UCAL_JULIAN_DAY, target);
++        auto targetDay = get(UCAL_DAY_OF_MONTH, status);
++        auto maximum = getActualMaximum(UCAL_DAY_OF_MONTH, status);
++        if (U_SUCCESS(status)) {
++            set(UCAL_JULIAN_DAY, target - targetDay + std::min(day, maximum));
++            complete(status);
++        }
++    }
++
++    using Calendar::getActualMaximum;
++    int32_t getActualMaximum(UCalendarDateFields field, UErrorCode& status) const final
++    {
++        if (field != UCAL_DAY_OF_MONTH && field != UCAL_DAY_OF_YEAR)
++            return Calendar::getActualMaximum(field, status);
++        auto year = get(UCAL_EXTENDED_YEAR, status);
++        if (U_FAILURE(status))
++            return 0;
++        if (auto* record = yearRecord(year)) {
++            if (field == UCAL_DAY_OF_YEAR)
++                return monthStart(*record, monthCount(*record)) - record->start;
++            return monthLength(*record, get(UCAL_ORDINAL_MONTH, status));
++        }
++        m_native->clear();
++        m_native->set(UCAL_JULIAN_DAY, get(UCAL_JULIAN_DAY, status));
++        // ICU's limit query changes day-of-year or day-of-month first.
++        // Materialize the Julian day so that it operates on the right year.
++        m_native->get(UCAL_EXTENDED_YEAR, status);
++        return m_native->getActualMaximum(field, status);
++    }
++
++private:
++    const Year* yearRecord(int32_t year) const
++    {
++        auto index = static_cast<int64_t>(year) - firstYear;
++        if (index < 0 || index >= static_cast<int64_t>(m_years.size()))
++            return nullptr;
++        return &m_years[index];
++    }
++
++    void handleComputeFields(int32_t julianDay, UErrorCode& status) final
++    {
++        auto fields = fieldsForDay(m_years, julianDay);
++        if (!fields) {
++            m_native->clear();
++            m_native->set(UCAL_JULIAN_DAY, julianDay);
++            for (auto field : { UCAL_EXTENDED_YEAR, UCAL_ERA, UCAL_YEAR, UCAL_MONTH, UCAL_ORDINAL_MONTH, UCAL_IS_LEAP_MONTH, UCAL_DAY_OF_MONTH, UCAL_DAY_OF_YEAR })
++                internalSet(field, m_native->get(field, status));
++            return;
++        }
++
++        auto& record = m_years[fields->year - firstYear];
++        auto [year, ordinal, day] = *fields;
++        // The sexagenary cycle starts in year -2636. ICU 78 uses the
++        // related Gregorian year for UCAL_EXTENDED_YEAR in both calendars.
++        int cycle = year + 2636;
++        internalSet(UCAL_EXTENDED_YEAR, year);
++        internalSet(UCAL_ERA, cycle / 60 + 1);
++        internalSet(UCAL_YEAR, cycle % 60 + 1);
++        internalSet(UCAL_ORDINAL_MONTH, ordinal);
++        internalSet(UCAL_MONTH, monthForOrdinal(record, ordinal));
++        internalSet(UCAL_IS_LEAP_MONTH, isLeapMonth(record, ordinal));
++        internalSet(UCAL_DAY_OF_MONTH, day);
++        internalSet(UCAL_DAY_OF_YEAR, julianDay - record.start + 1);
++    }
++
++    int32_t handleGetExtendedYear(UErrorCode&) final
++    {
++        return internalGet(UCAL_EXTENDED_YEAR, 1970);
++    }
++
++    int64_t handleComputeMonthStart(int32_t year, int32_t month, UBool useMonth, UErrorCode& status) const final
++    {
++        bool leap = useMonth && internalGet(UCAL_IS_LEAP_MONTH);
++        if (auto* record = yearRecord(year); record && month >= 0 && month < 12)
++            return monthStart(*record, ordinalForMonth(*record, month, leap)) - 1;
++        m_native->clear();
++        m_native->set(UCAL_EXTENDED_YEAR, year);
++        m_native->set(UCAL_MONTH, month);
++        m_native->set(UCAL_IS_LEAP_MONTH, leap);
++        m_native->set(UCAL_DAY_OF_MONTH, 1);
++        return static_cast<int64_t>(m_native->get(UCAL_JULIAN_DAY, status)) - 1;
++    }
++
++    int32_t handleGetMonthLength(int32_t year, int32_t month, UErrorCode& status) const final
++    {
++        if (auto* record = yearRecord(year); record && month >= 0 && month < 12)
++            return monthLength(*record, ordinalForMonth(*record, month, internalGet(UCAL_IS_LEAP_MONTH)));
++        handleComputeMonthStart(year, month, true, status);
++        return m_native->getActualMaximum(UCAL_DAY_OF_MONTH, status);
++    }
++
++    int32_t handleGetLimit(UCalendarDateFields field, ELimitType limit) const final
++    {
++        switch (limit) {
++        case UCAL_LIMIT_MINIMUM:
++            return m_native->getMinimum(field);
++        case UCAL_LIMIT_GREATEST_MINIMUM:
++            return m_native->getGreatestMinimum(field);
++        case UCAL_LIMIT_LEAST_MAXIMUM:
++            return m_native->getLeastMaximum(field);
++        case UCAL_LIMIT_MAXIMUM:
++            return m_native->getMaximum(field);
++        default:
++            return 0;
++        }
++    }
++
++    std::unique_ptr<Calendar> m_native;
++    std::span<const Year> m_years;
++};
++
++} // namespace
++#endif
++
++UCalendar* createCalendar(const UCalendar* source)
++{
++#if U_ICU_VERSION_MAJOR_NUM >= 78
++    if (!source)
++        return nullptr;
++    UErrorCode status = U_ZERO_ERROR;
++    auto* name = ucal_getType(source, &status);
++    if (U_FAILURE(status) || !name)
++        return nullptr;
++    std::string_view type { name };
++    if (type != "chinese" && type != "dangi")
++        return nullptr;
++    // ICU's ucal API owns Calendar instances through opaque UCalendar handles.
++    auto& original = *reinterpret_cast<const icu::Calendar*>(source);
++    std::unique_ptr<icu::Calendar> copy { original.clone() };
++    if (copy)
++        return reinterpret_cast<UCalendar*>(new TableCalendar(original, std::move(copy), type == "chinese" ? chinese : dangi));
++#else
++    (void)source;
++#endif
++    return nullptr;
++}
++
++bool hasReferenceCalendar(const UDateFormat& format)
++{
++#if U_ICU_VERSION_MAJOR_NUM >= 78
++    auto* calendar = reinterpret_cast<const icu::Calendar*>(udat_getCalendar(&format));
++    return calendar && calendar->getDynamicClassID() == TableCalendar::classID();
++#else
++    (void)format;
++    return false;
++#endif
++}
++
++void configureDateFormat(UDateFormat* format)
++{
++    auto* calendar = createCalendar(udat_getCalendar(format));
++    if (calendar) {
++        udat_setCalendar(format, calendar);
++        ucal_close(calendar);
++    }
++}
++
++void configureDateIntervalFormat(UDateIntervalFormat* format)
++{
++    // ICU converts both endpoints back to the internal formatter's calendar
++    // if their concrete types differ. Set up that formatter once, while the
++    // new interval formatter is still exclusively owned by the constructor.
++    auto* interval = reinterpret_cast<icu::DateIntervalFormat*>(format);
++    if (auto* formatter = const_cast<icu::DateFormat*>(interval->getDateFormat()))
++        configureDateFormat(reinterpret_cast<UDateFormat*>(formatter));
++}
++
++} // namespace JSC::Lunisolar
++
++#endif
+diff --git a/Source/JavaScriptCore/runtime/IntlLunisolarCalendar.h b/Source/JavaScriptCore/runtime/IntlLunisolarCalendar.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf44732614ce1986a1b62576129b68a3cb6b90e6
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/IntlLunisolarCalendar.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++#if USE(SUMMIT)
++#include <unicode/ucal.h>
++#include <unicode/udat.h>
++#include <unicode/udateintervalformat.h>
++
++namespace JSC::Lunisolar {
++
++// The caller owns the replacement. A null result keeps the original calendar.
++UCalendar* createCalendar(const UCalendar*);
++void configureDateFormat(UDateFormat*);
++void configureDateIntervalFormat(UDateIntervalFormat*);
++bool hasReferenceCalendar(const UDateFormat&);
++
++} // namespace JSC::Lunisolar
++#endif
+diff --git a/Source/JavaScriptCore/runtime/IntlLunisolarData.h b/Source/JavaScriptCore/runtime/IntlLunisolarData.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..cdb740df19a4167d1f4d7aca1c95552389760cdd
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/IntlLunisolarData.h
+@@ -0,0 +1,431 @@
++// Generated by tools/calendar-data from ICU4X icu_calendar 2.4.0.
++// See tools/calendar-data/LICENSE for the Unicode license.
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <array>
++#include <cstdint>
++
++namespace JSC::Lunisolar {
++
++inline constexpr int32_t firstYear = 1900;
++
++struct Year {
++    int32_t start; // Julian day of the first day of the year.
++    uint16_t longMonths; // One bit per ordinal month, set for 30 days.
++    uint8_t leapMonth; // Number of the repeated month, or zero.
++};
++
++inline constexpr std::array<Year, 201> chinese {{
++    { 2415051, 0x16d2, 8 }, // 1900
++    { 2415435, 0x0752, 0 }, // 1901
++    { 2415789, 0x0ea5, 0 }, // 1902
++    { 2416144, 0x164a, 5 }, // 1903
++    { 2416527, 0x064b, 0 }, // 1904
++    { 2416881, 0x0a9b, 0 }, // 1905
++    { 2417236, 0x1556, 4 }, // 1906
++    { 2417620, 0x056a, 0 }, // 1907
++    { 2417974, 0x0b59, 0 }, // 1908
++    { 2418329, 0x1752, 2 }, // 1909
++    { 2418713, 0x0752, 0 }, // 1910
++    { 2419067, 0x1b25, 6 }, // 1911
++    { 2419451, 0x0b25, 0 }, // 1912
++    { 2419805, 0x0a4b, 0 }, // 1913
++    { 2420159, 0x14ab, 5 }, // 1914
++    { 2420543, 0x02ad, 0 }, // 1915
++    { 2420897, 0x056b, 0 }, // 1916
++    { 2421252, 0x0b69, 2 }, // 1917
++    { 2421636, 0x0da9, 0 }, // 1918
++    { 2421991, 0x1d92, 7 }, // 1919
++    { 2422375, 0x0e92, 0 }, // 1920
++    { 2422729, 0x0d25, 0 }, // 1921
++    { 2423083, 0x1a4d, 5 }, // 1922
++    { 2423467, 0x0a56, 0 }, // 1923
++    { 2423821, 0x02b6, 0 }, // 1924
++    { 2424175, 0x15b5, 4 }, // 1925
++    { 2424560, 0x06d4, 0 }, // 1926
++    { 2424914, 0x0ea9, 0 }, // 1927
++    { 2425269, 0x1e92, 2 }, // 1928
++    { 2425653, 0x0e92, 0 }, // 1929
++    { 2426007, 0x0d26, 6 }, // 1930
++    { 2426390, 0x052b, 0 }, // 1931
++    { 2426744, 0x0a57, 0 }, // 1932
++    { 2427099, 0x12b6, 5 }, // 1933
++    { 2427483, 0x0b5a, 0 }, // 1934
++    { 2427838, 0x06d4, 0 }, // 1935
++    { 2428192, 0x0ec9, 3 }, // 1936
++    { 2428576, 0x0749, 0 }, // 1937
++    { 2428930, 0x1693, 7 }, // 1938
++    { 2429314, 0x0a93, 0 }, // 1939
++    { 2429668, 0x052b, 0 }, // 1940
++    { 2430022, 0x0a5b, 6 }, // 1941
++    { 2430406, 0x0aad, 0 }, // 1942
++    { 2430761, 0x056a, 0 }, // 1943
++    { 2431115, 0x1b55, 4 }, // 1944
++    { 2431500, 0x0ba4, 0 }, // 1945
++    { 2431854, 0x0b49, 0 }, // 1946
++    { 2432208, 0x1a93, 2 }, // 1947
++    { 2432592, 0x0a95, 0 }, // 1948
++    { 2432946, 0x152d, 7 }, // 1949
++    { 2433330, 0x0536, 0 }, // 1950
++    { 2433684, 0x0aad, 0 }, // 1951
++    { 2434039, 0x15aa, 5 }, // 1952
++    { 2434423, 0x05b2, 0 }, // 1953
++    { 2434777, 0x0da5, 0 }, // 1954
++    { 2435132, 0x1d4a, 3 }, // 1955
++    { 2435516, 0x0d4a, 0 }, // 1956
++    { 2435870, 0x0a95, 8 }, // 1957
++    { 2436253, 0x0a97, 0 }, // 1958
++    { 2436608, 0x0556, 0 }, // 1959
++    { 2436962, 0x0ab5, 6 }, // 1960
++    { 2437346, 0x0ad5, 0 }, // 1961
++    { 2437701, 0x06d2, 0 }, // 1962
++    { 2438055, 0x0ea5, 4 }, // 1963
++    { 2438439, 0x0ea5, 0 }, // 1964
++    { 2438794, 0x064a, 0 }, // 1965
++    { 2439147, 0x0c97, 3 }, // 1966
++    { 2439531, 0x0a9b, 0 }, // 1967
++    { 2439886, 0x155a, 7 }, // 1968
++    { 2440270, 0x056a, 0 }, // 1969
++    { 2440624, 0x0b69, 0 }, // 1970
++    { 2440979, 0x1752, 5 }, // 1971
++    { 2441363, 0x0b52, 0 }, // 1972
++    { 2441717, 0x0b25, 0 }, // 1973
++    { 2442071, 0x164b, 4 }, // 1974
++    { 2442455, 0x0a4b, 0 }, // 1975
++    { 2442809, 0x14ab, 8 }, // 1976
++    { 2443193, 0x02ad, 0 }, // 1977
++    { 2443547, 0x056d, 0 }, // 1978
++    { 2443902, 0x0b69, 6 }, // 1979
++    { 2444286, 0x0da9, 0 }, // 1980
++    { 2444641, 0x0d92, 0 }, // 1981
++    { 2444995, 0x1d25, 4 }, // 1982
++    { 2445379, 0x0d25, 0 }, // 1983
++    { 2445733, 0x1a4d, 10 }, // 1984
++    { 2446117, 0x0a56, 0 }, // 1985
++    { 2446471, 0x02b6, 0 }, // 1986
++    { 2446825, 0x05b5, 6 }, // 1987
++    { 2447209, 0x06d5, 0 }, // 1988
++    { 2447564, 0x0ea9, 0 }, // 1989
++    { 2447919, 0x1e92, 5 }, // 1990
++    { 2448303, 0x0e92, 0 }, // 1991
++    { 2448657, 0x0d26, 0 }, // 1992
++    { 2449011, 0x0a56, 3 }, // 1993
++    { 2449394, 0x0a57, 0 }, // 1994
++    { 2449749, 0x14d6, 8 }, // 1995
++    { 2450133, 0x035a, 0 }, // 1996
++    { 2450487, 0x06d5, 0 }, // 1997
++    { 2450842, 0x16c9, 5 }, // 1998
++    { 2451226, 0x0749, 0 }, // 1999
++    { 2451580, 0x0693, 0 }, // 2000
++    { 2451934, 0x152b, 4 }, // 2001
++    { 2452318, 0x052b, 0 }, // 2002
++    { 2452672, 0x0a5b, 0 }, // 2003
++    { 2453027, 0x155a, 2 }, // 2004
++    { 2453411, 0x056a, 0 }, // 2005
++    { 2453765, 0x1b55, 7 }, // 2006
++    { 2454150, 0x0ba4, 0 }, // 2007
++    { 2454504, 0x0b49, 0 }, // 2008
++    { 2454858, 0x1a93, 5 }, // 2009
++    { 2455242, 0x0a95, 0 }, // 2010
++    { 2455596, 0x052d, 0 }, // 2011
++    { 2455950, 0x0aad, 4 }, // 2012
++    { 2456334, 0x0ab5, 0 }, // 2013
++    { 2456689, 0x15aa, 9 }, // 2014
++    { 2457073, 0x05d2, 0 }, // 2015
++    { 2457427, 0x0da5, 0 }, // 2016
++    { 2457782, 0x1d4a, 6 }, // 2017
++    { 2458166, 0x0d4a, 0 }, // 2018
++    { 2458520, 0x0c95, 0 }, // 2019
++    { 2458874, 0x152e, 4 }, // 2020
++    { 2459258, 0x0556, 0 }, // 2021
++    { 2459612, 0x0ab5, 0 }, // 2022
++    { 2459967, 0x15b2, 2 }, // 2023
++    { 2460351, 0x06d2, 0 }, // 2024
++    { 2460705, 0x0ea5, 6 }, // 2025
++    { 2461089, 0x0725, 0 }, // 2026
++    { 2461443, 0x064b, 0 }, // 2027
++    { 2461797, 0x0c97, 5 }, // 2028
++    { 2462181, 0x0cab, 0 }, // 2029
++    { 2462536, 0x055a, 0 }, // 2030
++    { 2462890, 0x0ad6, 3 }, // 2031
++    { 2463274, 0x0b69, 0 }, // 2032
++    { 2463629, 0x1752, 11 }, // 2033
++    { 2464013, 0x0b52, 0 }, // 2034
++    { 2464367, 0x0b25, 0 }, // 2035
++    { 2464721, 0x1a4b, 6 }, // 2036
++    { 2465105, 0x0a4b, 0 }, // 2037
++    { 2465459, 0x04ab, 0 }, // 2038
++    { 2465813, 0x055b, 5 }, // 2039
++    { 2466197, 0x05ad, 0 }, // 2040
++    { 2466552, 0x0b6a, 0 }, // 2041
++    { 2466907, 0x1b52, 2 }, // 2042
++    { 2467291, 0x0d92, 0 }, // 2043
++    { 2467645, 0x1d25, 7 }, // 2044
++    { 2468029, 0x0d25, 0 }, // 2045
++    { 2468383, 0x0a55, 0 }, // 2046
++    { 2468737, 0x14ad, 5 }, // 2047
++    { 2469121, 0x04b6, 0 }, // 2048
++    { 2469475, 0x05b5, 0 }, // 2049
++    { 2469830, 0x0daa, 3 }, // 2050
++    { 2470214, 0x0ec9, 0 }, // 2051
++    { 2470569, 0x1e92, 8 }, // 2052
++    { 2470953, 0x0e92, 0 }, // 2053
++    { 2471307, 0x0d26, 0 }, // 2054
++    { 2471661, 0x0a56, 6 }, // 2055
++    { 2472044, 0x0a57, 0 }, // 2056
++    { 2472399, 0x0556, 0 }, // 2057
++    { 2472753, 0x06d5, 4 }, // 2058
++    { 2473137, 0x0755, 0 }, // 2059
++    { 2473492, 0x0749, 0 }, // 2060
++    { 2473846, 0x0e93, 3 }, // 2061
++    { 2474230, 0x0693, 0 }, // 2062
++    { 2474584, 0x152b, 7 }, // 2063
++    { 2474968, 0x052b, 0 }, // 2064
++    { 2475322, 0x0a5b, 0 }, // 2065
++    { 2475677, 0x155a, 5 }, // 2066
++    { 2476061, 0x056a, 0 }, // 2067
++    { 2476415, 0x0b65, 0 }, // 2068
++    { 2476770, 0x174a, 4 }, // 2069
++    { 2477154, 0x0b4a, 0 }, // 2070
++    { 2477508, 0x1a95, 8 }, // 2071
++    { 2477892, 0x0a95, 0 }, // 2072
++    { 2478246, 0x052d, 0 }, // 2073
++    { 2478600, 0x0aad, 6 }, // 2074
++    { 2478984, 0x0ab5, 0 }, // 2075
++    { 2479339, 0x05aa, 0 }, // 2076
++    { 2479693, 0x0ba5, 4 }, // 2077
++    { 2480077, 0x0da5, 0 }, // 2078
++    { 2480432, 0x0d4a, 0 }, // 2079
++    { 2480786, 0x1c95, 3 }, // 2080
++    { 2481170, 0x0c96, 0 }, // 2081
++    { 2481524, 0x194e, 7 }, // 2082
++    { 2481908, 0x0556, 0 }, // 2083
++    { 2482262, 0x0ab5, 0 }, // 2084
++    { 2482617, 0x15b2, 5 }, // 2085
++    { 2483001, 0x06d2, 0 }, // 2086
++    { 2483355, 0x0ea5, 0 }, // 2087
++    { 2483710, 0x0e4a, 4 }, // 2088
++    { 2484093, 0x068b, 0 }, // 2089
++    { 2484447, 0x0c97, 8 }, // 2090
++    { 2484831, 0x04ab, 0 }, // 2091
++    { 2485185, 0x055b, 0 }, // 2092
++    { 2485540, 0x0ad6, 6 }, // 2093
++    { 2485924, 0x0b6a, 0 }, // 2094
++    { 2486279, 0x0752, 0 }, // 2095
++    { 2486633, 0x1725, 4 }, // 2096
++    { 2487017, 0x0b45, 0 }, // 2097
++    { 2487371, 0x0a8b, 0 }, // 2098
++    { 2487725, 0x149b, 2 }, // 2099
++    { 2488109, 0x04ab, 0 }, // 2100
++}};
++
++inline constexpr std::array<Year, 201> dangi {{
++    { 2415051, 0x16d2, 8 }, // 1900
++    { 2415435, 0x0752, 0 }, // 1901
++    { 2415789, 0x0ea5, 0 }, // 1902
++    { 2416144, 0x164a, 5 }, // 1903
++    { 2416527, 0x064b, 0 }, // 1904
++    { 2416881, 0x0a9b, 0 }, // 1905
++    { 2417236, 0x1556, 4 }, // 1906
++    { 2417620, 0x056a, 0 }, // 1907
++    { 2417974, 0x0b59, 0 }, // 1908
++    { 2418329, 0x1752, 2 }, // 1909
++    { 2418713, 0x0752, 0 }, // 1910
++    { 2419067, 0x1b25, 6 }, // 1911
++    { 2419451, 0x0b25, 0 }, // 1912
++    { 2419805, 0x0a4b, 0 }, // 1913
++    { 2420159, 0x129b, 5 }, // 1914
++    { 2420543, 0x0aad, 0 }, // 1915
++    { 2420898, 0x056a, 0 }, // 1916
++    { 2421252, 0x0b69, 2 }, // 1917
++    { 2421636, 0x0ba9, 0 }, // 1918
++    { 2421991, 0x1b52, 7 }, // 1919
++    { 2422375, 0x0d92, 0 }, // 1920
++    { 2422729, 0x0d25, 0 }, // 1921
++    { 2423083, 0x1a4d, 5 }, // 1922
++    { 2423467, 0x0956, 0 }, // 1923
++    { 2423821, 0x02b5, 0 }, // 1924
++    { 2424175, 0x15ad, 4 }, // 1925
++    { 2424560, 0x06d4, 0 }, // 1926
++    { 2424914, 0x0da9, 0 }, // 1927
++    { 2425269, 0x1d92, 2 }, // 1928
++    { 2425653, 0x0e92, 0 }, // 1929
++    { 2426007, 0x0d26, 6 }, // 1930
++    { 2426390, 0x0527, 0 }, // 1931
++    { 2426744, 0x0a57, 0 }, // 1932
++    { 2427099, 0x12b6, 5 }, // 1933
++    { 2427483, 0x0ada, 0 }, // 1934
++    { 2427838, 0x06d4, 0 }, // 1935
++    { 2428192, 0x0ea9, 3 }, // 1936
++    { 2428576, 0x0749, 0 }, // 1937
++    { 2428930, 0x1693, 7 }, // 1938
++    { 2429314, 0x0a93, 0 }, // 1939
++    { 2429668, 0x052b, 0 }, // 1940
++    { 2430022, 0x0a5b, 6 }, // 1941
++    { 2430406, 0x096d, 0 }, // 1942
++    { 2430761, 0x0b6a, 0 }, // 1943
++    { 2431116, 0x1b54, 4 }, // 1944
++    { 2431500, 0x0ba4, 0 }, // 1945
++    { 2431854, 0x0b49, 0 }, // 1946
++    { 2432208, 0x1a93, 2 }, // 1947
++    { 2432592, 0x0a95, 0 }, // 1948
++    { 2432946, 0x152b, 7 }, // 1949
++    { 2433330, 0x052d, 0 }, // 1950
++    { 2433684, 0x0aad, 0 }, // 1951
++    { 2434039, 0x156a, 5 }, // 1952
++    { 2434423, 0x0db2, 0 }, // 1953
++    { 2434778, 0x0da4, 0 }, // 1954
++    { 2435132, 0x1d49, 3 }, // 1955
++    { 2435516, 0x0d4a, 0 }, // 1956
++    { 2435870, 0x1a95, 8 }, // 1957
++    { 2436254, 0x0a96, 0 }, // 1958
++    { 2436608, 0x0556, 0 }, // 1959
++    { 2436962, 0x0ab5, 6 }, // 1960
++    { 2437346, 0x0ad5, 0 }, // 1961
++    { 2437701, 0x06d2, 0 }, // 1962
++    { 2438055, 0x0ea5, 4 }, // 1963
++    { 2438439, 0x0ea5, 0 }, // 1964
++    { 2438794, 0x0e4a, 0 }, // 1965
++    { 2439148, 0x0c96, 3 }, // 1966
++    { 2439531, 0x0a9b, 0 }, // 1967
++    { 2439886, 0x1556, 7 }, // 1968
++    { 2440270, 0x056a, 0 }, // 1969
++    { 2440624, 0x0b59, 0 }, // 1970
++    { 2440979, 0x1752, 5 }, // 1971
++    { 2441363, 0x0752, 0 }, // 1972
++    { 2441717, 0x0725, 0 }, // 1973
++    { 2442071, 0x164b, 4 }, // 1974
++    { 2442455, 0x0a4b, 0 }, // 1975
++    { 2442809, 0x12ab, 8 }, // 1976
++    { 2443193, 0x02ad, 0 }, // 1977
++    { 2443547, 0x056b, 0 }, // 1978
++    { 2443902, 0x0b69, 6 }, // 1979
++    { 2444286, 0x0da9, 0 }, // 1980
++    { 2444641, 0x0d92, 0 }, // 1981
++    { 2444995, 0x1b25, 4 }, // 1982
++    { 2445379, 0x0d25, 0 }, // 1983
++    { 2445733, 0x1a4d, 10 }, // 1984
++    { 2446117, 0x0a56, 0 }, // 1985
++    { 2446471, 0x02b6, 0 }, // 1986
++    { 2446825, 0x15ad, 6 }, // 1987
++    { 2447210, 0x06d4, 0 }, // 1988
++    { 2447564, 0x0da9, 0 }, // 1989
++    { 2447919, 0x1d92, 5 }, // 1990
++    { 2448303, 0x0e92, 0 }, // 1991
++    { 2448657, 0x0d26, 0 }, // 1992
++    { 2449011, 0x0a56, 3 }, // 1993
++    { 2449394, 0x0a57, 0 }, // 1994
++    { 2449749, 0x12b6, 8 }, // 1995
++    { 2450133, 0x0b5a, 0 }, // 1996
++    { 2450488, 0x06d4, 0 }, // 1997
++    { 2450842, 0x0ec9, 5 }, // 1998
++    { 2451226, 0x0749, 0 }, // 1999
++    { 2451580, 0x0693, 0 }, // 2000
++    { 2451934, 0x1527, 4 }, // 2001
++    { 2452318, 0x052b, 0 }, // 2002
++    { 2452672, 0x0a5b, 0 }, // 2003
++    { 2453027, 0x155a, 2 }, // 2004
++    { 2453411, 0x036a, 0 }, // 2005
++    { 2453765, 0x1b55, 7 }, // 2006
++    { 2454150, 0x0ba4, 0 }, // 2007
++    { 2454504, 0x0b49, 0 }, // 2008
++    { 2454858, 0x1a93, 5 }, // 2009
++    { 2455242, 0x0a95, 0 }, // 2010
++    { 2455596, 0x052d, 0 }, // 2011
++    { 2455950, 0x0a5d, 3 }, // 2012
++    { 2456334, 0x0aad, 0 }, // 2013
++    { 2456689, 0x15aa, 9 }, // 2014
++    { 2457073, 0x05d2, 0 }, // 2015
++    { 2457427, 0x0da5, 0 }, // 2016
++    { 2457782, 0x1d4a, 5 }, // 2017
++    { 2458166, 0x0d4a, 0 }, // 2018
++    { 2458520, 0x0a95, 0 }, // 2019
++    { 2458874, 0x152d, 4 }, // 2020
++    { 2459258, 0x0556, 0 }, // 2021
++    { 2459612, 0x0ab5, 0 }, // 2022
++    { 2459967, 0x15aa, 2 }, // 2023
++    { 2460351, 0x06d2, 0 }, // 2024
++    { 2460705, 0x0ea5, 6 }, // 2025
++    { 2461089, 0x0ea5, 0 }, // 2026
++    { 2461444, 0x0e4a, 0 }, // 2027
++    { 2461798, 0x0c96, 5 }, // 2028
++    { 2462181, 0x0c9b, 0 }, // 2029
++    { 2462536, 0x055a, 0 }, // 2030
++    { 2462890, 0x0ad5, 3 }, // 2031
++    { 2463274, 0x0b69, 0 }, // 2032
++    { 2463629, 0x1752, 11 }, // 2033
++    { 2464013, 0x0752, 0 }, // 2034
++    { 2464367, 0x0b25, 0 }, // 2035
++    { 2464721, 0x164b, 6 }, // 2036
++    { 2465105, 0x0a4b, 0 }, // 2037
++    { 2465459, 0x04ab, 0 }, // 2038
++    { 2465813, 0x055b, 5 }, // 2039
++    { 2466197, 0x056d, 0 }, // 2040
++    { 2466552, 0x0b69, 0 }, // 2041
++    { 2466907, 0x1b52, 2 }, // 2042
++    { 2467291, 0x0d92, 0 }, // 2043
++    { 2467645, 0x1d25, 7 }, // 2044
++    { 2468029, 0x0d25, 0 }, // 2045
++    { 2468383, 0x0a4d, 0 }, // 2046
++    { 2468737, 0x14ad, 5 }, // 2047
++    { 2469121, 0x02b6, 0 }, // 2048
++    { 2469475, 0x05b5, 0 }, // 2049
++    { 2469830, 0x0da9, 3 }, // 2050
++    { 2470214, 0x0ea9, 0 }, // 2051
++    { 2470569, 0x1d92, 8 }, // 2052
++    { 2470953, 0x0e92, 0 }, // 2053
++    { 2471307, 0x0d26, 0 }, // 2054
++    { 2471661, 0x0a56, 6 }, // 2055
++    { 2472044, 0x0a57, 0 }, // 2056
++    { 2472399, 0x04d6, 0 }, // 2057
++    { 2472753, 0x06b5, 4 }, // 2058
++    { 2473137, 0x06d5, 0 }, // 2059
++    { 2473492, 0x0ec9, 0 }, // 2060
++    { 2473847, 0x0e92, 3 }, // 2061
++    { 2474230, 0x0693, 0 }, // 2062
++    { 2474584, 0x152b, 7 }, // 2063
++    { 2474968, 0x052b, 0 }, // 2064
++    { 2475322, 0x0a5b, 0 }, // 2065
++    { 2475677, 0x155a, 5 }, // 2066
++    { 2476061, 0x056a, 0 }, // 2067
++    { 2476415, 0x0b55, 0 }, // 2068
++    { 2476770, 0x1749, 4 }, // 2069
++    { 2477154, 0x0b49, 0 }, // 2070
++    { 2477508, 0x1a93, 8 }, // 2071
++    { 2477892, 0x0a95, 0 }, // 2072
++    { 2478246, 0x052d, 0 }, // 2073
++    { 2478600, 0x0aad, 6 }, // 2074
++    { 2478984, 0x0ab5, 0 }, // 2075
++    { 2479339, 0x05aa, 0 }, // 2076
++    { 2479693, 0x0ba5, 4 }, // 2077
++    { 2480077, 0x0da5, 0 }, // 2078
++    { 2480432, 0x0d4a, 0 }, // 2079
++    { 2480786, 0x1a95, 3 }, // 2080
++    { 2481170, 0x0c95, 0 }, // 2081
++    { 2481524, 0x152e, 7 }, // 2082
++    { 2481908, 0x0556, 0 }, // 2083
++    { 2482262, 0x0ab5, 0 }, // 2084
++    { 2482617, 0x15b2, 5 }, // 2085
++    { 2483001, 0x06d2, 0 }, // 2086
++    { 2483355, 0x0ea5, 0 }, // 2087
++    { 2483710, 0x1e4a, 4 }, // 2088
++    { 2484094, 0x064a, 0 }, // 2089
++    { 2484447, 0x0c97, 8 }, // 2090
++    { 2484831, 0x0cab, 0 }, // 2091
++    { 2485186, 0x055a, 0 }, // 2092
++    { 2485540, 0x0ad5, 6 }, // 2093
++    { 2485924, 0x0b69, 0 }, // 2094
++    { 2486279, 0x0752, 0 }, // 2095
++    { 2486633, 0x16a5, 4 }, // 2096
++    { 2487017, 0x0b25, 0 }, // 2097
++    { 2487371, 0x064b, 0 }, // 2098
++    { 2487725, 0x1497, 3 }, // 2099
++    { 2488109, 0x04ab, 0 }, // 2100
++}};
++
++} // namespace JSC::Lunisolar
++
++#endif
+diff --git a/Source/JavaScriptCore/runtime/IntlLunisolarYear.h b/Source/JavaScriptCore/runtime/IntlLunisolarYear.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0b0b3cce6ef933dd2b9c9fc359377c526b36b95
+--- /dev/null
++++ b/Source/JavaScriptCore/runtime/IntlLunisolarYear.h
+@@ -0,0 +1,72 @@
++#pragma once
++
++#if USE(SUMMIT)
++
++#include "IntlLunisolarData.h"
++#include <algorithm>
++#include <bit>
++#include <optional>
++#include <span>
++
++namespace JSC::Lunisolar {
++
++constexpr int monthCount(const Year& year)
++{
++    return year.leapMonth ? 13 : 12;
++}
++
++constexpr int monthStart(const Year& year, int ordinal)
++{
++    // Ordinals here are zero-based. A set bit extends a 29-day month by a day.
++    unsigned mask = (1u << ordinal) - 1;
++    return year.start + 29 * ordinal + std::popcount(year.longMonths & mask);
++}
++
++constexpr int monthLength(const Year& year, int ordinal)
++{
++    return 29 + ((year.longMonths >> ordinal) & 1);
++}
++
++constexpr int ordinalForMonth(const Year& year, int month, bool leap)
++{
++    if (year.leapMonth && (month >= year.leapMonth || (leap && month + 1 == year.leapMonth)))
++        return month + 1;
++    return month;
++}
++
++constexpr int monthForOrdinal(const Year& year, int ordinal)
++{
++    return ordinal - (year.leapMonth && ordinal >= year.leapMonth);
++}
++
++constexpr bool isLeapMonth(const Year& year, int ordinal)
++{
++    return year.leapMonth && ordinal == year.leapMonth;
++}
++
++struct Fields {
++    int year;
++    int ordinal;
++    int day;
++};
++
++inline std::optional<Fields> fieldsForDay(std::span<const Year> years, int32_t julianDay)
++{
++    auto found = std::ranges::upper_bound(years, julianDay, { }, &Year::start);
++    if (found == years.begin())
++        return std::nullopt;
++
++    auto& record = *--found;
++    int day = julianDay - record.start;
++    for (int ordinal = 0; ordinal < monthCount(record); ++ordinal) {
++        int length = monthLength(record, ordinal);
++        if (day < length)
++            return Fields { firstYear + static_cast<int>(found - years.begin()), ordinal, day + 1 };
++        day -= length;
++    }
++    return std::nullopt;
++}
++
++} // namespace JSC::Lunisolar
 +
 +#endif
 diff --git a/Source/JavaScriptCore/runtime/IntlNumberFormat.cpp b/Source/JavaScriptCore/runtime/IntlNumberFormat.cpp
@@ -2173,6 +3072,33 @@ index 03d1091919def2aa0bfd5a9fe20e21481d41b3e9..0b9e7ab42ff1e130e91c44159c9a5529
          });
      }
  
+diff --git a/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp b/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
+index f64716150c5d2d59738431b18788b525014afa64..aaf135de92ffe4d3d75f03cd07bbe65c6003ad1a 100644
+--- a/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
++++ b/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
+@@ -28,6 +28,9 @@
+ 
+ #include "DateConstructor.h"
+ #include "ISOArithmetic.h"
++#if USE(SUMMIT)
++#include "IntlLunisolarCalendar.h"
++#endif
+ #include "IntlObject.h"
+ #include <unicode/ucal.h>
+ #include <wtf/CheckedArithmetic.h>
+@@ -75,6 +78,12 @@ static std::unique_ptr<UCalendar, ICUDeleter<ucal_close>> buildCalendarTemplate(
+     auto cal = std::unique_ptr<UCalendar, ICUDeleter<ucal_close>>(ucalOpen(u"UTC", 3, locale, UCAL_DEFAULT, &status));
+     if (U_FAILURE(status)) [[unlikely]]
+         return nullptr;
++#if USE(SUMMIT)
++    if (calendarId == chineseCalendarID() || calendarId == dangiCalendarID()) {
++        if (auto* replacement = Lunisolar::createCalendar(cal.get()))
++            cal.reset(replacement);
++    }
++#endif
+     // Set to ExactTime::minValue in ms — the minimum representable Temporal instant — making ICU
+     // use proleptic Gregorian for all valid dates (effectively -infinity for our purposes).
+     // ucal_setGregorianChange is only supported on the base Gregorian calendar; ICU returns
 diff --git a/Source/JavaScriptCore/wasm/WasmMemory.cpp b/Source/JavaScriptCore/wasm/WasmMemory.cpp
 index 41b5fdccf02664e909e289619d220b877e88f1e2..d2a7f17a040194570c72d9825a9015a65ad222b6 100644
 --- a/Source/JavaScriptCore/wasm/WasmMemory.cpp

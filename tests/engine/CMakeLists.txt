@@ -83,6 +83,10 @@ engine_fixture(hls bench/native-streaming-fixture.py --generate-only --directory
 engine_fixture(crx test-engine-extension-crx-fixtures.py ${FIXTURES}/crx)
 
 engine_test(bluetooth EngineBluetoothTests engine_bluetooth)
+add_executable(engine_lunisolar_tests ${SUMMIT}/tests/EngineLunisolarTests.cpp)
+target_include_directories(engine_lunisolar_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/JavaScriptCore/runtime)
+add_test(NAME engine_lunisolar COMMAND engine_lunisolar_tests)
+
 add_executable(engine_speech_endpoint_tests ${SUMMIT}/tests/EngineSpeechEndpointTests.cpp)
 target_include_directories(engine_speech_endpoint_tests PRIVATE ${WEBKIT}/Source/WebCore/Modules/speech/haiku)
 add_test(NAME engine_speech_endpoint COMMAND engine_speech_endpoint_tests)
