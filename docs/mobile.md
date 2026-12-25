@@ -33,7 +33,11 @@ and forth keeps everything.
 tablet), each card with the page's icon, title, ✕ and a picture of the page
 as it was last seen. Tap a card to go to it, tap ✕ or swipe the card
 sideways to close it. A pinned tab's card has a pin on its picture. Under the grid: **Close All** (asks first), **+** and
-**Done**. The grid is also keyboard-driven (arrows, Enter, Delete).
+**Done**. The grid is also keyboard-driven (arrows, Enter, Delete), also
+after a card was closed. It has the tabs of every space; the tablet's row of tabs has those of
+the space on show, and choosing a card of another space goes there. A screen reader is told each
+card's and each button's name, and which tabs are pinned or not loaded (air/OS only: stock
+Haiku has no interface for it).
 
 On a tablet the row of tabs under the bar works like the iPad's: tap a tab,
 ✕ on the lit tab closes it, and the row scrolls sideways when there are more

@@ -73,6 +73,11 @@
 #		include <Autolock.h>
 #		include <Locker.h>
 #		define B_MOBILE_KIT_ACCESSIBILITY 1
+#	elif __has_include(<private/interface/Accessible.h>)
+#		include <private/interface/Accessible.h>
+#		include <Autolock.h>
+#		include <Locker.h>
+#		define B_MOBILE_KIT_ACCESSIBILITY 1
 #	endif
 #endif
 

@@ -164,10 +164,20 @@ BMessage* Message(uint32 what)
     return new BMessage(what);
 }
 
+// What a screen reader says for a view whose own name is not for reading.
+void Say(BView* view, const char* name)
+{
+#ifdef B_MOBILE_KIT_ACCESSIBILITY
+    BAccessible::SetName(view, name);
+#else
+    (void)view, (void)name;
+#endif
+}
 MetalButton* GlyphButton(const char* name, Glyph glyph, uint32 what, const char* tip)
 {
     auto* button = new MetalButton(name, nullptr, Message(what), B_PLAIN_BUTTON, glyph);
     button->SetToolTip(tip);
+    Say(button, tip);
     return button;
 }
 
@@ -310,6 +320,10 @@ void BrowserWindow::BuildMobileChrome()
     ui.add = new MetalButton("mobile-add-tab", nullptr, Message(kMobileAddTab), B_PILL_BUTTON, B_GLYPH_ADD);
     ui.add->SetExplicitMinSize(BSize(TargetSize() * 2, B_SIZE_UNSET));
     ui.add->SetToolTip("New tab");
+    Say(ui.add, "New tab");
+    Say(ui.tabBar, "Tabs");
+    Say(ui.tabMode, "Which tabs");
+    Say(ui.grid, "Tabs");
     ui.tabsDone = new MetalButton("mobile-tabs-done", "Done", Message(kMobileDone));
     BLayoutBuilder::Group<>(tabsBottom->GroupLayout())
         .Add(ui.closeAll).AddGlue().Add(ui.add).AddGlue().Add(ui.tabsDone);
@@ -332,6 +346,8 @@ void BrowserWindow::BuildMobileChrome()
     ui.section->AddSegment(nullptr, B_GLYPH_GLASSES);
     ui.section->AddSegment(nullptr, B_GLYPH_CLOCK);
     ui.section->SetExplicitMinSize(BSize(TargetSize() * 4.5f, B_SIZE_UNSET));
+    Say(ui.section, "Which list");
+    Say(ui.table, "List");
     ui.newFolder = new MetalButton("mobile-new-folder", "New folder", Message(kMobileNewFolder));
     BLayoutBuilder::Group<>(listBottom->GroupLayout())
         .Add(ui.edit).AddGlue().Add(ui.section).AddGlue().Add(ui.newFolder);
@@ -348,11 +364,14 @@ void BrowserWindow::BuildMobileChrome()
     BLayoutBuilder::Group<>(editTop->GroupLayout()).Add(ui.editCancel).Add(ui.editTitle, 1).Add(ui.editSave);
     ui.editName = new BTextControl("mobile-editor-name", nullptr, "", nullptr);
     ui.editURL = new BTextControl("mobile-editor-address", nullptr, "", nullptr);
+    Say(ui.editName, "Name");
+    Say(ui.editURL, "Address");
     auto* nameLabel = new BStringView("mobile-editor-name-label", "Name");
     auto* urlLabel = new BStringView("mobile-editor-address-label", "Address");
     for (auto* label : {nameLabel, urlLabel}) label->SetFont(be_bold_font);
     ui.editURLLabel = urlLabel;
     ui.editFolders = new TableView("mobile-editor-folders");
+    Say(ui.editFolders, "Folder");
     auto* form = new BGroupView("mobile-editor-form", B_VERTICAL, 0);
     BLayoutBuilder::Group<>(form)
         .AddGrid(B_USE_DEFAULT_SPACING, B_USE_DEFAULT_SPACING)
@@ -371,6 +390,7 @@ void BrowserWindow::BuildMobileChrome()
     ui.settingsDone = new MetalButton("mobile-settings-done", "Done", Message(kMobileDone));
     BLayoutBuilder::Group<>(settingsTop->GroupLayout()).Add(ui.settingsBack).Add(ui.settingsTitle, 1).Add(ui.settingsDone);
     ui.settings = new TableView("mobile-settings");
+    Say(ui.settings, "Settings");
     ui.settingsPanel = new BGroupView("mobile-settings-panel", B_VERTICAL, 0);
     BLayoutBuilder::Group<>(static_cast<BGroupView*>(ui.settingsPanel))
         .Add(settingsTop).Add(Scroll("mobile-settings-scroll", ui.settings), 1);
@@ -687,6 +707,7 @@ void BrowserWindow::RefreshMobileChrome()
         ui.forward->SetEnabled(tab->forward);
         ui.reload->SetGlyph(tab->loading ? B_GLYPH_STOP : B_GLYPH_RELOAD);
         ui.reload->SetToolTip(tab->loading ? "Stop" : "Reload");
+        Say(ui.reload, tab->loading ? "Stop" : "Reload");
         ui.top->SetProgress(tab->loading ? std::max(0.05f, tab->progress) : -1);
         ui.action->SetEnabled(!tab->url.empty());
     }

@@ -4,8 +4,13 @@
 from the air/OS Haiku fork. Pinning the header keeps the native controls
 consistent across SDKs, including those that predate Mobile Kit.
 
-One addition is Summit's own: `CardGrid::SetPin()` and `SetPinIcon()`, for the
-cards of pinned tabs. Put it in again after a refresh, until the kit has it.
+Two additions are Summit's own. Put them in again after a refresh, until the
+kit has them:
+
+- `CardGrid::SetPin()` and `SetPinIcon()`, for the cards of pinned tabs;
+- `Accessible.h` is also looked for as `private/interface/Accessible.h`, which
+  is where Summit's build has it. Without that header the kit compiles, but its
+  controls have no names for a screen reader.
 
 Mobile Kit adapts outlines from [Material Design Icons 7.4.47](https://github.com/Templarian/MaterialDesign-SVG/tree/v7.4.47)
 by Pictogrammers and contributors to Haiku BShape paths. The
