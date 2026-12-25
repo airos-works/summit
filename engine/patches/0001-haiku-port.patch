@@ -43496,10 +43496,20 @@ index f49e22d535faf4c37e996e47fe9265e8376f0cea..55ba9b2cbc09d983c8555d10a8202384
      bool m_suspended { false };
      bool m_savedIsActive { false };
 diff --git a/Source/WebCore/dom/EventNames.json b/Source/WebCore/dom/EventNames.json
-index 8921699f33c91c53e72f3de77f4473fca3971842..bf0062cdabe15a64cb9a38033df87baa023a27a9 100644
+index 8921699f33c91c53e72f3de77f4473fca3971842..17fa4a47c3d80c3604777f88c9cbed04523917f2 100644
 --- a/Source/WebCore/dom/EventNames.json
 +++ b/Source/WebCore/dom/EventNames.json
-@@ -202,6 +202,7 @@
+@@ -66,7 +66,9 @@
+     "connecting": { },
+     "connectionstatechange": { },
+     "contentvisibilityautostatechange": { },
++    "contextlost": { },
+     "contextmenu": { "categories": ["EventTimingEligible"], "defaultEventHandler": true },
++    "contextrestored": { },
+     "controllerchange": { },
+     "cookiechange": { },
+     "coordinatorstatechange": { },
+@@ -202,6 +204,7 @@
      "pointermove": { "categories": ["TouchRelated", "ExtendedTouchRelated"], "defaultEventHandler": true },
      "pointerout": { "categories": ["TouchRelated", "ExtendedTouchRelated", "EventTimingEligible"], "defaultEventHandler": true },
      "pointerover": { "categories": ["TouchRelated", "ExtendedTouchRelated", "EventTimingEligible"], "defaultEventHandler": true },
@@ -43507,7 +43517,7 @@ index 8921699f33c91c53e72f3de77f4473fca3971842..bf0062cdabe15a64cb9a38033df87baa
      "pointerup": { "categories": ["TouchRelated", "ExtendedTouchRelated", "EventTimingEligible"], "defaultEventHandler": true },
      "popstate": { },
      "previoustrack": { },
-@@ -211,6 +212,7 @@
+@@ -211,6 +214,7 @@
      "pushsubscriptionchange": { },
      "qualitychange": { },
      "ratechange": { },
@@ -43515,7 +43525,7 @@ index 8921699f33c91c53e72f3de77f4473fca3971842..bf0062cdabe15a64cb9a38033df87baa
      "readystatechange": { },
      "redraw": { },
      "rejectionhandled": { },
-@@ -329,6 +331,10 @@
+@@ -329,6 +333,10 @@
      "webkitmouseforcewillbegin": { },
      "webkitneedkey": { },
      "webkitnetworkinfochange": { },
@@ -43827,6 +43837,26 @@ index 4957a02fc53a6aa471f5256f14ea50036e37933c..393225e059bdb0fe940043e74c36655c
      attribute EventHandler onpointerup;
      attribute EventHandler onpointercancel;
      attribute EventHandler onpointerover;
+diff --git a/Source/WebCore/dom/GlobalEventHandlers.idl b/Source/WebCore/dom/GlobalEventHandlers.idl
+index f2c0016ba2b9ef2ebba3bddc5b53889f1ee40134..247ed214e266b75976171de4d3276c92ff6a1a11 100644
+--- a/Source/WebCore/dom/GlobalEventHandlers.idl
++++ b/Source/WebCore/dom/GlobalEventHandlers.idl
+@@ -43,9 +43,13 @@ interface mixin GlobalEventHandlers {
+     attribute EventHandler onclose;
+     attribute EventHandler oncommand;
+     attribute EventHandler oncontentvisibilityautostatechange;
+-    // attribute EventHandler oncontextlost;
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    attribute EventHandler oncontextlost;
++#endif
+     attribute EventHandler oncontextmenu;
+-    // attribute EventHandler oncontextrestored;
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    attribute EventHandler oncontextrestored;
++#endif
+     attribute EventHandler oncopy;
+     attribute EventHandler oncuechange;
+     attribute EventHandler oncut;
 diff --git a/Source/WebCore/dom/InlineStyleSheetOwner.cpp b/Source/WebCore/dom/InlineStyleSheetOwner.cpp
 index 4f2a715f859fc39c214dad7dd24995e7315fbaeb..f6522bb35bd07d5eed676de9b4a0397213d20d20 100644
 --- a/Source/WebCore/dom/InlineStyleSheetOwner.cpp
@@ -45489,10 +45519,20 @@ index eb1f85397581cba9a4f8075d278786d8d333b970..dc90da176b5582e6a53d198960878654
      using CachedFrameBase::url;
      using CachedFrameBase::containsFrame;
 diff --git a/Source/WebCore/html/CanvasBase.cpp b/Source/WebCore/html/CanvasBase.cpp
-index 1e8e8fd3c7da360b99db9b64611ce9696d7b7943..8cf9001acb05b31f615c4602d940266f36ddea9f 100644
+index 1e8e8fd3c7da360b99db9b64611ce9696d7b7943..28c98e4a75a0d7156458823553ff87f4680b7238 100644
 --- a/Source/WebCore/html/CanvasBase.cpp
 +++ b/Source/WebCore/html/CanvasBase.cpp
-@@ -90,8 +90,15 @@ RefPtr<ImageBuffer> CanvasBase::makeRenderingResultsAvailable(ShouldApplyPostPro
+@@ -27,6 +27,9 @@
+ #include "CanvasBase.h"
+ 
+ #include "CanvasRenderingContext.h"
++#if USE(SUMMIT)
++#include "CanvasRenderingContext2DBase.h"
++#endif
+ #include "Chrome.h"
+ #include "Document.h"
+ #include "Element.h"
+@@ -90,8 +93,15 @@ RefPtr<ImageBuffer> CanvasBase::makeRenderingResultsAvailable(ShouldApplyPostPro
          if (RefPtr scriptExecutionContext = canvasBaseScriptExecutionContext())
              ASSERT(!(scriptExecutionContext->isWorkerGlobalScope() && buffer && buffer->surface() && !buffer->isRemoteImageBufferProxy()), "Worker OffscreenCanvas is backed by a local IOSurface");
  #endif
@@ -45510,11 +45550,36 @@ index 1e8e8fd3c7da360b99db9b64611ce9696d7b7943..8cf9001acb05b31f615c4602d940266f
          return buffer;
      }
      if (!validateArea())
+@@ -100,6 +110,13 @@ RefPtr<ImageBuffer> CanvasBase::makeRenderingResultsAvailable(ShouldApplyPostPro
+     return createTransparentBlackImageBuffer();
+ }
+ 
++#if USE(SUMMIT)
++void CanvasBase::noticeLostContexts2DSummit()
++{
++    CanvasRenderingContext2DBase::noticeLostContextsSummit();
++}
++#endif
++
+ RefPtr<ImageBuffer> CanvasBase::createTransparentBlackImageBuffer() const
+ {
+     if (!validateArea())
 diff --git a/Source/WebCore/html/CanvasBase.h b/Source/WebCore/html/CanvasBase.h
-index cc3d5d80a5b71f4e5a650878d09d83e009b90385..464a3d92feb533d6eee5dbf1d4ba03358be4262b 100644
+index cc3d5d80a5b71f4e5a650878d09d83e009b90385..4221f4d12d11ff207c8e06546e1b81e148eec619 100644
 --- a/Source/WebCore/html/CanvasBase.h
 +++ b/Source/WebCore/html/CanvasBase.h
-@@ -132,6 +132,15 @@ public:
+@@ -77,6 +77,10 @@ public:
+ 
+     WEBCORE_EXPORT RefPtr<ImageBuffer> makeRenderingResultsAvailable(ShouldApplyPostProcessingToDirtyRect = ShouldApplyPostProcessingToDirtyRect::Yes);
+     RefPtr<ImageBuffer> createTransparentBlackImageBuffer() const;
++#if USE(SUMMIT)
++    // Main thread, after a GL context was lost and replaced: 2D contexts that lost their pixels tell the page (#867).
++    WEBCORE_EXPORT static void noticeLostContexts2DSummit();
++#endif
+ 
+     WEBCORE_EXPORT RefPtr<NativeImage> copyNativeImage() const;
+ 
+@@ -132,6 +136,15 @@ public:
      void recordLastFillText(const String&);
  
      void setNoiseInjectionSalt(NoiseInjectionHashSalt salt) { m_canvasNoiseHashSalt = salt; }
@@ -45907,10 +45972,20 @@ index e6ca9467e3347c19041b9d0998adcd40c782e8e2..67722f59b7b923674443c6f0d5c99ae8
          platformStrategies()->loaderStrategy()->preconnectTo(frame->loader(), ResourceRequest { WTF::move(completedURL) }, storageCredentialsPolicy, LoaderStrategy::ShouldPreconnectAsFirstParty::Yes, [] (ResourceError) { });
      }
 diff --git a/Source/WebCore/html/HTMLAttributeNames.in b/Source/WebCore/html/HTMLAttributeNames.in
-index 71d51bdf81d230fc87890f7c67d0af10d52cda1d..08569b57bf319e6f5c9abea2bd1137e7f9cfe0a1 100644
+index 71d51bdf81d230fc87890f7c67d0af10d52cda1d..03c147af1514551dbc7fc9bc447fb336141d7444 100644
 --- a/Source/WebCore/html/HTMLAttributeNames.in
 +++ b/Source/WebCore/html/HTMLAttributeNames.in
-@@ -313,6 +313,7 @@ onpointerleave
+@@ -242,7 +242,9 @@ onclick
+ onclose
+ oncommand
+ oncontentvisibilityautostatechange
++oncontextlost
+ oncontextmenu
++oncontextrestored
+ oncopy
+ oncuechange
+ oncut
+@@ -313,6 +315,7 @@ onpointerleave
  onpointermove
  onpointerout
  onpointerover
@@ -46920,6 +46995,23 @@ index ce5ab4484fdad44c1ff8dca499199e93d5b05528..174934a7a6b931b7cf38659558ca82f5
          if (!m_context) {
              auto scope = DECLARE_THROW_SCOPE(state.vm());
              RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
+diff --git a/Source/WebCore/html/OffscreenCanvas.idl b/Source/WebCore/html/OffscreenCanvas.idl
+index feca8ba339322915488e395b6beab98431acc326..7411ad38a441edd1a0245a1bf2fc55f83e5123f7 100644
+--- a/Source/WebCore/html/OffscreenCanvas.idl
++++ b/Source/WebCore/html/OffscreenCanvas.idl
+@@ -78,8 +78,8 @@ typedef (Element or CanvasElementImage) CanvasElementImageSource;
+     ImageBitmap transferToImageBitmap();
+     Promise<Blob> convertToBlob(optional ImageEncodeOptions options = {});
+ 
+-    // FIXME: Add support for `oncontextlost`.
+-    // attribute EventHandler oncontextlost;
+-    // FIXME: Add support for `oncontextrestored`.
+-    // attribute EventHandler oncontextrestored;
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    attribute EventHandler oncontextlost;
++    attribute EventHandler oncontextrestored;
++#endif
+ };
 diff --git a/Source/WebCore/html/PDFJSDocument.cpp b/Source/WebCore/html/PDFJSDocument.cpp
 index e0c04dbd20f62c6253ed0a8c4864869c8222fb13..2913ea2e3df26ee43edfc34eee5b1c868e1ceee1 100644
 --- a/Source/WebCore/html/PDFJSDocument.cpp
@@ -48013,7 +48105,7 @@ index 8ff191742b76ebcf8ba82da106a1e989ab5101a2..1bced4d17e710220e0fd962ab9cceaa8
      undefined setStrokeColor(DOMString color, optional unrestricted float alpha);
      undefined setStrokeColor(unrestricted float grayLevel, optional unrestricted float alpha = 1);
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
-index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470e1e48d4b 100644
+index 6af38af0e55bd9bab6f5043525c371f79b3396e5..02f155f8c3479c50584e34dbcfa1d389b8d52e84 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.cpp
 @@ -32,6 +32,10 @@
@@ -48027,7 +48119,16 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
  
  #include "ApplyImageDevicePixelRatio.h"
  #include "BitmapImage.h"
-@@ -114,6 +118,7 @@
+@@ -67,6 +71,8 @@
+ #include "DocumentPage.h"
+ #include "DocumentQuirks.h"
+ #include "DrawableImage.h"
++#include "Event.h"
++#include "EventNames.h"
+ #include "FloatQuad.h"
+ #include "FontCascadeFonts.h"
+ #include "FontCascadeInlines.h"
+@@ -114,6 +120,7 @@
  #include <JavaScriptCore/ConsoleTypes.h>
  #include <numbers>
  #include <wtf/CheckedArithmetic.h>
@@ -48035,7 +48136,62 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
  #include <wtf/NeverDestroyed.h>
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
-@@ -415,6 +420,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
+@@ -126,6 +133,17 @@ using namespace HTMLNames;
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(CanvasRenderingContext2DBase);
+ 
++#if USE(SUMMIT)
++// Every 2D context of the process, and the document or worker it is of: a lost GL context takes the pixels of all of
++// them (#867).
++static Lock contexts2DSummitLock;
++static HashMap<CanvasRenderingContext2DBase*, ScriptExecutionContextIdentifier>& contexts2DSummit() WTF_REQUIRES_LOCK(contexts2DSummitLock)
++{
++    static NeverDestroyed<HashMap<CanvasRenderingContext2DBase*, ScriptExecutionContextIdentifier>> contexts;
++    return contexts;
++}
++#endif
++
+ static constexpr InterpolationQuality defaultInterpolationQuality = InterpolationQuality::Low;
+ 
+ static constexpr ImageSmoothingQuality defaultSmoothingQuality = ImageSmoothingQuality::Low;
+@@ -286,10 +304,24 @@ CanvasRenderingContext2DBase::CanvasRenderingContext2DBase(CanvasBase& canvas, C
+ #endif
+ {
+     ASSERT(is2dBase());
++#if USE(SUMMIT)
++    if (!isPaint()) {
++        if (RefPtr context = canvas.scriptExecutionContext()) {
++            Locker locker { contexts2DSummitLock };
++            contexts2DSummit().add(this, context->identifier());
++        }
++    }
++#endif
+ }
+ 
+ CanvasRenderingContext2DBase::~CanvasRenderingContext2DBase()
+ {
++#if USE(SUMMIT)
++    {
++        Locker locker { contexts2DSummitLock };
++        contexts2DSummit().remove(this);
++    }
++#endif
+     stopRecordingForPrinting();
+     m_unrealizedSaveCount = 0;
+     size_t restoreCount = m_stateStack.size() - 1;
+@@ -311,6 +343,11 @@ bool CanvasRenderingContext2DBase::isAccelerated() const
+ 
+ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::surfaceBufferToImageBuffer(SurfaceBuffer)
+ {
++#if USE(SUMMIT)
++    // toDataURL() and the like: transparent, as a canvas not drawn into.
++    if (m_isContextLostSummit)
++        return canvasBase().createTransparentBlackImageBuffer();
++#endif
+     return buffer();
+ }
+ 
+@@ -415,6 +452,9 @@ void CanvasRenderingContext2DBase::didUpdateCanvasSizeProperties(bool sizeChange
      for (size_t i = 0; i < restoreCount; ++i)
          restore();
      m_stateStack.first() = State();
@@ -48045,7 +48201,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
      m_path.clear();
      m_hasInvertibleTransform = state().transformInverse.has_value();
      m_bufferNativeImage = nullptr;
-@@ -1625,10 +1633,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
+@@ -1625,10 +1665,79 @@ void CanvasRenderingContext2DBase::clipInternal(const Path& path, CanvasFillRule
          return;
  
      realizeSaves();
@@ -48125,7 +48281,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
  void CanvasRenderingContext2DBase::beginCompositeLayer()
  {
  #if !USE(CAIRO)
-@@ -1738,6 +1815,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
+@@ -1738,6 +1847,14 @@ void CanvasRenderingContext2DBase::clearRect(double x, double y, double width, d
          }
          context->setCompositeOperation(CompositeOperator::SourceOver);
      }
@@ -48140,7 +48296,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
      context->clearRect(rect);
      if (saved)
          context->restore();
-@@ -3102,6 +3187,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3102,6 +3219,13 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
  {
      ASSERT(&context == effectiveDrawingContext());
      invalidateCachedContents(options);
@@ -48154,7 +48310,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
  
      m_hasDeferredOperations = true;
  
-@@ -3141,10 +3233,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
+@@ -3141,10 +3265,30 @@ void CanvasRenderingContext2DBase::willUpdateContents(GraphicsContext& context,
          if (context.shouldAntialias())
              dirtyRect.inflate(1);
  #if USE(COORDINATED_GRAPHICS)
@@ -48186,7 +48342,102 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
  #else
          m_dirtyRect.unite(dirtyRect);
  #endif
-@@ -3387,6 +3499,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
+@@ -3205,8 +3349,94 @@ void CanvasRenderingContext2DBase::prepareForDisplay()
+ {
+     if (RefPtr buffer = this->buffer())
+         buffer->prepareForDisplay();
++#if USE(SUMMIT)
++    // The compositor tells of a loss too (noticeLostContextsSummit()), but only the one of a page on screen.
++    queueContextLostStepsIfNeededSummit();
++#endif
++}
++
++#if USE(SUMMIT)
++// https://html.spec.whatwg.org/multipage/webappapis.html#context-lost-steps
++// In a task of its own, where the standard has it in the rendering update: a loss is found outside of one, and a
++// canvas in a worker may have none.
++void CanvasRenderingContext2DBase::queueContextLostStepsIfNeededSummit()
++{
++    if (m_hasQueuedContextLostStepsSummit || m_isContextLostSummit || isPaint() || !m_buffer || !m_buffer->hasLostContentsSummit())
++        return;
++    m_hasQueuedContextLostStepsSummit = true;
++    protect(canvasBase())->queueTaskKeepingObjectAlive(TaskSource::WebGL, [weakThis = WeakPtr { *this }](auto&) {
++        if (RefPtr protectedThis = weakThis.get())
++            protectedThis->runContextLostStepsSummit();
++    });
++}
++
++void CanvasRenderingContext2DBase::runContextLostStepsSummit()
++{
++    m_hasQueuedContextLostStepsSummit = false;
++    // The page can have given the canvas a new size, and so a new buffer, meanwhile.
++    if (m_isContextLostSummit || !m_buffer || !m_buffer->hasLostContentsSummit())
++        return;
++
++    Ref canvas = canvasBase();
++    m_isContextLostSummit = true;
++    // Its default state, and no buffer.
++    didUpdateCanvasSizeProperties(true);
++    notifyCanvasEntireContentsWillChange(ShouldApplyPostProcessingToDirtyRect::No);
++    if (RefPtr canvasElement = dynamicDowncast<HTMLCanvasElement>(canvas.get())) {
++        canvasElement->invalidateStyleAndLayerComposition();
++        if (CheckedPtr renderer = canvasElement->renderBox()) {
++            if (renderer->hasAcceleratedCompositing())
++                renderer->contentChanged(ContentChangeType::Canvas);
++            renderer->repaint();
++        }
++    }
++
++    // preventDefault() here means that the page does not want the context back: the other way round than for WebGL.
++    Ref lostEvent = Event::create(eventNames().contextlostEvent, Event::CanBubble::No, Event::IsCancelable::Yes);
++    canvas->dispatchEvent(lostEvent);
++    if (lostEvent->defaultPrevented())
++        return;
++
++    // The new buffer is made when it is drawn into (ensureBackingStore()), as a new canvas's.
++    m_isContextLostSummit = false;
++    canvas->dispatchEvent(Event::create(eventNames().contextrestoredEvent, Event::CanBubble::No, Event::IsCancelable::No));
++}
++
++void CanvasRenderingContext2DBase::noticeLostContextsOfThreadSummit()
++{
++    Vector<Ref<CanvasRenderingContext2DBase>> contexts;
++    {
++        // Contexts are destroyed on their own thread, which is this one.
++        Locker locker { contexts2DSummitLock };
++        for (auto* context : contexts2DSummit().keys()) {
++            if (context->isContextThread())
++                contexts.append(*context);
++        }
++    }
++    for (Ref context : contexts)
++        context->queueContextLostStepsIfNeededSummit();
+ }
+ 
++void CanvasRenderingContext2DBase::noticeLostContextsSummit()
++{
++    ASSERT(isMainThread());
++    HashSet<ScriptExecutionContextIdentifier> workers;
++    {
++        Locker locker { contexts2DSummitLock };
++        for (auto& [context, identifier] : contexts2DSummit()) {
++            if (!context->isContextThread())
++                workers.add(identifier);
++        }
++    }
++    noticeLostContextsOfThreadSummit();
++    for (auto identifier : workers) {
++        ScriptExecutionContext::postTaskTo(identifier, [](ScriptExecutionContext&) {
++            noticeLostContextsOfThreadSummit();
++        });
++    }
++}
++#endif
++
+ bool CanvasRenderingContext2DBase::hasDrawableContent() const
+ {
+     RefPtr canvas = dynamicDowncast<HTMLCanvasElement>(canvasBase());
+@@ -3387,6 +3617,9 @@ ExceptionOr<Ref<ImageData>> CanvasRenderingContext2DBase::getImageData(int sx, i
              return imageData.releaseNonNull();
      }
  
@@ -48196,7 +48447,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
      RefPtr<ImageBuffer> buffer = protect(canvasBase())->makeRenderingResultsAvailable();
      if (!buffer)
          return ImageData::create(imageDataRect.width(), imageDataRect.height(), m_settings.colorSpace, settings);
-@@ -3849,6 +3964,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
+@@ -3849,6 +4082,33 @@ Ref<TextMetrics> CanvasRenderingContext2DBase::measureTextInternal(const TextRun
      metrics->setActualBoundingBoxLeft(glyphOverflow.left - offset.x());
      metrics->setActualBoundingBoxRight(fontWidth + glyphOverflow.right + offset.x());
  
@@ -48230,7 +48481,19 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
      return metrics;
  }
  
-@@ -4267,6 +4409,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
+@@ -4234,6 +4494,11 @@ bool CanvasRenderingContext2DBase::ensureBackingStore()
+ {
+     if (m_hasCreatedImageBuffer)
+         return true;
++#if USE(SUMMIT)
++    // Nothing is drawn until the context is restored.
++    if (m_isContextLostSummit)
++        return false;
++#endif
+     RefPtr buffer = allocateImageBuffer();
+     if (!buffer)
+         return false;
+@@ -4267,6 +4532,95 @@ ImageBuffer* CanvasRenderingContext2DBase::buffer() const
      return nullptr;
  }
  
@@ -48326,7 +48589,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
  RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
  {
      if (!protect(canvasBase())->validateArea())
-@@ -4275,6 +4506,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
+@@ -4275,6 +4629,10 @@ RefPtr<ImageBuffer> CanvasRenderingContext2DBase::allocateImageBuffer() const
      if (!scriptExecutionContext)
          return nullptr;
      RenderingMode renderingMode = !willReadFrequently() && protect(canvasBase())->shouldAccelerate() ? RenderingMode::Accelerated : RenderingMode::Unaccelerated;
@@ -48338,7 +48601,7 @@ index 6af38af0e55bd9bab6f5043525c371f79b3396e5..b5bfe8385f93ef2764a3fbd3b72f8470
          renderingMode = *renderingModeForTesting;
      return ImageBuffer::create(canvasBase().size(), renderingMode, RenderingPurpose::Canvas, 1, colorSpace(), pixelFormat(), scriptExecutionContext->graphicsClient());
 diff --git a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
-index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..65f0bc5cf9b81fef35525e08f57d3c6b59d55553 100644
+index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..9f6db0afff882990ce33dcd6826c5ddd14445964 100644
 --- a/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 +++ b/Source/WebCore/html/canvas/CanvasRenderingContext2DBase.h
 @@ -54,6 +54,7 @@
@@ -48377,8 +48640,14 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..65f0bc5cf9b81fef35525e08f57d3c6b
  class CanvasRenderingContext2DBase : public CanvasRenderingContext, public CanvasPath {
      WTF_MAKE_TZONE_ALLOCATED(CanvasRenderingContext2DBase);
      friend class CanvasFilterContextSwitcher;
-@@ -101,6 +123,9 @@ public:
+@@ -99,8 +121,15 @@ public:
+     virtual ~CanvasRenderingContext2DBase();
+ 
      bool isAccelerated() const;
++#if USE(SUMMIT)
++    bool isContextLost() const { return m_isContextLostSummit; }
++    static void noticeLostContextsSummit();
++#endif
      bool hasDrawableContent() const;
      bool ensureBackingStore();
 +#if USE(SUMMIT)
@@ -48387,7 +48656,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..65f0bc5cf9b81fef35525e08f57d3c6b
  #if ENABLE(PIXEL_FORMAT_RGBA16F)
      bool isHDR() const final;
      void setDynamicRangeLimit(PlatformDynamicRangeLimit) final;
-@@ -350,6 +375,9 @@ public:
+@@ -350,6 +379,9 @@ public:
          Color shadowColor;
          double globalAlpha;
          AffineTransform transform;
@@ -48397,7 +48666,7 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..65f0bc5cf9b81fef35525e08f57d3c6b
          std::optional<AffineTransform> transformInverse;
          Vector<double> lineDash;
          double lineDashOffset;
-@@ -405,6 +433,12 @@ protected:
+@@ -405,6 +437,12 @@ protected:
      static constexpr auto DefaultFontFamily = "sans-serif"_s;
  
      const State& state() const LIFETIME_BOUND { return m_stateStack.last(); }
@@ -48410,10 +48679,17 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..65f0bc5cf9b81fef35525e08f57d3c6b
      void realizeSaves();
      State& modifiableState() LIFETIME_BOUND { ASSERT(!m_unrealizedSaveCount || m_stateStack.size() >= MaxSaveCount); return m_stateStack.last(); }
  
-@@ -620,6 +654,19 @@ private:
+@@ -620,6 +658,26 @@ private:
      const CanvasRenderingContext2DSettings m_settings;
      bool m_hasDeferredOperations { false };
      mutable bool m_hasCreatedImageBuffer { false };
++#if USE(SUMMIT)
++    static void noticeLostContextsOfThreadSummit();
++    void queueContextLostStepsIfNeededSummit();
++    void runContextLostStepsSummit();
++    bool m_isContextLostSummit { false };
++    bool m_hasQueuedContextLostStepsSummit { false };
++#endif
 +#if USE(SUMMIT)
 +    // A canvas on the GPU that is read often is moved to the CPU, once (summit#798).
 +    struct ReadBacks {
@@ -48430,6 +48706,18 @@ index 6408c69b79e7386736df0fbaf49cd4bd8d069d13..65f0bc5cf9b81fef35525e08f57d3c6b
  #if ENABLE(PIXEL_FORMAT_RGBA16F)
      const bool m_canStoreEDRContent;
      const bool m_shouldShowEDRContent;
+diff --git a/Source/WebCore/html/canvas/CanvasState.idl b/Source/WebCore/html/canvas/CanvasState.idl
+index a7de0cd3afb18bb59ae78152f4ae56156105fcde..56c975bea48558fa6629d0bed0ec2b01bfafd1f2 100644
+--- a/Source/WebCore/html/canvas/CanvasState.idl
++++ b/Source/WebCore/html/canvas/CanvasState.idl
+@@ -29,4 +29,7 @@ interface mixin CanvasState {
+     undefined save(); // push state on state stack
+     undefined restore(); // pop state stack and restore state
+     undefined reset(); // reset the rendering context to its default state
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    boolean isContextLost(); // return whether context is lost
++#endif
+ };
 diff --git a/Source/WebCore/html/canvas/GPUCanvasContext.cpp b/Source/WebCore/html/canvas/GPUCanvasContext.cpp
 index ea20bb59c81e9f33cae4b88b5cd022f851095863..4c4636709577fb551773da2b6386f8c31c2395c9 100644
 --- a/Source/WebCore/html/canvas/GPUCanvasContext.cpp
@@ -68992,6 +69280,35 @@ index d2e9945c5b291c7286b7098a59d7016ea1af681f..5c9ba2dd2eff8bfed65e357ca3c4f686
  #if USE(SKIA)
  #include "GLContext.h"
  #include "ImageBufferSkiaAcceleratedBackend.h"
+diff --git a/Source/WebCore/platform/graphics/ImageBuffer.h b/Source/WebCore/platform/graphics/ImageBuffer.h
+index 8d8aea529c2980c5711654e1ed9c3d7ff8700152..007d26413ee46bc9043ca192e11a288ab9245c5c 100644
+--- a/Source/WebCore/platform/graphics/ImageBuffer.h
++++ b/Source/WebCore/platform/graphics/ImageBuffer.h
+@@ -181,6 +181,9 @@ public:
+     RenderingMode renderingMode() const { return m_backend->renderingMode(); }
+     AffineTransform baseTransform() const { return m_backend->baseTransform(); }
+     size_t memoryCost() const { return m_backend->memoryCost(); }
++#if USE(SUMMIT)
++    bool hasLostContentsSummit() const { return m_backend && m_backend->hasLostContentsSummit(); }
++#endif
+ 
+     // Returns NativeImage of the current drawing results. Results in an immutable copy of the current back buffer.
+     WEBCORE_EXPORT virtual RefPtr<NativeImage> copyNativeImage() const;
+diff --git a/Source/WebCore/platform/graphics/ImageBufferBackend.h b/Source/WebCore/platform/graphics/ImageBufferBackend.h
+index 5a2865836274395ce09ef63a70ae6613a8bdedf5..5a7f5e342a3aea3a4161dbd638369b43405d8972 100644
+--- a/Source/WebCore/platform/graphics/ImageBufferBackend.h
++++ b/Source/WebCore/platform/graphics/ImageBufferBackend.h
+@@ -140,6 +140,10 @@ public:
+ #endif
+ 
+     virtual bool isInUse() const { return false; }
++#if USE(SUMMIT)
++    // The pixels were lost with a GL context, also when there is a new, empty surface since then (#867).
++    virtual bool hasLostContentsSummit() const { return false; }
++#endif
+ 
+     // Destroys the GraphicsContext, dropping the state it holds. The state can
+     // reference resources owned by other objects, so this is how an ImageBuffer
 diff --git a/Source/WebCore/platform/graphics/ImageBufferPlatformBackend.h b/Source/WebCore/platform/graphics/ImageBufferPlatformBackend.h
 index 273ae0526c97ae7781401f3bce589413f8a0dcbe..52b97dd351a66bb3493af60bb46b702a9a7dd02d 100644
 --- a/Source/WebCore/platform/graphics/ImageBufferPlatformBackend.h
@@ -107453,7 +107770,7 @@ index 60eeda8d6c095b39c87be6f15e4c35276f25dad6..69d4f07f95743b350784a81eddd9871d
      std::unique_ptr<SkiaImageAtlasLayoutBuilder> m_atlasLayoutBuilder;
      const ColorSpace m_colorSpace;
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
-index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23c0f8afb8 100644
+index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..1b2be85de64ac0edfd149db5180dc4079d3f7507 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.cpp
 @@ -38,18 +38,41 @@
@@ -107524,7 +107841,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBackend::create(const ImageBufferParameters& parameters, const ImageBufferCreationContext& creationContext)
  {
      IntSize backendSize = calculateSafeBackendSize(parameters);
-@@ -112,6 +154,50 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -112,6 +154,53 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
          return nullptr;
  #endif
  
@@ -107541,6 +107858,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
 +        sk_sp<SkSurface> rasterSurface;
 +        unsigned generation = 0;
 +        bool usesMSAA = false;
++        RefPtr<GLContextState> rasterState;
 +        SkiaCanvasRasterQueue::dispatchSync([&](GrDirectContext* rasterContext) {
 +            generation = SkiaCanvasRasterQueue::contextGeneration();
 +            if (!rasterContext)
@@ -107555,6 +107873,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
 +            SkSurfaceProps properties = FontRenderOptions::singleton().createSurfaceProps(flags);
 +            rasterSurface = SkSurfaces::RenderTarget(rasterContext, skgpu::Budgeted::kYes, imageInfo, sampleCount, kTopLeft_GrSurfaceOrigin, &properties);
 +            usesMSAA = sampleCount > 0;
++            rasterState = GLContext::currentState();
 +            if (rasterSurface && rasterSurface->getCanvas())
 +                rasterSurface->getCanvas()->clear(SkColors::kTransparent);
 +            else
@@ -107567,6 +107886,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
 +            backend->m_usesMSAA = usesMSAA;
 +            // The raster thread's context is not this thread's to hold.
 +            backend->m_surfaceContextHaiku = nullptr;
++            backend->m_surfaceStateHaiku = WTF::move(rasterState);
 +            return backend;
 +        }
 +    }
@@ -107575,7 +107895,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
      auto* glContext = PlatformDisplay::sharedDisplay().skiaGLContext();
      if (!glContext || !glContext->makeContextCurrent())
          return nullptr;
-@@ -134,6 +220,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -134,6 +223,12 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
      auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, msaaSampleCount, kTopLeft_GrSurfaceOrigin, &properties);
      if (!surface || !surface->getCanvas())
          return nullptr;
@@ -107588,7 +107908,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  
      auto backend = create(parameters, creationContext, WTF::move(surface));
      backend->m_usesMSAA = msaaSampleCount > 0;
-@@ -149,6 +241,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
+@@ -149,6 +244,10 @@ std::unique_ptr<ImageBufferSkiaAcceleratedBackend> ImageBufferSkiaAcceleratedBac
  
  ImageBufferSkiaAcceleratedBackend::ImageBufferSkiaAcceleratedBackend(const ImageBufferParameters& parameters, sk_sp<SkSurface>&& surface)
      : ImageBufferSkiaSurfaceBackend(parameters, WTF::move(surface), RenderingMode::Accelerated)
@@ -107599,7 +107919,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  {
  #if USE(COORDINATED_GRAPHICS)
      // Use a content layer for canvas.
-@@ -164,10 +260,103 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
+@@ -164,10 +263,112 @@ ImageBufferSkiaAcceleratedBackend::~ImageBufferSkiaAcceleratedBackend()
      // Unwind the surface context's save/restore stack before destruction
      if (m_canvasRecordingContext)
          m_canvasRecordingContext->unwindStateStack();
@@ -107611,6 +107931,13 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  }
  
 +#if USE(SUMMIT)
++bool ImageBufferSkiaAcceleratedBackend::hasLostContentsSummit() const
++{
++    if (m_lostContentsSummit || (m_surfaceStateHaiku && m_surfaceStateHaiku->isLost()))
++        return true;
++    return m_rasterThreadHaiku && m_rasterGenerationHaiku != SkiaCanvasRasterQueue::contextGeneration();
++}
++
 +// The raster thread replaced its lost context (summit#307): the surface was
 +// of the context before and nothing can be drawn into it any more. A new
 +// one, in the new context; what is recorded and not yet drawn is kept, as
@@ -107641,6 +107968,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
 +    m_context = nullptr;
 +    SkiaCanvasRasterQueue::release(WTF::move(m_surface));
 +    m_surface = WTF::move(surface);
++    m_lostContentsSummit = true;
 +    m_rasterGenerationHaiku = generation;
 +    m_context = makeUnique<GraphicsContextSkia>(*m_surface->getCanvas(), RenderingMode::Accelerated, purpose());
 +    m_context->applyDeviceScaleFactor(resolutionScale());
@@ -107686,6 +108014,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
 +    }
 +    m_context = nullptr;
 +    m_surface = WTF::move(surface);
++    m_lostContentsSummit = true;
 +    m_surfaceContextHaiku = sk_ref_sp(currentGrContext);
 +    m_surfaceStateHaiku = GLContext::currentState();
 +    WTFLogAlways("Summit Skia: recreated GPU surface %dx%d after context loss", size().width(), size().height());
@@ -107703,7 +108032,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
      if (purpose() != RenderingPurpose::Canvas)
          return ImageBufferSkiaSurfaceBackend::context();
  
-@@ -207,17 +396,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
+@@ -207,17 +408,61 @@ SkCanvas* ImageBufferSkiaAcceleratedBackend::beginPictureRecording()
      return m_pictureRecorder.beginRecording(size().width(), size().height(), m_needsSurfaceSwitch || !m_spareSurfaces.isEmpty() ? &rtreeFactory : nullptr);
  }
  
@@ -107745,11 +108074,11 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
 -    if (!m_canvasRecordingContext || !m_hasActiveRecording)
 +#if USE(SUMMIT)
 +    if (!ensureSurfaceAfterContextLossHaiku())
-+        return;
+         return;
 +#endif
 +    if (!m_canvasRecordingContext || !m_hasActiveRecording) {
 +        COUNT_CANVAS_EVENT_HAIKU(NoRecording);
-         return;
++        return;
 +    }
  
      auto* grContext = this->grContext();
@@ -107768,7 +108097,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
-@@ -235,7 +468,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -235,7 +480,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
      auto* surfaceCanvas = m_surface->getCanvas();
      auto surfaceSaveCount = surfaceCanvas->getSaveCount();
  
@@ -107791,7 +108120,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  
      // Undo unbalanced saves from the picture playback on the surface canvas.
      surfaceCanvas->restoreToCount(surfaceSaveCount);
-@@ -250,7 +498,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
+@@ -250,7 +510,22 @@ void ImageBufferSkiaAcceleratedBackend::replayCanvasRecordingContextIfNeeded()
  
  void ImageBufferSkiaAcceleratedBackend::flushContext()
  {
@@ -107814,7 +108143,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -261,20 +524,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
+@@ -261,20 +536,40 @@ void ImageBufferSkiaAcceleratedBackend::flushContext()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
      grContext->flushAndSubmit(m_surface.get(), GrSyncCpu::kNo);
@@ -107857,7 +108186,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  
      auto* grContext = this->grContext();
      if (!grContext)
-@@ -285,10 +568,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
+@@ -285,10 +580,16 @@ void ImageBufferSkiaAcceleratedBackend::prepareForDisplay()
  
      ASSERT(grContext == PlatformDisplay::sharedDisplay().skiaGrContext());
  
@@ -107874,7 +108203,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  
      // Re-enable recording mode for subsequent drawing operations.
      // This allows batching to occur again after each prepareForDisplay() cycle.
-@@ -376,6 +665,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
+@@ -376,6 +677,14 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::copyNativeImage()
  
  RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReference()
  {
@@ -107889,7 +108218,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
      replayCanvasRecordingContextIfNeeded();
  
      auto* grContext = this->grContext();
-@@ -393,6 +690,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
+@@ -393,6 +702,22 @@ RefPtr<NativeImage> ImageBufferSkiaAcceleratedBackend::createNativeImageReferenc
  
  void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, PixelBuffer& destination)
  {
@@ -107912,7 +108241,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -404,6 +717,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
+@@ -404,6 +729,22 @@ void ImageBufferSkiaAcceleratedBackend::getPixelBuffer(const IntRect& srcRect, P
  
  void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceView& pixelBuffer, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat)
  {
@@ -107935,7 +108264,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
      if (!PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent())
          return;
  
-@@ -413,6 +742,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
+@@ -413,6 +754,154 @@ void ImageBufferSkiaAcceleratedBackend::putPixelBuffer(const PixelBufferSourceVi
      ImageBufferSkiaSurfaceBackend::putPixelBuffer(pixelBuffer, srcRect, destPoint, destFormat);
  }
  
@@ -108091,7 +108420,7 @@ index 16d0f2f9f3388544460d2ac4552e473cfd5b7d6c..ea9167001315801d0ab33e00c06ffc23
  RefPtr<GraphicsLayerContentsDisplayDelegate> ImageBufferSkiaAcceleratedBackend::layerContentsDisplayDelegate()
  {
 diff --git a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
-index 2dbd8821e275cf69128a5d9332ebfb5960537792..c016efc9feb372bc8b2e89964df69ee67c43a32c 100644
+index 2dbd8821e275cf69128a5d9332ebfb5960537792..6779bf84a6ff6b96f59844c360ec1d160adfaafb 100644
 --- a/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 +++ b/Source/WebCore/platform/graphics/skia/ImageBufferSkiaAcceleratedBackend.h
 @@ -41,6 +41,13 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
@@ -108108,13 +108437,15 @@ index 2dbd8821e275cf69128a5d9332ebfb5960537792..c016efc9feb372bc8b2e89964df69ee6
  
  class GraphicsContextSkia;
  class SkiaSwitchableCanvas;
-@@ -72,12 +79,39 @@ private:
+@@ -72,12 +79,41 @@ private:
      void putPixelBuffer(const PixelBufferSourceView&, const IntRect& srcRect, const IntPoint& destPoint, AlphaPremultiplication destFormat) final;
  
      GrDirectContext* grContext() const;
 +#if USE(SUMMIT)
 +    bool ensureSurfaceAfterContextLossHaiku();
 +    bool ensureRasterSurfaceAfterContextLossHaiku();
++    bool hasLostContentsSummit() const final;
++    bool m_lostContentsSummit { false };
 +    sk_sp<GrDirectContext> m_surfaceContextHaiku;
 +    RefPtr<GLContextState> m_surfaceStateHaiku;
 +#endif
@@ -354775,10 +355106,10 @@ index fd86c725ddaea2a7f6f4a16618e31efc70d8554d..b62867e0702faf1d5d79f8f3deb7c60f
  };
  
 diff --git a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad33ffa625 100644
+index e6e5569fa2927fcbd954d01d084325c43a480074..f8df93e4b5aa592eed3c5f6d5a56e915e16aa539 100644
 --- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/LayerTreeHost.cpp
-@@ -28,10 +28,14 @@
+@@ -28,19 +28,28 @@
  
  #include "config.h"
  #include "LayerTreeHost.h"
@@ -354793,7 +355124,9 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  #include "RenderProcessInfo.h"
  #include "WebPageInlines.h"
  #include "WebPageProxyMessages.h"
-@@ -40,7 +44,11 @@
+ #include "WebProcess.h"
+ #include <WebCore/AsyncScrollingCoordinator.h>
++#include <WebCore/CanvasBase.h>
  #include <WebCore/Chrome.h>
  #include <WebCore/CoordinatedTileManager.h>
  #include <WebCore/Damage.h>
@@ -354805,7 +355138,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  #include <WebCore/LocalFrame.h>
  #include <WebCore/LocalFrameView.h>
  #include <WebCore/NativeImage.h>
-@@ -52,18 +60,61 @@
+@@ -52,18 +61,61 @@
  #include <WebCore/Settings.h>
  #include <WebCore/ThreadedScrollingTree.h>
  #include <WebCore/WindowEventLoop.h>
@@ -354867,7 +355200,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  static bool damageOverlayForcesPropagation()
  {
      // WEBKIT_SHOW_DAMAGE draws the damage the layers report, so it needs propagation on even when the
-@@ -84,10 +135,23 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
+@@ -84,10 +136,23 @@ std::unique_ptr<LayerTreeHost> LayerTreeHost::create(WebPage& webPage)
  LayerTreeHost::LayerTreeHost(WebPage& webPage)
      : m_webPage(webPage)
      , m_sceneState(CoordinatedSceneState::create())
@@ -354891,7 +355224,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  
      {
          auto& rootLayer = m_sceneState->rootLayer();
-@@ -127,6 +191,19 @@ LayerTreeHost::~LayerTreeHost()
+@@ -127,6 +192,19 @@ LayerTreeHost::~LayerTreeHost()
      // to invalidate pending layers in the compositor thread.
      m_compositor->invalidate();
      m_sceneState->invalidate();
@@ -354911,7 +355244,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  }
  
  uint64_t LayerTreeHost::surfaceID() const
-@@ -134,15 +211,68 @@ uint64_t LayerTreeHost::surfaceID() const
+@@ -134,15 +212,68 @@ uint64_t LayerTreeHost::surfaceID() const
      return m_compositor->surfaceID();
  }
  
@@ -354980,7 +355313,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
          return;
      }
  
-@@ -152,6 +282,140 @@ void LayerTreeHost::scheduleRenderingUpdate()
+@@ -152,6 +283,140 @@ void LayerTreeHost::scheduleRenderingUpdate()
          m_pipelinedRenderingUpdateTimer.startOneShot(0_s);
  }
  
@@ -355121,7 +355454,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  void LayerTreeHost::scheduleRenderingUpdateRunLoopObserver()
  {
      m_pipelinedRenderingUpdateTimer.stop();
-@@ -166,8 +430,13 @@ void LayerTreeHost::pipelinedRenderingUpdateTimerFired()
+@@ -166,8 +431,13 @@ void LayerTreeHost::pipelinedRenderingUpdateTimerFired()
  {
      WTFEmitSignpost(this, PipelinedRenderingUpdateTimerFired, "canUpdateRendering %s", canUpdateRendering() ? "yes" : "no");
  
@@ -355135,7 +355468,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  
      if (canUpdateRendering())
          updateRendering();
-@@ -180,9 +449,17 @@ static unsigned maximumPendingRenderingUpdates()
+@@ -180,9 +450,17 @@ static unsigned maximumPendingRenderingUpdates()
      static unsigned maxRenderingUpdates = 2;
  
      std::call_once(onceFlag, [] {
@@ -355153,7 +355486,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      });
  
      return maxRenderingUpdates;
-@@ -195,15 +472,80 @@ bool LayerTreeHost::canUpdateRendering() const
+@@ -195,15 +473,80 @@ bool LayerTreeHost::canUpdateRendering() const
  
  void LayerTreeHost::updateRendering()
  {
@@ -355234,7 +355567,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      TraceScope traceScope(LayerTreeHostRenderingUpdateStart, LayerTreeHostRenderingUpdateEnd);
  
      m_renderingUpdateID++;
-@@ -212,25 +554,99 @@ void LayerTreeHost::updateRendering()
+@@ -212,25 +555,99 @@ void LayerTreeHost::updateRendering()
  
      Ref page = m_webPage;
      page->updateRendering();
@@ -355336,7 +355669,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      // If we have an active transient zoom, we want the zoom to win over any changes
      // that WebCore makes to the relevant layers, so re-apply our changes after flushing.
      if (m_transientZoom)
-@@ -242,6 +658,16 @@ void LayerTreeHost::updateRendering()
+@@ -242,6 +659,16 @@ void LayerTreeHost::updateRendering()
  
      bool sceneNeedsComposition = m_sceneState->flush(m_renderingUpdateID);
      m_tileManager->didFinishRenderingUpdate();
@@ -355353,7 +355686,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      if (m_compositionRequired || m_pendingResize || m_forceFrameSync || sceneNeedsComposition)
          requestCompositionForRenderingUpdate();
  
-@@ -262,6 +688,17 @@ void LayerTreeHost::updateRendering()
+@@ -262,6 +689,17 @@ void LayerTreeHost::updateRendering()
          if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintRenderingUpdateID = m_renderingUpdateID;
      }
@@ -355371,7 +355704,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  }
  
  void LayerTreeHost::updateRootLayer()
-@@ -294,8 +731,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
+@@ -294,8 +732,31 @@ void LayerTreeHost::setViewOverlayRootLayer(GraphicsLayer* graphicsLayer)
      updateRootLayer();
  }
  
@@ -355403,7 +355736,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      if (m_webPage->size().isEmpty()) {
          m_pendingForceRepaint = false;
          if (m_forcedRepaintAsyncCallback)
-@@ -346,14 +806,120 @@ void LayerTreeHost::sizeDidChange()
+@@ -346,14 +807,120 @@ void LayerTreeHost::sizeDidChange()
          scheduleRenderingUpdate();
  }
  
@@ -355524,7 +355857,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      m_compositor->resume();
      FrameRenderer::resume();
  }
-@@ -383,11 +949,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
+@@ -383,11 +950,17 @@ void LayerTreeHost::attachLayer(CoordinatedPlatformLayer& layer)
          layer.setDamageInGlobalCoordinateSpace(m_damageInGlobalCoordinateSpace);
  
      m_sceneState->addLayer(layer);
@@ -355542,7 +355875,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  }
  
  void LayerTreeHost::notifyCompositionRequired()
-@@ -426,6 +998,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
+@@ -426,6 +999,24 @@ void LayerTreeHost::didApplyLayerScrollingPositions()
  #endif
  }
  
@@ -355567,7 +355900,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  void LayerTreeHost::notifyBackingStoreUpdateRequired(CoordinatedPlatformLayer& layer)
  {
      m_sceneState->layerNeedsBackingStoreUpdate(layer);
-@@ -436,6 +1026,7 @@ void LayerTreeHost::didFlushLayers()
+@@ -436,6 +1027,7 @@ void LayerTreeHost::didFlushLayers()
      if (m_isUpdatingRendering)
          m_sceneState->updatePendingBackingStores();
  }
@@ -355575,7 +355908,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  
  RunLoop* LayerTreeHost::compositingRunLoop() const
  {
-@@ -470,7 +1061,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
+@@ -470,7 +1062,11 @@ Ref<CoordinatedImageBackingStore> LayerTreeHost::imageBackingStore(Ref<NativeIma
  {
      auto nativeImageID = nativeImage->uniqueID();
      auto addResult = m_imageBackingStores.ensure(nativeImageID, [&] {
@@ -355587,7 +355920,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      });
      return addResult.iterator->value;
  }
-@@ -480,14 +1075,84 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
+@@ -480,14 +1076,88 @@ Ref<GraphicsLayer> LayerTreeHost::createGraphicsLayer(GraphicsLayer::Type layerT
      return adoptRef(*new GraphicsLayerCoordinated(layerType, client, CoordinatedPlatformLayer::create(*this)));
  }
  
@@ -355614,6 +355947,9 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
 +    m_pendingResize = true;
 +    m_forceFrameSync = true;
 +    protect(m_webPage)->corePage()->forceRepaintAllFrames();
++#if USE(SUMMIT)
++    WebCore::CanvasBase::noticeLostContexts2DSummit();
++#endif
 +    scheduleRenderingUpdate();
 +}
 +#endif
@@ -355639,6 +355975,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
 +#if ENABLE(WEBGL)
 +    GraphicsContextGLCoordinated::noticeLostContextsSummit();
 +#endif
++    WebCore::CanvasBase::noticeLostContexts2DSummit();
 +    scheduleRenderingUpdate();
 +}
 +#endif
@@ -355672,7 +356009,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      Ref webPage = m_webPage;
      if (RefPtr drawingArea = webPage->drawingArea())
          drawingArea->didCompleteRenderingUpdateDisplay();
-@@ -499,15 +1164,63 @@ void LayerTreeHost::didRenderFrame()
+@@ -499,15 +1169,63 @@ void LayerTreeHost::didRenderFrame()
  
  void LayerTreeHost::requestCompositionForRenderingUpdate()
  {
@@ -355736,7 +356073,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  
      ASSERT(!m_pendingRenderingUpdates.isEmpty() && m_pendingRenderingUpdates.first() <= renderingUpdateID);
      m_pendingRenderingUpdates.removeAllMatching([renderingUpdateID](uint64_t id) {
-@@ -529,13 +1242,19 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
+@@ -529,13 +1247,19 @@ void LayerTreeHost::didCompositeRenderingUpdate(uint64_t renderingUpdateID)
              updateRenderingWithForcedRepaint();
          else if (m_forcedRepaintAsyncCallback)
              m_forcedRepaintAsyncCallback();
@@ -355758,7 +356095,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  FloatPoint LayerTreeHost::constrainTransientZoomOrigin(double scale, FloatPoint origin) const
  {
      Ref webPage = m_webPage;
-@@ -569,6 +1288,12 @@ CoordinatedPlatformLayer* LayerTreeHost::layerForTransientZoom() const
+@@ -569,6 +1293,12 @@ CoordinatedPlatformLayer* LayerTreeHost::layerForTransientZoom() const
      if (!frameView)
          return nullptr;
  
@@ -355771,7 +356108,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      RenderLayerBacking* renderViewBacking = frameView->renderView()->layer()->backing();
      if (!renderViewBacking)
          return nullptr;
-@@ -585,6 +1310,10 @@ void LayerTreeHost::applyTransientZoomToLayers(double scale, FloatPoint origin)
+@@ -585,6 +1315,10 @@ void LayerTreeHost::applyTransientZoomToLayers(double scale, FloatPoint origin)
      // FIXME: Scrollbars should stay in-place and change height while zooming.
      FloatPoint constrainedOrigin = constrainTransientZoomOrigin(scale, origin);
      auto* zoomLayer = layerForTransientZoom();
@@ -355782,7 +356119,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  
      TransformationMatrix transform;
      transform.translate(constrainedOrigin.x(), constrainedOrigin.y());
-@@ -602,12 +1331,18 @@ void LayerTreeHost::adjustTransientZoom(double scale, FloatPoint origin, FloatPo
+@@ -602,12 +1336,18 @@ void LayerTreeHost::adjustTransientZoom(double scale, FloatPoint origin, FloatPo
      m_transientZoomScale = scale;
      m_transientZoomOrigin = origin;
  
@@ -355801,7 +356138,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
  }
  
  void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPoint unscrolledOrigin)
-@@ -619,8 +1354,13 @@ void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPo
+@@ -619,8 +1359,13 @@ void LayerTreeHost::commitTransientZoom(double scale, FloatPoint origin, FloatPo
          finalTransform.scale(scale);
  
          auto* zoomLayer = layerForTransientZoom();
@@ -355817,7 +356154,7 @@ index e6e5569fa2927fcbd954d01d084325c43a480074..59456afc396146a3c3082ec2f15927ad
      }
  
      m_transientZoom = false;
-@@ -676,6 +1416,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
+@@ -676,6 +1421,13 @@ void LayerTreeHost::fillGLInformation(RenderProcessInfo&& info, CompletionHandle
  
  void LayerTreeHost::releaseMemory(WTF::Critical critical)
  {
