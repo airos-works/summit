@@ -187,6 +187,27 @@ std::string BookmarkPages::render(const Place& place) const
     return RenderBookmarkQueryPage(fApp.profile.bookmarks, fApp.profile.history, place.id, none, fToken, place.section);
 }
 
+// Several tabs show one file, and may be reading it: it is never seen empty or
+// half written.
+static bool writePage(const fs::path& path, const std::string& html)
+{
+    {
+        std::ifstream there(path, std::ios::binary);
+        if (there && std::string(std::istreambuf_iterator<char>(there), {}) == html) return true;
+    }
+    auto next = path;
+    next += L".new";
+    std::ofstream out(next, std::ios::binary | std::ios::trunc);
+    out.write(html.data(), std::streamsize(html.size()));
+    out.close();
+    if (!out) return false;
+    for (int i = 0; i < 20; ++i, Sleep(5)) // the engine reads it at this moment
+        if (MoveFileExW(next.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    DeleteFileW(next.c_str());
+    std::error_code ignored;
+    return fs::exists(path, ignored); // the one before
+}
+
 std::string BookmarkPages::file(const std::string& url) const
 {
     const auto at = place(url);
@@ -195,12 +216,7 @@ std::string BookmarkPages::file(const std::string& url) const
     const auto name = !at ? (*other)->name(url) : at->id ? BookmarkQueryPageName(at->id, at->section) : "bookmarks.html";
     std::error_code ignored;
     fs::create_directories(fFolder, ignored);
-    const auto path = fFolder / wide(name);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    const auto html = at ? render(*at) : (*other)->render(url);
-    out.write(html.data(), std::streamsize(html.size()));
-    out.close();
-    return out ? fRoot + name : std::string();
+    return writePage(fFolder / wide(name), at ? render(*at) : (*other)->render(url)) ? fRoot + name : std::string();
 }
 
 std::string BookmarkPages::address(std::string url) const
