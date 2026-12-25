@@ -173,6 +173,7 @@ struct WinExtensions::Impl {
     std::vector<InstalledExtension> entries;
     std::set<std::string> running;
     std::map<std::string, std::string> failures;
+    std::vector<std::string> keptRules; // rulesPending()
     std::map<std::string, Reply> replies;
     uint64_t nextRequest = 0;
     // The tabs have waited for the extensions at the start: long enough, or all are there.
@@ -245,10 +246,37 @@ struct WinExtensions::Impl {
             ready = false;
             return;
         }
+        for (const auto& entry : entries)
+            if (entry.enabled && !Application::safeMode && hasKeptRules(root / "Storage" / entry.identifier)) keptRules.push_back(entry.identifier);
         starting = true;
         tabsWait();
         startNext(Application::safeMode ? entries.size() : 0);
         if (off()) status = L"Summit started in Safe Mode: no extension runs until you turn them back on or start Summit again.";
+    }
+
+    // The engine keeps an extension's compiled blocking rules between starts: a
+    // list, and a description of it beside it (#1072).
+    static bool hasKeptRules(const fs::path& storage)
+    {
+        std::error_code error;
+        for (fs::directory_iterator entry(storage, error), end; !error && entry != end; entry.increment(error)) {
+            const auto name = entry->path().filename().wstring();
+            if (name.starts_with(L"DeclarativeNetRequestContentRuleList.data.") && name.ends_with(L".json")) return true;
+        }
+        return false;
+    }
+
+    bool rulesPending()
+    {
+        std::erase_if(keptRules, [&](const std::string& identifier) {
+            const auto entry = std::ranges::find(entries, identifier, &InstalledExtension::identifier);
+            // Gone, turned off or not loadable.
+            if (entry == entries.end() || !entry->enabled || failures.contains(identifier)) return true;
+            const auto answer = call({ { "op", "rulesInForce" }, { "extension", identifier } });
+            // An older engine does not know the question.
+            return answer.value("rulesInForce", false) || answer.contains("error");
+        });
+        return !keptRules.empty();
     }
 
     bool off() const { return Application::safeMode && !turnedOn && std::ranges::any_of(entries, &InstalledExtension::enabled); }
@@ -1445,6 +1473,7 @@ WinExtensions::~WinExtensions() = default;
 bool WinExtensions::starting() const { return m_impl->starting && !m_impl->waited; }
 bool WinExtensions::offForSafeMode() const { return m_impl->off(); }
 void WinExtensions::turnOnAfterSafeMode() { m_impl->turnOn(); }
+bool WinExtensions::blockingRulesPending() { return m_impl->rulesPending(); }
 std::string WinExtensions::describe() const
 {
     auto list = json::array();
