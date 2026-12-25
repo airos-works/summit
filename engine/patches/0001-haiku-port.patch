@@ -217966,7 +217966,7 @@ index 230485f499000ca1ec5e25c48c8a6211590ba3aa..7cb1719567a06b9e6b330eb9c49fef75
  
      OptionSet<ModifierFlags> modifierFlags() const { return !m_activationKey.isEmpty() ? m_modifierFlags : OptionSet<ModifierFlags> { }; }
 diff --git a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
-index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb16b2ef900 100644
+index f634bd64bb7a64e0884e3173b05c52dfa221399e..22cbffc66aeaa2dd924951578e58bec7e2b10f71 100644
 --- a/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 +++ b/Source/WebKit/UIProcess/Extensions/WebExtensionContext.cpp
 @@ -26,6 +26,12 @@
@@ -219073,7 +219073,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
      return *m_privilegedIdentifier;
  }
  
-@@ -1847,25 +2616,179 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
+@@ -1847,25 +2616,187 @@ bool WebExtensionContext::isPrivilegedMessage(IPC::Decoder& message) const
      return m_privilegedIdentifier.value().toUInt64() == message.destinationID();
  }
  
@@ -219095,12 +219095,19 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
 +#if USE(SUMMIT)
 +            || (context->usesSplitPrivateBrowsing() && (!process->hasWebsiteDataStore() || !context->belongsInStore(*process->websiteDataStore())))
 +#endif
-+            || (m_privileged && !context->isExtensionProcessHaiku(*process))) {
++            || (m_privileged && !context->isExtensionProcessHaiku(*process) && !m_extensionProcesses.contains(*process))) {
 +            // Only processes showing this extension's own pages were given the
 +            // privileged identifier: anything else is a misbehaving process.
 +            RELEASE_LOG_ERROR(Extensions, "Privileged extension message %" PUBLIC_LOG_STRING " from a process without the extension's pages", IPC::description(decoder.messageName()).characters());
 +            decoder.markInvalid();
 +            return;
++        }
++        if (m_privileged) {
++            // A page that closes still says so ("listener removed"), when its tab no longer counts (#1075).
++            // Its process was given the identifier, so this is no misbehaviour, but nothing is done for it either.
++            if (!context->isExtensionProcessHaiku(*process))
++                return;
++            m_extensionProcesses.add(*process);
 +        }
 +        auto previous = std::exchange(context->m_messageSenderProcessHaiku, WeakPtr { *process });
 +        context->didReceiveMessage(connection, decoder);
@@ -219115,6 +219122,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
 +    }
 +
 +    WeakPtr<WebExtensionContext> m_context;
++    WeakHashSet<WebProcessProxy> m_extensionProcesses; // Those that sent a privileged message while they showed a page of the extension.
 +    bool m_privileged;
 +};
 +
@@ -219255,7 +219263,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
          inspectorPageIdentifiers(),
          inspectorBackgroundPageIdentifiers(),
  #endif
-@@ -1883,6 +2806,10 @@ const WebExtensionContext::UserContentControllerProxySet& WebExtensionContext::u
+@@ -1883,6 +2814,10 @@ const WebExtensionContext::UserContentControllerProxySet& WebExtensionContext::u
  {
      ASSERT(isLoaded());
  
@@ -219266,7 +219274,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
      if (hasAccessToPrivateData())
          return extensionController()->allUserContentControllers();
      return extensionController()->allNonPrivateUserContentControllers();
-@@ -1916,7 +2843,11 @@ WebExtensionContext::WebProcessProxySet WebExtensionContext::processes(EventList
+@@ -1916,7 +2851,11 @@ WebExtensionContext::WebProcessProxySet WebExtensionContext::processes(EventList
                  if (!page)
                      continue;
  
@@ -219278,7 +219286,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
                      if (RefPtr controller = extensionController(); !controller || page->sessionID() != controller->configuration().defaultWebsiteDataStore().sessionID())
                          continue;
                  }
-@@ -1970,9 +2901,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
+@@ -1970,9 +2909,17 @@ void WebExtensionContext::loadBackgroundContent(CompletionHandler<void(RefPtr<AP
          return;
      }
  
@@ -219299,7 +219307,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
      });
  }
  
-@@ -2057,6 +2996,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
+@@ -2057,6 +3004,9 @@ void WebExtensionContext::wakeUpBackgroundContentIfNecessary(Function<void()>&&
          return;
      }
  
@@ -219309,7 +219317,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
      scheduleBackgroundContentToUnload();
  
      if (backgroundContentIsLoaded()) {
-@@ -2128,7 +3070,15 @@ RefPtr<WebInspectorUIProxy> WebExtensionContext::inspector(const API::InspectorE
+@@ -2128,7 +3078,15 @@ RefPtr<WebInspectorUIProxy> WebExtensionContext::inspector(const API::InspectorE
  
  void WebExtensionContext::setStorageAccessLevel(WebExtensionDataType dataType, WebExtensionStorageAccessLevel accessLevel)
  {
@@ -219325,7 +219333,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
  
      saveStorageAccessLevelsToStorage();
  
-@@ -2177,6 +3127,12 @@ Ref<WebExtensionStorageSQLiteStore> WebExtensionContext::syncStorageStore()
+@@ -2177,6 +3135,12 @@ Ref<WebExtensionStorageSQLiteStore> WebExtensionContext::syncStorageStore()
  
  Ref<WebExtensionStorageSQLiteStore> WebExtensionContext::storageForType(WebExtensionDataType storageType)
  {
@@ -219338,7 +219346,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
      switch (storageType) {
      case WebExtensionDataType::Local:
          return localStorageStore();
-@@ -2196,6 +3152,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
+@@ -2196,6 +3160,128 @@ Ref<WebExtensionRegisteredScriptsSQLiteStore> WebExtensionContext::registeredCon
      return *m_registeredContentScriptsStorage;
  }
  
@@ -219467,7 +219475,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
  void WebExtensionContext::reloadBackgroundContentForTesting()
  {
      ASSERT(isLoaded() && inTestingMode());
-@@ -2304,6 +3382,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
+@@ -2304,6 +3390,34 @@ void WebExtensionContext::addTestMessageToQueue(const String& message, const Str
  
  void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListenerType type)
  {
@@ -219502,7 +219510,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          while (!m_testMessageQueue.isEmpty()) {
-@@ -2330,10 +3436,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
+@@ -2330,10 +3444,16 @@ void WebExtensionContext::sendQueuedTestMessagesIfNeeded(WebExtensionEventListen
          ASSERT_NOT_REACHED();
          return;
      }
@@ -219519,7 +219527,7 @@ index f634bd64bb7a64e0884e3173b05c52dfa221399e..4c1da3f50aa8d35d7be7be15d8981bb1
      switch (type) {
      case WebExtensionEventListenerType::TestOnMessage:
          return m_testMessageListenersCount;
-@@ -2345,6 +3457,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
+@@ -2345,6 +3465,7 @@ bool WebExtensionContext::hasTestEventListeners(WebExtensionEventListenerType ty
      default:
          return false;
      }
