@@ -211941,10 +211941,18 @@ index ede8dae4772dcf7cb8ede1494293c85aa99e9507..092ee3ab8273185e6c4ecc8ecfc06813
      for (const auto& child : frameState.children) {
          GVariantBuilder frameStateBuilder;
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
-index 596e24408fe93415226ebd0512b26fa6143b5034..a7bfb630e4b49e6c13ef084c0bafe43ca27187f0 100644
+index 596e24408fe93415226ebd0512b26fa6143b5034..0cb53e869b972fd90885837a0baa77fce4e6e4fa 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebsiteDataManager.cpp
-@@ -531,6 +531,21 @@ static void webkit_website_data_manager_class_init(WebKitWebsiteDataManagerClass
+@@ -22,6 +22,7 @@
+ 
+ #include "ITPThirdPartyData.h"
+ #include "ITPThirdPartyDataForSpecificFirstParty.h"
++#include "UnansweredDataRequestsSummit.h"
+ #include "WebKitCookieManagerPrivate.h"
+ #include "WebKitInitialize.h"
+ #include "WebKitMemoryPressureSettings.h"
+@@ -531,6 +532,21 @@ static void webkit_website_data_manager_class_init(WebKitWebsiteDataManagerClass
              static_cast<GParamFlags>(WEBKIT_PARAM_WRITABLE | G_PARAM_CONSTRUCT_ONLY)));
  }
  
@@ -211966,7 +211974,7 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..a7bfb630e4b49e6c13ef084c0bafe43c
  WebKit::WebsiteDataStore& webkitWebsiteDataManagerGetDataStore(WebKitWebsiteDataManager* manager)
  {
      WebKitWebsiteDataManagerPrivate* priv = manager->priv;
-@@ -560,7 +575,12 @@ WebKit::WebsiteDataStore& webkitWebsiteDataManagerGetDataStore(WebKitWebsiteData
+@@ -560,7 +576,12 @@ WebKit::WebsiteDataStore& webkitWebsiteDataManagerGetDataStore(WebKitWebsiteData
          if (priv->totalStorageRatio >= 0.0)
              configuration->setTotalQuotaRatio(priv->totalStorageRatio);
  
@@ -211979,7 +211987,58 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..a7bfb630e4b49e6c13ef084c0bafe43c
  #if !ENABLE(2022_GLIB_API)
          priv->websiteDataStore->setIgnoreTLSErrors(priv->tlsErrorsPolicy == WEBKIT_TLS_ERRORS_POLICY_IGNORE);
  #endif
-@@ -1336,7 +1356,15 @@ void webkit_website_data_manager_clear(WebKitWebsiteDataManager* manager, WebKit
+@@ -1187,6 +1208,16 @@ static OptionSet<WebsiteDataType> toWebsiteDataTypes(WebKitWebsiteDataTypes type
+     return returnValue;
+ }
+ 
++#if USE(SUMMIT)
++static bool returnErrorIfUnansweredSummit(GTask* task, unsigned unansweredBefore)
++{
++    if (unansweredDataRequestsSummit() == unansweredBefore)
++        return false;
++    g_task_return_new_error(task, G_IO_ERROR, G_IO_ERROR_CONNECTION_CLOSED, "The network process ended");
++    return true;
++}
++#endif
++
+ /**
+  * webkit_website_data_manager_fetch:
+  * @manager: a #WebKitWebsiteDataManager
+@@ -1207,7 +1238,15 @@ void webkit_website_data_manager_fetch(WebKitWebsiteDataManager* manager, WebKit
+     g_return_if_fail(WEBKIT_IS_WEBSITE_DATA_MANAGER(manager));
+ 
+     GRefPtr<GTask> task = adoptGRef(g_task_new(manager, cancellable, callback, userData));
+-    manager->priv->websiteDataStore->fetchData(toWebsiteDataTypes(types), WebsiteDataFetchOption::ComputeSizes, [task = WTF::move(task)] (Vector<WebsiteDataRecord> records) {
++    manager->priv->websiteDataStore->fetchData(toWebsiteDataTypes(types), WebsiteDataFetchOption::ComputeSizes, [task = WTF::move(task)
++#if USE(SUMMIT)
++        , unanswered = unansweredDataRequestsSummit()
++#endif
++        ] (Vector<WebsiteDataRecord> records) {
++#if USE(SUMMIT)
++        if (returnErrorIfUnansweredSummit(task.get(), unanswered))
++            return;
++#endif
+         GList* dataList = nullptr;
+         while (!records.isEmpty()) {
+             if (auto* data = webkitWebsiteDataCreate(records.takeLast()))
+@@ -1283,7 +1322,15 @@ void webkit_website_data_manager_remove(WebKitWebsiteDataManager* manager, WebKi
+         return;
+     }
+ 
+-    manager->priv->websiteDataStore->removeData(toWebsiteDataTypes(types), records, [task = WTF::move(task)] {
++    manager->priv->websiteDataStore->removeData(toWebsiteDataTypes(types), records, [task = WTF::move(task)
++#if USE(SUMMIT)
++        , unanswered = unansweredDataRequestsSummit()
++#endif
++        ] {
++#if USE(SUMMIT)
++        if (returnErrorIfUnansweredSummit(task.get(), unanswered))
++            return;
++#endif
+         g_task_return_boolean(task.get(), TRUE);
+     });
+ }
+@@ -1336,7 +1383,23 @@ void webkit_website_data_manager_clear(WebKitWebsiteDataManager* manager, WebKit
  
      WallTime timePoint = timeSpan ? WallTime::now() - Seconds::fromMicroseconds(timeSpan) : WallTime::fromRawSeconds(0);
      GRefPtr<GTask> task = adoptGRef(g_task_new(manager, cancellable, callback, userData));
@@ -211992,7 +212051,15 @@ index 596e24408fe93415226ebd0512b26fa6143b5034..a7bfb630e4b49e6c13ef084c0bafe43c
 +    if (types & (WEBKIT_WEBSITE_DATA_COOKIES | WEBKIT_WEBSITE_DATA_DEVICE_ID_HASH_SALT))
 +        dataTypes.add(WebsiteDataType::Credentials);
 +#endif
-+    manager->priv->websiteDataStore->removeData(dataTypes, timePoint, [task = WTF::move(task)] {
++    manager->priv->websiteDataStore->removeData(dataTypes, timePoint, [task = WTF::move(task)
++#if USE(SUMMIT)
++        , unanswered = unansweredDataRequestsSummit()
++#endif
++        ] {
++#if USE(SUMMIT)
++        if (returnErrorIfUnansweredSummit(task.get(), unanswered))
++            return;
++#endif
          g_task_return_boolean(task.get(), TRUE);
      });
  }
@@ -286613,11 +286680,34 @@ index 99c1e205bdd2f6e8b3f58e052af62dcb0082aa33..295f915b82d4a6469a1559ec3068fb40
      const Ref<API::FrameInfo> m_frameInfo;
      mutable Lock m_requestLock;
      bool m_stopped { false };
+diff --git a/Source/WebKit/UIProcess/WebsiteData/UnansweredDataRequestsSummit.h b/Source/WebKit/UIProcess/WebsiteData/UnansweredDataRequestsSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ecd7f23b79ca6855aa3621a664087105841c4585
+--- /dev/null
++++ b/Source/WebKit/UIProcess/WebsiteData/UnansweredDataRequestsSummit.h
+@@ -0,0 +1,17 @@
++/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++namespace WebKit {
++
++// How often a network process has ended before it answered a request to look up,
++// remove or clear website data. WebKit goes on then as if the answer had come:
++// who wants to know compares the number from before with the one at the end.
++// Main thread.
++unsigned unansweredDataRequestsSummit();
++
++} // namespace WebKit
++
++#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a3614a806 100644
+index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..8525e7e9baf62bac84ff762fcf1af4d351ec94dc 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-@@ -25,20 +25,29 @@
+@@ -25,24 +25,34 @@
  
  #include "config.h"
  #include "WebsiteDataStore.h"
@@ -286647,7 +286737,12 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
  #include "ShouldGrandfatherStatistics.h"
  #include "StorageAccessStatus.h"
  #include "TimeBasedEvictionMode.h"
-@@ -169,7 +178,7 @@ WebsiteDataStore::WebsiteDataStore(Ref<WebsiteDataStoreConfiguration>&& configur
+ #include "UIProcessInitialization.h"
++#include "UnansweredDataRequestsSummit.h"
+ #include "UnifiedOriginStorageLevel.h"
+ #include "WebBackForwardCache.h"
+ #include "WebCookieManagerMessages.h"
+@@ -169,7 +179,7 @@ WebsiteDataStore::WebsiteDataStore(Ref<WebsiteDataStoreConfiguration>&& configur
      , m_configuration(WTF::move(configuration))
      , m_trackingPreventionDebugMode(m_configuration->resourceLoadStatisticsDebugModeEnabled())
      , m_queue(WorkQueue::create("com.apple.WebKit.WebsiteDataStore"_s))
@@ -286656,7 +286751,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
      , m_authenticatorManager(AuthenticatorManager::create())
  #endif
  #if ENABLE(DEVICE_ORIENTATION)
-@@ -212,6 +221,9 @@ WebsiteDataStore::~WebsiteDataStore()
+@@ -212,6 +222,9 @@ WebsiteDataStore::~WebsiteDataStore()
      if (auto generalStorageDirectory = m_configuration->generalStorageDirectory(); isPersistent() && !generalStorageDirectory.isEmpty())
          activeGeneralStorageDirectories().remove(generalStorageDirectory);
      allDataStores().remove(m_sessionID);
@@ -286666,7 +286761,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
      if (RefPtr networkProcess = m_networkProcess)
          networkProcess->removeSession(*this, std::exchange(m_completionHandlerForRemovalFromNetworkProcess, { }));
      if (m_completionHandlerForRemovalFromNetworkProcess) {
-@@ -325,7 +337,12 @@ SOAuthorizationCoordinator& WebsiteDataStore::soAuthorizationCoordinator(const W
+@@ -325,7 +338,12 @@ SOAuthorizationCoordinator& WebsiteDataStore::soAuthorizationCoordinator(const W
  
  static Ref<NetworkProcessProxy> networkProcessForSession(PAL::SessionID sessionID)
  {
@@ -286680,7 +286775,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
      if (sessionID.isEphemeral()) {
          // Reuse a previous persistent session network process for ephemeral sessions.
          for (auto& dataStore : allDataStores().values()) {
-@@ -346,10 +363,25 @@ void WebsiteDataStore::setNetworkProcess(NetworkProcessProxy& networkProcess)
+@@ -346,10 +364,25 @@ void WebsiteDataStore::setNetworkProcess(NetworkProcessProxy& networkProcess)
      m_networkProcess = networkProcess;
  }
  
@@ -286706,25 +286801,86 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
          m_networkProcess = networkProcess.copyRef();
          networkProcess->addSession(*this, NetworkProcessProxy::SendParametersToNetworkProcess::Yes);
          propagateSettingUpdates();
-@@ -887,9 +919,16 @@ HashSet<WebCore::ProcessIdentifier> WebsiteDataStore::activeWebProcesses() const
+@@ -583,6 +616,22 @@ NODELETE static WebsiteDataStore::ProcessAccessType computeWebProcessAccessTypeF
+     return WebsiteDataStore::ProcessAccessType::None;
+ }
+ 
++#if USE(SUMMIT)
++static unsigned unansweredDataRequests;
++
++unsigned unansweredDataRequestsSummit()
++{
++    return unansweredDataRequests;
++}
++
++// In the reply: one that comes without an answer comes after the process ended.
++static void countDataRequestIfUnansweredSummit(WebsiteDataStore& store, NetworkProcessProxy& process)
++{
++    if (store.networkProcessIfExists() != &process || process.state() != AuxiliaryProcessProxy::State::Running)
++        ++unansweredDataRequests;
++}
++#endif
++
+ void WebsiteDataStore::fetchData(OptionSet<WebsiteDataType> dataTypes, OptionSet<WebsiteDataFetchOption> fetchOptions, Function<void(Vector<WebsiteDataRecord>)>&& completionHandler)
+ {
+     fetchDataAndApply(dataTypes, fetchOptions, WorkQueue::mainSingleton(), WTF::move(completionHandler));
+@@ -738,7 +787,10 @@ private:
+         [[fallthrough]];
+     case ProcessAccessType::OnlyIfLaunched:
+         if (RefPtr networkProcess = m_networkProcess) {
+-            networkProcess->fetchWebsiteData(m_sessionID, dataTypes, fetchOptions, [callbackAggregator](WebsiteData websiteData) {
++            networkProcess->fetchWebsiteData(m_sessionID, dataTypes, fetchOptions, [callbackAggregator, protectedThis = Ref { *this }, networkProcess](WebsiteData websiteData) {
++#if USE(SUMMIT)
++                countDataRequestIfUnansweredSummit(protectedThis, *networkProcess);
++#endif
+                 callbackAggregator->addWebsiteData(WTF::move(websiteData));
+             });
+         }
+@@ -887,8 +939,15 @@ HashSet<WebCore::ProcessIdentifier> WebsiteDataStore::activeWebProcesses() const
      // m_processes does not include worker processes now, so we iterate all processes.
      for (Ref processPool : WebProcessPool::allProcessPools()) {
          for (Ref process : borrow(processPool->processes()).get()) {
 -            if (process->isPrewarmed() || process->websiteDataStore() != this)
 +            if (process->websiteDataStore() != this)
-                 continue;
- 
++                continue;
++
 +            // A process kept ready stays: waiting for its end would delay the
 +            // deletion by three seconds, and it has no page yet.
 +            if (process->isPrewarmed()) {
 +                identifiers.add(process->coreProcessIdentifier());
-+                continue;
+                 continue;
 +            }
-+
+ 
              if (process->pageCount() || process->provisionalPageCount() || process->isRunningServiceWorkers() || process->hasSharedWorkerClientProcessWithPages())
                  identifiers.add(process->coreProcessIdentifier());
+@@ -909,6 +968,12 @@ void WebsiteDataStore::removeDataInNetworkProcess(WebsiteDataStore::ProcessAcces
+     if (!networkProcess)
+         return completionHandler();
+ 
++#if USE(SUMMIT)
++    completionHandler = [protectedThis = Ref { *this }, networkProcess, completionHandler = WTF::move(completionHandler)] mutable {
++        countDataRequestIfUnansweredSummit(protectedThis, *networkProcess);
++        completionHandler();
++    };
++#endif
+     networkProcess->deleteWebsiteData(m_sessionID, dataTypes, modifiedSince, activeWebProcesses(), WTF::move(completionHandler));
+ }
+ 
+@@ -1050,7 +1115,12 @@ void WebsiteDataStore::removeData(OptionSet<WebsiteDataType> dataTypes, const Ve
+                 registrableDomains.appendRange(dataRecord.resourceLoadStatisticsRegistrableDomains.begin(), dataRecord.resourceLoadStatisticsRegistrableDomains.end());
+             }
+ 
+-            protect(networkProcess())->deleteWebsiteDataForOrigins(m_sessionID, dataTypes, origins, cookieHostNames, HSTSCacheHostNames, registrableDomains, [callbackAggregator, processPool] { });
++            Ref networkProcess = this->networkProcess();
++            networkProcess->deleteWebsiteDataForOrigins(m_sessionID, dataTypes, origins, cookieHostNames, HSTSCacheHostNames, registrableDomains, [callbackAggregator, processPool, protectedThis = Ref { *this }, networkProcess] {
++#if USE(SUMMIT)
++                countDataRequestIfUnansweredSummit(protectedThis, networkProcess);
++#endif
++            });
          }
-@@ -1959,6 +1998,9 @@ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDire
+     }
+ 
+@@ -1959,6 +2029,9 @@ void WebsiteDataStore::removeMediaKeysStorage(const String& mediaKeysStorageDire
          String originDirectory = FileSystem::pathByAppendingComponent(mediaKeysStorageDirectory, originDirectoryName);
          auto mediaKeysStorageFile = computeMediaKeyFile(originDirectory);
          auto modificationTime = FileSystem::fileModificationTime(mediaKeysStorageFile.impl());
@@ -286734,7 +286890,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
          if (!modificationTime)
              continue;
  
-@@ -2297,6 +2339,30 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -2297,6 +2370,30 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
          promptIdentifier = iterator->value.identifier;
      }
  
@@ -286765,7 +286921,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
      if (!page)
          return finishLocalNetworkAccessPrompt(key, WebCore::PermissionState::Prompt, RecordLocalNetworkAccessDecision::No);
  
-@@ -2319,6 +2385,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -2319,6 +2416,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
  
  void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
  {
@@ -286783,7 +286939,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
      auto pending = m_pendingLocalNetworkAccessPrompts.take(key);
      if (record == RecordLocalNetworkAccessDecision::Yes)
          m_localNetworkAccessPermissions.set(key, state);
-@@ -2631,7 +2708,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
+@@ -2631,7 +2739,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
  }
  #endif
  
@@ -286792,7 +286948,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
  void WebsiteDataStore::setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&& configuration)
  {
      if (RefPtr manager = dynamicDowncast<MockAuthenticatorManager>(m_authenticatorManager))
-@@ -2975,6 +3052,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
+@@ -2975,6 +3083,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
  
  bool WebsiteDataStore::showPersistentNotification(IPC::Connection* connection, const WebCore::NotificationData& notificationData)
  {
@@ -286808,7 +286964,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
      if (m_client->showNotification(notificationData))
          return true;
  
-@@ -3081,11 +3167,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
+@@ -3081,11 +3198,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
          if (!updatedRequest.hasHTTPHeaderField(WebCore::HTTPHeaderName::UserAgent))
              updatedRequest.setHTTPUserAgent(initiatingPage->userAgentForURL(downloadProxy.request().url()));
      } else {
@@ -286830,7 +286986,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5492007e8627be78ef476c9971a0db8a
      updatedRequest.setIsTopSite(false);
      protect(networkProcess())->send(Messages::NetworkProcess::DownloadRequest(m_sessionID, downloadProxy.downloadID(), updatedRequest, topOrigin, isAppBound, advancedPrivacyProtections, suggestedFilename), 0);
  }
-@@ -3302,6 +3398,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+@@ -3302,6 +3429,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  
