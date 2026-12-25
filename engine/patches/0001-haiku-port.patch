@@ -164786,7 +164786,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..589e016d19781e20a27957a8f6cb9167
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..938c9503cb9cfc61de8bc5a8f6c270093b305627 100644
+index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..bc40a7ef839e818a9bc6f611d66173fa9ceab539 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -165057,6 +165057,24 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..938c9503cb9cfc61de8bc5a8f6c27009
  #endif
      }
  
+@@ -2353,7 +2503,7 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+     }
+     // Likewise, a resource stored moments ago may still be waiting to be written.
+     if (recordsToDelete == CacheRecordsToDelete::AllTypes) {
+-        for (auto& key : cache.pendingKeys({ NetworkCache::RecordType::Resource }, cachePartition)) {
++        for (auto& key : cache.pendingKeys({ NetworkCache::RecordType::Resource, NetworkCache::RecordType::Subresources }, cachePartition)) {
+             if (matches(URL { key.identifier().impl() }))
+                 cacheKeysToDelete.append(key);
+         }
+@@ -2362,7 +2512,7 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
+     auto recordHandler = [cache = Ref { cache }, clearTasksHandler = WTF::move(clearTasksHandler), shouldClearAllEntriesInPartition, matches = WTF::move(matches), cachePartition, deletionTime, cacheKeysToDelete = WTF::move(cacheKeysToDelete)](auto* traversalRecord) mutable {
+         if (traversalRecord) {
+             ASSERT_UNUSED(cachePartition, equalIgnoringNullity(traversalRecord->record.key.partition(), cachePartition));
+-            if (shouldClearAllEntriesInPartition || matches(traversalRecord->url()))
++            if (shouldClearAllEntriesInPartition || traversalRecord->matches([&](const URL& url) { return matches(url); }))
+                 cacheKeysToDelete.append(traversalRecord->record.key);
+             return;
+         }
 @@ -2378,6 +2528,10 @@ static void deleteCacheRecordsForOrigin(NetworkCache::Cache& cache, const Client
  
  void NetworkProcess::deleteWebsiteDataForOrigin(PAL::SessionID sessionID, OptionSet<WebsiteDataType> websiteDataTypes, const ClientOrigin& origin, CompletionHandler<void()>&& completionHandler)
@@ -169114,10 +169132,36 @@ index b70dada291775d37a6e188f6051715c0e2b36da3..f9c200fee9ff459b0cab3bcd1ab2086a
  
      completionHandler(std::optional<PushSubscriptionData>(std::nullopt));
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
-index 3f43d8e84ee5d0d3494db6499595706945f9755d..1868b614fd421aad7f95c014db016bed6f7af5c7 100644
+index 3f43d8e84ee5d0d3494db6499595706945f9755d..fa71d24b6ee7c9a638ddb325760fdbb228eedb70 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCache.cpp
-@@ -261,8 +261,21 @@ static UseDecision makeUseDecision(PAL::SessionID sessionID, const Entry& entry,
+@@ -31,6 +31,7 @@
+ #include "NetworkCacheSpeculativeLoad.h"
+ #include "NetworkCacheSpeculativeLoadManager.h"
+ #include "NetworkCacheStorage.h"
++#include "NetworkCacheSubresourcesEntry.h"
+ #include "NetworkCacheValidation.h"
+ #include "NetworkProcess.h"
+ #include "NetworkSession.h"
+@@ -81,7 +82,16 @@ const AtomString& recordTypeName(RecordType recordType)
+     RELEASE_ASSERT(RunLoop::isMain());
+     static NeverDestroyed<const AtomString> resource("Resource"_s);
+     static NeverDestroyed<const AtomString> compressionDictionary("CompressionDictionary"_s);
+-    return recordType == RecordType::CompressionDictionary ? compressionDictionary : resource;
++    static NeverDestroyed<const AtomString> subresources("SubResources"_s);
++    switch (recordType) {
++    case RecordType::Resource:
++        break;
++    case RecordType::CompressionDictionary:
++        return compressionDictionary;
++    case RecordType::Subresources:
++        return subresources;
++    }
++    return resource;
+ }
+ 
+ static size_t computeCapacity(CacheModel cacheModel, const String& cachePath)
+@@ -261,8 +271,21 @@ static UseDecision makeUseDecision(PAL::SessionID sessionID, const Entry& entry,
      if (request.isConditional() && !entry.redirectRequest())
          return UseDecision::Validate;
  
@@ -169140,26 +169184,162 @@ index 3f43d8e84ee5d0d3494db6499595706945f9755d..1868b614fd421aad7f95c014db016bed
  
      // We never revalidate in the case of a history navigation.
      if (cachePolicyAllowsExpired(request.cachePolicy()))
-@@ -1090,7 +1103,8 @@ void Cache::deleteData(const Vector<WebCore::SecurityOriginData>& origins, Compl
+@@ -821,6 +844,8 @@ std::optional<RecordType> Cache::TraversalRecord::type() const
+         return RecordType::Resource;
+     if (typeName == recordTypeName(RecordType::CompressionDictionary))
+         return RecordType::CompressionDictionary;
++    if (typeName == recordTypeName(RecordType::Subresources))
++        return RecordType::Subresources;
+     return std::nullopt;
+ }
+ 
+@@ -831,7 +856,7 @@ std::optional<URL> Cache::TraversalRecord::url() const
+         return std::nullopt;
+ 
+     std::optional<URL> url;
+-    if (*recordType == RecordType::CompressionDictionary)
++    if (*recordType != RecordType::Resource)
+         url = URL { record.key.identifier().impl() };
+     else
+         url = Entry::decodeStorageRecordResponseURL(record);
+@@ -842,6 +867,19 @@ std::optional<URL> Cache::TraversalRecord::url() const
+     return url;
+ }
+ 
++bool Cache::TraversalRecord::matches(NOESCAPE const Function<bool(const URL&)>& function) const
++{
++    if (auto recordURL = url(); recordURL && function(*recordURL))
++        return true;
++    if (type() != RecordType::Subresources)
++        return false;
++    // The list of what a page loaded also names the other sites it loaded from.
++    auto entry = SubresourcesEntry::decodeStorageRecord(record);
++    return entry && entry->subresources().containsIf([&](auto& subresource) {
++        return function(URL { subresource.key().identifier().impl() });
++    });
++}
++
+ std::unique_ptr<Entry> Cache::update(const WebCore::ResourceRequest& originalRequest, const Entry& existingEntry, const WebCore::ResourceResponse& validatingResponse, PrivateRelayed privateRelayed)
+ {
+     LOG_WITH_STREAM(NetworkCache, stream << "(NetworkProcess) updating "_s << originalRequest.url().string());
+@@ -897,7 +935,7 @@ void Cache::traverseRecords(Function<void(const TraversalRecord*)>&& traverseHan
+ 
+     ++m_traverseCount;
+ 
+-    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary }, std::nullopt, { }, [this, protectedThis = Ref { *this }, traverseHandler = WTF::move(traverseHandler)] (const TraversalRecord* traversalRecord) mutable {
++    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary, RecordType::Subresources }, std::nullopt, { }, [this, protectedThis = Ref { *this }, traverseHandler = WTF::move(traverseHandler)] (const TraversalRecord* traversalRecord) mutable {
+         if (!traversalRecord)
+             --m_traverseCount;
+ 
+@@ -907,7 +945,7 @@ void Cache::traverseRecords(Function<void(const TraversalRecord*)>&& traverseHan
+ 
+ void Cache::traverseRecords(const String& partition, Function<void(const TraversalRecord*)>&& traverseHandler)
+ {
+-    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary }, partition, { }, WTF::move(traverseHandler));
++    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary, RecordType::Subresources }, partition, { }, WTF::move(traverseHandler));
+ }
+ 
+ void Cache::traverseCompressionDictionaryRecords(const String& partition, Function<void(const TraversalRecord*)>&& traverseHandler)
+@@ -1021,6 +1059,9 @@ void Cache::clear(WallTime modifiedSince, Function<void()>&& completionHandler)
+     if (m_compressionDictionaryIndexPopulation)
+         m_compressionDictionaryIndexPopulation->clearedSince = std::min(m_compressionDictionaryIndexPopulation->clearedSince, modifiedSince);
+ 
++    if (m_speculativeLoadManager)
++        m_speculativeLoadManager->discardPendingFrameLoads();
++
+     String anyType;
+     m_storage->clear(WTF::move(anyType), modifiedSince, WTF::move(completionHandler));
+ 
+@@ -1084,16 +1125,22 @@ void Cache::deleteData(const Vector<WebCore::SecurityOriginData>& origins, Compl
+         return originSet.contains(WebCore::SecurityOriginData::fromURLWithoutStrictOpaqueness(url));
+     };
+ 
++    if (m_speculativeLoadManager) {
++        m_speculativeLoadManager->discardPendingFrameLoads([&](const URL& url) {
++            return matches(url);
++        });
++    }
++
+     Vector<NetworkCache::Key> keysToDelete;
+-    for (auto& key : pendingKeys({ RecordType::Resource, RecordType::CompressionDictionary })) {
++    for (auto& key : pendingKeys({ RecordType::Resource, RecordType::CompressionDictionary, RecordType::Subresources })) {
+         if (matches(URL { key.identifier().impl() }))
              keysToDelete.append(key);
      }
  
 -    traverseRecords([this, protectedThis = Ref { *this }, matches = WTF::move(matches), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete)](auto* traversalRecord) mutable {
 +    // Not traverseRecords(): it ignores a request while three others run, and a removal has to happen.
-+    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary }, std::nullopt, { }, [this, protectedThis = Ref { *this }, matches = WTF::move(matches), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete)](auto* traversalRecord) mutable {
++    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary, RecordType::Subresources }, std::nullopt, { }, [this, protectedThis = Ref { *this }, matches = WTF::move(matches), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete)](auto* traversalRecord) mutable {
          if (traversalRecord) {
-             auto url = traversalRecord->url();
-             if (url && matches(*url))
-@@ -1124,7 +1138,8 @@ void Cache::deleteDataForRegistrableDomains(const Vector<WebCore::RegistrableDom
+-            auto url = traversalRecord->url();
+-            if (url && matches(*url))
++            if (traversalRecord->matches([&](const URL& url) { return matches(url); }))
+                 keysToDelete.append(traversalRecord->record.key);
+             return;
+         }
+@@ -1115,25 +1162,33 @@ void Cache::deleteDataForRegistrableDomains(const Vector<WebCore::RegistrableDom
+         return domain;
+     };
+ 
++    if (m_speculativeLoadManager) {
++        m_speculativeLoadManager->discardPendingFrameLoads([&](const URL& url) {
++            return !!matchingDomain(url);
++        });
++    }
++
+     Vector<NetworkCache::Key> keysToDelete;
+     HashSet<WebCore::RegistrableDomain> domainsDeleted;
+-    for (auto& key : pendingKeys({ RecordType::Resource, RecordType::CompressionDictionary })) {
++    for (auto& key : pendingKeys({ RecordType::Resource, RecordType::CompressionDictionary, RecordType::Subresources })) {
+         if (auto domain = matchingDomain(URL { key.identifier().impl() })) {
+             keysToDelete.append(key);
+             domainsDeleted.add(WTF::move(*domain));
          }
      }
  
 -    traverseRecords([this, protectedThis = Ref { *this }, matchingDomain = WTF::move(matchingDomain), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete), domainsDeleted = WTF::move(domainsDeleted)](auto* traversalRecord) mutable {
 +    // Not traverseRecords(): it ignores a request while three others run, and a removal has to happen.
-+    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary }, std::nullopt, { }, [this, protectedThis = Ref { *this }, matchingDomain = WTF::move(matchingDomain), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete), domainsDeleted = WTF::move(domainsDeleted)](auto* traversalRecord) mutable {
++    traverseRecordsOfTypes({ RecordType::Resource, RecordType::CompressionDictionary, RecordType::Subresources }, std::nullopt, { }, [this, protectedThis = Ref { *this }, matchingDomain = WTF::move(matchingDomain), completionHandler = WTF::move(completionHandler), keysToDelete = WTF::move(keysToDelete), domainsDeleted = WTF::move(domainsDeleted)](auto* traversalRecord) mutable {
          if (traversalRecord) {
-             auto url = traversalRecord->url();
-             if (!url)
+-            auto url = traversalRecord->url();
+-            if (!url)
+-                return;
+-
+-            if (auto domain = matchingDomain(*url)) {
+-                keysToDelete.append(traversalRecord->record.key);
++            bool isMatch = traversalRecord->matches([&](const URL& url) {
++                auto domain = matchingDomain(url);
++                if (!domain)
++                    return false;
+                 domainsDeleted.add(WTF::move(*domain));
+-            }
++                return true;
++            });
++            if (isMatch)
++                keysToDelete.append(traversalRecord->record.key);
+             return;
+         }
+ 
+diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCache.h b/Source/WebKit/NetworkProcess/cache/NetworkCache.h
+index 2cf9d5439c049e437097db797025f1d057a1f851..a37f90dc636336706c650b24da5bf57d56d98e4e 100644
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCache.h
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCache.h
+@@ -162,6 +162,7 @@ enum class CacheOption : uint8_t {
+ enum class RecordType : uint8_t {
+     Resource = 1 << 0,
+     CompressionDictionary = 1 << 1,
++    Subresources = 1 << 2,
+ };
+ const AtomString& recordTypeName(RecordType);
+ 
+@@ -232,6 +233,7 @@ public:
+         const Storage::RecordInfo& recordInfo;
+         std::optional<RecordType> type() const;
+         std::optional<URL> url() const;
++        bool matches(NOESCAPE const Function<bool(const URL&)>&) const;
+     };
+     void traverseRecords(Function<void(const TraversalRecord*)>&&);
+     void traverseRecords(const String& partition, Function<void(const TraversalRecord*)>&&);
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp
 index fba968790297872772080e166618b943ec6b579e..3901b27bad36b0f4d4feb8fb9c38fe82ad8f5ddf 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheBlobStorage.cpp
@@ -169447,21 +169627,51 @@ index 6a7751dc918aa9a3ef44287eae393856610edc35..069154a8b6866afff09d5fcb6648e2d9
          m_buffer = WTF::move(*handle).tryWrapInSharedBuffer();
          if (m_buffer)
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
-index f2f196085abf24796656a0cbf254660423271095..a5af7a4539966bcc3250548c72f3447d94c9ff9b 100644
+index f2f196085abf24796656a0cbf254660423271095..aec3e13b812a6f32a47fb43e6822d557bf66a089 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheFileSystem.cpp
-@@ -68,6 +68,11 @@ FileTimes fileTimes(const String& path)
+@@ -45,12 +45,6 @@
+ #include <unistd.h>
+ #endif
+ 
+-#if USE(SOUP)
+-#include <gio/gio.h>
+-#include <wtf/glib/GLibExtras.h>
+-#include <wtf/glib/GRefPtr.h>
+-#endif
+-
+ namespace WebKit {
+ namespace NetworkCache {
+ 
+@@ -68,17 +62,19 @@ FileTimes fileTimes(const String& path)
      if (FileSystem::statFile(FileSystem::fileSystemRepresentation(path.impl()).spanIncludingNullTerminator(), fileInfo))
          return { };
      return { WallTime::fromRawSeconds(fileInfo.st_birthtime), WallTime::fromRawSeconds(fileInfo.st_mtime) };
+-#elif USE(SOUP)
+-    // There's no st_birthtime in some operating systems like Linux, so we use xattrs to set/get the creation time.
+-    GRefPtr<GFile> file = gFileNewForPath(FileSystem::fileSystemRepresentation(path.impl()));
+-    GRefPtr<GFileInfo> fileInfo = adoptGRef(g_file_query_info(file.get(), "xattr::birthtime,time::modified", G_FILE_QUERY_INFO_NONE, nullptr, nullptr));
+-    if (!fileInfo)
 +#elif USE(HAIKU)
 +    struct stat fileInfo;
 +    if (FileSystem::statFile(FileSystem::fileSystemRepresentation(path.impl()).spanIncludingNullTerminator(), fileInfo))
-+        return { };
+         return { };
+-    const char* birthtimeString = g_file_info_get_attribute_string(fileInfo.get(), "xattr::birthtime");
+-    if (!birthtimeString)
 +    return { WallTime::fromRawSeconds(fileInfo.st_crtime), WallTime::fromRawSeconds(fileInfo.st_mtime) };
- #elif USE(SOUP)
-     // There's no st_birthtime in some operating systems like Linux, so we use xattrs to set/get the creation time.
-     GRefPtr<GFile> file = gFileNewForPath(FileSystem::fileSystemRepresentation(path.impl()));
++#elif USE(SOUP)
++    // Records are written without the xattr that IOChannel sets, so take the file system's
++    // own birth time. Where there is none, a record counts as never accessed.
++    auto modification = FileSystem::fileModificationTime(path.impl());
++    if (!modification)
+         return { };
+-    return { WallTime::fromRawSeconds(g_ascii_strtoull(birthtimeString, nullptr, 10)),
+-        WallTime::fromRawSeconds(g_file_info_get_attribute_uint64(fileInfo.get(), "time::modified")) };
++    auto creation = FileSystem::fileCreationTime(path.impl());
++    return { creation && *creation ? *creation : *modification, *modification };
+ #elif OS(WINDOWS)
+     auto createTime = FileSystem::fileCreationTime(path.impl());
+     auto modifyTime = FileSystem::fileModificationTime(path.impl());
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheIOChannelHaiku.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheIOChannelHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..7e7d181400f7ed3017fd602d5339a209b8c27ccc
@@ -169524,8 +169734,85 @@ index 0000000000000000000000000000000000000000..7e7d181400f7ed3017fd602d5339a209
 +
 +} // namespace NetworkCache
 +} // namespace WebKit
+diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.cpp
+index ef737ba36e9007f74caea2099a94788c07f8a1d4..f1bf0f45b1457ff510c56d68a063d3fbe5fb0d3b 100644
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.cpp
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.cpp
+@@ -222,6 +222,18 @@ public:
+             task();
+     }
+ 
++    void discard() { m_isDiscarded = true; }
++    bool matches(NOESCAPE const Function<bool(const URL&)>& function) const
++    {
++        if (function(URL { m_mainResourceKey.identifier().impl() }))
++            return true;
++        if (m_subresourceLoads.containsIf([&](auto& load) { return function(load->request.url()); }))
++            return true;
++        return m_existingEntry && m_existingEntry->subresources().containsIf([&](auto& subresource) {
++            return function(URL { subresource.key().identifier().impl() });
++        });
++    }
++
+     void addPostMainResourceResponseTask(Function<void()>&& task) { m_postMainResourceResponseTasks.append(WTF::move(task)); }
+ 
+ private:
+@@ -239,7 +251,7 @@ private:
+ 
+     void saveToDiskIfReady()
+     {
+-        if (!m_didFinishLoad || !m_didRetrieveExistingEntry)
++        if (!m_didFinishLoad || !m_didRetrieveExistingEntry || m_isDiscarded)
+             return;
+ 
+         if (m_subresourceLoads.isEmpty())
+@@ -271,6 +283,7 @@ private:
+     bool m_didFinishLoad { false };
+     bool m_didRetrieveExistingEntry { false };
+     bool m_didReceiveMainResourceResponse { false };
++    bool m_isDiscarded { false };
+ };
+ 
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(SpeculativeLoadManager);
+@@ -405,6 +418,20 @@ void SpeculativeLoadManager::registerLoad(GlobalFrameID frameID, const ResourceR
+         pendingFrameLoad->registerSubresourceLoad(request, storedCredentialsPolicy, resourceKey);
+ }
+ 
++void SpeculativeLoadManager::discardPendingFrameLoads()
++{
++    for (auto& pendingFrameLoad : m_pendingFrameLoads.values())
++        pendingFrameLoad->discard();
++}
++
++void SpeculativeLoadManager::discardPendingFrameLoads(NOESCAPE const Function<bool(const URL&)>& matches)
++{
++    for (auto& pendingFrameLoad : m_pendingFrameLoads.values()) {
++        if (pendingFrameLoad->matches(matches))
++            pendingFrameLoad->discard();
++    }
++}
++
+ void SpeculativeLoadManager::registerMainResourceLoadResponse(const GlobalFrameID& frameID, const WebCore::ResourceRequest& request, const WebCore::ResourceResponse& response)
+ {
+     if (!shouldRegisterLoad(request))
+diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.h b/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.h
+index 0496d4c8e19002dac434946007c13f33578d6c65..c937b8f154aa945b07c2e340d361964e0c7167e3 100644
+--- a/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.h
++++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheSpeculativeLoadManager.h
+@@ -68,6 +68,11 @@ public:
+     bool canRetrieve(const Key& storageKey, const WebCore::ResourceRequest&, const GlobalFrameID&) const;
+     void retrieve(const Key& storageKey, RetrieveCompletionHandler&&);
+ 
++    // Pages that are still loading, or did moments ago, have their list of subresources written
++    // later. After website data was removed, those lists must not be written any more.
++    void discardPendingFrameLoads();
++    void discardPendingFrameLoads(NOESCAPE const Function<bool(const URL&)>& matches);
++
+ private:
+     class PreloadedEntry;
+ 
 diff --git a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
-index 3669a3571a0efe7a23e10880ab82c18c66bcced9..0749328f365195ba3e82c99dd68e6c6639ef9137 100644
+index 3669a3571a0efe7a23e10880ab82c18c66bcced9..1aaff7400e507343f2281e56891a7358d533f233 100644
 --- a/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
 +++ b/Source/WebKit/NetworkProcess/cache/NetworkCacheStorage.cpp
 @@ -502,6 +502,9 @@ void Storage::synchronize()
@@ -169590,6 +169877,16 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..0749328f365195ba3e82c99dd68e6c66
  
      m_pendingWriteOperations.removeAllMatching([&type, modifiedSinceTime](auto& operation) {
          assertIsMainThread();
+@@ -1306,7 +1328,8 @@ void Storage::clear(String&& type, WallTime modifiedSinceTime, CompletionHandler
+             String filePath = FileSystem::pathByAppendingComponent(recordDirectoryPath, fileName);
+             if (modifiedSinceTime > -WallTime::infinity()) {
+                 auto times = fileTimes(filePath);
+-                if (times.modification < modifiedSinceTime)
++                // A record of unknown age goes: keeping it could keep what was asked to be cleared.
++                if (times.modification && times.modification < modifiedSinceTime)
+                     return;
+             }
+             FileSystem::deleteFile(filePath.impl());
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..60784eb3a37be3837fdfe055fc58b532ebd1842d 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
