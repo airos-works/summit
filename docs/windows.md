@@ -909,7 +909,10 @@ and attempt. Each build performs these steps.
    still for 15 seconds (#752). Canvases do not wait for an ended process
    either; that part is in the shared patch. A page that closed could end every
    other tab in its web process, because the message that releases its layers can
-   overtake its last update: such an update is now skipped. Then apply
+   overtake its last update: such an update is now skipped. After a page had
+   closed, the end of the GPU process ended the web process it was in, too:
+   the closed page's part was still in the list of those to be told (#1102,
+   [its patch](../engine/windows/graphics-end.patch), applied last). Then apply
    [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
    (#797).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support

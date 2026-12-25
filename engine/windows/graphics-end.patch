@@ -1,0 +1,44 @@
+--- a/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
++++ b/Source/WebKit/WebProcess/GPU/graphics/wc/RemoteWCLayerTreeHostProxy.h
+@@ -44,7 +44,7 @@
+     , public ThreadSafeRefCountedAndCanMakeThreadSafeWeakPtr<RemoteWCLayerTreeHostProxy> {
+     WTF_MAKE_TZONE_ALLOCATED(RemoteWCLayerTreeHostProxy);
+ public:
+-    RemoteWCLayerTreeHostProxy(WebPage&, bool usesOffscreenRendering);
++    static Ref<RemoteWCLayerTreeHostProxy> create(WebPage& page, bool usesOffscreenRendering) { return adoptRef(*new RemoteWCLayerTreeHostProxy(page, usesOffscreenRendering)); }
+     ~RemoteWCLayerTreeHostProxy();
+ 
+ #if USE(SUMMIT)
+@@ -61,6 +61,8 @@
+     WTF_ABSTRACT_THREAD_SAFE_REF_COUNTED_AND_CAN_MAKE_WEAK_PTR_IMPL;
+ 
+ private:
++    RemoteWCLayerTreeHostProxy(WebPage&, bool usesOffscreenRendering);
++
+     WCLayerTreeHostIdentifier wcLayerTreeHostIdentifier() const { return m_wcLayerTreeHostIdentifier; };
+     Ref<IPC::Connection> ensureConnection();
+ 
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.cpp
+@@ -58,7 +58,7 @@
+ 
+ DrawingAreaWC::DrawingAreaWC(WebPage& webPage, const WebPageCreationParameters& parameters)
+     : DrawingArea(parameters.drawingAreaIdentifier, webPage)
+-    , m_remoteWCLayerTreeHostProxy(makeUniqueWithoutRefCountedCheck<RemoteWCLayerTreeHostProxy>(webPage, parameters.usesOffscreenRendering))
++    , m_remoteWCLayerTreeHostProxy(RemoteWCLayerTreeHostProxy::create(webPage, parameters.usesOffscreenRendering))
+     , m_layerFactory(*this)
+     , m_updateRenderingTimer(*this, &DrawingAreaWC::updateRendering)
+ #if USE(SUMMIT)
+--- a/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
++++ b/Source/WebKit/WebProcess/WebPage/wc/DrawingAreaWC.h
+@@ -100,7 +100,9 @@
+     RootLayerInfo* rootLayerInfoWithFrameIdentifier(WebCore::FrameIdentifier);
+ 
+     WebCore::GraphicsLayerClient m_rootLayerClient;
+-    const std::unique_ptr<RemoteWCLayerTreeHostProxy> m_remoteWCLayerTreeHostProxy;
++    // Counted, not owned alone: the GPU process connection's set of clients asks
++    // the count whether it is still there.
++    const Ref<RemoteWCLayerTreeHostProxy> m_remoteWCLayerTreeHostProxy;
+     WCLayerFactory m_layerFactory;
+     DoublyLinkedList<GraphicsLayerWC> m_liveGraphicsLayers;
+     WebCore::Timer m_updateRenderingTimer;

@@ -55,6 +55,7 @@ git -C "$checkout" apply "$repo/engine/windows/profile-folders.patch"
 git -C "$checkout" apply "$repo/engine/windows/session-connections.patch"
 git -C "$checkout" apply "$repo/engine/windows/new-window.patch"
 git -C "$checkout" apply "$repo/engine/windows/memory.patch"
+git -C "$checkout" apply "$repo/engine/windows/graphics-end.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"
