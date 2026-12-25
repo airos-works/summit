@@ -6772,6 +6772,7 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
             }
             return;
         }
+        // (These follow the orientation chosen.)
         summit::desktop::Browser::Paper paper;
         paper.width = gtk_page_setup_get_paper_width(setup, GTK_UNIT_POINTS);
         paper.height = gtk_page_setup_get_paper_height(setup, GTK_UNIT_POINTS);
@@ -6779,9 +6780,6 @@ void BrowserWindow::printTab(Tab& tab, uint64_t frame)
         paper.right = gtk_page_setup_get_right_margin(setup, GTK_UNIT_POINTS);
         paper.bottom = gtk_page_setup_get_bottom_margin(setup, GTK_UNIT_POINTS);
         paper.left = gtk_page_setup_get_left_margin(setup, GTK_UNIT_POINTS);
-        if (gtk_page_setup_get_orientation(setup) == GTK_PAGE_ORIENTATION_LANDSCAPE
-            || gtk_page_setup_get_orientation(setup) == GTK_PAGE_ORIENTATION_REVERSE_LANDSCAPE)
-            std::swap(paper.width, paper.height);
         const bool backgrounds = gtk_print_settings_get_bool(settings, "summit-backgrounds");
         auto* window = request->window;
         const std::string title = request->title.empty() ? std::string("Summit") : request->title;
