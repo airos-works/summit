@@ -52,6 +52,7 @@ class BuildInputs(unittest.TestCase):
                 with self.subTest(cached=gpu):
                     (build / "CMakeCache.txt").write_text(
                         f"ENABLE_GPU_PROCESS:BOOL={gpu}\nENABLE_WEB_AUTHN:BOOL=ON\n"
+                        "ENABLE_ENCRYPTED_MEDIA:BOOL=ON\n"
                         "SUMMIT_ANDROID_PGO_GENERATE:BOOL=OFF\nSUMMIT_ANDROID_PGO_USE:FILEPATH=\n"
                         "LTO_MODE:STRING=\nCMAKE_C_FLAGS_RELEASE:STRING=\n"
                         "CMAKE_CXX_FLAGS_RELEASE:STRING=\nCMAKE_ASM_FLAGS_RELEASE:STRING=\n"
