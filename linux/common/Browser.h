@@ -72,6 +72,7 @@
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/QuitClearing.h"
+#include "core/SidebarImport.h"
 
 #include <wpe/webkit.h>
 
@@ -364,6 +365,8 @@ private:
     std::string fPinID;
     // An ordinary tab whose pin was removed: that pin's again when it is back.
     std::string fLostPin;
+    // The import it came with (SidebarFile), until it loads: its Undo closes it.
+    uint64_t fImported = 0;
     // Its own name and icon (#712), and the icon drawn.
     std::string fName, fChosenIcon;
     Icon fDrawnIcon;
@@ -1910,6 +1913,11 @@ public:
     bool openWaitingSession() { return !fSessionTaken && openLastSessionFirst(); }
     // A new normal window, after the waiting session's; null without one.
     Window* newNormalWindow();
+    // For a sidebar's import (#1039, SidebarFile.cpp).
+    Window* windowForImport(uint64_t id);
+    void pinsEdited();
+    void openImported(Window&, const std::vector<summit::importing::StoredSidebar::OpenTab>&, uint64_t mark);
+    void closeImported(uint64_t mark);
     bool safeMode() const { return fSafeMode; }
     // What Safe Mode still keeps off, with a button for each ("Restore Last
     // Session", "Turn Extensions Back On"), in window's notice bar.

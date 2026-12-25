@@ -5487,6 +5487,7 @@ void Browser::ensurePage(Tab& tab)
 
 void Browser::createPage(Tab& tab, WebKitWebView* related)
 {
+    tab.fImported = 0;
     WebKitWebView* view;
     if (related) {
         WebKitWebsitePolicies* policies = websitePolicies(tab.isTor());

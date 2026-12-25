@@ -1750,6 +1750,10 @@ Return opens a pin.
   sidebar scrolls while the pointer is held at its end.
 - A pin whose page is loaded has the tabs' preview card; the others have a
   tooltip.
+- Import from Another Browser can read another browser's sidebar from its file
+  (#1039). `linux/common/SidebarFile.{h,cpp}` reads it in a thread, applies
+  `src/core/SidebarImport` and keeps what Undo needs; the two `ImportWindow.cpp`
+  have the rows. An open tab it brought is closed by Undo until it is selected.
 
 ## Keyboard shortcuts (#642)
 
