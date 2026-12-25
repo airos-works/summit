@@ -1,11 +1,8 @@
 #include "core/DownloadPlace.h"
+#include "TestPosix.h"
 
-#include <chrono>
 #include <fstream>
 #include <iostream>
-#ifndef _WIN32
-#include <unistd.h>
-#endif
 
 using namespace summit::downloads;
 namespace fs = std::filesystem;
@@ -20,7 +17,16 @@ static void Expect(bool right, const std::string& what)
 
 int main()
 {
-    const fs::path base = fs::temp_directory_path() / ("summit-place-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    Expect(FitFileName("notes.tar.gz", 20, 2) == "notes.tar (2).gz", "counter before final extension");
+    Expect(FitFileName("map.pdf", 7) == "map.pdf", "exact fit");
+    Expect(FitFileName("summary of work.pdf", 11) == "summary.pdf", "preserve file type");
+    Expect(FitFileName("abc\xf0\x9f\x93\x83.pdf", 10) == "abc.pdf", "keep a whole code point");
+    Expect(FitFileName("abc\xf0\x9f\x93\x83.pdf", 11, 2) == "abc (2).pdf", "leave room for numbering");
+    Expect(FitFileName("draft 12345", 6) == "draft", "no trailing space after shortening");
+    Expect(FitFileName("x.verylongextension", 12, 999).size() <= 12, "bound a long extension too");
+    Expect(FitFileName("abc", 1, 2).empty(), "a counter that cannot fit");
+    const fs::path base = summit::MakeTestFolder("summit-place");
+    if (base.empty()) return 1;
     const fs::path usual = base / "Downloads", own = base / u8"Größe 1";
     fs::create_directories(own);
     const auto text = [](const fs::path& path) { const auto u = path.u8string(); return std::string(u.begin(), u.end()); };

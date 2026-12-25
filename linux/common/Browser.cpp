@@ -2687,12 +2687,12 @@ void Browser::watchSessionDownloads(WebKitNetworkSession* session)
                 const char* type = response ? webkit_uri_response_get_mime_type(response) : nullptr;
                 name = NameForType(type ? type : "");
             }
+            auto target = NumberedFile(dir / name, 1);
             if (g_object_get_data(G_OBJECT(download), kAskWhere)) {
-                browser->askWhereToSave(download, dir / name);
+                browser->askWhereToSave(download, target);
                 return TRUE;
             }
             // Never over an existing file: "name (2).ext".
-            std::filesystem::path target = dir / name;
             for (int n = 2; std::filesystem::exists(target, ignored) && n < 1000; ++n)
                 target = NumberedFile(dir / name, n);
             webkit_download_set_destination(download, browser->fDownloads->destination(download, target, false).c_str());
@@ -6694,7 +6694,7 @@ void Browser::saveLinkAs(Tab& tab, const std::string& url)
     std::error_code ignored;
     std::filesystem::create_directories(folder, ignored);
     const uint64_t tabId = tab.id();
-    delegate->chooseFile("Save As", true, (folder / name).string(), [this, tabId, url](const std::string& path) {
+    delegate->chooseFile("Save As", true, NumberedFile(folder / name, 1).string(), [this, tabId, url](const std::string& path) {
         if (path.empty())
             return;
         for (auto& window : windows())

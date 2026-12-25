@@ -1,6 +1,7 @@
 // A private window's download while it runs (linux/common/PrivateDownload,
 // #787, #788).
 #include "common/PrivateDownload.h"
+#include "TestPosix.h"
 
 #include <csignal>
 #include <cstdio>
@@ -10,7 +11,6 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <sys/xattr.h>
-#include <unistd.h>
 
 using summit::desktop::PrivateDownload;
 namespace fs = std::filesystem;
@@ -48,12 +48,31 @@ size_t Count(const fs::path& folder)
 
 int main()
 {
-    char name[] = "/tmp/summit-private-download-XXXXXX";
-    const fs::path root = mkdtemp(name);
+    const fs::path root = summit::MakeTestFolder("summit-private-download");
+    if (root.empty()) return 1;
     const fs::path downloads = root / "Downloads", other = root / "Other";
     fs::create_directories(downloads);
     fs::create_directories(other);
     std::string error;
+
+    {
+        const auto requested = other / (std::string(237, 'x') + ".pdf");
+        const auto next = summit::desktop::NumberedFile(requested, 2);
+        Check(next == other / (std::string(236, 'x') + " (2).pdf"), "reserve space for the counter and the temporary suffix");
+        const auto partial = next.string() + ".wkdownload";
+        Write(partial, "bytes");
+        Check(Read(partial) == "bytes", "the network process can create the numbered partial file");
+        std::error_code ignored;
+        fs::remove(partial, ignored);
+
+        const auto longName = other / (std::string(239, 'a') + "海.pdf");
+        Check(summit::desktop::NumberedFile(longName, 1) == other / (std::string(239, 'a') + ".pdf"),
+            "an initial suggestion leaves room for the partial file");
+        auto item = PrivateDownload::Create(other);
+        Write(item->file(), "saved");
+        Check(item->keep(longName, true, error) == longName && Read(longName) == "saved", "an explicit file choice stays intact");
+        fs::remove(longName);
+    }
 
     {
         auto one = PrivateDownload::Create(downloads);

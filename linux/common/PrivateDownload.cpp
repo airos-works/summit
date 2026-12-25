@@ -1,6 +1,7 @@
 // Summit for Linux: a private window's download while it runs
 // (PrivateDownload.h).
 #include "common/PrivateDownload.h"
+#include "core/DownloadPlace.h"
 
 #include <atomic>
 #include <cerrno>
@@ -50,8 +51,8 @@ void Remove(const std::filesystem::path& folder, int lock)
 
 std::filesystem::path NumberedFile(const std::filesystem::path& target, int number)
 {
-    return number < 2 ? target
-        : target.parent_path() / (target.stem().string() + " (" + std::to_string(number) + ")" + target.extension().string());
+    constexpr size_t available = 255 - std::string_view(".wkdownload").size();
+    return target.parent_path() / downloads::FitFileName(target.filename().string(), available, number);
 }
 
 PrivateDownload::PrivateDownload(std::filesystem::path folder, int lock)
@@ -110,7 +111,7 @@ std::filesystem::path PrivateDownload::keep(const std::filesystem::path& target,
 {
     const auto from = file();
     for (int number = 1; number < 1000; ++number) {
-        const auto to = NumberedFile(target, number);
+        const auto to = overwrite ? target : NumberedFile(target, number);
         int failed = 0;
         if (overwrite)
             failed = rename(from.c_str(), to.c_str()) ? errno : 0;

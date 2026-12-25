@@ -4,6 +4,7 @@
 // Profile::askDownloadPlace hold the choice.
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace summit::downloads {
 
@@ -23,5 +24,9 @@ Place PlaceFor(const std::string& chosen, const std::filesystem::path& usual);
 // there", "is not a folder", "cannot be written to"; empty when they can.
 // Preferences ask before they take it.
 std::string FolderProblem(const std::filesystem::path& folder);
+
+// Fit a sanitized UTF-8 leaf to the space left by the platform's temporary
+// suffix. Keep the extension and put any collision number before it.
+std::string FitFileName(std::string_view name, size_t bytes, unsigned number = 1);
 
 } // namespace summit::downloads

@@ -46,7 +46,8 @@ private:
     int fLock;
 };
 
-// "name (N).ext" in the same folder; TARGET itself for 1.
+// Fit the suggested name and WebKit's temporary suffix in one directory
+// entry. From the second copy on, include the number in "name (N).ext".
 std::filesystem::path NumberedFile(const std::filesystem::path& target, int number);
 
 } // namespace summit::desktop

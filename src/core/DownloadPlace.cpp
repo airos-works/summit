@@ -20,6 +20,27 @@ std::string ToUTF8(const std::filesystem::path& path)
 
 } // namespace
 
+std::string FitFileName(std::string_view name, size_t bytes, unsigned number)
+{
+    const std::string counter = number < 2 ? "" : " (" + std::to_string(number) + ")";
+    if (counter.size() >= bytes) return {};
+    bytes -= counter.size();
+    std::string_view extension;
+    const auto dot = name.rfind('.');
+    if (dot != name.npos && dot && name.size() - dot < bytes) {
+        extension = name.substr(dot);
+        name = name.substr(0, dot);
+        bytes -= extension.size();
+    }
+    if (name.size() > bytes) {
+        while (bytes && (static_cast<unsigned char>(name[bytes]) & 0xc0) == 0x80) --bytes;
+        name = name.substr(0, bytes);
+        while (!name.empty() && (name.back() == '.' || name.back() == ' ')) name.remove_suffix(1);
+    }
+    // Even a very long extension must not leave a hidden file.
+    return std::string(name.empty() ? "_" : name) + counter + std::string(extension);
+}
+
 std::string FolderProblem(const std::filesystem::path& folder)
 {
     std::error_code code;
