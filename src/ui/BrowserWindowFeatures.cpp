@@ -878,8 +878,9 @@ void BrowserWindow::CrashReportAnswered(const std::string& path)
 
 void BrowserWindow::ProcessExitReason(Tab& tab, const std::string& reason)
 {
-    tab.exitReason = reason;
     tab.unresponsive = false;
+    if (tab.endedForSite) return;
+    tab.exitReason = reason;
     // A tab in the background reloads when it is selected again; the one in
     // front says what happened.
     if (!TabOnScreen(tab.id)) tab.exitedInBackground = true;

@@ -8323,7 +8323,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
     if (OffTheRecordMessage(*message)) return;
     if (ResponsiveMessage(*message)) return;
     // The shield button, its panel and the page's protections (#319).
-    if (ShieldMessage(*message)) return;
+    if (ShieldMessage(*message) || SiteStoppingMessage(*message)) return;
     // Website colours, Page Tweaks and media cards (#643, #637, #646).
     if (LookMessage(*message)) return;
 #endif
@@ -11597,7 +11597,7 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         tab->processError = message.FindInt32("error", &error) == B_OK && error != B_OK
             ? "Could not initialize the web page: " + std::string(std::strerror(error))
             : "The page process exited. Reload to try again.";
-        if (tab->id == fSelected) fStatus->SetText(tab->processError.c_str());
+        if (tab->id == fSelected && !tab->endedForSite) fStatus->SetText(tab->processError.c_str());
         RefreshChrome();
         return;
     }

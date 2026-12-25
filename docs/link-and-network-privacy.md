@@ -38,7 +38,9 @@ All on by default:
 - Advanced controls: **Remove tracking parameters from links** for the site
   (off: links to and from it keep them), and **When its tabs close:** Default
   / Forget this site / Keep it (stay signed in).
-- **Forget This Site…** (also in the tab menu): asks, then removes the site's
+- **Forget This Site…** (also in the tab menu): asks, ends the site's pages
+  (its tabs, the pages kept for Back, its workers and its frames in other
+  pages; the tabs load again afterwards), then removes the site's
   cookies, storage (the origin private file system too), cache, camera and
   microphone id salts, HTTP sign-ins of the session and tracking prevention's
   records from the profile and every container, its pages in History, its

@@ -340,6 +340,8 @@ private:
         // When frames reached the view (FrameHistory.h); the view owns it.
         FrameHistory* frames = nullptr;
         bool processExited = false;
+        // Summit ended its page to load it again (Forget This Site).
+        bool endedForSite = false;
         std::string processError;
         std::string loadError { }, loadErrorDescription { }, loadErrorDomain { }, loadErrorURL { };
         // A notice the status line shows instead of "Ready" until noticeUntil
@@ -834,6 +836,26 @@ private:
     // Forget This Site… (#328), from the shield panel or the tab menu.
     void AskToForgetSite(const std::string& site);
     static constexpr uint32 kForgetSiteConfirmed = 'fgsc';
+    // BrowserWindowSiteStopping.cpp: the site's pages end, and load again
+    // once its data is gone.
+    bool SiteStoppingMessage(BMessage& message);
+    bool ShowsSite(const Tab& tab, const std::string& site) const;
+    void StopSite(const BMessage& message);
+    void CheckSiteStopping();
+    void StartSite();
+    static constexpr uint32 kSiteStoppingCheck = 'fgck';
+    struct SiteStopping {
+        std::string site;
+        uint64 token = 0;
+        // Tabs whose page, or whose frames of the site, are being emptied.
+        std::set<int64> emptying, asked;
+        // The tabs that load again, and those with frames that do.
+        std::map<int64, std::string> emptied;
+        std::set<int64> ended, framed;
+        bigtime_t until = 0;
+        std::unique_ptr<BMessageRunner> timer;
+    };
+    std::unique_ptr<SiteStopping> fSiteStopping;
     std::set<std::string> fReportedSites;
     bool fSitesReported = false;
     BMessenger fSitesMessenger;

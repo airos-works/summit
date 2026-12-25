@@ -123,6 +123,7 @@
 #include <functional>
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <tuple>
@@ -2069,6 +2070,11 @@ public:
                 else fShared->Forms().Clear(since);
                 // So are Since Last Visit's pages: a page's scripts see its marks.
                 fShared->SinceLastVisit().ForgetSiteData(sites, sites.empty() ? since * 1000 : 0);
+                // And the record of sites that only passed the user on.
+                if (sites.empty()) fBounces.ClearSince(since);
+                for (const auto& site : sites) fBounces.Remove(site);
+                fBouncesDirty = true;
+                SaveBounces();
             }
             std::vector<std::string> visited;
             if (since > 0) {
@@ -2241,6 +2247,10 @@ public:
             ForgetSite(message->GetString("site", ""));
             return;
         }
+        if (message->what == summit::kSiteStepDone || message->what == kSiteStepLate) {
+            SiteStepAnswered(*message);
+            return;
+        }
         if (message->what == summit::kTrustCertificate) {
             const std::string host = message->GetString("host", ""), sha256 = message->GetString("sha256", "");
             if (host.empty() || sha256.empty()) return;
@@ -2282,10 +2292,12 @@ public:
             if (!answered) return;
             auto request = fDataRequests.find(answered->key);
             if (request == fDataRequests.end()) return;
-            if (request->second == kInternalForget || request->second == kQuitClearing) {
+            if (request->second == kInternalForget || request->second == kQuitClearing || request->second == kSiteForget) {
                 if (!answered->error.empty()) std::fprintf(stderr, "Summit: could not forget site data: %s\n", answered->error.c_str());
-                if (request->second == kQuitClearing) QuitClearingAnswered();
+                const uint32 kind = request->second;
                 fDataRequests.erase(request);
+                if (kind == kQuitClearing) QuitClearingAnswered();
+                if (kind == kSiteForget) NextSiteStep();
                 return;
             }
             BMessage cleared(summit::kDataCleared);
@@ -3746,7 +3758,7 @@ private:
         CheckBlockerNotice();
         ResolveContainerRules();
     }
-    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kMemoryCheck = 'amem',
+    static constexpr uint32 kExtensionProxyChanged = 'expx', kForgettingPulse = 'fgpl', kInternalForget = 'fgin', kSiteForget = 'fgsi', kSiteStepLate = 'fgsl', kMemoryCheck = 'amem',
         kReleaseFreeMemory = 'rfrm';
     // The choices the navigation filter follows (#324, #326).
     void GiveLinkPrivacyChoices()
@@ -4778,6 +4790,71 @@ private:
     // Forget This Site… (#328): all the site keeps, its history and typed
     // values, and its permissions and protection choices. Saved passwords
     // stay (they are not site data).
+    // Forget This Site: its pages end in every window, then what is kept of
+    // them for Back and its workers, then its data; its tabs load again last.
+    // One site at a time.
+    void BeginSiteStep(int32 step)
+    {
+        fSiteStep = step;
+        BMessage message(summit::kSiteStep);
+        message.AddInt32("step", step);
+        message.AddUInt64("token", ++fSiteToken);
+        message.AddString("site", fSitesToStop.front().c_str());
+        if (step == summit::kSiteProcesses) fSiteProcesses.clear();
+        for (const int32 process : fSiteProcesses) message.AddInt32("process", process);
+        fSiteWindows.clear();
+        for (const auto& record : fWindows)
+            if (!record.privateBrowsing && record.messenger.SendMessage(&message) == B_OK) fSiteWindows.push_back(record.messenger);
+        if (step == summit::kSiteStart) return;
+        // A window that is busy, or closes, is not waited for.
+        BMessage late(kSiteStepLate);
+        late.AddUInt64("token", fSiteToken);
+        fSiteTimer = std::make_unique<BMessageRunner>(BMessenger(this), &late, fSiteWindows.empty() ? 1 : 2000000, 1);
+    }
+    void SiteStepAnswered(const BMessage& message)
+    {
+        if (fSitesToStop.empty() || message.GetUInt64("token", 0) != fSiteToken) return;
+        int32 process = 0;
+        for (int32 i = 0; message.FindInt32("process", i, &process) == B_OK; ++i) fSiteProcesses.insert(process);
+        if (message.what != kSiteStepLate) {
+            BMessenger window;
+            message.FindMessenger("window", &window);
+            std::erase(fSiteWindows, window);
+            if (!fSiteWindows.empty()) return;
+        }
+        fSiteTimer.reset();
+        ++fSiteToken;
+        if (fSiteStep == summit::kSiteProcesses) BeginSiteStep(summit::kSiteStop);
+        else NextSiteStep();
+    }
+    void NextSiteStep()
+    {
+        if (fSitesToStop.empty()) return;
+        const std::vector<std::string> sites { fSitesToStop.front() };
+        const int32 step = ++fSiteStep;
+        const auto issue = [&](const std::function<void(BWebKitContext&, uint64)>& request) {
+            fDataRequests[++fNextDataRequest] = kSiteForget;
+            fStoreRequests.Issue(fNextDataRequest, fWebKitContext, request);
+        };
+        if (fWebKitContext && step == summit::kSiteStop + 1) {
+            // The engine lets go of the pages it keeps for Back only as a
+            // whole: with the caches, here for a time in which nothing was
+            // stored.
+            const int64 later = std::time(nullptr) + 1;
+            issue([&](BWebKitContext& context, uint64 identifier) {
+                context.RemoveWebsiteDataSince(B_WEBKIT_DATA_CACHE, later, { }, BMessenger(this), identifier);
+            });
+        } else if (fWebKitContext && step == summit::kSiteStop + 2) {
+            issue([&](BWebKitContext& context, uint64 identifier) {
+                context.RemoveWebsiteDataOfSites(B_WEBKIT_DATA_SERVICE_WORKERS, sites, BMessenger(this), identifier);
+            });
+        } else if (fWebKitContext && step == summit::kSiteStop + 3) ForgetSitesData(sites, kSiteForget);
+        else {
+            BeginSiteStep(summit::kSiteStart);
+            fSitesToStop.pop_front();
+            if (!fSitesToStop.empty()) BeginSiteStep(summit::kSiteProcesses);
+        }
+    }
     void ForgetSite(const std::string& host)
     {
         // The shield names the page's host ("mail.example.com"); its data,
@@ -4786,7 +4863,8 @@ private:
         // HSTS entries were left behind).
         const std::string site = summit::RegistrableDomain(host);
         if (site.empty()) return;
-        ForgetSitesData({ site });
+        fSitesToStop.push_back(site);
+        if (fSitesToStop.size() == 1) BeginSiteStep(summit::kSiteProcesses);
         fShared->ForgetSiteHistory(site, BMessenger());
         std::vector<std::string> forgottenHosts;
         std::set<std::string> shieldHosts { host, site };
@@ -4830,6 +4908,8 @@ private:
             summit::ContentBlockerService::Shared().SetWebFonts(webFonts, fontSites);
         }
         fBounces.Remove(site);
+        fBouncesDirty = true;
+        SaveBounces();
         // Its zoom, handlers, statistics, icons, downloads and the profile's
         // backup copies (#425, #426).
         fShared->ForgetSite(site, BMessenger());
@@ -4856,7 +4936,10 @@ private:
             if (fQuitNote) fQuitNote->Keep(profile);
             return summit::quitclearing::WorkOf(profile);
         });
-        const auto waiting = fClosedSites.Due(std::numeric_limits<int64>::max());
+        auto waiting = fClosedSites.Due(std::numeric_limits<int64>::max());
+        // Forget This Site was still ending pages.
+        waiting.insert(waiting.end(), fSitesToStop.begin(), fSitesToStop.end());
+        fSitesToStop.clear();
         if (work.choices.empty() && waiting.empty()) return false;
         if (!waiting.empty()) {
             std::ofstream file(fProfile / kSitesToForget, std::ios::binary | std::ios::trunc);
@@ -4990,6 +5073,12 @@ private:
     std::set<std::string> fQuitClearKept;
     summit::forgetting::ClosedSites fClosedSites;
     summit::forgetting::Bounces fBounces;
+    std::deque<std::string> fSitesToStop;
+    std::set<int32> fSiteProcesses;
+    std::vector<BMessenger> fSiteWindows;
+    std::unique_ptr<BMessageRunner> fSiteTimer;
+    uint64 fSiteToken = 0;
+    int32 fSiteStep = 0;
     bool fBouncesDirty = false;
     int64 fLastBounceCheck = 0, fLastNameServerCheck = 0;
     std::map<BMessenger, std::set<std::string>> fOpenSites;

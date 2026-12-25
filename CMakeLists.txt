@@ -550,7 +550,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Haiku" AND NOT SUMMIT_TESTS_ONLY)
         src/ui/LinkPrivacyService.cpp src/ui/AppNetwork.cpp src/ui/LinkPrivacyPreferences.cpp src/ui/NetworkPreferences.cpp
         src/ui/ContainerPreferences.cpp src/ui/BrowserWindowContainers.cpp
         src/ui/ForgettingPreferences.cpp src/ui/PrivateWindowLock.cpp src/ui/SecretVault.cpp
-        src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/ProtectionEvents.cpp
+        src/ui/PrivacyStatsService.cpp src/ui/BrowserWindowPrivacy.cpp src/ui/ShieldPanel.cpp src/ui/BrowserWindowShields.cpp src/ui/BrowserWindowSiteStopping.cpp src/ui/ProtectionEvents.cpp
         src/ui/TorService.cpp src/ui/BrowserWindowTor.cpp src/ui/TorPreferences.cpp src/ui/BrowserWindowOffTheRecord.cpp
         src/ui/Vpn.cpp src/ui/BrowserWindowVpn.cpp src/ui/TranslateWindow.cpp src/ui/LanguagePreferences.cpp src/ui/FeedService.cpp src/ui/BrowserWindowFeeds.cpp src/ui/BrowserWindowTiling.cpp src/ui/BrowserWindowSpaces.cpp src/ui/BrowserWindowCompact.cpp src/ui/BrowserWindowCoverage.cpp src/ui/BrowserWindowExtensionTabs.cpp src/ui/BrowserWindowExtensionUI.cpp src/ui/BrowserWindowCommands.cpp src/ui/ShortcutsPreferences.cpp src/ui/FirstRunWindow.cpp src/ui/BrowserWindowCopyLinks.cpp
         src/ui/ContentBlockerPreferences.cpp src/ui/BlockElementWindow.cpp src/ui/BrowserWindowElementPicker.cpp

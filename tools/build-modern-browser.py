@@ -478,7 +478,7 @@ def main():
                    # Privacy statistics and the Privacy Report (#342).
                    'src/core/PrivacyStats.cpp', 'src/ui/PrivacyStatsService.cpp', 'src/ui/BrowserWindowPrivacy.cpp',
                    # The shield button and its panel (#319).
-                   'src/core/PageProtections.cpp', 'src/core/PrivacyTest.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp', 'src/ui/ContainerPreferences.cpp', 'src/ui/BrowserWindowContainers.cpp', 'src/ui/Vpn.cpp', 'src/ui/BrowserWindowVpn.cpp', 'src/ui/TranslateWindow.cpp', 'src/ui/LanguagePreferences.cpp',
+                   'src/core/PageProtections.cpp', 'src/core/PrivacyTest.cpp', 'src/ui/ShieldPanel.cpp', 'src/ui/BrowserWindowShields.cpp', 'src/ui/BrowserWindowSiteStopping.cpp', 'src/ui/ContainerPreferences.cpp', 'src/ui/BrowserWindowContainers.cpp', 'src/ui/Vpn.cpp', 'src/ui/BrowserWindowVpn.cpp', 'src/ui/TranslateWindow.cpp', 'src/ui/LanguagePreferences.cpp',
                    # Fingerprinting protection (#322, #323).
                    'src/core/Fingerprinting.cpp', 'src/ui/FingerprintingPreferences.cpp', 'src/ui/ScrollingPanel.cpp', 'src/ui/SettingsSearch.cpp',
                    # The address field's memory, site search and own engines (#721, #722).

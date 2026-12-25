@@ -66,6 +66,8 @@ public:
     void Forgotten(const std::string& site) { fWaiting.erase(site); }
     // Forget This Site…: nothing of it stays here either.
     void Remove(const std::string& site);
+    // Clear website data: what was recorded from since on (0: all of it).
+    void ClearSince(int64_t since);
     size_t WaitingCount() const { return fWaiting.size(); }
     // Interactions are remembered for 45 days (Chromium's default).
     static constexpr int64_t kInteractionSeconds = 45 * 24 * 3600;

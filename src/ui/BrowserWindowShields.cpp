@@ -181,14 +181,6 @@ bool BrowserWindow::ShieldMessage(BMessage& message)
         BMessage forget(kForgetSite);
         forget.AddString("site", site.c_str());
         be_app->PostMessage(&forget);
-        // Its pages load again without what they kept.
-        for (const auto& tab : fTabs)
-            if (ShieldSite(tab) == site) {
-                BMessage reload(kReloadTab);
-                reload.AddBool("automatic", true);
-                reload.AddInt64("id", tab.id);
-                PostMessage(&reload);
-            }
         return true;
     }
     case kShieldsApplied: {

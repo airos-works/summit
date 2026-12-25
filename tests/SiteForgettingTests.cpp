@@ -67,6 +67,14 @@ int main()
         used.Interacted("www.example.com", 100);
         Expect(used.ToJSON()["interacted"]["example.com"] == 900, "an older visit read from the history takes nothing back");
         used.Record("tracker.example", 1000);
+        Bounces cleared;
+        cleared.Record("early.example", 1000);
+        cleared.Record("late.example", 5000);
+        cleared.Interacted("used.example", 6000);
+        cleared.ClearSince(5000);
+        Expect(cleared.WaitingCount() == 1 && !cleared.InteractedWith("used.example"), "cleared from a time on");
+        cleared.ClearSince(0);
+        Expect(!cleared.WaitingCount(), "cleared as a whole");
         used.Remove("mail.example.com");
         Expect(!used.InteractedWith("example.com") && used.WaitingCount() == 1, "a removed site leaves no record");
     }

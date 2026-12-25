@@ -105,6 +105,16 @@ constexpr uint32 kClearSiteDataRequest = 'pcld';
 // data, history and choices; and a window's sites open in tabs ("site",
 // "window" its messenger, "closed" when it goes) for Forget when closed.
 constexpr uint32 kForgetSite = 'pfgs';
+// Before the data goes the site's pages end (BrowserWindowSiteStopping.cpp).
+// The application asks every normal window, "step" by step ("token", "site"),
+// and each answers with kSiteStepDone ("token", "step").
+constexpr uint32 kSiteStep = 'fgst';
+constexpr uint32 kSiteStepDone = 'fgsd';
+enum : int32 {
+    kSiteProcesses, // answers "process" (int32): those with other sites' tabs
+    kSiteStop, // "process": the ones of every window
+    kSiteStart,
+};
 constexpr uint32 kOpenSites = 'opst';
 // To the application: a window let go of pages (tabs closed or unloaded), so
 // the engine's free memory is given back a few seconds later (#620).

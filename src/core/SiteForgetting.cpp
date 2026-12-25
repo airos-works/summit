@@ -62,6 +62,13 @@ void Bounces::Remove(const std::string& site)
     fInteracted.erase(domain);
 }
 
+void Bounces::ClearSince(int64_t since)
+{
+    const auto recorded = [since](const auto& entry) { return entry.second >= since; };
+    std::erase_if(fWaiting, recorded);
+    std::erase_if(fInteracted, recorded);
+}
+
 std::vector<std::string> Bounces::DueUnused(int64_t now, const std::set<std::string>& used)
 {
     auto due = Due(now);
