@@ -472,7 +472,7 @@ def main():
                    # Website colours (#643), Page Tweaks (#637), media and call cards (#646).
                    'src/core/PageTweaks.cpp', 'src/ui/BrowserWindowWebsiteColors.cpp', 'src/ui/BrowserWindowPageTweaks.cpp', 'src/ui/PageTweaksPanel.cpp', 'src/ui/BrowserWindowMediaCards.cpp', 'src/ui/MediaPanel.cpp',
                    # The built-in ad and tracker blocker (#318).
-                   'src/core/ContentBlocker.cpp', 'src/core/ContentBlockerService.cpp', 'src/core/FilterListText.cpp', 'src/core/BlockElement.cpp', 'src/core/Connection.cpp', 'src/ui/ContentBlockerPlatformHaiku.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
+                   'src/core/ContentBlocker.cpp', 'src/core/ContentBlockerService.cpp', 'src/core/FilterListText.cpp', 'src/core/BlockElement.cpp', 'src/core/Connection.cpp', 'src/core/CertificateWarning.cpp', 'src/ui/ContentBlockerPlatformHaiku.cpp', 'src/ui/ContentBlockerPreferences.cpp', 'src/ui/ProtectionEvents.cpp',
                    # Block Element… (#320).
                    'src/ui/BlockElementWindow.cpp', 'src/ui/BrowserWindowElementPicker.cpp',
                    # Privacy statistics and the Privacy Report (#342).
