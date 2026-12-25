@@ -95,6 +95,7 @@ Window::~Window()
 {
     for (HGDIOBJ item : { HGDIOBJ(font), HGDIOBJ(smallFont), HGDIOBJ(largeFont), HGDIOBJ(icons), HGDIOBJ(tinyFont), HGDIOBJ(tinyIcons), HGDIOBJ(field) })
         if (item) DeleteObject(item);
+    for (auto icon : { appIcon, appSmallIcon }) if (icon) DestroyIcon(icon);
 }
 
 bool Window::create(const WindowSession* session)
@@ -102,7 +103,7 @@ bool Window::create(const WindowSession* session)
     dpi = GetDpiForSystem();
     const auto size = [this] {
         SIZE first { std::min<LONG>(px(1260), GetSystemMetrics(SM_CXSCREEN) * 9 / 10), std::min<LONG>(px(860), GetSystemMetrics(SM_CYSCREEN) * 9 / 10) };
-        return compact ? SIZE { std::min<LONG>(px(520), first.cx), std::min<LONG>(px(720), first.cy) } : first;
+        return compact && webApp.empty() ? SIZE { std::min<LONG>(px(520), first.cx), std::min<LONG>(px(720), first.cy) } : first;
     };
     const auto first = size();
     if (!CreateWindowExW(0, windowClass, L"Summit", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -139,7 +140,11 @@ bool Window::create(const WindowSession* session)
         }
     }
     fitWindow(hwnd);
-    if (compact && (app.profile.smallWindowsAbove || app.frontIsAbove())) setAbove(true);
+    if (compact && ((app.profile.smallWindowsAbove && webApp.empty()) || app.frontIsAbove())) setAbove(true);
+    if (!webApp.empty()) {
+        app.webApps->dress(*this);
+        ShowWindow(address, SW_HIDE);
+    }
     if (tor) {
         // Tor windows open with a page area rounded to 200 x 100 CSS pixels,
         // as Tor Browser's new windows, so the size says less about the screen.
@@ -381,6 +386,11 @@ summit::Address Window::resolve(const std::string& text) const
 
 void Window::focusAddress()
 {
+    // An app's window has no field.
+    if (!webApp.empty()) {
+        if (tab() && tab()->child) SetFocus(tab()->keys());
+        return;
+    }
     if (fullscreen) toggleFullscreen();
     needBars();
     editing = true;
@@ -533,7 +543,7 @@ void Window::toggleFullscreen()
         SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         fitWindow(hwnd);
     }
-    ShowWindow(address, fullscreen ? SW_HIDE : SW_SHOW);
+    ShowWindow(address, fullscreen || !webApp.empty() ? SW_HIDE : SW_SHOW);
     ShowWindow(find, finding && !fullscreen ? SW_SHOW : SW_HIDE);
     layout();
     invalidate();
@@ -1303,7 +1313,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     }
     case WM_COPYDATA: {
         auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
-        if (!data || !data->dwData || data->dwData > ULONG_PTR(Launch::PrivateWindow) || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
+        if (!data || !data->dwData || data->dwData > ULONG_PTR(Launch::RemoveWebApp) || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
+        if (data->dwData >= ULONG_PTR(Launch::WebApp)) {
+            const auto id = utf8({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
+            return data->dwData == ULONG_PTR(Launch::WebApp) ? !!app.webApps->open(id) : app.webApps->remove(id);
+        }
         std::string url;
         if (data->cbData) {
             url = externalURL({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });

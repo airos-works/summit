@@ -494,6 +494,29 @@ their names in the address field.
   a start with `--no-first-run` or `--private-window`. The file `setup-pending`
   beside the profile says that it was not finished.
 
+## Websites as apps (#947)
+
+Menu › Page › Install as app… reads the page's web app manifest (name, start
+address, scope, icon), or its title and icons, and asks. The site is then in the
+Start menu with its own icon, and opens in a window of its own:
+
+* The window has Back, Forward and Reload and the page's title, no tabs and no
+  address field. Outside the app the title begins with the site's name.
+* A clicked link to a page outside the app opens in a browser window, and so does
+  what the page opens in a new tab. Redirects, as for signing in, stay.
+* It is a program of its own on the taskbar and can be pinned there. Starting it
+  again brings its window forward. Started alone, it opens without the tabs from
+  last time; these come with the next browser window.
+* It uses the profile's sign-ins. Private and Tor windows can't install apps.
+
+Its menu, Preferences › Browsing › Web apps and Windows' Settings › Apps remove it,
+with its shortcut and icon; what the site keeps on the computer stays. The
+uninstaller of Summit removes the shortcuts of all apps.
+
+The shortcut starts `Summit.exe --app=ID`. The code is in `windows/WebApps.cpp`.
+The page draws the icon in its own process, so Summit decodes no picture from
+the web itself.
+
 ## Import from another browser
 
 **Bookmarks › Import from another browser…** in the Summit menu, or the command in the address field, brings over

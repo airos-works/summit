@@ -491,6 +491,16 @@ PreferencePage browsing(Application& app)
     rows.push_back(toggle(app, "selection-search", L"Show a Search button at selected text", profile.selectionSearchButton, L"It searches with this window’s search engine, in a new tab.", &Application::applyPageTools));
     rows.push_back(toggle(app, "dark-pages", L"Dark pages", profile.darkPages.enabled, L"While Windows’ app mode is dark, sites without a dark version are shown dark. Pictures and video keep their colours.", &Application::applyPageTools));
     rows.push_back(toggle(app, "auto-picture", L"Move playing videos to Picture in Picture when leaving their tab", profile.autoPictureInPicture.enabled, L"Videos with sound and video calls. Showing the tab again puts them back.", &Application::applyPageTools));
+    std::vector<std::string> ids;
+    std::vector<std::wstring> installed;
+    for (const auto& web : profile.webApps) {
+        ids.push_back(web.id);
+        installed.push_back(wide(DisplayText(web.name, 100)) + L"\t" + wide(DisplayText(AddressHost(web.startURL), 200)));
+    }
+    rows.push_back(list("web-apps", L"Web apps", L"Install as app, in the menu under Page, puts a site in the Start menu with a window of its own.", installed, {
+        { L"Open", [&app, ids](int item) { app.webApps->open(ids[size_t(item)]); }, true },
+        { L"Remove", [&app, ids](int item) { app.webApps->remove(ids[size_t(item)]); }, true } }));
+    rows.back().empty = L"No site is installed as an app";
     rows.push_back(heading(L"Energy and memory"));
     rows.push_back(names(app, "energy-saver", L"Energy Saver", profile.energySaver, { { "off", L"Off" }, { "battery", L"On battery" }, { "always", L"Always" } },
         L"Animations run at 30 frames a second, background work waits longer, and unused tabs are unloaded. On battery: also while Windows’ battery saver is on.", &Application::updateEnergySaver));

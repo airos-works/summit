@@ -217,7 +217,8 @@ Window& Window::tabHome()
     for (const auto& window : app.windows)
         if (!window->compact && !window->closing && window->privateMode == privateMode && window->tor == tor && window->tab()
             && (!home || window->tab()->turn > home->tab()->turn)) home = window.get();
-    if (!home && (home = app.open(privateMode))) home->blankTab = home->tab()->id;
+    // Not a tab of last time's windows, which may open with it.
+    if (!home && (home = app.open(privateMode)) && home->tabs.size() == 1 && home->tab()->record.url.empty()) home->blankTab = home->tab()->id;
     return home ? *home : *this;
 }
 

@@ -16,19 +16,34 @@ inline constexpr wchar_t browserMutex[] = L"Local\\SummitBrowser" SUMMIT_INSTANC
 inline constexpr wchar_t windowClass[] = L"SummitBrowserWindow" SUMMIT_INSTANCE;
 
 // What a start was asked for: an address or a file, or a window of its own
-// (--new-window, --private-window), which may have an address beside it.
-enum class Launch : ULONG_PTR { Ordinary = 1, NewWindow = 2, PrivateWindow = 3 };
+// (--new-window, --private-window), which may have an address beside it. A
+// website that is an app (WebApps.cpp): its window, or its end; address is its id.
+enum class Launch : ULONG_PTR { Ordinary = 1, NewWindow = 2, PrivateWindow = 3, WebApp = 4, RemoveWebApp = 5 };
 struct LaunchRequest {
     Launch kind = Launch::Ordinary;
     const wchar_t* address = L"";
     bool safe = false; // --safe-mode; a running Summit takes no notice of it
 };
 
+// What follows the option in an argument, or null. Without the C library.
+inline const wchar_t* after(const wchar_t* argument, const wchar_t* option)
+{
+    while (*option) if (*argument++ != *option++) return nullptr;
+    return argument;
+}
+
 inline LaunchRequest launchRequest(int count, wchar_t** arguments)
 {
     LaunchRequest request;
     int skipped = 0;
     for (int i = 1; i < count; ++i) {
+        const auto* app = after(arguments[i], L"--app=");
+        const auto* gone = after(arguments[i], L"--uninstall-app=");
+        if (app || gone) {
+            request.kind = app ? Launch::WebApp : Launch::RemoveWebApp;
+            request.address = app ? app : gone;
+            return request;
+        }
         if (!lstrcmpW(arguments[i], L"--safe-mode")) request.safe = true;
         else if (!lstrcmpW(arguments[i], L"--no-first-run")) ++skipped; // FirstRun.cpp
         else if (!lstrcmpW(arguments[i], L"--private-window")) request.kind = Launch::PrivateWindow;

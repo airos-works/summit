@@ -37,7 +37,7 @@ constexpr Entry entries[] = {
     { "zoom-in", ZoomIn }, { "zoom-out", ZoomOut }, { "actual-size", ZoomReset }, { "bookmark", Star },
     { "device-tabs", OtherDevicesTabs }, { "import-browser", ImportBrowser }, { "new-live-folder", NewLiveFolder },
     { "new-small-window", NewSmallWindow }, { "small-window", OpenInSmallWindow },
-    { "show-bookmarks", ShowBookmarks }, { "add-reading-list", AddReading }, { "show-reading-list", ShowReading }, { "feeds", ShowFeeds }, { "privacy-report", ShowPrivacyReport }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "responsive-design", ResponsiveMode }, { "new-tor-circuit", TorNewConnection }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
+    { "show-bookmarks", ShowBookmarks }, { "add-reading-list", AddReading }, { "show-reading-list", ShowReading }, { "feeds", ShowFeeds }, { "install-app", InstallApp }, { "privacy-report", ShowPrivacyReport }, { "bookmarks-bar", BookmarksBar }, { "show-history", HistoryMenu }, { "clear-history", ClearHistory }, { "downloads", Downloads }, { "save-page", SavePage }, { "view-source", ViewSource }, { "copy-highlight-link", CopyHighlightLink }, { "start-speaking", ReadAloud }, { "task-manager", ShowTasks }, { "page-tweaks", ShowPageTweaks }, { "responsive-design", ResponsiveMode }, { "new-tor-circuit", TorNewConnection }, { "compact-mode", CompactModeOn }, { "focus-mode", FocusModeOn }, { "lock-private-windows", LockPrivate },
     { "extensions", ManageExtensions }, { "copy-address", CopyAddress }, { "copy-clean-link", CopyCleanLink },
     { "copy-markdown", CopyMarkdown }, { "email-page", EmailPage }, { "share", SharePage }, { "vertical-tabs", VerticalTabs },
     { "preferences", Preferences }, { "reader", ReaderView }, { "picture-in-picture", PopVideo }, { "media-controls", MediaMenu }, { "rename-tab", RenameTab }, { "tab-icon", TabIcon }, { "tidy-tabs", TidyTabs }, { "mute-site", MuteSite }, { "merge-windows", MergeWindows }, { "jump-to-selection", JumpToSelection }, { "find-selection", FindSelection }, { "translate-page", TranslatePage }, { "split-view", SplitView }, { "next-pane", NextPane }, { "previous-pane", PreviousPane }, { "add-search-engine", AddEngine },
@@ -175,6 +175,7 @@ bool Window::available(std::string_view id) const
     const auto* command = commands::Find(id);
     if (!command || !commands::Available(*command, { webPage(), privateMode, tor })) return false;
     if (id == "small-window") return canBeSmall();
+    if (id == "install-app") return webApp.empty() && !privateMode && !tab()->record.url.starts_with("file:");
     if (compact && (id == "split-view" || id == "pin-tab" || id == "rename-tab" || id == "tab-icon" || id == "group-tab" || id == "next-tab" || id == "previous-tab")) return false;
     if (id == "lock-private-windows") return std::ranges::any_of(app.windows, [](auto& window) { return window->privateMode; });
     if (id == "add-reading-list") return !privateMode && !tab()->failed && IsReadingListURL(tab()->record.url);
@@ -344,7 +345,20 @@ bool Window::pageCommand(unsigned id)
         invalidate();
         announce(above ? L"This window stays above other windows." : L"This window no longer stays above other windows.");
         return true;
+    case InstallApp: app.webApps->install(*current); return true;
+    case RemoveApp:
+        if (askQuestion(hwnd, L"Remove “" + wide(webAppName) + L"”?", L"It leaves the Start menu and Windows’ list of installed apps. What the site keeps on this computer stays.", L"Remove"))
+            app.webApps->remove(std::string(webApp));
+        return true;
     case OpenInMainWindow:
+        if (!webApp.empty()) {
+            if (auto* home = app.outsideWindow()) {
+                home->open({ current->record.url });
+                if (IsIconic(home->hwnd)) ShowWindow(home->hwnd, SW_RESTORE);
+                SetForegroundWindow(home->hwnd);
+            }
+            return true;
+        }
         if (auto& home = tabHome(); &home != this) app.moveToWindow(*current, home);
         return true;
     case SharePage: sharePage(); return true;

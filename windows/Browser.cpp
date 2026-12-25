@@ -304,6 +304,7 @@ Application::Application()
     startCommands();
     startFirstRun(fresh);
     application = shared = this;
+    webApps = std::make_unique<WebApps>(*this);
     writer.OnTrouble([](const std::string& reason) {
         onMain([reason] { if (shared) shared->savingTrouble(reason); });
     });
@@ -481,7 +482,7 @@ Owned<WKPageConfigurationRef> Application::configuration(bool privateMode, bool 
     return config;
 }
 
-Window* Application::open(bool privateMode, const WindowSession* session, bool torMode, bool compact)
+Window* Application::open(bool privateMode, const WindowSession* session, bool torMode, bool compact, const WebApp* webApp)
 {
     if (sessionWaits && !privateMode && !torMode && !compact) return openLastSession(session);
     // It would show what the hidden ones share.
@@ -507,6 +508,11 @@ Window* Application::open(bool privateMode, const WindowSession* session, bool t
     auto window = std::make_unique<Window>(*this, privateMode, torMode, compact);
     auto* result = window.get();
     windows.push_back(std::move(window));
+    if (webApp) {
+        result->webApp = webApp->id;
+        result->webAppName = webApp->name;
+        result->webAppScope = webApp->scope;
+    }
     if (!compact) {
         result->compactMode = session ? session->compact : profile.compactMode;
         result->focusMode = session && session->focus;
@@ -798,6 +804,13 @@ int Application::run(const LaunchRequest& request)
     restoring = true;
     auto url = externalURL(request.address);
     const bool privateOnly = request.kind == Launch::PrivateWindow;
+    // An app's window opens alone too. One that is gone: Summit starts as usual.
+    std::string appID;
+    if (request.kind == Launch::WebApp) {
+        url.clear();
+        if (profile.FindWebApp(utf8(request.address))) appID = utf8(request.address);
+    }
+    const bool alone = privateOnly || !appID.empty();
     // The page of a window of its own opens there, after the others.
     std::string asked;
     if (request.kind != Launch::Ordinary) asked = std::exchange(url, {});
@@ -805,7 +818,7 @@ int Application::run(const LaunchRequest& request)
     // from another app starts the old page and immediately hides it.
     WindowSession initial;
     WindowSession* last = &initial;
-    if (privateOnly) sessionWaits = profile.restoreSession && std::ranges::any_of(profile.windows, [](const auto& session) { return !session.tabs.empty(); });
+    if (alone) sessionWaits = profile.restoreSession && std::ranges::any_of(profile.windows, [](const auto& session) { return !session.tabs.empty(); });
     else if (safeMode) keepSession = true;
     else if (profile.restoreSession) {
         for (auto& session : profile.windows) {
@@ -823,7 +836,7 @@ int Application::run(const LaunchRequest& request)
     // Without windows of last time, the new window is the only one.
     const bool another = request.kind == Launch::NewWindow && last != &initial;
     if (request.kind == Launch::NewWindow && !another) url = std::exchange(asked, {});
-    if (!privateOnly && !safeMode) startWith(*last, true);
+    if (!alone && !safeMode) startWith(*last, true);
     // Where a rule or the setting sends it, once there is a window.
     std::string outside;
     if (!url.empty() && !profile.linkRouting.Empty()) outside = std::exchange(url, {});
@@ -848,13 +861,13 @@ int Application::run(const LaunchRequest& request)
     pip = std::make_unique<PictureInPicture>(*this);
     translation = std::make_unique<Translation>(*this);
     live = std::make_unique<LiveFolders>(*this);
-    if (privateOnly ? !openAsked(true, asked) : !open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
+    if (!appID.empty() ? !webApps->open(appID) : privateOnly ? !openAsked(true, asked) : !open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
     if (showing) SetForegroundWindow(showing);
     if (!outside.empty() && !routeOutside(outside)) openOutside(*windows.back(), outside);
     // The pages to open at every start load behind the shown one.
     if (!(profile.restoreSession && profile.startUnloaded))
         for (const auto& tab : windows.back()->tabs)
-            if (!privateOnly && tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
+            if (!alone && tab->unloaded() && std::ranges::find(profile.startPages, tab->record.url) != profile.startPages.end()) tab->load();
     if (another) openAsked(false, asked);
     startMemorySaver();
     updateEnergySaver();
@@ -951,6 +964,7 @@ static int launch(bool& again)
     // mutex or forwarding a launch to an older, still-running browser.
     if (argument == L"--check-runtime") return checkRuntime() ? 0 : 1;
     if (argument == L"--prepare-blocker") return prepareBlocker() ? 0 : 1;
+    const std::wstring removes = request.kind == Launch::RemoveWebApp ? request.address : L"";
     std::unique_ptr<void, decltype(&CloseHandle)> lock(
         CreateMutexW(nullptr, FALSE, browserMutex), CloseHandle);
     if (!lock) return 1;
@@ -962,6 +976,7 @@ static int launch(bool& again)
         }
         return existing && forwardLaunch(existing, request) ? 0 : 1;
     }
+    if (!removes.empty()) return WebApps::removeAlone(removes);
     std::unique_ptr<void, decltype(&CloseHandle)> inUse(
         CreateMutexW(nullptr, FALSE, L"Local\\SummitUsing-app-" SUMMIT_WVERSION), CloseHandle);
     if (!inUse) return 1;

@@ -189,6 +189,24 @@ FunctionEnd
 
 Section "Uninstall"
     !insertmacro CleanVersions ""
+    ; Websites that were installed as apps (WebApps.cpp).
+    StrCpy $0 0
+    ${Do}
+        EnumRegKey $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall" $0
+        ${If} $1 == ""
+            ${ExitDo}
+        ${EndIf}
+        StrCpy $2 $1 10
+        ${If} $2 == "SummitApp-"
+            ReadRegStr $3 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1" "SummitShortcut"
+            ${If} $3 != ""
+                Delete "$3"
+            ${EndIf}
+            DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$1"
+        ${Else}
+            IntOp $0 $0 + 1
+        ${EndIf}
+    ${Loop}
     Delete "$DESKTOP\Summit.lnk"
     Delete "$SMPROGRAMS\Summit.lnk"
     Delete "$INSTDIR\Summit.exe"

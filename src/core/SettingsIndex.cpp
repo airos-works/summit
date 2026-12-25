@@ -132,7 +132,7 @@ const std::vector<Setting> kSettings {
     {"password-never", "Sites never asked about", "browsing", "never save passwords, never for this site", W, "", "", "", "", "autofill"},
     {"primary-password", "Primary password", "browsing", "master password, lock passwords", A, "Primary Password"},
     {"check-passwords", "Check passwords", "browsing", "weak passwords, reused passwords, breach, leaked, pwned", All4, "Check Passwords", "Check Passwords", "Check Passwords", "", "autofill"},
-    {"web-apps", "Web apps", "browsing", "installed apps, pwa, remove app, uninstall", D, "Web Apps", "Web Apps", "Web Apps"},
+    {"web-apps", "Web apps", "browsing", "installed apps, pwa, remove app, uninstall", All4, "Web Apps", "Web Apps", "Web Apps"},
 
     // AutoFill.
     {"autofill-enabled", "Fill in addresses", "autofill", "autofill, auto fill, forms, address, e-mail, telephone, cards", All4,

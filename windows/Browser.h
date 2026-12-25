@@ -18,6 +18,7 @@
 #include "core/TabSelection.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
+#include "WebApps.h"
 #include "core/ChromeReveal.h"
 #include "core/EnergySaver.h"
 #include "core/ScrollChrome.h"
@@ -124,6 +125,7 @@ enum Command : unsigned {
     CompactModeOn = 331, FocusModeOn = 332, // FocusMode.cpp
     LockPrivate = 333, // PrivateLock.cpp
     AddReading = 337, ShowReading = 338, ShowFeeds = 339, FeedButton = 340, ShowPrivacyReport = 341, RunSetup = 342, // OwnPages.h, FirstRun.cpp
+    InstallApp = 343, RemoveApp = 344, // WebApps.cpp
     ExportBookmarksFile = 315, // ExportBookmarks.cpp
     NewSmallWindow = 303, OpenInSmallWindow = 304, OpenInMainWindow = 305, // Links.cpp
     ShowBookmarks = 321, EditBookmark = 322, BookmarkTabs = 323, NewBookmarkFolder = 324, // Bookmarks.cpp
@@ -643,6 +645,11 @@ struct Window {
     Window(Application&, bool privateMode, bool tor = false, bool compact = false);
     // A private window's answers to its sites' questions (SiteQuestions.h).
     std::map<std::string, bool> siteAnswers;
+    // WebApps.cpp (#947): the app that this small window is, if any.
+    std::string webApp, webAppName, webAppScope;
+    HICON appIcon = nullptr, appSmallIcon = nullptr;
+    std::wstring appOutside() const;
+    bool leavesApp(const std::string& url); // true when the link was opened elsewhere
     // Where what this window opens in a tab goes: itself, or for a small
     // window the browser window used last. itself when there can be none.
     Window& tabHome();
@@ -958,7 +965,8 @@ struct Application {
     // The window in front is one that stays above others: what opens from it
     // has to as well, or it is behind it.
     bool frontIsAbove() const;
-    Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false, bool compact = false);
+    Window* open(bool privateMode, const WindowSession* = nullptr, bool torMode = false, bool compact = false, const WebApp* = nullptr);
+    std::unique_ptr<WebApps> webApps;
     bool torReady() const { return tor && tor->state().ready(); }
     void startTor();
     // Startup.cpp (#728).

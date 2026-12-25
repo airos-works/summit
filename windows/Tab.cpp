@@ -581,7 +581,7 @@ bool Tab::routed(WKNavigationActionRef action)
     if (WKNavigationActionGetNavigationType(action) != kWKFrameNavigationTypeLinkClicked || !WKNavigationActionHasUnconsumedUserGesture(action)
         || (provisional && window.lastInput < provisional) || window.preview.tab.get() == this) return false;
     const auto url = mainAddress(action);
-    return !url.empty() && window.app.routeFollowed(*this, url, !window.backgroundClick(action));
+    return !url.empty() && (window.leavesApp(url) || window.app.routeFollowed(*this, url, !window.backgroundClick(action)));
 }
 
 // A site that another one replaces (#715).

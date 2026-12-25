@@ -17,7 +17,7 @@ namespace summit::win {
 // Never between ordinary, private and Tor windows.
 bool Window::takesTabsOf(const Window& other) const
 {
-    return this != &other && !closing && !other.closing && (!compact || blankTab) && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
+    return this != &other && webApp.empty() && other.webApp.empty() && !closing && !other.closing && (!compact || blankTab) && privateMode == other.privateMode && tor == other.tor && !tabs.empty() && !other.tabs.empty();
 }
 
 // The same tab, with its id and its page, for another window. This one is

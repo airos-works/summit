@@ -164,7 +164,7 @@ void Window::layout()
     button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
     button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
     button(Reload, px(77), toolbar + px(8), L"\uE72C", L"Reload or stop (Ctrl+R)");
-    if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", L"Open in main window");
+    if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", webApp.empty() ? L"Open in main window" : L"Open this page in Summit");
     else {
         button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
         button(Star, width - px(79), toolbar + px(8), L"\uE734", L"Bookmark this page (Ctrl+D)");
@@ -373,7 +373,7 @@ void Window::chrome()
 {
     if (!tab()) return;
     auto& record = tab()->record;
-    auto title = label(*tab()) + (tor ? L"  —  Summit Private Browsing with Tor" : privateMode ? L"  —  Summit Private" : L"  —  Summit");
+    auto title = !webApp.empty() ? (label(*tab()) == wide(webAppName) ? std::wstring() : label(*tab()) + L"  —  ") + wide(webAppName) : label(*tab()) + (tor ? L"  —  Summit Private Browsing with Tor" : privateMode ? L"  —  Summit Private" : L"  —  Summit");
     if (windowText(hwnd) != title) SetWindowTextW(hwnd, title.c_str());
     // With the focus in the field too, as long as nothing was typed: it is the
     // address of the page below.
@@ -611,10 +611,20 @@ void Window::paint(HDC target, RECT dirty)
         }
         paintStrip(painter, color);
         auto inside = addressRect;
-        fill(addressRect, editing ? accent : strip, 9);
-        InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
-        fill(inside, input, 8);
-        if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
+        if (webApp.empty()) {
+            fill(addressRect, editing ? accent : strip, 9);
+            InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
+            fill(inside, input, 8);
+        } else {
+            // The page's title, and its site when it is not the app's.
+            const auto site = appOutside();
+            int left = addressRect.left + px(8);
+            for (const auto& b : buttons) if (b.id == SiteInfo) left = b.rect.right + px(6);
+            text({ left, addressRect.top, addressEnd - px(6), addressRect.bottom }, font, ink,
+                (site.empty() ? label(*tab()) : site + L"  —  " + label(*tab())).c_str(), DT_LEFT);
+        }
+        if (!webApp.empty()) { }
+        else if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
             mix(input, RGB(240, 150, 40), dark ? 34 : 26), px(7));
         else if (connectionShown == Connection::None) text({ inside.left + px(4), inside.top, inside.left + px(33), inside.bottom }, icons,
             tab()->failed ? RGB(216, 98, 58) : soft,
@@ -831,7 +841,7 @@ void Window::menu(unsigned kind)
         add(root, VerticalTabs, L"&Vertical tabs", true, profile.verticalTabs);
     } else {
         if (compact) {
-            add(root, OpenInMainWindow, L"Open in &main window");
+            add(root, OpenInMainWindow, webApp.empty() ? L"Open in &main window" : L"Open this page in &Summit");
             add(root, KeepAbove, L"&Keep above other windows", true, above);
             separator(root);
         }
@@ -934,6 +944,7 @@ void Window::menu(unsigned kind)
         add(page, CopyHighlightLink, L"Copy link with high&light", web);
         add(page, ReadAloud, readsAloud() ? L"Stop readin&g" : L"Read alou&d", tab()->page);
         add(page, SharePage, L"S&hare…", web);
+        if (!privateMode && webApp.empty()) add(page, InstallApp, L"&Install as app…", available("install-app"));
         add(page, EmailPage, L"&E-mail page address", web);
         add(root, MediaMenu, L"&Media controls…");
         add(root, Find, L"&Find on page\tCtrl+F", tab()->page);
@@ -961,6 +972,7 @@ void Window::menu(unsigned kind)
         if (!privateMode) add(root, RunSetup, L"Run setu&p again…");
         add(root, CheckUpdates, L"Check for &updates…");
         add(root, About, L"&About Summit");
+        if (!webApp.empty()) add(root, RemoveApp, (L"Remove “" + wide(webAppName) + L"”…").c_str());
         add(root, Exit, L"Close window\tAlt+F4");
     }
     POINT point { tabRow.right - px(10), fullscreen ? px(10) : px(compact ? 44 : kind == TabList || kind == TorMenu ? 38 : 82) };
