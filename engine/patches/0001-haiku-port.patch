@@ -117,6 +117,68 @@ index 0000000000000000000000000000000000000000..6d3d18801675659f02d850e3f437c384
 +list(APPEND JavaScriptCore_LIBRARIES
 +	bsd network
 +)
+diff --git a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generate_combined_implementation.py b/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generate_combined_implementation.py
+index e50f05921ee91311d7f76ae53ab298cbb13826cf..47885193482b4787580476fd1b0b721b2d5981f5 100644
+--- a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generate_combined_implementation.py
++++ b/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generate_combined_implementation.py
+@@ -58,11 +58,43 @@ class BuiltinsCombinedImplementationGenerator(BuiltinsGenerator):
+         sections.append(self.generate_secondary_header_includes())
+         sections.append(Template(Templates.NamespaceTop).substitute(args))
+ 
++        # A guarded JSC builtin changes the offsets of later functions too.
++        # Keep the combined source, offsets and parser metadata in sync and
++        # let the target's C++ preprocessor select the matching tables.
++        if self.model().framework is Frameworks.JavaScriptCore and any(
++                '\n#if USE(SUMMIT)\n' in f.function_source for f in self.model().all_functions()):
++            sections.append('#if USE(SUMMIT)')
++            sections.extend(self.generate_combined_tables(args, True))
++            sections.append('#else')
++            sections.extend(self.generate_combined_tables(args, False))
++            sections.append('#endif')
++        else:
++            sections.extend(self.generate_combined_tables(args, False))
++
++        if self.model().framework is Frameworks.JavaScriptCore:
++            sections.append(Template(Templates.CombinedJSCImplementationStaticMacros).substitute(args))
++        elif self.model().framework is Frameworks.WebCore:
++            sections.append(Template(Templates.CombinedWebCoreImplementationStaticMacros).substitute(args))
++        sections.append(Template(Templates.NamespaceBottom).substitute(args))
++
++        return "\n\n".join(sections)
++
++    def generate_combined_tables(self, args, use_summit):
++        sections = []
+         combinedCode = ""
+         combinedCodeOffset = 0
+         function_data = []
+         for function in self.model().all_functions():
+             data = self.generate_embedded_code_data_for_function(function)
++            if self.model().framework is Frameworks.JavaScriptCore and '\n#if USE(SUMMIT)\n' in data['originalSource']:
++                # Only allow flat, line-delimited guards inside a function.
++                source = re.sub(r'^#if USE\(SUMMIT\)\n(.*?)(?:^#else\n(.*?))?^#endif\n',
++                                lambda match: match.group(1) if use_summit else (match.group(2) or ''),
++                                data['originalSource'], flags=re.MULTILINE | re.DOTALL)
++                if re.search(r'^#(?:if|else|endif)', source, flags=re.MULTILINE):
++                    raise ValueError("Unsupported conditional in " + data['codeName'])
++                data['originalSource'] = source
++                data['embeddedSourceLength'] = len(source)
+             combinedCode += data['originalSource']
+             data['embeddedSource'] = "s_%sCombinedCode + %d" % (args['namespace'], combinedCodeOffset)
+             combinedCodeOffset += data['embeddedSourceLength']
+@@ -80,12 +112,7 @@ class BuiltinsCombinedImplementationGenerator(BuiltinsGenerator):
+ 
+         if self.model().framework is Frameworks.JavaScriptCore:
+             sections.append(self.generate_source_metadata_table(function_data))
+-            sections.append(Template(Templates.CombinedJSCImplementationStaticMacros).substitute(args))
+-        elif self.model().framework is Frameworks.WebCore:
+-            sections.append(Template(Templates.CombinedWebCoreImplementationStaticMacros).substitute(args))
+-        sections.append(Template(Templates.NamespaceBottom).substitute(args))
+-
+-        return "\n\n".join(sections)
++        return sections
+ 
+     # Indexed by BuiltinCodeIndex. This table and the generated JSC_FOREACH_BUILTIN_CODE that the enum is
+     # built from both iterate model().all_functions(), so the two orders agree by construction.
 diff --git a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generator.py b/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generator.py
 index f996350b72ff160e90d305ef1d63e24017c198ef..0ad7423680435b1c034d4fcd607db2e6dae42e4f 100644
 --- a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generator.py
@@ -201,6 +263,29 @@ index c21ae77a7acbea662d8dd1414a618136cc053a14..1fdb52dd6899706fc320eae6174572d1
      auto result = m_file.write(data);
      RELEASE_ASSERT(result && *result == data.size());
  }
+diff --git a/Source/JavaScriptCore/builtins/GeneratorPrototype.js b/Source/JavaScriptCore/builtins/GeneratorPrototype.js
+index cd8287151bb7fa1469f5f094df655d930f4eb70c..e15f1b837625d8d792353e5b8572190938df95b1 100644
+--- a/Source/JavaScriptCore/builtins/GeneratorPrototype.js
++++ b/Source/JavaScriptCore/builtins/GeneratorPrototype.js
+@@ -42,7 +42,18 @@ function generatorResume(generator, state, value, resumeMode)
+             throw error;
+         }
+ 
++#if USE(SUMMIT)
++        // A delegated synchronous yield returns the iterator result itself.
++        // Restore the suspension index before the result can reach user code.
++        var nextState = @getGeneratorInternalField(generator, @generatorFieldState);
++        if (nextState < @GeneratorStateExecuting) {
++            @putGeneratorInternalField(generator, @generatorFieldState, @GeneratorStateExecuting - nextState);
++            return value;
++        }
++        done = nextState === @GeneratorStateExecuting;
++#else
+         done = @getGeneratorInternalField(generator, @generatorFieldState) === @GeneratorStateExecuting;
++#endif
+         if (done)
+             @putGeneratorInternalField(generator, @generatorFieldState, @GeneratorStateCompleted);
+     }
 diff --git a/Source/JavaScriptCore/bytecode/ModuleAnalysisSummit.h b/Source/JavaScriptCore/bytecode/ModuleAnalysisSummit.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..31eb949ae7fd41f442ebe5eb1ec47ae0bbe0b52c
@@ -317,7 +402,7 @@ index f372161bff4d9c621f52f0709ab26c49822a4f04..e527fb7d3f9655ff8bfb470fc095b516
  public:
      inline static Structure* createStructure(VM&, JSGlobalObject*, JSValue);
 diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
-index 91bd8aef12e73cbf3dc2c7ce892c92ff10034224..49c8c6ebaaa450135946ef6cbbb5a569ae0985a0 100644
+index 91bd8aef12e73cbf3dc2c7ce892c92ff10034224..4baaa25ef7c66fc8fb5c3f4651d8f480aa939afe 100644
 --- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
 +++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
 @@ -1253,6 +1253,24 @@ void BytecodeGenerator::initializeDefaultParameterValuesAndSetupFunctionScopeSta
@@ -403,6 +488,46 @@ index 91bd8aef12e73cbf3dc2c7ce892c92ff10034224..49c8c6ebaaa450135946ef6cbbb5a569
          emitTDZCheck(thisRegister());
      }
  
+@@ -5911,6 +5955,13 @@ void BytecodeGenerator::emitYieldPoint(RegisterID* argument, JSAsyncGenerator::A
+     auto state = Checked<int32_t>(yieldPointIndex) + 1;
+     if (parseMode() == SourceParseMode::AsyncGeneratorBodyMode)
+         state = (state << JSAsyncGenerator::reasonShift) | static_cast<unsigned>(result);
++#if USE(SUMMIT)
++    else if (parseMode() == SourceParseMode::GeneratorBodyMode && result == JSAsyncGenerator::AsyncGeneratorSuspendReason::YieldNoAwait) {
++        // Reserve states below Executing for forwarding a yield* result. The
++        // synchronous driver decodes the usual positive index before returning.
++        state = Checked<int32_t>(static_cast<int32_t>(JSGenerator::State::Executing)) - state;
++    }
++#endif
+ 
+     emitGeneratorStateChange(state.value());
+ 
+@@ -6188,7 +6239,12 @@ RegisterID* BytecodeGenerator::emitDelegateYield(RegisterID* argument, Throwable
+                     Ref<Label> returnFromGenerator = newLabel();
+                     emitJumpIfTrue(emitGetById(newTemporary(), value.get(), Identifiers::doneAtom().impl()), returnFromGenerator.get());
+ 
++#if USE(SUMMIT)
++                    if (isAsync)
++                        emitGetById(value.get(), value.get(), Identifiers::valueAtom().impl());
++#else
+                     emitGetById(value.get(), value.get(), Identifiers::valueAtom().impl());
++#endif
+                     emitJump(loopStart.get());
+ 
+                     emitLabel(returnFromGenerator.get());
+@@ -6221,7 +6277,12 @@ RegisterID* BytecodeGenerator::emitDelegateYield(RegisterID* argument, Throwable
+             emitLabel(iteratorValueIsObject.get());
+ 
+             emitJumpIfTrue(emitGetById(newTemporary(), value.get(), Identifiers::doneAtom().impl()), loopDone.get());
++#if USE(SUMMIT)
++            if (isAsync)
++                emitGetById(value.get(), value.get(), Identifiers::valueAtom().impl());
++#else
+             emitGetById(value.get(), value.get(), Identifiers::valueAtom().impl());
++#endif
+ 
+             emitJump(loopStart.get());
+         }
 diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
 index 0f3ccc5ecb612f71de0a377d8a15bc4800134cae..b3674ce571a927d396c0176e73006f9ebb036896 100644
 --- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
