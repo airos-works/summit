@@ -241,7 +241,38 @@ browser.
 | Change its settings | Not possible without the popup | The same |
 | Still dark after a restart | Yes | Yes |
 
-### air/OS and Windows
+### air/OS, development build, 25 December 2026
+
+A build of main's source with a development engine, not a published package.
+x86_64, in a virtual machine without graphics acceleration.
+
+| Bitwarden 2026.11.2 | air/OS |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens, sign in, saved logins listed | Yes, with a server of one's own |
+| Fill a saved login from the popup | Yes |
+| Menu inside the login field | Yes, it appears and fills |
+| Fill by shortcut (Command+Shift+L) or context menu | Yes, both |
+| Open the popup by shortcut (Command+Shift+U) | Yes, since the correction of the same day; before that Summit took the keys |
+| Offer to save a new login | Yes, and it is in the vault afterwards |
+| After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
+
+| uBlock Origin Lite 2026.1223.54 | air/OS |
+| --- | --- |
+| Install from its store page | Yes |
+| Popup opens | Yes |
+| Blocks: requests to four listed hosts, counted at the server | Yes, 0 of 4 arrive from about a minute after the installation; 4 of 4 before that and without it |
+| Turn it off for one site in its popup, and on again | Yes, each takes effect within about a minute |
+| After a restart | **Partly**: the first page is not protected (5 of 5 starts), a second one some seconds later is (#1072) |
+
+| Dark Reader 4.9.138 | air/OS |
+| --- | --- |
+| Install from its store page | Yes |
+| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)` |
+| Popup, and change its settings | Yes: Light, Dark, Off and On each change the page. On a page with `style` attributes a part keeps the old colours until it is loaded again; Chromium 149 does the same. |
+| After a restart | Yes, the chosen settings are kept |
+
+### Windows
 
 These three have not been tested there with their current versions. Earlier
 results with older versions are in
