@@ -10333,7 +10333,7 @@ index 42a08f454800d74ae105fa80b756742858002199..50f93b2e5b8a18ce00b3af0eac14ce25
      return true;
  }
 diff --git a/Source/WebCore/CMakeLists.txt b/Source/WebCore/CMakeLists.txt
-index 2c48fbc2ad8b1392f8501544f8f03b37db982277..3306ee09daa8b6cf8a0fe4a301e982cb2ef01631 100644
+index 2c48fbc2ad8b1392f8501544f8f03b37db982277..7969492c9ed34299f1dded8a585ff40d21ccc2bf 100644
 --- a/Source/WebCore/CMakeLists.txt
 +++ b/Source/WebCore/CMakeLists.txt
 @@ -68,6 +68,7 @@ set(WebCore_PRIVATE_INCLUDE_DIRECTORIES
@@ -10540,7 +10540,34 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..3306ee09daa8b6cf8a0fe4a301e982cb
  set(WebCore_IDL_FILES
      ${WebCore_NON_SVG_IDL_FILES}
      ${WebCore_SVG_IDL_FILES}
-@@ -3081,13 +3162,17 @@ add_custom_command(
+@@ -2625,6 +2706,26 @@ if (USE_WOFF2)
+     list(APPEND WebCore_LIBRARIES WOFF2::dec)
+ endif ()
+ 
++if (USE_SUMMIT)
++    # Compression Streams need both halves of Brotli. WOFF2 alone only
++    # requires a decoder. The Haiku codec prefix is on PKG_CONFIG_PATH.
++    find_package(PkgConfig QUIET)
++    if (PkgConfig_FOUND)
++        pkg_check_modules(PC_SUMMIT_BROTLI QUIET libbrotlienc libbrotlidec libbrotlicommon)
++    endif ()
++    find_path(SUMMIT_BROTLI_INCLUDE_DIR brotli/encode.h HINTS ${Brotli_INCLUDE_DIR} ${PC_SUMMIT_BROTLI_INCLUDE_DIRS})
++    find_library(SUMMIT_BROTLI_ENC NAMES brotlienc brotlienc-static HINTS ${PC_SUMMIT_BROTLI_LIBRARY_DIRS})
++    find_library(SUMMIT_BROTLI_DEC NAMES brotlidec brotlidec-static HINTS ${PC_SUMMIT_BROTLI_LIBRARY_DIRS})
++    find_library(SUMMIT_BROTLI_COMMON NAMES brotlicommon brotlicommon-static HINTS ${PC_SUMMIT_BROTLI_LIBRARY_DIRS})
++    if (SUMMIT_BROTLI_INCLUDE_DIR AND SUMMIT_BROTLI_ENC AND SUMMIT_BROTLI_DEC AND SUMMIT_BROTLI_COMMON)
++        add_compile_definitions(USE_SUMMIT_BROTLI=1)
++        list(APPEND WebCore_SYSTEM_INCLUDE_DIRECTORIES ${SUMMIT_BROTLI_INCLUDE_DIR})
++        list(APPEND WebCore_LIBRARIES ${SUMMIT_BROTLI_ENC} ${SUMMIT_BROTLI_DEC} ${SUMMIT_BROTLI_COMMON})
++    else ()
++        message(STATUS "Brotli compression streams unavailable (need Brotli encoder, decoder and headers)")
++    endif ()
++endif ()
++
+ if (USE_XDGMIME)
+     list(APPEND WebCore_PRIVATE_INCLUDE_DIRECTORIES "${THIRDPARTY_DIR}/xdgmime/src")
+     list(APPEND WebCore_LIBRARIES xdgmime)
+@@ -3081,13 +3182,17 @@ add_custom_command(
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/CSSValueKeywords.cpp)
  
  # Generate code and maps for CSS pseudo class & element selectors.
@@ -10559,7 +10586,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..3306ee09daa8b6cf8a0fe4a301e982cb
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoClassAndCompatibilityElementMap.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/SelectorPseudoElementMap.cpp)
-@@ -3095,11 +3180,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
+@@ -3095,11 +3200,15 @@ list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.cpp)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentParts.h)
  
  # Generate user agent styles
@@ -10576,7 +10603,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..3306ee09daa8b6cf8a0fe4a301e982cb
      VERBATIM)
  list(APPEND WebCore_SOURCES ${WebCore_DERIVED_SOURCES_DIR}/UserAgentStyleSheetsData.cpp)
  
-@@ -3120,6 +3209,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
+@@ -3120,6 +3229,9 @@ if (WebCore_USER_AGENT_SCRIPTS)
  endif ()
  
  set(FEATURE_DEFINES_JAVASCRIPT "LANGUAGE_JAVASCRIPT ${FEATURE_DEFINES_WITH_SPACE_SEPARATOR}")
@@ -10586,7 +10613,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..3306ee09daa8b6cf8a0fe4a301e982cb
  
  set(SETTINGS_TEMPLATES
      ${WEBCORE_DIR}/Scripts/SettingsTemplates/InternalSettingsGenerated.cpp.erb
-@@ -3353,6 +3445,19 @@ endif ()
+@@ -3353,6 +3465,19 @@ endif ()
  
  WEBKIT_COMPUTE_SOURCES(WebCore)
  
@@ -10606,7 +10633,7 @@ index 2c48fbc2ad8b1392f8501544f8f03b37db982277..3306ee09daa8b6cf8a0fe4a301e982cb
  WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreJSBindings
      PREFIX WebCoreJSBindingsPrefix.h
      PREFIX_LANGUAGES CXX
-@@ -3383,6 +3488,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
+@@ -3383,6 +3508,7 @@ WEBKIT_DEFINE_SUBTARGET_WITH_PREFIX(WebCore WebCoreAVFoundation
  WEBKIT_ADD_PREFIX_HEADER(WebCore WebCorePrefix.h PREFIX_LANGUAGES CXX OBJCXX)
  
  list(APPEND WebCore_PRIVATE_FRAMEWORK_HEADERS
@@ -17160,6 +17187,226 @@ index 98aca2fa34f9c4e9b5d7c8fa1bedbcc2a149d2c0..d1cc25c76529b25e4ef020002d1dc023
      if (!m_activeSession || m_activeSession->changeCount != changeCountAtStart) {
          auto allInfo = pasteboard->allPasteboardItemInfo();
          if (!allInfo) {
+diff --git a/Source/WebCore/Modules/compression/CompressionStream.cpp b/Source/WebCore/Modules/compression/CompressionStream.cpp
+index a1cfae2a1567dff63239d162ec2d1c5792b5422b..187a6a66b9053fb41c4bec6a530dde6be0449580 100644
+--- a/Source/WebCore/Modules/compression/CompressionStream.cpp
++++ b/Source/WebCore/Modules/compression/CompressionStream.cpp
+@@ -25,10 +25,45 @@
+ #include "config.h"
+ #include "CompressionStream.h"
+ 
++#if USE(SUMMIT) && USE(SUMMIT_BROTLI) && !PLATFORM(COCOA)
++#include "SharedBuffer.h"
++#include <JavaScriptCore/ArrayBuffer.h>
++#endif
+ #include <wtf/StdLibExtras.h>
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT) && USE(SUMMIT_BROTLI) && !PLATFORM(COCOA)
++ExceptionOr<Ref<JSC::ArrayBuffer>> CompressionStream::processBrotli(std::span<const uint8_t> input, Operation operation, bool finish, bool* extraBytes)
++{
++    SharedBufferBuilder storage;
++    auto append = [&](std::span<const uint8_t> bytes) {
++        if (bytes.size() > MAX_ARRAY_BUFFER_SIZE - storage.size())
++            return false;
++        storage.append(bytes);
++        return true;
++    };
++    auto result = operation == Operation::Compression ? m_brotli.encode(input, finish, append) : m_brotli.decode(input, finish, append);
++    switch (result) {
++    case SummitBrotliStream::Result::Success:
++        break;
++    case SummitBrotliStream::Result::ExtraData:
++        // As with zlib, enqueue the decoded bytes before rejecting the write.
++        ASSERT(extraBytes);
++        *extraBytes = true;
++        break;
++    case SummitBrotliStream::Result::InvalidData:
++        return Exception { ExceptionCode::TypeError, "Invalid or incomplete Brotli stream."_s };
++    case SummitBrotliStream::Result::OutOfMemory:
++        return Exception { ExceptionCode::OutOfMemoryError };
++    }
++    RefPtr output = storage.takeBufferAsArrayBuffer();
++    if (!output)
++        return Exception { ExceptionCode::OutOfMemoryError };
++    return output.releaseNonNull();
++}
++#endif
++
+ CompressionStream::CompressionStream()
+ {
+ #if PLATFORM(COCOA)
+diff --git a/Source/WebCore/Modules/compression/CompressionStream.h b/Source/WebCore/Modules/compression/CompressionStream.h
+index 5cf496c26ec279e803f5722cd4b0f68f44d4eb68..11141eabfa2ba634d70403e584f95cc8edfeb614 100644
+--- a/Source/WebCore/Modules/compression/CompressionStream.h
++++ b/Source/WebCore/Modules/compression/CompressionStream.h
+@@ -26,6 +26,10 @@
+ 
+ #if PLATFORM(COCOA)
+ #include <compression.h>
++#elif USE(SUMMIT) && USE(SUMMIT_BROTLI)
++#include "ExceptionOr.h"
++#include "SummitBrotliStream.h"
++#include <JavaScriptCore/Forward.h>
+ #endif
+ 
+ namespace WebCore {
+@@ -46,11 +50,15 @@ public:
+         ASSERT(m_isInitialized);
+         return m_stream;
+     }
++#elif USE(SUMMIT) && USE(SUMMIT_BROTLI)
++    ExceptionOr<Ref<JSC::ArrayBuffer>> processBrotli(std::span<const uint8_t>, Operation, bool finish, bool* extraBytes = nullptr);
+ #endif
+ 
+ private:
+ #if PLATFORM(COCOA)
+     compression_stream m_stream;
++#elif USE(SUMMIT) && USE(SUMMIT_BROTLI)
++    SummitBrotliStream m_brotli;
+ #endif
+     bool m_isInitialized { false };
+ };
+diff --git a/Source/WebCore/Modules/compression/CompressionStreamEncoder.cpp b/Source/WebCore/Modules/compression/CompressionStreamEncoder.cpp
+index 7062e76dd0d7ac75a57c323e38c56aa2a8927abb..537ab558437d4c4b5f86e6e536e37ecd959c37b1 100644
+--- a/Source/WebCore/Modules/compression/CompressionStreamEncoder.cpp
++++ b/Source/WebCore/Modules/compression/CompressionStreamEncoder.cpp
+@@ -85,6 +85,9 @@ ExceptionOr<Ref<JSC::ArrayBuffer>> CompressionStreamEncoder::compress(std::span<
+ #if PLATFORM(COCOA)
+     if (m_format == Formats::CompressionFormat::Brotli)
+         return compressAppleCompressionFramework(input);
++#elif USE(SUMMIT) && USE(SUMMIT_BROTLI)
++    if (m_format == Formats::CompressionFormat::Brotli)
++        return m_compressionStream.processBrotli(input, CompressionStream::Operation::Compression, m_didFinish);
+ #endif
+     return compressZlib(input);
+ }
+diff --git a/Source/WebCore/Modules/compression/CompressionStreamEncoder.h b/Source/WebCore/Modules/compression/CompressionStreamEncoder.h
+index 8dbdefbfdb5b434236a89b6f84447dec8c6c62d5..3e911596026729934726912db8fd1458bca942af 100644
+--- a/Source/WebCore/Modules/compression/CompressionStreamEncoder.h
++++ b/Source/WebCore/Modules/compression/CompressionStreamEncoder.h
+@@ -41,7 +41,7 @@ public:
+     static ExceptionOr<Ref<CompressionStreamEncoder>> create(unsigned char formatChar)
+     {
+         auto format = static_cast<Formats::CompressionFormat>(formatChar);
+-#if !PLATFORM(COCOA)
++#if !PLATFORM(COCOA) && !(USE(SUMMIT) && USE(SUMMIT_BROTLI))
+         if (format == Formats::CompressionFormat::Brotli)
+             return Exception { ExceptionCode::NotSupportedError, "Unsupported algorithm"_s };
+ #endif
+diff --git a/Source/WebCore/Modules/compression/DecompressionStreamDecoder.cpp b/Source/WebCore/Modules/compression/DecompressionStreamDecoder.cpp
+index a98afd3fde73afc1fbe1e0fe6dbaacf82d8a345e..7d84cfdb239a15ddd9df5936004a7f0ef7d3bdc7 100644
+--- a/Source/WebCore/Modules/compression/DecompressionStreamDecoder.cpp
++++ b/Source/WebCore/Modules/compression/DecompressionStreamDecoder.cpp
+@@ -37,7 +37,7 @@ namespace WebCore {
+ ExceptionOr<Ref<DecompressionStreamDecoder>> DecompressionStreamDecoder::create(unsigned char formatChar)
+ {
+     auto format = static_cast<Formats::CompressionFormat>(formatChar);
+-#if !PLATFORM(COCOA)
++#if !PLATFORM(COCOA) && !(USE(SUMMIT) && USE(SUMMIT_BROTLI))
+     if (format == Formats::CompressionFormat::Brotli)
+         return Exception { ExceptionCode::NotSupportedError, "Unsupported algorithm"_s };
+ #endif
+@@ -77,6 +77,9 @@ ExceptionOr<Ref<JSC::ArrayBuffer>> DecompressionStreamDecoder::decompress(std::s
+ #if PLATFORM(COCOA)
+     if (m_format == Formats::CompressionFormat::Brotli)
+         return decompressAppleCompressionFramework(input);
++#elif USE(SUMMIT) && USE(SUMMIT_BROTLI)
++    if (m_format == Formats::CompressionFormat::Brotli)
++        return m_compressionStream.processBrotli(input, CompressionStream::Operation::Decompression, m_didFinish, &m_didDetectExtraBytes);
+ #endif
+     return decompressZlib(input);
+ }
+diff --git a/Source/WebCore/Modules/compression/SummitBrotliStream.h b/Source/WebCore/Modules/compression/SummitBrotliStream.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d49f099d748ec653b4622120a18036134a840e2
+--- /dev/null
++++ b/Source/WebCore/Modules/compression/SummitBrotliStream.h
+@@ -0,0 +1,83 @@
++// Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause
++#pragma once
++
++#if USE(SUMMIT) && USE(SUMMIT_BROTLI)
++
++#include <array>
++#include <brotli/decode.h>
++#include <brotli/encode.h>
++#include <cstdint>
++#include <memory>
++#include <span>
++
++namespace WebCore {
++
++// Keep one codec per stream. An output span is valid only during the call
++// to append. This class also builds in the standalone engine tests.
++class SummitBrotliStream {
++public:
++    enum class Result : uint8_t { Success, InvalidData, ExtraData, OutOfMemory };
++
++    Result encode(std::span<const uint8_t> input, bool finish, const auto& append)
++    {
++        if (!m_encoder) {
++            m_encoder.reset(BrotliEncoderCreateInstance(nullptr, nullptr, nullptr));
++            if (!m_encoder)
++                return Result::OutOfMemory;
++            // Keep interactive compression off the expensive archival levels.
++            if (!BrotliEncoderSetParameter(m_encoder.get(), BROTLI_PARAM_QUALITY, 5))
++                return Result::InvalidData;
++        }
++        auto operation = finish ? BROTLI_OPERATION_FINISH : BROTLI_OPERATION_PROCESS;
++        auto* next = input.data();
++        size_t remaining = input.size();
++        std::array<uint8_t, 8192> buffer;
++        do {
++            auto* out = buffer.data();
++            size_t available = buffer.size();
++            if (!BrotliEncoderCompressStream(m_encoder.get(), operation, &remaining, &next, &available, &out, nullptr))
++                return Result::InvalidData;
++            if (available != buffer.size() && !append(std::span(buffer).first(buffer.size() - available)))
++                return Result::OutOfMemory;
++        } while (remaining || BrotliEncoderHasMoreOutput(m_encoder.get()) || (finish && !BrotliEncoderIsFinished(m_encoder.get())));
++        return Result::Success;
++    }
++
++    Result decode(std::span<const uint8_t> input, bool finish, const auto& append)
++    {
++        if (!m_decoder) {
++            m_decoder.reset(BrotliDecoderCreateInstance(nullptr, nullptr, nullptr));
++            if (!m_decoder)
++                return Result::OutOfMemory;
++        }
++        if (BrotliDecoderIsFinished(m_decoder.get()))
++            return input.empty() ? Result::Success : Result::ExtraData;
++
++        auto* next = input.data();
++        size_t remaining = input.size();
++        std::array<uint8_t, 8192> buffer;
++        for (;;) {
++            auto* out = buffer.data();
++            size_t available = buffer.size();
++            auto result = BrotliDecoderDecompressStream(m_decoder.get(), &remaining, &next, &available, &out, nullptr);
++            if (result == BROTLI_DECODER_RESULT_ERROR)
++                return Result::InvalidData;
++            if (available != buffer.size() && !append(std::span(buffer).first(buffer.size() - available)))
++                return Result::OutOfMemory;
++            if (result == BROTLI_DECODER_RESULT_SUCCESS)
++                return remaining ? Result::ExtraData : Result::Success;
++            if (result == BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT)
++                return finish ? Result::InvalidData : Result::Success;
++            // NEEDS_MORE_OUTPUT can occur with no input left. Drain the
++            // decoder before waiting for another write.
++        }
++    }
++
++private:
++    std::unique_ptr<BrotliEncoderState, decltype(&BrotliEncoderDestroyInstance)> m_encoder { nullptr, BrotliEncoderDestroyInstance };
++    std::unique_ptr<BrotliDecoderState, decltype(&BrotliDecoderDestroyInstance)> m_decoder { nullptr, BrotliDecoderDestroyInstance };
++};
++
++} // namespace WebCore
++
++#endif
 diff --git a/Source/WebCore/Modules/encryptedmedia/MediaKeySession.idl b/Source/WebCore/Modules/encryptedmedia/MediaKeySession.idl
 index a26f2a8fe8a7781cdc6aad37578e9a945e5a7ee7..e43f924b77a6f28c70280cf3ffb9679958f2019c 100644
 --- a/Source/WebCore/Modules/encryptedmedia/MediaKeySession.idl

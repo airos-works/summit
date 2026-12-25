@@ -25,6 +25,7 @@ git checkout -q FETCH_HEAD
 git apply --whitespace=nowarn \
     --include='Source/ThirdParty/libwebrtc/Source/third_party/libwebm/*' \
     --include='Source/JavaScriptCore/runtime/IntlLunisolar*.h' \
+    --include='Source/WebCore/Modules/compression/SummitBrotliStream.h' \
     --include='Source/WebCore/Modules/speech/haiku/*' \
     --include='Source/WebCore/platform/bluetooth/haiku/*' \
     --include='Source/WebCore/platform/graphics/haiku/CencCryptoHaiku.*' \

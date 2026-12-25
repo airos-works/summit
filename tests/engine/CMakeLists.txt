@@ -4,7 +4,7 @@
 #   tools/ci/engine-sources.sh .cache/engine-tests
 #   cmake -S tests/engine -B build-engine -G Ninja && ninja -C build-engine
 #   ctest --test-dir build-engine
-# Needs FFmpeg 6 (as Haiku has; Ubuntu 24.04), libxml2, OpenSSL, libopus and
+# Needs FFmpeg 6 (as Haiku has; Ubuntu 24.04), libxml2, OpenSSL, libbrotli, libopus and
 # Python's cryptography. -DSUMMIT_FUZZ=ON (Clang) also builds engine_fuzz.
 cmake_minimum_required(VERSION 3.25)
 project(SummitEngineTests CXX)
@@ -50,6 +50,10 @@ target_include_directories(engine_media PUBLIC ${MEDIA} ${SUMMIT}/vendor
     PRIVATE ${THIRD_PARTY}/libwebm/webm_parser ${THIRD_PARTY}/libwebm/webm_parser/include ${THIRD_PARTY}/opus/src/include)
 target_link_libraries(engine_media PUBLIC OpenSSL::Crypto LibXml2::LibXml2 opus ${CMAKE_DL_LIBS})
 
+add_library(engine_brotli INTERFACE)
+target_include_directories(engine_brotli INTERFACE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/WebCore/Modules/compression)
+target_link_libraries(engine_brotli INTERFACE brotlienc brotlidec brotlicommon)
+
 add_library(engine_bluetooth STATIC
     ${BLUETOOTH}/BluetoothATTClientHaiku.cpp
     ${BLUETOOTH}/BluetoothGATTHaiku.cpp
@@ -83,6 +87,7 @@ engine_fixture(hls bench/native-streaming-fixture.py --generate-only --directory
 engine_fixture(crx test-engine-extension-crx-fixtures.py ${FIXTURES}/crx)
 
 engine_test(bluetooth EngineBluetoothTests engine_bluetooth)
+engine_test(brotli EngineBrotliTests engine_brotli)
 add_executable(engine_lunisolar_tests ${SUMMIT}/tests/EngineLunisolarTests.cpp)
 target_include_directories(engine_lunisolar_tests PRIVATE ${CMAKE_SOURCE_DIR} ${WEBKIT}/Source/JavaScriptCore/runtime)
 add_test(NAME engine_lunisolar COMMAND engine_lunisolar_tests)
@@ -113,11 +118,11 @@ add_test(NAME engine_mpegts_parser COMMAND ${Python3_EXECUTABLE} ${SUMMIT}/tools
 
 add_executable(engine_fuzz_corpus_tests ${SUMMIT}/tests/fuzz/FuzzCorpusTests.cpp EngineFuzzTargets.cpp)
 target_include_directories(engine_fuzz_corpus_tests PRIVATE ${SUMMIT}/tests/fuzz)
-target_link_libraries(engine_fuzz_corpus_tests PRIVATE engine_media engine_bluetooth engine_crx)
+target_link_libraries(engine_fuzz_corpus_tests PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
 add_test(NAME engine_fuzz_corpus COMMAND engine_fuzz_corpus_tests ${CMAKE_SOURCE_DIR}/corpus)
 if(SUMMIT_FUZZ)
     add_executable(engine_fuzz ${SUMMIT}/tests/fuzz/LibFuzzer.cpp EngineFuzzTargets.cpp)
     target_include_directories(engine_fuzz PRIVATE ${SUMMIT}/tests/fuzz)
-    target_link_libraries(engine_fuzz PRIVATE engine_media engine_bluetooth engine_crx)
+    target_link_libraries(engine_fuzz PRIVATE engine_media engine_bluetooth engine_brotli engine_crx)
     target_link_options(engine_fuzz PRIVATE -fsanitize=fuzzer)
 endif()

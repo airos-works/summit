@@ -63,7 +63,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends clang-19 libclang-rt-19-dev llvm-19 ninja-build libavformat-dev libavcodec-dev \
-            libavutil-dev libopus-dev libssl-dev libxml2-dev > /dev/null
+            libavutil-dev libopus-dev libssl-dev libxml2-dev libbrotli-dev > /dev/null
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Engine files
         run: tools/ci/engine-sources.sh .cache/engine-tests
