@@ -493,6 +493,16 @@ for an http address is not sent.
   circuits and libcurl never reuses a connection across sites; TLS session
   resumption is off. **New Tor circuits** makes a new secret. WebSockets
   use the session's proxy without the per-site name.
+- **UTC, en-US and 100 ms timers.** The engine marks the session with a
+  network process of its own as the Tor one when it gives the session to a
+  web process, new or spare (`WebProcessDataStoreParameters::isTorSummit`,
+  [`engine/windows/tor-process.patch`](../engine/windows/tor-process.patch)).
+  The process then has the UTC zone, en-US as the only language and 100 ms
+  timer steps before its first page, in frames and workers too, and
+  requests send `Accept-Language: en-US,en;q=0.5`. On 25 December, with Windows
+  set to Asia/Tokyo and the test's language to German, pages, frames and
+  all kinds of workers in a Tor window gave these values; ordinary and
+  private windows beside it kept Tokyo and German.
 - **The pages.** No DNS prefetching (it would ask the system's resolver),
   the Safari macOS user agent, no extensions, history, suggestions, session
   restore or Sync. The page area of a new Tor window is rounded down to
@@ -543,8 +553,7 @@ another site).
 
 - **Not yet on Windows** (air/OS or Linux have them): **New Tor Connection
   for This Site** (only new circuits for the whole session), your own
-  bridge lines, Onion-Location, the UTC / en-US / 100 ms timer hardening,
-  Accept-Language and fingerprinting protection settings of the Tor
-  session, per-session content blocker choices, the prompt before opening
+  bridge lines, Onion-Location, fingerprinting protection settings of the
+  Tor session, per-session content blocker choices, the prompt before opening
   a download (another program opens it outside Tor), and an MCP tool.
 

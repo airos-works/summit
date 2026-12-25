@@ -899,7 +899,8 @@ and attempt. Each build performs these steps.
    [the Windows overlay](../engine/windows/port.patch),
    [the bindings for saved details and passkeys](../engine/windows/sync.patch),
    [the WebExtensions bindings](../engine/windows/extensions.patch)
-   [the Tor session's network process and proxy](../engine/windows/tor.patch)
+   [the Tor session's network process and proxy](../engine/windows/tor.patch) with
+   [its web processes' time zone, language and timers](../engine/windows/tor-process.patch),
    [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch),
    [the calls for the browser's own tools in pages](../engine/windows/page-tools.patch)
    and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
