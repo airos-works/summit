@@ -409,6 +409,10 @@ private:
     // What the person answered about the local network without "Remember", by
     // permission: it holds for the page that asked.
     std::map<std::string, bool> fNetworkAnswers;
+    // What this page may not ask for again until it is loaded anew (#1278),
+    // "permission origin": true after Don't Allow without "Remember", false
+    // when the question was closed instead. For HoldsForPage()'s permissions.
+    std::map<std::string, bool> fRefused;
     // A proxy's question that was answered while a page loaded, until the
     // proxy has let a page through (#1002): the page's host, and whether
     // another load started since.
@@ -465,6 +469,10 @@ private:
     bool fLean = false;
 };
 
+// NotNow: the question was closed (Esc, the close button) instead of answered.
+// This request gets no, and nothing is saved, whatever "Remember" says (#1278).
+enum class PermissionAnswer { Allow, DontAllow, NotNow };
+
 // A request a page made that needs the user's answer.
 struct PermissionPrompt {
     Tab* tab;
@@ -485,7 +493,7 @@ struct PermissionPrompt {
     // Asked by a private or off-the-record tab.
     bool unrecorded = false;
     // The interface's answer. remember: keep it for the site.
-    std::function<void(bool allow, bool remember)> answer;
+    std::function<void(PermissionAnswer, bool remember)> answer;
     // The window that shows it now (Browser::updatePrompts).
     Window* shownIn = nullptr;
 };
@@ -2400,6 +2408,12 @@ public:
     // (and this run's unsaved ones). A site that may no longer notify loses
     // its push subscriptions. saveSoon() calls it after a change.
     void syncNotificationPermissions();
+    // Refuses a request that nobody answered: Notification.permission is
+    // "default" then, not "denied".
+    void denyUnanswered(WebKitPermissionRequest*, const std::string& origin);
+    // A page's process notes a refused request for notifications as the site's
+    // answer; this puts what is known in its place.
+    void correctNotificationPermission(const std::string& origin);
     // Push messages arrive only while Summit runs: closing the last window
     // leaves it running without windows while a site may notify, unless
     // Preferences › General says otherwise (backgroundNotifications).

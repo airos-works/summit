@@ -47,6 +47,7 @@
 using summit::desktop::Browser;
 using summit::desktop::Capture;
 using summit::desktop::ContextMenuInfo;
+using summit::desktop::PermissionAnswer;
 using summit::desktop::PermissionPrompt;
 using summit::desktop::Tab;
 
@@ -5167,7 +5168,8 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "_Don't Allow", "allow", "_Allow", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "allow", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "allow");
-    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "deny");
+    // Esc and closing are no answer (#1278).
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "not-now");
     GtkWidget* remember = nullptr;
     if (prompt.rememberable) {
         // Unticked (#485): one click must not grant a site a device for ever.
@@ -5176,23 +5178,28 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
         gtk_widget_set_halign(remember, GTK_ALIGN_CENTER);
         adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), remember);
     }
-    auto answer = new std::function<void(bool, bool)>(prompt.answer);
+    using Answer = std::function<void(PermissionAnswer, bool)>;
+    auto answer = new Answer(prompt.answer);
     g_object_set_data(G_OBJECT(dialog), "summit-remember", remember);
-    g_object_set_data_full(G_OBJECT(dialog), "summit-answer", answer, [](gpointer data) { delete static_cast<std::function<void(bool, bool)>*>(data); });
+    g_object_set_data_full(G_OBJECT(dialog), "summit-answer", answer, [](gpointer data) { delete static_cast<Answer*>(data); });
     g_object_set_data(G_OBJECT(dialog), "summit-prompt", &prompt);
     g_signal_connect(dialog, "response", G_CALLBACK(+[](AdwAlertDialog* dialog, const char* response, BrowserWindow* self) {
         auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember"));
-        auto* answer = static_cast<std::function<void(bool, bool)>*>(g_object_get_data(G_OBJECT(dialog), "summit-answer"));
+        auto* answer = static_cast<Answer*>(g_object_get_data(G_OBJECT(dialog), "summit-answer"));
         if (self->fPrompt == g_object_get_data(G_OBJECT(dialog), "summit-prompt"))
             self->fPrompt = nullptr;
         if (answer && *answer)
-            (*answer)(!g_strcmp0(response, "allow"), remember && gtk_check_button_get_active(GTK_CHECK_BUTTON(remember)));
+            (*answer)(!g_strcmp0(response, "allow") ? PermissionAnswer::Allow
+                    : !g_strcmp0(response, "deny") ? PermissionAnswer::DontAllow
+                                                   : PermissionAnswer::NotNow,
+                remember && gtk_check_button_get_active(GTK_CHECK_BUTTON(remember)));
     }), this);
     fPrompt = &prompt;
     g_object_set_data(G_OBJECT(fWindow), "summit-prompt-dialog", dialog);
-    // A click or Enter meant for the page answers nothing.
+    // A click, Enter or Esc meant for the page answers nothing.
     for (const char* response : { "allow", "deny" })
         adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, FALSE);
+    adw_dialog_set_can_close(ADW_DIALOG(dialog), FALSE);
     if (remember)
         gtk_widget_set_sensitive(remember, FALSE);
     g_timeout_add_full(G_PRIORITY_DEFAULT, summit::desktop::kPromptSettles, [](gpointer dialog) -> gboolean {
@@ -5200,6 +5207,7 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
             return G_SOURCE_REMOVE; // hidden meanwhile, with all that is in it
         for (const char* response : { "allow", "deny" })
             adw_alert_dialog_set_response_enabled(ADW_ALERT_DIALOG(dialog), response, TRUE);
+        adw_dialog_set_can_close(ADW_DIALOG(dialog), TRUE);
         if (auto* remember = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(dialog), "summit-remember")))
             gtk_widget_set_sensitive(remember, TRUE);
         // Allow could not take the focus before: Enter answers from here on.

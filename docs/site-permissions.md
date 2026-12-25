@@ -20,6 +20,20 @@ shown as "Cross-site cookies"); see
   (scheme, host and port, as other browsers do); Not Now (and Escape) answers
   only this request, and the site may ask again later. Several requests from
   the same site while the question is open get the one answer.
+  **On Linux** (#1278) the buttons are **Don't Allow** and **Allow**, with a
+  "Remember for this site" box. Escape and the close button are Not Now, too:
+  the request gets no and nothing is saved, also with the box ticked. A question
+  whose tab closes or shows another page ends the same way.
+  After Not Now, and after Don't Allow without the box, a page that asks again
+  for the camera, the microphone, location or notifications gets no without a
+  question, until it is loaded anew. Asked for two at once, a refusal of either
+  counts; a no for the microphone alone leaves the camera free to be asked for.
+  `Notification.permission` is "denied" after Don't Allow and "default" after
+  Not Now. Removing a saved answer in Preferences counts at once, but for
+  location only when the page is loaded anew: the engine keeps a no to location
+  as long as the page is open. Questions for
+  screen sharing and the clipboard come each time, since the engine lets a page
+  ask for those only after a click or key.
 - **Notifications** appear as Haiku notifications: the page's title and text,
   the site's name underneath and the site's icon when Summit has one. A
   notification with the same tag as an earlier one from that site replaces it.

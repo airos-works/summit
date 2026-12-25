@@ -8333,6 +8333,13 @@ std::optional<bool> Browser::savedPermission(const std::string& permission, cons
     return std::nullopt;
 }
 
+// A page can ask for these whenever it likes, so that a no holds for it. For
+// screen sharing and the clipboard it takes a click or key each time.
+static bool HoldsForPage(const std::string& permission)
+{
+    return permission == "camera" || permission == "microphone" || permission == "geolocation" || permission == "notifications";
+}
+
 void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
 {
     // Tor windows refuse location outright (#330, #556): it would tell sites
@@ -8420,6 +8427,22 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         webkit_permission_request_deny(request);
         return;
     }
+    // Refused before: not again until the page is loaded anew. A request for
+    // several is refused with any one of them.
+    bool refused = false, answered = false;
+    for (auto& permission : permissions) {
+        if (auto entry = tab.fRefused.find(permission + " " + origin); entry != tab.fRefused.end()) {
+            refused = true;
+            answered |= entry->second;
+        }
+    }
+    if (refused) {
+        if (answered)
+            webkit_permission_request_deny(request);
+        else
+            denyUnanswered(request, origin);
+        return;
+    }
     // A page can try again every few seconds: one question is enough.
     if (network) {
         if (auto answer = tab.fNetworkAnswers.find(network); answer != tab.fNetworkAnswers.end()) {
@@ -8461,13 +8484,16 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
         return std::find(saveable.begin(), saveable.end(), permission) != saveable.end();
     });
     PermissionPrompt* raw = prompt.get();
-    prompt->answer = [this, raw](bool allow, bool remember) {
+    prompt->answer = [this, raw](PermissionAnswer answer, bool remember) {
         auto it = std::find_if(fPrompts.begin(), fPrompts.end(), [&](auto& p) { return p.get() == raw; });
         if (it == fPrompts.end())
             return;
         auto owned = std::move(*it);
         fPrompts.erase(it);
         owned->shownIn = nullptr;
+        bool allow = answer == PermissionAnswer::Allow;
+        if (answer == PermissionAnswer::NotNow || !owned->rememberable)
+            remember = false;
         if (g_object_get_data(G_OBJECT(owned->request), "summit-network-permission")
             && PageOrigin(*owned->tab) != owned->origin) {
             // The page left while its question was up. Don't save an answer.
@@ -8475,17 +8501,29 @@ void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
             remember = false;
         } else if (!remember && g_object_get_data(G_OBJECT(owned->request), "summit-network-permission"))
             owned->tab->fNetworkAnswers[owned->permissions.front()] = allow;
-        if (remember && owned->rememberable) {
+        if (!allow && !remember) {
+            for (auto& permission : owned->permissions) {
+                if (HoldsForPage(permission))
+                    owned->tab->fRefused[permission + " " + owned->origin] = answer == PermissionAnswer::DontAllow;
+            }
+        }
+        if (remember) {
             for (auto& permission : owned->permissions)
                 fProfile.SetSitePermission(permission, owned->origin, allow);
             saveSoon();
         } else if (!owned->unrecorded && std::find(owned->permissions.begin(), owned->permissions.end(), "notifications") != owned->permissions.end()) {
-            // For this run: service workers (push messages) need it too.
-            fSessionNotificationPermissions[owned->origin] = allow;
+            // For this run: service workers (push messages) need it too. A no
+            // is the page's (fRefused).
+            if (allow)
+                fSessionNotificationPermissions[owned->origin] = true;
+            else if (answer == PermissionAnswer::DontAllow)
+                fSessionNotificationPermissions.erase(owned->origin);
             syncNotificationPermissions();
         }
         if (allow)
             webkit_permission_request_allow(owned->request);
+        else if (answer == PermissionAnswer::NotNow)
+            denyUnanswered(owned->request, owned->origin);
         else
             webkit_permission_request_deny(owned->request);
         g_object_unref(owned->request);
@@ -8526,6 +8564,22 @@ const Tab* Browser::waitsBehind(const Window& window, const SignInQuestion& ques
             return tab.get();
     }
     return nullptr;
+}
+
+void Browser::denyUnanswered(WebKitPermissionRequest* request, const std::string& origin)
+{
+    webkit_permission_request_deny(request);
+    if (WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request))
+        correctNotificationPermission(origin);
+}
+
+void Browser::correctNotificationPermission(const std::string& origin)
+{
+    if (!fContext)
+        return;
+    const auto known = notificationPermissions();
+    const auto answer = known.find(origin);
+    webkit_summit_web_context_notification_permission_changed(fContext, origin.c_str(), answer == known.end() ? -1 : answer->second ? 1 : 0);
 }
 
 void Browser::updatePrompts()
@@ -8617,7 +8671,7 @@ void Browser::refusePrompts(const Tab& tab, bool committed)
     std::erase_if(fPrompts, [&](auto& prompt) {
         if (prompt->tab != &tab)
             return false;
-        webkit_permission_request_deny(prompt->request);
+        denyUnanswered(prompt->request, prompt->origin);
         g_object_unref(prompt->request);
         return true;
     });
@@ -8783,6 +8837,11 @@ void Browser::configurePage(Tab& tab)
             if (!browser.fSignIns.empty())
                 browser.updatePrompts();
             tab->fStoppedUnshown = false;
+            // Before the page's scripts look at Notification.permission.
+            for (const auto& [refused, answered] : tab->fRefused) {
+                if (answered && refused.starts_with("notifications "))
+                    browser.correctNotificationPermission(refused.substr(strlen("notifications ")));
+            }
             if (const bool entered = tab->entering(); tab->fAddress.Started(), entered != tab->entering())
                 changes |= AddressChanged;
             browser.fPageTools->pageStarting(*tab);
@@ -8805,6 +8864,7 @@ void Browser::configurePage(Tab& tab)
             // The page that shows from now on.
             tab->fCommitted = true;
             tab->fNetworkAnswers.clear();
+            tab->fRefused.clear();
             browser.refusePrompts(*tab, true);
             tab->fHttpsOnlyRounds.Reset();
             {
@@ -9930,6 +9990,10 @@ void Browser::removeSavedPermission(const std::string& permission, const std::st
 {
     if (fProfile.SetSitePermission(permission, origin, std::nullopt))
         saveSoon();
+    // Counts at once, also in a page that was refused before the answer was saved.
+    for (auto& window : fWindows)
+        for (auto& tab : window->tabs())
+            tab->fRefused.erase(permission + " " + origin);
 }
 
 std::optional<bool> Browser::siteAutoplay(const Tab& tab) const
@@ -9960,8 +10024,7 @@ void Browser::setSiteAutoplay(Tab& tab, std::optional<bool> allowed)
 void Browser::removeAllSavedPermissions()
 {
     for (const auto& saved : savedPermissions())
-        fProfile.SetSitePermission(saved.permission, saved.origin, std::nullopt);
-    saveSoon();
+        removeSavedPermission(saved.permission, saved.origin);
 }
 
 // ---------------------------------------------------------------- shields, forgetting (#483)

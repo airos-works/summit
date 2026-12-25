@@ -106,6 +106,7 @@
 
 using summit::desktop::Browser;
 using summit::desktop::ContextMenuInfo;
+using summit::desktop::PermissionAnswer;
 using summit::desktop::PermissionPrompt;
 using summit::desktop::Tab;
 using summit::desktop::Capture;
@@ -5435,9 +5436,50 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 
 // ---------------------------------------------------------------- the page's questions
 
+namespace {
+
+// Esc and the close button press QMessageBox's button with the RejectRole,
+// Don't Allow here; for a page's question they are no answer (#1278).
+class PermissionBox final : public QMessageBox {
+public:
+    using QMessageBox::QMessageBox;
+    // A key or click meant for the page closes nothing.
+    bool settled = false;
+    // Hidden with its tab or page.
+    bool cancelled = false;
+    bool closedByPerson = false;
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override
+    {
+        if (event->matches(QKeySequence::Cancel)) {
+            event->accept();
+            if (settled)
+                close();
+            return;
+        }
+        QMessageBox::keyPressEvent(event);
+    }
+    void closeEvent(QCloseEvent* event) override
+    {
+        if (!settled && !cancelled) {
+            event->ignore();
+            return;
+        }
+        if (!clickedButton())
+            closedByPerson = true;
+        QMessageBox::closeEvent(event);
+    }
+};
+
+} // namespace
+
 void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
 {
-    auto* box = new QMessageBox(QMessageBox::Question, QStringLiteral("Summit"), permissionQuestion(prompt), QMessageBox::NoButton, this);
+    auto* box = new PermissionBox(QMessageBox::Question, QStringLiteral("Summit"), permissionQuestion(prompt), QMessageBox::NoButton, this);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    box->setOption(QMessageBox::Option::DontUseNativeDialog); // it would not say how it was closed
+#endif
     if (!prompt.detail.empty())
         box->setInformativeText(qt(prompt.detail));
     auto* allow = box->addButton(QStringLiteral("Allow"), QMessageBox::AcceptRole);
@@ -5451,7 +5493,8 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
         box->setCheckBox(remember);
     }
     // A click or key meant for the page answers nothing.
-    auto settle = [allow, deny, remember](bool settled) {
+    auto settle = [box, allow, deny, remember](bool settled) {
+        box->settled = settled;
         allow->setEnabled(settled);
         deny->setEnabled(settled);
         if (remember)
@@ -5467,11 +5510,13 @@ void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
     m_prompt = &prompt;
     m_promptBox = box;
     connect(box, &QMessageBox::finished, this, [this, box, allow, remember, answer, promptPtr = &prompt](int) {
-        bool cancelled = box->property("summitCancelled").toBool();
         if (m_prompt == promptPtr)
             m_prompt = nullptr;
-        if (!cancelled && answer)
-            answer(box->clickedButton() == allow, remember && remember->isChecked());
+        if (!box->cancelled && answer)
+            answer(box->closedByPerson ? PermissionAnswer::NotNow
+                    : box->clickedButton() == allow ? PermissionAnswer::Allow
+                                                    : PermissionAnswer::DontAllow,
+                remember && remember->isChecked());
     });
     box->open();
 }
@@ -5748,7 +5793,7 @@ void BrowserWindow::permissionPromptCancelled(PermissionPrompt& prompt)
     if (m_prompt != &prompt || !m_promptBox)
         return;
     m_prompt = nullptr;
-    m_promptBox->setProperty("summitCancelled", true);
+    static_cast<PermissionBox*>(m_promptBox.data())->cancelled = true;
     m_promptBox->close();
 }
 
