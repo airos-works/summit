@@ -39616,6 +39616,62 @@ index 40386f805410efc40267e0d605039a670726e35c..3f0d1e0ed9c9284a5822b944d3161a4d
  
      bool isHashTableDeletedValue : 1 { false };
  
+diff --git a/Source/WebCore/css/values/color/CSSColorMix.cpp b/Source/WebCore/css/values/color/CSSColorMix.cpp
+index 0431280a34bf68e5f3ebf021b896a8eb088e7ee8..bbd51cd663f37f7c8f3d3a81d713dcad5643b0c4 100644
+--- a/Source/WebCore/css/values/color/CSSColorMix.cpp
++++ b/Source/WebCore/css/values/color/CSSColorMix.cpp
+@@ -102,13 +102,26 @@ void Serialize<ColorMix>::operator()(StringBuilder& builder, const Serialization
+ 
+     double valueToMatch = 100.0 / value.components.size();
+     bool canOmitAllPercentages = true;
++#if USE(SUMMIT)
++    // https://drafts.csswg.org/css-color-5/#serial-color-mix
++    double minimum = 100;
++    double maximum = 0;
++    auto includePercentage = [&](double percentage) {
++        minimum = std::min(minimum, percentage);
++        maximum = std::max(maximum, percentage);
++    };
++#endif
+ 
+     for (auto& component : value.components) {
+         if (component.percentage) {
+             WTF::switchOn(*component.percentage,
+                 [&](const ColorMix::Component::Percentage::Raw& raw) {
++#if USE(SUMMIT)
++                    includePercentage(raw.value);
++#else
+                     if (raw.value != valueToMatch)
+                         canOmitAllPercentages = false;
++#endif
+                     specifiedSum += raw.value;
+                 },
+                 [&](const ColorMix::Component::Percentage::Calc&) {
+@@ -121,11 +134,24 @@ void Serialize<ColorMix>::operator()(StringBuilder& builder, const Serialization
+     }
+ 
+     double omittedPercentageValue = 0;
++#if USE(SUMMIT)
++    if (numberOfOmittedPercentages && !anyComponentHasCalcPercentage) {
++        // As in normalizedMixPercentages, a full mix leaves no share.
++        omittedPercentageValue = (100.0 - std::min(100.0, specifiedSum)) / numberOfOmittedPercentages;
++        includePercentage(omittedPercentageValue);
++    }
++    // Equal weights below the default share reduce opacity. Preserve them
++    // except for the rounding tolerance specified for e.g. thirds.
++    constexpr double tolerance = 0.0000005;
++    canOmitAllPercentages &= (minimum >= valueToMatch - tolerance && maximum <= valueToMatch + tolerance)
++        || (minimum == maximum && minimum > valueToMatch);
++#else
+     if (numberOfOmittedPercentages > 0 && !anyComponentHasCalcPercentage) {
+         omittedPercentageValue = (100.0 - specifiedSum) / numberOfOmittedPercentages;
+         if (omittedPercentageValue != valueToMatch)
+             canOmitAllPercentages = false;
+     }
++#endif
+ 
+     builder.append(interleave(value.components, [&](auto& builder, auto& component) {
+         serializationForCSS(builder, context, component.color);
 diff --git a/Source/WebCore/css/values/content/CSSContent.h b/Source/WebCore/css/values/content/CSSContent.h
 index 453d226d98696d666777ed661ff7cc79c5679f50..2673cfaf8e7982d07e45410ef6c02a359ebcbcff 100644
 --- a/Source/WebCore/css/values/content/CSSContent.h
