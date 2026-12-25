@@ -648,6 +648,9 @@ void Window::command(unsigned id)
             if (closed && closed->window) {
                 WindowSession session;
                 session.tabs = std::move(closed->tabs);
+                // The tab it showed; the others load when they are selected.
+                const auto shown = std::ranges::find_if(session.tabs, [](const auto& page) { return page.closedPlace && page.closedPlace->selected; });
+                if (shown != session.tabs.end()) session.selected = size_t(shown - session.tabs.begin());
                 if (auto* opened = app.open(false, &session)) {
                     std::vector<int64_t> ids;
                     for (const auto& item : opened->tabs) ids.push_back(item->id);
@@ -1453,7 +1456,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         // Reopen Closed Tab brings a window back while another stays.
         if (!privateMode && std::ranges::any_of(app.windows, [this](auto& other) { return other.get() != this && !other->privateMode && !other->closing; })) {
             auto closed = session().tabs;
-            for (size_t i = 0; i < closed.size() && i < tabs.size(); ++i) closed[i].closedPlace = closedPlace(*tabs[i]);
+            for (size_t i = 0; i < closed.size() && i < tabs.size(); ++i) {
+                auto place = *closedPlace(*tabs[i]);
+                place.selected = i == active;
+                closed[i].closedPlace = std::make_shared<const ClosedPlace>(std::move(place));
+            }
             std::erase_if(closed, [](const auto& page) { return page.url.empty() || page.url == "summit:home"; });
             const bool several = closed.size() > 1;
             app.profile.RecordClosedSession(std::move(closed), several, several ? 0 : 512);
