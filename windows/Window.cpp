@@ -581,7 +581,12 @@ void Window::command(unsigned id)
             return;
         }
     switch (id) {
-    case Back: if (tab()->warning) tab()->leaveWarning(); else if (page && WKPageCanGoBack(page)) {
+    case Back:
+        if (tab()->coversPage()) {
+            const bool instead = GetFocus() == address && windowText(address) == addressShown;
+            tab()->leaveWarning();
+            if (instead && tab()->child && !tab()->failed) tab()->focus();
+        } else if (page && WKPageCanGoBack(page)) {
             tab()->loadStart = LoadStart::Person;
             WKPageGoBack(page);
         }

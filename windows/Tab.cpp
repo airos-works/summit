@@ -687,6 +687,18 @@ std::string Tab::arrivedURL() const
     return window.app.bookmarkPages->address(url(going ? WKPageCopyCommittedURL(page) : WKPageCopyActiveURL(page)));
 }
 
+bool Tab::coversPage() const
+{
+    if (!failed || warning) return failed;
+    const auto there = arrivedURL();
+    return !there.empty() && there != record.url;
+}
+
+bool Tab::canGoBack() const
+{
+    return coversPage() || (page && WKPageCanGoBack(page));
+}
+
 void Tab::reload(bool fromOrigin, LoadStart start)
 {
     if (failed && warning && warning->form) return start == LoadStart::Person ? resendForm() : void();

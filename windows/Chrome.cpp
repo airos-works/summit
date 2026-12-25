@@ -699,7 +699,7 @@ void Window::paint(HDC target, RECT dirty)
             bool selected = false;
             auto page = tab()->page;
             switch (b.id) {
-            case Back: b.enabled = tab()->warning || (page && WKPageCanGoBack(page)); break;
+            case Back: b.enabled = tab()->canGoBack(); break;
             case Forward: b.enabled = page && WKPageCanGoForward(page); break;
             case Reload:
                 b.enabled = page || tab()->failed;

@@ -191,7 +191,7 @@ bool Window::available(std::string_view id) const
     if (id == "find-replace" || id.starts_with("capture-")) return tab()->page && !tab()->popped;
     if (id == "undo-tabs") return changes.CanUndo();
     if (id == "redo-tabs") return changes.CanRedo();
-    if (id == "back") return tab()->page && WKPageCanGoBack(tab()->page);
+    if (id == "back") return tab()->canGoBack();
     if (id == "forward") return tab()->page && WKPageCanGoForward(tab()->page);
     if (id == "reopen-closed-tab") return !privateMode && !app.profile.closedSessions.empty();
     if (id == "reader") return tab()->readerAvailable || tab()->readerActive;

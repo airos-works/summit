@@ -190,8 +190,9 @@ void addTabTools(mcp::Server& server)
                 else if (!page && !tab.failed) throw ToolError(kNoPage);
                 else if (action == "back" || action == "forward") {
                     const bool back = action == "back";
-                    if (!page || !(back ? WKPageCanGoBack(page) : WKPageCanGoForward(page))) throw ToolError("There is no page to go " + action + " to.");
-                    if (back) WKPageGoBack(page);
+                    if (!page || !(back ? tab.canGoBack() : WKPageCanGoForward(page))) throw ToolError("There is no page to go " + action + " to.");
+                    if (back && tab.coversPage()) tab.leaveWarning();
+                    else if (back) WKPageGoBack(page);
                     else WKPageGoForward(page);
                 } else if (action == "stop") {
                     tab.stop();

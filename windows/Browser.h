@@ -344,6 +344,9 @@ struct Tab {
     bool warned(WKNavigationActionRef, WKFramePolicyListenerRef);
     void warn(const SiteWarning&);
     void leaveWarning();
+    // A warning, or a page that did not load: the one before it is still there.
+    bool coversPage() const;
+    bool canGoBack() const;
     // OffTheRecord.cpp (#902): the visit that the tab belongs to. apart: its
     // page is not of the ordinary session. unrecorded: nothing about it is
     // written down, not even that its site asks for such visits; whatever
