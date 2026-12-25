@@ -24,6 +24,8 @@ winusb wsock32 ws2_32 wtsapi32 windowscodecs xinput1_4 xaudio2_9 combase rometad
 # version function is asked, before the installer is made.
 oldest = {
     "brotlidec.dll": ("BrotliDecoderVersion", 0x1002001),  # CVE-2026-111497
+    "zstd.dll": ("ZSTD_versionNumber", 10600),
+    "jxl.dll": ("JxlDecoderVersion", 13000),
     "libwebp.dll": ("WebPGetDecoderVersion", 0x10600),
 }
 
