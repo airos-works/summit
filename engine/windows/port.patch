@@ -2482,9 +2482,9 @@ diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Sour
 index d2e4fcb9628dcdd11310d80d8bdf5f405c1ff4ba..47efc6deb5ded01228a884b9142a46d17ed0f747 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-@@ -488,7 +488,7 @@ private:
-     void setCaptureExtraNetworkLoadMetricsEnabled(bool);
- 
+@@ -495,7 +495,7 @@ private:
+     void mayReachCallServerSummit(const URL&, WebPageProxyIdentifier, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed, CompletionHandler<void(bool)>&&);
+ #endif
      void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
 -#if USE(SUMMIT)
 +#if USE(SUMMIT) && OS(UNIX)

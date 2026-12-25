@@ -7252,7 +7252,7 @@ index 843c2121b6b65bf0532573ff7b1ad54cb799ccd6..5228e4cedc6635ebf78462e5c8a48443
  
  void UDPPort::SendStunBindingRequests() {
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc
-index ff388584a0e6560b9e50fa8b7a81c61d7e601899..b1aec3418dc9dc4bfadfb2e8936551be29ce4cd8 100644
+index ff388584a0e6560b9e50fa8b7a81c61d7e601899..2167d5e850b0f454b7cfd097ec28891f2f9dbcbc 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc
 +++ b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/base/turn_port.cc
 @@ -495,6 +495,16 @@ bool TurnPort::CreateTurnClientSocket() {
@@ -7272,7 +7272,7 @@ index ff388584a0e6560b9e50fa8b7a81c61d7e601899..b1aec3418dc9dc4bfadfb2e8936551be
  
    // Apply options if any.
    for (SocketOptionsMap::iterator iter = socket_options_.begin();
-@@ -928,8 +938,11 @@ void TurnPort::ResolveTurnAddress(const SocketAddress& address) {
+@@ -928,22 +938,28 @@ void TurnPort::ResolveTurnAddress(const SocketAddress& address) {
      // assuming socket layer will resolve the hostname through a HTTP proxy (if
      // any).
      auto& result = resolver_->result();
@@ -7285,6 +7285,31 @@ index ff388584a0e6560b9e50fa8b7a81c61d7e601899..b1aec3418dc9dc4bfadfb2e8936551be
                                     server_address_.proto == PROTO_UDP ||
  #endif
                                     server_address_.proto == PROTO_TLS ||
+                                    server_address_.proto == PROTO_DTLS)) {
+-      if (!CreateTurnClientSocket()) {
+-        OnAllocateError(STUN_ERROR_SERVER_NOT_REACHABLE,
+-                        "TURN host lookup received error.");
+-      }
++      // The name itself may be one of the local network.
++      MaybeRequestLocalNetworkAccessPermissionForServer([this] {
++        if (!CreateTurnClientSocket()) {
++          OnAllocateError(STUN_ERROR_SERVER_NOT_REACHABLE,
++                          "TURN host lookup received error.");
++        }
+ #if WEBRTC_WEBKIT_BUILD
+-      if (server_address_.proto == PROTO_UDP) {
+-        // Send request if UDP, for TCP & TLS, this will be sent by OnSocketConnect.
+-        SendRequest(new TurnAllocateRequest(this), 0);
+-      }
++        if (server_address_.proto == PROTO_UDP) {
++          // Send request if UDP, for TCP & TLS, this will be sent by OnSocketConnect.
++          SendRequest(new TurnAllocateRequest(this), 0);
++        }
+ #endif
++      });
+       return;
+     }
+ 
 diff --git a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/client/basic_port_allocator.cc b/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/client/basic_port_allocator.cc
 index 622ff72ad5a46cee8ab1f378a200d2aa4b9f2a6b..5b75c7302feb2b1808bde2bd0e69469bfd2dec40 100644
 --- a/Source/ThirdParty/libwebrtc/Source/webrtc/p2p/client/basic_port_allocator.cc
@@ -136679,7 +136704,7 @@ index 7a5d2da713378ee52f93ef924514c0c62d6f1ab8..d86a1f60c126884eb8beef2a3f3d3c15
 +
  #endif // USE(LIBWEBRTC)
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
-index 557d018cf258b399306e3ca8d13e8b24aa17b296..4c5f45b4d44ae8dd058d8e8126f626c4ebe2c704 100644
+index 557d018cf258b399306e3ca8d13e8b24aa17b296..ad123043040aa747b876fb8301d09251a163aecb 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.cpp
 @@ -38,7 +38,9 @@
@@ -136704,8 +136729,30 @@ index 557d018cf258b399306e3ca8d13e8b24aa17b296..4c5f45b4d44ae8dd058d8e8126f626c4
  webrtc::Thread& LibWebRTCProvider::signalingThread()
  {
      PeerConnectionFactoryAndThreads& threads = staticFactoryAndThreads();
-@@ -438,6 +445,19 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
-         auto basicPortAllocator = makeUniqueWithoutFastMallocCheck<webrtc::BasicPortAllocator>(webrtc::CreateEnvironment(), &networkManager, &packetSocketFactory);
+@@ -411,7 +418,7 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
+         factoryAndThreads.packetSocketFactory = makeUnique<BasicPacketSocketFactory>(*factoryAndThreads.networkThread);
+     factoryAndThreads.packetSocketFactory->setDisableNonLocalhostConnections(m_disableNonLocalhostConnections);
+ 
+-    return createPeerConnection(observer, *factoryAndThreads.networkManager, *factoryAndThreads.packetSocketFactory, WTF::move(configuration), nullptr);
++    return createPeerConnection(observer, *factoryAndThreads.networkManager, *factoryAndThreads.packetSocketFactory, WTF::move(configuration), nullptr, nullptr);
+ }
+ 
+ void LibWebRTCProvider::setEnableWebRTCEncryption(bool enableWebRTCEncryption)
+@@ -425,7 +432,7 @@ void LibWebRTCProvider::setEnableWebRTCEncryption(bool enableWebRTCEncryption)
+     m_factory->SetOptions(options);
+ }
+ 
+-webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::createPeerConnection(webrtc::PeerConnectionObserver& observer, webrtc::NetworkManager& networkManager, webrtc::PacketSocketFactory& packetSocketFactory, webrtc::PeerConnectionInterface::RTCConfiguration&& configuration, std::unique_ptr<webrtc::AsyncDnsResolverFactoryInterface>&& asyncDnsResolverFactory)
++webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::createPeerConnection(webrtc::PeerConnectionObserver& observer, webrtc::NetworkManager& networkManager, webrtc::PacketSocketFactory& packetSocketFactory, webrtc::PeerConnectionInterface::RTCConfiguration&& configuration, std::unique_ptr<webrtc::AsyncDnsResolverFactoryInterface>&& asyncDnsResolverFactory, std::unique_ptr<webrtc::LocalNetworkAccessPermissionFactoryInterface>&& serverPermissionFactory)
+ {
+     auto* factory = this->factory();
+     if (!factory)
+@@ -435,9 +442,22 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
+ 
+     std::unique_ptr<webrtc::BasicPortAllocator> portAllocator;
+     factoryAndThreads.signalingThread->BlockingCall([&]() {
+-        auto basicPortAllocator = makeUniqueWithoutFastMallocCheck<webrtc::BasicPortAllocator>(webrtc::CreateEnvironment(), &networkManager, &packetSocketFactory);
++        auto basicPortAllocator = makeUniqueWithoutFastMallocCheck<webrtc::BasicPortAllocator>(webrtc::CreateEnvironment(), &networkManager, &packetSocketFactory, nullptr, nullptr, WTF::move(serverPermissionFactory));
  
          basicPortAllocator->set_allow_tcp_listen(false);
 +#if USE(SUMMIT)
@@ -136736,7 +136783,7 @@ index 557d018cf258b399306e3ca8d13e8b24aa17b296..4c5f45b4d44ae8dd058d8e8126f626c4
      return capabilities;
  }
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h
-index 545f3a94edb43b896ccf03d3d9e786ba14fa312d..c18fd4636d28c3b64d7ad14d0305d4bdc273fc5a 100644
+index 545f3a94edb43b896ccf03d3d9e786ba14fa312d..49384bacf46e0061c228c813ec19866cfc377651 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/LibWebRTCProvider.h
 @@ -67,7 +67,14 @@ class LibWebRTCAudioModule;
@@ -136763,6 +136810,15 @@ index 545f3a94edb43b896ccf03d3d9e786ba14fa312d..c18fd4636d28c3b64d7ad14d0305d4bd
      NODELETE static webrtc::Thread& signalingThread();
  
      // Used for mock testing
+@@ -133,7 +141,7 @@ public:
+ protected:
+     NODELETE LibWebRTCProvider();
+ 
+-    webrtc::scoped_refptr<webrtc::PeerConnectionInterface> createPeerConnection(webrtc::PeerConnectionObserver&, webrtc::NetworkManager&, webrtc::PacketSocketFactory&, webrtc::PeerConnectionInterface::RTCConfiguration&&, std::unique_ptr<webrtc::AsyncDnsResolverFactoryInterface>&&);
++    webrtc::scoped_refptr<webrtc::PeerConnectionInterface> createPeerConnection(webrtc::PeerConnectionObserver&, webrtc::NetworkManager&, webrtc::PacketSocketFactory&, webrtc::PeerConnectionInterface::RTCConfiguration&&, std::unique_ptr<webrtc::AsyncDnsResolverFactoryInterface>&&, std::unique_ptr<webrtc::LocalNetworkAccessPermissionFactoryInterface>&& serverPermissionFactory);
+ 
+     Ref<webrtc::PeerConnectionFactoryInterface> createPeerConnectionFactory(webrtc::Thread* networkThread, webrtc::Thread* signalingThread);
+     virtual std::unique_ptr<webrtc::VideoDecoderFactory> createDecoderFactory();
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
 index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..8ffe4f19984301362cbfb2708d0e6e9003a91188 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
@@ -172533,7 +172589,7 @@ index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..dcd7867a9d356d4c052cb81dad952352
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf07430764 100644
+index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d3624e986 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 @@ -26,9 +26,25 @@
@@ -172591,7 +172647,15 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  #include "WebsiteDataStoreParameters.h"
  #include <WebCore/BlobURL.h>
  #include <WebCore/CacheValidation.h>
-@@ -97,6 +128,11 @@
+@@ -89,6 +120,7 @@
+ #include <WebCore/DeprecatedGlobalSettings.h>
+ #include <WebCore/DocumentStorageAccess.h>
+ #include <WebCore/HTTPCookieAcceptPolicy.h>
++#include <WebCore/LocalNetworkAccess.h>
+ #include <WebCore/LogInitialization.h>
+ #include <WebCore/LoginStatus.h>
+ #include <WebCore/Quirks.h>
+@@ -97,6 +129,11 @@
  #include <WebCore/ResourceLoadStatistics.h>
  #include <WebCore/ResourceRequest.h>
  #include <WebCore/SameSiteInfo.h>
@@ -172603,7 +172667,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/SecurityPolicy.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -104,7 +140,9 @@
+@@ -104,7 +141,9 @@
  #include <WebCore/WebTransportHeaderValidation.h>
  #include <optional>
  #include <wtf/Borrow.h>
@@ -172613,7 +172677,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  #include <wtf/LogInitialization.h>
  
  #if PLATFORM(COCOA)
-@@ -182,6 +220,9 @@ NetworkConnectionToWebProcess::NetworkConnectionToWebProcess(WebCore::ProcessIde
+@@ -182,6 +221,9 @@ NetworkConnectionToWebProcess::NetworkConnectionToWebProcess(WebCore::ProcessIde
      , m_sharedPreferencesForWebProcess(parameters.sharedPreferencesForWebProcess)
      , m_hostedDomains(WTF::move(parameters.hostedDomains))
      , m_crossOriginIsolation(parameters.crossOriginIsolation)
@@ -172623,7 +172687,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  #if PLATFORM(COCOA)
      , m_webProcessAuditToken(parameters.webProcessAuditToken.transform([](auto& token) { return token.auditToken(); }))
  #endif
-@@ -341,6 +382,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -341,6 +383,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -172634,7 +172698,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
          return true;
      }
  
-@@ -511,6 +556,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
+@@ -511,6 +557,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
      m_isClosed = true;
  
      closeAllEntangledMessagePorts();
@@ -172645,7 +172709,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  
      // Stop the ServiceWorker context connection before unregistering clients so unloading clients
      // do not target the closing connection, then recreate it only if other processes still need it.
-@@ -583,7 +632,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
+@@ -583,7 +633,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
      protect(NetworkProcess::singleton().parentProcessConnection())->sendWithAsyncReply(Messages::NetworkProcessProxy::QueryLocalNetworkAccessPermission(sessionID(), webPageProxyID, origin, addressSpace), WTF::move(completion));
  }
  
@@ -172654,7 +172718,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  {
      auto clientOrigin = WTF::move(untrustedClientOrigin).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
-@@ -600,9 +649,141 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -600,10 +650,142 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -172727,10 +172791,10 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
 +        channel->setClientAddressSpaceSummit(clientAddressSpace);
 +        channel->setPermissionsPolicySummit(localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +#endif
-+        m_networkSocketChannels.add(identifier, channel.releaseNonNull());
+         m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
-+}
-+
+ }
+ 
 +void NetworkConnectionToWebProcess::streamFilterWriteHaiku(uint64_t filterIdentifier, IPC::SharedBufferReference&& data)
 +{
 +    RefPtr loader = NetworkProcess::singleton().streamFilterLoaderHaiku(m_webProcessIdentifier, filterIdentifier);
@@ -172758,7 +172822,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
 +        channel->setClientAddressSpaceSummit(clientAddressSpace);
 +        channel->setPermissionsPolicySummit(localNetworkAllowedByPermissionsPolicy, loopbackNetworkAllowedByPermissionsPolicy);
 +#endif
-         m_networkSocketChannels.add(identifier, channel.releaseNonNull());
++        m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
 +}
 +#endif
@@ -172792,12 +172856,13 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
 +        return;
 +    }
 +    SummitBytecodeCache::write(m_sessionID, site, name, replacing, WTF::move(data));
- }
++}
 +#endif
- 
++
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
-@@ -664,6 +845,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
+     ASSERT(m_networkSocketChannels.contains(identifier));
+@@ -664,6 +846,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
          RELEASE_LOG_ERROR(Loading, "scheduleResourceLoad: dropping load from process %" PRIu64 " for pageID not in allow-list", m_webProcessIdentifier.toUInt64());
          return;
      }
@@ -172810,7 +172875,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  
      CONNECTION_RELEASE_LOG(Loading, "scheduleResourceLoad: (parentPID=%d, pageProxyID=%" PRIu64 ", webPageID=%" PRIu64 ", frameID=%" PRIu64 ", resourceID=%" PRIu64 ", existingLoaderToResume=%" PRIu64 ")", loadParameters.parentPID, loadParameters.webPageProxyID.toUInt64(), loadParameters.webPageID.toUInt64(), loadParameters.webFrameID.toUInt64(), loadParameters.identifier ? loadParameters.identifier->toUInt64() : 0, existingLoaderToResume ? existingLoaderToResume->toUInt64() : 0);
  
-@@ -946,6 +1133,16 @@ void NetworkConnectionToWebProcess::browsingContextRemoved(WebPageProxyIdentifie
+@@ -946,6 +1134,16 @@ void NetworkConnectionToWebProcess::browsingContextRemoved(WebPageProxyIdentifie
  
  void NetworkConnectionToWebProcess::recordLocalNetworkAccessFrame(FrameIdentifier frameID, LocalNetworkAccessFrameRecord&& record)
  {
@@ -172827,7 +172892,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
      m_localNetworkAccessFrameRecords.set(frameID, WTF::move(record));
  }
  
-@@ -958,10 +1155,294 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -958,10 +1156,359 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
      return m_localNetworkAccessFrameRecords.getOptional(*parentFrameID);
  }
  
@@ -172873,6 +172938,71 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
 +        return pattern.matches(url);
 +    });
 +}
++
++std::expected<std::optional<ClientOrigin>, ResourceError> NetworkConnectionToWebProcess::localNetworkAccessSummit(const ResourceRequest& request, const URL& url, IPAddressSpace space, std::optional<FrameIdentifier> frameID, const FetchingWorkerIdentifier& workerIdentifier, const ClientOrigin& client, IPAddressSpace documentSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed)
++{
++    if (!canDetermineConnectionAddressSpace() || !localNetworkAccessEnabled())
++        return std::nullopt;
++    auto sourceOrigin = client.clientOrigin;
++    auto topOrigin = client.topOrigin;
++    auto worker = localNetworkAccessWorkerSummit(workerIdentifier);
++    auto record = frameID ? localNetworkAccessFrameRecordSummit(*frameID, std::nullopt, sourceOrigin, topOrigin) : std::nullopt;
++    auto clientSpace = IPAddressSpace::Public;
++    if (!(worker && sourceOrigin.isOpaque()) && record && record->origin == sourceOrigin) {
++        if (record->addressSpace != IPAddressSpace::Unknown)
++            clientSpace = record->addressSpace;
++        // The record is that of the last response for the frame. The page can
++        // be from before it: what it says of itself counts when more public.
++        if (isLessPublicThan(clientSpace, documentSpace))
++            clientSpace = documentSpace;
++    } else if (worker) {
++        // A service worker or shared worker has no frame record (#551, #555).
++        sourceOrigin = worker->origin;
++        topOrigin = worker->topOrigin;
++        if (worker->addressSpace != IPAddressSpace::Unknown)
++            clientSpace = worker->addressSpace;
++    }
++    if (extensionMayReachSummit(sourceOrigin, url))
++        return std::nullopt;
++    bool secureClient = !sourceOrigin.isOpaque() && shouldTreatAsPotentiallyTrustworthy(sourceOrigin.toURL());
++    ClientOrigin clientOrigin { topOrigin, sourceOrigin };
++    auto requirement = checkLocalNetworkAccess(request, url, space, clientSpace, secureClient, clientOrigin, localNetworkAllowed, loopbackNetworkAllowed);
++    if (requirement && *requirement == LocalNetworkAccessRequirement::None)
++        return std::nullopt;
++    if (isExtensionOriginSummit(sourceOrigin))
++        return makeUnexpected(ResourceError { "WebKitErrorDomain"_s, 0, request.url(), "the address is on the local network and the extension has no permission for this host (host_permissions in its manifest)"_s, ResourceError::Type::AccessControl });
++    if (!requirement)
++        return makeUnexpected(WTF::move(requirement.error()));
++    return clientOrigin;
++}
++
++#if USE(LIBWEBRTC)
++// A STUN or TURN server of a call: the page chooses it, and one on this
++// computer or in the local network needs the permission that a fetch or a
++// WebSocket to it does. A name nobody looked up counts by itself.
++void NetworkConnectionToWebProcess::mayReachCallServerSummit(const URL& url, WebPageProxyIdentifier page, FrameIdentifier frameID, IPC::Untrusted<ClientOrigin>&& untrustedOrigin, IPAddressSpace documentSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed, CompletionHandler<void(bool)>&& completionHandler)
++{
++    auto origin = WTF::move(untrustedOrigin).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
++    CheckedPtr session = networkSession();
++    if (!session || !url.isValid() || !NetworkProcess::singleton().allowsWebPageProxyIdentifier(m_webProcessIdentifier, page))
++        return completionHandler(false);
++    auto space = determineIPAddressSpace(url);
++    auto access = localNetworkAccessSummit(ResourceRequest { URL { url } }, url, space, frameID, { }, origin, documentSpace, localNetworkAllowed, loopbackNetworkAllowed);
++    if (!access)
++        return completionHandler(false);
++    auto answer = [weakThis = WeakPtr { *this }, url, completionHandler = WTF::move(completionHandler)](bool mayReach) mutable {
++        RefPtr protectedThis = weakThis.get();
++        if (mayReach && protectedThis)
++            protect(protectedThis->rtcProvider())->allowServerSummit(url);
++        completionHandler(mayReach);
++    };
++    if (!*access)
++        return answer(true);
++    session->requestLocalNetworkAccessPermission(page, **access, space, [answer = WTF::move(answer), url](PermissionState state) mutable {
++        answer(!localNetworkAccessPermissionError(url, state));
++    });
++}
++#endif
 +
 +// The address space a worker gets from its script URL alone: loopback or
 +// local only for an address literal, localhost or a .local name, which DNS
@@ -173124,7 +173254,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  }
  
  void NetworkConnectionToWebProcess::sendH2Ping(URL&& url, WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, std::optional<NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections, CompletionHandler<void(std::expected<Seconds, ResourceError>&&)>&& completionHandler)
-@@ -1009,7 +1490,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -1009,7 +1556,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -173133,7 +173263,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1354,8 +1835,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1354,8 +1901,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -173155,7 +173285,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
      if (access != CookieAccess::Allow)
          return;
  
-@@ -1538,7 +2030,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+@@ -1538,7 +2096,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
          path = parentPath;
          parentPath = FileSystem::parentPath(path.impl());
      }
@@ -173169,7 +173299,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  }
  
  static bool shouldCheckBlobFileAccess()
-@@ -1572,6 +2070,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
+@@ -1572,6 +2136,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
  #endif
  
      m_blobURLs.add({ url, std::nullopt });
@@ -173182,7 +173312,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
      session->blobRegistry().registerInternalFileBlobURL(url, BlobDataFileReferenceWithSandboxExtension::create(path, replacementPath, SandboxExtension::create(WTF::move(extensionHandle))), contentType);
  }
  
-@@ -1615,7 +2119,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
+@@ -1615,7 +2185,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
  
      RefPtr<BlobDataFileReference> file;
      if (!blobFileAccessEnforcementEnabled() || !shouldCheckBlobFileAccess() || isFilePathAllowed(fileBackedPath))
@@ -173198,7 +173328,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
      else if (!session->blobRegistry().blobDataFromURL(srcURL)) {
          CONNECTION_RELEASE_LOG_ERROR(Loading, "registerInternalBlobURLOptionallyFileBacked: refusing to back a blob with a file path this process is not allowed, and srcURL is not registered");
          return;
-@@ -1781,6 +2293,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
+@@ -1781,6 +2359,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
      m_allowedFilePaths.add(FileSystem::lexicallyNormal(path.impl()));
  }
  
@@ -173239,7 +173369,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  void NetworkConnectionToWebProcess::setCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  {
      m_captureExtraNetworkLoadMetricsEnabled = enabled;
-@@ -2530,6 +3076,31 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
+@@ -2530,6 +3142,31 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
      m_networkTransportSessions.set(identifier, session.releaseNonNull());
  }
  
@@ -173272,7 +173402,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..ab6395c4de6c432cf47231d5b0f44fbf
  {
      m_networkTransportSessions.remove(identifier);
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b09113487 100644
+index 86dfeddd555338b7979b9b22096a8d4f836f598a..192f2392e2ce69feb6248e242a82f12dd3642780 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -25,6 +25,7 @@
@@ -173349,7 +173479,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b
      bool compressionDictionaryEnabled();
      bool localNetworkAccessEnabled() const { return m_sharedPreferencesForWebProcess.localNetworkAccessEnabled; }
      NODELETE WebCore::CredentiallessSupport credentiallessSupport() const;
-@@ -222,6 +250,31 @@ public:
+@@ -222,6 +250,35 @@ public:
      };
      void recordLocalNetworkAccessFrame(WebCore::FrameIdentifier, LocalNetworkAccessFrameRecord&&);
      std::optional<LocalNetworkAccessFrameRecord> localNetworkAccessFrameRecord(WebCore::FrameIdentifier, std::optional<WebCore::FrameIdentifier> parentFrameID) const;
@@ -173377,11 +173507,15 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b
 +    // Local Network Access: a request of the extension itself (not of its content scripts, which have their page's
 +    // origin) to a host it was granted needs no other permission.
 +    bool extensionMayReachSummit(const WebCore::SecurityOriginData&, const URL&) const;
++    // Local Network Access for a connection that no NetworkResourceLoader makes (a WebSocket, a call's servers) to
++    // url, whose address is in the given space: nothing if it needs no permission, or who has to ask for one. The
++    // document says its own address space and what the permissions policy leaves it.
++    std::expected<std::optional<WebCore::ClientOrigin>, WebCore::ResourceError> localNetworkAccessSummit(const WebCore::ResourceRequest&, const URL&, WebCore::IPAddressSpace, std::optional<WebCore::FrameIdentifier>, const WebCore::FetchingWorkerIdentifier&, const WebCore::ClientOrigin&, WebCore::IPAddressSpace documentSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed);
 +#endif
  
      void didCleanupResourceLoader(NetworkResourceLoader&);
      void transferKeptAliveLoad(NetworkResourceLoader&);
-@@ -317,6 +370,9 @@ public:
+@@ -317,6 +374,9 @@ public:
      WebSWServerToContextConnection* swContextConnection() LIFETIME_BOUND { return m_swContextConnection.get(); }
      void clearFrameLoadRecordsForStorageAccess(WebCore::FrameIdentifier);
      void allowAccessToFile(const String& path);
@@ -173391,7 +173525,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b
      void loadCancelledDownloadRedirectRequestInFrame(const WebCore::ResourceRequest&, const WebCore::FrameIdentifier&, const WebCore::PageIdentifier&);
  
      NODELETE bool isAlwaysOnLoggingAllowed() const;
-@@ -355,6 +411,23 @@ private:
+@@ -355,6 +415,23 @@ private:
      void removeDeferredFetch(WebCore::DeferredFetchIdentifier);
      void sendAllDeferredFetches();
      void prefetchDNS(const String&);
@@ -173415,11 +173549,14 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b
      void sendH2Ping(URL&&, WebPageProxyIdentifier, WebCore::PageIdentifier, WebCore::FrameIdentifier, std::optional<NavigatingToAppBoundDomain>, OptionSet<WebCore::AdvancedPrivacyProtections>, CompletionHandler<void(std::expected<WTF::Seconds, WebCore::ResourceError>&&)>&&);
      void preconnectTo(PreconnectRequest&&);
      void isResourceLoadFinished(WebCore::ResourceLoaderIdentifier, CompletionHandler<void(bool)>&&);
-@@ -416,7 +489,22 @@ private:
+@@ -416,7 +493,25 @@ private:
  
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
 -    void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker);
++#if USE(LIBWEBRTC) && USE(SUMMIT)
++    void mayReachCallServerSummit(const URL&, WebPageProxyIdentifier, WebCore::FrameIdentifier, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed, CompletionHandler<void(bool)>&&);
++#endif
 +    void createSocketChannel(const WebCore::ResourceRequest&, const String& protocol, WebCore::WebSocketIdentifier, WebPageProxyIdentifier, std::optional<WebCore::FrameIdentifier>, std::optional<WebCore::PageIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections>, WebCore::StoredCredentialsPolicy, WebCore::IsInitiatedByWorker, const WebCore::FetchingWorkerIdentifier&, WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy);
 +#if USE(SUMMIT)
 +    void openBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain>&&, const String& name, CompletionHandler<void(UnixFileDescriptor&&)>&&);
@@ -173439,7 +173576,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -600,11 +688,22 @@ private:
+@@ -600,11 +695,22 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -173462,7 +173599,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b
  
      HashMap<WebCore::ResourceLoaderIdentifier, std::unique_ptr<WebCore::NetworkLoadInformation>> m_networkLoadInformationByID;
      HashSet<WebCore::DeferredFetchIdentifier> m_deferredFetchQuotaReservations;
-@@ -660,6 +759,13 @@ private:
+@@ -660,6 +766,13 @@ private:
      const std::optional<audit_token_t> m_webProcessAuditToken;
  #endif
      HashSet<String> m_allowedFilePaths;
@@ -173477,7 +173614,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..65c554a8adca8182cff16effec1f3c6b
      const Ref<IPCTester> m_ipcTester;
  #endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..137c1eac36642a0241607176205c49ea676aad62 100644
+index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..46c0045aec2eb95c6e754a90499f53eb4bf168c1 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 @@ -42,6 +42,9 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
@@ -173490,16 +173627,19 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..137c1eac36642a0241607176205c49ea
      SendH2Ping(URL url, WebKit::WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, enum:bool std::optional<WebKit::NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections) -> (std::expected<Seconds, WebCore::ResourceError> result)
      PreconnectTo(struct WebKit::PreconnectRequest request);
      IsResourceLoadFinished(WebCore::ResourceLoaderIdentifier resourceLoadIdentifier) -> (bool isFinished)
-@@ -90,7 +93,7 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -90,7 +93,10 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
  
      SetCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  
 -    [EnabledBy=WebSocketEnabled] CreateSocketChannel(WebCore::ResourceRequest request, String protocol, WebCore::WebSocketIdentifier identifier, WebKit::WebPageProxyIdentifier webPageProxyID, std::optional<WebCore::FrameIdentifier> frameID, std::optional<WebCore::PageIdentifier> pageID, struct IPC::Untrusted<WebCore::ClientOrigin> clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections> protections, enum:uint8_t WebCore::StoredCredentialsPolicy storedCredentialsPolicy, enum:bool WebCore::IsInitiatedByWorker isInitiatedByWorker)
 +    [EnabledBy=WebSocketEnabled] CreateSocketChannel(WebCore::ResourceRequest request, String protocol, WebCore::WebSocketIdentifier identifier, WebKit::WebPageProxyIdentifier webPageProxyID, std::optional<WebCore::FrameIdentifier> frameID, std::optional<WebCore::PageIdentifier> pageID, struct IPC::Untrusted<WebCore::ClientOrigin> clientOrigin, bool hadMainFrameMainResourcePrivateRelayed, bool allowPrivacyProxy, OptionSet<WebCore::AdvancedPrivacyProtections> protections, enum:uint8_t WebCore::StoredCredentialsPolicy storedCredentialsPolicy, enum:bool WebCore::IsInitiatedByWorker isInitiatedByWorker, WebCore::FetchingWorkerIdentifier workerIdentifier, enum:uint8_t WebCore::IPAddressSpace clientAddressSpace, bool localNetworkAllowedByPermissionsPolicy, bool loopbackNetworkAllowedByPermissionsPolicy)
++#if USE(LIBWEBRTC) && USE(SUMMIT)
++    [EnabledBy=PeerConnectionEnabled] MayReachCallServerSummit(URL url, WebKit::WebPageProxyIdentifier page, WebCore::FrameIdentifier frameID, struct IPC::Untrusted<WebCore::ClientOrigin> origin, enum:uint8_t WebCore::IPAddressSpace documentSpace, bool localNetworkAllowed, bool loopbackNetworkAllowed) -> (bool mayReach)
++#endif
  
      CountWebSocketChannelsForTesting() -> (uint32_t count)
  
-@@ -181,6 +184,14 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -181,6 +187,14 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
      ProfileScriptSources(Vector<WebKit::ProfiledScriptSource> sources)
  #endif
  
@@ -173514,7 +173654,7 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..137c1eac36642a0241607176205c49ea
  #if ENABLE(IPC_TESTING_API)
      TakeInvalidMessageStringForTesting() -> (String error) Synchronous
      [EnabledBy=AllowTestOnlyIPC] AddSyntheticParkedLoaderForTesting(WebKit::NetworkResourceLoadIdentifier identifier, WebCore::ProcessIdentifier destination) -> (bool added) Synchronous
-@@ -192,4 +203,15 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -192,4 +206,15 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
      [EnabledBy=AllowTestOnlyIPC] ProfiledScriptSourcesForTesting() -> (String recordsJSON) Synchronous
  #endif
  #endif
@@ -177339,7 +177479,7 @@ index 7530328af8692091f4c1cc74ecf4c1207ea5702f..7ee2dc674ece785ab18bb6c94bf43c51
      void addLoaderAwaitingWebProcessTransfer(Ref<NetworkResourceLoader>&&);
      void setParkedLoaderDestinationAndResolvePendingClaims(NetworkResourceLoadIdentifier, WebCore::ProcessIdentifier destinationWebProcess);
 diff --git a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp b/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
-index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..54a648149050e08d42e8af06e8026c6dc23d0eac 100644
+index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..18ed763c724b6e52810e5ee04cc94b79ee50a58a 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSocketChannel.cpp
 @@ -30,8 +30,18 @@
@@ -177372,49 +177512,16 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..54a648149050e08d42e8af06e8026c6d
  {
      if (!session)
          return;
-@@ -110,11 +124,89 @@ void NetworkSocketChannel::close(int32_t code, const String& reason)
+@@ -110,11 +124,56 @@ void NetworkSocketChannel::close(int32_t code, const String& reason)
      finishClosingIfPossible();
  }
  
 +#if USE(SUMMIT)
 +std::expected<std::optional<ClientOrigin>, ResourceError> NetworkSocketChannel::localNetworkAccessSummit(const ResourceRequest& request, IPAddressSpace space) const
 +{
-+    Ref connection = m_connectionToWebProcess.get();
-+    if (!canDetermineConnectionAddressSpace() || !connection->localNetworkAccessEnabled())
-+        return std::nullopt;
 +    auto url = request.url();
 +    url.setProtocol(url.protocolIs("wss"_s) ? "https"_s : "http"_s);
-+    auto sourceOrigin = m_clientOriginSummit.clientOrigin;
-+    auto topOrigin = m_clientOriginSummit.topOrigin;
-+    auto worker = connection->localNetworkAccessWorkerSummit(m_workerIdentifierSummit);
-+    auto record = m_frameIDSummit ? connection->localNetworkAccessFrameRecordSummit(*m_frameIDSummit, std::nullopt, sourceOrigin, topOrigin) : std::nullopt;
-+    auto clientSpace = IPAddressSpace::Public;
-+    if (!(worker && sourceOrigin.isOpaque()) && record && record->origin == sourceOrigin) {
-+        if (record->addressSpace != IPAddressSpace::Unknown)
-+            clientSpace = record->addressSpace;
-+        // The record is that of the last response for the frame. The page can
-+        // be from before it: what it says of itself counts when more public.
-+        if (isLessPublicThan(clientSpace, m_clientAddressSpaceSummit))
-+            clientSpace = m_clientAddressSpaceSummit;
-+    } else if (worker) {
-+        // A service worker or shared worker has no frame record (#551, #555).
-+        sourceOrigin = worker->origin;
-+        topOrigin = worker->topOrigin;
-+        if (worker->addressSpace != IPAddressSpace::Unknown)
-+            clientSpace = worker->addressSpace;
-+    }
-+    if (connection->extensionMayReachSummit(sourceOrigin, url))
-+        return std::nullopt;
-+    bool secureClient = !sourceOrigin.isOpaque() && shouldTreatAsPotentiallyTrustworthy(sourceOrigin.toURL());
-+    ClientOrigin clientOrigin { topOrigin, sourceOrigin };
-+    auto requirement = checkLocalNetworkAccess(request, url, space, clientSpace, secureClient, clientOrigin, m_localNetworkAllowedByPermissionsPolicySummit, m_loopbackNetworkAllowedByPermissionsPolicySummit);
-+    if (requirement && *requirement == LocalNetworkAccessRequirement::None)
-+        return std::nullopt;
-+    if (NetworkConnectionToWebProcess::isExtensionOriginSummit(sourceOrigin))
-+        return makeUnexpected(ResourceError { "WebKitErrorDomain"_s, 0, request.url(), "the address is on the local network and the extension has no permission for this host (host_permissions in its manifest)"_s, ResourceError::Type::AccessControl });
-+    if (!requirement)
-+        return makeUnexpected(WTF::move(requirement.error()));
-+    return clientOrigin;
++    return protect(m_connectionToWebProcess)->localNetworkAccessSummit(request, url, space, m_frameIDSummit, m_workerIdentifierSummit, m_clientOriginSummit, m_clientAddressSpaceSummit, m_localNetworkAllowedByPermissionsPolicySummit, m_loopbackNetworkAllowedByPermissionsPolicySummit);
 +}
 +#endif
 +
@@ -177462,7 +177569,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..54a648149050e08d42e8af06e8026c6d
  void NetworkSocketChannel::didReceiveText(const String& text)
  {
      send(Messages::WebSocketChannel::DidReceiveText { text });
-@@ -127,6 +219,14 @@ void NetworkSocketChannel::didReceiveBinaryData(std::span<const uint8_t> data)
+@@ -127,6 +186,14 @@ void NetworkSocketChannel::didReceiveBinaryData(std::span<const uint8_t> data)
  
  void NetworkSocketChannel::didClose(unsigned short code, const String& reason)
  {
@@ -177477,7 +177584,7 @@ index 880fcbbdddc3dc1af3581f0b2467d50b70eafb31..54a648149050e08d42e8af06e8026c6d
      if (m_errorTimer.isActive()) {
          m_closeInfo = std::make_pair(code, reason);
          return;
-@@ -152,11 +252,32 @@ void NetworkSocketChannel::sendDelayedError()
+@@ -152,11 +219,32 @@ void NetworkSocketChannel::sendDelayedError()
  
  void NetworkSocketChannel::didSendHandshakeRequest(ResourceRequest&& request)
  {
@@ -190824,10 +190931,10 @@ index 5857430d3a2431e7f88187c0ce81a0f8c244bcbd..e13dff81cd0644cc96583dab8031826f
  
  
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac88125f29 100644
+index d2b0c92f157f060b814cb614386771179c9311fa..87859c4251d3cff1291ec4a1822ac7acea09dd1a 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.cpp
-@@ -32,16 +32,36 @@
+@@ -32,16 +32,43 @@
  #include "LibWebRTCSocketClient.h"
  #include "Logging.h"
  #include "NetworkConnectionToWebProcess.h"
@@ -190842,6 +190949,13 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
  #include "RTCSocketCreationFlags.h"
 +#if USE(SUMMIT) && !PLATFORM(COCOA)
 +#include "WebRTCMonitorMessages.h"
++#include "NetworkProcessProxyMessages.h"
++#include <WebCore/IPAddressSpace.h>
++#include <WebCore/LocalNetworkAccess.h>
++#include <WebCore/PermissionState.h>
++#include <WebCore/ResourceError.h>
++#include <WebCore/ResourceRequest.h>
++#include <wtf/text/MakeString.h>
 +#endif
  #include "WebRTCResolverMessages.h"
  #include <WebCore/LibWebRTCMacros.h>
@@ -190864,7 +190978,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
  
  #if PLATFORM(COCOA)
  #include "NetworkRTCTCPSocketCocoa.h"
-@@ -52,6 +72,10 @@
+@@ -52,6 +79,10 @@
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <webrtc/api/environment/environment_factory.h>
  #include <webrtc/rtc_base/async_packet_socket.h>
@@ -190875,7 +190989,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  #endif // !PLATFORM(COCOA)
  
-@@ -74,6 +98,9 @@ NetworkRTCProvider::NetworkRTCProvider(NetworkConnectionToWebProcess& connection
+@@ -74,6 +105,9 @@ NetworkRTCProvider::NetworkRTCProvider(NetworkConnectionToWebProcess& connection
  #else
      , m_packetSocketFactory(makeUniqueRefWithoutFastMallocCheck<webrtc::BasicPacketSocketFactory>(rtcNetworkThread().socketserver()))
  #endif
@@ -190885,7 +190999,52 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
  {
  #if PLATFORM(COCOA)
      if (CheckedPtr session = downcast<NetworkSessionCocoa>(connection.networkSession()))
-@@ -103,11 +130,21 @@ void NetworkRTCProvider::close()
+@@ -96,6 +130,44 @@ NetworkRTCProvider::~NetworkRTCProvider()
+     ASSERT(!m_rtcMonitor.isStarted());
+ }
+ 
++#if USE(SUMMIT) && !PLATFORM(COCOA)
++// Who makes a call: made on the network thread, read on the main one.
++struct RTCCallClientSummit : public ThreadSafeRefCounted<RTCCallClientSummit, WTF::DestructionThread::MainRunLoop> {
++    static Ref<const RTCCallClientSummit> create(WebPageProxyIdentifier page, const RTCSocketCreationFlags& flags) { return adoptRef(*new RTCCallClientSummit(page, flags)); }
++
++    const WebPageProxyIdentifier page;
++    const std::optional<FrameIdentifier> frameID;
++    const std::optional<ClientOrigin> origin;
++    const IPAddressSpace documentSpace;
++    const bool localNetworkAllowed;
++    const bool loopbackNetworkAllowed;
++
++private:
++    RTCCallClientSummit(WebPageProxyIdentifier page, const RTCSocketCreationFlags& flags)
++        : page(page)
++        , frameID(flags.frameIDSummit)
++        , origin(flags.clientOriginSummit)
++        , documentSpace(flags.documentSpaceSummit)
++        , localNetworkAllowed(flags.localNetworkAllowedSummit)
++        , loopbackNetworkAllowed(flags.loopbackNetworkAllowedSummit)
++    {
++    }
++};
++
++static URL callURLSummit(const webrtc::SocketAddress& address)
++{
++    auto host = address.IsUnresolvedIP() ? address.hostname() : address.ipaddr().ToString();
++    bool isIPv6 = host.find(':') != std::string::npos;
++    return URL { makeString("https://"_s, isIPv6 ? "["_s : ""_s, String::fromUTF8(host), isIPv6 ? "]"_s : ""_s, ':', address.port(), '/').releaseImpl() };
++}
++
++static bool isLoopbackSummit(const webrtc::SocketAddress& address)
++{
++    auto ip = address.ipaddr().Normalized();
++    return webrtc::IPIsLoopback(ip) || webrtc::IPIsAny(ip);
++}
++#endif
++
+ void NetworkRTCProvider::close()
+ {
+     RTC_RELEASE_LOG("close");
+@@ -103,11 +175,21 @@ void NetworkRTCProvider::close()
      protect(connection())->removeMessageReceiver(Messages::NetworkRTCProvider::messageReceiverName());
      m_connection = nullptr;
      protect(m_rtcMonitor)->stopUpdating();
@@ -190907,18 +191066,39 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
          ASSERT(m_sockets.empty());
  #if PLATFORM(COCOA)
          m_attributedBundleIdentifiers.clear();
-@@ -140,6 +177,10 @@ void NetworkRTCProvider::sendToSocket(LibWebRTCSocketIdentifier identifier, std:
+@@ -140,12 +222,21 @@ void NetworkRTCProvider::sendToSocket(LibWebRTCSocketIdentifier identifier, std:
          RELEASE_LOG_ERROR(WebRTC, "NetworkRTCProvider::sendToSocket invalid address");
          return;
      }
 +#if USE(SUMMIT) && !PLATFORM(COCOA)
++    if (iterator->second->type() == Socket::Type::UDP && isLoopbackSummit(rtcAddress) && !mayGoToLoopbackSummit(identifier, rtcAddress))
++        return;
 +    if (iterator->second->type() == Socket::Type::UDP && !mayGoOverUDPSummit(identifier, data, rtcAddress, options.options))
 +        return;
 +#endif
      iterator->second->sendTo(data, rtcAddress, options.options);
  }
  
-@@ -216,6 +257,62 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+ void NetworkRTCProvider::closeSocket(LibWebRTCSocketIdentifier identifier)
+ {
+     assertIsRTCNetworkThread();
++#if USE(SUMMIT) && !PLATFORM(COCOA)
++    m_waitingTCPSummit.erase(identifier);
++#endif
+     auto iterator = m_sockets.find(identifier);
+     if (iterator == m_sockets.end())
+         return;
+@@ -186,6 +277,9 @@ std::unique_ptr<NetworkRTCProvider::Socket> NetworkRTCProvider::takeSocket(LibWe
+ 
+     auto socket = WTF::move(iterator->second);
+     m_sockets.erase(iterator);
++#if USE(SUMMIT) && !PLATFORM(COCOA)
++    m_udpClientsSummit.erase(identifier);
++#endif
+     return socket;
+ }
+ 
+@@ -216,6 +310,62 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          return;
      }
  
@@ -190981,7 +191161,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
      RefPtr connection = m_connection.get();
      auto registeredAddress = connection ? protect(connection->mdnsRegister())->registeredAddress(address) : String { };
      if (!registeredAddress.isNull()) {
-@@ -231,6 +328,7 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -231,6 +381,7 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          return;
      }
  
@@ -190989,7 +191169,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
      WebCore::DNSCompletionHandler completionHandler = [connection = m_connection, identifier](auto&& result) {
          RELEASE_ASSERT(isMainRunLoop());
          if (!connection)
-@@ -248,6 +346,35 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
+@@ -248,6 +399,35 @@ void NetworkRTCProvider::createResolver(LibWebRTCResolverIdentifier identifier,
          protectedConnection->connection().send(Messages::WebRTCResolver::SetResolvedAddress(ipAddresses), identifier);
      };
  
@@ -191025,7 +191205,12 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
      WebCore::resolveDNS(address, identifier.toUInt64(), WTF::move(completionHandler));
  }
  
-@@ -379,8 +506,32 @@ void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, c
+@@ -375,15 +555,41 @@ webrtc::Thread& NetworkRTCProvider::rtcNetworkThread()
+     return *networkThread.get();
+ }
+ 
+-void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& address, uint16_t minPort, uint16_t maxPort, WebPageProxyIdentifier pageIdentifier, RTCSocketCreationFlags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
++void NetworkRTCProvider::createUDPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& address, uint16_t minPort, uint16_t maxPort, WebPageProxyIdentifier pageIdentifier, [[maybe_unused]] RTCSocketCreationFlags flags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
  {
      assertIsRTCNetworkThread();
  
@@ -191034,9 +191219,9 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
 +    // rule is one, so that a page only gets relay candidates through it (TURN
 +    // over TCP, below), never an address of this computer (#339). With a
 +    // socket, each address is asked for as well (mayGoOverUDPSummit).
-+    callOnMainRunLoop([this, protectedThis = Ref { *this }, identifier, address, minPort, maxPort, pageIdentifier]() mutable {
++    callOnMainRunLoop([this, protectedThis = Ref { *this }, identifier, address, minPort, maxPort, pageIdentifier, client = RTCCallClientSummit::create(pageIdentifier, flags)]() mutable {
 +        setPageSummit(pageIdentifier);
-+        whenGeneralRouteIsKnownSummit([this, protectedThis = WTF::move(protectedThis), identifier, address, minPort, maxPort](bool isDirect) mutable {
++        whenGeneralRouteIsKnownSummit([this, protectedThis = WTF::move(protectedThis), identifier, address, minPort, maxPort, client = WTF::move(client)](bool isDirect) mutable {
 +            if (!m_connection)
 +                return;
 +            if (!isDirect) {
@@ -191045,8 +191230,10 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
 +                return;
 +            }
 +            watchRoutesSummit();
-+            callOnRTCNetworkThread([this, protectedThis = WTF::move(protectedThis), identifier, address = address.rtcAddress(), minPort, maxPort]() mutable {
++            callOnRTCNetworkThread([this, protectedThis = WTF::move(protectedThis), identifier, address = address.rtcAddress(), minPort, maxPort, client = WTF::move(client)]() mutable {
 +                std::unique_ptr<webrtc::AsyncPacketSocket> socket(m_packetSocketFactory->CreateUdpSocket(webrtc::CreateEnvironment(), address, minPort, maxPort));
++                if (socket)
++                    m_udpClientsSummit.insert_or_assign(identifier, UDPClientSummit { WTF::move(client) });
 +                createSocket(identifier, WTF::move(socket), Socket::Type::UDP, m_ipcConnection.copyRef());
 +            });
 +        });
@@ -191057,17 +191244,49 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
 +#endif
  }
  
- void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int options, WebPageProxyIdentifier pageIdentifier, RTCSocketCreationFlags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
-@@ -392,7 +543,7 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+-void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int options, WebPageProxyIdentifier pageIdentifier, RTCSocketCreationFlags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
++void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int options, WebPageProxyIdentifier pageIdentifier, [[maybe_unused]] RTCSocketCreationFlags flags, IPC::Untrusted<WebCore::RegistrableDomain>&&)
+ {
+     assertIsRTCNetworkThread();
+ 
+@@ -392,7 +598,35 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
          return;
      }
  
 -    callOnMainRunLoop([this, protectedThis = Ref { *this }, identifier, localAddress, remoteAddress, userAgent = WTF::move(userAgent).isolatedCopy(), options]() mutable {
++#if USE(SUMMIT)
++    // The page's web process has asked for a server already.
++    if (options & webrtc::PacketSocketFactory::OPT_STUN) {
++        connectClientTCPSocketSummit(identifier, localAddress, remoteAddress, WTF::move(userAgent), options, pageIdentifier);
++        return;
++    }
++    if (m_waitingTCPSummit.size() >= maxSockets || !m_waitingTCPSummit.insert(identifier).second) {
++        signalSocketIsClosed(identifier);
++        return;
++    }
++    callOnMainRunLoop([this, protectedThis = Ref { *this }, identifier, localAddress, remoteAddress, pageIdentifier, client = RTCCallClientSummit::create(pageIdentifier, flags), userAgent = WTF::move(userAgent).isolatedCopy(), options]() mutable {
++        mayReachPeerSummit(client, remoteAddress.rtcAddress(), [this, protectedThis = WTF::move(protectedThis), identifier, localAddress, remoteAddress, pageIdentifier, userAgent = WTF::move(userAgent), options](bool mayReach) mutable {
++            // Nobody is told: the socket connects for ever, as to a host that
++            // doesn't answer, and the page learns nothing about this one.
++            if (!mayReach)
++                return;
++            callOnRTCNetworkThread([this, protectedThis = WTF::move(protectedThis), identifier, localAddress, remoteAddress, pageIdentifier, userAgent = WTF::move(userAgent), options]() mutable {
++                // Closed by the page meanwhile.
++                if (m_waitingTCPSummit.erase(identifier))
++                    connectClientTCPSocketSummit(identifier, localAddress, remoteAddress, WTF::move(userAgent), options, pageIdentifier);
++            });
++        });
++    });
++}
++
++void NetworkRTCProvider::connectClientTCPSocketSummit(LibWebRTCSocketIdentifier identifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int options, WebPageProxyIdentifier pageIdentifier)
++{
++#endif
 +    callOnMainRunLoop([this, protectedThis = Ref { *this }, identifier, localAddress, remoteAddress, pageIdentifier, userAgent = WTF::move(userAgent).isolatedCopy(), options]() mutable {
          if (!m_connection)
              return;
  
-@@ -400,6 +551,46 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+@@ -400,6 +634,46 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
              signalSocketIsClosed(identifier);
              return;
          }
@@ -191114,7 +191333,7 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
          callOnRTCNetworkThread([this, protectedThis = Ref { *this }, identifier, localAddress = localAddress.rtcAddress(), remoteAddress = remoteAddress.rtcAddress(), options]() mutable {
  
              if (m_sockets.contains(identifier)) {
-@@ -412,9 +603,316 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
+@@ -412,9 +686,381 @@ void NetworkRTCProvider::createClientTCPSocket(LibWebRTCSocketIdentifier identif
              std::unique_ptr<webrtc::AsyncPacketSocket> socket(m_packetSocketFactory->CreateClientTcpSocket(webrtc::CreateEnvironment(), localAddress, remoteAddress, tcpOptions));
              createSocket(identifier, WTF::move(socket), Socket::Type::ClientTCP, m_ipcConnection.copyRef());
          });
@@ -191181,9 +191400,9 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
 +        if (socket)
 +            m_tcpRoutesSummit.insert_or_assign(identifier, std::pair { remoteAddress, WTF::move(route) });
 +        createSocket(identifier, WTF::move(socket), Socket::Type::ClientTCP, m_ipcConnection.copyRef());
-     });
- }
- 
++    });
++}
++
 +// An extension that chooses each request's proxy is asked about a page: an
 +// answer from before one was known is no answer (RTCRouteSummit).
 +void NetworkRTCProvider::setPageSummit(WebPageProxyIdentifier page)
@@ -191264,10 +191483,10 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
 +        // Until the new answers are there, nothing more goes out.
 +        forgetUDPWaysSummit();
 +        m_asksForUDPAddressesSummit = true;
-+    });
+     });
 +    checkRoutesSummit();
-+}
-+
+ }
+ 
 +void NetworkRTCProvider::watchRoutesSummit()
 +{
 +    // The desktop's settings and a proxy script change without a word.
@@ -191355,6 +191574,71 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
 +    m_heldPacketsSummit = 0;
 +}
 +
++// Whether the page may name an address as the other side of a call, where that
++// would tell it what is in the local network: over TCP an open port takes
++// another time than a closed one. Nobody is asked, a permission that the site
++// has counts.
++void NetworkRTCProvider::mayReachPeerSummit(const RTCCallClientSummit& client, const webrtc::SocketAddress& address, CompletionHandler<void(bool)>&& completion)
++{
++    ASSERT(isMainRunLoop());
++    RefPtr connection = m_connection.get();
++    CheckedPtr session = connection ? connection->networkSession() : nullptr;
++    auto url = callURLSummit(address);
++    if (!session || !url.isValid())
++        return completion(false);
++    auto space = determineIPAddressSpace(url);
++    if (space == IPAddressSpace::Public || !canDetermineConnectionAddressSpace() || !connection->localNetworkAccessEnabled())
++        return completion(true);
++    if (!client.origin || !NetworkProcess::singleton().allowsWebPageProxyIdentifier(connection->webProcessIdentifier(), client.page))
++        return completion(false);
++    auto access = connection->localNetworkAccessSummit(ResourceRequest { URL { url } }, url, space, client.frameID, { }, *client.origin, client.documentSpace, client.localNetworkAllowed, client.loopbackNetworkAllowed);
++    if (!access)
++        return completion(false);
++    if (!*access)
++        return completion(true);
++    protect(NetworkProcess::singleton().parentProcessConnection())->sendWithAsyncReply(Messages::NetworkProcessProxy::QueryLocalNetworkAccessPermission(session->sessionID(), client.page, **access, space), [completion = WTF::move(completion)](std::optional<PermissionState> state) mutable {
++        completion(state == PermissionState::Granted);
++    });
++}
++
++void NetworkRTCProvider::allowServerSummit(const URL& url)
++{
++    ASSERT(isMainRunLoop());
++    auto host = url.host();
++    if (host.startsWith('[') && host.endsWith(']'))
++        host = host.substring(1, host.length() - 2);
++    webrtc::SocketAddress address { makeUTF8CString(host).toStdString(), url.port().value_or(443) };
++    if (!isLoopbackSummit(address))
++        return;
++    callOnRTCNetworkThread([this, protectedThis = Ref { *this }, address] {
++        m_loopbackServersSummit.insert(address);
++    });
++}
++
++// No other side of a call is at this computer's own loopback address: only
++// servers that were asked for, and those of a page that comes from there.
++// Until that is known nothing goes; what is lost is sent again.
++bool NetworkRTCProvider::mayGoToLoopbackSummit(LibWebRTCSocketIdentifier identifier, const webrtc::SocketAddress& address)
++{
++    assertIsRTCNetworkThread();
++    if (m_loopbackServersSummit.contains(address))
++        return true;
++    auto found = m_udpClientsSummit.find(identifier);
++    if (found == m_udpClientsSummit.end())
++        return false;
++    if (!std::exchange(found->second.hasAsked, true)) {
++        callOnMainRunLoop([this, protectedThis = Ref { *this }, identifier, address, client = found->second.client]() mutable {
++            mayReachPeerSummit(*client, address, [this, protectedThis = WTF::move(protectedThis), identifier](bool mayReach) mutable {
++                callOnRTCNetworkThread([this, protectedThis = WTF::move(protectedThis), identifier, mayReach] {
++                    if (auto found = m_udpClientsSummit.find(identifier); found != m_udpClientsSummit.end())
++                        found->second.mayReachLoopback = mayReach;
++                });
++            });
++        });
++    }
++    return found->second.mayReachLoopback;
++}
++
 +// Whether a packet may go to address now. The page chooses its peers' and its
 +// servers' addresses, so each is asked for once per routeLifetimeSummit; the
 +// first packets wait for the answer, a few of them.
@@ -191432,10 +191716,10 @@ index d2b0c92f157f060b814cb614386771179c9311fa..d96ae84ba905094d1590a8d803482fac
  {
      assertIsRTCNetworkThread();
 diff --git a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.h b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.h
-index c7cc4e353a60e4b24f54d33728be55101896ba2f..ddfea2a5aeaf100f33d9b6f1368e0e55430e19c3 100644
+index c7cc4e353a60e4b24f54d33728be55101896ba2f..397c34bb903e968b3ac18fcec07eb6089c94a2e8 100644
 --- a/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.h
 +++ b/Source/WebKit/NetworkProcess/webrtc/NetworkRTCProvider.h
-@@ -48,6 +48,15 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
+@@ -48,6 +48,16 @@ WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
  #include <webrtc/p2p/base/basic_packet_socket_factory.h>
  WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
  
@@ -191444,6 +191728,7 @@ index c7cc4e353a60e4b24f54d33728be55101896ba2f..ddfea2a5aeaf100f33d9b6f1368e0e55
 +#include "RTCRouteSummit.h"
 +#include "WebPageProxyIdentifier.h"
 +#include <map>
++#include <set>
 +#include <wtf/MonotonicTime.h>
 +#include <wtf/RunLoop.h>
 +#endif
@@ -191451,7 +191736,17 @@ index c7cc4e353a60e4b24f54d33728be55101896ba2f..ddfea2a5aeaf100f33d9b6f1368e0e55
  #endif
  
  namespace IPC {
-@@ -128,6 +137,13 @@ public:
+@@ -70,6 +80,9 @@ class NetworkConnectionToWebProcess;
+ class NetworkSession;
+ struct RTCPacketOptions;
+ struct RTCSocketCreationFlags;
++#if USE(SUMMIT) && !PLATFORM(COCOA)
++struct RTCCallClientSummit;
++#endif
+ 
+ struct SocketComparator {
+     bool operator()(const WebCore::LibWebRTCSocketIdentifier& a, const WebCore::LibWebRTCSocketIdentifier& b) const
+@@ -128,6 +141,15 @@ public:
      std::optional<SharedPreferencesForWebProcess> sharedPreferencesForWebProcess(IPC::Connection&);
      void updateSharedPreferencesForWebProcess(const SharedPreferencesForWebProcess&);
  
@@ -191460,12 +191755,14 @@ index c7cc4e353a60e4b24f54d33728be55101896ba2f..ddfea2a5aeaf100f33d9b6f1368e0e55
 +    void sessionProxyChangedSummit();
 +    void networksChangedSummit(const Vector<RTCNetwork>&, const RTCNetwork::IPAddress& ipv4, const RTCNetwork::IPAddress& ipv6);
 +    void networksStoppedSummit();
++    // A STUN or TURN server that the page may reach, wherever it is.
++    void allowServerSummit(const URL&);
 +#endif
 +
  private:
      explicit NetworkRTCProvider(NetworkConnectionToWebProcess&);
      void startListeningForIPC();
-@@ -160,6 +176,23 @@ private:
+@@ -160,6 +182,26 @@ private:
  
      NODELETE void assertIsRTCNetworkThread();
  
@@ -191478,8 +191775,11 @@ index c7cc4e353a60e4b24f54d33728be55101896ba2f..ddfea2a5aeaf100f33d9b6f1368e0e55
 +    void checkRoutesSummit();
 +    void sendNetworksSummit();
 +    void resolveDirectlySummit(LibWebRTCResolverIdentifier, String&&);
++    void mayReachPeerSummit(const RTCCallClientSummit&, const webrtc::SocketAddress&, CompletionHandler<void(bool)>&&);
 +    void openTCPSocketSummit(WebCore::LibWebRTCSocketIdentifier, webrtc::SocketAddress&& localAddress, webrtc::SocketAddress&& remoteAddress, int options, RTCRouteSummit&&);
 +    // RTC network thread.
++    void connectClientTCPSocketSummit(WebCore::LibWebRTCSocketIdentifier, const RTCNetwork::SocketAddress& localAddress, const RTCNetwork::SocketAddress& remoteAddress, String&& userAgent, int, WebPageProxyIdentifier);
++    bool mayGoToLoopbackSummit(WebCore::LibWebRTCSocketIdentifier, const webrtc::SocketAddress&);
 +    bool mayGoOverUDPSummit(WebCore::LibWebRTCSocketIdentifier, std::span<const uint8_t>, const webrtc::SocketAddress&, const webrtc::AsyncSocketPacketOptions&);
 +    void udpWayAnsweredSummit(const webrtc::SocketAddress&, bool isDirect);
 +    void forgetUDPWaysSummit();
@@ -191489,7 +191789,7 @@ index c7cc4e353a60e4b24f54d33728be55101896ba2f..ddfea2a5aeaf100f33d9b6f1368e0e55
      static constexpr size_t maxSockets { 256 };
  
      StdMap<WebCore::LibWebRTCSocketIdentifier, std::unique_ptr<Socket>, SocketComparator> m_sockets;
-@@ -181,6 +214,45 @@ private:
+@@ -181,6 +223,54 @@ private:
  #if !PLATFORM(COCOA)
      const UniqueRef<webrtc::BasicPacketSocketFactory> m_packetSocketFactory;
  #endif
@@ -191527,6 +191827,15 @@ index c7cc4e353a60e4b24f54d33728be55101896ba2f..ddfea2a5aeaf100f33d9b6f1368e0e55
 +        Vector<HeldPacketSummit> held;
 +    };
 +    std::map<webrtc::SocketAddress, UDPWaySummit> m_udpWaysSummit;
++    struct UDPClientSummit {
++        RefPtr<const RTCCallClientSummit> client;
++        bool hasAsked { false };
++        bool mayReachLoopback { false };
++    };
++    std::map<WebCore::LibWebRTCSocketIdentifier, UDPClientSummit, SocketComparator> m_udpClientsSummit;
++    std::set<webrtc::SocketAddress> m_loopbackServersSummit;
++    // TCP sockets that wait for an answer, or for ever.
++    std::set<WebCore::LibWebRTCSocketIdentifier, SocketComparator> m_waitingTCPSummit;
 +    size_t m_heldPacketsSummit { 0 };
 +    unsigned m_udpGenerationSummit { 0 };
 +    bool m_asksForUDPAddressesSummit { true };
@@ -207861,6 +208170,55 @@ index 1911644de571af7059b61d5b1f9fa779b3faede3..325a3c83b6b3d9ea9ce50da1e8dd6115
      void notifyCookieAdded(SoupCookie*);
      void notifyCookieDeleted(SoupCookie*);
  #endif
+diff --git a/Source/WebKit/Shared/RTCNetwork.serialization.in b/Source/WebKit/Shared/RTCNetwork.serialization.in
+index 7cc3a4ce3df08011b55434127f6b3d61161296b9..73a20eccb83933c6d30fe853517ad4424e7b83f3 100644
+--- a/Source/WebKit/Shared/RTCNetwork.serialization.in
++++ b/Source/WebKit/Shared/RTCNetwork.serialization.in
+@@ -67,6 +67,13 @@ struct WebKit::RTCSocketCreationFlags {
+     bool isFirstParty;
+     bool isRelayDisabled;
+     bool enableServiceClass;
++#if USE(SUMMIT)
++    std::optional<WebCore::FrameIdentifier> frameIDSummit;
++    std::optional<WebCore::ClientOrigin> clientOriginSummit;
++    WebCore::IPAddressSpace documentSpaceSummit;
++    bool localNetworkAllowedSummit;
++    bool loopbackNetworkAllowedSummit;
++#endif
+ };
+ 
+ #if USE(LIBWEBRTC) && PLATFORM(COCOA)
+diff --git a/Source/WebKit/Shared/RTCSocketCreationFlags.h b/Source/WebKit/Shared/RTCSocketCreationFlags.h
+index a2049fe6a64d01ed08cb4cbb60581d9fe3099550..8dfc24d3efec29cbd035e35c7c84264b480fdad3 100644
+--- a/Source/WebKit/Shared/RTCSocketCreationFlags.h
++++ b/Source/WebKit/Shared/RTCSocketCreationFlags.h
+@@ -27,12 +27,26 @@
+ 
+ #if USE(LIBWEBRTC)
+ 
++#if USE(SUMMIT)
++#include <WebCore/ClientOrigin.h>
++#include <WebCore/FrameIdentifier.h>
++#include <WebCore/IPAddressSpace.h>
++#endif
++
+ namespace WebKit {
+ 
+ struct RTCSocketCreationFlags {
+     bool isFirstParty { false };
+     bool isRelayDisabled { false };
+     bool enableServiceClass { false };
++#if USE(SUMMIT)
++    // The document of the call, for Local Network Access.
++    std::optional<WebCore::FrameIdentifier> frameIDSummit { };
++    std::optional<WebCore::ClientOrigin> clientOriginSummit { };
++    WebCore::IPAddressSpace documentSpaceSummit { WebCore::IPAddressSpace::Public };
++    bool localNetworkAllowedSummit { false };
++    bool loopbackNetworkAllowedSummit { false };
++#endif
+ };
+ 
+ }
 diff --git a/Source/WebKit/Shared/ResourceLoadInfo.h b/Source/WebKit/Shared/ResourceLoadInfo.h
 index 697e9973af33a9c9c2b37a46bac679cc0cf5b399..84e7af0aa1e61d07f26f9389c03ea54a99570a54 100644
 --- a/Source/WebKit/Shared/ResourceLoadInfo.h
@@ -350924,20 +351282,29 @@ index 8d45af013afd0e8161e02fff7742b4f4b4abbe23..b45764e9d582e255c95f6dd555153847
          std::vector<std::unique_ptr<webrtc::Network>> networkList(borrowedNetworks->size());
          for (size_t index = 0; index < borrowedNetworks->size(); ++index)
 diff --git a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
-index afc4172e1ac1630dec710dceb16980383cfe645d..6f626e5fed15b2181ee5b7eac732f27078e09e20 100644
+index afc4172e1ac1630dec710dceb16980383cfe645d..f2b5bf7b26d775050c53b24b3b71531f7a53e79c 100644
 --- a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
 +++ b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.cpp
-@@ -39,6 +39,9 @@
+@@ -39,6 +39,18 @@
  #include "RTCSocketCreationFlags.h"
  #include "WebPage.h"
  #include "WebProcess.h"
 +#if PLATFORM(HAIKU)
 +#include "MDNSResponderHaiku.h"
 +#endif
++#if USE(SUMMIT)
++#include "NetworkConnectionToWebProcessMessages.h"
++#include "NetworkProcessConnection.h"
++#include <WebCore/ClientOrigin.h>
++#include <WebCore/DocumentInlines.h>
++#include <WebCore/IPAddressSpace.h>
++#include <WebCore/PermissionsPolicy.h>
++#include <wtf/text/MakeString.h>
++#endif
  #include <WebCore/Page.h>
  #include <WebCore/RegistrableDomain.h>
  #include <WebCore/Settings.h>
-@@ -60,6 +63,12 @@ LibWebRTCProvider::LibWebRTCProvider(WebPage& webPage)
+@@ -60,11 +72,114 @@ LibWebRTCProvider::LibWebRTCProvider(WebPage& webPage)
      : m_webPage(webPage)
  {
      m_useNetworkThreadWithSocketServer = false;
@@ -350950,7 +351317,109 @@ index afc4172e1ac1630dec710dceb16980383cfe645d..6f626e5fed15b2181ee5b7eac732f270
      m_supportsMDNS = true;
  }
  
-@@ -77,6 +86,25 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
+ LibWebRTCProvider::~LibWebRTCProvider() = default;
+ 
++#if USE(SUMMIT)
++// The document that makes a call, for Local Network Access.
++struct CallClientSummit {
++    static CallClientSummit create(const Document& document)
++    {
++        return {
++            document.frameID(),
++            document.clientOrigin(),
++            document.ipAddressSpace(),
++            PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::LocalNetwork, document, PermissionsPolicy::ShouldReportViolation::No),
++            PermissionsPolicy::isFeatureEnabled(PermissionsPolicy::Feature::LoopbackNetwork, document, PermissionsPolicy::ShouldReportViolation::No)
++        };
++    }
++
++    std::optional<FrameIdentifier> frameID;
++    ClientOrigin origin;
++    IPAddressSpace space { IPAddressSpace::Public };
++    bool localNetworkAllowed { false };
++    bool loopbackNetworkAllowed { false };
++};
++
++// The network process says, and has the person asked, whether a call may reach
++// a STUN or TURN server in the local network. libwebrtc sends it nothing before
++// the answer, and asks again for a server that this one names in its place.
++// Made and used on the network thread; the answer is dropped when it's gone.
++class ServerPermission final : public webrtc::LocalNetworkAccessPermissionInterface, public CanMakeWeakPtr<ServerPermission>, public CanMakeCheckedPtr<ServerPermission> {
++    WTF_MAKE_TZONE_ALLOCATED(ServerPermission);
++    WTF_OVERRIDE_DELETE_FOR_CHECKED_PTR(ServerPermission);
++public:
++    ServerPermission(WebPageProxyIdentifier page, CallClientSummit&& client)
++        : m_page(page)
++        , m_client(WTF::move(client))
++    {
++    }
++
++private:
++    static URL serverURL(const webrtc::SocketAddress& address)
++    {
++        auto host = address.IsUnresolvedIP() ? address.hostname() : address.ipaddr().ToString();
++        bool isIPv6 = host.find(':') != std::string::npos;
++        return URL { makeString("https://"_s, isIPv6 ? "["_s : ""_s, String::fromUTF8(host), isIPv6 ? "]"_s : ""_s, ':', address.port(), '/').releaseImpl() };
++    }
++
++    bool ShouldRequestPermission(const webrtc::SocketAddress& address) final
++    {
++        auto url = serverURL(address);
++        return !url.isValid() || determineIPAddressSpace(url) != IPAddressSpace::Public;
++    }
++
++    void RequestPermission(const webrtc::SocketAddress& address, absl::AnyInvocable<void(webrtc::LocalNetworkAccessPermissionStatus)> callback) final
++    {
++        m_callback = WTF::move(callback);
++        callOnMainRunLoop([weakThis = WeakPtr { *this }, url = serverURL(address), page = m_page, client = m_client]() mutable {
++            auto answer = [weakThis = WTF::move(weakThis)](bool mayReach) mutable {
++                WebCore::LibWebRTCProvider::callOnWebRTCNetworkThread([weakThis = WTF::move(weakThis), mayReach] {
++                    // The callback may delete this: nothing holds it while it runs.
++                    auto callback = [&] -> absl::AnyInvocable<void(webrtc::LocalNetworkAccessPermissionStatus)> {
++                        CheckedPtr permission = weakThis.get();
++                        if (!permission)
++                            return nullptr;
++                        return std::exchange(permission->m_callback, nullptr);
++                    }();
++                    if (callback)
++                        std::move(callback)(mayReach ? webrtc::LocalNetworkAccessPermissionStatus::kGranted : webrtc::LocalNetworkAccessPermissionStatus::kDenied);
++                });
++            };
++            if (!client.frameID || !url.isValid())
++                return answer(false);
++            protect(WebProcess::singleton().ensureNetworkProcessConnection().connection())->sendWithAsyncReply(Messages::NetworkConnectionToWebProcess::MayReachCallServerSummit(url, page, *client.frameID, client.origin, client.space, client.localNetworkAllowed, client.loopbackNetworkAllowed), WTF::move(answer));
++        });
++    }
++
++    const WebPageProxyIdentifier m_page;
++    const CallClientSummit m_client;
++    absl::AnyInvocable<void(webrtc::LocalNetworkAccessPermissionStatus)> m_callback;
++};
++
++class ServerPermissionFactory final : public webrtc::LocalNetworkAccessPermissionFactoryInterface {
++    WTF_MAKE_TZONE_ALLOCATED(ServerPermissionFactory);
++public:
++    ServerPermissionFactory(WebPageProxyIdentifier page, const Document& document)
++        : m_page(page)
++        , m_client(CallClientSummit::create(document))
++    {
++    }
++
++private:
++    std::unique_ptr<webrtc::LocalNetworkAccessPermissionInterface> Create() final { return makeUnique<ServerPermission>(m_page, CallClientSummit { m_client }); }
++
++    const WebPageProxyIdentifier m_page;
++    const CallClientSummit m_client;
++};
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(ServerPermission);
++WTF_MAKE_TZONE_ALLOCATED_IMPL(ServerPermissionFactory);
++#endif
++
+ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::createPeerConnection(ScriptExecutionContextIdentifier identifier, webrtc::PeerConnectionObserver& observer, webrtc::PacketSocketFactory* socketFactory, webrtc::PeerConnectionInterface::RTCConfiguration&& configuration)
+ {
+ #if ENABLE(GPU_PROCESS) && PLATFORM(COCOA) && !PLATFORM(MACCATALYST)
+@@ -77,8 +192,35 @@ webrtc::scoped_refptr<webrtc::PeerConnectionInterface> LibWebRTCProvider::create
  
      networkManager->setEnumeratingAllNetworkInterfacesEnabled(isEnumeratingAllNetworkInterfacesEnabled());
      networkManager->setEnumeratingVisibleNetworkInterfacesEnabled(isEnumeratingVisibleNetworkInterfacesEnabled());
@@ -350974,8 +351443,48 @@ index afc4172e1ac1630dec710dceb16980383cfe645d..6f626e5fed15b2181ee5b7eac732f270
 +    }
 +#endif
  
-     return WebCore::LibWebRTCProvider::createPeerConnection(observer, *networkManager, *socketFactory, WTF::move(configuration), makeUnique<LibWebRTCDnsResolverFactory>(identifier));
+-    return WebCore::LibWebRTCProvider::createPeerConnection(observer, *networkManager, *socketFactory, WTF::move(configuration), makeUnique<LibWebRTCDnsResolverFactory>(identifier));
++    std::unique_ptr<webrtc::LocalNetworkAccessPermissionFactoryInterface> serverPermissionFactory;
++#if USE(SUMMIT)
++    RefPtr document = Document::allDocumentsMap().get(identifier);
++    if (!document)
++        return nullptr;
++    // For servers only: the other side of a call isn't asked for.
++    serverPermissionFactory = makeUnique<ServerPermissionFactory>(m_webPage->webPageProxyIdentifier(), *document);
++#endif
++    return WebCore::LibWebRTCProvider::createPeerConnection(observer, *networkManager, *socketFactory, WTF::move(configuration), makeUnique<LibWebRTCDnsResolverFactory>(identifier), WTF::move(serverPermissionFactory));
  }
+ 
+ void LibWebRTCProvider::disableNonLocalhostConnections()
+@@ -114,6 +256,16 @@ public:
+             m_flags.isRelayDisabled = true;
+     }
+     NODELETE void enableServiceClass() { m_flags.enableServiceClass = true; }
++#if USE(SUMMIT)
++    void setClientSummit(CallClientSummit&& client)
++    {
++        m_flags.frameIDSummit = client.frameID;
++        m_flags.clientOriginSummit = WTF::move(client.origin);
++        m_flags.documentSpaceSummit = client.space;
++        m_flags.localNetworkAllowedSummit = client.localNetworkAllowed;
++        m_flags.loopbackNetworkAllowedSummit = client.loopbackNetworkAllowed;
++    }
++#endif
+ 
+ private:
+     // SuspendableSocketFactory
+@@ -196,6 +348,11 @@ std::unique_ptr<LibWebRTCProvider::SuspendableSocketFactory> LibWebRTCProvider::
+     if (page && page->settings().webRTCSocketsServiceClassEnabled() && enableServiceClass)
+         factory->enableServiceClass();
+ 
++#if USE(SUMMIT)
++    if (RefPtr document = Document::allDocumentsMap().get(identifier))
++        factory->setClientSummit(CallClientSummit::create(*document));
++#endif
++
+     return factory;
+ }
+ 
 diff --git a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h b/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h
 index 6af843c36136727cd23570bf02fc902b7a3f413d..886e44b0e1d391a93c51fede5f8055d6dc5565e9 100644
 --- a/Source/WebKit/WebProcess/Network/webrtc/LibWebRTCProvider.h
