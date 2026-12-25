@@ -15827,6 +15827,76 @@ index 68a1a29246098cfc9419873ff8c97d5683e89bc3..f57b77f9c687600922678c45e550bb0c
              RefPtr document = pendingActivity->object().document();
              if (result.hasException()) {
                  pendingActivity->object().m_error = result.releaseException();
+diff --git a/Source/WebCore/Modules/fetch/FetchBody.idl b/Source/WebCore/Modules/fetch/FetchBody.idl
+index f444d17a399c1b278eca030ad4a2cde3d8cc3fb3..8b883f5b71258a3c7948535ff12f8dd71a54bf19 100644
+--- a/Source/WebCore/Modules/fetch/FetchBody.idl
++++ b/Source/WebCore/Modules/fetch/FetchBody.idl
+@@ -39,4 +39,7 @@
+     [NewObject] Promise<DOMFormData> formData();
+     [NewObject] Promise<any> json();
+     [NewObject] Promise<USVString> text();
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    [NewObject, CallWith=RelevantGlobalObject] ReadableStream textStream();
++#endif
+ };
+diff --git a/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp b/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
+index 8cfd8c952d43ddd414f0c017ea46fcea29ba14df..9248e42068497759a7d6ed8444534c4be2696765 100644
+--- a/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
++++ b/Source/WebCore/Modules/fetch/FetchBodyOwner.cpp
+@@ -43,6 +43,9 @@
+ #include "JSDOMPromiseDeferred.h"
+ #include "Logging.h"
+ #include "MIMEType.h"
++#if USE(SUMMIT)
++#include "ReadableStreamSource.h"
++#endif
+ #include "ResourceError.h"
+ #include "ResourceResponse.h"
+ #include "Settings.h"
+@@ -393,6 +396,29 @@ void FetchBodyOwner::BlobLoader::didReceiveData(const SharedBuffer& buffer)
+         owner->blobChunk(buffer);
+ }
+ 
++#if USE(SUMMIT)
++// https://fetch.spec.whatwg.org/#dom-body-textstream
++ExceptionOr<Ref<ReadableStream>> FetchBodyOwner::textStream(JSDOMGlobalObject& globalObject)
++{
++    if (isDisturbedOrLocked())
++        return Exception { ExceptionCode::TypeError, "Body is already used or locked"_s };
++
++    auto result = readableStream(globalObject);
++    if (result.hasException())
++        return result.releaseException();
++    if (RefPtr stream = result.releaseReturnValue())
++        return stream->pipeThroughTextDecoder(globalObject);
++
++    // A null body stays null and can be read again.
++    Ref<ReadableStreamSource> source = SimpleReadableStreamSource::create();
++    auto empty = ReadableStream::create(globalObject, source.copyRef());
++    if (empty.hasException())
++        return empty.releaseException();
++    source->close();
++    return empty.releaseReturnValue();
++}
++#endif
++
+ ExceptionOr<RefPtr<ReadableStream>> FetchBodyOwner::readableStream(JSC::JSGlobalObject& state)
+ {
+     if (isBodyNullOrOpaque())
+diff --git a/Source/WebCore/Modules/fetch/FetchBodyOwner.h b/Source/WebCore/Modules/fetch/FetchBodyOwner.h
+index 1fdcef8d659fffc0b03af1b593b4ae8caf3e783d..3beff52172b3a9790c9f130b70ce1da43e4205c1 100644
+--- a/Source/WebCore/Modules/fetch/FetchBodyOwner.h
++++ b/Source/WebCore/Modules/fetch/FetchBodyOwner.h
+@@ -61,6 +61,9 @@ public:
+     void formData(Ref<DeferredPromise>&&);
+     void json(Ref<DeferredPromise>&&);
+     void text(Ref<DeferredPromise>&&);
++#if USE(SUMMIT)
++    ExceptionOr<Ref<ReadableStream>> textStream(JSDOMGlobalObject&);
++#endif
+ 
+     bool isDisturbed() const;
+     bool isDisturbedOrLocked() const;
 diff --git a/Source/WebCore/Modules/fetch/FetchHeaders.cpp b/Source/WebCore/Modules/fetch/FetchHeaders.cpp
 index 32bff617fb3e47d8090ba29bbb07da60da3da5ac..df93bea7edd731a2b75ad5044c39522fc148e949 100644
 --- a/Source/WebCore/Modules/fetch/FetchHeaders.cpp
@@ -25126,6 +25196,70 @@ index 0000000000000000000000000000000000000000..f2412834b1e2bf9492629cb5c3fcfc17
 +} // namespace WebCore
 +
 +#endif // PLATFORM(HAIKU) && ENABLE(MEDIA_STREAM)
+diff --git a/Source/WebCore/Modules/streams/ReadableStream.cpp b/Source/WebCore/Modules/streams/ReadableStream.cpp
+index 773c89af42bec5bc4f6e9179ecd360bc5a4e36fb..80667bf29d75f70c10fdaa1f1e05c70291331095 100644
+--- a/Source/WebCore/Modules/streams/ReadableStream.cpp
++++ b/Source/WebCore/Modules/streams/ReadableStream.cpp
+@@ -57,6 +57,13 @@
+ #include <JavaScriptCore/IteratorOperations.h>
+ #include <wtf/Compiler.h>
+ 
++#if USE(SUMMIT)
++#include "JSTextDecoderStream.h"
++#include "WebCoreJSClientData.h"
++#include <JavaScriptCore/ConstructData.h>
++#include <JavaScriptCore/ObjectConstructor.h>
++#endif
++
+ namespace WebCore {
+ 
+ // https://streams.spec.whatwg.org/#validate-and-normalize-high-water-mark
+@@ -635,6 +642,31 @@ ExceptionOr<Ref<ReadableStream>> ReadableStream::pipeThrough(JSDOMGlobalObject&
+     return WTF::move(transform.readable);
+ }
+ 
++#if USE(SUMMIT)
++ExceptionOr<Ref<ReadableStream>> ReadableStream::pipeThroughTextDecoder(JSDOMGlobalObject& globalObject)
++{
++    // Use the realm's built-in decoder and its private streams. Page-defined
++    // constructors, accessors and inherited dictionary options must not run.
++    auto& vm = globalObject.vm();
++    auto scope = DECLARE_THROW_SCOPE(vm);
++    auto constructor = JSTextDecoderStream::getConstructor(vm, &globalObject);
++    JSC::MarkedArgumentBuffer arguments;
++    arguments.append(JSC::jsNontrivialString(vm, "utf-8"_s));
++    arguments.append(JSC::constructEmptyObject(vm, globalObject.nullPrototypeObjectStructure()));
++    ASSERT(!arguments.hasOverflowed());
++    auto* decoder = JSC::construct(&globalObject, constructor, JSC::getConstructData(constructor), arguments);
++    RETURN_IF_EXCEPTION(scope, Exception { ExceptionCode::ExistingExceptionError });
++
++    auto* readable = dynamicDowncast<JSReadableStream>(decoder->getDirect(vm, builtinNames(vm).readablePrivateName()));
++    auto* writable = dynamicDowncast<JSWritableStream>(decoder->getDirect(vm, builtinNames(vm).writablePrivateName()));
++    if (!readable || !writable)
++        return Exception { ExceptionCode::TypeError, "Cannot initialize UTF-8 decoder"_s };
++
++    scope.release();
++    return pipeThrough(globalObject, { readable->wrapped(), writable->wrapped() }, { });
++}
++#endif
++
+ JSC::JSValue ReadableStream::storedError(JSDOMGlobalObject& globalObject) const
+ {
+     if (RefPtr internalReadableStream = m_internalReadableStream)
+diff --git a/Source/WebCore/Modules/streams/ReadableStream.h b/Source/WebCore/Modules/streams/ReadableStream.h
+index 69b7fae398e64afaac5750dce25ba717028834f4..3ab0ab8a7c558d443d3f09f6c150f6e347a817e8 100644
+--- a/Source/WebCore/Modules/streams/ReadableStream.h
++++ b/Source/WebCore/Modules/streams/ReadableStream.h
+@@ -137,6 +137,9 @@ public:
+     void error(JSDOMGlobalObject&, JSC::JSValue);
+     void pipeTo(JSDOMGlobalObject&, WritableStream&, StreamPipeOptions&&, Ref<DeferredPromise>&&);
+     ExceptionOr<Ref<ReadableStream>> pipeThrough(JSDOMGlobalObject&, WritablePair, StreamPipeOptions&&);
++#if USE(SUMMIT)
++    ExceptionOr<Ref<ReadableStream>> pipeThroughTextDecoder(JSDOMGlobalObject&);
++#endif
+ 
+     bool isReachableFromOpaqueRoots() const { return m_isSourceReachableFromOpaqueRoot && m_state == State::Readable; }
+     enum class VisitTeedChildren : bool { No, Yes };
 diff --git a/Source/WebCore/Modules/web-locks/WebLockManager.cpp b/Source/WebCore/Modules/web-locks/WebLockManager.cpp
 index e43bb8ad014d02921db887ae36c75d38547d48d0..91383e44b0bc1f92fac66a6d33633ebc8982963c 100644
 --- a/Source/WebCore/Modules/web-locks/WebLockManager.cpp
@@ -40981,6 +41115,66 @@ index d5090751ac1c9e19f8214d63729d882651bff5cc..ca85e0b48c8279dff79a9cd8536e0416
  }
  
  } // namespace WebCore
+diff --git a/Source/WebCore/fileapi/Blob.cpp b/Source/WebCore/fileapi/Blob.cpp
+index 5db462a7e5651cef6d3067101e7aa8819e91e0ce..2e517c49fca82e53ee3dc75139fdf2c72c3b01ed 100644
+--- a/Source/WebCore/fileapi/Blob.cpp
++++ b/Source/WebCore/fileapi/Blob.cpp
+@@ -386,6 +386,17 @@ void Blob::bytes(Ref<DeferredPromise>&& promise)
+     });
+ }
+ 
++#if USE(SUMMIT)
++// https://w3c.github.io/FileAPI/#dom-blob-textstream
++ExceptionOr<Ref<ReadableStream>> Blob::textStream(JSDOMGlobalObject& globalObject)
++{
++    auto result = stream();
++    if (result.hasException())
++        return result.releaseException();
++    return result.returnValue()->pipeThroughTextDecoder(globalObject);
++}
++#endif
++
+ ExceptionOr<Ref<ReadableStream>> Blob::stream()
+ {
+     class BlobStreamSource : public FileReaderLoaderClient, public RefCounted<BlobStreamSource> {
+diff --git a/Source/WebCore/fileapi/Blob.h b/Source/WebCore/fileapi/Blob.h
+index fd2432b26fa07a4e01ac60a9a41b5e4b07684846..2c2151118f8d4faddcb1b6a709f3a82ea1de63c9 100644
+--- a/Source/WebCore/fileapi/Blob.h
++++ b/Source/WebCore/fileapi/Blob.h
+@@ -54,6 +54,9 @@ class Blob;
+ class BlobLoader;
+ class BlobPart;
+ class DeferredPromise;
++#if USE(SUMMIT)
++class JSDOMGlobalObject;
++#endif
+ class FragmentedSharedBuffer;
+ class ReadableStream;
+ class ScriptExecutionContext;
+@@ -132,6 +135,9 @@ public:
+     void getArrayBuffer(CompletionHandler<void(ExceptionOr<Ref<JSC::ArrayBuffer>>)>&&);
+     void bytes(Ref<DeferredPromise>&&);
+     ExceptionOr<Ref<ReadableStream>> stream();
++#if USE(SUMMIT)
++    ExceptionOr<Ref<ReadableStream>> textStream(JSDOMGlobalObject&);
++#endif
+ 
+     size_t memoryCost() const { return m_memoryCost; }
+ 
+diff --git a/Source/WebCore/fileapi/Blob.idl b/Source/WebCore/fileapi/Blob.idl
+index 949ba583a02cafd37be03268636615a9e729c45e..0533c2770f9fdff9c339217db92523dde59bfc80 100644
+--- a/Source/WebCore/fileapi/Blob.idl
++++ b/Source/WebCore/fileapi/Blob.idl
+@@ -48,6 +48,9 @@ typedef (BufferSource or Blob or USVString) BlobPart;
+ 
+     [NewObject] ReadableStream stream();
+     [NewObject] Promise<USVString> text();
++#if defined(USE_SUMMIT) && USE_SUMMIT
++    [NewObject, CallWith=RelevantGlobalObject] ReadableStream textStream();
++#endif
+     [NewObject] Promise<ArrayBuffer> arrayBuffer();
+     [NewObject] Promise<Uint8Array> bytes();
+ };
 diff --git a/Source/WebCore/history/BackForwardCache.cpp b/Source/WebCore/history/BackForwardCache.cpp
 index 7147e73695ef937d1ca07f17bd83165f138d9e4d..8f82bd669303991efb1b8821fd55126b7dc0ab83 100644
 --- a/Source/WebCore/history/BackForwardCache.cpp
