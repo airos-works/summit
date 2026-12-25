@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] decodebin: pass on an error that came while an element was set up
+
+decodebin holds back the errors of an element until it is linked and PAUSED.
+A demuxer runs from then on and can have failed already. Its error was thrown
+away, and the player waited for ever.
+---
+--- a/gst/playback/gstdecodebin2.c
++++ b/gst/playback/gstdecodebin2.c
+@@ -2220,6 +2220,7 @@
+     GstPad *sinkpad;
+     GParamSpec *pspec;
+     gboolean subtitle;
++    GstMessage *late_error = NULL;
+     GList *to_connect = NULL;
+     GList *to_expose = NULL;
+     gboolean is_parser = FALSE;
+@@ -2652,8 +2653,11 @@
+     }
+ 
+     /* Remove error filter now, from now on we can't gracefully
+-     * handle errors of the element anymore */
+-    remove_error_filter (dbin, element, NULL);
++     * handle errors of the element anymore. A demuxer runs since it was set
++     * to PAUSED, and can have failed already: nobody else tells of that. */
++    remove_error_filter (dbin, element, &late_error);
++    if (late_error)
++      gst_element_post_message (GST_ELEMENT_CAST (dbin), late_error);
+ 
+     /* Now let the bin handle the state */
+     gst_element_set_locked_state (element, FALSE);
+-- 
+2.43.0

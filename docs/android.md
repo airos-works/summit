@@ -2042,6 +2042,9 @@ Done:
       codec back at once after a final error. That is seen on the emulator
       when a codec cannot start because no more are free; an error in the
       middle of a video has not been provoked yet.
+      decodebin threw an error away that a demuxer raised while it was still
+      being connected: a page with a damaged MP4 file waited without end, now
+      and then (`gst-plugins-base-1.0/0001`, #1271).
       WebCodecs' `VideoDecoder` tells MediaCodec's decoders a frame rate of
       0/1 (unknown): they take no stream without one, and VP8, VP9, AV1 and
       HEVC gave only "Decode error" (`VideoDecoderGStreamer.cpp`, #856).
