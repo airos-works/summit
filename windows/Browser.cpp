@@ -278,8 +278,9 @@ Application::Application()
     CoTaskMemFree(local);
     path = localAppData / L"Summit" SUMMIT_INSTANCE / L"Profile.json";
     fs::create_directories(path.parent_path() / L"Data");
-    // Before the engine runs.
-    tidyEngineFolders(localAppData, path.parent_path() / L"Data", true);
+    // Before the engine runs. The old folders belong to the installed Summit,
+    // not to a development build beside it.
+    if (!*SUMMIT_INSTANCE) tidyEngineFolders(localAppData, path.parent_path() / L"Data", true);
     keepCrashNotes(path.parent_path() / L"Crashes");
     auto loaded = Profile::LoadOrRestore(path);
     profile = std::move(loaded.profile);
