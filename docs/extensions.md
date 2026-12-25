@@ -650,7 +650,9 @@ and the [reading light test](windows.md#testing-extensions).
 * The [reading light fixture](../tests/fixtures/extensions/windows-action)
   uses a Manifest V3 background worker, a manifest content script and an
   action with a click listener or a popup. Actions share the **Extensions**
-  toolbar menu (Alt+X). A badge appears beside the action's title.
+  toolbar menu (Alt+X). A badge appears beside the action's title. A popup
+  has its page's size, from 120 × 40 to 800 × 600 (`src/core/ExtensionPopup.h`),
+  and follows it; Escape closes it unless its page used the key.
 * The fixture exercises `action.onClicked`, `action.setBadgeText`,
   `runtime.getManifest`, `runtime.getPlatformInfo` (`os` is `win`),
   `runtime.sendMessage` and `runtime.onMessage`. It reads and writes

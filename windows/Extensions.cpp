@@ -8,6 +8,7 @@
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
+#include "core/ExtensionPopup.h"
 #include "core/ExtensionStoreDownload.h"
 #include "core/ExtensionBlocklist.h"
 #include "core/OwnConnections.h"
@@ -18,10 +19,14 @@
 #include "Preferences.h"
 #include "core/ExtensionPrivacy.h"
 #include "Script.h"
+#include <WebKit/WKMutableDictionary.h>
 #include <WebKit/WKNavigationActionRef.h>
+#include <WebKit/WKPageNavigationClient.h>
+#include <WebKit/WKString.h>
 #include <WebKit/WKURLRequest.h>
 #include <WebKit/WKURL.h>
 #include <commdlg.h>
+#include <dwmapi.h>
 #include <future>
 #include <map>
 #include <openssl/rand.h>
@@ -231,6 +236,10 @@ struct WinExtensions::Impl {
     HWND popup = nullptr;
     Owned<WKViewRef> popupView;
     json popupDetails;
+    extensionpopup::Fitting popupFit;
+    POINT popupCorner {}; // its upper right one, on the screen
+    HWND popupFocus = nullptr; // what had the focus before it
+    unsigned popupAsked = 0; // the question about its size that counts
 
     explicit Impl(Application& application)
         : app(application), root(app.path.parent_path() / "Extensions"), catalog(root / "Installed")
@@ -1394,6 +1403,8 @@ struct WinExtensions::Impl {
         if (!hwnd) return;
         auto view = std::move(popupView);
         auto details = std::move(popupDetails);
+        // By Escape or its page; a click elsewhere has chosen the focus itself.
+        const auto back = GetForegroundWindow() == hwnd ? std::exchange(popupFocus, nullptr) : nullptr;
         if (view) {
             if (notify) call(std::move(details));
             WKViewSetIsInWindow(view.get(), false);
@@ -1401,6 +1412,44 @@ struct WinExtensions::Impl {
             if (IsWindow(child)) DestroyWindow(child);
         }
         if (IsWindow(hwnd)) DestroyWindow(hwnd);
+        if (IsWindow(back) && IsWindowVisible(back)) SetFocus(back);
+    }
+
+    static constexpr int kPopupEdge = 1; // a line around the page
+
+    // Its size in pixels, under its button and on the screen.
+    void placePopup(extensionpopup::Size size)
+    {
+        MONITORINFO monitor { sizeof(monitor) };
+        if (!GetMonitorInfoW(MonitorFromPoint(popupCorner, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+        const auto& area = monitor.rcWork;
+        const auto dpi = GetDpiForWindow(popup);
+        const auto pixels = [&](int length) { return LONG((length * dpi + 95) / 96) + 2 * kPopupEdge; };
+        const LONG width = std::min(pixels(size.width), area.right - area.left), height = std::min(pixels(size.height), area.bottom - area.top);
+        SetWindowPos(popup, nullptr, std::clamp(popupCorner.x - width, area.left, area.right - width), std::clamp(popupCorner.y, area.top, area.bottom - height),
+            width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (popupView) SetWindowPos(WKViewGetWindow(popupView.get()), nullptr, kPopupEdge, kPopupEdge, width - 2 * kPopupEdge, height - 2 * kPopupEdge, SWP_NOZORDER | SWP_NOACTIVATE);
+        InvalidateRect(popup, nullptr, TRUE);
+    }
+
+    // Answers when the page asks for another size than the last one, however late.
+    void followPopup(const std::string& last)
+    {
+        struct Question { HWND popup; unsigned number; };
+        auto values = adopt(WKMutableDictionaryCreate());
+        WKDictionarySetItem(values.get(), wkString(L"last").get(), wkString(wide(last)).get());
+        WKPageCallAsyncJavaScriptWithoutUserGesture(WKViewGetPage(popupView.get()), wkString(wide(extensionpopup::kFollowSize)).get(), values.get(), nullptr,
+            new Question { popup, ++popupAsked }, [](WKTypeRef result, WKErrorRef error, void* data) {
+                const std::unique_ptr<Question> question(static_cast<Question*>(data));
+                if (error || !result || WKGetTypeID(result) != WKStringGetTypeID() || !IsWindow(question->popup)) return;
+                auto* self = reinterpret_cast<Impl*>(GetWindowLongPtrW(question->popup, GWLP_USERDATA));
+                if (!self || self->popup != question->popup || self->popupAsked != question->number) return;
+                const auto said = utf8(string(static_cast<WKStringRef>(result)));
+                const auto size = json::parse(said, nullptr, false);
+                if (!size.is_array() || size.size() != 5 || !std::ranges::all_of(size, [](const auto& each) { return each.is_number_integer() && each >= 0 && each < 1000000; })) return;
+                self->placePopup(self->popupFit.next(size[0].get<int>(), size[1].get<int>(), size[2].get<int>(), size[3].get<int>(), size[4].get<int>(), int64_t(GetTickCount64())));
+                self->followPopup(said);
+            });
     }
 
     static LRESULT CALLBACK popupProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
@@ -1415,6 +1464,13 @@ struct WinExtensions::Impl {
             if (message == WM_CLOSE) {
                 self->closePopup();
                 return 0;
+            }
+            if (auto* owner = message == WM_ERASEBKGND ? self->find(GetWindow(hwnd, GW_OWNER)) : nullptr) {
+                RECT all;
+                GetClientRect(hwnd, &all);
+                const auto color = owner->colors();
+                Painter { reinterpret_cast<HDC>(w) }.fill(all, owner->highContrast ? color.ink : mix(color.bar, color.ink, 22));
+                return 1;
             }
         }
         return DefWindowProcW(hwnd, message, w, l);
@@ -1436,20 +1492,22 @@ struct WinExtensions::Impl {
         type.hInstance = GetModuleHandleW(nullptr);
         type.lpszClassName = L"Summit.ExtensionPopup";
         type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        type.style = CS_DROPSHADOW;
         if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
-        POINT point { owner->tabRow.right - owner->px(85), owner->px(82) };
-        ClientToScreen(owner->hwnd, &point);
-        MONITORINFO monitor { sizeof(monitor) };
-        if (!GetMonitorInfoW(MonitorFromWindow(owner->hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return;
-        auto area = monitor.rcWork;
-        LONG width = std::min<LONG>(owner->px(400), area.right - area.left);
-        LONG height = std::min<LONG>(owner->px(520), area.bottom - area.top);
-        popup = CreateWindowExW(WS_EX_TOOLWINDOW, type.lpszClassName, line(ExtensionField(fields, "title")).c_str(),
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN, std::clamp(point.x - width, area.left, area.right - width),
-            std::clamp(point.y, area.top, area.bottom - height), width, height, owner->hwnd, nullptr, type.hInstance, this);
+        const auto button = std::ranges::find(owner->buttons, unsigned(ExtensionMenu), &Button::id);
+        popupCorner = button == owner->buttons.end() ? POINT { owner->tabRow.right - owner->px(85), owner->tabRow.top + owner->px(44) } : POINT { button->rect.right, button->rect.bottom + owner->px(4) };
+        ClientToScreen(owner->hwnd, &popupCorner);
+        popupFocus = GetFocus();
+        popupFit = {};
+        popup = CreateWindowExW(WS_EX_TOOLWINDOW, type.lpszClassName, line(ExtensionField(fields, "title")).c_str(), WS_POPUP | WS_CLIPCHILDREN,
+            popupCorner.x, popupCorner.y, 0, 0, owner->hwnd, nullptr, type.hInstance, this);
         if (!popup) return;
+        const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
+        DwmSetWindowAttribute(popup, 33, &corner, sizeof(corner));
+        placePopup({});
         RECT rect {};
         GetClientRect(popup, &rect);
+        InflateRect(&rect, -kPopupEdge, -kPopupEdge);
         auto config = app.configuration(false);
         // Consume WebKit's one-use reservation immediately. The extension
         // context and store must match before this view receives a URL.
@@ -1466,7 +1524,21 @@ struct WinExtensions::Impl {
         ui.close = [](WKPageRef, const void* data) {
             PostMessageW(static_cast<HWND>(const_cast<void*>(data)), WM_CLOSE, 0, 0);
         };
+        // Escape closes it, unless the page used the key itself.
+        ui.didNotHandleKeyEvent = [](WKPageRef, WKNativeEventPtr event, const void* data) {
+            const auto* key = static_cast<const MSG*>(event);
+            if (key && key->message == WM_KEYDOWN && key->wParam == VK_ESCAPE && GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_MENU) >= 0)
+                PostMessageW(static_cast<HWND>(const_cast<void*>(data)), WM_CLOSE, 0, 0);
+        };
         WKPageSetPageUIClient(target, &ui.base);
+        WKPageNavigationClientV0 loads {};
+        loads.base = { 0, popup };
+        loads.didFinishDocumentLoad = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* data) {
+            const auto window = static_cast<HWND>(const_cast<void*>(data));
+            auto* self = IsWindow(window) ? reinterpret_cast<Impl*>(GetWindowLongPtrW(window, GWLP_USERDATA)) : nullptr;
+            if (self && self->popup == window && self->popupView) self->followPopup({});
+        };
+        WKPageSetPageNavigationClient(target, &loads.base);
         WKPageSetCustomBackingScaleFactor(target, owner->dpi / 96.);
         WKViewSetIsInWindow(popupView.get(), true);
         auto address = adopt(WKURLCreateWithUTF8CString(url.c_str()));
