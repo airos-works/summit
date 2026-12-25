@@ -81954,7 +81954,7 @@ index 25c5744816ddb47f35a0556914e303ce64fb4013..186186d88b94f57ca4fdbf9580c56015
  }
  
 diff --git a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
-index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05cab82734e1 100644
+index 9d820fdaf039b6e22b77e687f38b30c9205defaa..515a1ed671ad09961fb5e9a46abf9909c682dda0 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 +++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.h
 @@ -160,8 +160,25 @@ public:
@@ -81995,7 +81995,17 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
      RefPtr<CoordinatedPlatformLayerBufferProxy> platformLayerBufferProxy() const override;
  #endif
  
-@@ -227,6 +249,11 @@ public:
+@@ -204,6 +226,9 @@ public:
+     bool waitingForKey() const final;
+ 
+     void handleProtectionEvent(GstEvent*);
++#if USE(SUMMIT) && OS(ANDROID)
++    void handleProtectionEvents(Vector<GRefPtr<GstEvent>>&&);
++#endif
+ #endif
+ 
+     RefPtr<VideoFrame> videoFrameForCurrentTime() override;
+@@ -227,6 +252,11 @@ public:
      void triggerRepaint(GRefPtr<GstSample>&&);
  #if USE(GSTREAMER_GL)
      void flushCurrentBuffer();
@@ -82007,7 +82017,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
  #endif
  
      void handleTextSample(GRefPtr<GstSample>&&, TrackID streamId);
-@@ -414,6 +441,10 @@ protected:
+@@ -414,6 +444,10 @@ protected:
      bool m_canFallBackToLastFinishedSeekPosition { false };
      bool m_isChangingRate { false };
      bool m_didDownloadFinish { false };
@@ -82018,7 +82028,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
      bool m_didErrorOccur { false };
      mutable bool m_isEndReached { false };
      mutable std::optional<bool> m_isLiveStream;
-@@ -465,6 +496,12 @@ protected:
+@@ -465,6 +499,12 @@ protected:
      bool m_isReportingLoopWrap { false };
      bool m_isInitialPrimingSeekPending { false };
      SeekTarget m_seekTarget;
@@ -82031,7 +82041,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
      GRefPtr<GstElement> m_source { nullptr };
      bool m_areVolumeAndMuteInitialized { false };
  
-@@ -486,6 +523,22 @@ protected:
+@@ -486,6 +526,22 @@ protected:
  
      mutable Lock m_sampleMutex;
      GRefPtr<GstSample> m_sample WTF_GUARDED_BY_LOCK(m_sampleMutex);
@@ -82054,7 +82064,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
  
      mutable IntSize m_videoSizeFromCaps;
      mutable FloatSize m_videoSize;
-@@ -608,7 +661,13 @@ private:
+@@ -608,7 +664,13 @@ private:
      void processTableOfContents(GstMessage*);
      void processTableOfContentsEntry(GstTocEntry*);
  
@@ -82068,7 +82078,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
      bool didPassCORSAccessCheck() const override;
      bool canSaveMediaData() const override;
  
-@@ -670,6 +729,21 @@ private:
+@@ -670,6 +732,21 @@ private:
      Lock m_drawLock;
      RunLoop::Timer m_drawTimer WTF_GUARDED_BY_LOCK(m_drawLock);
      RunLoop::Timer m_eosTimerHandler;
@@ -82090,7 +82100,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
  #if USE(COORDINATED_GRAPHICS)
      RefPtr<CoordinatedPlatformLayerBufferProxy> m_contentsBufferProxy;
  #endif
-@@ -695,6 +769,9 @@ private:
+@@ -695,6 +772,9 @@ private:
      bool m_isMuted { false };
  
      bool m_isVisibleInViewport { true };
@@ -82100,7 +82110,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
  
      // Whether the page containing the HTMLMediaElement is visible, reflects: setPageIsVisible()
      bool m_pageIsVisible { false };
-@@ -753,6 +830,11 @@ private:
+@@ -753,6 +833,11 @@ private:
      // Specific to MediaStream playback.
      MediaTime m_startTime;
      std::optional<MediaTime> m_pausedTime;
@@ -82112,7 +82122,7 @@ index 9d820fdaf039b6e22b77e687f38b30c9205defaa..ed5dfd88393aa457d9a7c330ed5e05ca
  
      void setupCodecProbe(GstElement*);
      Lock m_decoderConfigurationLock;
-@@ -786,6 +868,9 @@ private:
+@@ -786,6 +871,9 @@ private:
      // Whether the client paused this player (pause()) or never started it, as opposed to playback paused
      // for buffering or a zero rate. m_isPaused doesn't track this in this class (see its FIXME).
      bool m_isPausedByClient { true };
@@ -370914,10 +370924,10 @@ index c7e53bf36faaf4121df38c2229109d29d3a49f47..121cd989c3e82b7d11ded4867a76de6f
  #include "MessageReceiver.h"
  #include "WebProcessSupplement.h"
 diff --git a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6cd41b05634eed2447f745a68d741a986451b3db 100644
+index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..a17b15a4e325d94327f7ae6a2f907246fe2fb172 100644
 --- a/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
 +++ b/Source/WebKit/WebProcess/glib/WebProcessGLib.cpp
-@@ -29,13 +29,35 @@
+@@ -29,13 +29,37 @@
  
  #include "Logging.h"
  #include "SystemSettingsManager.h"
@@ -370942,7 +370952,9 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6cd41b05634eed2447f745a68d741a98
 +#include "SummitSpareProcess.h"
 +#include <WebCore/Font.h>
 +#include <WebCore/ProcessWarming.h>
++#if ENABLE(ENCRYPTED_MEDIA)
 +#include <WebCore/WidevineProvisioningAndroid.h>
++#endif
 +#include <wtf/MonotonicTime.h>
 +#endif
  #include <WebCore/PlatformRenderTheme.h>
@@ -370953,7 +370965,7 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6cd41b05634eed2447f745a68d741a98
  #include <WebCore/ProcessCapabilities.h>
  #include <WebCore/ScreenProperties.h>
  #include <WebCore/SystemSoundManager.h>
-@@ -190,6 +212,18 @@ void WebProcess::initializePlatformDisplayIfNeeded() const
+@@ -190,6 +214,18 @@ void WebProcess::initializePlatformDisplayIfNeeded() const
      CRASH();
  }
  
@@ -370972,7 +370984,7 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6cd41b05634eed2447f745a68d741a98
  void WebProcess::initializeVulkanIfNeeded()
  {
  #if USE(VULKAN)
-@@ -204,8 +238,40 @@ void WebProcess::initializeVulkanIfNeeded()
+@@ -204,8 +240,40 @@ void WebProcess::initializeVulkanIfNeeded()
  #endif
  }
  
@@ -371013,7 +371025,7 @@ index 917397644b5ff1b3ee6a193c4d90d090b0fc4bb0..6cd41b05634eed2447f745a68d741a98
      if (!parameters.applicationID.isEmpty())
          WebCore::setApplicationID(parameters.applicationID);
  
-@@ -281,6 +347,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
+@@ -281,6 +349,42 @@ void WebProcess::platformSetWebsiteDataStoreParameters(WebProcessDataStoreParame
  {
  }
  
