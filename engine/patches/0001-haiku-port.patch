@@ -153041,6 +153041,32 @@ index 0000000000000000000000000000000000000000..cff799029b188a06ba83de7d16f2747e
 +} // namespace WebCore
 +
 +#endif // RenderThemeHaiku_h
+diff --git a/Source/WebCore/rendering/paint/BackgroundPainter.cpp b/Source/WebCore/rendering/paint/BackgroundPainter.cpp
+index 51ae0dafda1425ccfacdaaab14bdad34f8dee1ad..ec80c56c576978a58e01e649dd64a666b621992b 100644
+--- a/Source/WebCore/rendering/paint/BackgroundPainter.cpp
++++ b/Source/WebCore/rendering/paint/BackgroundPainter.cpp
+@@ -35,6 +35,9 @@
+ #include "FloatRoundedRect.h"
+ #include "GeometryUtilities.h"
+ #include "GraphicsContext.h"
++#if USE(SUMMIT)
++#include "HTMLBodyElement.h"
++#endif
+ #include "ImageBuffer.h"
+ #include "InlineIteratorInlineBox.h"
+ #include "NativeImage.h"
+@@ -159,6 +162,11 @@ bool BackgroundPainter::paintsOwnBackground(const RenderBoxModelObject& renderer
+ {
+     if (!renderer.isBody())
+         return true;
++#if USE(SUMMIT)
++    // Only the body selected by RenderView::rendererForRootBackground can give its background to the canvas.
++    if (renderer.document().body() != renderer.element())
++        return true;
++#endif
+     if (renderer.shouldApplyAnyContainment())
+         return true;
+ 
 diff --git a/Source/WebCore/rendering/paint/BorderPainter.cpp b/Source/WebCore/rendering/paint/BorderPainter.cpp
 index 9f7a119e5c77fc446a2a1329f917700424ae31e4..c72faf77b9c65c6793ae25c8ff1090acb23945e1 100644
 --- a/Source/WebCore/rendering/paint/BorderPainter.cpp
