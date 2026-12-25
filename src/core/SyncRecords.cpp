@@ -124,7 +124,7 @@ Setting SettingKind(std::string_view field)
 {
     // Spaces (#629): one record per space, by its id.
     if (field == "siteShields" || field == "siteZoom" || field == "spaces" || field == "pageTweaks"
-        || field == "customEngines" || field == "pins") return Setting::Values;
+        || field == "customEngines" || field == "pins" || field == "spaceThemes") return Setting::Values;
     if (field == "passwordNever" || field == "crossSiteCookieSites" || field == "contentBlockingOff"
         || field == "fingerprintingOff" || field == "translationSites") return Setting::Sites;
     // "Always open this site in" (#683): the container by its name, as its
@@ -200,6 +200,7 @@ void CopyPreferences(const Profile& from, Profile& to)
     to.pins = from.pins;
     to.pinsKept = from.pinsKept;
     to.pinsJoined = from.pinsJoined;
+    to.spaceThemesLost = from.spaceThemesLost;
     VisitPreferences(from, to, [](const char*, auto& src, auto& dst) { dst = src; });
 }
 
@@ -208,6 +209,7 @@ bool EqualPreferences(const Profile& a, const Profile& b)
     bool equal = a.translation == b.translation && a.network.gpc == b.network.gpc && a.network.partition == b.network.partition;
     equal &= a.hardenedEverywhere == b.hardenedEverywhere && a.hardenUnfamiliar == b.hardenUnfamiliar;
     equal &= a.pinsKept == b.pinsKept && a.pinsJoined == b.pinsJoined && a.pins == b.pins;
+    equal &= a.spaceThemesLost == b.spaceThemesLost;
     VisitPreferences(a, b, [&](const char*, auto& lhs, auto& rhs) { equal &= lhs == rhs; });
     return equal;
 }
@@ -319,6 +321,8 @@ Rows Collect(const Snapshot& source, uint32_t categories, Checkpoint& state)
         VisitPreferences(profile, profile, [&](const char* name, auto&, auto&) {
             CollectSetting(rows, name, data.at(name));
         });
+        // In memory they are the spaces' (#1035).
+        CollectSetting(rows, "spaceThemes", data.at("spaceThemes"));
         auto translation = data.at("translation");
         CollectSetting(rows, "translationSites", translation.at("neverSites"));
         translation.erase("neverSites");
@@ -476,6 +480,7 @@ uint32_t Difference(const Profile& a, const Profile& b, uint32_t groups)
 void Materialize(MergeResult& result, const Snapshot& input, const Rows& rows, uint32_t groups)
 {
     auto doc = EmptyProfile();
+    doc["spaceThemes"] = Json::object();
     auto& out = result.snapshot;
     auto forms = Json::array();
     for (const auto& [id, value] : rows) {
@@ -773,6 +778,23 @@ void StartAgain(Checkpoint& state, const Archive& archive, const Snapshot& input
 }
 
 namespace {
+// A theme (#1035) goes with its space, and when its space got another colour:
+// a version without themes can do either and leaves the theme's record. It
+// must not come back when the space gets the same colour again.
+constexpr std::string_view kThemeRows = "s/spaceThemes/";
+void DropLeftThemes(const Archive& archive, const std::function<void(const std::string& id, const Json& value)>& publish)
+{
+    std::vector<std::string> left;
+    for (const auto& [id, row] : archive.rows) {
+        if (!id.starts_with(kThemeRows) || row.value.is_null()) continue;
+        const auto space = archive.rows.find("s/spaces/" + id.substr(kThemeRows.size()));
+        if (space == archive.rows.end() || space->second.value.is_null()
+            || space->second.value.at(1).value("color", "") != row.value.at(1).value("color", ""))
+            left.push_back(id);
+    }
+    for (const auto& id : left) publish(id, nullptr);
+}
+
 constexpr std::string_view kPinRows = "s/pins/";
 bool PinRow(std::string_view id) { return id.starts_with(kPinRows); }
 
@@ -888,6 +910,9 @@ MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& inp
     // deleted here, and those that were deleted elsewhere don't come back.
     const bool joinPins = (categories & Preferences) && input.profile.pinsKept && !input.profile.pinsJoined;
     if (joinPins) std::erase_if(checkpoint.baseline, [](const auto& row) { return PinRow(row.first); });
+    // An older version of Summit wrote the profile without its themes.
+    if ((categories & Preferences) && input.profile.spaceThemesLost)
+        std::erase_if(checkpoint.baseline, [](const auto& row) { return row.first.starts_with(kThemeRows); });
     MergeResult result;
     result.next = checkpoint;
     auto local = Collect(input, categories, result.next);
@@ -938,7 +963,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& inp
     // Releases can reach the platforms at different times. Carry settings
     // from newer clients through compaction without applying or erasing
     // them, including after a downgrade with a newer local checkpoint.
-    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode"};
+    std::set<std::string_view> names{"translation", "translationSites", "partition", "gpc", "hardenedMode", "spaceThemes"};
     VisitPreferences(input.profile, input.profile, [&](const char* name, auto&, auto&) { names.insert(name); });
     if (input.profile.pinsKept) names.insert("pins");
     const auto selected = [&](const std::string& id) {
@@ -992,6 +1017,7 @@ MergeResult Merge(Archive& archive, const Checkpoint& saved, const Snapshot& inp
             publish(id, value);
         }
     }
+    if (categories & Preferences) DropLeftThemes(archive, publish);
     for (const auto& [id, row] : archive.rows) {
         if (!selected(id)) continue;
         if (row.value.is_null()) {

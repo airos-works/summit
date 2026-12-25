@@ -89,6 +89,34 @@ static TranslationPreferences TranslationFromJSON(const json& value)
         }
     return preferences;
 }
+// A theme of a newer version, with more in it, is read as far as this one
+// knows it.
+static std::optional<SpaceTheme> ThemeFromJSON(const json& value)
+{
+    SpaceTheme theme;
+    if (!value.is_object()) return {};
+    if (auto colors = value.find("colors"); colors != value.end() && colors->is_array())
+        for (const auto& color : *colors)
+            if (uint32_t rgb = 0; theme.colors.size() < kMaxThemeColors && color.is_string() && ParseThemeColor(color.get<std::string>(), rgb))
+                theme.colors.push_back(rgb);
+    if (theme.colors.empty()) return {};
+    auto number = [&](const char* name, int otherwise, int most) {
+        const auto found = value.find(name);
+        return found != value.end() && found->is_number_integer() ? int(std::clamp<int64_t>(found->get<int64_t>(), 0, most)) : otherwise;
+    };
+    theme.angle = number("angle", theme.angle, 359);
+    theme.strength = number("strength", theme.strength, 100);
+    theme.grain = number("grain", theme.grain, 100);
+    // As it was written, not found anew: it says which colour the space had.
+    theme.color = Value(value, "color", "");
+    return theme;
+}
+static json ThemeToJSON(const SpaceTheme& theme)
+{
+    json colors = json::array();
+    for (uint32_t color : theme.colors) colors.push_back(ThemeColorText(color));
+    return {{"colors", std::move(colors)}, {"angle", theme.angle}, {"strength", theme.strength}, {"grain", theme.grain}, {"color", theme.color}};
+}
 static json TranslationToJSON(const TranslationPreferences& preferences)
 {
     json history = json::array();
@@ -898,8 +926,12 @@ Profile Profile::FromJSON(const json& j, std::string& error)
                     space.order = int32_t(std::clamp<int64_t>(order->get<int64_t>(), -1000000, 1000000));
                 profile.spaces[id] = std::move(space);
             }
+            if (auto themes = j.find("spaceThemes"); themes != j.end() && themes->is_object())
+                for (const auto& [id, item] : themes->items())
+                    if (auto space = profile.spaces.find(id); space != profile.spaces.end()) space->second.theme = ThemeFromJSON(item);
             NormalizeSpaces(profile.spaces);
         }
+        profile.spaceThemesLost = !j.contains("spaceThemes") || Value(j, "spaceThemesLost", false);
         if (auto containers = j.find("spaceContainers"); containers != j.end() && containers->is_object())
             for (const auto& [id, container] : containers->items())
                 if (profile.spaces.contains(id) && container.is_number_unsigned() && container.get<uint64_t>() <= UINT32_MAX)
@@ -2355,7 +2387,7 @@ ProfileLoad Profile::LoadOrRestore(const std::filesystem::path& path, int64_t no
 // versions wrote and FromJSON() still reads.
 static bool WrittenApart(std::string_view name)
 {
-    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt", "pins", "pinsJoined" };
+    static constexpr std::string_view kNames[] = { "history", "saves", "syncReceipt", "pins", "pinsJoined", "spaceThemesLost" };
     return std::find(std::begin(kNames), std::end(kNames), name) != std::end(kNames);
 }
 static std::string NewerSettings(const json& document)
@@ -2495,6 +2527,11 @@ std::string Profile::Serialize(uint64_t count) const
                 json list = json::object();
                 for (const auto& [id, space] : spaces)
                     list[id] = {{"name", space.name}, {"icon", space.icon}, {"color", space.color}, {"order", space.order}};
+                return list;
+            }()},
+            {"spaceThemes", [&] {
+                json list = json::object();
+                for (const auto& [id, space] : spaces) if (space.theme) list[id] = ThemeToJSON(*space.theme);
                 return list;
             }()},
             {"spaceContainers", [&] {
@@ -2652,6 +2689,7 @@ std::string Profile::Serialize(uint64_t count) const
             saved["pins"] = EncodePins(pins);
             saved["pinsJoined"] = pinsJoined;
         }
+        if (spaceThemesLost) saved["spaceThemesLost"] = true;
         if (!newerSettings.empty())
             if (auto newer = json::parse(newerSettings, nullptr, false); newer.is_object())
                 for (const auto& [name, value] : newer.items())

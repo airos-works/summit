@@ -155,7 +155,8 @@ In the vault these are records under the settings' prefix,
 `s/openTabs/<device>` and `s/sentTabs/<sender>-<slot>`. A version of Summit
 without the category carries unknown settings along without applying or
 deleting them, so mixed versions can share a vault; a new prefix would have
-made older versions refuse it. The choice is stored apart from the other
+made older versions refuse it. [Space themes](spaces.md) (`s/spaceThemes/<space>`)
+are carried in the same way. The choice is stored apart from the other
 categories in the local account for the same reason. The rules are in
 [SyncTabs.cpp](../src/core/SyncTabs.cpp), and
 [SyncTabs.h](../src/core/SyncTabs.h) says how a front end shows them.

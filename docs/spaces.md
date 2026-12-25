@@ -91,6 +91,29 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   (`ClosedPlace::space`), and Reopen Closed Tab brings it back there. Its
   group is looked for in that space only: one with the same name in another
   space is another group.
+- **Themes** (#1035, `src/core/SpaceTheme.{h,cpp}`; the shared part, no front
+  end shows it yet): one to three colours, an angle, a strength and a grain.
+  In memory a theme is part of its space (`Space::theme`, `SetSpaceTheme`),
+  so deleting, undoing and renaming take it along. `PaintTheme` turns it into
+  the gradient that a sidebar in given colours shows: every text on it has a
+  contrast of 4.5:1, or no less than without a theme where that is lower. For
+  text at full strength it lowers the theme's strength, and faded text (tabs
+  without a page) becomes less faded. High contrast themes show none.
+  - The space's `color` becomes the one of the nine nearest to the theme's
+    first colour, which versions without themes show. The theme names that
+    colour too: when the space has another one, it was chosen later, and the
+    theme is dropped.
+  - `profile.json` has them apart, in `spaceThemes` (space id → theme), as an
+    older version writes a space again without what it doesn't know. Versions
+    that carry unknown settings of the file along (from bf14754bc on) keep
+    them. The older ones drop them; the profile then notes that they are lost
+    (`spaceThemesLost`), so that the next sync brings them back instead of
+    deleting them everywhere. Without sync they are gone.
+  - Limits: when one device renames a space while another gives it a theme,
+    the later space record wins whole. If that is the one without the theme's
+    colour, the theme is lost. And a colour changed away and back in an older
+    version between two syncs leaves the theme, as nothing shows that it was
+    gone.
 - **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}`; the shared part,
   no front end uses it yet): favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).
@@ -185,5 +208,5 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
 
 ## Not done
 
-- Per-space themes beyond one colour, space lock, per-space bookmarks and
-  routing sites to spaces (Zen has them) are not part of #629.
+- Space lock, per-space bookmarks and routing sites to spaces (Zen has them)
+  are not part of #629.

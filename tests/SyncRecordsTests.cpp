@@ -545,6 +545,113 @@ static void Spaces()
     CHECK(!pa.spaces.contains(play) && pa.spaces.size() == 2 && pa.spaceContainers.at(work) == 3);
 }
 
+// Space themes (#1035): one record for each, beside its space's.
+static const std::string kThemes = "s/spaceThemes/", kUnknown = "s/spaceThings/";
+// The drive as a version of Summit without themes sees it, and back: their
+// records are settings with a name that it doesn't know.
+static void Rename(Archive& drive, Client& client, const std::string& from, const std::string& to)
+{
+    auto rename = [&](auto& rows) {
+        std::vector<std::string> ids;
+        for (const auto& row : rows) if (row.first.starts_with(from)) ids.push_back(row.first);
+        for (const auto& id : ids) {
+            auto row = rows.extract(id);
+            row.key() = to + id.substr(from.size());
+            rows.insert(std::move(row));
+        }
+    };
+    rename(drive.rows);
+    rename(client.checkpoint.baseline);
+}
+static void RunOlder(Client& client, Archive& drive)
+{
+    for (auto& [id, space] : client.data.profile.spaces) space.theme.reset();
+    Rename(drive, client, kThemes, kUnknown);
+    client.run(drive);
+    Rename(drive, client, kUnknown, kThemes);
+}
+static size_t Themes(const Archive& drive)
+{
+    size_t count = 0;
+    for (const auto& [id, row] : drive.rows) count += id.starts_with(kThemes) && !row.value.is_null();
+    return count;
+}
+static void SpaceThemes()
+{
+    Client a, b, older;
+    a.groups = b.groups = older.groups = Preferences;
+    auto& pa = a.data.profile.spaces;
+    auto& pb = b.data.profile.spaces;
+    auto& po = older.data.profile.spaces;
+    std::string home;
+    const auto work = summit::AddSpace(pa, "Work", "", "", &home);
+    const auto play = summit::AddSpace(pa, "Play", "green", "");
+    const summit::SpaceTheme blue { { 0x1a73e8, 0xd01884 }, 135, 70, 20, "" }, red { { 0xd93025 }, 0, 40, 0, "" };
+    CHECK(summit::SetSpaceTheme(pa, work, blue));
+    Archive drive;
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb == pa && pb.at(work).theme && Themes(drive) == 1);
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+
+    // Two devices, two spaces, at once.
+    CHECK(summit::SetSpaceTheme(pa, play, red) && summit::SetSpaceTheme(pb, home, red));
+    a.run(drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa == pb && pa.at(play).theme && pa.at(home).theme && pa.at(work).theme && Themes(drive) == 3);
+
+    // An older version between them: it shows the nearest colour, renames a
+    // space, and neither loses nor deletes a theme.
+    RunOlder(older, drive);
+    CHECK(po.at(work).color == "blue" && !po.at(work).theme && Themes(drive) == 3);
+    CHECK(summit::RenameSpace(po, work, "Office"));
+    RunOlder(older, drive);
+    a.run(drive);
+    CHECK(pa.at(work).name == "Office" && pa.at(work).theme == summit::CleanTheme(blue) && Themes(drive) == 3);
+
+    // A colour chosen there wins, and the theme does not come back with the
+    // colour that it had.
+    CHECK(summit::SetSpaceColor(po, work, "green"));
+    RunOlder(older, drive);
+    b.run(drive);
+    CHECK(pb.at(work).color == "green" && !pb.at(work).theme && pb.at(play).theme && Themes(drive) == 2);
+    CHECK(summit::SetSpaceColor(po, work, "blue"));
+    RunOlder(older, drive);
+    a.run(drive);
+    b.run(drive);
+    CHECK(pa == pb && pa.at(work).color == "blue" && !pa.at(work).theme && Themes(drive) == 2);
+
+    // A theme goes with its space, deleted here or by the older version.
+    summit::SpaceContainers none;
+    CHECK(summit::RemoveSpace(pa, none, play));
+    a.run(drive);
+    CHECK(Themes(drive) == 1);
+    RunOlder(older, drive);
+    CHECK(!po.contains(play) && summit::RemoveSpace(po, none, home));
+    RunOlder(older, drive);
+    b.run(drive);
+    a.run(drive);
+    CHECK(pa == pb && pa.size() == 1 && Themes(drive) == 0);
+
+    // A device that went back to a version which drops them from the profile's
+    // file, and then forward again: the drive has them still.
+    CHECK(summit::SetSpaceTheme(pa, work, blue));
+    a.run(drive);
+    b.run(drive);
+    CHECK(pb.at(work).theme);
+    RunOlder(b, drive);
+    b.data.profile.spaceThemesLost = true;
+    CHECK(!pb.at(work).theme);
+    b.run(drive);
+    CHECK(pb.at(work).theme && !b.data.profile.spaceThemesLost && Themes(drive) == 1);
+    // Taken off there after that, it is off everywhere.
+    CHECK(summit::SetSpaceTheme(pb, work, {}));
+    b.run(drive);
+    a.run(drive);
+    CHECK(!pa.at(work).theme && pa.at(work).color == "blue" && Themes(drive) == 0);
+}
+
 // Pinned tabs (#1031): one record per pin. A version of Summit without them
 // must neither lose them nor delete them, and two devices that make pins of
 // the same tabs have one set.
@@ -1047,6 +1154,7 @@ int main()
     IndependentSites();
     DifferentVersions();
     Spaces();
+    SpaceThemes();
     Pins();
     PinsThroughOlder();
     // Refuse to publish a version the next device would reject.

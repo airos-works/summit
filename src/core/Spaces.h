@@ -5,9 +5,11 @@
 // one. Pinned tabs belong to none: they show in every space with their
 // container (docs/spaces.md). No toolkit types, so the rules are tested on
 // the host.
+#include "SpaceTheme.h"
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +21,10 @@ namespace summit {
 struct Space {
     std::string name, icon, color;
     int32_t order = 0;
+    // Its theme (#1035), whose nearest colour `color` then is. Saved and
+    // synced beside the spaces, not in them: an older version writes a space
+    // again without what it doesn't know.
+    std::optional<SpaceTheme> theme {};
     bool operator==(const Space&) const = default;
 };
 using SpaceMap = std::map<std::string, Space>;
@@ -70,7 +76,11 @@ std::string NeighbourSpace(const std::vector<SpaceEntry>&, const std::string& fr
 std::string AddSpace(SpaceMap&, const std::string& name, const std::string& color, const std::string& icon,
     std::string* home = nullptr);
 bool RenameSpace(SpaceMap&, const std::string& id, const std::string& name);
+// A colour chosen for itself ends the theme.
 bool SetSpaceColor(SpaceMap&, const std::string& id, const std::string& color);
+// Its colour becomes the theme's nearest. No colours in the theme: none, and
+// the space keeps the colour.
+bool SetSpaceTheme(SpaceMap&, const std::string& id, const SpaceTheme&);
 bool SetSpaceIcon(SpaceMap&, const std::string& id, const std::string& icon);
 // Moves a space one place earlier or later (direction -1 or 1) and numbers
 // the orders 0, 1, 2...

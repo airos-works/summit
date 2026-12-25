@@ -396,6 +396,9 @@ struct Profile {
     // Spaces (#629, Spaces.h): the profile's list, synced as one record per
     // space, and the container each space's new tabs open in (this device's).
     SpaceMap spaces;
+    // Its file was last written by a version that doesn't keep the spaces'
+    // themes: what it lacks of them was not removed here. Until the next sync.
+    bool spaceThemesLost = false;
     SpaceContainers spaceContainers;
     // Pinned tabs, their folders and the favourites (#1030, Pins.h), the same
     // in every window. pinsKept: the profile has its own (MakePins() was here);

@@ -138,8 +138,24 @@ bool RenameSpace(SpaceMap& spaces, const std::string& id, const std::string& nam
 bool SetSpaceColor(SpaceMap& spaces, const std::string& id, const std::string& color)
 {
     auto found = spaces.find(id);
-    if (found == spaces.end() || (!color.empty() && !ValidSpaceColor(color)) || found->second.color == color) return false;
+    if (found == spaces.end() || (!color.empty() && !ValidSpaceColor(color)) || (found->second.color == color && !found->second.theme)) return false;
     found->second.color = color;
+    found->second.theme.reset();
+    return true;
+}
+
+bool SetSpaceTheme(SpaceMap& spaces, const std::string& id, const SpaceTheme& theme)
+{
+    auto found = spaces.find(id);
+    if (found == spaces.end()) return false;
+    auto next = found->second;
+    next.theme.reset();
+    if (!theme.colors.empty()) {
+        next.theme = CleanTheme(theme);
+        next.color = next.theme->color;
+    }
+    if (next == found->second) return false;
+    found->second = std::move(next);
     return true;
 }
 
@@ -203,6 +219,7 @@ void NormalizeSpaces(SpaceMap& spaces)
         if (space.name.empty()) space.name = kDefaultSpaceName;
         space.icon = Trim(space.icon, kMaxSpaceIcon);
         if (!ValidSpaceColor(space.color)) space.color.clear();
+        if (space.theme && (!ValidSpaceColor(space.theme->color) || space.theme->color != space.color)) space.theme.reset();
         kept[id] = space;
     }
     spaces = std::move(kept);
