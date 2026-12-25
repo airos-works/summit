@@ -1990,6 +1990,9 @@ public:
             fShared->Forms().Clear(since);
             if (since > 0) fShared->ForgetHistorySince(since, BMessenger());
             else fShared->ClearHistory(BMessenger());
+#if SUMMIT_MODERN_WEBKIT
+            ClearBounces(since);
+#endif
             BMessage cleared(summit::kDataCleared);
             cleared.AddInt32("kind", summit::kClearHistoryRequest);
             fPreferences.SendMessage(&cleared);
@@ -2031,6 +2034,18 @@ public:
 #endif
             auto request = fStoreRequests.Reply(*message);
             if (!request) return;
+            if (auto bounces = fBounceClearings.find(request->key); bounces != fBounceClearings.end()) {
+                const auto [since, quitting] = bounces->second;
+                fBounceClearings.erase(bounces);
+                std::set<std::string> withData;
+                for (const auto& [site, size] : request->sizes) withData.insert(site);
+                // The time kept says nothing of the range.
+                fBounces.ClearSince(since, withData, since > 0 ? since - 1 : std::time(nullptr));
+                fBouncesDirty = true;
+                SaveBounces();
+                if (quitting) QuitClearingAnswered();
+                return;
+            }
             if (request->key == fQuitSizesKey && fQuitSizesKey) {
                 fQuitSizesKey = 0;
                 std::vector<std::string> withData;
@@ -2076,8 +2091,8 @@ public:
                 else fShared->Forms().Clear(since);
                 // So are Since Last Visit's pages: a page's scripts see its marks.
                 fShared->SinceLastVisit().ForgetSiteData(sites, sites.empty() ? since * 1000 : 0);
-                // And the record of sites that only passed the user on.
-                if (sites.empty()) fBounces.ClearSince(since);
+                // And the record of sites that only passed the user on
+                // (without chosen sites: once the engine has answered).
                 for (const auto& site : sites) fBounces.Remove(site);
                 fBouncesDirty = true;
                 SaveBounces();
@@ -2090,6 +2105,7 @@ public:
             // From the profile's store and every container's, as Firefox
             // clears them all.
             Clear(message->what, { sites.empty() ? types : types | B_WEBKIT_DATA_CACHE, sites, std::max<int64>(since, 0), visited });
+            if (message->what == summit::kClearSiteDataRequest && sites.empty()) fClearBouncesAfter[fNextDataRequest] = std::max<int64>(since, 0);
             return;
         }
         if (message->what == summit::kUpdateLinkPrivacyLists) {
@@ -2288,6 +2304,11 @@ public:
             auto answered = fStoreRequests.Reply(*message);
             if (!answered) return;
             ClearingAnswered(answered->key, answered->error.empty());
+            if (auto after = fClearBouncesAfter.find(answered->key); after != fClearBouncesAfter.end()) {
+                const int64 since = after->second;
+                fClearBouncesAfter.erase(after);
+                ClearBounces(since);
+            }
             auto request = fDataRequests.find(answered->key);
             if (request == fDataRequests.end()) return;
             if (request->second == kInternalForget || request->second == kQuitClearing || request->second == kSiteForget) {
@@ -2556,7 +2577,7 @@ public:
             // finished at the next start.
             // The same for what was being cleared already (Clear).
             if (fQuitClearing == QuitClearing::None) StartQuitClearing();
-            if (fQuitClearing == QuitClearing::Started || !fClearings.empty()) {
+            if (fQuitClearing == QuitClearing::Started || !fClearings.empty() || !fBounceClearings.empty()) {
                 if (!fQuitClearDeadline) fQuitClearDeadline = system_time() + 800000;
                 if (system_time() < fQuitClearDeadline) {
                     fWaitingForNativeUI = true;
@@ -2566,6 +2587,13 @@ public:
                 // The rest stays noted, whatever is answered from here on.
                 fClearings.clear();
                 fSiteNotes.clear();
+                // Not this record, which has no note but the quit's own.
+                for (const auto& [request, since] : fClearBouncesAfter) fBounces.ClearSince(since);
+                for (const auto& [request, clearing] : fBounceClearings)
+                    if (!clearing.second) fBounces.ClearSince(clearing.first);
+                fBouncesDirty |= !fClearBouncesAfter.empty() || !fBounceClearings.empty();
+                fClearBouncesAfter.clear();
+                fBounceClearings.clear();
             }
             SaveBounces();
             if (fUpdatesThroughTor) {
@@ -4619,6 +4647,19 @@ private:
         std::error_code ignored;
         std::filesystem::rename(temporary, path, ignored);
     }
+    // Clear the history or website data: the record of the sites used and
+    // passed through, from since on (0: all of it). The sites that still have
+    // something stored stay known as used, or their sign-ins would go with
+    // the next page that redirects through them; so the engine is asked first.
+    void ClearBounces(int64 since, bool quitting = false)
+    {
+        if (!fWebKitContext) return;
+        fBounceClearings[++fNextDataRequest] = { std::max<int64>(since, 0), quitting };
+        fStoreRequests.Issue(fNextDataRequest, fWebKitContext, [this](BWebKitContext& context, uint64 identifier) {
+            context.FetchWebsiteDataSizes(B_WEBKIT_DATA_COOKIES | B_WEBKIT_DATA_LOCAL_STORAGE | B_WEBKIT_DATA_INDEXED_DB
+                | B_WEBKIT_DATA_SERVICE_WORKERS, BMessenger(this), identifier);
+        });
+    }
     std::set<std::string> OpenSites(int32 kind = 0) const
     {
         std::set<std::string> open;
@@ -4677,6 +4718,10 @@ private:
         if (sites.empty() || !fWebKitContext) return;
         // Since Last Visit's pages of the sites are their data too.
         fShared->SinceLastVisit().ForgetSiteData(sites, 0);
+        // And whether the user was seen to use them.
+        for (const auto& site : sites) fBounces.Remove(site);
+        fBouncesDirty = true;
+        SaveBounces();
         // The other two are noted already: kSitesToForget, fSiteNotes.
         Clear(kind, { B_WEBKIT_DATA_ALL, sites, 0, {} }, kind == kInternalForget);
     }
@@ -5047,6 +5092,14 @@ private:
         if (work.Has("downloads")) summit::DownloadList::Default().ClearFinished(false);
         const uint32 types = summit::forgetting::QuitDataTypes(work.choices);
         if (types || !sites.empty()) IssueQuitClearing({ { "types", types }, { "kept", work.kept }, { "sites", sites } });
+        if (work.Has("history") || (types & B_WEBKIT_DATA_COOKIES)) {
+            // Last, when the engine has cleared what it was asked to.
+            fQuitClearBounces = true;
+            if (!fQuitClearRemaining) {
+                ++fQuitClearRemaining;
+                QuitClearingAnswered();
+            }
+        }
         return fQuitClearRemaining;
     }
     void IssueQuitClearing(const nlohmann::json& pending)
@@ -5086,6 +5139,11 @@ private:
     void QuitClearingAnswered()
     {
         if (fQuitClearRemaining && --fQuitClearRemaining) return;
+        if (std::exchange(fQuitClearBounces, false)) {
+            ++fQuitClearRemaining;
+            ClearBounces(0, true);
+            return;
+        }
         ClearingDone();
     }
     void ClearingDone()
@@ -5161,6 +5219,7 @@ private:
             ++fQuitClearRemaining;
             fDataRequests[++fNextDataRequest] = kQuitClearing;
             fClearings[fNextDataRequest] = number;
+            if (again.sites.empty() && (again.types & B_WEBKIT_DATA_COOKIES)) fClearBouncesAfter[fNextDataRequest] = again.since;
             IssueClearing(fNextDataRequest, again);
         }
         if (!ClearNow(left.value_or(summit::quitclearing::Work {}), waiting)) {
@@ -5195,6 +5254,7 @@ private:
     QuitClearing fQuitClearing = QuitClearing::None;
     bigtime_t fQuitClearDeadline = 0;
     int fQuitClearRemaining = 0;
+    bool fQuitClearBounces = false;
     uint64 fQuitSizesKey = 0;
     uint32 fQuitClearTypes = 0;
     std::set<std::string> fQuitClearKept;
@@ -7332,6 +7392,10 @@ private:
     std::map<uint64, uint32> fDataRequests;
     // Sizes asked for by the Preferences window, by request.
     std::map<uint64, BMessenger> fSizeReplies;
+    // The record of bounces to clear: by the request that clears the data
+    // first (since), and by the one that asks what is left (since, quitting).
+    std::map<uint64, int64> fClearBouncesAfter;
+    std::map<uint64, std::pair<int64, bool>> fBounceClearings;
     summit::StoreRequests fStoreRequests;
     uint64 fNextDataRequest = 0;
     bool fAwaitingStartupPage = false;
