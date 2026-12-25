@@ -67,11 +67,12 @@ All on by default:
 
 ### Copy Clean Link
 
-Edit › Copy Clean Link (the page's address; Command+Option+Shift+L on air/OS,
-Ctrl+Alt+Shift+L on Linux; none on Windows, where these keys type a letter on
+Edit › Copy Clean Link (the page's address; Command+Option+Shift+U on air/OS,
+where the screen reader has L, Ctrl+Alt+Shift+L on Linux; none on Windows,
+where these keys type a letter on
 many keyboards: Preferences › Shortcuts can give it some), the link menu, the
 page menu and the address field's menu copy an address without tracking
-parameters. Its keys were the same without Option or Alt until December 2026
+parameters. Its keys were Command or Ctrl+Shift+L until December 2026
 (#1045); password managers use those for filling. It takes off what is in
 Brave's navigation and clean-URL lists, plus `utm_*` and the common click
 identifiers. File › Share… (Copy Link, E-mail…) shares the address

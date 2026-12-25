@@ -1695,8 +1695,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddItem(edit, "Copy", B_COPY, 'C');
 #if SUMMIT_MODERN_WEBKIT
     // The page's address without its tracking parameters (#324). Not
-    // Command+Shift+L: Bitwarden fills a login with it (#1045).
-    AddItem(edit, "Copy Clean Link", kCopyCleanLink, 'L', B_OPTION_KEY | B_SHIFT_KEY);
+    // Command+Shift+L, with which Bitwarden fills a login (#1045), and with
+    // Option too L is the screen reader's (#1099).
+    AddItem(edit, "Copy Clean Link", kCopyCleanLink, 'U', B_OPTION_KEY | B_SHIFT_KEY);
     // Copy Address and Copy as Markdown (#644): Command+Shift+C selects an
     // element in the page here (View menu), so Option joins in.
     AddItem(edit, "Copy Address", kCopyAddress, 'C', B_OPTION_KEY);
