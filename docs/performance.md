@@ -80,6 +80,19 @@ The setting relies on `fsync()`. BFS did not keep that promise until air/OS
 system's revision. Older revisions, Haiku itself and revisions it cannot read
 keep `FULL`. Linux, Android and Windows always use the new setting.
 
+## 25 December 2026 — A damaged file in the cache of compiled scripts is not used (#1071)
+
+JavaScriptCore checks only the start of a file in this cache. A file whose end was
+missing or empty, as after a full or failing disk, crashed the page, and again on every
+later visit, because the file stayed.
+
+Each file now ends with 16 bytes: a mark and the file's length
+(`FileEndHaiku` in `CachedScriptSourceProviderHaiku.cpp`). A file that doesn't end so
+is not used, the script is compiled again, and the file is written anew. A checksum
+would find damage in the middle too, but it needs the whole file, and most of a large
+file (44 MB for YouTube) is never read. So damage in the middle is still not noticed.
+Files written before this change are replaced once.
+
 ## 25 December 2026 — Custom properties that match every element are computed once (#1084)
 
 www.nytimes.com has a rule `:root, :where(:root *)` with 180 custom properties, 72 of
