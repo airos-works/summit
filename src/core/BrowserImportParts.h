@@ -71,6 +71,14 @@ struct ArcSidebar {
     size_t left = 0;
 };
 std::optional<ArcSidebar> ReadArcSidebar(const Source& source);
+struct ZenSidebar {
+    std::vector<Window> windows;
+    bool recovered = false;
+    bool skippedLocked = false;
+};
+std::vector<std::filesystem::path> ZenSessions(const std::filesystem::path& profile);
+std::optional<ZenSidebar> ParseZenSidebar(std::string_view json);
+std::optional<ZenSidebar> ReadZenSidebar(const Source&, const std::function<bool()>& cancelled = {});
 // The newest session files of a profile, best first.
 std::vector<std::filesystem::path> ChromiumSessions(const std::filesystem::path& profile, bool* encrypted = nullptr);
 std::vector<std::filesystem::path> FirefoxSessions(const std::filesystem::path& profile);

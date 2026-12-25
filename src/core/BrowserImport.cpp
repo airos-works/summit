@@ -349,7 +349,8 @@ void AddFirefox(const Browser& browser, const fs::path& root, std::vector<Source
             installs.empty() ? entry.standard : installs.contains(entry.path), folder, root, {}, {}, {}};
         if (Has(folder, "key4.db") && (Has(folder, "logins.json") || Has(folder, "logins.db"))) source.kinds |= Passwords;
         if (Has(folder, "cookies.sqlite")) source.kinds |= Cookies;
-        if (!FirefoxSessions(folder).empty()) source.kinds |= OpenTabs;
+        source.zen = std::string_view(browser.name) == "Zen";
+        if ((source.zen && !ZenSessions(folder).empty()) || !FirefoxSessions(folder).empty()) source.kinds |= OpenTabs;
         if (Has(folder, "places.sqlite")) {
             source.bookmarks = folder / "places.sqlite";
             source.kinds |= BookmarksAndHistory;

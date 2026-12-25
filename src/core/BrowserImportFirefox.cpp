@@ -439,6 +439,18 @@ void ReadFirefox(Job& job, uint32_t kinds)
     if (kinds & Passwords) ReadLogins(job);
     if ((kinds & Cookies) && !job.Cancelled()) ReadCookies(job);
     if (!(kinds & OpenTabs) || job.Cancelled()) return;
+    if (job.source.zen) {
+        auto sidebar = ReadZenSidebar(job.source, job.helpers.cancelled);
+        if (job.Cancelled()) return;
+        if (!sidebar)
+            job.Note("The open tabs of Zen could not be read. Close it and import again.");
+        else {
+            job.out.windows = std::move(sidebar->windows);
+            if (sidebar->recovered) job.Note("Zen's open tabs came from a backup. Some changes may be missing.");
+            if (sidebar->skippedLocked) job.Note("Locked Zen spaces were left out of the open tabs.");
+        }
+        return;
+    }
     bool read = false;
     for (const auto& path : FirefoxSessions(job.source.folder)) {
         std::string data;

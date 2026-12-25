@@ -54,6 +54,8 @@ struct Source {
     std::string application, product;
     // Arc: the file with its favorites, pinned tabs and open tabs.
     std::filesystem::path sidebar {};
+    // The Firefox family also includes Zen, with a separate session file.
+    bool zen = false;
     // "Google Chrome — Work"
     std::string Label() const;
 };

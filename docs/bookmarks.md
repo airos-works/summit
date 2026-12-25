@@ -1227,6 +1227,15 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   `%APPDATA%`, on air/OS and Haiku in `~/config/settings` (`Mozilla/*`,
   `falkon`). Only profiles that belong to the current user, and only names and
   which files exist until the user chose.
+- **Zen** (#1157, `src/core/BrowserImportZen.cpp`) keeps its sidebar in
+  `zen-sessions.jsonlz4`. Open Tabs brings each nonempty workspace into a
+  window, with Essentials once, then pinned and ordinary pages. A pin opens
+  at its current page when available. Summit keeps the active copy of a
+  synchronized tab and skips locked spaces, private windows, temporary
+  previews and live-folder results. Zen containers and split layouts do
+  not transfer. If the current file is missing or unreadable, Summit tries
+  the clean backup, the 16 newest dated backups, then Firefox session files.
+  A readable empty session stays empty.
 - **Arc** (#827, Windows; `src/core/BrowserImportArc.cpp`) is a Chromium, but its
   favorites, pinned tabs and folders are in `StorableSidebar.json` beside its
   `User Data`, for all profiles. They come as bookmarks, a folder for each space,

@@ -1,7 +1,7 @@
 #include "FuzzTargets.h"
 #include "core/Address.h"
 #include "core/BookmarkIO.h"
-#include "core/BrowserImport.h"
+#include "core/BrowserImportParts.h"
 #include "core/Calculator.h"
 #include "core/CertificateRevocations.h"
 #include "core/ContentBlocker.h"
@@ -59,6 +59,8 @@ void Sessions(std::string_view input)
     std::vector<importing::Window> windows;
     importing::ParseChromiumSession(input, windows);
     importing::ParseFirefoxSession(input, windows);
+    // Exercise the Zen reader directly so mutations reach its JSON fields.
+    importing::ParseZenSidebar(input);
     importing::ParseFalkonSession(input, windows);
     constexpr size_t kSize = 4096;
     if (auto block = importing::DecodeLz4(input, kSize); block && block->size() > kSize)
