@@ -9382,9 +9382,12 @@ void Browser::configurePage(Tab& tab)
                     return TRUE;
                 }
             }
-            // Control-click or a middle click on a link: a background tab.
+            // Control-click or a middle click on a link: a background tab. A
+            // page may repeat the click itself: the engine gives that one the
+            // keys of the person's click, but no button (#1097).
+            const bool repeated = !button && webkit_navigation_action_is_user_gesture(action);
             if (webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
-                && (button == 2 || (button == 1 && (modifiers & WPE_MODIFIER_KEYBOARD_CONTROL)))) {
+                && (button == 2 || ((button == 1 || repeated) && (modifiers & WPE_MODIFIER_KEYBOARD_CONTROL)))) {
                 const char* uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
                 Tab& created = tab->window().newTab(uri, false, tab, 0, tab->fContainer);
                 created.fOpenerId = tab->fId;
