@@ -379,6 +379,12 @@ public class WebContext {
         void onResult(@NonNull List<Map.Entry<String, Long>> uses, boolean complete);
     }
 
+    /** Summit (#938): lets this context's pages load from {@code host} with this certificate (PEM), which failed its check. */
+    public void allowTLSCertificate(@NonNull String pem, @NonNull String host) {
+        checkUsable();
+        networkSession.allowTLSCertificate(pem, host);
+    }
+
     /**
      * Forgets the names and passwords that the user typed for the servers of the site of {@code url}, which WebKit
      * keeps for as long as the context runs. The next page of the site that needs them asks again.

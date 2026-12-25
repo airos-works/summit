@@ -40,6 +40,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,6 +51,7 @@ import works.airos.summit.browser.AndroidSettings
 import works.airos.summit.browser.Browser
 import works.airos.summit.browser.EnergyNative
 import works.airos.summit.browser.UpdateCheck
+import works.airos.summit.browser.CertificatesNative
 import works.airos.summit.browser.UserCertificates
 import works.airos.summit.core.SummitCore
 
@@ -968,4 +971,31 @@ private fun SecuritySettings(browser: Browser) {
     "For networks that inspect encrypted traffic, such as a company's. " +
       (if (installed == 0) "None are installed." else "$installed installed.") + " Applies when Summit starts again.",
     onChange = { UserCertificates.update(context) })
+  AcceptedCertificates(browser)
+}
+
+/** The certificates that could not be verified and were accepted (#938), to take back. */
+@Composable
+private fun AcceptedCertificates(browser: Browser) {
+  var list by remember { mutableStateOf(JSONArray(CertificatesNative.accepted())) }
+  Text("Accepted certificates", modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).semantics { heading() },
+    style = MaterialTheme.typography.titleSmall)
+  Text(if (list.length() == 0) "None. When a site’s certificate can’t be verified, such as a router’s, you can accept it on the page that says so."
+    else "They could not be verified, and you chose to go on. Each counts for a week. One you remove is refused again once Summit restarts.",
+    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+  for (i in 0 until list.length()) {
+    val one = list.getJSONObject(i)
+    val host = one.getString("host")
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f)) {
+        Text(host)
+        Text("Accepted " + java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(one.getLong("added") * 1000)) +
+          one.getString("subject").let { if (it.isEmpty()) "" else " · $it" }, style = MaterialTheme.typography.bodySmall)
+      }
+      TextButton(onClick = {
+        browser.privacy.removeCertificate(host, one.getString("sha256"))
+        list = JSONArray(CertificatesNative.accepted())
+      }, modifier = Modifier.semantics { contentDescription = "Remove $host" }) { Text("Remove") }
+    }
+  }
 }

@@ -190,6 +190,7 @@ class Browser private constructor(private val appContext: Context) {
   val signIns = HttpSignIns(this)
   val externalLinks = ExternalLinks(this)
   val forms = FormResends(this)
+  private val certificates = Certificates(this)
   val bookmarkFiles by lazy { BookmarkFiles(this, appContext) }
   val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
@@ -1481,13 +1482,16 @@ class Browser private constructor(private val appContext: Context) {
     scheduleTabSync()
   }
 
+  internal fun contextOf(tab: Tab): WebContext =
+    tab.visit?.context ?: tab.container?.let { containerContext(it) } ?: contextFor(tab.private, tab.tor)
+
   private fun createPage(tab: Tab): WebPage {
     // An extension's own page (its popup or options in a tab) gets that
     // extension's configuration in the tab's own session.
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
     tab.hasPage = openerCommand.isNotEmpty()
-    val context = tab.visit?.context ?: tab.container?.let { containerContext(it) } ?: contextFor(tab.private, tab.tor)
+    val context = contextOf(tab)
     tab.extensionPage = extensions.preparePage(if (tab.isolated) "" else tab.url, openerCommand = openerCommand, privateTab = tab.private)
     // The placeholder is a normal page: an extension's page needs one made for it.
     val placeholder = tab.placeholder
@@ -1773,6 +1777,9 @@ class Browser private constructor(private val appContext: Context) {
       override fun onReceivedError(page: WebPage, request: WPEResourceRequest, error: WPEResourceError) {
         // Back to the Tor page: it is no address that the engine could load again.
         if (request.isForMainFrame && tab.tor && request.url.toString() == TOR_PAGE) return showTorPage(tab)
+        // Over its certificate (#938): one that was accepted before loads again.
+        val certificate = if (request.isForMainFrame && error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE)
+          certificates.failed(tab, page, request.url.toString()) ?: return else null
         // Each main-frame failure shows an error page at its address (below).
         if (request.isForMainFrame) {
           tab.failedLoad = request.url.toString()
@@ -1783,7 +1790,7 @@ class Browser private constructor(private val appContext: Context) {
         if (request.isForMainFrame && privacy.showHttpsOnlyPage(tab, request.url.toString(),
             error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE
               && error.description.contains("certificate", ignoreCase = true))) return
-        if (request.isForMainFrame) showLoadError(tab, page, request.url.toString(), error)
+        if (request.isForMainFrame) showLoadError(tab, page, request.url.toString(), error, certificate)
       }
 
       override fun onDownloadStart(page: WebPage, download: WPEDownload) {
@@ -1944,8 +1951,14 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** The error page, with the words air/OS's Summit uses (core/LoadError). */
-  private fun showLoadError(tab: Tab, page: WebPage, url: String, error: WPEResourceError) {
+  private fun showLoadError(tab: Tab, page: WebPage, url: String, error: WPEResourceError, certificate: JSONObject?) {
     PrivacyNative.httpsOnlyReset(tab.id)
+    if (certificate?.optBoolean("offered") == true) {
+      ErrorPage.show(tab, page, url, certificate.getString("title"), certificate.getString("explanation"),
+        certificate.getString("button") + "…" to "summit-certificate:continue", again = true)
+      tab.loading = false
+      return
+    }
     if (error.errorCode == WPEResourceError.ERROR_ONION_BLOCKED) {
       // An onion site outside Tor tabs (the engine refused it before any lookup): it opens in a Tor tab.
       val text = JSONObject(SummitCore.describeLoadFailure("onion", url, error.description))
@@ -1977,7 +1990,7 @@ class Browser private constructor(private val appContext: Context) {
         else -> "other"
       }
     }
-    val text = JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
+    val text = certificate?.takeIf { it.has("title") } ?: JSONObject(SummitCore.describeLoadFailure(kind, url, error.description))
     var explanation = text.optString("explanation")
     // The http address the person asked for, if this is the https one that the engine tried in its place (#1016).
     val again = SummitCore.addressToTryAgain(tab.askedUrl, url)
@@ -2293,6 +2306,7 @@ class Browser private constructor(private val appContext: Context) {
       "summit-onion:open" -> tab.blockedOnion.takeIf { it.isNotEmpty() }?.let { newTorTab(it, after = tab) }
       "summit-tor:retry" -> restartTor()
       "summit-tor:settings" -> showTorSettings?.invoke()
+      "summit-certificate:continue" -> certificates.ask(tab, page)
       "summit-proxy:settings" -> showNetworkSettings?.invoke()
       "summit-proxy:without" -> {
         OwnPages.used(tab)

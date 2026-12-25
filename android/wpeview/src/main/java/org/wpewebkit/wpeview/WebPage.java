@@ -537,6 +537,14 @@ public final class WebPage {
     }
 
     /**
+     * Summit (#938): the same for a main frame load of {@code uri} that just failed over the site's certificate, or null.
+     */
+    public @Nullable String getTLSFailure(@NonNull String uri) {
+        checkThread();
+        return destroyed ? null : webKitWebView.getTLSFailure(uri);
+    }
+
+    /**
      * Summit: a header of the response the page's document came with (for example {@code Onion-Location}), or null when
      * it had none or the page has no response yet.
      */

@@ -644,6 +644,16 @@ profile format matches the compiler's.
   (`core::ResolveExternalAddress`). `file:`, extension and `summit:`
   addresses, local paths and other schemes are searched for as text, so no
   app can make Summit open a local file or an extension's internal page.
+- **A certificate that could not be verified** (#938, `Certificates.kt`; the
+  rule and the words are `src/core/CertificateWarning.h`). The page in place of
+  the site says what is wrong, and *Continue to HOST…* asks once more, for a
+  router or a network drive at home. That counts for the host and exactly this
+  certificate: in ordinary tabs for a week, listed in Settings › Security ›
+  *Accepted certificates*, in private and Tor tabs until the last of them
+  closes, in memory only. The address field shows *Not secure*. There is no way
+  on where the site allows none (HSTS), and frames and what a page embeds never
+  ask. One removed from the list is refused again once Summit restarts: the
+  engine keeps it until then.
 - **Certificates** (#408, #480, #415). A public root must appear in both
   Summit's Mozilla bundle and Android's enabled system authorities.
   When the network process starts it compares the DER certificates in the

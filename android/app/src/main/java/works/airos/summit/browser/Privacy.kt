@@ -37,6 +37,7 @@ object PrivacyNative {
   @JvmStatic external fun sitesToClear(uses: String, found: String, since: Long, until: Long, usedBefore: Boolean): String
   @JvmStatic external fun forgetSite(url: String): String
   @JvmStatic external fun scrubBackups(profileJson: String, kind: String, argument: String)
+  @JvmStatic external fun removeCertificate(name: String)
   @JvmStatic external fun scrubWhenSaved(profileJson: String)
   @JvmStatic external fun quitWork(): String
   @JvmStatic external fun quitNoteBegin(path: String): String
@@ -414,6 +415,12 @@ class Privacy private constructor(private val appContext: Context, private val b
     val error = SummitCore.save(wait = true)
     if (error.isNotEmpty()) Log.w(TAG, "saving the profile: $error")
     PrivacyNative.scrubBackups(profileJson, kind, argument)
+  }
+
+  /** A certificate accepted for a host (#938) is refused again. */
+  fun removeCertificate(host: String, sha256: String) {
+    PrivacyNative.removeCertificate("$host $sha256")
+    saveAndScrub("certificate", "$host $sha256")
   }
 
   /**

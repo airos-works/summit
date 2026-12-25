@@ -269,6 +269,9 @@ struct WebKitWebViewBridge {
     // The address of the current main frame load once it failed. WebKit keeps the web view's URI at the previous page,
     // but the end of the load is reported with the address that failed, as with android.webkit.WebView.
     std::string m_failedLoadUri;
+    // Summit (#938): the last main frame load that ended over a certificate, in nativeGetTLSInfo's form.
+    std::string m_tlsFailureUri;
+    std::string m_tlsFailure;
     // Whether the web process of the page ended, until the next page commits. WebKit then empties the address and the
     // title, but the page stays in the Back/Forward list, where a reload finds it, so the view keeps both meanwhile.
     bool m_webProcessTerminated {false};
@@ -541,6 +544,7 @@ public:
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoBack", nativeCanGoBack),
             JNI::NativeMethod<jstring(jlong, jstring)>("nativeGetMainResourceHeader", nativeGetMainResourceHeader),
             JNI::NativeMethod<jstring(jlong)>("nativeGetTLSInfo", nativeGetTLSInfo),
+            JNI::NativeMethod<jstring(jlong, jstring)>("nativeGetTLSFailure", nativeGetTLSFailure),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoForward", nativeCanGoForward),
             JNI::NativeMethod<void(jlong, jstringArray)>("nativeFileChooserSelect", nativeFileChooserSelect),
             JNI::NativeMethod<void(jlong)>("nativeFileChooserCancel", nativeFileChooserCancel),
@@ -630,6 +634,8 @@ private:
     static bool takeNavigationGesture(WebKitWebViewBridge* bridge, const char* uri);
     static bool takeAppLoad(WebKitWebViewBridge* bridge, const char* uri);
     static gboolean goOn(WebKitWebViewBridge* bridge, WebKitPolicyDecision* decision, bool isMainFrame, bool isAppLoad, bool isOpenedByUser);
+    static gboolean onLoadFailedWithTLSErrors(
+        WebKitWebView*, const gchar* failingUri, GTlsCertificate*, GTlsCertificateFlags, WebKitWebViewBridge*);
     static gboolean onLoadFailed(
         WebKitWebView*, WebKitLoadEvent, const gchar* failingUri, GError* error, WebKitWebViewBridge* bridge);
     static gboolean onScriptDialog(WebKitWebView* webView, WebKitScriptDialog* dialog, WebKitWebViewBridge* bridge);
@@ -746,6 +752,7 @@ private:
     static jboolean nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr);
     static jstring nativeGetMainResourceHeader(JNIEnv*, jobject, jlong nativePtr, jstring name);
     static jstring nativeGetTLSInfo(JNIEnv*, jobject, jlong nativePtr);
+    static jstring nativeGetTLSFailure(JNIEnv*, jobject, jlong nativePtr, jstring uri);
     static jboolean nativeCanGoForward(JNIEnv*, jobject, jlong nativePtr);
     static void nativeFileChooserSelect(JNIEnv*, jobject, jlong requestPtr, jstringArray pathsArray);
     static void nativeFileChooserCancel(JNIEnv*, jobject, jlong requestPtr);
@@ -1680,6 +1687,31 @@ static LoadErrorCode loadErrorCode(const GError* error)
     }
 }
 
+// The TLS errors (GTlsCertificateFlags) on the first line, then the certificate chain in PEM, the server's first.
+static std::string describeTLS(GTlsCertificate* certificate, GTlsCertificateFlags errors)
+{
+    std::string result = std::to_string(static_cast<unsigned>(errors)) + "\n";
+    // A chain sent in the wrong order or with a loop stops after a few certificates.
+    for (int depth = 0; certificate && depth < 10; ++depth) {
+        gchar* pem = nullptr;
+        g_object_get(certificate, "certificate-pem", &pem, nullptr);
+        if (pem)
+            result += pem;
+        g_free(pem);
+        certificate = g_tls_certificate_get_issuer(certificate);
+    }
+    return result;
+}
+
+// Summit (#938): comes before "load-failed" for the same address, which tells Java; nativeGetTLSFailure has the rest.
+gboolean JNIWebKitWebViewCache::onLoadFailedWithTLSErrors(WebKitWebView*, const gchar* failingUri,
+    GTlsCertificate* certificate, GTlsCertificateFlags errors, WebKitWebViewBridge* bridge)
+{
+    bridge->m_tlsFailureUri = failingUri ? failingUri : "";
+    bridge->m_tlsFailure = certificate ? describeTLS(certificate, errors) : "";
+    return FALSE;
+}
+
 gboolean JNIWebKitWebViewCache::onLoadFailed(
     WebKitWebView*, WebKitLoadEvent, const gchar* failingUri, GError* error, WebKitWebViewBridge* bridge)
 {
@@ -2358,6 +2390,7 @@ WebKitWebViewBridge* JNIWebKitWebViewCache::createBridge(JNIEnv* env, jobject jn
         g_signal_connect(webView, "decide-policy", G_CALLBACK(onDecidePolicy), bridge),
         g_signal_connect(webView, "load-changed", G_CALLBACK(onLoadChanged), bridge),
         g_signal_connect(webView, "load-failed", G_CALLBACK(onLoadFailed), bridge),
+        g_signal_connect(webView, "load-failed-with-tls-errors", G_CALLBACK(onLoadFailedWithTLSErrors), bridge),
         g_signal_connect(webView, "notify::estimated-load-progress", G_CALLBACK(onEstimatedLoadProgress), bridge),
         g_signal_connect(webView, "notify::title", G_CALLBACK(onTitleChanged), bridge),
         g_signal_connect(webView, "notify::uri", G_CALLBACK(onUriChanged), bridge),
@@ -3236,17 +3269,18 @@ jstring JNIWebKitWebViewCache::nativeGetTLSInfo(JNIEnv* env, jobject, jlong nati
     if (!webkit_web_view_get_tls_info(JNI::from_jlong<WebKitWebViewBridge>(nativePtr)->m_webView, &certificate, &errors)
         || !certificate)
         return nullptr;
-    std::string result = std::to_string(static_cast<unsigned>(errors)) + "\n";
-    // A chain sent in the wrong order or with a loop stops after a few certificates.
-    for (int depth = 0; certificate && depth < 10; ++depth) {
-        gchar* pem = nullptr;
-        g_object_get(certificate, "certificate-pem", &pem, nullptr);
-        if (pem)
-            result += pem;
-        g_free(pem);
-        certificate = g_tls_certificate_get_issuer(certificate);
-    }
-    return env->NewStringUTF(result.c_str());
+    return env->NewStringUTF(describeTLS(certificate, errors).c_str());
+}
+
+// Summit (#938): the same for the last main frame load that a certificate stopped, if it was for uri; else null.
+jstring JNIWebKitWebViewCache::nativeGetTLSFailure(JNIEnv* env, jobject, jlong nativePtr, jstring uri)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    const char* chars = env->GetStringUTFChars(uri, nullptr);
+    const bool same = chars && bridge->m_tlsFailureUri == chars;
+    if (chars)
+        env->ReleaseStringUTFChars(uri, chars);
+    return same && !bridge->m_tlsFailure.empty() ? env->NewStringUTF(bridge->m_tlsFailure.c_str()) : nullptr;
 }
 
 jboolean JNIWebKitWebViewCache::nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr)

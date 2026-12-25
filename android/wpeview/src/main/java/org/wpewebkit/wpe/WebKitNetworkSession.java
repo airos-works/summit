@@ -87,6 +87,12 @@ public final class WebKitNetworkSession {
             nativeForgetSiteSignIns(mNativePtr, site);
     }
 
+    /** Summit (#938): a certificate (PEM) the user accepted for a host, for as long as the session's network process runs. */
+    public void allowTLSCertificate(@NonNull String pem, @NonNull String host) {
+        if (mNativePtr != 0)
+            nativeAllowTLSCertificate(mNativePtr, pem, host);
+    }
+
     /** What tells when sites were used: by host or site, the seconds since the epoch. */
     @FunctionalInterface
     public interface SiteUsesCallback {
@@ -230,6 +236,7 @@ public final class WebKitNetworkSession {
     private native boolean nativeIsITPEnabled(long nativePtr);
     private native boolean nativeIsEphemeral(long nativePtr);
     private native void nativeGetSiteUses(long nativePtr, int types, @NonNull SiteUsesCallbackHolder callbackHolder);
+    private native void nativeAllowTLSCertificate(long nativePtr, @NonNull String pem, @NonNull String host);
     private native void nativeForgetSiteSignIns(long nativePtr, @NonNull String site);
     private native void nativeGetITPSummary(long nativePtr, @NonNull ITPSummaryCallbackHolder callbackHolder);
     private static native @NonNull String nativeGetRegistrableDomain(@NonNull String host);

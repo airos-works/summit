@@ -1210,6 +1210,12 @@ public final class WebKitWebView {
     private native boolean nativeCanGoBack(long nativePtr);
     private native String nativeGetMainResourceHeader(long nativePtr, String name);
     private native String nativeGetTLSInfo(long nativePtr);
+    private native String nativeGetTLSFailure(long nativePtr, String uri);
+
+    /** Summit (#938): as getTLSInfo, for the last main frame load that a certificate stopped, if it was for uri; else null. */
+    public @Nullable String getTLSFailure(@NonNull String uri) {
+        return mNativePtr != 0 ? nativeGetTLSFailure(mNativePtr, uri) : null;
+    }
     private native boolean nativeCanGoForward(long nativePtr);
     private native void nativeFileChooserSelect(long requestPtr, @NonNull String[] paths);
     private native void nativeFileChooserCancel(long requestPtr);

@@ -201,6 +201,7 @@ public:
             JNI::NativeMethod<jboolean(jlong)>("nativeIsITPEnabled", nativeIsITPEnabled),
             JNI::NativeMethod<jboolean(jlong)>("nativeIsEphemeral", nativeIsEphemeral),
             JNI::NativeMethod<void(jlong, jstring)>("nativeForgetSiteSignIns", nativeForgetSiteSignIns),
+            JNI::NativeMethod<void(jlong, jstring, jstring)>("nativeAllowTLSCertificate", nativeAllowTLSCertificate),
             JNI::NativeMethod<void(jlong, jint, JNIWebKitNetworkSessionSiteUsesCallbackHolder)>(
                 "nativeGetSiteUses", nativeGetSiteUses),
             JNI::NativeMethod<void(jlong, JNIWebKitNetworkSessionITPSummaryCallbackHolder)>(
@@ -273,6 +274,17 @@ private:
     {
         webkit_network_session_set_tls_errors_policy(
             JNI::from_jlong<WebKitNetworkSession>(sessionPtr), static_cast<WebKitTLSErrorsPolicy>(policy));
+    }
+
+    // Summit (#938): a certificate the user accepted for a host. A site that allows only verified connections refuses it still.
+    static void nativeAllowTLSCertificate(JNIEnv*, jobject, jlong sessionPtr, jstring pem, jstring host)
+    {
+        auto pemString = JNI::String(pem);
+        auto hostString = JNI::String(host);
+        g_autoptr(GTlsCertificate) certificate = g_tls_certificate_new_from_pem(pemString.getContent().get(), -1, nullptr);
+        if (certificate)
+            webkit_network_session_allow_tls_certificate_for_host(
+                JNI::from_jlong<WebKitNetworkSession>(sessionPtr), certificate, hostString.getContent().get());
     }
 
     static void nativeSetITPEnabled(JNIEnv*, jobject, jlong sessionPtr, jboolean enabled)

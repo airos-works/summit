@@ -13,7 +13,7 @@ internal object OwnPages {
   /** No site can have it. Without an address the page would belong to the page that opened the tab. */
   private const val ADDRESS = "summit-safety:page"
   const val RELOAD = "summit-page:reload"
-  private val SCHEMES = listOf("summit-page:", "summit-https:", "summit-otr:", "summit-onion:", "summit-tor:", "summit-proxy:")
+  private val SCHEMES = listOf("summit-page:", "summit-https:", "summit-otr:", "summit-onion:", "summit-tor:", "summit-proxy:", "summit-certificate:")
 
   /** Shows the page that html makes with its token in place of the page at address. A summit: address is no site's already. */
   fun show(tab: Tab, page: WebPage, address: String, html: (String) -> String) {

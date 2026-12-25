@@ -273,6 +273,24 @@ SUMMIT_PRIVACY_JNI(jstring, sitesToClear)(JNIEnv* env, jclass, jstring usesJson,
     return ToJava(env, json(usedBefore ? summit::forgetting::SitesToClearSince(uses, since, true, kept) : first).dump());
 }
 
+// The certificates that were accepted for the site's hosts (#938).
+static void ForgetCertificates(summit::Profile& profile, const std::string& site)
+{
+    std::erase_if(profile.trustedCertificates, [&](const auto& one) { return summit::RegistrableDomain(one.host) == site; });
+}
+
+// "HOST SHA256" is refused again; the copies of the profile follow with scrubBackups("certificate", …).
+static void RemoveCertificate(summit::Profile& profile, const std::string& name)
+{
+    std::erase_if(profile.trustedCertificates, [&](const auto& one) { return one.host + " " + one.sha256 == name; });
+}
+
+SUMMIT_PRIVACY_JNI(void, removeCertificate)(JNIEnv* env, jclass, jstring name)
+{
+    std::lock_guard lock(gLock);
+    RemoveCertificate(gProfile, ToString(env, name));
+}
+
 // Forget This Site (#529, #328 on air/OS): the site of url's history and
 // every other record the profile keeps about it (choices, permissions, zoom,
 // ...), its bounce record and its http pages allowed. Returns the site (""
@@ -289,6 +307,7 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
         std::lock_guard lock(gLock);
         gProfile.ForgetSiteHistory(site);
         gProfile.ForgetSite(site);
+        ForgetCertificates(gProfile, site);
     }
     summit::android::ForgetSinceLastVisitSite(site);
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
@@ -318,6 +337,7 @@ static void Scrub(const std::filesystem::path& path, const std::string& kind, co
         summit::Profile::ScrubBackups(path, [argument](summit::Profile& profile) {
             profile.ForgetSiteHistory(argument);
             profile.ForgetSite(argument);
+            ForgetCertificates(profile, argument);
             profile.windows = gProfile.windows;
         });
     } else if (kind == "page" && !argument.empty()) {
@@ -325,6 +345,8 @@ static void Scrub(const std::filesystem::path& path, const std::string& kind, co
             RemovePage(profile, argument);
             profile.windows = gProfile.windows;
         });
+    } else if (kind == "certificate" && !argument.empty()) {
+        summit::Profile::ScrubBackups(path, [argument](summit::Profile& profile) { RemoveCertificate(profile, argument); });
     }
 }
 
