@@ -98,6 +98,8 @@ class Privacy private constructor(private val appContext: Context, private val b
     private val BOUNCE_SWEEP_MS = (System.getenv("SUMMIT_TEST_BOUNCE_SWEEP")?.toLongOrNull()?.takeIf { it > 0 } ?: 600L) * 1000
     /** Pages that still wait for the last run's data to go say so. */
     private const val CLEARING_SAID_MS = 10_000L
+    /** What a site keeps itself: not the engine's own records about it. */
+    private val OWN_DATA = EnumSet.complementOf(EnumSet.of(WebsiteDataType.Cache, WebsiteDataType.HSTS, WebsiteDataType.TrackingPrevention))
     /** So long Quit waits for what was to be cleared just before. */
     private const val QUIT_WAITS_MS = 2000L
 
@@ -281,7 +283,7 @@ class Privacy private constructor(private val appContext: Context, private val b
    * The bounce records go with the history and the cookies, after them: a site that still has data stays known as used,
    * so that a page that redirects through it does not sign the person out (core/SiteForgetting's ClearSince).
    */
-  private fun clearBounces(since: Long, done: (Boolean) -> Unit) {
+  internal fun clearBounces(since: Long, done: (Boolean) -> Unit) {
     val withData = JSONArray()
     val pending = AtomicInteger(1)
     var whole = true
@@ -295,7 +297,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
     for (context in browser.persistentContexts()) {
       pending.incrementAndGet()
-      context.getSiteUses(dataTypes(cookies = true, cache = false)) { list, complete ->
+      context.getSiteUses(OWN_DATA) { list, complete ->
         whole = whole && complete
         for (use in list) withData.put(use.key)
         answered()
@@ -396,6 +398,7 @@ class Privacy private constructor(private val appContext: Context, private val b
       browser.clearTabLists()
       browser.saveSession()
       saveAndScrub("history", "0")
+      clearBounces(0) {}
     }
     clearIcons()
   }
