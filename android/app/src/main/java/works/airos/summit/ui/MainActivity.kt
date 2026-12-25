@@ -241,6 +241,11 @@ class MainActivity : ComponentActivity() {
 
   override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
     if (::browser.isInitialized) browser.extensions.noteUserActivity()
+    // A headset's and a keyboard's media keys go to what plays (#828), Summit or another app. The page would take them.
+    when (event.keyCode) {
+      KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK,
+      KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> return false
+    }
     if (::browser.isInitialized && browser.addressFocus.holds(event)) return true
     if (::browser.isInitialized && cycleTabs(event)) return true
     if (::browser.isInitialized && KeyboardShortcuts.handle(browser, event)) return true
@@ -466,6 +471,11 @@ class MainActivity : ComponentActivity() {
    */
   private fun handleIntent(intent: Intent?) {
     intent ?: return
+    // The notification of what plays (#828).
+    if (intent.getBooleanExtra(works.airos.summit.browser.PlaybackService.SHOW_TAB, false)) {
+      intent.removeExtra(works.airos.summit.browser.PlaybackService.SHOW_TAB)
+      return browser.systemMedia.showTab()
+    }
     if (intent.action in HomeScreen.actions) return browser.openEmptyTab(private = intent.action == HomeScreen.NEW_PRIVATE_TAB)
     val text = when (intent.action) {
       Intent.ACTION_VIEW -> intent.dataString

@@ -22,6 +22,7 @@ object SummitCore {
   @JvmStatic external fun savedSignIns(): String?
   @JvmStatic external fun forgetSignIn(handle: Long): Boolean
   @JvmStatic external fun mediaControls(): String
+  @JvmStatic external fun systemMediaControls(): String
   @JvmStatic external fun detailScript(passwords: Boolean): ByteArray
   @JvmStatic external fun offerDetails(url: ByteArray, secure: Boolean, passwords: Boolean, body: ByteArray): String?
   @JvmStatic external fun answerDetails(id: Long, choice: Int, url: ByteArray, secure: Boolean): String?

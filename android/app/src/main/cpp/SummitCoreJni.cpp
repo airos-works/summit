@@ -121,6 +121,12 @@ SUMMIT_JNI(jstring, mediaControls)(JNIEnv* env, jclass)
     return ToJava(env, summit::kMediaControls);
 }
 
+// A function of a command, a value and whether the picture is wanted again (#828).
+SUMMIT_JNI(jstring, systemMediaControls)(JNIEnv* env, jclass)
+{
+    return ToJava(env, std::string("((command,value,fresh)=>") + summit::kSystemMediaControls + "(" + summit::kMediaControls + ",command,value,fresh))");
+}
+
 // Profile names come as ordinary UTF-8 so a non-BMP character survives
 // the shared 40-byte name limit and the trip through profiles.json.
 SUMMIT_JNI(jstring, browserProfiles)(JNIEnv* env, jclass, jstring directory, jbyteArray add)

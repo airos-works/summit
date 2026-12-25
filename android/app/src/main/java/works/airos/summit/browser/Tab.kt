@@ -71,6 +71,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   internal var mediaDocument by mutableIntStateOf(0)
   /** The mediaDocument of the page that is shown: a load that has only started has its own already. */
   internal var committedDocument = 0
+  /** When it last began to sound (uptime), 0 for a page that has not (SystemMedia). */
+  internal var heardAt = 0L
   var playingAudio by mutableStateOf(false)
   /** The devices the page uses: 1 the camera, 2 the microphone, 3 both (#832). */
   var capture by mutableIntStateOf(0)

@@ -579,6 +579,14 @@ profile format matches the compiler's.
   file**, which opens the picker before a download begins; Cancel there cancels
   it. A folder that is gone or refuses the file is said, and the file goes to
   the shared Downloads.
+- **What a page plays** (#828, `SystemMedia.kt`) shows in Android's media
+  controls: the notification, the lock screen and a headset's keys, for the tab
+  that began to play last. The sound goes on after Summit was left, with a
+  foreground service (`PlaybackService`, type `mediaPlayback`); paused, the
+  notification can be swiped away. Sounds under five seconds, a frame of another
+  site and Web Audio have no controls. Private and Tor tabs say "Summit is
+  playing" and nothing of the page. Next and previous, the page's own title and
+  its picture need the engine's Media Session, which the Android build has off.
 - **A form is not sent again without a question** (#912, `FormResends.kt`; the
   rule is in [Tabs, links and questions](tabs-and-links.md)). The engine's
   decision is kept while "Send the form again?" is open
@@ -2851,6 +2859,10 @@ Next, in order:
    with its progress and a button to cancel, and ends with the transfer."
    The video: start a large download, go to the home screen, open the
    notification, cancel.
+   The type `mediaPlayback` needs one too: "A web page's sound goes on after
+   the person leaves Summit, with Android's media controls. The service starts
+   only while a page plays and ends when it is paused or stops." The video:
+   play a song on a page, go to the home screen, pause in the notification.
 5. CI: the Android workflow builds and signs the APKs and the AAB with the
    upload key (secrets in place, signed run 29 Nov 2026) on demand and
    nightly; watch the first scheduled runs.

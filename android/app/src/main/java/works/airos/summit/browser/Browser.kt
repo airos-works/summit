@@ -221,6 +221,7 @@ class Browser private constructor(private val appContext: Context) {
   internal var lastInput = 0L
   val downloads = Downloads(appContext)
   val transfers = Transfers(appContext, this)
+  val systemMedia = SystemMedia(appContext, this)
   val crashReports = CrashReports(appContext)
   var showDownloads: (() -> Unit)? = null
   /** Summit's WebExtensions (the same engine code as air/OS's). */
@@ -1746,6 +1747,10 @@ class Browser private constructor(private val appContext: Context) {
         val entered = tab.arriving.isNotEmpty() && tab.appLoad
         tab.arriving = ""
         if (!entered) tab.url = url
+        if (tab.committedDocument != tab.mediaDocument && !tab.playingAudio && tab.heardAt != 0L) {
+          tab.heardAt = 0
+          systemMedia.changed()
+        }
         tab.committedUrl = url
         tab.hasPage = true
         siteSound.apply(tab)
@@ -1810,6 +1815,8 @@ class Browser private constructor(private val appContext: Context) {
         // A hidden tab whose process Android ended to free memory just loads
         // again when shown; the shown one says what happened.
         if (tab !== visibleTab) destroyPage(tab, keepState = true) else if (!siteStopping.ended(tab)) tab.crashed = true
+        tab.playingAudio = false
+        systemMedia.changed()
       }
     })
     page.setChromeClient(object : WebPageChromeClient() {
@@ -1864,6 +1871,8 @@ class Browser private constructor(private val appContext: Context) {
       override fun onPlayingAudioChanged(page: WebPage, isPlayingAudio: Boolean) {
         if (page !== tab.page) return
         tab.playingAudio = isPlayingAudio
+        if (isPlayingAudio) tab.heardAt = SystemClock.uptimeMillis()
+        systemMedia.changed()
         scheduleBudgetCheck()
       }
 
@@ -2386,7 +2395,7 @@ class Browser private constructor(private val appContext: Context) {
    * the change.
    */
   fun discard(tab: Tab): Boolean {
-    if (!tab.live || tab.playingAudio || inUse(tab) || (preview != null && tab === selected)) return false
+    if (!tab.live || tab.playingAudio || systemMedia.holds(tab) || inUse(tab) || (preview != null && tab === selected)) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
     return true
@@ -2421,6 +2430,8 @@ class Browser private constructor(private val appContext: Context) {
     tab.formKeptUntil = 0
     tab.playingAudio = false
     tab.capture = 0
+    tab.heardAt = 0
+    systemMedia.changed()
     tab.loading = false
     page.destroy()
     Log.i(TAG, "discarded tab ${tab.id}")
