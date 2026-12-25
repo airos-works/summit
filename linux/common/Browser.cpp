@@ -8204,6 +8204,17 @@ void Browser::removeAllTrustedCertificates()
     saveAndScrub(removal);
 }
 
+std::optional<bool> Browser::savedPermission(const std::string& permission, const std::string& origin)
+{
+    if (!fProfile.DropExpiredSitePermissions(NowSeconds()).empty())
+        saveSoon();
+    if (auto list = fProfile.sitePermissions.find(permission); list != fProfile.sitePermissions.end()) {
+        if (auto entry = list->second.find(origin); entry != list->second.end())
+            return entry->second;
+    }
+    return std::nullopt;
+}
+
 void Browser::handlePermission(Tab& tab, WebKitPermissionRequest* request)
 {
     // Tor windows refuse location outright (#330, #556): it would tell sites
@@ -8868,6 +8879,25 @@ void Browser::configurePage(Tab& tab)
     }));
     connect("permission-request", G_CALLBACK(+[](WebKitWebView*, WebKitPermissionRequest* request, Tab* tab) -> gboolean {
         Browser::shared().handlePermission(*tab, request);
+        return TRUE;
+    }));
+    // The saved answers about the local network: for a page's
+    // navigator.permissions.query(), and for a site's shared worker or service
+    // worker, which has no page to ask in (any tab of the session is asked then).
+    connect("query-permission-state", G_CALLBACK(+[](WebKitWebView*, WebKitPermissionStateQuery* query, Tab* tab) -> gboolean {
+        const std::string name = webkit_permission_state_query_get_name(query);
+        if (tab->isTor() || (name != "local-network" && name != "loopback-network"))
+            return FALSE;
+        auto* origin = webkit_permission_state_query_get_security_origin(query);
+        char* text = origin ? webkit_security_origin_to_string(origin) : nullptr;
+        const auto saved = text ? Browser::shared().savedPermission(name, text) : std::nullopt;
+        g_free(text);
+        auto state = WEBKIT_PERMISSION_STATE_PROMPT;
+        if (saved && !*saved)
+            state = WEBKIT_PERMISSION_STATE_DENIED;
+        else if (saved && !tab->unrecorded())
+            state = WEBKIT_PERMISSION_STATE_GRANTED;
+        webkit_permission_state_query_finish(query, state);
         return TRUE;
     }));
     connect("script-dialog", G_CALLBACK(+[](WebKitWebView*, WebKitScriptDialog* dialog, Tab* tab) -> gboolean {

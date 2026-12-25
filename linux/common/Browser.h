@@ -2604,6 +2604,8 @@ private:
     // DuckDuckGo's onion service; nullopt for other addresses.
     static std::optional<std::string> torAddress(const std::string& text);
     void handlePermission(Tab&, WebKitPermissionRequest*);
+    // A site's saved answer, if it has one that is still valid.
+    std::optional<bool> savedPermission(const std::string& permission, const std::string& origin);
     void updateIcon(Tab&);
     std::shared_ptr<BookmarkIcons> fSiteIcons = std::make_shared<BookmarkIcons>();
     void requestSiteIcons();
