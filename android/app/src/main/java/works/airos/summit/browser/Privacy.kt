@@ -4,9 +4,11 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
+import org.wpewebkit.wpe.WPERuntime
 import org.wpewebkit.wpeview.WebContext
 import org.wpewebkit.wpeview.WebsiteDataType
 import works.airos.summit.core.SummitCore
@@ -30,9 +32,9 @@ object PrivacyNative {
   @JvmStatic external fun safeBrowsingThreat(url: String): String?
   @JvmStatic external fun settings(): String
   @JvmStatic external fun setSetting(key: String, value: String): Boolean
-  @JvmStatic external fun forgetHistorySince(since: Long): Int
-  @JvmStatic external fun siteUses(): String
-  @JvmStatic external fun sitesToClear(uses: String, found: String, since: Long, usedBefore: Boolean): String
+  @JvmStatic external fun forgetHistorySince(since: Long, until: Long): Int
+  @JvmStatic external fun siteUses(visited: String, until: Long): String
+  @JvmStatic external fun sitesToClear(uses: String, found: String, since: Long, until: Long, usedBefore: Boolean): String
   @JvmStatic external fun forgetSite(url: String): String
   @JvmStatic external fun scrubBackups(profileJson: String, kind: String, argument: String)
   @JvmStatic external fun scrubWhenSaved(profileJson: String)
@@ -40,6 +42,9 @@ object PrivacyNative {
   @JvmStatic external fun quitNoteBegin(path: String): String
   @JvmStatic external fun quitNoteCleared()
   @JvmStatic external fun quitNoteEnd()
+  @JvmStatic external fun clearingsBegin(path: String): String
+  @JvmStatic external fun clearingStarted(forget: String, kinds: String, since: Long, until: Long): Long
+  @JvmStatic external fun clearingFinished(number: Long)
   @JvmStatic external fun siteOf(url: String): String
   @JvmStatic external fun domainOf(url: String): String
   @JvmStatic external fun shieldSitesOf(domain: String): String
@@ -49,6 +54,7 @@ object PrivacyNative {
   @JvmStatic external fun interacted(url: String)
   @JvmStatic external fun dueBounces(openUrlsJson: String): String
   @JvmStatic external fun waitingBounces(): Int
+  @JvmStatic external fun clearBounces(since: Long)
   @JvmStatic external fun saveBounces(path: String): Boolean
   @JvmStatic external fun loadLinkRules(directory: String, builtInQuery: String, builtInClean: String, builtInDebounce: String,
     summitQuery: String): Int
@@ -92,6 +98,8 @@ class Privacy private constructor(private val appContext: Context, private val b
     private val BOUNCE_SWEEP_MS = (System.getenv("SUMMIT_TEST_BOUNCE_SWEEP")?.toLongOrNull()?.takeIf { it > 0 } ?: 600L) * 1000
     /** Pages that still wait for the last run's data to go say so. */
     private const val CLEARING_SAID_MS = 10_000L
+    /** So long Quit waits for what was to be cleared just before. */
+    private const val QUIT_WAITS_MS = 2000L
 
     /** The ranges Clear Browsing Data offers, as air/OS's Preferences and Linux's: seconds back from now, 0 all time. */
     val RANGES = listOf(3600L to "The last hour", 86400L to "The last 24 hours", 7 * 86400L to "The last 7 days",
@@ -114,8 +122,10 @@ class Privacy private constructor(private val appContext: Context, private val b
 
     private fun noteFile(context: Context) = Profiles.directory(context).resolve("clear-on-quit.json")
 
+    private fun clearingsFile(context: Context) = Profiles.directory(context).resolve("clear-at-start.json")
+
     /** The last run may have left something to clear: that goes before anything of the profile is shown. */
-    fun mayHaveLeftOver(context: Context) = noteFile(context).exists()
+    fun mayHaveLeftOver(context: Context) = noteFile(context).exists() || clearingsFile(context).exists()
   }
 
   /** What Clear Browsing Data and the quit clearing remove. */
@@ -123,6 +133,14 @@ class Privacy private constructor(private val appContext: Context, private val b
     /** For a time range: the cookies and data of sites used before it too. */
     val usedBefore: Boolean = false) {
     val empty: Boolean get() = !history && !cookies && !cache && !downloads
+
+    /** As the note has them, with Linux' names. */
+    fun names() = listOf(history, cookies, cache, downloads, usedBefore).zip(KINDS).filter { it.first }.map { it.second }
+
+    companion object {
+      val KINDS = listOf("history", "cookies", "cache", "downloads", "used-before")
+      fun of(names: Set<String>) = KINDS.map { it in names }.let { Choices(it[0], it[1], it[2], it[3], it[4]) }
+    }
   }
 
   private val handler = Handler(Looper.getMainLooper())
@@ -154,6 +172,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
     // Before the restored tabs load, which wait for it (Browser.loadWaiting).
     clearLeftOver()
+    clearUnfinished()
   }
 
   // ---------------------------------------------------------------- settings
@@ -172,8 +191,11 @@ class Privacy private constructor(private val appContext: Context, private val b
 
   fun setQuitChoices(choices: Set<String>) {
     if (PrivacyNative.setSetting("clearOnQuit", JSONArray(choices.toList()).toString())) SummitCore.save()
-    QuitWatch.update(appContext, choices.isNotEmpty())
+    watchQuit()
   }
+
+  /** Android tells of a removal from the recent apps while something is to be cleared then, or is being cleared. */
+  fun watchQuit() = QuitWatch.update(appContext, clearings.isNotEmpty() || quitChoices().isNotEmpty())
 
   // ---------------------------------------------------------------- clearing
 
@@ -185,6 +207,71 @@ class Privacy private constructor(private val appContext: Context, private val b
   }
 
   /**
+   * What was asked for here, from its note on (core/QuitClearing.h): written before anything goes, as Android can end
+   * Summit at any moment, and gone once the engine has cleared all of it. What does not get done is done again a second
+   * later, twice, and then by the next start, before a page loads. [engine] is the engine's part. Main thread only.
+   */
+  private inner class Clearing(private val number: Long, private val engine: (Clearing) -> Unit, private var done: () -> Unit) {
+    private var tries = 0
+    private var open = 0
+    private var whole = true
+    private var networkEnds = 0
+
+    init {
+      clearings += this
+      watchQuit()
+    }
+
+    fun run() {
+      tries++
+      open = 1
+      whole = true
+      networkEnds = WPERuntime.getInstance().networkProcessEnds
+      engine(this)
+      answered(true)
+    }
+
+    /** Something that is waited for: call what this returns once, with whether it was done. */
+    fun step(): (Boolean?) -> Unit {
+      open++
+      return ::answered
+    }
+
+    private fun answered(cleared: Boolean?) {
+      if (cleared != true) whole = false
+      if (--open > 0) return
+      if (!whole) return again()
+      tellDone()
+      PrivacyNative.saveBounces(bouncesFile)
+      PrivacyReport.get(appContext).saveNow {
+        // Whether the engine's process had ended comes a moment after its answer.
+        handler.postDelayed({ if (WPERuntime.getInstance().networkProcessEnds == networkEnds) end(true) else again() }, 500)
+      }
+    }
+
+    private fun again() {
+      if (tries < 3) handler.postDelayed(::run, 1000) else {
+        Log.w(TAG, "something was not cleared: the next start does it")
+        tellDone()
+        end(false)
+      }
+    }
+
+    private fun tellDone() {
+      done()
+      done = {}
+    }
+
+    private fun end(cleared: Boolean) {
+      if (cleared) PrivacyNative.clearingFinished(number)
+      clearings -= this
+      watchQuit()
+    }
+  }
+
+  private val clearings = HashSet<Clearing>()
+
+  /**
    * Clear Browsing Data (#529): what changed in the last [seconds] (0: all time). History takes the recently closed
    * tabs of that time with it, and for all time tracking prevention's records of the sites visited (as air/OS's
    * clearing of history). The pages' icons go whole with any range, as on Linux: the engine keeps each page's address
@@ -193,49 +280,47 @@ class Privacy private constructor(private val appContext: Context, private val b
    * once the engine finished.
    */
   fun clearBrowsingData(seconds: Long, choices: Choices, done: () -> Unit = {}) {
-    val sinceMillis = if (seconds > 0) System.currentTimeMillis() - seconds * 1000 else 0
-    val since = sinceMillis / 1000
+    val until = System.currentTimeMillis() / 1000
+    val since = if (seconds > 0) until - seconds else 0
+    clear(PrivacyNative.clearingStarted("", JSONArray(choices.names()).toString(), since, until), since, until, choices, "[]", done)
+  }
+
+  /** What comes after [until] stays, where that can be told. [visited]: the history's sites of that time, if it is gone. */
+  private fun clear(number: Long, since: Long, until: Long, choices: Choices, visited: String, done: () -> Unit) {
     // What the history says of the sites, before it goes.
-    val uses = if (choices.cookies && since > 0) PrivacyNative.siteUses() else null
+    val uses = if (choices.cookies && since > 0) PrivacyNative.siteUses(visited, until) else null
     if (choices.history) {
-      PrivacyNative.forgetHistorySince(since)
+      PrivacyNative.forgetHistorySince(since, until)
       browser.clearTabLists()
       browser.searchSuggestions.stop(forget = true)
       browser.hardened.refreshFamiliarHosts()
       // The privacy statistics go with the history, for the days the range touches (#342).
       PrivacyReport.get(appContext).forgetSince(since)
-      browser.saveSession()
-      saveAndScrub("history", since.toString())
+      // At the start the tabs may not be there yet.
+      if (browser.tabs.isNotEmpty()) browser.saveSession()
+      saveAndScrub("history", "$since $until")
     }
+    if (choices.history || choices.cookies) PrivacyNative.clearBounces(since)
     if (choices.downloads) browser.downloads.clearFinished()
+    Clearing(number, { clearing -> clearEngine(clearing, since, until, choices, uses) }, done).run()
+  }
+
+  private fun clearEngine(clearing: Clearing, since: Long, until: Long, choices: Choices, uses: String?) {
     // Since Last Visit's pages are site data, as the cookies are.
-    if (choices.cookies && uses == null) SinceLastVisit.forgetSiteData()
-    val pending = AtomicInteger(1)
-    val finished = { if (pending.decrementAndGet() == 0) done() }
+    if (choices.cookies && uses == null) clearing.step().let { SinceLastVisit.forgetSiteData(then = { it(true) }) }
     val kinds = listOf(dataTypes(choices.cookies && uses == null, false), dataTypes(false, choices.cache)).filter { it.isNotEmpty() }
-    if (uses != null) {
-      pending.incrementAndGet()
-      clearSitesSince(since, choices.usedBefore, uses, finished)
-    }
+    if (uses != null) clearSitesSince(since, until, choices.usedBefore, uses, clearing)
     for (context in browser.persistentContexts()) {
       if (choices.history) context.clearFavicons()
-      if (choices.history && since == 0L) {
-        pending.incrementAndGet()
-        context.clearTrackingPreventionData { finished() }
-      }
-      for (types in kinds) {
-        pending.incrementAndGet()
-        context.clearWebsiteData(types) { cleared ->
-          if (!cleared) Log.w(TAG, "clearing website data did not finish")
-          finished()
-        }
-      }
+      // Off, there are none, and the engine says false.
+      if (choices.history && since == 0L && context.isTrackingPreventionEnabled) context.clearTrackingPreventionData(clearing.step())
+      for (types in kinds) context.clearWebsiteData(types, clearing.step())
     }
-    finished()
   }
 
   /** One decision for the ordinary tabs' data and every container's. */
-  private fun clearSitesSince(since: Long, usedBefore: Boolean, uses: String, done: () -> Unit) {
+  private fun clearSitesSince(since: Long, until: Long, usedBefore: Boolean, uses: String, clearing: Clearing) {
+    val done = clearing.step()
     val types = dataTypes(cookies = true, cache = false)
     val sessions = browser.persistentContexts()
     val found = JSONArray()
@@ -248,21 +333,18 @@ class Privacy private constructor(private val appContext: Context, private val b
       // Without the cookies' dates a site used before may look new.
       if (!whole) {
         Log.w(TAG, "the sites' data could not be read: nothing of it is cleared")
-        return@getSiteUses done()
+        return@getSiteUses done(false)
       }
-      val sites = JSONArray(PrivacyNative.sitesToClear(uses, found.toString(), since, usedBefore)).let { all -> List(all.length()) { all.getString(it) } }
+      val sites = JSONArray(PrivacyNative.sitesToClear(uses, found.toString(), since, until, usedBefore)).let { all -> List(all.length()) { all.getString(it) } }
       SummitCore.save()
-      if (sites.isEmpty()) return@getSiteUses done()
-      SinceLastVisit.forgetSiteData(sites)
+      if (sites.isEmpty()) return@getSiteUses done(true)
+      clearing.step().let { SinceLastVisit.forgetSiteData(sites, then = { it(true) }) }
       val urls = sites.map { "https://$it/" }
-      val clearing = AtomicInteger(sessions.size)
       for (session in sessions) {
         for (url in urls) session.forgetSignInsOfSite(url)
-        session.clearWebsiteDataForSites(urls, types) { cleared ->
-          if (!cleared) Log.w(TAG, "clearing sites' data did not finish")
-          if (clearing.decrementAndGet() == 0) done()
-        }
+        session.clearWebsiteDataForSites(urls, types, clearing.step())
       }
+      done(true)
     }
   }
 
@@ -307,6 +389,11 @@ class Privacy private constructor(private val appContext: Context, private val b
     // The registrable domain, every host under it, as the profile and Linux forget a site.
     val site = PrivacyNative.domainOf(url)
     if (site.isEmpty()) return ""
+    forget(PrivacyNative.clearingStarted(site, "[]", 0, System.currentTimeMillis() / 1000), site, done)
+    return site
+  }
+
+  private fun forget(number: Long, site: String, done: () -> Unit) {
     // The shields' choices of each of its hosts, for the engine too (the blocker's and fingerprinting's).
     val hosts = JSONArray(PrivacyNative.shieldSitesOf(site))
     for (i in 0 until hosts.length()) browser.contentBlocker.changeShield("https://${hosts.getString(i)}/", "forget", 0)
@@ -314,33 +401,36 @@ class Privacy private constructor(private val appContext: Context, private val b
     browser.hardened.refreshFamiliarHosts()
     PrivacyReport.get(appContext).forgetSite(site)
     browser.clearTabLists(site)
-    browser.saveSession()
+    if (browser.tabs.isNotEmpty()) browser.saveSession()
     saveAndScrub("site", site)
     clearIcons()
     browser.downloads.remove { PrivacyNative.domainOf(it.url) == site }
-    browser.siteStopping.whileStopped(site, { cleared -> clearData(site, cleared) }) {
-      Log.i(TAG, "forgot $site")
+    browser.siteStopping.whileStopped(site, { cleared -> Clearing(number, { clearData(site, it) }, cleared).run() }) {
+      Log.i(TAG, "a site was forgotten")
       done()
     }
-    return site
   }
 
   /** What of the site's pages still runs or is kept, then its data and the sign-ins typed for it. */
-  private fun clearData(site: String, done: () -> Unit) {
+  private fun clearData(site: String, clearing: Clearing) {
     val url = "https://$site/"
     val sessions = browser.persistentContexts()
-    fun each(steps: List<(WebContext, () -> Unit) -> Unit>, then: () -> Unit) {
-      val pending = AtomicInteger(sessions.size * steps.size)
-      for (context in sessions) for (step in steps) step(context) { if (pending.decrementAndGet() == 0) then() }
+    val done = clearing.step()
+    // The engine keeps nothing under a host such as "intranet", and says false.
+    val keeps = WebContext.getWebsiteDataSite(url).isNotEmpty()
+    val pending = AtomicInteger(sessions.size * 2)
+    val stopped = { _: Boolean? ->
+      if (pending.decrementAndGet() == 0) {
+        for (context in sessions) {
+          context.forgetSignInsOfSite(url)
+          if (keeps) context.clearWebsiteDataForSite(url, EnumSet.allOf(WebsiteDataType::class.java), clearing.step())
+        }
+        done(true)
+      }
     }
-    each(listOf(
-      { context, finished -> context.dropKeptPages { finished() } },
-      { context, finished -> context.clearWebsiteDataForSite(url, EnumSet.of(WebsiteDataType.ServiceWorkers)) { finished() } },
-    )) {
-      each(listOf({ context, finished ->
-        context.forgetSignInsOfSite(url)
-        context.clearWebsiteDataForSite(url, EnumSet.allOf(WebsiteDataType::class.java)) { finished() }
-      }), done)
+    for (context in sessions) {
+      context.dropKeptPages(stopped)
+      context.clearWebsiteDataForSite(url, EnumSet.of(WebsiteDataType.ServiceWorkers), stopped)
     }
   }
 
@@ -354,12 +444,19 @@ class Privacy private constructor(private val appContext: Context, private val b
     private fun strings(list: JSONArray) = (0 until list.length()).map { list.getString(it) }.toSet()
   }
 
-  /** The last run's cookies and site data are still there: no ordinary page loads yet. */
-  internal var clearing = false
+  /** The last run's cookies and site data, which go when Summit quits, are still there. */
+  internal var clearingQuit = false
+    private set
+
+  /** Unfinished clearings of the last run that this start still does. */
+  private var unfinished = 0
+
+  /** No ordinary page loads yet. */
+  internal val clearing get() = clearingQuit || unfinished > 0
 
   private fun cleared() {
-    if (!clearing) return
-    clearing = false
+    if (!clearingQuit) return
+    clearingQuit = false
     Log.i(TAG, "the last run's cookies and site data are gone")
     // Also when the engine answers at once, while the browser is still being made.
     handler.post { browser.loadWaiting() }
@@ -409,9 +506,15 @@ class Privacy private constructor(private val appContext: Context, private val b
     // Gone from the screen and the recent apps at once; the process ends when the engine finished clearing (that
     // takes seconds with a big cache).
     activity.finishAndRemoveTask()
-    clearOnQuit {
-      handler.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 300)
-    }
+    clearOnQuit { endWhenCleared(SystemClock.uptimeMillis() + QUIT_WAITS_MS) }
+  }
+
+  /** What was asked for just before gets a moment. What is left then is the next start's. */
+  private fun endWhenCleared(until: Long) {
+    handler.postDelayed({
+      if (clearings.isEmpty() || SystemClock.uptimeMillis() >= until) android.os.Process.killProcess(android.os.Process.myPid())
+      else endWhenCleared(until)
+    }, 300)
   }
 
   /**
@@ -421,7 +524,7 @@ class Privacy private constructor(private val appContext: Context, private val b
    */
   fun quitWithTask() {
     val work = QuitWork(JSONObject(PrivacyNative.quitWork()))
-    if (work.choices.isEmpty()) return
+    if (work.choices.isEmpty() && clearings.isEmpty()) return
     browser.saveSession(wait = true)
     clearOwn(work)
     save()
@@ -429,16 +532,20 @@ class Privacy private constructor(private val appContext: Context, private val b
     android.os.Process.killProcess(android.os.Process.myPid())
   }
 
-  /** History and the downloads list, which are Summit's own. */
+  /** History, the downloads list and the bounce records, which are Summit's own. */
   private fun clearOwn(work: QuitWork) {
     if ("history" in work.choices) {
-      PrivacyNative.forgetHistorySince(0)
+      PrivacyNative.forgetHistorySince(0, Long.MAX_VALUE)
       browser.clearTabLists()
       if (browser.tabs.isNotEmpty()) browser.saveSession()
       browser.searchSuggestions.stop(forget = true)
       browser.hardened.refreshFamiliarHosts()
       PrivacyReport.get(appContext).forgetSince(0)
       saveAndScrub("history", "0")
+    }
+    if ("history" in work.choices || "cookies" in work.choices) {
+      PrivacyNative.clearBounces(0)
+      PrivacyNative.saveBounces(bouncesFile)
     }
     if ("downloads" in work.choices) browser.downloads.clearFinished()
   }
@@ -498,7 +605,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     val work = QuitWork(JSONObject(left))
     val test = clearingTest()
     if ("cookies" in work.choices && "nohold" !in test) {
-      clearing = true
+      clearingQuit = true
       handler.postDelayed({ if (clearing) browser.sayWaiting() }, CLEARING_SAID_MS)
     }
     clearOwn(work)
@@ -506,6 +613,42 @@ class Privacy private constructor(private val appContext: Context, private val b
       "never" in test -> Unit
       "delay" in test -> handler.postDelayed({ clearAtStart(work) }, test.filter { it.isDigit() }.toLongOrNull() ?: 3000)
       else -> clearAtStart(work)
+    }
+  }
+
+  /** What was asked for in the last run and is not all gone: before the restored tabs load too. */
+  private fun clearUnfinished() {
+    val noted = JSONObject(PrivacyNative.clearingsBegin(clearingsFile(appContext).path))
+    if (noted.getBoolean("givenUp")) handler.postDelayed({
+      browser.toast("Some website data you asked Summit to clear is still there. To try once more, open Settings and clear it there.",
+        android.widget.Toast.LENGTH_LONG)
+    }, 2000)
+    val left = noted.getJSONArray("left")
+    if (left.length() == 0) return
+    Log.i(TAG, "clearing what the last run did not finish")
+    unfinished = left.length()
+    handler.postDelayed({ if (clearing) browser.sayWaiting() }, CLEARING_SAID_MS)
+    val done = {
+      unfinished--
+      if (!clearing) handler.post { browser.loadWaiting() }
+    }
+    // Once the tabs are there, whose lists may lead to what goes.
+    handler.post {
+      for (i in 0 until left.length()) {
+        val item = left.getJSONObject(i)
+        val number = item.getLong("number")
+        val kinds = item.getJSONArray("kinds").let { all -> (0 until all.length()).map { all.getString(it) }.toSet() }
+        when {
+          item.getBoolean("forget") && item.getJSONArray("sites").length() == 1 -> forget(number, item.getJSONArray("sites").getString(0), done)
+          !item.getBoolean("forget") && Choices.KINDS.containsAll(kinds) ->
+            clear(number, item.getLong("since"), item.getLong("until"), Choices.of(kinds), item.getJSONArray("visited").toString(), done)
+          // Another version's: not known what it would clear.
+          else -> {
+            PrivacyNative.clearingFinished(number)
+            done()
+          }
+        }
+      }
     }
   }
 

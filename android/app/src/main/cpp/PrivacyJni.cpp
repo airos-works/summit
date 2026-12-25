@@ -199,11 +199,11 @@ SUMMIT_PRIVACY_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString,
 // Clear History for a time range (#529, as air/OS's and Linux's ranges): the
 // visits from since on (seconds since 1970; 0 all of them) and the recently
 // closed tabs of that time. Returns how many pages went.
-SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since)
+SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since, jlong until)
 {
     std::lock_guard lock(gLock);
     const size_t before = gProfile.history.size();
-    gProfile.ForgetVisitsSince(since > 0 ? since : 0);
+    gProfile.ForgetVisitsSince(since > 0 ? since : 0, until);
     // The tabs saved keep no way back to the pages (#915). Those open are saved anew by the app.
     for (auto& window : gProfile.windows) {
         for (auto& tab : window.tabs)
@@ -214,12 +214,18 @@ SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since)
 
 // Clearing the cookies and data of a time range goes by site (#1007,
 // core/SiteForgetting). When the sites were used, as the history says it: taken
-// before that is cleared. JSON, for sitesToClear alone.
-SUMMIT_PRIVACY_JNI(jstring, siteUses)(JNIEnv* env, jclass)
+// before that is cleared. visited: what it said before it was, for a clearing
+// that another run began. JSON, for sitesToClear alone.
+SUMMIT_PRIVACY_JNI(jstring, siteUses)(JNIEnv* env, jclass, jstring visitedJson, jlong until)
 {
+    const auto visited = json::parse(ToString(env, visitedJson), nullptr, false);
     json uses = json::object();
     std::lock_guard lock(gLock);
-    for (const auto& [site, use] : summit::forgetting::UsesOf(gProfile.history))
+    auto known = summit::forgetting::UsesOf(gProfile.history);
+    if (visited.is_array())
+        for (const auto& site : visited)
+            known[site.get<std::string>()].At(until);
+    for (const auto& [site, use] : known)
         uses[site] = { use.first, use.last, use.unknown };
     return ToJava(env, uses.dump());
 }
@@ -227,7 +233,7 @@ SUMMIT_PRIVACY_JNI(jstring, siteUses)(JNIEnv* env, jclass)
 // found: what the engine's data adds, [[host or site, seconds since 1970, 0 for
 // a cookie without a date, -1 for other data]]. Returns the sites to clear. What
 // a site first used within the range was allowed goes here.
-SUMMIT_PRIVACY_JNI(jstring, sitesToClear)(JNIEnv* env, jclass, jstring usesJson, jstring foundJson, jlong since, jboolean usedBefore)
+SUMMIT_PRIVACY_JNI(jstring, sitesToClear)(JNIEnv* env, jclass, jstring usesJson, jstring foundJson, jlong since, jlong until, jboolean usedBefore)
 {
     summit::forgetting::SiteUses uses;
     const auto known = json::parse(ToString(env, usesJson), nullptr, false);
@@ -243,6 +249,8 @@ SUMMIT_PRIVACY_JNI(jstring, sitesToClear)(JNIEnv* env, jclass, jstring usesJson,
                 use.At(time);
         }
     }
+    // First used after the range.
+    std::erase_if(uses, [&](const auto& entry) { return !entry.second.unknown && entry.second.first > until; });
     std::lock_guard lock(gLock);
     std::set<std::string> kept;
     for (const auto& [site, shields] : gProfile.siteShields) {
@@ -286,7 +294,7 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
     summit::ContentBlockerService::Shared().ForgetSite(site);
     std::lock_guard lock(gPrivacyLock);
-    gBounces.Forgotten(site);
+    gBounces.Remove(site);
     gBouncesDirty = true;
     gHttpsOnly.Forget(ToString(env, url));
     return ToJava(env, site);
@@ -300,8 +308,10 @@ static void Scrub(const std::filesystem::path& path, const std::string& kind, co
     // The copies also list tabs that were open when they were made and are closed since: they get the tabs open now.
     if (kind == "history") {
         const int64_t since = std::max<int64_t>(0, std::atoll(argument.c_str()));
-        summit::Profile::ScrubBackups(path, [since](summit::Profile& profile) {
-            profile.ForgetVisitsSince(since);
+        const auto space = argument.find(' ');
+        const int64_t until = space == std::string::npos ? INT64_MAX : std::atoll(argument.c_str() + space + 1);
+        summit::Profile::ScrubBackups(path, [since, until](summit::Profile& profile) {
+            profile.ForgetVisitsSince(since, until);
             profile.windows = gProfile.windows;
         });
     } else if (kind == "site" && !argument.empty()) {
@@ -321,7 +331,7 @@ static void Scrub(const std::filesystem::path& path, const std::string& kind, co
 // What was forgotten while saving failed: the save that works at last keeps the file it replaces as a copy (#837).
 static std::vector<std::pair<std::string, std::string>> gScrubWhenSaved;
 
-// "history" (argument: since, as seconds), "site" (argument: the site) or "page" (argument: its address).
+// "history" (argument: since, and until if there is an end, as seconds), "site" (argument: the site) or "page" (argument: its address).
 SUMMIT_PRIVACY_JNI(void, scrubBackups)(JNIEnv* env, jclass, jstring profileJson, jstring kindString, jstring argumentString)
 {
     std::lock_guard lock(gLock);
@@ -402,6 +412,52 @@ SUMMIT_PRIVACY_JNI(void, quitNoteEnd)(JNIEnv*, jclass)
     std::lock_guard lock(gLock);
     if (gQuitNote)
         gQuitNote->End();
+}
+
+// What was asked to be cleared and is not done yet (core/QuitClearing.h).
+static std::unique_ptr<summit::quitclearing::Pending> gPendingClearings;
+
+// After quitNoteBegin: {"left": [{"number", "forget", "kinds", "sites", "visited", "since", "until"}],
+// "givenUp": whether three starts could not clear something}.
+SUMMIT_PRIVACY_JNI(jstring, clearingsBegin)(JNIEnv* env, jclass, jstring path)
+{
+    std::lock_guard lock(gLock);
+    gPendingClearings = std::make_unique<summit::quitclearing::Pending>(ToString(env, path));
+    json left = json::array();
+    for (const auto& [number, clearing] : gPendingClearings->Left())
+        left.push_back({ { "number", number }, { "forget", clearing.forget }, { "kinds", clearing.kinds }, { "sites", clearing.sites },
+            { "visited", clearing.visited }, { "since", clearing.since }, { "until", clearing.until } });
+    return ToJava(env, json { { "left", std::move(left) },
+        { "givenUp", !gPendingClearings->GivenUp().empty() || (gQuitNote && gQuitNote->GivenUp()) } }.dump());
+}
+
+// Before anything goes: forget is a site, or "" for these kinds of the time from since to until. Returns its number.
+SUMMIT_PRIVACY_JNI(jlong, clearingStarted)(JNIEnv* env, jclass, jstring forget, jstring kindsJson, jlong since, jlong until)
+{
+    summit::quitclearing::Pending::Clearing clearing;
+    if (const auto site = ToString(env, forget); !site.empty()) {
+        clearing.forget = true;
+        clearing.sites = { site };
+    }
+    if (const auto kinds = json::parse(ToString(env, kindsJson), nullptr, false); kinds.is_array())
+        for (const auto& kind : kinds)
+            clearing.kinds.insert(kind.get<std::string>());
+    clearing.since = since;
+    clearing.until = until;
+    std::lock_guard lock(gLock);
+    // The history's word for these sites goes at once.
+    if (since > 0 && clearing.kinds.contains("cookies"))
+        for (const auto& [site, use] : summit::forgetting::UsesOf(gProfile.history))
+            if (use.last >= since)
+                clearing.visited.insert(site);
+    return gPendingClearings ? static_cast<jlong>(gPendingClearings->Started(std::move(clearing))) : 0;
+}
+
+SUMMIT_PRIVACY_JNI(void, clearingFinished)(JNIEnv*, jclass, jlong number)
+{
+    std::lock_guard lock(gLock);
+    if (gPendingClearings)
+        gPendingClearings->Finished(number);
 }
 
 // The site of url as the shields and Forget This Site name it ("" for none).
@@ -527,6 +583,14 @@ SUMMIT_PRIVACY_JNI(jstring, dueBounces)(JNIEnv* env, jclass, jstring openUrlsJso
         result.push_back(site);
     }
     return ToJava(env, result.dump());
+}
+
+// Clear Browsing Data: what was recorded from since on (seconds; 0: all of it).
+SUMMIT_PRIVACY_JNI(void, clearBounces)(JNIEnv*, jclass, jlong since)
+{
+    std::lock_guard lock(gPrivacyLock);
+    gBounces.ClearSince(since);
+    gBouncesDirty = true;
 }
 
 // How many sites wait to be forgotten (for tests and the log).

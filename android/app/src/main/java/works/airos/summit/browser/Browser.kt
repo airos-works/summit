@@ -1512,7 +1512,7 @@ class Browser private constructor(private val appContext: Context) {
   private fun waitsToLoad(tab: Tab) = !tab.tor && (privacy.clearing && !tab.private || extensions.proxyAwaited(tab.private))
 
   /**
-   * Tabs with a page that loads once the last run's cookies and site data are gone (#819), and the proxy that an
+   * Tabs with a page that loads once what the last run was to clear is gone (#819), and the proxy that an
    * extension had set is there again.
    */
   private val waiting = LinkedHashSet<Tab>()
@@ -1535,7 +1535,8 @@ class Browser private constructor(private val appContext: Context) {
         "“Load Without the Proxy” opens pages without it until then, or until Summit quits.",
       "Load Without the Proxy" to "summit-proxy:without")
     else ErrorPage.show(tab, page, tab.url, "Clearing is not done yet",
-      "You chose to clear cookies and website data when Summit quits. Summit does that now, before a site can see them, " +
+      (if (privacy.clearingQuit) "You chose to clear cookies and website data when Summit quits. Summit does that now, before a site can see them, "
+        else "Summit ended before it had cleared what you asked it to. It does that now, before a site can see it, ") +
         "and this page opens when it is done. If that takes long, quit Summit and start it again, or open the page in a private tab.", again = false)
     tab.loading = false
   }

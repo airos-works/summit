@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
       browser.onForeground()
       // Clear on quit (#529): the watch for the task's removal, started while Summit is in the foreground.
       val privacy = browser.privacy
-      works.airos.summit.browser.QuitWatch.update(this@MainActivity, privacy.quitChoices().isNotEmpty())
+      privacy.watchQuit()
     }
   }
 

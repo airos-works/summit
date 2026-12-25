@@ -90,6 +90,12 @@ class PrivacyReport private constructor(appContext: Context) {
     }
   }
 
+  /** Writes what changed, then calls [then] on the main thread. */
+  fun saveNow(then: () -> Unit) = writer.execute {
+    PrivacyReportNative.saveIfChanged()
+    handler.post(then)
+  }
+
   /** Clear Browsing Data with history (seconds since 1970, 0 for all time), as air/OS's Clear History. */
   fun forgetSince(since: Long) {
     PrivacyReportNative.forgetSince(since)

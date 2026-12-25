@@ -130,6 +130,10 @@ public final class WPERuntime {
     protected final AuxiliaryProcessesContainer auxiliaryProcesses =
         new AuxiliaryProcessesContainer(connection -> getApplicationContext().unbindService(connection));
 
+    // How many network processes ended. WebKit answers what it had asked one that ended as if it were done.
+    private volatile int networkProcessEnds;
+    public int getNetworkProcessEnds() { return networkProcessEnds; }
+
     private final WPEServiceConnectionListener serviceConnectionDelegate = new WPEServiceConnectionListener() {
         public void onCleanExit(@NonNull WPEServiceConnection connection) {
             Log.d(LOGTAG, "onCleanExit for process: " + connection.getPid());
@@ -148,6 +152,8 @@ public final class WPERuntime {
         }
 
         public void onProcessGone(@NonNull WPEServiceConnection connection) {
+            if (connection.getProcessType() == WPEProcessType.NetworkProcess)
+                networkProcessEnds++;
             auxiliaryProcesses.onProcessGone(connection);
         }
     };
