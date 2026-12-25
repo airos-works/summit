@@ -1337,7 +1337,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     }
     case WM_COPYDATA: {
         auto data = reinterpret_cast<COPYDATASTRUCT*>(l);
-        if (!data || !data->dwData || data->dwData > ULONG_PTR(Launch::RemoveWebApp) || data->cbData > 65534 || data->cbData % 2 || !tab() || closing) return FALSE;
+        if (!data || !data->dwData || data->dwData > ULONG_PTR(Launch::RemoveWebApp) || data->cbData > 65534 || data->cbData % 2 || closing) return FALSE;
+        if (!tab()) return launchLater;
         if (data->dwData >= ULONG_PTR(Launch::WebApp)) {
             const auto id = utf8({ static_cast<const wchar_t*>(data->lpData), data->cbData / sizeof(wchar_t) });
             return data->dwData == ULONG_PTR(Launch::WebApp) ? !!app.webApps->open(id) : app.webApps->remove(id);

@@ -56,6 +56,9 @@ inline LaunchRequest launchRequest(int count, wchar_t** arguments)
 }
 
 // A Summit from before the windows of their own refuses those.
+// A window's answer while it has no tab yet: the browser is still starting.
+constexpr LRESULT launchLater = 2;
+
 inline bool forwardLaunch(HWND window, const LaunchRequest& request)
 {
     DWORD id = 0;
@@ -64,8 +67,12 @@ inline bool forwardLaunch(HWND window, const LaunchRequest& request)
     DWORD size = static_cast<DWORD>(lstrlenW(request.address) * sizeof(wchar_t));
     COPYDATASTRUCT data { static_cast<ULONG_PTR>(request.kind), size, const_cast<wchar_t*>(request.address) };
     DWORD_PTR result = 0;
-    return SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data),
-        SMTO_ABORTIFHUNG, 5000, &result) && result;
+    for (int i = 0; i < 100; ++i) {
+        if (!SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, 5000, &result)) return false;
+        if (result != launchLater) return result;
+        Sleep(100);
+    }
+    return false;
 }
 
 }
