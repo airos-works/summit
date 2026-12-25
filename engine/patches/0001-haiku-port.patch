@@ -284269,7 +284269,7 @@ index 99c1e205bdd2f6e8b3f58e052af62dcb0082aa33..295f915b82d4a6469a1559ec3068fb40
      mutable Lock m_requestLock;
      bool m_stopped { false };
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..e05160c3158580731451b97305ab568e77b7d8e0 100644
+index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..5bf2a8746af291b555948ea46c9f1046d15d4584 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 @@ -25,20 +25,29 @@
@@ -284371,7 +284371,38 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..e05160c3158580731451b97305ab568e
          if (!modificationTime)
              continue;
  
-@@ -2319,6 +2354,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+@@ -2297,6 +2332,30 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
+         promptIdentifier = iterator->value.identifier;
+     }
+ 
++#if USE(SUMMIT) && USE(SOUP)
++    // A shared worker or a service worker has no page to ask in. The answer the
++    // app keeps for the site counts for it, whichever page of the session asks
++    // the app for it (#1060).
++    if (!page && key.first.clientOrigin == key.first.topOrigin) {
++        for (Ref candidate : m_pages) {
++            if (candidate->isClosed())
++                continue;
++            candidate->queryLocalNetworkAccessPermission(key.first.topOrigin, key.second, [weakThis = WeakPtr { *this }, key, identifier = *promptIdentifier](std::optional<WebCore::PermissionState> state) {
++                RefPtr protectedThis = weakThis.get();
++                if (!protectedThis)
++                    return;
++                {
++                    Borrow pendingLocalNetworkAccessPrompts { protectedThis->m_pendingLocalNetworkAccessPrompts };
++                    auto pendingIterator = pendingLocalNetworkAccessPrompts->find(key);
++                    if (pendingIterator == pendingLocalNetworkAccessPrompts->end() || pendingIterator->value.identifier != identifier)
++                        return;
++                }
++                protectedThis->finishLocalNetworkAccessPrompt(key, state.value_or(WebCore::PermissionState::Prompt), RecordLocalNetworkAccessDecision::No);
++            });
++            return;
++        }
++    }
++#endif
+     if (!page)
+         return finishLocalNetworkAccessPrompt(key, WebCore::PermissionState::Prompt, RecordLocalNetworkAccessDecision::No);
+ 
+@@ -2319,6 +2378,17 @@ void WebsiteDataStore::askPageForLocalNetworkAccess(const LocalNetworkAccessPerm
  
  void WebsiteDataStore::finishLocalNetworkAccessPrompt(const LocalNetworkAccessPermissionKey& key, WebCore::PermissionState state, RecordLocalNetworkAccessDecision record)
  {
@@ -284389,7 +284420,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..e05160c3158580731451b97305ab568e
      auto pending = m_pendingLocalNetworkAccessPrompts.take(key);
      if (record == RecordLocalNetworkAccessDecision::Yes)
          m_localNetworkAccessPermissions.set(key, state);
-@@ -2631,7 +2677,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
+@@ -2631,7 +2701,7 @@ void WebsiteDataStore::addSecKeyProxyStore(Ref<SecKeyProxyStore>&& store)
  }
  #endif
  
@@ -284398,7 +284429,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..e05160c3158580731451b97305ab568e
  void WebsiteDataStore::setMockWebAuthenticationConfiguration(WebCore::MockWebAuthenticationConfiguration&& configuration)
  {
      if (RefPtr manager = dynamicDowncast<MockAuthenticatorManager>(m_authenticatorManager))
-@@ -2975,6 +3021,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
+@@ -2975,6 +3045,15 @@ bool WebsiteDataStore::shouldMakeNextNetworkProcessLaunchFailForTesting()
  
  bool WebsiteDataStore::showPersistentNotification(IPC::Connection* connection, const WebCore::NotificationData& notificationData)
  {
@@ -284414,7 +284445,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..e05160c3158580731451b97305ab568e
      if (m_client->showNotification(notificationData))
          return true;
  
-@@ -3081,11 +3136,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
+@@ -3081,11 +3160,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
          if (!updatedRequest.hasHTTPHeaderField(WebCore::HTTPHeaderName::UserAgent))
              updatedRequest.setHTTPUserAgent(initiatingPage->userAgentForURL(downloadProxy.request().url()));
      } else {
@@ -284436,7 +284467,7 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..e05160c3158580731451b97305ab568e
      updatedRequest.setIsTopSite(false);
      protect(networkProcess())->send(Messages::NetworkProcess::DownloadRequest(m_sessionID, downloadProxy.downloadID(), updatedRequest, topOrigin, isAppBound, advancedPrivacyProtections, suggestedFilename), 0);
  }
-@@ -3302,6 +3367,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+@@ -3302,6 +3391,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  
