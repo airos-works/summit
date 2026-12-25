@@ -345,7 +345,12 @@ hardware where the machine can:
     DMA-BUFs: it gets `webglcontextlost`, also when it does not draw again, and
     its old context no longer deletes the new one's textures. What the page draws
     once, in its `webglcontextrestored` handler, is shown; that first picture
-    could be dropped before.
+    could be dropped before;
+  - a 2D canvas loses its pixels, and the page is told (#867): `isContextLost()`,
+    `contextlost` and `contextrestored`, also in workers and for an
+    OffscreenCanvas. A page that draws in `contextrestored` has its picture back;
+    one that prevents the default of `contextlost` keeps a lost canvas. A canvas
+    made with `willReadFrequently` is not on the graphics card and keeps its pixels.
 
   A context that is lost while a frame is being drawn (a canvas's raster thread
   shares its objects) starts the repair right after that frame (#867). Before,
