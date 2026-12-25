@@ -594,6 +594,10 @@ PreferencePage privacy(Application& app)
             app.schedule();
         }, true } }));
     rows.back().words = L"third-party cookies, cookie exceptions";
+    rows.push_back(toggle(app, "https-only", L"Always use HTTPS", profile.httpsOnly,
+        L"Warn before loading a page over http. Always on in Tor windows.", nullptr));
+    rows.push_back(toggle(app, "global-privacy-control", L"Tell websites not to sell or share my data", profile.network.gpc,
+        L"Global Privacy Control, for the pages loaded from now on. Always on in private windows.", nullptr));
     if (app.siteWarnings) {
         const auto state = app.siteWarnings->Current();
         Row row;

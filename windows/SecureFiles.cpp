@@ -3,9 +3,9 @@
 #include "Menu.h"
 #include <WebKit/WKURL.h>
 
-// Downloads of private and Tor windows. Files of Tor windows come over https
-// first, as their pages do (#343). The rule is SecureFile's
-// (src/core/HttpsOnly.h).
+// Downloads of private and Tor windows. Files of Tor windows, and with
+// HTTPS-Only those of the others, come over https first, as their pages do
+// (#343). The rule is SecureFile's (src/core/HttpsOnly.h).
 namespace summit::win {
 using State = DownloadStatus::State;
 
@@ -46,11 +46,12 @@ void DownloadList::dropEnded()
 
 bool DownloadList::startSecure(std::shared_ptr<SecureFile> file)
 {
-    if (!torOpen()) return false;
+    const bool isTor = file->From() == BrowsingKind::Tor, isPrivate = file->From() != BrowsingKind::Ordinary;
+    if (isTor && !torOpen()) return false;
     auto url = adopt(WKURLCreateWithUTF8CString(file->Start(fApp.httpsOnly).c_str()));
-    auto download = adopt(WKSummitStartDownload(fApp.context.get(), fApp.dataStore(true, true), url.get()));
+    auto download = adopt(WKSummitStartDownload(fApp.context.get(), fApp.dataStore(isPrivate, isTor), url.get()));
     if (!download) return false;
-    track(download.get(), true, true, std::move(file));
+    track(download.get(), isPrivate, isTor, std::move(file));
     WKRetain(download.get());
     fAsking[download.get()].handle.reset(download.get());
     return true;
@@ -90,14 +91,15 @@ bool DownloadList::stoppedInsecure(WKDownloadRef key, bool redirected)
     return true;
 }
 
-// In a Tor window. Without one it stays in the list; Try Again asks again.
+// In a window of its kind. Without one it stays in the list; Try Again asks
+// again.
 void DownloadList::askInsecure(uint64_t id)
 {
     auto* item = find(id);
-    if (!item || item->active() || !item->secure || !torOpen()) return;
+    if (!item || item->active() || !item->secure || (item->isTor && !torOpen())) return;
     Window* owner = nullptr;
     for (auto& window : fApp.windows)
-        if (window->tor && !window->closing && (!owner || GetActiveWindow() == window->hwnd)) owner = window.get();
+        if (window->kind() == item->secure->From() && !window->closing && (!owner || GetActiveWindow() == window->hwnd)) owner = window.get();
     if (!owner) return;
     const auto file = item->secure;
     auto& app = fApp;

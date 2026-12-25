@@ -276,7 +276,7 @@ struct Tab {
     bool toOpenTab(WKNavigationActionRef);
     bool routed(WKNavigationActionRef);
     bool rewritten(WKNavigationActionRef);
-    // HTTPS-Only in Tor windows (HttpsOnly.cpp). httpsSent: the https address
+    // HTTPS-Only (HttpsOnly.cpp). httpsSent: the https address
     // that loads in place of an http one, and since when; httpOffer: the http
     // address that the failure page lets a person go on to.
     HttpsOnlyRounds httpsRounds;
@@ -399,6 +399,7 @@ struct Window {
     Application& app;
     // A Tor window (#609) is private too.
     const bool privateMode, tor;
+    BrowsingKind kind() const { return BrowsingKindOf(privateMode, tor); }
     // One page and its address, without tabs (#716). Not in the session.
     const bool compact;
     // The empty tab of a window made for another, which takes its place.
@@ -1060,6 +1061,9 @@ struct Application {
     void startSiteWarnings();
     SiteWarning warningFor(const Window&, const std::string& url) const;
     bool warned(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);
+    // HTTPS-Only in ordinary and private windows: Preferences, or the site's
+    // own choice (HttpsOnly.cpp).
+    bool siteHttpsOnly(const std::string& url) const;
     // Media that play by themselves on url's site (#730); nothing: the default.
     std::optional<bool> siteAutoplay(const std::string& url) const;
     void setSiteAutoplay(const std::string& url, std::optional<bool> allowed);

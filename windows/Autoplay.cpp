@@ -1,6 +1,7 @@
-// A site's own answer to media that play by themselves (#730). It goes before
-// Preferences' default and with each navigation, so it holds from the first
-// script of the page on.
+// What goes with each navigation, so that it holds from the first script of
+// the page on: a site's own answer to media that play by themselves (#730),
+// before Preferences' default, and Global Privacy Control (#949: Sec-GPC and
+// navigator.globalPrivacyControl, of the page's workers too).
 #include "Browser.h"
 #include "core/Protocol.h"
 #include "core/SiteDefaults.h"
@@ -49,16 +50,21 @@ void Application::letNavigationGo(WKPageRef page, WKNavigationActionRef action, 
                 holder = window.get();
                 shown = tab.get();
             }
-    if (!shown || holder->tor) return WKSummitUsePolicy(page, action, listener);
+    // Private and Tor windows always send Global Privacy Control.
+    const bool control = profile.network.gpc || (holder && holder->privateMode);
+    const auto go = [&](const std::string& answer) {
+        if (!control && answer.empty()) return WKSummitUsePolicy(page, action, listener);
+        auto policies = adopt(WKWebsitePoliciesCreate());
+        if (control) WKWebsitePoliciesSetGlobalPrivacyControlEnabled(policies.get(), true);
+        if (!answer.empty()) WKWebsitePoliciesSetAutoplayPolicy(policies.get(), answer == "allow" ? kWKWebsiteAutoplayPolicyAllow : kWKWebsiteAutoplayPolicyDeny);
+        WKSummitUsePolicyWith(page, action, listener, policies.get());
+    };
+    if (!shown || holder->tor) return go({});
     if (!profile.DropExpiredSitePermissions(static_cast<int64_t>(std::time(nullptr))).empty()) schedule();
     // A frame follows the page it is in.
     auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
     const bool main = !frame || WKFrameInfoGetIsMainFrame(frame.get());
-    const auto answer = AutoplayFor(profile.sitePermissions, main ? requested(action) : shown->record.url, {},
-        holder->privateMode ? SavedAnswers::Refusals : SavedAnswers::All);
-    if (answer.empty()) return WKSummitUsePolicy(page, action, listener);
-    auto policies = adopt(WKWebsitePoliciesCreate());
-    WKWebsitePoliciesSetAutoplayPolicy(policies.get(), answer == "allow" ? kWKWebsiteAutoplayPolicyAllow : kWKWebsiteAutoplayPolicyDeny);
-    WKSummitUsePolicyWith(page, action, listener, policies.get());
+    go(AutoplayFor(profile.sitePermissions, main ? requested(action) : shown->record.url, {},
+        holder->privateMode ? SavedAnswers::Refusals : SavedAnswers::All));
 }
 }

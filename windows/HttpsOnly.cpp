@@ -7,30 +7,37 @@
 #include <WebKit/WKPage.h>
 #include <WebKit/WKURLRequest.h>
 
-// HTTPS-Only in Tor windows (#343). Which address loads instead is decided in
-// src/core/HttpsOnly.h; docs/tor-windows.md.
+// HTTPS-Only (#343): always in Tor windows, in the others when Preferences or
+// the site's own choice ask for it (#949). Which address loads instead is
+// decided in src/core/HttpsOnly.h; docs/tor-windows.md.
 namespace summit::win {
 namespace {
 constexpr auto kContinue = "http-continue";
 }
 
+bool Application::siteHttpsOnly(const std::string& url) const
+{
+    const auto site = url.starts_with("http://") || url.starts_with("https://") ? CrossSiteCookieSite(url) : std::string();
+    if (site.empty()) return false;
+    const auto shields = profile.ShieldChoices(site).shields;
+    return shields.httpsOnly || (profile.httpsOnly && !shields.httpsOnlyOff);
+}
+
 // The https address to load in place of url; empty to load url as it is.
 std::string Tab::overHttps(const std::string& url) const
 {
-    if (!window.tor) return {};
-    return window.app.httpsOnly.AddressInstead(url, HttpsOnly::Window::Tor, true).value_or("");
+    return window.app.httpsOnly.AddressInstead(url, window.kind(), window.tor || window.app.siteHttpsOnly(url)).value_or("");
 }
 
 void Tab::startFile(const std::string& url)
 {
-    window.app.downloads->startSecure(std::make_shared<SecureFile>(url, HttpsOnly::Window::Tor, true));
+    window.app.downloads->startSecure(std::make_shared<SecureFile>(url, window.kind(), true));
 }
 
 // A link, a script or a redirect to an http address: its https one comes, or
 // the page that asks first.
 bool Tab::sentOverHttps(WKNavigationActionRef action)
 {
-    if (!window.tor) return false;
     const auto frame = adopt(WKNavigationActionCopyTargetFrameInfo(action));
     if (frame && !WKFrameInfoGetIsMainFrame(frame.get())) return false;
     const auto request = adopt(WKNavigationActionCopyRequest(action));
@@ -86,7 +93,8 @@ std::optional<TranslationNotice> Window::httpNotice() const
 {
     const auto* current = tab();
     if (!current || !current->failed || current->httpOffer.empty()) return std::nullopt;
-    return TranslationNotice { "This page can be opened without a secure connection. Summit then allows http on " + LoadFailureHost(current->httpOffer) + " until the last Tor window closes.",
+    return TranslationNotice { "This page can be opened without a secure connection. Summit then allows http on " + LoadFailureHost(current->httpOffer)
+            + (tor ? " until the last Tor window closes." : privateMode ? " until the last private window closes." : " until Summit is closed."),
         { { "Continue to the http Page", kContinue } } };
 }
 
@@ -95,7 +103,7 @@ bool Window::httpCommand(const std::string& command)
     auto* current = tab();
     if (command != kContinue || !current || !current->failed || current->httpOffer.empty()) return false;
     const auto url = std::exchange(current->httpOffer, {});
-    app.httpsOnly.Allow(url, HttpsOnly::Window::Tor);
+    app.httpsOnly.Allow(url, kind());
     current->navigate(url);
     noticeChanged(*current);
     return true;

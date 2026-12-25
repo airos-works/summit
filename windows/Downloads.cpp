@@ -283,7 +283,10 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
     if (!download) return;
     // One that a page or its menu began: it has gone out as it is (over http
     // only where the person let the site's page through), and keeps the rule.
-    if (isTor && !secure) secure = std::make_shared<SecureFile>(urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(download)).get())).get()), HttpsOnly::Window::Tor, true);
+    if (!secure) {
+        const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(download)).get())).get());
+        if (isTor || fApp.siteHttpsOnly(url)) secure = std::make_shared<SecureFile>(url, BrowsingKindOf(isPrivate, isTor), true);
+    }
     auto& asking = fAsking[download];
     asking = { isPrivate, isTor, std::move(secure) };
     if (from) {
@@ -337,7 +340,7 @@ bool DownloadList::mayFollow(WKDownloadRef key)
     if (!allow) fAsking.erase(key);
     else if (!held.empty() && open)
         for (const auto& url : held.mapped()) {
-            if (asking.second) startSecure(std::make_shared<SecureFile>(url, HttpsOnly::Window::Tor, true));
+            if (asking.second || fApp.siteHttpsOnly(url)) startSecure(std::make_shared<SecureFile>(url, kind, true));
             else start(url, asking.first);
         }
     return allow;

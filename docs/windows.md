@@ -582,8 +582,21 @@ work. `windows/PreferencePages.cpp` has the settings, one row each with the id o
 belongs in the index with `W` too, or the test `summit_settings_index` and the address field do not know that Windows
 has it.
 
-Not on Windows, because the engine's Windows port does not enforce it yet: secure DNS, HTTPS-only, fingerprinting
-protection, Global Privacy Control, containers and more than one profile.
+Not on Windows, because the engine's Windows port does not enforce it yet: secure DNS, fingerprinting protection,
+containers and more than one profile.
+
+### HTTPS only and Global Privacy Control (#949)
+
+**Privacy → Always use HTTPS** sends http addresses over https, those of links, redirects and downloads too. When a site
+does not answer there, a page says so and offers the http one; the choice holds for that host until Summit is closed, in
+a private window until the last private window closes. A site's own choice that sync brings (**Only HTTPS** in the other
+platforms' shield) goes before the switch. Tor windows always work like this. The rules are those of
+`src/core/HttpsOnly.h`; `windows/HttpsOnly.cpp` follows them. Hosts of the local network load over http as before.
+
+**Privacy → Tell websites not to sell or share my data** is on unless it is switched off, and always on in private and
+Tor windows: `navigator.globalPrivacyControl` in pages and their workers, and `Sec-GPC: 1` with the requests of https
+pages. Unlike on air/OS, plain http pages send no header: the engine adds it for secure origins only. The choice goes with
+each navigation (`windows/Autoplay.cpp`), so a change holds for the pages loaded from then on.
 
 ### Cross-site cookies (#758)
 

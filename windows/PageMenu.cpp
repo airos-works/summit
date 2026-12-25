@@ -130,7 +130,7 @@ void Tab::configureMenu()
                 }
                 if (const auto clean = linkRules().CleanForSharing(address); clean != text) copy(L"Copy Clean Link", clean);
                 append(copies.list);
-            } else if (const auto file = tab.window.tor ? fileAddress(tag, hit) : std::string(); !file.empty() && !tab.overHttps(file).empty()) {
+            } else if (const auto file = fileAddress(tag, hit); !file.empty() && !tab.overHttps(file).empty()) {
                 // The engine's own goes over http at once.
                 Items files { tab, {} };
                 files.add(string(adopt(WKContextMenuItemCopyTitle(item)).get()).c_str(), [file](Tab& tab) { tab.startFile(file); });
