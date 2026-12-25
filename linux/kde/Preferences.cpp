@@ -294,6 +294,12 @@ QWidget* protectionPreferences(QWidget* parent)
     form->addRow(flagBox(group, "Preload pages and connect to sites ahead of time",
         "Faster pages; sites may see a connection for a page you never open. Always off in private windows and with Strict blocking.",
         &summit::Profile::preloadPages));
+    // As Android's switch (#1058, #480).
+    const auto found = browser.localAuthorityCount();
+    form->addRow(flagBox(group, ("Trust certificate authorities added to this computer ("
+            + (found ? std::to_string(found) + " found)" : std::string("none found)"))).c_str(),
+        "For networks that inspect encrypted traffic, such as a company's, and for your own servers. Applies when Summit starts again.",
+        &summit::Profile::trustLocalAuthorities));
     {
         auto* policy = new QComboBox(group);
         for (const auto& [id, name] : std::initializer_list<std::pair<const char*, const char*>> { { "default", "Every network connection" },

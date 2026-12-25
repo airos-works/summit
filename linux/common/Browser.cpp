@@ -5,6 +5,7 @@
 #include "FileWork.h"
 #include "UpdateCheck.h"
 #include "LiveFolders.h"
+#include "LocalAuthorities.h"
 #include "SiteForgetting.h"
 #include "PageDrops.h"
 #include "StartGuard.h"
@@ -2835,6 +2836,11 @@ WebKitNetworkSession* Browser::makeSession(SessionKind kind, uint32_t container)
         // the other windows'. Its way is tor's, whatever Preferences say.
         fTorSession = session;
         webkit_summit_network_session_use_own_network_process(session);
+        // Before its process starts: Summit's own certificate authorities,
+        // never those added to this computer (#1058), which could read what
+        // goes through tor.
+        prepareCertificateFiles();
+        webkit_summit_network_session_set_network_settings(session, ("{\"ct\":" + certificatePolicy(fTorTLSRoots) + "}").c_str());
         fTorSecret = summit::tor::NewSecret();
         fTorGenerations.clear();
         giveTorSettings();
@@ -5254,8 +5260,7 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
         if (session == fSession || (!fSession && session == fPrivateSession))
             settings["processDefault"] = true;
         prepareCertificateFiles();
-        settings["ct"] = { { "logs", fCTLogList }, { "roots", fTLSRoots },
-            { "revocations", (fDataDir / "safe-browsing" / summit::revocations::kFile).string() } };
+        settings["ct"] = nlohmann::json::parse(certificatePolicy(fTLSRoots), nullptr, false);
         json = settings.dump();
     }
     // Blend in's language (#472, as air/OS's "blendIn"): with fingerprinting
@@ -5300,16 +5305,17 @@ void Browser::applyNetworkSettings(WebKitNetworkSession* session)
 }
 
 // Materialise the embedded certificate policy once for the network process.
-static std::string certificateFile(const std::filesystem::path& path, const char* resource, const char* testSwitch)
+static std::string certificateFile(const std::filesystem::path& path, const char* resource, const char* testSwitch, const std::string& more = { })
 {
     if (const char* test = g_getenv(testSwitch); test && *test)
         return test;
-    const auto data = BuiltInResource(resource);
+    std::string data(BuiltInResource(resource));
     if (data.empty())
         return { };
     std::string existing;
     if (std::ifstream in(path, std::ios::binary); in)
         existing.assign(std::istreambuf_iterator<char>(in), { });
+    data += more;
     if (existing != data) {
         const auto temporary = path.string() + ".new";
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -5330,7 +5336,36 @@ void Browser::prepareCertificateFiles()
         return;
     fCertificateFilesChecked = true;
     fCTLogList = certificateFile(fDataDir / "ct-logs.cnf", "ct/logs.cnf", "SUMMIT_CT_LOG_LIST");
-    fTLSRoots = certificateFile(fDataDir / "tls-roots.pem", "ct/roots.pem", "WEBKIT_TLS_CAFILE_PEM");
+    // The person's switch (#1058) counts from the next start on, as on
+    // Android: the network process reads the list once.
+    std::string local;
+    if (fProfile.trustLocalAuthorities) {
+        for (const auto& authority : LocalAuthorities(BuiltInResource("ct/roots.pem"))) {
+            GTlsCertificate* certificate = g_tls_certificate_new_from_pem(authority.pem.data(), authority.pem.size(), nullptr);
+            if (!certificate)
+                continue;
+            fLocalAuthorities.emplace_back(authority.name, std::shared_ptr<GTlsCertificate>(certificate, g_object_unref));
+            local += "\n" + authority.pem;
+        }
+    }
+    fTorTLSRoots = certificateFile(fDataDir / "tls-roots.pem", "ct/roots.pem", "WEBKIT_TLS_CAFILE_PEM");
+    const auto withLocal = fDataDir / "tls-roots-local.pem";
+    fTLSRoots = local.empty() ? fTorTLSRoots : certificateFile(withLocal, "ct/roots.pem", "WEBKIT_TLS_CAFILE_PEM", local);
+    std::error_code error;
+    if (local.empty())
+        std::filesystem::remove(withLocal, error);
+}
+
+std::string Browser::certificatePolicy(const std::string& roots) const
+{
+    const nlohmann::json policy { { "logs", fCTLogList }, { "roots", roots },
+        { "revocations", (fDataDir / "safe-browsing" / summit::revocations::kFile).string() } };
+    return policy.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+size_t Browser::localAuthorityCount() const
+{
+    return LocalAuthorities(BuiltInResource("ct/roots.pem")).size();
 }
 
 void Browser::applyHardened()
@@ -8267,6 +8302,14 @@ Browser::CertificateSummary Browser::certificateSummary(Tab& tab)
     text += std::string("Issued to: ") + (subject ? subject : "Unknown") + "\n\nIssued by: " + (issuer ? issuer : "Unknown") + "\n\n";
     g_free(subject);
     g_free(issuer);
+    if (!errors) {
+        for (const auto& [name, authority] : fLocalAuthorities) {
+            if (!(g_tls_certificate_verify(certificate, nullptr, authority.get()) & G_TLS_CERTIFICATE_UNKNOWN_CA)) {
+                text += "Trusted because of an authority added to this computer: " + name + "\n\n";
+                break;
+            }
+        }
+    }
     if (GPtrArray* names = g_tls_certificate_get_dns_names(certificate)) {
         std::string list;
         for (guint i = 0; i < names->len; ++i) {

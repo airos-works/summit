@@ -1928,6 +1928,9 @@ public:
         std::string heading, text;
     };
     CertificateSummary certificateSummary(Tab&);
+    // The certificate authorities added to this computer (#1058), whether
+    // Summit trusts them or not.
+    size_t localAuthorityCount() const;
     void removeTrustedCertificate(const std::string& host, const std::string& sha256);
     void removeAllTrustedCertificates();
 
@@ -2807,6 +2810,9 @@ private:
     void applyNetworkSettings(WebKitNetworkSession*);
     void refreshNetworkSettings();
     void prepareCertificateFiles();
+    // The "ct" of a network process's settings: what it checks certificates
+    // with, the authorities in the file `roots`.
+    std::string certificatePolicy(const std::string& roots) const;
     bool fWatchingNetwork = false;
     std::set<std::string> fHardenedSites;
     std::set<std::string> fFamiliarHosts;
@@ -2854,7 +2860,10 @@ private:
     guint fUpdateSource = 0;
     bool fProfileWritable = true;
     std::filesystem::path fConfigDir, fDataDir, fCacheDir, fProfilePath;
-    std::string fCTLogList, fTLSRoots;
+    // Tor windows' authorities are Summit's own list, always.
+    std::string fCTLogList, fTLSRoots, fTorTLSRoots;
+    // The authorities of this computer that pages trust in this run (#1058).
+    std::vector<std::pair<std::string, std::shared_ptr<GTlsCertificate>>> fLocalAuthorities;
     bool fCertificateFilesChecked = false;
     WPEDisplay* fDisplay = nullptr;
     WebKitUserStyleSheet* fOverrideColorsSheet = nullptr;

@@ -1095,6 +1095,7 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         if (auto policy = j.find("webrtcIPPolicy"); policy != j.end() && policy->is_string())
             profile.SetWebRTCIPPolicy(*policy);
         if (auto lock = j.find("vpnNetworkLock"); lock != j.end() && lock->is_boolean()) profile.vpnNetworkLock = *lock;
+        if (auto local = j.find("trustLocalAuthorities"); local != j.end() && local->is_boolean()) profile.trustLocalAuthorities = *local;
         if (auto prevent = j.find("preventCrossSiteTracking"); prevent != j.end() && prevent->is_boolean())
             profile.preventCrossSiteTracking = *prevent;
         if (auto sites = j.find("crossSiteCookieSites"); sites != j.end() && sites->is_array() && sites->size() <= 10000)
@@ -2572,7 +2573,7 @@ std::string Profile::Serialize(uint64_t count) const
             {"backgroundNotifications", backgroundNotifications},
             {"savePasswords", savePasswords}, {"suggestPasswords", suggestPasswords}, {"passwordNever", passwordNever}, {"spellChecking", spellChecking},
             {"preventCrossSiteTracking", preventCrossSiteTracking}, {"crossSiteCookieSites", crossSiteCookieSites},
-            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"hardenUnfamiliar", hardenUnfamiliar}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock},
+            {"httpsFirst", httpsFirst}, {"httpsOnly", httpsOnly}, {"hardenedEverywhere", hardenedEverywhere}, {"hardenUnfamiliar", hardenUnfamiliar}, {"preloadPages", preloadPages}, {"deviceAccess", deviceAccess}, {"webrtcIPPolicy", webrtcIPPolicy}, {"vpnNetworkLock", vpnNetworkLock}, {"trustLocalAuthorities", trustLocalAuthorities},
             {"contentBlocking", contentBlocking}, {"contentBlockingOff", contentBlockingOff},
             {"contentBlockingNoticeShown", contentBlockingNoticeShown},
             {"fingerprintingProtection", fingerprintingProtection}, {"fingerprintingBlendIn", fingerprintingBlendIn}, {"fingerprintingOff", fingerprintingOff},

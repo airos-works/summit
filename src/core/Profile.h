@@ -703,6 +703,9 @@ struct Profile {
     // Network lock (#419): when Proton VPN goes down, pages stop loading
     // until it is back or the user goes on without it.
     bool vpnNetworkLock = false;
+    // Linux (#1058): also trust the certificate authorities added to this
+    // computer. Not synced: another computer has others.
+    bool trustLocalAuthorities = false;
     std::set<std::string> crossSiteCookieSites;
     // Preferences › Privacy › Block trackers and ads (#318): "off",
     // "standard" or "aggressive" (contentblocker::Level), and the sites it

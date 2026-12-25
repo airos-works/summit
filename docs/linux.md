@@ -630,6 +630,19 @@ certificate exceptions and bounce tracking protection.
   can be continued past like the others. GnuTLS checks a stapled OCSP
   response itself ("it has been revoked") and refuses a must-staple
   certificate without one. See link-and-network-privacy.md.
+- **Authorities added to this computer** (#1058; Preferences › Privacy
+  "Trust certificate authorities added to this computer", off by default):
+  Summit trusts its own list (`resources/ct/roots.pem`). With the switch on,
+  the authorities in the folders where the distributions keep added ones
+  (`/usr/local/share/ca-certificates` and those of Fedora, openSUSE and
+  Arch) are trusted too, if the computer's own list has them
+  (`common/LocalAuthorities.cpp`). Summit's list and theirs go into
+  `tls-roots-local.pem`, which the network process reads once: a change
+  counts from the next start. Private windows trust them too. Tor windows
+  never do: their network process (#515) gets `tls-roots.pem`, and no other
+  session's settings. The certificate's page names such an authority.
+  Certificate Transparency isn't asked of them; cut-off dates and blocked
+  certificates hold for all.
 - **Bounce tracking** (#326; Preferences › Privacy "Forget sites that pages
   only bounce through", on by default): as air/OS's, with the reports made
   by the application (`Protections::navigationDecided`). A main-frame

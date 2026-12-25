@@ -69,6 +69,7 @@ add_library(summit_desktop STATIC common/Browser.cpp common/BuiltInResources.cpp
     common/LinkRouting.cpp common/PageMouse.cpp
     common/NetworkStart.cpp common/PageNotices.cpp common/WorldScripts.cpp common/CaretPlace.cpp common/PageCommands.cpp common/PagePinch.cpp common/PageKeys.cpp common/PageDrops.cpp common/UploadFolders.cpp common/PageTools.cpp common/ReplaceSession.cpp
     common/LiveFolders.cpp
+    common/LocalAuthorities.cpp
     common/PagePictures.cpp common/PlayerPicture.cpp
     common/TabNesting.cpp)
 target_include_directories(summit_desktop PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")

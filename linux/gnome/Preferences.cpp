@@ -412,6 +412,12 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
     AddSwitch(ADW_PREFERENCES_GROUP(security), "Preload pages and connect to sites ahead of time",
         "Faster pages; sites may see a connection for a page you never open. Always off in private windows and with Strict blocking.",
         &Profile::preloadPages);
+    // As Android's switch (#1058, #480).
+    const auto found = browser.localAuthorityCount();
+    AddSwitch(ADW_PREFERENCES_GROUP(security), "Trust certificate authorities added to this computer",
+        ("For networks that inspect encrypted traffic, such as a company's, and for your own servers. "
+            + (found ? std::to_string(found) + " found." : std::string("None found.")) + " Applies when Summit starts again.").c_str(),
+        &Profile::trustLocalAuthorities);
     {
         static const std::pair<const char*, const char*> kPolicies[] = { { "default", "Every network connection" },
             { "default_public_and_private_interfaces", "The main connection (recommended)" },
