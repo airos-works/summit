@@ -17,6 +17,8 @@
 # Installed packages and AppImages must show a JPEG XL picture and play an HLS
 # film (start-test-film.ts): the one needs the library the engine was built for,
 # the other the settings of the launcher, which starts them here as on a desktop.
+# A click on a file field's own button must open the file dialog in them (#1300),
+# except in GNOME's packages: broadway doesn't tell which windows are open.
 # The limits are long: a busy build server took 17 seconds. A crash ends the wait.
 # GNOME draws with GTK's broadway, from an AppImage on X11. KDE needs an X
 # server: Qt 6.4's offscreen platform cannot show the pages' OpenGL widget. The
@@ -44,6 +46,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = ('<!DOCTYPE html><title>Extension</title>' + body).encode()
         if self.path.endswith('-record'):
             with open(sys.argv[1] + '/record.html', 'rb') as page: body = page.read()
+        if self.path.endswith('-file'):
+            body = b'''<!DOCTYPE html><title>File</title><style>#file, #file::file-selector-button { width: 200px }</style><input type=file id=file><script>
+file.oncancel = () => fetch(location.pathname + 'said?cancel');
+</script>'''
         if self.path.endswith('-media'):
             with open(sys.argv[1] + '/media.html', 'rb') as page: body = page.read()
         kind = 'text/html'
@@ -158,6 +164,24 @@ if os.environ.get('SUMMIT_START_TEST_MEDIA'):
     print('a JPEG XL picture showed and an HLS film played')
     for tab in tabs():
         if tab not in first: call('tab_control', tab=tab, action='close')
+if os.environ.get('SUMMIT_START_TEST_FILES'):
+    call('open_tab', url=f'{site}/{shell}-file')
+    import windows
+    before = windows.shown()
+    # The middle of the field is its button.
+    for attempt in range(30):
+        time.sleep(1)
+        try: call('click', selector='#file'); break
+        except SystemExit: pass
+    else: sys.exit('the page with a file field did not come')
+    new = lambda: [window for window in windows.shown() if window not in before]
+    if not wait(new, 60): sys.exit('a click on a file field opened no file dialog')
+    # Closed, the page hears of it: it was this field's dialog.
+    windows.close(new()[0])
+    if not wait(lambda: any(f'/{shell}-filesaid?cancel' in line for line in open(work + '/asked')), 60): sys.exit('the page did not hear that the file dialog was closed')
+    print('a click on a file field opened the file dialog')
+    for tab in tabs():
+        if tab not in first: call('tab_control', tab=tab, action='close')
 # The extension answers with the addresses its script saw (extension.py).
 page, mark = f'{site}/{shell}-extension', f'/{shell}-said?'
 said = lambda: [line.strip().split(mark)[1] for line in open(work + '/asked') if mark in line]
@@ -176,6 +200,36 @@ for tab in tabs():
     if tab not in first: call('tab_control', tab=tab, action='close')
 if not wait(lambda: len(processes()) <= 4, 60): sys.exit(f'{len(processes())} web processes (of {most}) still run after {TABS} tabs were closed')
 print(f'web processes: {most} with {TABS} more tabs, {len(processes())} after they were closed')
+P
+# The windows on the X server, which has no window manager here: those of the
+# root window that a program shows as windows, not as menus or tooltips.
+cat > "$WORK/windows.py" <<'P'
+from ctypes import *
+class Attributes(Structure):
+    _fields_ = [('x', c_int), ('y', c_int), ('width', c_int), ('height', c_int), ('border', c_int), ('depth', c_int), ('visual', c_void_p), ('root', c_ulong), ('kind', c_int),
+        ('bit_gravity', c_int), ('win_gravity', c_int), ('backing_store', c_int), ('planes', c_ulong), ('pixel', c_ulong), ('save_under', c_int), ('colormap', c_ulong),
+        ('map_installed', c_int), ('map_state', c_int), ('all_events', c_long), ('events', c_long), ('do_not_propagate', c_long), ('override_redirect', c_int), ('screen', c_void_p)]
+class Message(Structure):
+    _fields_ = [('type', c_int), ('serial', c_ulong), ('send_event', c_int), ('display', c_void_p), ('window', c_ulong), ('message_type', c_ulong), ('format', c_int), ('data', c_long * 5), ('rest', c_long * 24)]
+X = CDLL('libX11.so.6')
+X.XOpenDisplay.restype = c_void_p; X.XDefaultRootWindow.restype = c_ulong; X.XInternAtom.restype = c_ulong
+handler = CFUNCTYPE(c_int, c_void_p, c_void_p)(lambda display, error: 0)
+X.XSetErrorHandler(handler) # a window may go while it is asked about
+display = c_void_p(X.XOpenDisplay(None))
+if not display: raise SystemExit('no X server')
+def shown():
+    root, parent, children, count, found = c_ulong(), c_ulong(), POINTER(c_ulong)(), c_uint(), []
+    X.XQueryTree(display, c_ulong(X.XDefaultRootWindow(display)), byref(root), byref(parent), byref(children), byref(count))
+    for window in children[:count.value]:
+        about = Attributes()
+        if X.XGetWindowAttributes(display, c_ulong(window), byref(about)) and about.map_state == 2 and not about.override_redirect and about.width > 100 and about.height > 100: found.append(window)
+    if children: X.XFree(children)
+    return found
+def close(window):
+    atom = lambda name: X.XInternAtom(display, name, 0)
+    message = Message(type=33, window=window, message_type=atom(b'WM_PROTOCOLS'), format=32)
+    message.data[0] = atom(b'WM_DELETE_WINDOW')
+    X.XSendEvent(display, c_ulong(window), 0, c_long(0), byref(message)); X.XSync(display, 0)
 P
 # Puts the extension into a profile as if it had been installed. The
 # fingerprint is the engine's (WebExtensionPackageSnapshotHaiku.cpp).
@@ -234,6 +288,7 @@ J
     # Through the launcher, as the packages' desktop file does it.
     [ -z "$INSTALLED" ] || { program="$INSTALLED/bin/summit"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_MEDIA=1; }
     [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_RECORDS=1 SUMMIT_START_TEST_MEDIA=1; }
+    unset SUMMIT_START_TEST_FILES
     if [ $shell = gnome ] && [ -z "$APPIMAGE" ]; then
         export GDK_BACKEND=broadway BROADWAY_DISPLAY=:7
         gtk4-broadwayd :7 >"$WORK/broadway.log" 2>&1 & DISPLAY_PID=$!
@@ -242,6 +297,7 @@ J
         export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb DISPLAY=:7
         Xvfb :7 -screen 0 1280x800x24 -nolisten tcp >"$WORK/xvfb.log" 2>&1 & DISPLAY_PID=$!
         sleep 1
+        [ -z "$INSTALLED$APPIMAGE" ] || export SUMMIT_START_TEST_FILES=1
     fi
     status=0
     dbus-run-session -- bash -c '
@@ -254,7 +310,7 @@ J
         [ $i -lt 240 ] || { echo "the tab did not come back in 120 seconds"; kill -9 $pid; exit 1; }
         echo "the tab came back after $((i / 2)) s"
         sleep 3
-        python3 -I "$1/tabs.py" "$1" "$2" "$3" $pid || { kill -0 $pid 2>/dev/null || echo "ended while tabs opened and closed"; kill -9 $pid; exit 1; }
+        python3 -B "$1/tabs.py" "$1" "$2" "$3" $pid || { kill -0 $pid 2>/dev/null || echo "ended while tabs opened and closed"; kill -9 $pid; exit 1; }
         kill -TERM $pid 2>/dev/null || { wait $pid; echo "ended after the tab came back: status $?"; exit 1; }
         for ((i = 0; i < 120; i++)); do kill -0 $pid 2>/dev/null || break; sleep 0.5; done
         kill -0 $pid 2>/dev/null && { echo "does not end"; kill -9 $pid; exit 1; }
@@ -263,7 +319,7 @@ J
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
-        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }${SUMMIT_START_TEST_MEDIA:+$(grep "^a JPEG XL" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
+        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }${SUMMIT_START_TEST_MEDIA:+$(grep "^a JPEG XL" "$WORK/$shell.log"); }${SUMMIT_START_TEST_FILES:+$(grep "^a click on" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
         tail -40 "$WORK/$shell.log"

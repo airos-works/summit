@@ -3604,6 +3604,8 @@ In both, the interfaces start through the packages' launcher and must show a
 JPEG XL picture and play an HLS film (`start-test-film.ts`). The picture needs
 the libjxl that the engine was built for, the film the launcher's settings: a
 `summit-gnome` or `summit-kde` started directly plays no HLS.
+A click on a file field's own button must open the file dialog there (#1300),
+in KDE and in the AppImage's GNOME interface.
 The test also opens and closes twelve tabs and fails when their web processes
 stay: on GNOME nothing of a closed tab may keep the page's widget, which holds
 the page (GTK's input methods for Wayland and IBus did, #972: they are connected only
