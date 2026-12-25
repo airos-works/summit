@@ -182,9 +182,15 @@ struct DownloadList::Client {
     static void failed(WKDownloadRef key, WKErrorRef error, WKDataRef, const void*)
     {
         if (!shared || shared->stoppedInsecure(key, false)) return;
+        auto* item = shared->find(key);
+        // Before the server answered: the list has to say so, nothing else does.
+        if (!item && !shared->fQuitting && shared->fAsking.contains(key))
+            item = shared->listWithoutAnswer(key, urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(key)).get())).get()));
+        // Its handle can be the last one, inside the engine's call.
+        WKRetain(key);
+        const auto held = adopt(key);
         shared->fAsking.erase(key);
-        if (auto* item = shared->find(key))
-            shared->lost(*item, error);
+        if (item) shared->lost(*item, error);
     }
 };
 
@@ -314,6 +320,29 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
     client.didFinish = Client::finished;
     client.didFailWithError = Client::failed;
     WKDownloadSetClient(download, &client.base);
+}
+
+// One that ended before it had an answer, and so a name and a place.
+DownloadList::Item* DownloadList::listWithoutAnswer(WKDownloadRef key, const std::string& url)
+{
+    const auto asked = fAsking.find(key);
+    if (asked == fAsking.end()) return nullptr;
+    auto made = std::make_unique<Item>();
+    made->id = fNext++;
+    made->isPrivate = asked->second.isPrivate;
+    made->isTor = asked->second.isTor;
+    made->leaves = made->isPrivate && (asked->second.visit ? asked->second.visit->expired() : !windowOpen(made->isTor));
+    made->visit = asked->second.visit;
+    made->secure = asked->second.secure;
+    made->tab = asked->second.tab;
+    made->record.url = made->record.requestURL = url;
+    auto name = url.substr(0, url.find_first_of("?#"));
+    name = name.substr(name.rfind('/') + 1);
+    made->record.filename = DisplayText(name.empty() ? AddressHost(url) : name, 200);
+    auto* item = made.get();
+    fItems.insert(fItems.begin(), std::move(made));
+    while (fItems.size() > kKept && !fItems.back()->active()) fItems.pop_back();
+    return item;
 }
 
 bool DownloadList::mayFollow(WKDownloadRef key)

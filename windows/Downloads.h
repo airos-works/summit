@@ -137,6 +137,7 @@ private:
     void dropPartial(Item&);
     void restore(Item&); // one that an earlier run did not finish
     void reconnect();
+    Item* listWithoutAnswer(WKDownloadRef, const std::string& url); // one that has no place in the list yet
     bool stoppedInsecure(WKDownloadRef, bool answered); // whether a question comes in place of the error
     void askInsecure(uint64_t id);
     void begin(uint64_t id); // again

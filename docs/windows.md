@@ -258,7 +258,8 @@ of the running downloads has come; it moves back and forth while a size is
 not known. The button and Ctrl+J open the list, which also shows by itself
 for five seconds when a download starts or fails. A row has the name, how
 much has come, the speed and the time left, and buttons to pause and cancel it, go on,
-show the file in its folder, try again or take the row off the list. A click on a
+show the file in its folder, try again or take the row off the list. A download that
+ended before its server answered has a row as well, with the reason. A click on a
 finished download opens it. Programs, scripts and other files that can run
 ask first, and so does every file from a Tor window.
 

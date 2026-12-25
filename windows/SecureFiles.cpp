@@ -69,21 +69,7 @@ bool DownloadList::stoppedInsecure(WKDownloadRef key, bool redirected)
     if (fQuitting || !file) return false;
     // Once it has a place it had an answer.
     if (!redirected && file->Failed(item && !item->partial.empty()) != SecureFile::Next::Ask) return false;
-    if (!item) {
-        auto made = std::make_unique<Item>();
-        made->id = fNext++;
-        made->isPrivate = asked->second.isPrivate;
-        made->isTor = asked->second.isTor;
-        made->visit = asked->second.visit;
-        made->leaves = made->visit && made->visit->expired();
-        made->secure = file;
-        made->record.url = made->record.requestURL = file->URL();
-        auto name = file->URL().substr(0, file->URL().find_first_of("?#"));
-        name = name.substr(name.rfind('/') + 1);
-        made->record.filename = DisplayText(name.empty() ? file->AskedHost() : name, 200);
-        item = made.get();
-        fItems.insert(fItems.begin(), std::move(made));
-    }
+    if (!item) item = listWithoutAnswer(key, file->URL());
     WKRetain(key);
     const auto held = adopt(key);
     fAsking.erase(key);
