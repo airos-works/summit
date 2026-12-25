@@ -23,11 +23,12 @@ LEFT_OUT = {
     'smoothstreaming': 'the engine turns it off (WEBKIT_GST_ENABLE_MSS_SUPPORT)',
     'svtav1': 'encodes AV1, as aom does',
     'x265': 'encodes HEVC; GPL',
+    'goom': 'draws music, which the engine does not ask for',
     'multifile': 'of HLS and DASH sinks, which write files',
     'mpegtsmux': 'of HLS sinks, which write files',
     # The name is a word with another meaning there.
     'aes': '', 'alpha': '', 'bayer': '', 'compositor': '', 'gaudieffects': '', 'geometrictransform': '',
-    'interlace': '', 'level': '', 'smooth': '', 'smpte': '', 'speed': '',
+    'interlace': '', 'level': '', 'smooth': '', 'smpte': '', 'soundtouch': '', 'speed': '',
 }
 
 lib, plugins, inspect = sys.argv[1:]
