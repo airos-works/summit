@@ -51,6 +51,9 @@ All on by default:
   (#424-#426; `Profile::ForgetSite()`, whose test fails when `profile.json`
   gains a field not sorted into per-site or not). Saved passwords, bookmarks,
   the reading list and web apps stay. Its open tabs reload.
+- Removing a site's cookies, here or with its data, also ends the requests that
+  go on after their page has closed: those its pages sent, and those another
+  site's closed page sent to it.
 - Clearing site data also removes those salts, sign-ins and tracking
   prevention's records (`B_WEBKIT_DATA_TRACKING_RECORDS`); Clear History
   removes tracking prevention's records (they list the sites visited and
