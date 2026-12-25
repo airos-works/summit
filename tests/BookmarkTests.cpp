@@ -52,6 +52,15 @@ static bool MakeDatabase(const std::string& library, const std::filesystem::path
 
 int main()
 {
+#ifdef __ANDROID__
+    // Java has the encodings there, and this program runs without it.
+    CHECK(!gCharsetConverter);
+    gCharsetConverter = [](const std::string& text, const std::string& charset) -> std::optional<std::string> {
+        if (charset == "ISO-8859-1" && text == "café") return "caf\xe9";
+        if (charset == "windows-1252" && text == "café €5") return "caf\xe9 \x80" "5";
+        return std::nullopt;
+    };
+#endif
     const auto directory = std::filesystem::temp_directory_path() / ("summit-bookmark-tests-" + std::to_string(getpid()));
     std::filesystem::create_directories(directory);
 
