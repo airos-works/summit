@@ -32,7 +32,8 @@ class Recipe(recipe.Recipe):
                'libsoup/0018-upstream-send-no-more-than-asked-for.patch',
                'libsoup/0019-upstream-keep-the-message-while-reading.patch',
                'libsoup/0020-upstream-multipart-a-very-long-boundary.patch',
-               'libsoup/0021-upstream-multipart-less-than-a-boundary.patch']
+               'libsoup/0021-upstream-multipart-less-than-a-boundary.patch',
+               'libsoup/0022-keep-an-uploads-buffer-until-its-read-is-over.patch']
     deps = ['glib', 'glib-networking', 'libpsl', 'nghttp2']
 
     # sqlite ships with the system on macOS and iOS. Android also ships with
