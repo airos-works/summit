@@ -104,6 +104,17 @@ void BrowserWindow::ForgetTabPictures()
 
 // ---- The card of a tab (#713) -------------------------------------------------
 
+// The tab on the screen, clear of the whole strip: its card covers no other
+// tab either.
+BRect BrowserWindow::TabCardAnchor(int64 id) const
+{
+    BRect frame = fTabStrip->TabFrame(id);
+    if (!frame.IsValid()) frame = fTabStrip->Bounds();
+    if (fTabStrip->Vertical()) frame.right = fTabStrip->Bounds().right;
+    else frame.bottom = fTabStrip->Bounds().bottom;
+    return fTabStrip->ConvertToScreen(frame);
+}
+
 void BrowserWindow::ShowTabCard(int64 id, bool focus)
 {
     const auto* tab = FindListedTab(id);
@@ -137,13 +148,8 @@ void BrowserWindow::ShowTabCard(int64 id, bool focus)
         }
     }
     for (const auto& part : state) info.state += (info.state.empty() ? "" : " · ") + part;
-    BRect frame = fTabStrip->TabFrame(id);
-    if (!frame.IsValid()) frame = fTabStrip->Bounds();
     const bool beside = fTabStrip->Vertical();
-    // Clear of the whole strip: the card covers no other tab either.
-    if (beside) frame.right = fTabStrip->Bounds().right;
-    else frame.bottom = fTabStrip->Bounds().bottom;
-    frame = fTabStrip->ConvertToScreen(frame);
+    const BRect frame = TabCardAnchor(id);
     if (!fTabCard) fTabCard = new TabCardWindow(this);
     if (!fTabCard->Lock()) return;
     fTabCard->ShowTab(info, frame, beside, focus && fCardTab != id);
@@ -201,6 +207,8 @@ void BrowserWindow::TabCardTimer(const BMessage& message)
         if (fHoverTab && !buttons && IsActive() && strip.Contains(where) && !fTabStrip->Dragging()) ShowTabCard(fHoverTab, false);
         return;
     }
+    // The tab went elsewhere: scrolled away, unpinned or moved.
+    if (TabCardAnchor(fCardTab) != fCardAnchor) { CloseTabCard(); return; }
     // Over the tab, the card, or on the way from one to the other.
     BRect card;
     if (fTabCard && fTabCard->Lock()) {
@@ -292,7 +300,11 @@ bool BrowserWindow::TabCardMessage(const BMessage& message)
         return true;
     case kTabCardTimer: TabCardTimer(message); return true;
     case kTabCardClosed: CloseTabCard(); return true;
-    case kTabCardRefresh: if (fCardTab) ShowTabCard(fCardTab, fCardFocused); return true;
+    case kTabCardRefresh:
+        // Pinned or unpinned with its own button: the tab went elsewhere.
+        if (fCardTab && !fCardFocused && TabCardAnchor(fCardTab) != fCardAnchor) CloseTabCard();
+        else if (fCardTab) ShowTabCard(fCardTab, fCardFocused);
+        return true;
     case kShowTabCard: {
         CloseTabCard();
         ShowTabCard(message.GetInt64("id", 0) ? message.GetInt64("id", 0) : SelectedTabID(), true);

@@ -1847,6 +1847,7 @@ private:
     void TabPictureTaken(const BMessage& message);
     std::shared_ptr<const BBitmap> TabPicture(const Tab& tab) const;
     void ForgetTabPictures();
+    BRect TabCardAnchor(int64 id) const;
     void ShowTabCard(int64 id, bool focus);
     void CloseTabCard();
     void TabHovered(int64 id);
