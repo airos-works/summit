@@ -56758,14 +56758,14 @@ index 7284c98993dc0ab8f282118aed38bd8b8a159132..13899aefde160d01d2e3c24780b0fb8f
  Navigator includes NavigatorServiceWorker;
  Navigator includes NavigatorShare;
 diff --git a/Source/WebCore/page/NavigatorBase.cpp b/Source/WebCore/page/NavigatorBase.cpp
-index 68a2e9109c61e40fc4831e4823d882bc883f6db1..550a0e6d8990d05d349ad8abab59480cfbd7358c 100644
+index 68a2e9109c61e40fc4831e4823d882bc883f6db1..79c797affde58042fd1c8dc24de7370d9c3e021e 100644
 --- a/Source/WebCore/page/NavigatorBase.cpp
 +++ b/Source/WebCore/page/NavigatorBase.cpp
 @@ -94,8 +94,46 @@ String NavigatorBase::appVersion() const
      return agent.substring(agent.find('/') + 1);
  }
  
-+#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
++#if SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT
 +// The platform a user agent string names (Summit's user agent presets, #123,
 +// its mobile agent, and its own agent, which says "Macintosh; Intel Haiku"
 +// so that sites take it for desktop Safari): the value that browser
@@ -56773,8 +56773,8 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..550a0e6d8990d05d349ad8abab59480c
 +// and workers (#323, #531). Pages that look for "Mac" in either take their
 +// shortcuts from the Command key, which Summit gives them as metaKey on
 +// such pages (frameSeesMacHaiku). Null for a Haiku agent without the Mac
-+// token and anything unrecognised. Summit on Linux too (#472: Blend in, Tor
-+// windows and presets; Control is metaKey there, frameSeesMacSummit).
++// token and anything unrecognised. Summit on Linux and Android too (#472:
++// Blend in, Tor windows, presets and Android's desktop site; Control is metaKey there, frameSeesMacSummit).
 +static String platformForUserAgent(const String& agent)
 +{
 +    if (agent.isEmpty())
@@ -56801,7 +56801,7 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..550a0e6d8990d05d349ad8abab59480c
 +
  String NavigatorBase::platform() const
  {
-+#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
++#if SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT
 +    if (auto platform = platformForUserAgent(userAgent()); !platform.isNull())
 +        return platform;
 +#endif
@@ -56812,7 +56812,7 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..550a0e6d8990d05d349ad8abab59480c
      return WEBCORE_NAVIGATOR_PRODUCT_SUB;
  }
  
-+#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
++#if SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT
 +String NavigatorBase::vendor() const
 +{
 +    // A user agent preset of another browser (#123) reports its vendor, so
@@ -56850,14 +56850,25 @@ index 68a2e9109c61e40fc4831e4823d882bc883f6db1..550a0e6d8990d05d349ad8abab59480c
      // fingerprinting for the minority of machines with large numbers of cores.
      // If machines with more than 8 cores become commonplace, we should bump this number.
 diff --git a/Source/WebCore/page/NavigatorBase.h b/Source/WebCore/page/NavigatorBase.h
-index 01775c21bf82744892be66887d2b362832b6016f..d6d8fce60863819560f95a13803a4b01b512972b 100644
+index 01775c21bf82744892be66887d2b362832b6016f..9c13e81e799fa9a45ba1d0bcef78b41ba57a0c34 100644
 --- a/Source/WebCore/page/NavigatorBase.h
 +++ b/Source/WebCore/page/NavigatorBase.h
-@@ -62,7 +62,12 @@ public:
+@@ -34,6 +34,10 @@
+ #include <wtf/Vector.h>
+ #include <wtf/WeakPtr.h>
+ 
++// navigator.platform and navigator.vendor agree with the user agent. Not yet on
++// Windows: pages told it is a Mac need Control as metaKey there too.
++#define SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT (USE(SUMMIT) && !PLATFORM(WIN))
++
+ namespace WebCore {
+ 
+ class GPU;
+@@ -62,7 +66,12 @@ public:
      static String appCodeName();
      static String product();
      static String productSub();
-+#if USE(SUMMIT) && (OS(HAIKU) || (PLATFORM(WPE) && !OS(ANDROID)))
++#if SUMMIT_NAVIGATOR_FOLLOWS_USER_AGENT
 +    // The vendor the user agent's browser reports (Summit #323).
 +    String vendor() const;
 +#else
@@ -196532,7 +196543,7 @@ index 0000000000000000000000000000000000000000..88b97346b6cd837b94b9019b44f7b74d
 +#endif
 diff --git a/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h b/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..5dbc99ebd09f619f1d520cb01f81e0de868a95cb
+index 0000000000000000000000000000000000000000..e465b7cec6081f6e0c6492e9becc0710dc5a0a89
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitMacModifiersWPE.h
 @@ -0,0 +1,35 @@
@@ -196542,7 +196553,7 @@ index 0000000000000000000000000000000000000000..5dbc99ebd09f619f1d520cb01f81e0de
 +
 +#pragma once
 +
-+#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++#if USE(SUMMIT) && PLATFORM(WPE)
 +
 +#include <WebCore/Document.h>
 +#include <WebCore/FrameLoader.h>
@@ -196550,9 +196561,9 @@ index 0000000000000000000000000000000000000000..5dbc99ebd09f619f1d520cb01f81e0de
 +
 +namespace WebKit {
 +
-+// Summit on Linux, as air/OS's frameSeesMacHaiku (EditingCommandsHaiku.h,
-+// #531): a page whose user agent names a Mac (Blend in, #472, a Tor
-+// window or a Mac user agent preset) is told navigator.platform "MacIntel"
++// Summit on Linux and Android, as air/OS's frameSeesMacHaiku
++// (EditingCommandsHaiku.h, #531): a page whose user agent names a Mac (Blend
++// in, #472, a Tor window, a Mac user agent preset or Android's desktop site) is told navigator.platform "MacIntel"
 +// (NavigatorBase) and takes its shortcuts from metaKey. There the Control
 +// key, which plays Command's part on a PC keyboard, arrives as metaKey and
 +// the Super key as ctrlKey (WebPage::keyEvent); text editing keeps the same
@@ -196570,7 +196581,7 @@ index 0000000000000000000000000000000000000000..5dbc99ebd09f619f1d520cb01f81e0de
 +
 +} // namespace WebKit
 +
-+#endif // USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++#endif // USE(SUMMIT) && PLATFORM(WPE)
 diff --git a/Source/WebKit/Platform/summit/SummitPrintWPE.cpp b/Source/WebKit/Platform/summit/SummitPrintWPE.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..dfcfed47e11d7b86bd650dc260a356e4785c53aa
@@ -349221,7 +349232,7 @@ index 6afc232954c5f3d9e3a49990ca10654026f0cfe9..57e3ef33932c27652bdb5953e823d0c1
  
  }; // namespace WebKit.
 diff --git a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
-index ed7d052722789575e24cdf72389295ea54db8f6b..f38954faee22fdc3d6056486da44fb3e0897900f 100644
+index ed7d052722789575e24cdf72389295ea54db8f6b..3b6f7d0a2b9ba29f4006132211cd0cbc1fb180fb 100644
 --- a/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
 +++ b/Source/WebKit/WebProcess/WebCoreSupport/wpe/WebEditorClientWPE.cpp
 @@ -41,6 +41,18 @@
@@ -349237,7 +349248,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..f38954faee22fdc3d6056486da44fb3e
 +#include <WebCore/Timer.h>
 +#include <WebCore/VisibleSelection.h>
 +#endif
-+#if USE(SUMMIT) && !OS(ANDROID)
++#if USE(SUMMIT)
 +#include "SummitMacModifiersWPE.h"
 +#endif
  
@@ -349250,7 +349261,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..f38954faee22fdc3d6056486da44fb3e
 -    if (event.ctrlKey())
 +    bool control = event.ctrlKey();
 +    bool meta = event.metaKey();
-+#if USE(SUMMIT) && !OS(ANDROID)
++#if USE(SUMMIT)
 +    // A page told it runs on a Mac has Control as metaKey and Super as
 +    // ctrlKey (WebPage::keyEvent): the same physical keys edit text.
 +    if (frameSeesMacSummit(downcast<Node>(event.target())->document().frame()))
@@ -349267,7 +349278,7 @@ index ed7d052722789575e24cdf72389295ea54db8f6b..f38954faee22fdc3d6056486da44fb3e
      // Don't insert anything if a modifier is pressed and it has not been handled yet
      if (platformEvent.controlKey() || platformEvent.altKey())
          return;
-+#if USE(SUMMIT) && !OS(ANDROID)
++#if USE(SUMMIT)
 +    // Nor with Super (metaKey), as other Linux browsers: Super+K types
 +    // nothing. On a page told it runs on a Mac that is Control.
 +    if (platformEvent.metaKey())
@@ -360875,7 +360886,7 @@ index 45fd38bbcb1135e72e04b0ab0352fad62bf91939..369a6a0d7b682c5c860a430cd64bf894
      void didChooseFilesWithDisplayStringAndIcon(const Vector<String>&, const String& displayString, WebCore::Icon*);
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..a05b5379cca7e85988f4daf4e885fdb427e6907b 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014af310f217 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -360933,7 +360944,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..a05b5379cca7e85988f4daf4e885fdb4
 +#if USE(SUMMIT) && PLATFORM(HAIKU)
 +#include "EditingCommandsHaiku.h"
 +#endif
-+#if USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
++#if USE(SUMMIT) && PLATFORM(WPE)
 +#include "SummitMacModifiersWPE.h"
 +#endif
 +
@@ -361403,8 +361414,8 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..a05b5379cca7e85988f4daf4e885fdb4
 +        auto keyboard = keyboardEventRefMoveIn->keyboardData();
 +        keyboardEventRefMoveIn = WebKeyboardEvent::create(WTF::move(data), WTF::move(keyboard));
 +    }
-+#elif USE(SUMMIT) && PLATFORM(WPE) && !OS(ANDROID)
-+    // Linux (#472, as air/OS's #531): a page told it runs on a Mac gets
++#elif USE(SUMMIT) && PLATFORM(WPE)
++    // Linux and Android (#472, as air/OS's #531): a page told it runs on a Mac gets
 +    // Control as metaKey (Command's part) and Super as ctrlKey
 +    // (SummitMacModifiersWPE.h).
 +    if (RefPtr webFrame = WebProcess::singleton().webFrame(frameID); webFrame && frameSeesMacSummit(webFrame->coreLocalFrame())) {
