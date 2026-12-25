@@ -283,8 +283,9 @@ When updating `airos-works/airos-ci`, review the change from the previous
 pin and replace its full commit ID in `.github/workflows/{airos,android,linux,windows,library-watch}.yml`
 together. The reusable air/OS workflow fetches the scripts at its own
 commit. The website jobs and library inventory use the same revision.
-Run `python3 tests/test_build_inputs.py` to check the pins and the mailbox
-format of the Cerbero patches. Generate those patches with `git format-patch`
+`python3 tests/test_build_inputs.py`, also one of the unit tests, checks the
+pins, the mailbox format of the Cerbero patches and that each recipe lists
+every patch in its folder: Cerbero applies only the listed ones. Generate those patches with `git format-patch`
 so both Cerbero's `git am` and the Linux build can apply them.
 
 **Gradle dependencies are verified** (#482): `android/gradle/verification-metadata.xml`

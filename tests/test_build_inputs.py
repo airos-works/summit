@@ -110,6 +110,22 @@ class BuildInputs(unittest.TestCase):
                         self.assertRegex(info, rb"(?m)^" + field + rb": \S")
                     self.assertTrue(subprocess.check_output(["git", "apply", "--numstat", diff], cwd=tmp))
 
+    def test_cerbero_recipes_name_every_patch(self):
+        # Cerbero applies only what the recipe lists, in that order. Linux
+        # takes every libsoup patch in the folder, so a forgotten line is a
+        # fix that Android alone lacks.
+        recipes = ANDROID / "cerbero-recipes"
+        folders = sorted({path.parent for path in recipes.glob("*/*.patch")})
+        self.assertTrue(folders)
+        for folder in folders:
+            with self.subTest(recipe=folder.name):
+                source = (recipes / f"{folder.name}.recipe").read_text()
+                source = re.sub(r"(?m)^\s*#.*$", "", source)
+                listed = re.findall(r"['\"]" + re.escape(folder.name) + r"/([^/'\"]+\.patch)['\"]", source)
+                ours = sorted(path.name for path in folder.glob("*.patch"))
+                # The others are Cerbero's own, from its folder of that name.
+                self.assertEqual([name for name in listed if name in ours], ours)
+
 
 if __name__ == "__main__":
     unittest.main()

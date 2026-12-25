@@ -147,6 +147,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME summit_android_network COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_android_network.py)
     add_test(NAME summit_airos_build_list COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_airos_build_list.py)
     add_test(NAME summit_own_requests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_requests.py)
+    # It runs the Android build script, which is for Linux.
+    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME summit_build_inputs COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/test_build_inputs.py)
+    endif()
     # The texts in messages are marked (src/core/LogText.h).
     add_test(NAME summit_log_names COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_log_names.py)
 endif()
