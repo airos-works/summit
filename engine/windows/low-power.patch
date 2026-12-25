@@ -1,0 +1,15 @@
+--- a/Source/WebKit/UIProcess/API/C/WKPage.cpp
++++ b/Source/WebKit/UIProcess/API/C/WKPage.cpp
+@@ -3946,3 +3946,12 @@
+     });
+ }
+ #endif
++
++#if USE(SUMMIT) && PLATFORM(WIN)
++// Energy Saver: every page draws and wakes less often, as on the other
++// platforms (WebProcess::setLowPowerModeSummit).
++extern "C" WK_EXPORT void WKSummitSetLowPowerMode(bool enabled)
++{
++    WebProcessProxy::setLowPowerModeSummit(enabled);
++}
++#endif

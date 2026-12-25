@@ -1,0 +1,24 @@
+--- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
++++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
+@@ -923,7 +923,20 @@
+         // Credentials in the proxy's address would win over these.
+         curl_easy_setopt(handle, CURLOPT_PROXY, makeUTF8CString(makeString(proxyURL.protocol(), "://"_s, proxyURL.host(), ':', proxyURL.port().value_or(9))).legacyCStringPointer());
+         curl_easy_setopt(handle, CURLOPT_PROXYUSERNAME, makeUTF8CString(name).legacyCStringPointer());
+-        curl_easy_setopt(handle, CURLOPT_PROXYPASSWORD, makeUTF8CString(proxy.password()).legacyCStringPointer());
++        // "SECRET,site=2,other=1": a site whose circuits were changed by hand
++        // (New Tor Connection for This Site) has another password.
++        const String& password = proxy.password();
++        const auto secretEnd = password.find(',');
++        String secret = secretEnd == notFound ? password : password.left(secretEnd);
++        if (secretEnd != notFound) {
++            const auto key = makeString(',', name, '=');
++            if (const auto found = password.find(key); found != notFound) {
++                const auto start = found + key.length();
++                const auto end = password.find(',', start);
++                secret = makeString(secret, '-', StringView(password).substring(start, end == notFound ? password.length() - start : end - start));
++            }
++        }
++        curl_easy_setopt(handle, CURLOPT_PROXYPASSWORD, makeUTF8CString(secret).legacyCStringPointer());
+         curl_easy_setopt(handle, CURLOPT_SSL_SESSIONID_CACHE, 0L);
+     }
+ #endif
