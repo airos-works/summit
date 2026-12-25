@@ -54,6 +54,11 @@ namespace fs = std::filesystem;
 // firstProfile: the one they were of.
 void tidyEngineFolders(const fs::path& localAppData, const fs::path& data, bool firstProfile);
 
+// Whether pages get noise in place of what a drawing looks like (#949). Not
+// yet: no text of Summit for Windows may promise it, and the Tor page says so.
+// Goes, with what it chooses between, once the engine does it.
+inline constexpr bool kFingerprintingProtection = false;
+
 template<typename T> struct Release {
     void operator()(T ref) const { WKRelease(ref); }
 };

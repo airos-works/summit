@@ -11,6 +11,8 @@ each site and each session, or the same on every Summit install.
 It is Brave's approach for read-back (#322) and Safari's for the plain values
 (#323), built on WebKit's own advanced privacy protections.
 
+Summit for Windows does not have it yet (#949).
+
 ## What the user sees
 
 - **Preferences › Privacy › Fingerprinting**: *Protect against fingerprinting*

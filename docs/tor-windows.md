@@ -443,7 +443,9 @@ Tor window) and **Bridges** (none, or Tor Browser's built-in obfs4,
 Snowflake or meek). New tabs show the Tor page: tor's progress, the
 connection (the public Tor network or the bridges), the address that waits
 for tor, tor's error and "Press Ctrl+R to try again" when it failed, and
-that Summit isn't Tor Browser. Searches go to DuckDuckGo's onion service.
+that Summit isn't Tor Browser. Until fingerprinting protection works on
+Windows (#949), it also says that sites can still recognise the computer by
+how it draws. Searches go to DuckDuckGo's onion service.
 An onion address typed in another window offers to open it in a Tor
 window; Tor windows open it, as http when no scheme was given.
 An http address of any other site loads over https in a Tor window (#343),

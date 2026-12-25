@@ -8,7 +8,7 @@ finished, Summit makes none of them.
 ## What the user sees
 
 - **Welcome.** What the defaults are (trackers and ads from other sites
-  blocked, fingerprinting noise, DuckDuckGo search, a few connections of
+  blocked, fingerprinting noise (not on Windows yet, #949), DuckDuckGo search, a few connections of
   Summit's own, none made yet) and two buttons: **Use Recommended Settings**
   keeps exactly today's defaults and closes the sheet; **Customise…** goes
   through four pages with **Back** and **Next**, and **Done** on the last.

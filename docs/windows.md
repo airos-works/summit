@@ -645,6 +645,7 @@ has it.
 
 Not on Windows, because the engine's Windows port does not enforce it yet: secure DNS, fingerprinting protection,
 containers and more than one profile.
+The first setup and the Tor page say nothing else: `kFingerprintingProtection` in `windows/Browser.h` chooses their texts.
 
 ### HTTPS only and Global Privacy Control (#949)
 

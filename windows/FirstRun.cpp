@@ -29,6 +29,15 @@ bool isDefaultBrowser()
     return SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, L"https", L"open", name, &size)) && !_wcsicmp(name, L"SummitHTML");
 }
 
+std::string_view blurb(const firstrun::Level& level)
+{
+    if constexpr (!kFingerprintingProtection) {
+        if (level.id == "standard") return "Blocks trackers and ads from other sites and hides cookie notices. Recommended.";
+        if (level.id == "off") return "No blocking. Pages load everything they ask for.";
+    }
+    return level.blurb;
+}
+
 class SetupDialog final : public PanelDialog {
 public:
     enum class Kind { First, Again, Connections };
@@ -63,7 +72,8 @@ private:
         const bool first = kind == Kind::First;
         if (kind != Kind::Connections) {
             SendMessageW(on(Welcome, add(L"STATIC", first ? L"Welcome to Summit" : L"Set up Summit", SS_NOPREFIX, Title)), WM_SETFONT, reinterpret_cast<WPARAM>(bold), FALSE);
-            on(Welcome, add(L"STATIC", L"Summit is set up to protect your privacy: it blocks trackers and ads from other sites, adds noise to fingerprinting and searches with DuckDuckGo. "
+            on(Welcome, add(L"STATIC", L"Summit is set up to protect your privacy: it blocks trackers and ads from other sites"
+                + std::wstring(kFingerprintingProtection ? L", adds noise to fingerprinting" : L"") + L" and searches with DuckDuckGo. "
                 L"It makes a few connections of its own (updates, filter lists, safety lists)" + std::wstring(first ? L"; none is made before you choose here." : L"."), SS_NOPREFIX, Intro));
             on(Welcome, add(L"STATIC", first
                 ? L"Use recommended settings keeps exactly these defaults. Customise lets you choose the connections, the search engine, the protection level, importing, passwords and the default browser. "
@@ -79,9 +89,9 @@ private:
             lead(Search, L"Search engine", L"For what you type in the address field that is not an address.");
             for (int n = 0; n < int(engines.size()); ++n)
                 radio(Search, Engine + n, engines[n].second, std::string(firstrun::EngineBlurb(engines[n].first)), EngineText + n, !n, engines[n].first == choices.searchEngine);
-            lead(Protection, L"Protection", L"Against trackers, ads and fingerprinting, on every site.");
+            lead(Protection, L"Protection", kFingerprintingProtection ? L"Against trackers, ads and fingerprinting, on every site." : L"Against trackers and ads, on every site.");
             for (int n = 0; const auto& level : firstrun::Levels()) {
-                radio(Protection, Level + n, std::string(level.label), std::string(level.blurb), LevelText + n, !n, level.id == choices.contentBlocking);
+                radio(Protection, Level + n, std::string(level.label), std::string(blurb(level)), LevelText + n, !n, level.id == choices.contentBlocking);
                 ++n;
             }
             lead(Rest, L"Bookmarks, passwords and links", L"What you have in another browser, who keeps your passwords, and where links from other programs open.");
