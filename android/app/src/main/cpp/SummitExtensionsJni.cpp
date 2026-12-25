@@ -4,6 +4,7 @@
 // methods) and the shared catalog of installed extensions (core/ExtensionCatalog,
 // as air/OS's Summit keeps it). Kotlin: works.airos.summit.extensions.ExtensionsNative.
 #include "AppNetwork.h"
+#include "core/BlockingRules.h"
 #include "core/ExtensionCatalog.h"
 #include "core/ExtensionIdentity.h"
 #include "core/ExtensionManagement.h"
@@ -169,6 +170,37 @@ void* EngineSymbol(const char* name)
 SUMMIT_EXT_JNI(jstring, startupURL)(JNIEnv* env, jclass, jstring manifest)
 {
     return ToJava(env, summit::ExtensionStartupURL(json::parse(ToString(env, manifest), nullptr, false)));
+}
+
+// core/BlockingRules.h: rules that the engine still compiles (#1072, #1213).
+static std::vector<std::string> Strings(JNIEnv* env, jstring list)
+{
+    std::vector<std::string> result;
+    if (const auto items = json::parse(ToString(env, list), nullptr, false); items.is_array())
+        for (const auto& item : items)
+            if (item.is_string())
+                result.push_back(item.get<std::string>());
+    return result;
+}
+
+SUMMIT_EXT_JNI(jboolean, mayHaveBlockingRules)(JNIEnv* env, jclass, jstring permissions)
+{
+    return summit::MayHaveBlockingRules(Strings(env, permissions));
+}
+
+SUMMIT_EXT_JNI(jstring, blockingSoonText)(JNIEnv* env, jclass, jstring names)
+{
+    return ToJava(env, summit::BlockingSoonText(Strings(env, names)));
+}
+
+SUMMIT_EXT_JNI(jlong, blockingRulesWait)(JNIEnv*, jclass)
+{
+    return summit::kRulesWaitMs;
+}
+
+SUMMIT_EXT_JNI(jlong, blockingNoticeAfter)(JNIEnv*, jclass)
+{
+    return summit::kBlockingNoticeAfterMs;
 }
 
 // Whether a tab at url shows the page an extension sets for the start: it, or another one of its site.

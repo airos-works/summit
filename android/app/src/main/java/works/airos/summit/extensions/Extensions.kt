@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -42,6 +43,10 @@ object ExtensionsNative {
   @JvmStatic external fun packageOf(identifier: String): String
   @JvmStatic external fun removePackage(pkg: String): String
   @JvmStatic external fun startupURL(manifest: String): String
+  @JvmStatic external fun mayHaveBlockingRules(permissions: String): Boolean
+  @JvmStatic external fun blockingSoonText(names: String): String
+  @JvmStatic external fun blockingRulesWait(): Long
+  @JvmStatic external fun blockingNoticeAfter(): Long
   @JvmStatic external fun isStartupPage(url: String, startupURL: String): Boolean
   @JvmStatic external fun mayOverrideStartup(): Boolean
   @JvmStatic external fun updateSearchProvider(identifier: String, manifest: String, baseURL: String): String
@@ -119,6 +124,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
     private val DOWNLOAD_CANCEL = fourCharCode("wxdc")
     private val PROXY_CHANGED = fourCharCode("wxpx")
     private val PRIVACY_CHANGED = fourCharCode("wxpv")
+    /** The engine keeps an extension's compiled blocking rules between starts: a list, and what describes it (#1072). */
+    private const val KEPT_RULES = "DeclarativeNetRequestContentRuleList.data."
+    private const val RULES_LOOK_MS = 50L
     private const val STARTUP_LOADS_AT_ONCE = 4
     private val everySite = setOf("<all_urls>", "*://*/*", "http://*/*", "https://*/*")
     // Regular and private tab lists have separate window IDs. Each popup has its own ID.
@@ -310,7 +318,13 @@ class Extensions(private val context: Context, private val browser: Browser) {
     // The bookmarks as they are now; their later changes are reported.
     SummitCore.bookmarkChanges()
     // One turned off (management.setEnabled) stays installed and unloaded.
-    startupQueue.addAll(installed.filter { it.enabled })
+    val enabled = installed.filter { it.enabled }
+    // One installed before Summit noted permissions: by the rules kept from the last run.
+    for (extension in enabled) expectRules(extension, File(storage, extension.identifier).list().orEmpty().any {
+      it.startsWith(KEPT_RULES) && it.endsWith(".json")
+    })
+    // Those that block first: the first pages wait for them.
+    startupQueue.addAll(enabled.sortedBy { it.identifier !in rulesPending })
     loadNextAtStartup()
     handler.postDelayed(updateTick, SummitCore.updateCheckDelaySeconds(true) * 1000L)
   }
@@ -441,6 +455,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
         it.loaded = true
         it.baseURL = reply.string("base_url")
         reportActionPlacement(identifier)
+        expectRules(it)
         it.startupURL = p.startupURL
         val requested = ExtensionsNative.updateSearchProvider(identifier, p.details.string("manifest_json"), it.baseURL)
         if (requested.isNotEmpty()) {
@@ -476,6 +491,51 @@ class Extensions(private val context: Context, private val browser: Browser) {
    */
   private val startupQueue = ArrayDeque<Installed>()
   private var startupLoading = 0
+
+  // Extensions that may block, until their rules work: since when. The engine compiles a list it has not kept, as
+  // after an update of Summit, which can take minutes (core/BlockingRules.h).
+  private val rulesPending = LinkedHashMap<String, Long>()
+  private var rulesLooked = false
+  private val startedAt = SystemClock.uptimeMillis()
+
+  private fun expectRules(extension: Installed, kept: Boolean = false) {
+    if (!kept && !ExtensionsNative.mayHaveBlockingRules((extension.entry.optJSONArray("permissions") ?: JSONArray()).toString())) return
+    rulesPending[extension.identifier] = SystemClock.uptimeMillis()
+    if (rulesLooked) return
+    rulesLooked = true
+    handler.postDelayed(::lookForRules, RULES_LOOK_MS)
+  }
+
+  private fun checkRules() {
+    rulesPending.keys.removeAll { identifier ->
+      val extension = installed.firstOrNull { it.identifier == identifier }
+      if (extension == null || !extension.enabled || extension.error != null) return@removeAll true
+      val answer = call(JSONObject().put("op", "rulesInForce").put("extension", identifier))
+      // An older engine does not know the question.
+      (answer.optBoolean("rulesInForce") || answer.has("error")).also {
+        if (it) Log.i(TAG, "an extension's rules work after ${SystemClock.uptimeMillis() - rulesPending.getValue(identifier)} ms")
+      }
+    }
+  }
+
+  /** The first pages of a start wait for the extensions' blocking rules, for a few seconds at most (#1072). */
+  fun rulesAwaited(privateTab: Boolean): Boolean {
+    if (rulesPending.isEmpty() || SystemClock.uptimeMillis() - startedAt >= ExtensionsNative.blockingRulesWait()) return false
+    checkRules()
+    return rulesPending.keys.any { identifier -> !privateTab || installed.any { it.identifier == identifier && it.allowPrivateBrowsing } }
+  }
+
+  private fun lookForRules() {
+    checkRules()
+    val late = rulesPending.filterValues { SystemClock.uptimeMillis() - it >= ExtensionsNative.blockingNoticeAfter() }.keys
+      .mapNotNull { identifier -> installed.firstOrNull { it.identifier == identifier } }
+    fun text(list: List<Installed>) = ExtensionsNative.blockingSoonText(JSONArray(list.map { it.name }).toString())
+    browser.blockingNotice = text(late) to text(late.filter { it.allowPrivateBrowsing })
+    browser.loadWaiting()
+    rulesLooked = rulesPending.isNotEmpty()
+    val starting = SystemClock.uptimeMillis() - startedAt < ExtensionsNative.blockingRulesWait()
+    if (rulesLooked) handler.postDelayed(::lookForRules, if (starting) RULES_LOOK_MS else 500)
+  }
 
   private var openAtStartup: ((String) -> Unit)? = null
 
@@ -1564,6 +1624,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
                 it.loaded = true
                 it.baseURL = loaded.string("base_url")
                 reportActionPlacement(it.identifier)
+                expectRules(it)
                 it.startupURL = startupURL
                 ExtensionsNative.updateSearchProvider(it.identifier, reply.string("manifest_json"), it.baseURL)
                 reportExtensionChange("installed", it)
@@ -1601,7 +1662,10 @@ class Extensions(private val context: Context, private val browser: Browser) {
     if (enabled) {
       extension.error = null
       loadInstalled(extension) {
-        if (extension.loaded) reportExtensionChange("enabled", extension)
+        if (extension.loaded) {
+          expectRules(extension)
+          reportExtensionChange("enabled", extension)
+        }
         done(extension.loaded)
       }
     } else {

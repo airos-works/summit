@@ -983,6 +983,10 @@ class Browser private constructor(private val appContext: Context) {
    */
   class BarMessage(val text: String, val action: String? = null, val download: Downloads.Item? = null, val run: () -> Unit = {})
 
+  /** An extension's blocking does not work yet (#1213): what ordinary and what private tabs say, while it lasts. */
+  var blockingNotice by mutableStateOf("" to "")
+    internal set
+
   var barMessage by mutableStateOf<BarMessage?>(null)
     private set
   private var undoMessage: BarMessage? = null
@@ -1503,7 +1507,7 @@ class Browser private constructor(private val appContext: Context) {
     configure(tab, page)
     energySaver.start()
     if (waitsToLoad(tab)) {
-      Log.i(TAG, "tab ${tab.id} waits for the last run's data to go, or for an extension's proxy")
+      Log.i(TAG, "tab ${tab.id} waits for the last run's data to go, or for an extension's proxy or rules")
       waiting += tab
       if (waitingSaid || extensions.proxyOverdue) sayWaiting(tab)
     } else firstLoad(tab, page)
@@ -1513,11 +1517,12 @@ class Browser private constructor(private val appContext: Context) {
   /** The tab's page has not asked for anything yet. */
   internal fun holdsBack(tab: Tab) = tab in waiting
 
-  private fun waitsToLoad(tab: Tab) = !tab.tor && (privacy.clearing && !tab.private || extensions.proxyAwaited(tab.private))
+  private fun waitsToLoad(tab: Tab) = !tab.tor && (privacy.clearing && !tab.private || extensions.proxyAwaited(tab.private) ||
+    tab.url.startsWith("http") && extensions.rulesAwaited(tab.private))
 
   /**
    * Tabs with a page that loads once what the last run was to clear is gone (#819), and the proxy that an
-   * extension had set is there again.
+   * extension had set is there again; for an extension's blocking rules a few seconds at most (#1072).
    */
   private val waiting = LinkedHashSet<Tab>()
 
