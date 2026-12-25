@@ -1639,6 +1639,12 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
         fContainerMenu = new BMenu("New Container Tab");
         file->AddItem(fContainerMenu);
     }
+    // Only main windows show live folders (#737).
+    if (fWebApp.empty()) {
+        auto* liveFolder = new BMenuItem("New Live Folder…", new BMessage(kNewLiveFolder));
+        liveFolder->SetEnabled(!fPrivate && !fPopup);
+        file->AddItem(liveFolder);
+    }
 #endif
     AddItem(file, "Open File…", kOpenFile, 'O');
 #if SUMMIT_MODERN_WEBKIT
@@ -1684,6 +1690,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     // First-run setup again (#647).
     AddItem(file, "Run Setup Again…", kShowFirstRun);
 #endif
+    file->AddSeparatorItem();
     AddItem(file, "Quit", B_QUIT_REQUESTED, 'Q');
     // Quit ends the application, with every window.
     file->FindItem(B_QUIT_REQUESTED)->SetTarget(be_app);
@@ -1714,6 +1721,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     edit->AddSeparatorItem();
     AddItem(edit, "Find in Page…", kFind, 'F');
     AddItem(edit, "Find Next", kFindNext, 'G');
+    AddItem(edit, "Find Previous", kFindPrevious, 'G', B_SHIFT_KEY);
 #if SUMMIT_MODERN_WEBKIT
     AddItem(edit, "Find and Replace…", kFindReplace, 'F', B_SHIFT_KEY | B_OPTION_KEY);
     AddItem(edit, "Use Selection for Find", kFindSelection, 'E');
@@ -1732,6 +1740,9 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
 #endif
     AddItem(edit, "Preferences…", kShowPreferences, ',');
     menu->AddItem(edit);
+    // In View: what the window shows, the page's loading, zoom, what the
+    // page looks like and plays; aids and developer tools in menus of their
+    // own (#1049).
     auto* view = new BMenu("View");
     fBookmarksBarItem = new BMenuItem("Hide Bookmarks Bar", new BMessage(kToggleBookmarksBar), 'B', B_SHIFT_KEY);
     view->AddItem(fBookmarksBarItem);
@@ -1740,13 +1751,21 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     fCollapseTabsItem = new BMenuItem("Collapse Sidebar", new BMessage(kCollapseVerticalTabs), 'B', B_OPTION_KEY);
     view->AddItem(fVerticalTabsItem);
     view->AddItem(fCollapseTabsItem);
-    // Only main windows show live folders (#737).
-    auto* liveFolder = new BMenuItem("New Live Folder…", new BMessage(kNewLiveFolder));
-    liveFolder->SetEnabled(!fPrivate && !fPopup && fWebApp.empty());
-    view->AddItem(liveFolder);
     // Spaces (#629): filled by RefreshSpacesMenu.
     fSpacesMenu = new BMenu("Spaces");
     view->AddItem(fSpacesMenu);
+    // Extensions' sidebars (Firefox's sidebar_action), listed when opened.
+    if (!fPrivate && !fPopup) view->AddItem(new SidebarMenu(fShared, [this] { return fSidebarExtension; },
+        [this](const std::string& extension) -> std::shared_ptr<const BBitmap> {
+            // The menu opens with the window locked.
+            auto found = fSidebarIcons.find(extension);
+            if (found == fSidebarIcons.end() || found->second.size() != 16 * 16 * 4) return nullptr;
+            auto bitmap = std::make_shared<BBitmap>(BRect(0, 0, 15, 15), B_RGBA32);
+            if (bitmap->InitCheck() != B_OK) return nullptr;
+            for (int row = 0; row < 16; ++row)
+                std::memcpy(static_cast<uint8*>(bitmap->Bits()) + row * bitmap->BytesPerRow(), found->second.data() + row * 64, 64);
+            return bitmap;
+        }));
     // #630: Command-Shift-S is Save as PDF; Command-Shift-F as in Orion.
     fCompactItem = new BMenuItem("Compact Mode", new BMessage(kToggleCompactMode), 'S', B_SHIFT_KEY | B_OPTION_KEY);
     fFocusItem = new BMenuItem("Focus Mode", new BMessage(kToggleFocusMode), 'F', B_SHIFT_KEY);
@@ -1768,6 +1787,21 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     AddShortcut('+', B_SHIFT_KEY, new BMessage(kZoomIn));
     AddShortcut('=', 0, new BMessage(kZoomIn));
 #if SUMMIT_MODERN_WEBKIT
+    view->AddSeparatorItem();
+    view->AddItem(fDarkPagesItem = new BMenuItem("Dark Pages", new BMessage(kToggleDarkPages)));
+    view->AddItem(fDarkSiteItem = new BMenuItem("Dark Page on This Site", new BMessage(kToggleDarkSite)));
+    // This site's look (#637).
+    if (!fPopup) view->AddItem(new BMenuItem("Page Tweaks…", new BMessage(kTogglePageTweaks)));
+    auto* translation = new BMessage(kTranslatePage);
+    translation->AddBool("offer", true);
+    view->AddItem(new BMenuItem("Translate Page…", translation));
+    view->AddItem(new BMenuItem("Translate Text…", new BMessage(kShowTranslateWindow)));
+    view->AddSeparatorItem();
+    AddItem(view, "Media Controls", kMediaMenu);
+    AddItem(view, "Picture in Picture", kPictureInPicture, 'P', B_SHIFT_KEY);
+    view->AddItem(fAutoPipItem = new BMenuItem("Automatic Picture in Picture on This Site", new BMessage(kToggleAutoPip)));
+    view->AddSeparatorItem();
+    auto* aids = new BMenu("Accessibility");
     // F7, as in Firefox and Chrome; a menu shortcut cannot be a function key.
     fCaretBrowsingItem = new BMenuItem("Caret Browsing (F7)", new BMessage(kToggleCaretBrowsing));
     fAids = ReadAccessibilityAids(*fShared, fPrivate);
@@ -1775,52 +1809,30 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
     ReadLookPreferences();
     fAppliedTweaks = WantedPageTweaks();
     fCaretBrowsingItem->SetMarked(fAids.caretBrowsing);
-    view->AddItem(fCaretBrowsingItem);
+    aids->AddItem(fCaretBrowsingItem);
     // Pages' prefers-reduced-motion and prefers-contrast media queries.
     fReducedMotionItem = new BMenuItem("Reduce Motion", new BMessage(kToggleReducedMotion));
     fReducedMotionItem->SetMarked(fAids.reduceMotion);
-    view->AddItem(fReducedMotionItem);
+    aids->AddItem(fReducedMotionItem);
     fIncreasedContrastItem = new BMenuItem("Increase Contrast", new BMessage(kToggleIncreasedContrast));
     fIncreasedContrastItem->SetMarked(fAids.increaseContrast);
-    view->AddItem(fIncreasedContrastItem);
+    aids->AddItem(fIncreasedContrastItem);
     fOverrideColorsItem = new BMenuItem("Override Page Colours", new BMessage(kToggleOverrideColors));
     fOverrideColorsItem->SetMarked(fAids.overrideColors);
-    view->AddItem(fOverrideColorsItem);
-    // This site's look (#637).
-    if (!fPopup) view->AddItem(new BMenuItem("Page Tweaks…", new BMessage(kTogglePageTweaks)));
-    view->AddSeparatorItem();
-    // Extensions' sidebars (Firefox's sidebar_action), listed when opened.
-    if (!fPrivate && !fPopup) view->AddItem(new SidebarMenu(fShared, [this] { return fSidebarExtension; },
-        [this](const std::string& extension) -> std::shared_ptr<const BBitmap> {
-            // The menu opens with the window locked.
-            auto found = fSidebarIcons.find(extension);
-            if (found == fSidebarIcons.end() || found->second.size() != 16 * 16 * 4) return nullptr;
-            auto bitmap = std::make_shared<BBitmap>(BRect(0, 0, 15, 15), B_RGBA32);
-            if (bitmap->InitCheck() != B_OK) return nullptr;
-            for (int row = 0; row < 16; ++row)
-                std::memcpy(static_cast<uint8*>(bitmap->Bits()) + row * bitmap->BytesPerRow(), found->second.data() + row * 64, 64);
-            return bitmap;
-        }));
-    AddItem(view, "View Page Source", kViewPageSource, 'U');
-    AddItem(view, "Media Controls", kMediaMenu);
-    AddItem(view, "Picture in Picture", kPictureInPicture, 'P', B_SHIFT_KEY);
-    view->AddItem(fAutoPipItem = new BMenuItem("Automatic Picture in Picture on This Site", new BMessage(kToggleAutoPip)));
-    view->AddItem(fDarkPagesItem = new BMenuItem("Dark Pages", new BMessage(kToggleDarkPages)));
-    view->AddItem(fDarkSiteItem = new BMenuItem("Dark Page on This Site", new BMessage(kToggleDarkSite)));
-    auto* translation = new BMessage(kTranslatePage);
-    translation->AddBool("offer", true);
-    view->AddItem(new BMenuItem("Translate Page…", translation));
-    view->AddItem(new BMenuItem("Translate Text…", new BMessage(kShowTranslateWindow)));
-    view->AddSeparatorItem();
-    AddItem(view, "Developer Tools", kShowDeveloperTools, 'I', B_SHIFT_KEY);
+    aids->AddItem(fOverrideColorsItem);
+    view->AddItem(aids);
+    auto* developer = new BMenu("Developer");
+    AddItem(developer, "View Page Source", kViewPageSource, 'U');
+    AddItem(developer, "Developer Tools", kShowDeveloperTools, 'I', B_SHIFT_KEY);
     auto* pick = new BMessage(kShowDeveloperTools);
     pick->AddString("panel", "elements");
     pick->AddBool("pick", true);
-    view->AddItem(new BMenuItem("Select Element in Page", pick, 'C', B_SHIFT_KEY));
+    developer->AddItem(new BMenuItem("Select Element in Page", pick, 'C', B_SHIFT_KEY));
     // Safari's Command-Option-R is the screen reader's (#1099); Command-Shift-M is Chrome's and Firefox's.
     fResponsiveItem = new BMenuItem("Enter Responsive Design Mode", new BMessage(kResponsiveDesign), 'R', B_SHIFT_KEY | B_OPTION_KEY);
-    view->AddItem(fResponsiveItem);
+    developer->AddItem(fResponsiveItem);
     AddShortcut('M', B_SHIFT_KEY, new BMessage(kResponsiveDesign));
+    view->AddItem(developer);
 #endif
     menu->AddItem(view);
     fHistoryMenu = new BMenu("History");

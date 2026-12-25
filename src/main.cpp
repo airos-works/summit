@@ -842,6 +842,7 @@ public:
                             auto* answer = new BMessage('srDf');
                             answer->AddString("search_engine", engine.id.c_str());
                             answer->AddString("template", engine.urlTemplate.c_str());
+                            prompt->SetShortcut(0, B_ESCAPE);
                             prompt->Go(new BInvoker(answer, this));
                             break;
                         }
@@ -7278,6 +7279,7 @@ private:
             if (fShared->Save(error)) break;
             auto* alert = new BAlert("Summit", ("Summit could not save your latest changes: " + error
                 + ".\n\nIf you quit now, they are lost.").c_str(), "Quit", "Try Again", nullptr, B_WIDTH_AS_USUAL, B_WARNING_ALERT);
+            alert->SetShortcut(1, B_ESCAPE);
             if (alert->Go() == 0) break;
         }
         fSavingNotice.clear();

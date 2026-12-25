@@ -2,7 +2,7 @@
 
 ## Caret browsing
 
-View › Caret Browsing, or F7 (as in Firefox and Chrome), puts a movable caret
+View › Accessibility › Caret Browsing, or F7 (as in Firefox and Chrome), puts a movable caret
 in page text: the arrow keys move it, Shift-arrows select, and links and form
 fields under it can be activated. The setting is shared by every window and
 saved in the profile (`caretBrowsing`), and Preferences › Browsing ›
@@ -26,13 +26,13 @@ none), which sets WebKit's `MinimumFontSize`.
 
 Saved settings verified on the X399 (25 Oct, pf118 build): a smallest text
 size of 14 sent as Preferences sends it raised a 6 px paragraph to 14 px at
-once; View › Reduce Motion matched `prefers-reduced-motion: reduce`; after
+once; View › Accessibility › Reduce Motion matched `prefers-reduced-motion: reduce`; after
 quitting, `profile.json` held both, and on restart the page had them again.
 
 ## Reduce Motion and Increase Contrast
 
-View › Reduce Motion makes pages match `prefers-reduced-motion: reduce`, and
-View › Increase Contrast `prefers-contrast: more`, so sites that offer calmer
+View › Accessibility › Reduce Motion makes pages match `prefers-reduced-motion: reduce`, and
+View › Accessibility › Increase Contrast `prefers-contrast: more`, so sites that offer calmer
 or higher-contrast styles use them. Like caret browsing they are shared by
 every window, are saved in the profile (`reduceMotion`, `increaseContrast`)
 and reach new tabs when they are made; Preferences › Browsing ›
@@ -155,7 +155,7 @@ live-region messages.
 
 ## Override Page Colours
 
-View › Override Page Colours (also in Preferences › Browsing ›
+View › Accessibility › Override Page Colours (also in Preferences › Browsing ›
 Accessibility, saved as `overrideColors`) draws every page in the
 browser's high-contrast colours, as Firefox's "Override the colours
 specified by the page" does: light text on black, links yellow and visited

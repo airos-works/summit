@@ -9,7 +9,7 @@ the answer and the schedule. The front end makes the request and draws the
 rows. `tests/LiveFoldersTests.cpp` covers the core.
 
 On air/OS the folders are below the vertical tabs (`src/ui/LiveFoldersView`):
-**View › New Live Folder…** adds one and turns the vertical tabs on. A click
+**File › New Live Folder…** adds one and turns the vertical tabs on. A click
 opens a row's page or goes to its tab; the right-click menu refreshes, edits
 and removes a folder. The collapsed sidebar and private windows show none.
 

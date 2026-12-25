@@ -11,7 +11,7 @@ part of it (see [Not done](#not-done)).
 
 ## What the user sees
 
-**View › Developer Tools** (Shift+Alt+I, or *Developer Tools* at the end of a
+**View › Developer › Developer Tools** (Shift+Alt+I, or *Developer Tools* at the end of a
 page's context menu) opens a window for the current tab, titled with the
 page's title. Each tab has its own; the command brings an open one forward.
 The window closes with its tab. Its tabs are **Elements** (shown first, as in
@@ -39,9 +39,10 @@ action: `dock on|right|off`; the state has `docked`, `hidden` and `frame`.
 
 ### Responsive Design Mode
 
-**Responsive Design Mode** (the tools' button, **View › Enter Responsive
-Design Mode**, Shift+Option+Alt+R (Safari's Command-Option-R is the system's screen
-reader's), or Shift+Alt+M as in Chrome and Firefox; #155) shows the selected tab's page at a device's size
+**Responsive Design Mode** (the tools' button, **View › Developer › Enter
+Responsive Design Mode**, Shift+Option+Alt+R (Safari's Command-Option-R is the
+system's screen reader's), or Shift+Alt+M as in Chrome and Firefox; #155)
+shows the selected tab's page at a device's size
 inside the window, centred over a grey background, with a bar above it:
 **Device** (iPhone 15 393×852, iPad 820×1180, Pixel 8 412×915, Desktop
 1280×800, Custom), the width and height in CSS pixels (typed sizes become
@@ -81,7 +82,7 @@ making the window wider.
 
 ### View Page Source
 
-**View › View Page Source** (Alt+U, or *View Page Source* in a page's context
+**View › Developer › View Page Source** (Alt+U, or *View Page Source* in a page's context
 menu) opens a window with the current page's HTML **as the server sent it**,
 not the DOM that scripts have changed since: on example.com it has one
 paragraph where the page shows six, which a script added. The source is in
@@ -132,7 +133,7 @@ in it at once, and after a reload the node that was selected is found again.
   outer HTML in an editor; Apply replaces it in the page), Copy Outer HTML
   (also Alt+C), Copy Selector, Expand All, Collapse All, Scroll into View,
   and Undo and Redo of these changes (also Alt+Z and Shift+Alt+Z).
-- **Select Element** (the button, Shift+Alt+C in the tools, or **View ›
+- **Select Element** (the button, Shift+Alt+C in the tools, or **View › Developer ›
   Select Element in Page**, Shift+Alt+C, in the browser): the page highlights
   what is under the pointer as it moves, and the element clicked is selected
   in the tree, which comes forward. Escape stops it.

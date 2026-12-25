@@ -74,6 +74,12 @@ takes files. The drag is a `B_SIMPLE_DATA` message with the file in `refs` and
 click without a drag still opens the file. Rows that are not finished, and
 rows whose file is gone, don't drag. The panel stays open during the drag.
 
+The list takes the keyboard on air/OS (#1049): Up and Down go through the
+downloads, Left and Right to a download's buttons, Return opens the file or
+presses the button, Delete takes the row off the list (the file stays), the
+menu key and Shift+F10 open its menu, Tab goes to the buttons under the list
+and Escape closes the panel. The outline shows from the first key on.
+
 How it works. Pausing is a cancellation that keeps the file:
 `BWebKitContext::PauseDownload` (any looper) asks the registry
 (`UIProcess/haiku/DownloadRegistryHaiku.cpp`) to cancel with the result

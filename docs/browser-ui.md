@@ -198,6 +198,29 @@ page is there.
   Escape to cancel. The order resets on restart. This setting starts off
   and leaves the numbered shortcuts and the visible tab order alone.
 
+## The tabs and the bookmarks bar with the keyboard (#1049)
+
+On air/OS. F6 takes the keyboard from the address field to the tabs, the
+bookmarks bar (where it has bookmarks) and the page; Shift+F6 goes the other
+way, Escape goes back to the page. An outline shows the item that has it, and
+the status line its name: a pinned tile or a collapsed sidebar shows only the
+icon. Compact Mode keeps the sidebar or the toolbar in sight meanwhile.
+
+| Keys | In the tabs |
+| --- | --- |
+| Arrow keys | The next tab, pinned tile, folder, bookmark, group, media card button or space that way |
+| Page Up, Page Down, Home, End | A page further, the first tab, the last one |
+| Return | Shows the tab and gives the keyboard to its page; opens a bookmark, a folder or a group; presses a button |
+| Space | The same, and the keyboard stays in the tabs |
+| Delete | Closes the tab (a pinned one as *When closing a pinned tab* says) |
+| Left, Right | In the vertical tabs a group folds and unfolds; Left goes from a tab to its group |
+| Menu key, Shift+F10 | The item's menu |
+
+In the bookmarks bar Left, Right, Home and End go through the buttons, Return
+opens one and Down opens a folder. Screen readers see every item with its
+name and state (`src/ui/ItemAccess.cpp`, air/OS only); where the arrow keys go
+is `src/core/KeyFocus.h`, tested in `tests/KeyFocusTests.cpp`.
+
 ## Pinned tabs, tab clean-up and link preview (#632, #633, #645)
 
 On air/OS and on Linux (GNOME and KDE). The rules are shared in
