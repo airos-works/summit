@@ -1472,6 +1472,37 @@ index 0000000000000000000000000000000000000000..df9bd5d2cfd16a0352031bdb5f1404f3
 +} // namespace JSC
 +
 +#endif
+diff --git a/Source/JavaScriptCore/runtime/IntlNumberFormat.cpp b/Source/JavaScriptCore/runtime/IntlNumberFormat.cpp
+index 3890810409c4fe127c638f1499aa402802871286..5b4fc0a5239775bd3cabe797e7a34edd6e130714 100644
+--- a/Source/JavaScriptCore/runtime/IntlNumberFormat.cpp
++++ b/Source/JavaScriptCore/runtime/IntlNumberFormat.cpp
+@@ -1442,6 +1442,12 @@ IntlMathematicalValue IntlMathematicalValue::parseString(JSGlobalObject* globalO
+ 
+         if (radix) {
+             double result = parseInt(remaining, radix);
++#if USE(SUMMIT)
++            // ToIntlMathematicalValue uses the rounded infinity even for a
++            // non-decimal literal. Only finite large integers need a BigInt.
++            if (!std::isfinite(result))
++                return IntlMathematicalValue { result };
++#endif
+             if (result <= maxSafeInteger())
+                 return IntlMathematicalValue { result };
+ 
+@@ -1471,7 +1477,13 @@ IntlMathematicalValue IntlMathematicalValue::parseString(JSGlobalObject* globalO
+     double result = parseDouble(trimmed, parsedLength);
+     if (parsedLength != trimmed.length())
+         return IntlMathematicalValue { PNaN };
++#if USE(SUMMIT)
++    // The rounded value determines signed zero as well as infinity. Keep
++    // the source digits for every finite, nonzero value, even subnormals.
++    if (!result || !std::isfinite(result))
++#else
+     if (!std::isfinite(result))
++#endif
+         return IntlMathematicalValue { result };
+ 
+     return IntlMathematicalValue { IntlMathematicalValue::NumberType::Integer, trimmed[0] == '-', makeASCIICString(trimmed) };
 diff --git a/Source/JavaScriptCore/runtime/IntlObject.cpp b/Source/JavaScriptCore/runtime/IntlObject.cpp
 index ae07509e4da189142e58d6aa3c71df0e0fb1d435..849920b711567b49433356d9ce59508636754e88 100644
 --- a/Source/JavaScriptCore/runtime/IntlObject.cpp
