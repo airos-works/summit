@@ -204,8 +204,9 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
         return TRUE;
     }
     case WM_COMMAND:
-        // Return without a default button: it presses the one with the focus.
-        if (LOWORD(w) == IDOK && !HIWORD(w)) {
+        // Enter in a dialog without an OK button presses the one with the focus.
+        // An OK button that is there was pressed itself, also by its letter.
+        if (LOWORD(w) == IDOK && !HIWORD(w) && !GetDlgItem(dialog, IDOK)) {
             const auto focus = GetFocus();
             if (GetParent(focus) == dialog && GetDlgCtrlID(focus) != IDOK && (SendMessageW(focus, WM_GETDLGCODE, 0, 0) & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON))) {
                 SendMessageW(focus, BM_CLICK, 0, 0);
