@@ -128,6 +128,9 @@ void SiteForgetting::note(const std::set<std::string>& open, const Choices& chos
         for (const auto& site : *known)
             if (fClosed.Waiting(site))
                 sites.insert(site);
+    for (const auto& site : fUnfinished)
+        if (chosen.forgets(site))
+            sites.insert(site);
     fWaiting = sites;
     write(std::move(sites));
 }
@@ -167,8 +170,17 @@ void SiteForgetting::due()
         return look();
     for (const auto& site : sites)
         g_message("Summit: forgetting %s (its last tab closed)", log::Site(site));
-    // Noted until its data is gone.
-    remove(std::move(sites), [] { Browser::shared().siteForgetting().look(); });
+    // Noted until its data is gone. What the engine could not remove is tried
+    // again when Summit quits, and after the next start.
+    auto gone = [sites, errors = fBrowser.clearingErrors()] {
+        auto& self = Browser::shared().siteForgetting();
+        if (errors == Browser::shared().clearingErrors())
+            for (const auto& site : sites)
+                self.fUnfinished.erase(site);
+        self.look();
+    };
+    fUnfinished.insert(sites.begin(), sites.end());
+    remove(std::move(sites), std::move(gone));
 }
 
 std::vector<std::string> SiteForgetting::closing()

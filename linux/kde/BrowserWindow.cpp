@@ -1552,6 +1552,11 @@ void BrowserWindow::showTorSettings()
     showPreferences(this);
 }
 
+void BrowserWindow::showClearData()
+{
+    showClearDataDialog(this);
+}
+
 void BrowserWindow::setExtensionTheme(const desktop::ExtensionTheme& given)
 {
     // With the selected tab's website colour (#643), when Preferences use them.

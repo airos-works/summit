@@ -356,6 +356,7 @@ public:
     void liveFoldersChanged() override;
     void profilesChanged() override;
     void showTorSettings() override;
+    void showClearData() override;
     // Tab tiling (#336): the tile area shows the selected tab's tiling.
     void tilingChanged() override;
     summit::TileRect tileAreaRect() const override;

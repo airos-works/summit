@@ -3531,6 +3531,11 @@ void BrowserWindow::showTorSettings()
     g_action_group_activate_action(G_ACTION_GROUP(gtk_window_get_application(GTK_WINDOW(fWindow))), "preferences", nullptr);
 }
 
+void BrowserWindow::showClearData()
+{
+    ShowClearDataDialog(fWindow);
+}
+
 void BrowserWindow::profilesChanged()
 {
     const auto label = browser().profileLabel();

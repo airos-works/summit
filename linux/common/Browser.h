@@ -768,6 +768,8 @@ public:
     virtual void profilesChanged() { }
     // Preferences › Privacy › Tor (the Tor page's Tor Settings…, #556).
     virtual void showTorSettings() { }
+    // Clear History and Website Data.
+    virtual void showClearData() { }
     virtual void showBlockElement(const ElementPicker::Request&) { }
     // Look.h: the selected tab's website colour (#643) or the preference
     // changed (the window themes itself again with Look::websiteColor), the
@@ -2328,6 +2330,8 @@ public:
     LiveFolders& liveFolders() { return *fLiveFolders; }
     // Sites forgotten when their last tab closes, and those with data (#952).
     SiteForgetting& siteForgetting() { return *fSiteForgetting; }
+    // How often the engine could not look up or clear website data so far.
+    int clearingErrors() const { return fClearingErrors; }
     void liveFoldersShown();
     // Translating pages on this computer (#334, Translation.h).
     Translation& translation() { return *fTranslation; }
@@ -2738,6 +2742,8 @@ private:
     int fClearingErrors = 0; // the engine's; what it could not clear stays noted
     std::unique_ptr<summit::quitclearing::Pending> fPending;
     void clearLeftOver();
+    std::string fGivenUpText; // of what is not tried any more
+    bool sayWhatWasGivenUp();
     void clearChosen(const summit::quitclearing::Work&, std::function<void()> done);
     std::unique_ptr<summit::quitclearing::Note> fQuitNote;
     bool fLeftOver = false, fHoldForClearing = false; // under way; pages wait for it

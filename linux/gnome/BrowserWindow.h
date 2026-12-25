@@ -54,6 +54,7 @@ public:
     void offerToSaveAddress(const summit::desktop::AddressSaveOffer&) override;
     void profilesChanged() override;
     void showTorSettings() override;
+    void showClearData() override;
     void roundTorSize();
     void showNewProfile();
     void focusAddressField() override;

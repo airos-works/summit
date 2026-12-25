@@ -2568,6 +2568,11 @@ std::string Browser::open(WPEDisplay* display)
                 break;
             }
     }, nullptr);
+    // What three starts could not clear is said once: it is noted no longer.
+    if (!fGivenUpText.empty() && !fAutomation)
+        g_timeout_add_seconds(3, [](gpointer) -> gboolean {
+            return sShared && !sShared->sayWhatWasGivenUp() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+        }, nullptr);
     // Not over a test's or a script's pages.
     if (!fAutomation)
         g_timeout_add_seconds_once(4, [](gpointer) {
@@ -9896,7 +9901,13 @@ void Browser::clearWebsiteDataOf(WebKitNetworkSession* session, unsigned types, 
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Request> request(static_cast<Request*>(data));
             auto* manager = WEBKIT_WEBSITE_DATA_MANAGER(object);
-            GList* all = webkit_website_data_manager_fetch_finish(manager, result, nullptr);
+            GError* error = nullptr;
+            GList* all = webkit_website_data_manager_fetch_finish(manager, result, &error);
+            if (error) {
+                ++Browser::shared().fClearingErrors;
+                g_warning("Summit: looking for website data to clear: %s", log::Plain(error->message));
+                g_error_free(error);
+            }
             GList* chosen = nullptr;
             for (GList* item = all; item; item = item->next) {
                 auto* data = static_cast<WebKitWebsiteData*>(item->data);
@@ -10113,17 +10124,18 @@ void Browser::clearOnQuit()
     auto left = std::make_shared<int>(0);
     if (!work.choices.empty()) {
         ++*left;
-        clearChosen(work, [this, left, whole = !fLeftOver] {
+        clearChosen(work, [this, left, whole = !fLeftOver, errors = fClearingErrors] {
             --*left;
-            if (fQuitNote && whole)
+            if (fQuitNote && whole && errors == fClearingErrors)
                 fQuitNote->End();
         });
     }
     if (!closed.empty()) {
         ++*left;
-        fSiteForgetting->remove(closed, [this, left, closed] {
+        fSiteForgetting->remove(closed, [this, left, closed, errors = fClearingErrors] {
             --*left;
-            fSiteForgetting->forgotten(closed);
+            if (errors == fClearingErrors)
+                fSiteForgetting->forgotten(closed);
         });
     }
     // Up to two seconds for the network process.
@@ -10159,6 +10171,20 @@ void Browser::clearLeftOver()
     // What was cleared or forgotten and not finished.
     fPending = std::make_unique<summit::quitclearing::Pending>(fConfigDir / "clear-at-start.json");
     const auto unfinished = fPending->Left();
+    std::set<std::string> sites;
+    for (const auto& what : fPending->GivenUp())
+        if (what.forget)
+            sites.insert(what.sites.begin(), what.sites.end());
+    if (fQuitNote->GivenUp() || !fPending->GivenUp().empty()) {
+        g_warning("Summit: what was to be cleared is still there after %d starts", summit::quitclearing::kStarts);
+        fGivenUpText = "You asked Summit to clear it. Summit tried again at its last three starts and could not finish.";
+        if (!sites.empty()) {
+            std::string names;
+            for (const auto& site : sites)
+                names += (names.empty() ? "" : ", ") + site;
+            fGivenUpText += " It may still have data of: " + names + ".";
+        }
+    }
     if (!left && unfinished.empty())
         return;
     // Pages wait until the last of these is done.
@@ -10187,10 +10213,31 @@ void Browser::clearLeftOver()
         return;
     g_message("Summit: clearing what the last run was to clear when it quit");
     fLeftOver = true;
-    clearChosen(*left, [this, pages] {
+    clearChosen(*left, [this, pages, errors = fClearingErrors] {
         fLeftOver = false;
-        fQuitNote->Cleared(fProfile);
+        if (errors == fClearingErrors)
+            fQuitNote->Cleared(fProfile);
     });
+}
+
+// False while no window can show it.
+bool Browser::sayWhatWasGivenUp()
+{
+    for (auto& window : fWindows) {
+        auto* delegate = window->delegate();
+        // It names sites: not over a private window, nor over a page that
+        // plays full screen. The timer asks again.
+        if (!delegate || window->isPrivate() || window->isTor() || !window->webApp().empty() || window->small() || window->type() == "popup"
+            || !delegate->windowIsActive() || window->pageFullscreen())
+            continue;
+        delegate->confirm("Some website data is still there", std::exchange(fGivenUpText, { }), "Clear Again…", [id = window->id()](bool again) {
+            for (auto& window : Browser::shared().fWindows)
+                if (again && window->id() == id && window->delegate())
+                    window->delegate()->showClearData();
+        });
+        return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------- repeated downloads (#436)

@@ -79,6 +79,7 @@ private:
     const std::filesystem::path fPath;
     summit::forgetting::ClosedSites fClosed;
     std::set<std::string> fNoted, fWaiting; // In the file; waiting or open.
+    std::set<std::string> fUnfinished; // Their data is being removed, or could not be.
     guint fTimer = 0;
 };
 
