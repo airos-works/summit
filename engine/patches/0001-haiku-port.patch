@@ -79693,7 +79693,7 @@ index 04616d885b50598555af4c8d42fca48488b8a51d..0e9398b70cfc60f2a30d2062af95151e
  
  #endif // ENABLE(VIDEO) && USE(GSTREAMER_GL)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
-index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..0a2d40dc64982603756c331c6b7af73d09636f2e 100644
+index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..f0bc27f9e88c1c2f083e5fca2edb800e49e1cd41 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 @@ -452,7 +452,11 @@ bool ensureGStreamerInitialized()
@@ -79708,7 +79708,22 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..0a2d40dc64982603756c331c6b7af73d
      static std::once_flag onceFlag;
      static bool isGStreamerInitialized;
      std::call_once(onceFlag, [] {
-@@ -613,6 +617,29 @@ void registerWebKitGStreamerElements()
+@@ -514,7 +518,14 @@ static bool registerInternalVideoEncoder()
+ #if ENABLE(VIDEO)
+     if (GRefPtr factory = adoptGRef(gst_element_factory_find("webkitvideoencoder")))
+         return false;
++#if USE(SUMMIT)
++    if (!gst_element_register(nullptr, "webkitvideoencoder", GST_RANK_PRIMARY + 100, WEBKIT_TYPE_VIDEO_ENCODER))
++        return false;
++    registerSingleFormatVideoEncoders(static_cast<GstRank>(GST_RANK_PRIMARY + 101));
++    return true;
++#else
+     return gst_element_register(nullptr, "webkitvideoencoder", GST_RANK_PRIMARY + 100, WEBKIT_TYPE_VIDEO_ENCODER);
++#endif
+ #endif
+     return false;
+ }
+@@ -613,6 +624,29 @@ void registerWebKitGStreamerElements()
                  gst_registry_remove_plugin(registry, vaapiPlugin.get());
          }
  
@@ -79738,7 +79753,7 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..0a2d40dc64982603756c331c6b7af73d
          // Disable the pipewire device provider, usually the pulseaudio and v4l2 device providers would
          // be preferred anyway and pipewiresink is currently prone to deadlocks:
          // https://gitlab.freedesktop.org/pipewire/pipewire/-/issues/5171
-@@ -2222,6 +2249,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
+@@ -2222,6 +2256,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
  #if USE(GSTREAMER_GL)
  static std::optional<GRefPtr<GstContext>> requestGLContext(ASCIILiteral contextType)
  {
@@ -79750,7 +79765,7 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..0a2d40dc64982603756c331c6b7af73d
      auto& sharedDisplay = PlatformDisplay::sharedDisplay();
      auto* gstGLDisplay = sharedDisplay.gstGLDisplay();
      auto* gstGLContext = sharedDisplay.gstGLContext();
-@@ -2299,7 +2331,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
+@@ -2299,7 +2338,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
      // Enable multi-threading in the converter.
      g_object_set(videoConvert, "n-threads", 0U, nullptr);
  
@@ -117854,7 +117869,7 @@ index a7040996a67e027e938709b0cbab4603837ca1ef..c5d9f53a0eeb93939ecdbc98f4438972
          RELEASE_LOG_DEBUG(Vulkan, "deviceForDisplay: GL_EXT_memory_object = %s", context->glExtensions().EXT_memory_object ? "yes" : "no");
          if (context->glExtensions().EXT_memory_object) {
 diff --git a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
-index 2fb800c363782dba63b421d1488478d931781a3b..56acc407b248200678b18ce8ec37a61fc9ef6f91 100644
+index 2fb800c363782dba63b421d1488478d931781a3b..24fcd16e1b19c92201a943a84347a35007bb672f 100644
 --- a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.cpp
 @@ -149,6 +149,13 @@ enum EncoderId {
@@ -118070,6 +118085,67 @@ index 2fb800c363782dba63b421d1488478d931781a3b..56acc407b248200678b18ce8ec37a61f
 +
      auto srcPadTemplateCaps = createSrcPadTemplateCaps();
      gst_element_class_add_pad_template(elementClass, gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS, srcPadTemplateCaps.get()));
+ 
+@@ -1174,6 +1319,46 @@ static void webkit_video_encoder_class_init(WebKitVideoEncoderClass* klass)
+         nullptr, nullptr, VIDEO_ENCODER_TYPE_LATENCY_MODE, REALTIME_LATENCY_MODE, WEBKIT_PARAM_READWRITE));
+ }
+ 
++#if USE(SUMMIT)
++// Until GStreamer 1.24.9 encodebin takes the parser of the first format in an encoder's source template
++// (https://gitlab.freedesktop.org/gstreamer/gstreamer/-/merge_requests/7670). webkitvideoencoder lists all of its
++// formats, so recordings in VP8 and VP9 got H.264's parser and failed. These are the same encoder with one format each.
++void registerSingleFormatVideoEncoders(GstRank rank)
++{
++    if (gst_check_version(1, 24, 9))
++        return;
++
++    struct Format {
++        const char* mediaType;
++        const char* typeName;
++        const char* elementName;
++    };
++    static constexpr std::array formats {
++        Format { "video/x-vp8", "WebKitVideoEncoderVP8", "webkitvideoencodervp8" },
++        Format { "video/x-vp9", "WebKitVideoEncoderVP9", "webkitvideoencodervp9" },
++    };
++
++    GRefPtr encoder = adoptGRef(gst_element_factory_find("webkitvideoencoder"));
++    for (auto& format : formats) {
++        GRefPtr caps = adoptGRef(gst_caps_new_empty_simple(format.mediaType));
++        if (!encoder || !gst_element_factory_can_src_any_caps(encoder.get(), caps.get()))
++            continue; // GStreamer's own encoder is missing.
++
++        GTypeInfo info { };
++        info.class_size = sizeof(WebKitVideoEncoderClass);
++        info.instance_size = sizeof(WebKitVideoEncoder);
++        info.class_data = format.mediaType;
++        info.class_init = [](gpointer klass, gpointer mediaType) {
++            // Takes the place of the parent's template of the same name.
++            GRefPtr caps = adoptGRef(gst_caps_new_empty_simple(static_cast<const char*>(mediaType)));
++            gst_element_class_add_pad_template(GST_ELEMENT_CLASS(klass), gst_pad_template_new("src", GST_PAD_SRC, GST_PAD_ALWAYS, caps.get()));
++        };
++        auto type = g_type_register_static(WEBKIT_TYPE_VIDEO_ENCODER, format.typeName, &info, static_cast<GTypeFlags>(0));
++        gst_element_register(nullptr, format.elementName, rank, type);
++    }
++}
++#endif
++
+ #undef NUMBER_OF_THREADS
+ #undef GST_CAT_DEFAULT
+ 
+diff --git a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.h b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.h
+index d7511d18a1d0609f169ddb94ffa2989103d81827..bde051ef92ae2efdde9c5c5b4df8f776b16f033f 100644
+--- a/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.h
++++ b/Source/WebCore/platform/gstreamer/VideoEncoderPrivateGStreamer.h
+@@ -45,6 +45,9 @@ struct _WebKitVideoEncoderClass {
+ };
+ 
+ GType webkit_video_encoder_get_type(void);
++#if USE(SUMMIT)
++void registerSingleFormatVideoEncoders(GstRank);
++#endif
+ 
+ namespace WebCore {
  
 diff --git a/Source/WebCore/platform/haiku/CursorHaiku.cpp b/Source/WebCore/platform/haiku/CursorHaiku.cpp
 new file mode 100644
@@ -125618,10 +125694,10 @@ index e0903afff74518a85c235ce632310a255f0f8c9f..04c1072b7e22ce544300048629eb7153
      return factories;
  }
 diff --git a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
-index fe80879cb540a61b42f832c701b2643bfca64340..284afb5412db19c06926c1604bd240f4f2e9b643 100644
+index fe80879cb540a61b42f832c701b2643bfca64340..68345ef58bade733c074b7d4ea770e9a82a53d13 100644
 --- a/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
 +++ b/Source/WebCore/platform/mediarecorder/MediaRecorderPrivateGStreamer.cpp
-@@ -107,6 +107,15 @@ String MediaRecorderPrivateGStreamer::mimeType() const
+@@ -107,10 +107,30 @@ String MediaRecorderPrivateGStreamer::mimeType() const
  bool MediaRecorderPrivateGStreamer::isTypeSupported(const MIMEType& mimeType)
  {
      auto& scanner = GStreamerRegistryScanner::singleton();
@@ -125633,11 +125709,26 @@ index fe80879cb540a61b42f832c701b2643bfca64340..284afb5412db19c06926c1604bd240f4
 +    // Recordings with AV1 stay empty, so pages should choose another codec.
 +    if (mimeType.codecs().containsIf([](auto& codec) { return codec.startsWithIgnoringASCIICase("av01"_s) || equalLettersIgnoringASCIICase(codec, "av1"_s); }))
 +        return false;
++    // The scanner looks at the container and the codecs one by one, but the muxer takes these only.
++    if (mimeType.essence().endsWith("webm"_s) && mimeType.codecs().containsIf([](auto& codec) {
++        return !codec.startsWithIgnoringASCIICase("vp8"_s) && !codec.startsWithIgnoringASCIICase("vp9"_s) && !codec.startsWithIgnoringASCIICase("vp08"_s)
++            && !codec.startsWithIgnoringASCIICase("vp09"_s) && !equalLettersIgnoringASCIICase(codec, "opus"_s) && !equalLettersIgnoringASCIICase(codec, "vorbis"_s);
++    }))
++        return false;
 +#endif
      bool isSupported = scanner.isMIMETypeSupported(GStreamerRegistryScanner::Configuration::Encoding, mimeType, { }, GStreamerRegistryScanner::CaseSensitiveCodecName::No) > MediaPlayerEnums::SupportsType::IsNotSupported;
  
      // https://gitlab.freedesktop.org/gstreamer/gstreamer/-/merge_requests/7670
-@@ -282,8 +291,113 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
++#if USE(SUMMIT)
++    // WebM's formats have an encoder of their own with an older GStreamer: registerSingleFormatVideoEncoders().
++    if (isSupported && !mimeType.essence().endsWith("mp4"_s) && !mimeType.essence().endsWith("webm"_s) && !gst_check_version(1, 24, 9))
++#else
+     if (isSupported && !mimeType.essence().endsWith("mp4"_s) && !gst_check_version(1, 24, 9))
++#endif
+         isSupported = false;
+     return isSupported;
+ }
+@@ -282,8 +302,113 @@ void MediaRecorderPrivateBackend::fetchData(MediaRecorderPrivate::FetchDataCallb
      });
  }
  
@@ -125751,7 +125842,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..284afb5412db19c06926c1604bd240f4
      GST_INFO_OBJECT(m_pipeline.get(), "Pausing");
      if (m_pipeline)
          gst_element_set_state(m_pipeline.get(), GST_STATE_PAUSED);
-@@ -294,10 +408,19 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
+@@ -294,10 +419,19 @@ void MediaRecorderPrivateBackend::pauseRecording(CompletionHandler<void()>&& com
      if (RefPtr videoTrack = selectedTracks.videoTrack.get())
          videoTrack->setMuted(true);
      completionHandler();
@@ -125771,7 +125862,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..284afb5412db19c06926c1604bd240f4
      GST_INFO_OBJECT(m_pipeline.get(), "Resuming");
      auto selectedTracks = MediaRecorderPrivate::selectTracks(stream());
      if (RefPtr audioTrack = selectedTracks.audioTrack.get())
-@@ -308,6 +431,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
+@@ -308,6 +442,7 @@ void MediaRecorderPrivateBackend::resumeRecording(CompletionHandler<void()>&& co
          gst_element_set_state(m_pipeline.get(), GST_STATE_PLAYING);
      m_positionTimer.startRepeating(100_ms);
      completionHandler();
@@ -125779,7 +125870,7 @@ index fe80879cb540a61b42f832c701b2643bfca64340..284afb5412db19c06926c1604bd240f4
  }
  
  GRefPtr<GstEncodingContainerProfile> MediaRecorderPrivateBackend::containerProfile()
-@@ -427,6 +551,16 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
+@@ -427,6 +562,16 @@ void MediaRecorderPrivateBackend::setSource(GstElement* element)
          webkitMediaStreamSrcAddTrack(src, audioTrack.get());
      if (RefPtr videoTrack = selectedTracks.videoTrack.get())
          webkitMediaStreamSrcAddTrack(src, videoTrack.get());
@@ -125796,14 +125887,16 @@ index fe80879cb540a61b42f832c701b2643bfca64340..284afb5412db19c06926c1604bd240f4
      if (m_selectTracksCallback) {
          auto& callback = *m_selectTracksCallback;
          callback(selectedTracks);
-@@ -550,6 +684,16 @@ bool MediaRecorderPrivateBackend::preparePipeline()
+@@ -550,6 +695,18 @@ bool MediaRecorderPrivateBackend::preparePipeline()
              return;
          }
  
 +#if USE(SUMMIT)
 +        if (auto* factory = gst_element_get_factory(element); factory && g_str_equal(GST_OBJECT_NAME(factory), "webmmux")) {
 +            // The first pictures leave their encoder late. Without them in time, a file starts with sound only and players may not open it.
-+            g_object_set(element, "latency", static_cast<guint64>(2 * GST_SECOND), nullptr);
++            // Older muxers have no such limit: they wait for both.
++            if (gstObjectHasProperty(element, "latency"_s))
++                g_object_set(element, "latency", static_cast<guint64>(2 * GST_SECOND), nullptr);
 +            Locker locker { recorder->m_timeLock };
 +            recorder->m_muxer = element;
 +            return;
