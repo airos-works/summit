@@ -193,7 +193,7 @@ in `.github/workflows/linux.yml`): `rpmsign` signs the `.rpm` files,
 release key (`SHA256SUMS.minisig`, docs/updates.md › Signed releases). The
 tools are on the server (airos-ci `server/setup-summit-server.sh`).
 
-**The key.** In the key store on airos-summit (192.168.1.93),
+**The key.** In the key store on airos-summit.local,
 `/data2/signing/` (mode 0700, the runner's user `ghrunner`; its `README`
 says what each file is): `summit-linux-repo.secret.asc` (the secret key,
 no passphrase: CI signs unattended), `summit-linux-repo.pub.asc` and
@@ -3286,6 +3286,98 @@ is as without; one tab going from a site to a hardened one and back swaps
 processes both ways. The menu items and the Preferences switch change the
 profile and reload the page as they should (driven over the KVM).
 
+## Linux CI and application-only builds
+
+For a change to the browser or packaging, use the installed WebKit and
+dependency files from the Linux build. These files form the Linux SDK.
+Each checkout can have its own application build directory, without a
+WebKit checkout, a compiler queue or access to the signing server.
+
+### Quick start for developers and agents
+
+Run these commands at the repository root on an x86_64 Linux machine with
+Docker, Python 3.12 or newer and an authenticated GitHub CLI with Actions
+read access. Start with the architecture you need.
+
+```sh
+tools/linux/ci-sdk.py find x86_64
+```
+
+**If this prints an artifact ID**, use an empty directory on a filesystem
+with room for the build. Save its path for later shells. The download
+checks the workflow, architecture, engine inputs and archive digest.
+
+```sh
+export SUMMIT_LINUX_ROOT="$(mktemp -d "$HOME/summit-linux.XXXXXXXX")"
+export SUMMIT_LINUX_JOBS=4
+tools/linux/ci-sdk.py fetch x86_64 &&
+    tools/linux/run.sh tools/linux/build-app.sh x86_64 &&
+    SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh
+```
+
+Repeat just the build and test commands after editing the application.
+After changing branches or pulling, run `tools/linux/ci-sdk.py check x86_64`
+first. If it fails, choose a fresh directory for the matching SDK.
+For a complete package build, including the private sync helper (host Go
+1.26+), use `tools/linux/ci-build.sh --app-only "$SUMMIT_LINUX_ROOT/out" x86_64`.
+The output directory is replaced. Omit the architecture from both `fetch`
+and `ci-build.sh` for both architectures. The x86_64 build prepares the
+blocker's lists before arm64 packaging.
+
+**If lookup succeeds with no output**, check the
+[Linux build queue](https://github.com/airos-works/summit/actions/workflows/linux.yml).
+The first run after this split needs to produce the SDK. A change to
+WebKit can also arrive before CI has built that revision. A queued or
+superseded push may never have its own artifact. Compare
+`tools/linux/ci-sdk.py name` with the name in the plan job. Once uploaded,
+a matching SDK can be fetched while packaging or signing is still running.
+An API or authentication error exits nonzero and needs separate attention.
+
+Keep working on independent checks (for example the host core tests in
+[AGENTS.md](../AGENTS.md)) or use your own matching local engine as described
+below. Avoid polling for each push or starting a second WebKit build to
+unblock a UI change. If engine work itself needs validation, use a private
+tree and the normal build lock. Leave the CI tree, locks and running jobs
+alone. Record any tests still waiting for the correct engine.
+
+For a pushed branch with a matching SDK, a manual hosted check runs
+independently of the rolling release queue. Replace `my-branch` with the
+pushed ref. It fails early on a miss and never uses a self-hosted runner.
+
+```sh
+gh workflow run linux.yml --ref my-branch -f app_only=true -f architectures=x86_64
+```
+
+### How the release works
+
+[linux.yml](../.github/workflows/linux.yml) serializes rolling releases
+on main. A later push can replace the pending run. A single-architecture
+dispatch is a build check and leaves the last complete release intact.
+
+| Job | Runner | Responsibility |
+| --- | --- | --- |
+| `plan` | GitHub Ubuntu | Test the handoff and look up a matching SDK from this repository's Linux workflow on main. |
+| `engine` | `airos-summit` | On a miss on main, build the pinned dependencies and WebKit incrementally under the normal lock. Archive only installed `deps/<arch>` and `engine/<arch>` directories for 14 days. |
+| `packages` | GitHub Ubuntu | Restore that SDK in a fresh directory, compile GNOME, KDE and the sync helper, run the startup checks and upload the unsigned packages for seven days. A skipped `engine` job is expected on a hit. |
+| `publish` | `airos-summit` | After a successful full build of main, download that attempt's packages, sign them locally, publish the repositories and update the README and download page. |
+
+The hosted job caches the Docker build image by recipe and a bounded
+ccache directory separately. Either cache can be cold without triggering
+an engine build. Use `summit-linux-packages-ATTEMPT` for testing as soon as the packages job
+finishes. GitHub artifacts lose execute bits, so run `chmod +x Summit-*.AppImage`
+after extraction. Only the published release carries the repository signatures.
+
+[ci-sdk.py](../tools/linux/ci-sdk.py) checks the patch against
+`engine/sources.lock.json` and keys the SDK on that lock, the requested
+architectures and Linux PGO entries, the ICU lock, the shared Android
+libsoup patches, engine preparation, dependency and engine scripts, Docker
+recipe, sysroot and toolchains. A full SDK can serve a single-architecture
+check. Application code, package scripts and Windows PGO changes do not
+invalidate it. When adding new engine inputs, update the fingerprint,
+workflow paths and incremental build stamps together. Bump the SDK format
+version in `sdk_name` for incompatible archive changes. Run
+`python3 -B tests/linux/test_sdk.py` to exercise the handoff offline.
+
 ## Building
 
 Everything builds in a Docker container (`tools/linux/Dockerfile`: Ubuntu
@@ -3306,9 +3398,10 @@ tools/linux/run.sh tools/linux/appimage.sh x86_64        # the AppImage, from pa
 tools/linux/appimage-start-test.sh $SUMMIT_LINUX_ROOT/packages/Summit-*-x86_64.AppImage   # it starts on a newer system, on X11
 ```
 
-or all of it with `tools/linux/ci-build.sh OUT_DIR [x86_64] [arm64]`, which CI
-runs (`.github/workflows/linux.yml`, on every push to main, on the build server
-at airos-summit.local; it publishes the `latest-linux` release).
+For the full local build, `tools/linux/ci-build.sh OUT_DIR [x86_64] [arm64]`
+still runs both stages. It calls `tools/linux/ci-engine.sh` before building
+the applications. Use the application-only instructions above to avoid
+fetching or compiling WebKit.
 
 CI runs the start test after it has built the interfaces (`ci-build.sh`), so a
 package whose GNOME or KDE interface does not start is not published. It needs

@@ -64,9 +64,15 @@ unpack() { # TARBALL DIR
 # rebuilds the static archives even when the compiler flags haven't changed.
 OPENSSL_VERSION=3.5.10
 CURL_VERSION=8.24.0
+# A new SDK key must also invalidate the installed library on an incremental
+# builder, even when the patch filename and compiler flags stayed the same.
+SOUP_INPUTS=$(cd "$SUMMIT_REPO" && sha256sum tools/android/cerbero-recipes/libsoup/00[0-9][0-9]-*.patch | sha256sum)
+ICU_INPUTS=$(sha256sum < "$SUMMIT_REPO/engine/icu.lock.json")
 stamp() {
     local value="$CFLAGS | $LDFLAGS"
     case "$1" in
+        libsoup) value+=" | $SOUP_INPUTS" ;;
+        icu) value+=" | $ICU_INPUTS" ;;
         openssl) value+=" | $OPENSSL_VERSION" ;;
         curl) value+=" | $CURL_VERSION | $OPENSSL_VERSION" ;;
     esac
@@ -87,7 +93,7 @@ cmake_lib() { # SRC BUILD options...
 # OpenSSL at every job beside an engine build of air/OS's once left the server
 # without memory. With every library built, nothing waits.
 if [ -z "${SUMMIT_DEPS_LOCKED:-}" ] && [ -n "$SUMMIT_BUILD_LOCK" ] && [ -d "$(dirname "$SUMMIT_BUILD_LOCK")" ]; then
-    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libzip libsoup-3.6.6-9; do
+    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libzip libsoup; do
         if ! built "$lib"; then
             echo "waiting for $SUMMIT_BUILD_LOCK (another engine build)" >&2
             SUMMIT_DEPS_LOCKED=1 exec flock "$SUMMIT_BUILD_LOCK" "$0" "$@"
@@ -97,7 +103,7 @@ fi
 
 # SoupMessage::starting must be able to stop even a reused HTTP/2 connection
 # before any headers go out. Use the Android patches for that (#544) and cookie dates (#541).
-if ! built libsoup-3.6.6-9; then
+if ! built libsoup; then
     tarball=$(fetch https://download.gnome.org/sources/libsoup/3.6/libsoup-3.6.6.tar.xz \
         51ed0ae06f9d5a40f401ff459e2e5f652f9a510b7730e1359ee66d14d4872740)
     unpack "$tarball" "$WORK/soup-src"
@@ -128,7 +134,7 @@ CROSSFILE
         --buildtype release --wrap-mode=nofallback -Dtests=false -Dtls_check=false \
         -Dintrospection=disabled -Dvapi=disabled -Ddocs=disabled
     ninja -C "$WORK/soup" -j "$SUMMIT_LINUX_JOBS" install
-    done_ libsoup-3.6.6-9
+    done_ libsoup
 fi
 
 # ICU

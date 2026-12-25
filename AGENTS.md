@@ -19,6 +19,25 @@ shared, and how", `docs/linux.md` and `docs/windows.md`.
   Android, Linux and Windows.
 - Browser logic belongs in `src/core`, which every platform uses.
 
+## Linux application work without waiting for WebKit
+
+- For GNOME, KDE, core and packaging changes, use the [Linux SDK and
+  application-only instructions](docs/linux.md#linux-ci-and-application-only-builds).
+  Run `tools/linux/ci-sdk.py find x86_64` from your checkout. An artifact ID
+  means an exact SDK is available. Fetch it into a fresh, private
+  `SUMMIT_LINUX_ROOT` and use `tools/linux/run.sh tools/linux/build-app.sh x86_64`.
+  Keep that root for incremental work on this checkout.
+- If the lookup succeeds with no ID, the SDK has not been published yet or
+  expired. This is expected during rollout and after engine changes. Continue
+  with relevant local tests or a matching development tree. Check the existing
+  Linux build before queuing any engine work. Never repurpose CI's
+  `/data3/airos/summit-linux-ci`, bypass the WebKit lock, or substitute a
+  different SDK for validation. Report what still needs a matching engine.
+- A skipped `engine` job on a cache hit is normal. Use the `packages` result
+  and its artifacts for build feedback while `publish` waits to sign.
+  `app_only=true` on a manual Linux build checks a pushed ref on GitHub
+  without signing, publishing or queuing a server build.
+
 ## Tests
 
 `.github/workflows/unit-tests.yml` builds `src/core` and runs its tests on

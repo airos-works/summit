@@ -5,7 +5,8 @@
 # GNOME and KDE interfaces, the .deb and .rpm packages (tools/linux/package.sh)
 # and the AppImage for other distributions (tools/linux/appimage.sh).
 #
-#   tools/linux/ci-build.sh OUT_DIR [ARCH...]        (ARCH: x86_64 arm64; default both)
+#   tools/linux/ci-build.sh [--app-only] OUT_DIR [ARCH...]
+# --app-only uses only a matching SDK restored by tools/linux/ci-sdk.py.
 #
 # Runs on a machine with Docker (the build container, tools/linux/Dockerfile,
 # is built on first use) and room under SUMMIT_LINUX_ROOT (~150 GB: engine
@@ -26,36 +27,25 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-OUT="$(realpath -m "${1:?usage: tools/linux/ci-build.sh OUT_DIR [ARCH...]}")"
+APP_ONLY=0
+if [ "${1:-}" = --app-only ]; then APP_ONLY=1; shift; fi
+OUT="$(realpath -m "${1:?usage: tools/linux/ci-build.sh [--app-only] OUT_DIR [ARCH...]}")"
 shift
 ARCHES=("$@")
 [ ${#ARCHES[@]} -gt 0 ] || ARCHES=(x86_64 arm64)
-ENGINE_SOURCE_GIVEN="${SUMMIT_ENGINE_SOURCE:-}"
 . "$ROOT/tools/linux/env.sh"
 cd "$ROOT"
+export SUMMIT_LINUX_ROOT
+
+if [ "$APP_ONLY" = 1 ]; then
+    # Never queue WebKit as a side effect of an application build.
+    python3 tools/linux/ci-sdk.py check "${ARCHES[@]}"
+else
+    # Preserve the by-hand build, including SUMMIT_ENGINE_SOURCE overrides.
+    tools/linux/ci-engine.sh "${ARCHES[@]}"
+fi
 rm -rf "$OUT"
 mkdir -p "$OUT"
-
-if [ -z "$ENGINE_SOURCE_GIVEN" ]; then
-    SUMMIT_ENGINE_SOURCE="$SUMMIT_LINUX_ROOT/webkit-ci"
-    echo "== engine source: $SUMMIT_ENGINE_SOURCE"
-    # The tree is CI's own: when the engine patch (or the upstream pin) changed
-    # since the last run, put it back to the pinned revision and apply the
-    # current patch (or clone the new pin).
-    if ! python3 tools/prepare-webkit.py --destination "$SUMMIT_ENGINE_SOURCE"; then
-        pin="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["upstream"]["commit"])' engine/sources.lock.json)"
-        if [ "$(git -C "$SUMMIT_ENGINE_SOURCE" rev-parse HEAD 2>/dev/null)" = "$pin" ]; then
-            echo "== engine source: reapplying the engine patch"
-            git -C "$SUMMIT_ENGINE_SOURCE" reset -q --hard
-            git -C "$SUMMIT_ENGINE_SOURCE" clean -qfd
-        else
-            echo "== engine source: new upstream pin, cloning again"
-            rm -rf "$SUMMIT_ENGINE_SOURCE"
-        fi
-        python3 tools/prepare-webkit.py --destination "$SUMMIT_ENGINE_SOURCE"
-    fi
-fi
-export SUMMIT_ENGINE_SOURCE SUMMIT_LINUX_ROOT
 
 # The container sees only SUMMIT_LINUX_ROOT and the checkout (run.sh), not
 # OUT_DIR (CI's is in the runner's temporary folder): the packages are made
@@ -64,22 +54,7 @@ PACKAGES="$SUMMIT_LINUX_ROOT/ci-packages"
 rm -rf "$PACKAGES"
 mkdir -p "$PACKAGES"
 
-# x86_64's libraries first in any case: arm64's ICU runs x86_64's ICU tools.
-echo "== x86_64: libraries"
-tools/linux/run.sh tools/linux/build-deps.sh x86_64
 for arch in "${ARCHES[@]}"; do
-    if [ "$arch" != x86_64 ]; then
-        echo "== $arch: libraries"
-        tools/linux/run.sh tools/linux/build-deps.sh "$arch"
-    fi
-    echo "== $arch: engine"
-    # The profile engine/pgo.json pins for this architecture, fetched by its
-    # SHA-256 (none: an engine without PGO), and what it covers (docs/pgo.md).
-    profile="$(python3 tools/pgo/fetch-profile.py "linux-$arch" "$SUMMIT_LINUX_ROOT/profiles")"
-    echo "PGO profile: ${profile:-none}"
-    [ -z "$profile" ] || tools/linux/run.sh python3 tools/pgo/check-capture.py clang "$profile" --merged ||
-        echo "warning: the pinned profile does not pass its check (above)"
-    SUMMIT_LINUX_PGO="${profile:+use:$profile}" tools/linux/run.sh tools/linux/build-engine.sh "$arch"
     echo "== $arch: interfaces"
     tools/linux/run.sh tools/linux/build-app.sh "$arch"
     # Both interfaces start and bring a tab back (needs a build that runs here).
@@ -117,5 +92,8 @@ rmdir "$PACKAGES"
     echo "commit: $(git rev-parse HEAD)"
     echo "engine patch: $(sha256sum engine/patches/*.patch | cut -c1-16 | tr '\n' ' ')"
     echo "architectures: ${ARCHES[*]}"
+    if [ "$APP_ONLY" = 1 ]; then
+        echo "sdk: $(cat "$SUMMIT_LINUX_ROOT/sdk-id")"
+    fi
 } > "$OUT/build-info.txt"
 ls -l "$OUT"

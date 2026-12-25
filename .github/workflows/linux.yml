@@ -1,80 +1,202 @@
-# Builds Summit's Linux packages (.deb for Debian and Ubuntu, .rpm for
-# Fedora, an AppImage for other distributions; x86_64 and arm64; the engine,
-# and the GNOME and KDE interfaces) with
-# tools/linux/ci-build.sh, on every push to main as the air/OS build does, and
-# publishes them on main to the rolling "latest-linux" release with links in
-# the README (tools/linux/ci-publish.sh), signed: the .rpm packages, a signed
-# apt and dnf repository (the dnf metadata as the release "repodata") and
-# SHA256SUMS.minisig (tools/linux/sign-repo.sh, with the keys in the build
-# server's /data2/signing; #410, #481). Then the download page of
-# summitbrowser.works gets the new links (airos-ci summit/update-website.sh
-# with WEBSITE_RELEASE=latest-linux, as the air/OS and Android builds do;
-# SUMMIT_WEBSITE_DEPLOY_KEY is a deploy key of airos-works/summit-website).
-#
-# Runs on the Summit build server (airos-summit.local, runner label airos-summit),
-# which builds everything in Docker (tools/linux/Dockerfile; the runner's user
-# must be in the docker group) under SUMMIT_LINUX_ROOT, CI's own tree. The
-# first run builds the container, the libraries and both engines (hours); later
-# ones are incremental. The engine builds wait for the server's engine build
-# lock (for the whole engine build), so they never run beside air/OS's, and
-# the containers may use 40 GB (no swap): air/OS's runner shares the machine.
+# Keep the rolling release serialized. Hosted-only manual checks can bypass
+# that queue, even while the server is building an engine or signing a release.
+# See docs/linux.md, "Linux CI and application-only builds".
 name: Linux build
 
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'artifacts/**'
-      - 'android/**'
-      - 'tools/android/**'
-      - 'legacy/**'
-      - 'windows/**'
-      - 'engine/windows/**'
-      - 'tools/windows/**'
-      - 'tests/windows/**'
-      - '.github/workflows/windows.yml'
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!artifacts/**'
+      - '!android/**'
+      - '!tools/android/**'
+      - 'tools/android/cerbero-recipes/libsoup/*.patch'
+      - '!legacy/**'
+      - '!windows/**'
+      - '!engine/windows/**'
+      - '!tools/windows/**'
+      - '!tests/windows/**'
+      - '!.github/workflows/windows.yml'
   workflow_dispatch:
     inputs:
       architectures:
-        description: 'Architectures to build (x86_64 arm64)'
+        description: Architectures to build
+        type: choice
+        options: ['x86_64 arm64', x86_64, arm64]
         default: 'x86_64 arm64'
+      app_only:
+        description: 'Hosted check only (requires a matching SDK, never publishes)'
+        type: boolean
+        default: false
 
 concurrency:
-  group: linux-${{ github.ref }}
+  group: linux-${{ inputs.app_only && github.run_id || github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: read
+
 env:
-  SUMMIT_LINUX_ROOT: /data3/airos/summit-linux-ci
-  SUMMIT_LINUX_JOBS: '32'
-  SUMMIT_LINUX_MEMORY: '56g'
+  ARCHITECTURES: ${{ inputs.architectures || 'x86_64 arm64' }}
 
 jobs:
-  packages:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      name: ${{ steps.sdk.outputs.name }}
+      artifact: ${{ steps.sdk.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test SDK selection and application-only builds
+        run: python3 -B tests/linux/test_sdk.py
+      - name: Find the matching SDK from this workflow on main
+        id: sdk
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOSTED_ONLY: ${{ inputs.app_only || github.ref != 'refs/heads/main' }}
+        run: |
+          read -r -a args <<< "$ARCHITECTURES"
+          name=$(tools/linux/ci-sdk.py name "${args[@]}")
+          artifact=$(tools/linux/ci-sdk.py find "${args[@]}")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+          if [[ -n $artifact ]]; then
+            echo "Reusing SDK artifact $artifact"
+          elif [[ $HOSTED_ONLY == true ]]; then
+            echo "::error::No matching SDK for $name yet. See docs/linux.md for local builds."
+            exit 1
+          else
+            echo "Building $name"
+          fi
+
+  engine:
+    needs: plan
+    if: needs.plan.outputs.artifact == '' && github.ref == 'refs/heads/main' && !inputs.app_only
     runs-on: [self-hosted, airos-summit]
     timeout-minutes: 720
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      SUMMIT_LINUX_ROOT: /data3/airos/summit-linux-ci
+      SUMMIT_LINUX_JOBS: '32'
+      SUMMIT_LINUX_MEMORY: '56g'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build WebKit and archive the installed libraries and headers
+        run: |
+          read -r -a args <<< "$ARCHITECTURES"
+          tools/linux/ci-engine.sh "${args[@]}"
+          tools/linux/ci-sdk.py pack "${args[@]}" --output "$RUNNER_TEMP/sdk.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: ${{ needs.plan.outputs.name }}
+          path: ${{ runner.temp }}/sdk.tar
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 14
+
+  packages:
+    needs: [plan, engine]
+    # A hit intentionally skips engine. Never continue after a failed build.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.artifact != '' || needs.engine.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      SUMMIT_LINUX_JOBS: '4'
+      CCACHE_MAXSIZE: 1200M
+      CCACHE_COMPILERCHECK: content
+    outputs:
+      attempt: ${{ steps.build.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Make room for Docker, the two application trees and Go modules
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          echo "SUMMIT_LINUX_ROOT=$RUNNER_TEMP/summit-linux" >> "$GITHUB_ENV"
+      - name: Verify and restore the installed SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ needs.plan.outputs.artifact || needs.engine.outputs.artifact }}
+        run: |
+          read -r -a args <<< "$ARCHITECTURES"
+          tools/linux/ci-sdk.py fetch "${args[@]}" --artifact-id "$ARTIFACT"
+      # Avoid downloading and unpacking the entire arm64 sysroot on each
+      # clean VM. This cache is independent of WebKit and the object cache.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: image
+        with:
+          path: ${{ runner.temp }}/linux-image.tar.zst
+          key: linux-image-v1-${{ hashFiles('tools/linux/Dockerfile', 'tools/linux/make-sysroot.sh', 'tools/linux/env.sh') }}
+      - name: Load or build the Linux toolchain
+        env:
+          HIT: ${{ steps.image.outputs.cache-hit }}
+        shell: bash
+        run: |
+          source tools/linux/env.sh
+          if [[ $HIT == true ]]; then
+            zstd -dc "$RUNNER_TEMP/linux-image.tar.zst" | docker load
+          else
+            tools/linux/run.sh true
+            docker save "$SUMMIT_LINUX_IMAGE" | zstd -T2 -1 -o "$RUNNER_TEMP/linux-image.tar.zst"
+          fi
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/summit-linux/ccache
+          key: linux-app-v1-${{ github.sha }}
+          restore-keys: linux-app-v1-
+      - name: Build and test GNOME, KDE, packages and AppImages
+        id: build
+        run: |
+          read -r -a args <<< "$ARCHITECTURES"
+          tools/linux/ci-build.sh --app-only "$RUNNER_TEMP/linux" "${args[@]}"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: summit-linux-packages-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/linux
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: packages
+    if: >-
+      !cancelled() && needs.packages.result == 'success' && github.ref == 'refs/heads/main' &&
+      !inputs.app_only && (github.event_name == 'push' || inputs.architectures == 'x86_64 arm64')
+    runs-on: [self-hosted, airos-summit]
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Build
-        env:
-          ARCHITECTURES: ${{ inputs.architectures || 'x86_64 arm64' }}
-        run: |
-          read -r -a args <<< "$ARCHITECTURES"
-          tools/linux/ci-build.sh "$RUNNER_TEMP/linux" "${args[@]}"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: summit-linux-packages
-          path: ${{ runner.temp }}/linux
+          name: summit-linux-packages-${{ needs.packages.outputs.attempt }}
+          path: ${{ runner.temp }}/linux-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Publish
         id: publish
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           # The key store (the repository key, the release key): sign-repo.sh.
           SUMMIT_SIGNING_DIR: /data2/signing
-        run: tools/linux/ci-publish.sh "$RUNNER_TEMP/linux"
+        run: tools/linux/ci-publish.sh "$RUNNER_TEMP/linux-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       # Publishing recreated the release, so the site's links to the build
       # before are dead until this runs. It also runs when publishing failed
       # part-way, to point the site at whatever was published.
