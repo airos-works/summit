@@ -1819,6 +1819,8 @@ private:
     std::string fSpace;
     BMenu* fSpacesMenu = nullptr;
     bool SpacesOn() const;
+    // Its tabs have spaces, though the mobile view shows no foot to change them.
+    bool SpacesKept() const;
     // Move Tab to Window or Profile, Merge All Windows (#733) and pages and
     // extension packages dropped on the window (#734): BrowserWindowTabMoves.cpp.
     struct PeerWindow { BMessenger window; uint64 key; std::string title; };
@@ -2750,6 +2752,7 @@ private:
     void SaveMobileEditor();
     void CaptureTabPicture(Tab& tab);
     void MobileToast(const char* text);
+    bool FocusMobileGrid();
     bool MobileMessage(BMessage& message);
     // The user agent a tab's pages get, unless Responsive Design Mode gives it another.
     const char* NormalUserAgent(const Tab& tab) const;

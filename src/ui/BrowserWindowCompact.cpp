@@ -204,6 +204,8 @@ void BrowserWindow::FocusPage()
 // focus, so a page that is covered would still get the keys.
 void BrowserWindow::FocusShown(Tab& tab)
 {
+    // The mobile grid stands over the pages: closing a card leaves it the keys.
+    if (FocusMobileGrid()) return;
     if (auto* cover = dynamic_cast<PageCover*>(TabCard(tab))) cover->FocusButton();
     else if (tab.view) tab.view->MakeFocus();
 }

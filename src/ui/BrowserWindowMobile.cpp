@@ -663,6 +663,14 @@ void BrowserWindow::CaptureTabPicture(Tab& tab)
         fprintf(stderr, "mobile previews: %lld bytes retained\n", (long long)bytes);
 }
 
+// False while a page is shown and not the grid.
+bool BrowserWindow::FocusMobileGrid()
+{
+    if (!fMobile || fMobileUI.panel != kTabsPanel) return false;
+    fMobileUI.grid->MakeFocus();
+    return true;
+}
+
 void BrowserWindow::MobileToast(const char* text)
 {
     if (fMobile) ShowToast(this, text);
@@ -689,7 +697,9 @@ void BrowserWindow::RefreshMobileChrome()
     if (ui.panel == kTabsPanel) RefreshMobileTabs();
     if (!ui.compact) {
         ui.tabBar->RemoveTabs();
-        for (const auto* listed : ListedTabs(false)) {
+        // The space on show, as in the desktop's strip. The grid has them all,
+        // and choosing a card goes to its space.
+        for (const auto* listed : ListedTabs(true)) {
             const auto& tab = *listed;
 #if SUMMIT_MODERN_WEBKIT
             std::string title = TabListTitle(tab);

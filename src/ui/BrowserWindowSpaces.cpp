@@ -88,7 +88,11 @@ private:
 
 bool BrowserWindow::SpacesOn() const
 {
-    return !fPrivate && fWebApp.empty() && !fPopup && !fExtensionPopup && !fMobile;
+    return SpacesKept() && !fMobile;
+}
+bool BrowserWindow::SpacesKept() const
+{
+    return !fPrivate && fWebApp.empty() && !fPopup && !fExtensionPopup;
 }
 
 bool BrowserWindow::RefreshSpaces()
@@ -115,7 +119,7 @@ bool BrowserWindow::InStrip(const Tab& tab) const
 {
     if (tab.id == fSelected) return true;
     if (tab.hidden) return false;
-    if (!SpacesOn() || fSpaceList.size() < 2) return true;
+    if (!SpacesKept() || fSpaceList.size() < 2) return true;
     if (!tab.pinID.empty() && PinsOn()) return tab.space == kFavorites || tab.space == ActiveSpace().id;
     return TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container);
 }
@@ -130,7 +134,7 @@ uint32 BrowserWindow::SpaceContainer() const
 
 void BrowserWindow::FollowTabToSpace(const Tab& tab)
 {
-    if (!SpacesOn() || fSpaceList.size() < 2 || tab.hidden) return;
+    if (!SpacesKept() || fSpaceList.size() < 2 || tab.hidden) return;
     const bool pin = !tab.pinID.empty() && PinsOn();
     if (pin ? tab.space == kFavorites || tab.space == fSpace : TabInSpace(fSpaceList, fSpace, tab.space, tab.pinned, tab.container)) return;
     std::string target = ResolveSpace(fSpaceList, tab.space).id;
