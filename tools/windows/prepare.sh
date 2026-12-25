@@ -59,6 +59,8 @@ git -C "$checkout" apply "$repo/engine/windows/graphics-end.patch"
 git -C "$checkout" apply "$repo/engine/windows/hsts.patch"
 git -C "$checkout" apply "$repo/engine/windows/tor-process.patch"
 git -C "$checkout" apply "$repo/engine/windows/connections.patch"
+git -C "$checkout" apply "$repo/engine/windows/picture-window.patch"
+git -C "$checkout" apply "$repo/engine/windows/flip-present.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

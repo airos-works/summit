@@ -207,7 +207,7 @@ function Step-Sdk {
 }
 
 # The Windows overlays in prepare.sh's order.
-$windowsPatches = 'port', 'sync', 'extensions', 'tor', 'webrtc', 'gpu-recovery', 'page-tools', 'first-start', 'video', 'hidden-memory', 'compositor', 'fixes', 'share', 'site-data', 'profile-folders', 'session-connections', 'new-window', 'memory', 'graphics-end', 'hsts', 'tor-process', 'connections'
+$windowsPatches = 'port', 'sync', 'extensions', 'tor', 'webrtc', 'gpu-recovery', 'page-tools', 'first-start', 'video', 'hidden-memory', 'compositor', 'fixes', 'share', 'site-data', 'profile-folders', 'session-connections', 'new-window', 'memory', 'graphics-end', 'hsts', 'tor-process', 'connections', 'picture-window', 'flip-present'
 
 function Step-Prepare {
     $missing = @(Get-ChildItem "$repo\engine\windows\*.patch" | Where-Object { $windowsPatches -notcontains $_.BaseName })

@@ -917,7 +917,7 @@ and attempt. Each build performs these steps.
    overtake its last update: such an update is now skipped. After a page had
    closed, the end of the GPU process ended the web process it was in, too:
    the closed page's part was still in the list of those to be told (#1102,
-   [its patch](../engine/windows/graphics-end.patch), applied last). Then apply
+   [its patch](../engine/windows/graphics-end.patch), applied after the others). Then apply
    [a new profile's first page on a slow disk](../engine/windows/first-start.patch)
    (#797).
 2. Bootstrap the pinned Windows SDK, x64 C++ runtime, LLVM support
@@ -1102,8 +1102,16 @@ A page with layers (video, WebGL, transforms, fixed parts) is put together in th
 its window (`engine/windows/compositor.patch`). Tiles without a pixel have no texture. Opaque tiles are drawn without
 blending, and what lies wholly under them, or outside the changed part, not at all. ANGLE's surface has the
 orientation of the window, which saves a copy of the whole window. An empty layered page at 3840×2160 went from 31 to
-60 frames a second on an Intel N100 with this. Windows still copies each finished frame from the GPU process to the
-browser's window, about 10 ms there at that size.
+60 frames a second on an Intel N100 with this.
+
+Windows takes the finished frame from the GPU process without a copy (`engine/windows/flip-present.patch`, a change to
+ANGLE: a flip model swap chain with three buffers). Before, the desktop copied the whole window at every frame, too
+much for an integrated GPU at 4K and 60 frames a second. A window that Windows also draws on in the old way can't have
+such a swap chain, so these pages have a window of their own over the browser's
+(`engine/windows/picture-window.patch`): it is shown when its first frame is there, it takes no input, and it goes when
+the page no longer has layers. The old way is still taken where the processor draws (no graphics driver) and where
+Windows refuses the swap chain. The variable `SUMMIT_FLIP_PRESENT` set to `0` before the start switches it off, should
+a driver show faults.
 
 ### Media sources
 

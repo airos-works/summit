@@ -1,0 +1,98 @@
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/renderer/d3d/d3d11/win32/NativeWindow11Win32.cpp
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/renderer/d3d/d3d11/win32/NativeWindow11Win32.cpp
+@@ -19,6 +19,38 @@
+ namespace rx
+ {
+ 
++namespace
++{
++// Summit. The variable SUMMIT_FLIP_PRESENT: 0 never, 2 or 3 always and with so many buffers.
++int FlipSetting()
++{
++    static const int setting = [] {
++        char value[8];
++        const DWORD length = GetEnvironmentVariableA("SUMMIT_FLIP_PRESENT", value, sizeof(value));
++        return length == 1 && value[0] >= '0' && value[0] <= '3' ? value[0] - '0' : 1;
++    }();
++    return setting;
++}
++// Not where the processor draws (Microsoft's Basic Render Driver): there is no copy to save there.
++bool UseFlipModel(ID3D11Device *device)
++{
++    if (FlipSetting() != 1)
++    {
++        return FlipSetting() != 0;
++    }
++    angle::ComPtr<IDXGIDevice> dxgiDevice = angle::DynamicCastComObject<IDXGIDevice>(device);
++    angle::ComPtr<IDXGIAdapter> adapter;
++    DXGI_ADAPTER_DESC description;
++    return dxgiDevice && SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) &&
++           SUCCEEDED(adapter->GetDesc(&description)) && description.VendorId != 0x1414;
++}
++UINT FlipBuffers()
++{
++    // With two, a frame that is late by a little waits for the next refresh but one.
++    return FlipSetting() == 2 ? 2 : 3;
++}
++}  // namespace
++
+ NativeWindow11Win32::NativeWindow11Win32(EGLNativeWindowType window,
+                                          bool hasAlpha,
+                                          bool directComposition)
+@@ -153,8 +185,25 @@
+         swapChainDesc.AlphaMode     = DXGI_ALPHA_MODE_UNSPECIFIED;
+         swapChainDesc.Flags         = 0;
+         angle::ComPtr<IDXGISwapChain1> swapChain1;
+-        HRESULT result = factory2->CreateSwapChainForHwnd(device, getNativeWindow(), &swapChainDesc,
+-                                                          nullptr, nullptr, &swapChain1);
++        HRESULT result = E_FAIL;
++        if (samples <= 1 && UseFlipModel(device))
++        {
++            // Summit: with one buffer the desktop copies the whole window at every present and
++            // composes that copy. Flip model buffers are composed as they are, which on an
++            // integrated GPU is what 60 frames a second at 4K need. Windows refuses it where a
++            // window has such a swap chain already.
++            swapChainDesc.BufferCount = FlipBuffers();
++            swapChainDesc.SwapEffect  = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
++            result = factory2->CreateSwapChainForHwnd(device, getNativeWindow(), &swapChainDesc,
++                                                      nullptr, nullptr, &swapChain1);
++            swapChainDesc.BufferCount = 1;
++            swapChainDesc.SwapEffect  = DXGI_SWAP_EFFECT_SEQUENTIAL;
++        }
++        if (FAILED(result))
++        {
++            result = factory2->CreateSwapChainForHwnd(device, getNativeWindow(), &swapChainDesc,
++                                                      nullptr, nullptr, &swapChain1);
++        }
+         if (SUCCEEDED(result))
+         {
+             factory2->MakeWindowAssociation(getNativeWindow(), DXGI_MWA_NO_ALT_ENTER);
+--- a/Source/ThirdParty/ANGLE/src/libANGLE/renderer/d3d/d3d11/SwapChain11.cpp
++++ b/Source/ThirdParty/ANGLE/src/libANGLE/renderer/d3d/d3d11/SwapChain11.cpp
+@@ -112,6 +112,7 @@
+ {
+     // TODO(jmadill): Should probably signal that the RenderTarget is dirty.
+ 
++    const bool hadWindow = mSwapChain != nullptr && mNativeWindow->getNativeWindow();
+     mSwapChain1.Reset();
+     mSwapChain.Reset();
+     mKeyedMutex.Reset();
+@@ -131,6 +132,18 @@
+     mPassThroughOrResolvePS.reset();
+     mPassThroughRS.reset();
+ 
++    if (hadWindow)
++    {
++        // Summit: Direct3D destroys a swap chain only at the next flush, and until then Windows
++        // refuses its window another one of the flip model.
++        if (ID3D11DeviceContext *context = mRenderer->getDeviceContext())
++        {
++            context->OMSetRenderTargets(0, nullptr, nullptr);
++            mRenderer->getStateManager()->invalidateRenderTarget();
++            context->Flush();
++        }
++    }
++
+     if (!mAppCreatedShareHandle)
+     {
+         mShareHandle = nullptr;
