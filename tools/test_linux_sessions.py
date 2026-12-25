@@ -8,6 +8,12 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAKES = re.compile(r'network_session_(?:new\w*|get_default)\s*\(|(?<!")WEBKIT_TYPE_NETWORK_SESSION\b|soup_session_new\w*\s*\(')
+# Made elsewhere on purpose: the file and the whole line, each with its reason.
+KNOWN = {
+    # A program of its own for tests/engine/web, not part of Summit: it opens
+    # only the repository's test files and never sees anybody's Preferences.
+    ('linux/tests/WebTests.cpp', 'g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();'),
+}
 failures = []
 made = 0
 for path in sorted((ROOT / 'linux').rglob('*')):
@@ -21,7 +27,7 @@ for path in sorted((ROOT / 'linux').rglob('*')):
             inside = False
         if MAKES.search(line) and not line.startswith('extern "C"'):
             made += inside
-            if not inside:
+            if not inside and (str(path.relative_to(ROOT)), line.strip()) not in KNOWN:
                 failures.append(f'{path.relative_to(ROOT)}:{number}: {line.strip()}')
 if not made:
     failures.append('Browser::makeSession was not found')
