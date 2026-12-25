@@ -130724,10 +130724,67 @@ index 0000000000000000000000000000000000000000..94352488462a835bec0f1c5d6da4cbda
 +
 +#endif
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
-index 77403d21294e1a40b87241110af5773848365b51..e3c031a19d636a847f6d32e9d3333387d5e84973 100644
+index 77403d21294e1a40b87241110af5773848365b51..01ae925ebcb31fbdf1466dd1c62c773f2d6c807a 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
-@@ -211,6 +211,22 @@ std::optional<int> DesktopPortalCamera::openCameraPipewireRemote()
+@@ -41,8 +41,33 @@
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT)
++// A busy desktop needs more than 10 ms for an answer, and the page would get an OverconstrainedError. The calls block, though:
++// after one without an answer the next ones wait 10 ms again, until there is an answer. Without a portal D-Bus answers at once.
++static std::atomic<bool> s_portalHangs;
++
++static int dbusCallTimeout()
++{
++    return s_portalHangs ? 10 : 1000;
++}
++
++static void didCallPortal(const GError* error)
++{
++    s_portalHangs = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY);
++}
++#else
+ static const Seconds s_dbusCallTimeout = 10_ms;
+ 
++static int dbusCallTimeout()
++{
++    return s_dbusCallTimeout.millisecondsAs<int>();
++}
++
++static void didCallPortal(const GError*)
++{
++}
++#endif
++
+ static GRefPtr<GDBusProxy> createDBusProxy(ASCIILiteral interfaceName)
+ {
+     GUniqueOutPtr<GError> error;
+@@ -101,9 +126,11 @@ DesktopPortal::~DesktopPortal()
+ 
+ GRefPtr<GVariant> DesktopPortal::getProperty(ASCIILiteral name)
+ {
++    GUniqueOutPtr<GError> error;
+     GRefPtr propertiesResult = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "org.freedesktop.DBus.Properties.Get",
+         g_variant_new("(ss)", m_interfaceName.characters(), name.characters()), G_DBUS_CALL_FLAGS_NONE,
+-        s_dbusCallTimeout.millisecondsAs<int>(), nullptr, nullptr));
++        dbusCallTimeout(), nullptr, &error.outPtr()));
++    didCallPortal(error.get());
+     if (propertiesResult) {
+         GRefPtr<GVariant> property;
+         g_variant_get(propertiesResult.get(), "(v)", &property.outPtr());
+@@ -195,7 +222,8 @@ std::optional<int> DesktopPortalCamera::openCameraPipewireRemote()
+     g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+     GUniqueOutPtr<GError> error;
+     GRefPtr result = adoptGRef(g_dbus_proxy_call_with_unix_fd_list_sync(m_proxy.get(), "OpenPipeWireRemote",
+-        g_variant_new("(a{sv})", &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &fdList.outPtr(), nullptr, &error.outPtr()));
++        g_variant_new("(a{sv})", &options), G_DBUS_CALL_FLAGS_NONE, dbusCallTimeout(), nullptr, &fdList.outPtr(), nullptr, &error.outPtr()));
++    didCallPortal(error.get());
+     if (error) {
+         SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+         return { };
+@@ -211,6 +239,22 @@ std::optional<int> DesktopPortalCamera::openCameraPipewireRemote()
      return fd;
  }
  
@@ -130750,7 +130807,17 @@ index 77403d21294e1a40b87241110af5773848365b51..e3c031a19d636a847f6d32e9d3333387
  std::optional<DesktopPortalScreenCast::ScreencastSession> DesktopPortalScreenCast::createScreencastSession()
  {
      auto token = makeString("WebKit"_s, weakRandomNumber<uint32_t>());
-@@ -231,10 +247,18 @@ std::optional<DesktopPortalScreenCast::ScreencastSession> DesktopPortalScreenCas
+@@ -222,7 +266,8 @@ std::optional<DesktopPortalScreenCast::ScreencastSession> DesktopPortalScreenCas
+ 
+     GUniqueOutPtr<GError> error;
+     GRefPtr result = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "CreateSession", g_variant_new("(a{sv})", &options),
+-        G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &error.outPtr()));
++        G_DBUS_CALL_FLAGS_NONE, dbusCallTimeout(), nullptr, &error.outPtr()));
++    didCallPortal(error.get());
+     if (error) {
+         SAFE_GST_PRINTERRLN("Unable to create a Deskop portal session: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+         return { };
+@@ -231,10 +276,18 @@ std::optional<DesktopPortalScreenCast::ScreencastSession> DesktopPortalScreenCas
      GUniqueOutPtr<char> objectPathChars;
      g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
      auto objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
@@ -130769,7 +130836,27 @@ index 77403d21294e1a40b87241110af5773848365b51..e3c031a19d636a847f6d32e9d3333387
      return { ScreencastSession { WTF::move(sessionPath), m_proxy } };
  }
  
-@@ -288,6 +312,33 @@ GRefPtr<GVariant> DesktopPortalScreenCast::ScreencastSession::start()
+@@ -262,7 +315,8 @@ GRefPtr<GVariant> DesktopPortalScreenCast::ScreencastSession::selectSources(GVar
+ 
+     GUniqueOutPtr<GError> error;
+     GRefPtr result = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "SelectSources",
+-        gVariantNew("(oa{sv})", makeUTF8CString(m_path), &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &error.outPtr()));
++        gVariantNew("(oa{sv})", makeUTF8CString(m_path), &options), G_DBUS_CALL_FLAGS_NONE, dbusCallTimeout(), nullptr, &error.outPtr()));
++    didCallPortal(error.get());
+     if (error) {
+         SAFE_GST_PRINTERRLN("SelectSources error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+         return nullptr;
+@@ -280,7 +334,8 @@ GRefPtr<GVariant> DesktopPortalScreenCast::ScreencastSession::start()
+ 
+     GUniqueOutPtr<GError> error;
+     GRefPtr result = adoptGRef(g_dbus_proxy_call_sync(m_proxy.get(), "Start",
+-        gVariantNew("(osa{sv})", makeUTF8CString(m_path), "", &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &error.outPtr()));
++        gVariantNew("(osa{sv})", makeUTF8CString(m_path), "", &options), G_DBUS_CALL_FLAGS_NONE, dbusCallTimeout(), nullptr, &error.outPtr()));
++    didCallPortal(error.get());
+     if (error) {
+         SAFE_GST_PRINTERRLN("Start error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+         return nullptr;
+@@ -288,6 +343,33 @@ GRefPtr<GVariant> DesktopPortalScreenCast::ScreencastSession::start()
      return result;
  }
  
@@ -130803,7 +130890,17 @@ index 77403d21294e1a40b87241110af5773848365b51..e3c031a19d636a847f6d32e9d3333387
  std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::openPipewireRemote()
  {
      GRefPtr<GUnixFDList> fdList;
-@@ -303,6 +354,15 @@ std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::open
+@@ -295,7 +377,8 @@ std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::open
+     g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+     GUniqueOutPtr<GError> error;
+     GRefPtr result = adoptGRef(g_dbus_proxy_call_with_unix_fd_list_sync(m_proxy.get(), "OpenPipeWireRemote",
+-        gVariantNew("(oa{sv})", makeUTF8CString(m_path), &options), G_DBUS_CALL_FLAGS_NONE, s_dbusCallTimeout.millisecondsAs<int>(), nullptr, &fdList.outPtr(), nullptr, &error.outPtr()));
++        gVariantNew("(oa{sv})", makeUTF8CString(m_path), &options), G_DBUS_CALL_FLAGS_NONE, dbusCallTimeout(), nullptr, &fdList.outPtr(), nullptr, &error.outPtr()));
++    didCallPortal(error.get());
+     if (error) {
+         SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
+         return { };
+@@ -303,6 +386,15 @@ std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::open
  
      int index;
      g_variant_get(result.get(), "(h)", &index);
@@ -130819,7 +130916,7 @@ index 77403d21294e1a40b87241110af5773848365b51..e3c031a19d636a847f6d32e9d3333387
      int fd = g_unix_fd_list_get(fdList.get(), index, &error.outPtr());
      if (fd == -1) {
          SAFE_GST_PRINTERRLN("Unable to open pipewire remote. Error: %s", UTF8CStringView::unsafeFromUTF8(error->message));
-@@ -311,17 +371,9 @@ std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::open
+@@ -311,17 +403,9 @@ std::optional<PipeWireNodeData> DesktopPortalScreenCast::ScreencastSession::open
  
      auto nodeData = PipeWireNodeData(0);
      nodeData.fd = fd;
@@ -131507,6 +131604,51 @@ index 1706f092ed42a96b2dfd7eebb5a9c611537e33d7..a46dad779d0ecc24b807156d872f324e
      bool isCaptureSource() const final { return true; }
      void settingsDidChange(OptionSet<RealtimeMediaSourceSettings::Flag>) final;
  
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
+index ee4cc903680fc3dfefec629880c83e023cf1c194..c0bdc4db69d8181ab598f9f5c67a5573ab442899 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
+@@ -129,6 +129,26 @@ void GStreamerVideoCapturer::setupPipeline() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
+     if (isCapturingDisplay() && gstElementMatchesFactoryAndHasProperty(m_src.get(), "pipewiresrc"_s, "use-bufferpool"_s))
+         g_object_set(m_src.get(), "use-bufferpool", TRUE, nullptr);
+ 
++#if USE(SUMMIT)
++    // The plugin of PipeWire 1.0 (it has no "use-bufferpool" yet) stops, or ends the process, with some cameras and screens
++    // when their pictures are used in place. It copies them instead, except DMA-BUFs, which a copy would turn into something else.
++    if (gstElementMatchesFactoryAndHasProperty(m_src.get(), "pipewiresrc"_s, "always-copy"_s) && !gstObjectHasProperty(m_src.get(), "use-bufferpool"_s)) {
++        GRefPtr sourcePad = adoptGRef(gst_element_get_static_pad(m_src.get(), "src"));
++        gst_pad_add_probe(sourcePad.get(), GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, reinterpret_cast<GstPadProbeCallback>(+[](GstPad* pad, GstPadProbeInfo* info, gpointer) -> GstPadProbeReturn {
++            auto* event = GST_PAD_PROBE_INFO_EVENT(info);
++            if (GST_EVENT_TYPE(event) != GST_EVENT_CAPS)
++                return GST_PAD_PROBE_OK;
++            GstCaps* caps;
++            gst_event_parse_caps(event, &caps);
++            auto* features = gst_caps_get_features(caps, 0);
++            gboolean copies = !features || !gst_caps_features_contains(features, "memory:DMABuf");
++            if (GRefPtr element = adoptGRef(gst_pad_get_parent_element(pad)))
++                g_object_set(element.get(), "always-copy", copies, nullptr);
++            return GST_PAD_PROBE_OK;
++        }), nullptr, nullptr);
++    }
++#endif
++
+     GRefPtr pad = adoptGRef(gst_element_get_static_pad(m_sink.get(), "sink"));
+     gst_pad_add_probe(pad.get(), GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM, reinterpret_cast<GstPadProbeCallback>(+[](GstPad*, GstPadProbeInfo* info, gpointer) -> GstPadProbeReturn {
+         if (GST_QUERY_TYPE(GST_PAD_PROBE_INFO_QUERY(info)) == GST_QUERY_ALLOCATION)
+@@ -161,7 +181,13 @@ GstElement* GStreamerVideoCapturer::createConverter()
+     // Fixed by: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/commit/6f623af4d745efaacd0c8639b99536def4a65c78
+     if (!gst_check_version(1, 28, 0)) {
+         // https://gitlab.freedesktop.org/gstreamer/gst-plugins-base/issues/97#note_56575
++#if USE(SUMMIT)
++        // drop-only alone keeps no picture back either. With average-period=1 every picture that comes a little early
++        // is dropped: a camera with 30 pictures per second lost up to half of them.
++        g_object_set(videorate, "drop-only", TRUE, nullptr);
++#else
+         g_object_set(videorate, "drop-only", TRUE, "average-period", UINT64_C(1), nullptr);
++#endif
+     }
+ 
+     gst_bin_add_many(GST_BIN_CAST(bin), videoConvert.get(), videorate, nullptr);
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp b/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
 index b1dee004099f2a5339351a259e9e156d1be2e8a7..0d262edce2a3006a079315deceabad0329d6f625 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/MockRealtimeAudioSourceGStreamer.cpp
