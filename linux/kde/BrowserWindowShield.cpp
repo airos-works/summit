@@ -171,6 +171,8 @@ void BrowserWindow::showShieldPanel()
         });
     }
     if (!browser().shieldEditable(*tab)) {
+        if (tab->isTor())
+            label(QStringLiteral("Hardened mode is always on in Tor windows: no JIT, WebAssembly, WebGL or WebRTC."));
         label(QStringLiteral("The site's choices are made in a normal window."));
         show();
         return;

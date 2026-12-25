@@ -194,6 +194,8 @@ GtkWidget* BrowserWindow::buildShieldPanel()
         gtk_box_append(GTK_BOX(box), certificate);
     }
     if (!browser().shieldEditable(*tab)) {
+        if (tab->isTor())
+            label("Hardened mode is always on in Tor windows: no JIT, WebAssembly, WebGL or WebRTC.", nullptr);
         label("The site's choices are made in a normal window.", "dim-label");
         return popover;
     }

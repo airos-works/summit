@@ -2105,7 +2105,8 @@ public:
     // The system's name servers (secure DNS's Automatic mode, #484).
     static std::vector<std::string> systemNameServers();
     // Hardened mode (#456, WebKit's Lockdown Mode: no JIT, WebAssembly, WebGL,
-    // WebGPU, Web Audio, WebRTC and more) for a tab's site.
+    // WebGPU, Web Audio, WebRTC and more) for a tab's site. Always on in Tor
+    // windows.
     summit::Profile::Hardening hardeningFor(const Tab&) const;
     void updateFamiliarHosts();
     // The engine's site icons go with the history (SiteIconStore.h).
@@ -2925,9 +2926,9 @@ private:
     WebKitSettings* pageSettings(Tab&, bool scriptsOff);
     // A page settings object made ready (created: its fixed choices too).
     void configureSettings(WebKitSettings*, bool created, bool isPrivate, bool scriptsOff);
-    // Hardened mode's choices (#456) given to the session, and to both
-    // sessions again after a change (sites no longer chosen are forgotten).
-    void giveHardened(WebKitNetworkSession*, bool raiseOnly = false);
+    // Hardened mode's choices (#456) given to the session, and to all of them
+    // but Tor's again after a change (sites no longer chosen are forgotten).
+    void giveHardened(WebKitNetworkSession*);
     void applyHardened();
     // The sites where the shield allows cross-site cookies (#483), given to
     // the normal session again after each change.

@@ -327,7 +327,8 @@ nodes' modes (the OS tree's `docs/airos/DEVICE-PERMISSIONS.md`).
 
 Preferences › Privacy › Hardened mode offers “Only sites I choose” (the
 default), “Unfamiliar sites” and “Every site”. The shield controls individual
-sites. Tor windows on air/OS always use hardened mode. A hardened page
+sites. Tor windows on air/OS and Linux always use hardened mode: no setting
+and no choice for a site changes that. A hardened page
 loads in a web process of its
 own started with `--lockdown` (`ProcessLauncherHaiku.cpp`,
 `AuxiliaryProcessMain.cpp`): no JIT (interpreter only), no WebAssembly, no

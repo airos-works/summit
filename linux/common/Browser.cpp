@@ -2934,8 +2934,9 @@ WebKitNetworkSession* Browser::session(bool isPrivate, bool tor, uint32_t contai
             // The content blocker's level and the sites' choices that raise it (#558).
             if (fProtections)
                 fProtections->sessionCreated(fTorSession);
-            // Hardened mode where the profile raises it (never where it lowers it).
-            giveHardened(fTorSession, true);
+            // Hardened mode for every site, as air/OS's Tor windows (#462):
+            // set once here, and no choice of the profile changes it.
+            webkit_summit_hardened_set_site_policy(fTorSession, "*", 1);
             watchDownloads(fTorSession);
             if (!torService().running())
                 torService().start(fTorChoices);
@@ -4288,8 +4289,8 @@ WebKitSettings* Browser::torPageSettings()
         return fTorPageSettings;
     // As air/OS's Tor windows: nothing that could connect outside tor
     // (WebRTC, WebTransport; tor carries TCP only), no DNS prefetching, the
-    // common Safari macOS user agent whatever Preferences say, and no
-    // developer tools' remote inspection of these pages.
+    // common Safari macOS user agent whatever Preferences say, no developer
+    // tools' remote inspection of these pages, and hardened mode.
     fTorPageSettings = newPageSettings();
     webkit_settings_set_enable_smooth_scrolling(fTorPageSettings, TRUE);
     webkit_settings_set_javascript_can_access_clipboard(fTorPageSettings, FALSE);
@@ -4312,6 +4313,8 @@ void Browser::enforceTorPageSettings()
     // its first page is made, after the settings above.
     webkit_settings_set_enable_webrtc(fTorPageSettings, FALSE);
     webkit_settings_set_enable_media_stream(fTorPageSettings, FALSE);
+    // Hardened mode, for every page.
+    setPageFeature(fTorPageSettings, "ForceLockdownMode", true);
     WebKitFeatureList* features = webkit_settings_get_all_features();
     const guint count = webkit_feature_list_get_length(features);
     for (guint i = 0; i < count; ++i) {
@@ -4736,8 +4739,10 @@ WebKitSettings* Browser::settings(bool scriptsOff, bool isPrivate)
 
 WebKitSettings* Browser::pageSettings(Tab& tab, bool scriptsOff)
 {
+    if (tab.isTor())
+        return torPageSettings();
     WebKitSettings* base = settings(scriptsOff, tab.isPrivate());
-    const char* agent = tab.isTor() ? nullptr : ResponsiveUserAgent(tab.fResponsive);
+    const char* agent = ResponsiveUserAgent(tab.fResponsive);
     // An MCP client's lean tab (#648) has settings of its own too.
     if (!agent && !tab.fLean) {
         tab.fResponsiveSettings.reset();
@@ -4845,16 +4850,15 @@ void Browser::giveTrackingPrevention(WebKitNetworkSession* session)
         prevent ? WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY : WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
 }
 
-void Browser::giveHardened(WebKitNetworkSession* session, bool raiseOnly)
+void Browser::giveHardened(WebKitNetworkSession* session)
 {
     // As air/OS gives its contexts "hardened": "*" for every site, then each
     // site's own choice (1 on, 0 off even when on everywhere). The engine
-    // applies them to main-frame http(s) navigations. The Tor session takes
-    // only what raises security (#463's rule): a site turned off stays on
-    // when hardened mode is on everywhere.
+    // applies them to main-frame http(s) navigations. Never for the Tor
+    // session, where hardened mode is always on (session()).
     webkit_summit_hardened_set_site_policy(session, "*", fProfile.hardenedEverywhere || fProfile.hardenUnfamiliar ? 1 : -1);
     for (const auto& [site, shields] : fProfile.siteShields) {
-        if (shields.hardened || (shields.hardenedOff && !raiseOnly)) {
+        if (shields.hardened || shields.hardenedOff) {
             webkit_summit_hardened_set_site_policy(session, site.c_str(), shields.hardened ? 1 : 0);
             fHardenedSites.insert(site);
         }
@@ -5405,25 +5409,24 @@ size_t Browser::localAuthorityCount() const
 void Browser::applyHardened()
 {
     updateFamiliarHosts();
+    // Not the Tor session: hardened mode stays on there.
     auto sessions = profileSessions();
-    for (auto* session : { fPrivateSession, fTorSession }) {
-        if (session)
-            sessions.push_back(session);
-    }
+    if (fPrivateSession)
+        sessions.push_back(fPrivateSession);
     for (auto* visit : offTheRecordSessions())
         sessions.push_back(visit);
     for (auto* session : sessions) {
         for (const auto& site : fHardenedSites) {
             auto found = fProfile.siteShields.find(site);
             const bool kept = found != fProfile.siteShields.end()
-                && (found->second.hardened || (found->second.hardenedOff && session != fTorSession));
+                && (found->second.hardened || found->second.hardenedOff);
             if (!kept)
                 webkit_summit_hardened_set_site_policy(session, site.c_str(), -1);
         }
     }
     fHardenedSites.clear();
     for (auto* session : sessions)
-        giveHardened(session, session == fTorSession);
+        giveHardened(session);
 }
 
 void Browser::updateFamiliarHosts()
@@ -5441,6 +5444,8 @@ void Browser::updateFamiliarHosts()
 
 summit::Profile::Hardening Browser::hardeningFor(const Tab& tab) const
 {
+    if (tab.isTor())
+        return { true, true, false };
     static const std::set<std::string> empty;
     return fProfile.HardeningFor(tab.url(), tab.unrecorded() ? &empty : &fFamiliarHosts);
 }
