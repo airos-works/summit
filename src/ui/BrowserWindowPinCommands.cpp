@@ -87,7 +87,7 @@ void BrowserWindow::FillPinFolderCommands(BMenu* menu, int64 folder)
     } else {
         auto* toggle = new BMessage(kTogglePinFolder);
         toggle->AddInt64("folder", folder);
-        menu->AddItem(new BMenuItem(fClosedPins.contains(place->id) ? "Open folder" : "Close folder", toggle));
+        menu->AddItem(new BMenuItem(fClosedPins.contains(place->id) ? "Expand" : "Collapse", toggle));
     }
     auto* inside = Command("New folder inside…", "inside", folder);
     inside->SetEnabled(place->depth + 1 < kMaxPinDepth);
