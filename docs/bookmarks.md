@@ -1257,12 +1257,18 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   favorites, pinned tabs and folders are in `StorableSidebar.json` beside its
   `User Data`, for all profiles. They come as bookmarks, a folder for each space,
   split views as single pages; the tabs below them as open tabs, a window for each
-  space. Notes and easels are no web pages: the import says how many stayed.
+  space. Notes and easels are no web pages: the import says how many were left out.
   Written from the public description of the file, not yet tried with a real one.
   `src/core/SidebarImport.{h,cpp}` (#1039) makes spaces, favourites, pinned tabs
   in their folders and open tabs of a file that the user chose, once however
-  often it is imported, with Undo; no front end offers it yet
-  (`tests/SidebarImportTests.cpp`).
+  often it is imported, with Undo (`tests/SidebarImportTests.cpp`).
+  `ListSidebar` says what is in the file, `ChooseSidebar` leaves out what the
+  user does not want, `StoreSidebar` puts the rest into the profile. A space
+  goes into the user's own one of the same name. The file is untrusted: at most
+  32 MB and 20,000 entries, 500 open tabs in one import, names as plain text in
+  one line, only http and https pages, addresses without a password; what is
+  left out is counted and said. No page is loaded and no icon fetched. No
+  front end offers it yet.
 - **Chromium's passwords and cookies** are encrypted. On Linux the key is fixed
   or in the desktop's keyring (Secret Service or KWallet, which may ask); on
   Windows it is in `Local State`, sealed for the user. What newer versions on

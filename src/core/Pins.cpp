@@ -267,6 +267,33 @@ std::string AddPin(PinMap& pins, const std::vector<SpaceEntry>& spaces, Pin pin,
     return id;
 }
 
+ManyPins::ManyPins(PinMap& pins, const std::vector<SpaceEntry>& spaces) : fPins(pins), fSpaces(spaces)
+{
+    for (const auto& placed : PlacePins(pins, spaces)) {
+        const auto& pin = pins.at(placed.id);
+        if (pin.folder) fFolders[placed.id] = { placed.space, placed.depth };
+        fLast[{ placed.space, placed.parent }] = pin.position;
+    }
+}
+bool ManyPins::Add(const std::string& id, Pin pin)
+{
+    if (fPins.size() >= kMaxPins || !ValidID(id) || fPins.contains(id) || !Clean(pin)) return false;
+    const auto space = SpaceOf(fSpaces, pin.space);
+    int depth = 0;
+    if (!pin.parent.empty()) {
+        const auto folder = fFolders.find(pin.parent);
+        if (folder == fFolders.end() || folder->second.space != space || folder->second.depth >= kMaxPinDepth) return false;
+        depth = folder->second.depth + 1;
+    }
+    const auto last = fLast.find({ space, pin.parent });
+    pin.space = SavedSpace(fSpaces, pin.space);
+    pin.position = last == fLast.end() ? 0 : std::min(last->second + kStep, kMaxPosition);
+    fLast[{ space, pin.parent }] = pin.position;
+    if (pin.folder) fFolders[id] = { space, depth };
+    fPins[id] = std::move(pin);
+    return true;
+}
+
 bool TitlePin(PinMap& pins, const std::string& id, const std::string& url, const std::string& title)
 {
     const auto found = pins.find(id);

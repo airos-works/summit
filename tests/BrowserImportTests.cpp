@@ -745,7 +745,7 @@ static void ArcTests(const fs::path& work)
     CHECK(ReadBookmarks(*home, options, read, error, notes) && error.empty() && read.source == "Arc");
     CHECK(show(read.bookmarks) == "Favorites(Mail=https://mail.example/ ) Home(My news=https://news.example/ Reading(An article=https://read.example/a ) "
         "Left=https://left.example/ Right=https://right.example/ ) ");
-    CHECK(!notes.empty() && notes.back() == "1 thing in Arc’s sidebar is no web page (a note or an easel, for example) and stayed there.");
+    CHECK(!notes.empty() && notes.back() == "1 item in Arc’s sidebar isn’t a web page (a note or an easel, for example) and was left out.");
     const auto got = Read(*home, OpenTabs, Quiet());
     CHECK(got.notes.empty() && got.windows.size() == 2 && got.windows[0].tabs.size() == 2 && got.windows[0].selected == 1);
     if (got.windows.size() == 2 && got.windows[0].tabs.size() == 2) {

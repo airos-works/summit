@@ -2,6 +2,7 @@
 #include "BookmarkIO.h"
 #include "ImportDatabase.h"
 #include "SidebarImport.h"
+#include "TabOrganizer.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <set>
@@ -13,7 +14,7 @@ namespace summit::importing {
 namespace {
 using Json = nlohmann::json;
 constexpr size_t kMaxItems = 20000;
-constexpr int kMaxDepth = 8;
+constexpr int kMaxDepth = 8, kMaxNesting = 64;
 
 std::string Text(const Json& object, const char* name)
 {
@@ -74,6 +75,7 @@ struct Reader {
     std::map<std::string, const Json*> items;
     std::map<std::string, std::vector<std::string>> inside; // by parentID, in the file's order
     std::set<std::string> used;
+    size_t deep = 0;
 
     std::vector<std::string> Children(const std::string& id) const
     {
@@ -96,17 +98,19 @@ struct Reader {
             const auto& data = Part(item, "data");
             SidebarNode node;
             node.id = id;
-            node.title = Text(item, "title");
+            node.title = CleanTabName(Text(item, "title"));
             if (const auto& tab = Part(data, "tab"); tab.is_object()) {
                 node.url = Text(tab, "savedURL");
-                node.pageTitle = Text(tab, "savedTitle");
+                node.pageTitle = CleanTabName(Text(tab, "savedTitle"));
                 if (node.url.empty()) { ++left; continue; }
             } else if (data.is_object() && data.contains("list") && depth < kMaxDepth) {
                 node.folder = true;
                 if (node.title.empty()) node.title = "Folder";
                 Add(id, node.children, left, depth + 1);
-            } else if (!Children(id).empty() && depth < kMaxDepth) {
-                Add(id, into, left, depth + 1); // pages side by side
+            } else if (!Children(id).empty() && depth < kMaxNesting) {
+                // Pages side by side, or a folder in too many others.
+                if (data.is_object() && data.contains("list")) ++deep;
+                Add(id, into, left, depth + 1);
                 continue;
             } else {
                 ++left; // a note or an easel
@@ -149,9 +153,12 @@ std::optional<Sidebar> ParseSidebar(std::string_view text)
         const auto &items = Part(container, "items"), &spaces = Part(container, "spaces");
         if (!items.is_array() || !spaces.is_array()) continue;
         Reader reader;
+        size_t over = 0;
         for (const auto& item : items) {
             const auto id = Text(item, "id");
-            if (id.empty() || reader.items.size() >= kMaxItems || !reader.items.emplace(id, &item).second) continue;
+            if (id.empty()) continue;
+            if (reader.items.size() >= kMaxItems) { ++over; continue; }
+            if (!reader.items.emplace(id, &item).second) continue;
             if (const auto parent = Text(item, "parentID"); !parent.empty()) reader.inside[parent].push_back(id);
         }
         Sidebar found;
@@ -171,7 +178,7 @@ std::optional<Sidebar> ParseSidebar(std::string_view text)
             SidebarSpace made;
             made.id = Text(space, "id");
             if (made.id.empty() || !known.insert(made.id).second) made.id = "number " + std::to_string(number);
-            made.name = Text(space, "title");
+            made.name = CleanTabName(Text(space, "title"));
             if (made.name.empty()) made.name = "Space " + std::to_string(number);
             const auto& info = Part(space, "customInfo");
             made.icon = Emoji(Part(info, "iconType"));
@@ -189,6 +196,8 @@ std::optional<Sidebar> ParseSidebar(std::string_view text)
             }
             found.spaces.push_back(std::move(made));
         }
+        found.over = over;
+        found.deep = reader.deep;
         return found;
     }
     return std::nullopt;
@@ -197,7 +206,8 @@ std::optional<Sidebar> ParseSidebar(std::string_view text)
 std::optional<Sidebar> ReadSidebarFile(const std::filesystem::path& file)
 {
     std::string text;
-    if (file.empty() || !ReadWhole(file, text)) return std::nullopt;
+    std::error_code error;
+    if (file.empty() || std::filesystem::file_size(file, error) > kMaxSidebarFile || error || !ReadWhole(file, text)) return std::nullopt;
     return ParseSidebar(text);
 }
 
@@ -286,8 +296,8 @@ bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, I
     error.clear();
     for (auto& folder : sidebar->bookmarks) imported.bookmarks.children.push_back(std::move(folder));
     if (sidebar->left)
-        notes.push_back(Count(sidebar->left, "thing", "things") + " in " + source.browser + "’s sidebar " + (sidebar->left == 1 ? "is" : "are")
-            + " no web page (a note or an easel, for example) and stayed there.");
+        notes.push_back(Count(sidebar->left, "item", "items") + " in " + source.browser + "’s sidebar " + (sidebar->left == 1 ? "isn’t a web page" : "aren’t web pages")
+            + " (a note or an easel, for example) and " + (sidebar->left == 1 ? "was" : "were") + " left out.");
     return true;
 }
 }

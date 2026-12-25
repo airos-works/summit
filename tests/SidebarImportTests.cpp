@@ -74,8 +74,10 @@ static void Storing()
     CHECK(Shape(profile, kFavorites) == "Mail Cal " && Shape(profile, kDefaultSpaceID) == "My news Reading/ >Later/ >>An article ");
     CHECK(Shape(profile, Named(profile, "Work")) == "Wiki " && Shape(profile, Named(profile, "Work", 1)).empty());
     CHECK(done.tabs.size() == 1 && done.tabs[0].url == "https://open.example/1" && done.tabs[0].space == kDefaultSpaceID);
-    CHECK(done.Summary() == "3 spaces, 5 pinned tabs, 2 folders and 1 open tab");
-    CHECK(done.notes.size() == 2 && done.notes[0].starts_with("3 things in Arc’s sidebar are no web page") && done.notes[1].find("2 profiles") != std::string::npos);
+    CHECK(done.Summary() == "2 favorites, 2 new spaces, 3 pinned tabs, 2 folders and 1 open tab");
+    CHECK(done.notes.size() == 4 && done.notes[0] == "Home was added to your space of this name."
+        && done.notes[1] == "3 items aren’t web pages (a note or an easel, for example) and were left out." && done.notes[2] == "1 tab or folder was there already."
+        && done.notes[3].find("2 profiles") != std::string::npos);
     // The profile keeps it all.
     std::string error;
     const auto kept = Profile::FromJSON(nlohmann::json::parse(profile.Serialize()), error);
@@ -114,6 +116,118 @@ static void Storing()
     CHECK(UndoSidebar(own, third) && own.pins == before.pins && own.spaces == before.spaces);
 }
 
+static void Choosing()
+{
+    const auto sidebar = *ParseSidebar(kFile);
+    SpaceMap mine;
+    const auto all = ListSidebar(sidebar, mine);
+    CHECK(all.parts.size() == 2 && all.parts[0].profile == "Default" && all.parts[1].profile == "Profile 1");
+    CHECK(all.Favorites() == 3 && all.Spaces() == 3 && all.Pinned() == 3 && all.Folders() == 2 && all.Open() == 1 && all.left == 3);
+    CHECK(all.SpacesText() == "3 spaces, 3 pinned tabs and 2 folders");
+    CHECK(all.Text() == "Profile “Default”\n1 favorite\n🏠 Home: 2 pinned tabs, 2 folders and 1 open tab. Goes into your space of this name.\n"
+        "Work: empty. Becomes a new space.\n\nProfile “Profile 1”\n2 favorites\n💼 Work: 1 pinned tab. Becomes a new space.\n\n"
+        "3 items aren’t web pages (a note or an easel, for example) and will be left out.\n");
+    // One space of that name takes the first of two.
+    const auto work = AddSpace(mine, "Work", "", "");
+    const auto known = ListSidebar(sidebar, mine);
+    CHECK(known.parts[1].spaces[0].there && !known.parts[0].spaces[1].there && known.parts[0].spaces[0].there);
+
+    const auto second = ChooseSidebar(sidebar, { { "Profile 1" } });
+    CHECK(second.favorites.size() == 1 && second.spaces.size() == 1 && ListSidebar(second, {}).parts.size() == 1);
+    CHECK(ListSidebar(second, {}).Text().starts_with("2 favorites\n💼 Work"));
+    CHECK(ChooseSidebar(sidebar, { {} }).spaces.empty() && ListSidebar(ChooseSidebar(sidebar, { {} }), {}).Text().empty());
+    const auto pins = ChooseSidebar(sidebar, { { "Default", "Profile 1" }, false, true, false });
+    CHECK(pins.favorites.empty() && ListSidebar(pins, {}).Open() == 0 && ListSidebar(pins, {}).Pinned() == 3);
+
+    // Open tabs alone go into the space on show, and make none.
+    Profile profile;
+    profile.pinsKept = true;
+    const auto open = ChooseSidebar(sidebar, { { "Default" }, false, false, true });
+    CHECK(open.spaces.empty() && open.loose.size() == 2);
+    auto done = StoreSidebar(profile, open);
+    CHECK(profile.spaces.empty() && profile.pins.empty() && done.tabs.size() == 1 && done.tabs[0].space.empty() && done.Summary() == "1 open tab");
+    const auto play = AddSpace(profile.spaces, "Play", "", "");
+    done = StoreSidebar(profile, open, {}, play);
+    CHECK(done.tabs.size() == 1 && done.tabs[0].space == play);
+    // It is open already, in a window whose first space has no id yet.
+    WindowSession window;
+    window.tabs.push_back({ "https://open.example/1", "Open 1" });
+    profile.windows.push_back(window);
+    CHECK(StoreSidebar(profile, open, TabsOpenIn(profile), play).tabs.size() == 1);
+    const auto home = StoreSidebar(profile, open, TabsOpenIn(profile));
+    CHECK(home.tabs.empty() && home.Summary().empty() && home.notes.size() == 2 && home.notes[1] == "1 tab or folder was there already.");
+}
+
+// A file is whatever somebody gave the user.
+static std::string File(const std::string& items, const std::string& pinned = "[{\"pinned\":{}},\"P\"]")
+{
+    return R"({"sidebar":{"containers":[{"spaces":[{"id":"S","title":"S","newContainerIDs":)" + pinned + R"(}],"items":[)" + items + "]}]}}";
+}
+static std::string Item(const std::string& id, const std::string& parent, const std::string& url, const std::string& title = "t")
+{
+    return R"({"id":")" + id + R"(","parentID":")" + parent + R"(","title":")" + title + R"(","data":)"
+        + (url.empty() ? R"({"list":{}}})" : R"({"tab":{"savedURL":")" + url + R"("}}})");
+}
+static void Odd()
+{
+    CHECK(!ParseSidebar(std::string(200000, '[')) && !ParseSidebar(std::string("\xff\xfe{\"sidebar\"")));
+    const std::string whole = kFile;
+    for (size_t end = 0; end < whole.size(); end += 97) CHECK(!ParseSidebar(whole.substr(0, end)));
+
+    // Folders inside each other, and in themselves.
+    std::string items;
+    for (int i = 0; i < 5000; ++i)
+        items += (i ? "," : "") + Item("f" + std::to_string(i), i ? "f" + std::to_string(i - 1) : "P", "") + "," + Item("t" + std::to_string(i), "f" + std::to_string(i), "https://t" + std::to_string(i) + ".example/");
+    auto read = ParseSidebar(File(items));
+    CHECK(read && read->deep > 0);
+    auto listed = ListSidebar(*read, {});
+    CHECK(listed.Folders() == 8 && listed.Pinned() >= 60 && listed.Pinned() < 70 && listed.left == 1);
+    Profile profile;
+    profile.pinsKept = true;
+    auto done = StoreSidebar(profile, *read);
+    CHECK(done.pins.size() == listed.Folders() + listed.Pinned() && done.notes.back().find("in too many others") != std::string::npos);
+    read = ParseSidebar(File(R"({"id":"a","parentID":"b","data":{"list":{}},"childrenIds":["b","a"]},{"id":"b","parentID":"a","data":{"list":{}},"childrenIds":["a"]})", "[{\"pinned\":{}},\"a\"]"));
+    CHECK(read && ListSidebar(*read, {}).Folders() == 2);
+
+    // Too many entries, pins and open tabs.
+    items.clear();
+    for (int i = 0; i < 21000; ++i) items += (i ? "," : "") + Item("t" + std::to_string(i), "P", "https://t" + std::to_string(i) + ".example/");
+    const auto start = std::chrono::steady_clock::now();
+    read = ParseSidebar(File(items, R"([{"pinned":{}},"P",{"unpinned":{}},"U"])"));
+    CHECK(read && read->over == 1000 && ListSidebar(*read, {}).Pinned() == 20000);
+    profile = {};
+    profile.pinsKept = true;
+    done = StoreSidebar(profile, *read);
+    std::cout << "21000 entries in " << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count() << " ms\n";
+    CHECK(profile.pins.size() == kMaxPins && done.pins.size() == kMaxPins && done.notes.size() == 2);
+    CHECK(done.notes[0].starts_with("18000 tabs or folders were left out") && done.notes[1].starts_with("1000 entries at the end"));
+    CHECK(UndoSidebar(profile, done) && profile.pins.empty() && profile.spaces.empty());
+    read = ParseSidebar(File(items, R"([{"unpinned":{}},"P"])"));
+    profile = {};
+    profile.pinsKept = true;
+    done = StoreSidebar(profile, *read);
+    CHECK(done.tabs.size() == kMaxSidebarTabs && done.notes[0] == "19500 open tabs were left out: one import opens 500.");
+    CHECK(ListSidebar(*read, profile.spaces).Text().ends_with("Of the open tabs only the first 500 come over in one import.\n"));
+    // Those that came are there already, and a window holds only so many.
+    done = StoreSidebar(profile, *read, {}, {}, 12);
+    CHECK(done.tabs.size() == 12 && done.notes[1] == "19988 open tabs were left out: the window has room for 12 more.");
+
+    // Names are plain text in one line; addresses only of web pages, and without a password.
+    const std::string longName(300000, 'x');
+    read = ParseSidebar(File(Item("1", "P", "https://me:secret@a.example/", "a\\n\\u202eb\\u0000c") + "," + Item("2", "P", "file:///etc/passwd") + "," + Item("3", "P", "data:text/html,x") + ","
+        + Item("4", "P", "https://b.example/" + longName) + "," + Item("5", "P", "https://c.example/", longName) + "," + Item("6", "P", "summit:settings") + "," + Item("7", "P", "https://d.example")));
+    CHECK(read);
+    listed = ListSidebar(*read, {});
+    CHECK(listed.Pinned() == 3 && listed.left == 4);
+    profile = {};
+    profile.pinsKept = true;
+    done = StoreSidebar(profile, *read);
+    CHECK(done.pins.size() == 3);
+    for (const auto& [id, pin] : done.pins)
+        CHECK(pin.url.starts_with("https://") && pin.url.find("secret") == std::string::npos && pin.title.size() <= 128 && pin.title.find('\n') == std::string::npos
+            && pin.title.find("\u202e") == std::string::npos && pin.title.find('\0') == std::string::npos);
+}
+
 static void Many()
 {
     Sidebar sidebar;
@@ -144,6 +258,8 @@ int main()
 {
     Reading();
     Storing();
+    Choosing();
+    Odd();
     Many();
     std::cout << checks << " sidebar import checks passed\n";
     return 0;

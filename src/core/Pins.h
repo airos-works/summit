@@ -75,6 +75,22 @@ std::string PinFolderSays(const std::string& title, size_t pages);
 // empty when nothing changed: the list is full, there is no such pin or
 // folder, the address is a script's.
 std::string AddPin(PinMap&, const std::vector<SpaceEntry>&, Pin, const std::string& before = {});
+// AddPin for an import's many, each at the end of its place: the list is gone
+// through once, not for each of them. Nothing else changes the pins meanwhile.
+class ManyPins {
+public:
+    ManyPins(PinMap& pins, const std::vector<SpaceEntry>& spaces);
+    bool Add(const std::string& id, Pin pin);
+private:
+    struct Place {
+        std::string space;
+        int depth = 0;
+    };
+    PinMap& fPins;
+    const std::vector<SpaceEntry>& fSpaces;
+    std::map<std::string, Place> fFolders;
+    std::map<std::pair<std::string, std::string>, int64_t> fLast; // by space and folder
+};
 // A page of a pin's tab was loaded, or got another title: a pin that was made
 // before its page had one takes the first, once. No step of Undo. Not every
 // title: "(3) Inbox" would change, and sync, all day.
