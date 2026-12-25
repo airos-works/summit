@@ -58,8 +58,8 @@ public:
         std::shared_ptr<OffTheRecordVisit> = nullptr); // from's, without it
     // A file nobody has asked for yet, not of a Tor window (startSecure).
     bool start(const std::string& url, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
-    // A file of a Tor window, over https first (#343).
-    bool startSecure(std::shared_ptr<SecureFile>);
+    // One that comes over https first (#343), a Tor window's always.
+    bool startSecure(std::shared_ptr<SecureFile>, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
     // Newest first.
     const std::vector<std::unique_ptr<Item>>& items() const { return fItems; }
     Item* find(uint64_t id) const;
@@ -128,7 +128,7 @@ private:
         std::optional<std::weak_ptr<OffTheRecordVisit>> visit;
     };
     bool mayFollow(WKDownloadRef); // asks
-    // Until Summit ends; private and Tor windows' sites apart.
+    // Until Summit ends; private and Tor windows' sites apart. A visit has its own.
     PerBrowsingKind<std::map<std::string, bool>> fSites;
     PerBrowsingKind<std::map<std::string, std::vector<std::string>>> fHeld; // while the question shows
     std::map<WKDownloadRef, Asking> fAsking;

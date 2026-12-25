@@ -38,15 +38,17 @@ std::string Window::typedAddress(const summit::Address& address, std::string& of
     return address.url;
 }
 
+BrowsingKind Tab::kind() const { return BrowsingKindOf(apart(), window.tor); }
+
 // The https address to load in place of url; empty to load url as it is.
 std::string Tab::overHttps(const std::string& url) const
 {
-    return window.app.httpsOnly.AddressInstead(url, window.kind(), window.tor || window.app.siteHttpsOnly(url)).value_or("");
+    return window.app.httpsOnly.AddressInstead(url, kind(), window.tor || window.app.siteHttpsOnly(url)).value_or("");
 }
 
 void Tab::startFile(const std::string& url)
 {
-    window.app.downloads->startSecure(std::make_shared<SecureFile>(url, window.kind(), true));
+    window.app.downloads->startSecure(std::make_shared<SecureFile>(url, kind(), true), offTheRecord);
 }
 
 // A link, a script or a redirect to an http address: its https one comes, or
@@ -110,7 +112,7 @@ std::optional<TranslationNotice> Window::httpNotice() const
     if (!current || !current->failed || current->httpOffer.empty()) return std::nullopt;
     if (!tor && !app.siteHttpsOnly(current->httpOffer)) return TranslationNotice { "This page can be opened over http, without a secure connection.", { { "Continue to the http Page", kContinue } } };
     return TranslationNotice { "This page can be opened without a secure connection. Summit then allows http on " + LoadFailureHost(current->httpOffer)
-            + (tor ? " until the last Tor window closes." : privateMode ? " until the last private window closes." : " until Summit is closed."),
+            + (tor ? " until the last Tor window closes." : current->apart() ? " until the last private window closes." : " until Summit is closed."),
         { { "Continue to the http Page", kContinue } } };
 }
 
@@ -119,7 +121,7 @@ bool Window::httpCommand(const std::string& command)
     auto* current = tab();
     if (command != kContinue || !current || !current->failed || current->httpOffer.empty()) return false;
     const auto url = std::exchange(current->httpOffer, {});
-    if (tor || app.siteHttpsOnly(url)) app.httpsOnly.Allow(url, kind());
+    if (tor || app.siteHttpsOnly(url)) app.httpsOnly.Allow(url, current->kind());
     current->navigate(url);
     noticeChanged(*current);
     return true;

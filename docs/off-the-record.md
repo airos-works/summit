@@ -163,7 +163,9 @@ is sent. `Tab::apart()` says that a tab's page is not of the ordinary
 session, `Tab::unrecorded()` that nothing about the tab may be written down;
 the latter also holds while the question stands. What was answered in
 private (Visit This Site Anyway and the like) ends with the last private
-window and visit. Extensions do not run in a visit, as in private windows.
+window and visit. Files go with the visit's session in every way they can be
+fetched, and whether a site may download several is asked for each visit.
+Extensions do not run in a visit, as in private windows.
 
 ### WPE checks (#546, December 2026)
 

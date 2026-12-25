@@ -341,6 +341,7 @@ struct Tab {
     // keeps something of a tab asks this.
     std::shared_ptr<OffTheRecordVisit> offTheRecord;
     bool apart() const;
+    BrowsingKind kind() const; // a visit counts as private
     bool unrecorded() const;
     bool canGoOffTheRecord() const;
     void visitOffTheRecord(const std::string& url);

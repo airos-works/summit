@@ -167,7 +167,9 @@ void Tab::connect()
             if (from(info).overHttps(file).empty()) WKFramePolicyListenerDownload(listener);
             else {
                 from(info).refuse(action, listener);
-                onMain([id = from(info).id, file] { if (auto* tab = tabWithID(id)) tab->startFile(file); });
+                onMain([id = from(info).id, file, visit = from(info).offTheRecord] {
+                    if (auto* tab = tabWithID(id); tab && tab->offTheRecord == visit) tab->startFile(file);
+                });
             }
         }
         // A web archive cannot be shown here; the engine would first make a

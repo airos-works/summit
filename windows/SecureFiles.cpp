@@ -46,14 +46,14 @@ void DownloadList::dropEnded()
     if (fApp.tor && fApp.tor->running() && !windowOpen(true) && !runsInTor()) fApp.tor->stop();
 }
 
-bool DownloadList::startSecure(std::shared_ptr<SecureFile> file)
+bool DownloadList::startSecure(std::shared_ptr<SecureFile> file, const std::shared_ptr<OffTheRecordVisit>& visit)
 {
     const bool isTor = file->From() == BrowsingKind::Tor, isPrivate = file->From() != BrowsingKind::Ordinary;
     if (isTor && !torOpen()) return false;
     auto url = adopt(WKURLCreateWithUTF8CString(file->Start(fApp.httpsOnly).c_str()));
-    auto download = adopt(WKSummitStartDownload(fApp.context.get(), fApp.dataStore(isPrivate, isTor), url.get()));
+    auto download = adopt(WKSummitStartDownload(fApp.context.get(), visit ? visit->store.get() : fApp.dataStore(isPrivate, isTor), url.get()));
     if (!download) return false;
-    track(download.get(), isPrivate, isTor, std::move(file));
+    track(download.get(), isPrivate, isTor, std::move(file), nullptr, visit);
     WKRetain(download.get());
     fAsking[download.get()].handle.reset(download.get());
     return true;
@@ -74,6 +74,8 @@ bool DownloadList::stoppedInsecure(WKDownloadRef key, bool redirected)
         made->id = fNext++;
         made->isPrivate = asked->second.isPrivate;
         made->isTor = asked->second.isTor;
+        made->visit = asked->second.visit;
+        made->leaves = made->visit && made->visit->expired();
         made->secure = file;
         made->record.url = made->record.requestURL = file->URL();
         auto name = file->URL().substr(0, file->URL().find_first_of("?#"));
@@ -88,21 +90,28 @@ bool DownloadList::stoppedInsecure(WKDownloadRef key, bool redirected)
     WKDownloadClientV0 empty {};
     WKDownloadSetClient(key, &empty.base);
     fail(*item, "No secure connection to " + file->AskedHost());
+    if (item->leaves) return dropEnded(), true;
     // Not inside the engine's call: the question runs a loop of its own.
     onMain([&app = fApp, id = item->id] { if (app.downloads) app.downloads->askInsecure(id); });
     return true;
 }
 
-// In a window of its kind. Without one it stays in the list; Try Again asks
-// again.
+// In a window of its kind, or one with a tab of its visit. Without one it
+// stays in the list; Try Again asks again.
 void DownloadList::askInsecure(uint64_t id)
 {
     auto* item = find(id);
     if (!item || item->active() || !item->secure || (item->isTor && !torOpen())) return;
     Window* owner = nullptr;
+    auto visit = item->visit ? item->visit->lock() : nullptr;
+    if (item->visit && !visit) return;
+    const auto its = [&](const Window& window) {
+        return visit ? std::ranges::any_of(window.tabs, [&](auto& tab) { return tab->offTheRecord == visit; }) : window.kind() == item->secure->From();
+    };
     for (auto& window : fApp.windows)
-        if (window->kind() == item->secure->From() && !window->closing && (!owner || GetActiveWindow() == window->hwnd)) owner = window.get();
+        if (its(*window) && !window->closing && (!owner || GetActiveWindow() == window->hwnd)) owner = window.get();
     if (!owner) return;
+    visit.reset(); // it can end behind the question
     const auto file = item->secure;
     auto& app = fApp;
     if (!askQuestion(owner->hwnd, wide(file->Title()), wide(file->Text()), L"Download", nullptr, nullptr, nullptr, true) || !app.downloads || fQuitting) return;

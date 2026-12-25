@@ -318,33 +318,47 @@ bool DownloadList::mayFollow(WKDownloadRef key)
     const auto asking = std::pair(found->second.isPrivate, found->second.isTor);
     const auto kind = BrowsingKindOf(asking.first, asking.second);
     const auto site = found->second.site;
-    if (const auto known = fSites[kind].find(site); known != fSites[kind].end()) {
+    // Those of the page's own session: a visit does not share them.
+    const auto of = found->second.visit;
+    auto visit = of ? of->lock() : nullptr;
+    if (of && !visit) {
+        fAsking.erase(found);
+        return false;
+    }
+    auto& sites = visit ? visit->downloadSites : fSites[kind];
+    auto& waiting = visit ? visit->heldDownloads : fHeld[kind];
+    if (const auto known = sites.find(site); known != sites.end()) {
         if (!known->second) fAsking.erase(found);
         return known->second;
     }
-    if (const auto held = fHeld[kind].find(site); held != fHeld[kind].end()) {
+    if (const auto held = waiting.find(site); held != waiting.end()) {
         const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(key)).get())).get());
         if (held->second.size() < 20 && (url.starts_with("https://") || url.starts_with("http://"))) held->second.push_back(url);
         fAsking.erase(found);
         return false;
     }
-    fHeld[kind][site];
+    waiting[site];
+    visit.reset(); // it can end behind the question
     WKRetain(key);
     const auto kept = adopt(key);
     const auto owner = IsWindow(found->second.owner) ? found->second.owner : GetActiveWindow();
     const bool allow = askQuestion(owner, wide(DisplayText(site, 100)) + L" wants to download multiple files",
         std::wstring(L"The page started another download without you clicking or pressing a key. Allow this site to download multiple files until ")
-        + (kind == BrowsingKind::Ordinary ? L"Summit is closed?" : kind == BrowsingKind::Tor ? L"the last Tor window closes?" : L"the last private window closes?"),
+        + (kind == BrowsingKind::Ordinary ? L"Summit is closed?" : kind == BrowsingKind::Tor ? L"the last Tor window closes?"
+            : of ? L"the off-the-record visit ends?" : L"the last private window closes?"),
         L"Allow", nullptr, nullptr, nullptr, true);
     if (!shared || fQuitting) return false;
-    const auto held = fHeld[kind].extract(site);
-    const bool open = kind == BrowsingKind::Ordinary || windowOpen(asking.second);
-    if (open) fSites[kind][site] = allow;
+    visit = of ? of->lock() : nullptr;
+    const bool open = of ? !!visit : kind == BrowsingKind::Ordinary || windowOpen(asking.second);
+    std::vector<std::string> held;
+    if (!of || visit)
+        if (auto left = (visit ? visit->heldDownloads : fHeld[kind]).extract(site)) held = std::move(left.mapped());
+    if (open) (visit ? visit->downloadSites : fSites[kind])[site] = allow;
     if (!allow) fAsking.erase(key);
-    else if (!held.empty() && open)
-        for (const auto& url : held.mapped()) {
-            if (asking.second || fApp.siteHttpsOnly(url)) startSecure(std::make_shared<SecureFile>(url, kind, true));
-            else start(url, asking.first);
+    else if (open)
+        for (const auto& url : held) {
+            if (asking.second || fApp.siteHttpsOnly(url)) startSecure(std::make_shared<SecureFile>(url, kind, true), visit);
+            else start(url, asking.first, visit);
         }
     return allow;
 }

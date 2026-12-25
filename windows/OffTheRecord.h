@@ -1,6 +1,8 @@
 #pragma once
 #include "Browser.h"
 #include <WebKit/WKWebsiteDataStoreRef.h>
+#include <map>
+#include <vector>
 
 namespace summit::win {
 // An off-the-record visit (#902; docs/off-the-record.md): one site, in tabs of
@@ -8,6 +10,10 @@ namespace summit::win {
 struct OffTheRecordVisit {
     std::string site; // requestotr::VisitSite
     Owned<WKWebsiteDataStoreRef> store;
+    // Sites that may download several files, and the addresses that wait for
+    // that answer (Downloads.cpp): not those of another visit or a private window.
+    std::map<std::string, bool> downloadSites;
+    std::map<std::string, std::vector<std::string>> heldDownloads;
     OffTheRecordVisit() = default;
     OffTheRecordVisit(const OffTheRecordVisit&) = delete;
     ~OffTheRecordVisit();
