@@ -1660,14 +1660,48 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         // Select it all, as other browsers do, once GTK has placed the cursor.
         // Not what was typed since: on a busy computer letters come before
         // the idle callback, and the next key would replace them all.
-        g_idle_add_once([](gpointer data) {
+        g_clear_handle_id(&self->fSelectAddress, g_source_remove);
+        self->fSelectAddress = g_idle_add_once([](gpointer data) {
             auto* self = static_cast<BrowserWindow*>(data);
+            self->fSelectAddress = 0;
             if (self->fEditingAddress)
                 return;
             gtk_editable_select_region(GTK_EDITABLE(self->fAddress), 0, -1);
         }, self);
     }), this);
     gtk_widget_add_controller(fAddress, addressFocus);
+    // A double click selects the word at the text cursor (GtkText), which the
+    // selection above has put at the end: under the pointer with it, first.
+    // Nor does that selection come after the word's, on a busy computer.
+    if (auto* text = gtk_editable_get_delegate(GTK_EDITABLE(fAddress)); GTK_IS_TEXT(text)) {
+        auto* wordClick = gtk_gesture_click_new();
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(wordClick), GTK_PHASE_CAPTURE);
+        g_signal_connect(wordClick, "pressed", G_CALLBACK(+[](GtkGestureClick* gesture, int presses, double x, double, BrowserWindow* self) {
+            if (presses != 2)
+                return;
+            g_clear_handle_id(&self->fSelectAddress, g_source_remove);
+            auto* text = GTK_TEXT(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)));
+            // The last place that is not right of the pointer.
+            int from = 0;
+            for (int to = gtk_entry_buffer_get_length(gtk_text_get_buffer(text)); from < to;) {
+                const int middle = (from + to + 1) / 2;
+                graphene_rect_t place;
+                gtk_text_compute_cursor_extents(text, middle, &place, nullptr);
+                if (place.origin.x <= x)
+                    from = middle;
+                else
+                    to = middle - 1;
+            }
+            // In front of a word's first letter GTK takes the sign before it
+            // too: behind that letter then.
+            const char* address = gtk_editable_get_text(GTK_EDITABLE(text));
+            const char* letter = g_utf8_offset_to_pointer(address, from);
+            if (from > 0 && *letter && g_unichar_isalnum(g_utf8_get_char(letter)) && !g_unichar_isalnum(g_utf8_get_char(g_utf8_prev_char(letter))))
+                ++from;
+            gtk_editable_set_position(GTK_EDITABLE(text), from);
+        }), this);
+        gtk_widget_add_controller(GTK_WIDGET(text), GTK_EVENT_CONTROLLER(wordClick));
+    }
 
     // Tabs.
     g_signal_connect(fTabView, "notify::selected-page", G_CALLBACK(+[](AdwTabView* view, GParamSpec*, BrowserWindow* self) {
@@ -1978,6 +2012,8 @@ void BrowserWindow::closed()
         g_source_remove(std::exchange(fBarsBack, 0));
     if (fSelectAddressAgain)
         g_source_remove(std::exchange(fSelectAddressAgain, 0));
+    if (fSelectAddress)
+        g_source_remove(std::exchange(fSelectAddress, 0));
     if (GdkFrameClock* clock = gtk_widget_get_frame_clock(fWindow))
         g_signal_handlers_disconnect_by_data(clock, this);
     // And the window's actions (a shortcut while it goes).

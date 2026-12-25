@@ -605,6 +605,7 @@ private:
     // Another window's tab was dropped on this one's page: it goes at the end.
     bool fPageDropTarget = false;
     bool fEditingAddress = false;
+    guint fSelectAddress = 0; // the address field's selection after it got the focus, to come
     bool fSettingAddress = false;
     bool fFullscreenPage = false;
     std::string fTypedAddress;
