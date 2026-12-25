@@ -163833,7 +163833,7 @@ index 1245abb96b4e91c7003e2bd6edbc4d02a13d39bc..589e016d19781e20a27957a8f6cb9167
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkProcess.cpp b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
-index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9193c1784 100644
+index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..552198d1c1b8b5e28c56d745276f70a141e2c86f 100644
 --- a/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkProcess.cpp
 @@ -27,6 +27,27 @@
@@ -164184,7 +164184,27 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
  #endif
                  }
              }
-@@ -3082,6 +3264,11 @@ void NetworkProcess::systemDidWake()
+@@ -3037,6 +3219,9 @@ void NetworkProcess::prepareToSuspend(bool isSuspensionImminent, MonotonicTime e
+     forEachNetworkSession([&] (auto& session) {
+         platformFlushCookies(session.sessionID(), [callbackAggregator] { });
+         session.storageManager().suspend([callbackAggregator] { });
++#if USE(SUMMIT) && USE(SOUP)
++        static_cast<NetworkSessionSoup&>(session).pauseExpiredCookiesSummit(true);
++#endif
+     });
+ 
+     for (auto& storageManager : m_closingStorageManagers)
+@@ -3064,6 +3249,9 @@ void NetworkProcess::processDidResume(bool forForegroundActivity)
+ 
+     forEachNetworkSession([](auto& session) {
+         session.storageManager().resume();
++#if USE(SUMMIT) && USE(SOUP)
++        static_cast<NetworkSessionSoup&>(session).pauseExpiredCookiesSummit(false);
++#endif
+     });
+ 
+     for (auto& storageManager : m_closingStorageManagers)
+@@ -3082,6 +3270,11 @@ void NetworkProcess::systemDidWake()
  #if USE(SOUP)
  void NetworkProcess::prefetchDNS(const String& hostname)
  {
@@ -164196,7 +164216,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
      WebCore::prefetchDNS(hostname);
  }
  #endif
-@@ -3162,6 +3349,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
+@@ -3162,6 +3355,68 @@ void NetworkProcess::didIncreaseQuota(PAL::SessionID sessionID, ClientOrigin&& o
          session->storageManager().didIncreaseQuota(WTF::move(origin), identifier, newQuota);
  }
  
@@ -164265,7 +164285,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
  void NetworkProcess::renameOriginInWebsiteData(PAL::SessionID sessionID, SecurityOriginData&& oldOrigin, SecurityOriginData&& newOrigin, OptionSet<WebsiteDataType> dataTypes, CompletionHandler<void()>&& completionHandler)
  {
      auto aggregator = CallbackAggregator::create(WTF::move(completionHandler));
-@@ -3390,6 +3639,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
+@@ -3390,6 +3645,15 @@ void NetworkProcess::setPushAndNotificationsEnabledForOrigin(PAL::SessionID sess
          session->notificationManager().setPushAndNotificationsEnabledForOrigin(origin, enabled, WTF::move(callback));
          return;
      }
@@ -164281,7 +164301,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
  #endif
      callback();
  }
-@@ -3401,6 +3659,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
+@@ -3401,6 +3665,11 @@ void NetworkProcess::removePushSubscriptionsForOrigin(PAL::SessionID sessionID,
          session->notificationManager().removePushSubscriptionsForOrigin(SecurityOriginData { origin }, WTF::move(callback));
          return;
      }
@@ -164293,7 +164313,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
  #endif
      callback(0);
  }
-@@ -3788,6 +4051,11 @@ void NetworkProcess::setCORSDisablingPatternsForPage(WebCore::ProcessIdentifier
+@@ -3788,6 +4057,11 @@ void NetworkProcess::setCORSDisablingPatternsForPage(WebCore::ProcessIdentifier
  
      parsedPatterns.shrinkToFit();
  
@@ -164305,7 +164325,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
      if (parsedPatterns.isEmpty()) {
          m_extensionCORSDisablingPatterns.remove(pageIdentifier);
          return;
-@@ -3841,6 +4109,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
+@@ -3841,6 +4115,9 @@ void NetworkProcess::addWebPageNetworkParameters(PAL::SessionID sessionID, WebPa
  
  void NetworkProcess::removeWebPageNetworkParameters(PAL::SessionID sessionID, WebPageProxyIdentifier pageID)
  {
@@ -164315,7 +164335,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
      if (CheckedPtr storageSession = this->storageSession(sessionID))
          storageSession->clearPageSpecificDataForResourceLoadStatistics(pageID);
  
-@@ -3887,6 +4158,57 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
+@@ -3887,6 +4164,57 @@ void NetworkProcess::allowFilesAccessFromWebProcess(WebCore::ProcessIdentifier p
      completionHandler();
  }
  
@@ -164373,7 +164393,7 @@ index 1cfe41a2ad966661dbd75d7555aaab795e1f3618..a8226c01d3f9ca42fd6eed6dc06de8c9
  void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier processID, const String& path, std::optional<WebKit::SandboxExtensionHandle> handle, CompletionHandler<void()>&& completionHandler)
  {
      if (RefPtr connection = webProcessConnection(processID)) {
-@@ -3894,6 +4216,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
+@@ -3894,6 +4222,12 @@ void NetworkProcess::allowFileAccessFromWebProcess(WebCore::ProcessIdentifier pr
              SandboxExtension::consumePermanently(*handle);
          connection->allowAccessToFile(path);
      }
@@ -174183,7 +174203,7 @@ index 13d10d2ddbbf9b58898a9ecc2d2ac6124a84f8eb..74327540ee220804ca1cc97c025d98ba
  {
      if (auto* session = networkSession(sessionID))
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
-index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830bdd7cf6a9 100644
+index 133b427cde4272debe1596142ebbd7dfca065e40..e703069dae36e95ba725395b4ae0fa3b4343a63b 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.cpp
 @@ -26,17 +26,38 @@
@@ -174225,7 +174245,17 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
  
  namespace WebKit {
  using namespace WebCore;
-@@ -65,6 +86,26 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+@@ -47,6 +68,9 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
+     : NetworkSession(parameters)
+     , m_networkSession(makeUnique<SoupNetworkSession>(m_sessionID))
+     , m_persistentCredentialStorageEnabled(parameters.persistentCredentialStorageEnabled)
++#if USE(SUMMIT)
++    , m_expiredCookiesTimerSummit(RunLoop::mainSingleton(), "NetworkSessionSoup::ExpiredCookiesTimer"_s, this, &NetworkSessionSoup::deleteExpiredCookiesSummit)
++#endif
+ {
+     CheckedPtr storageSession = networkStorageSession();
+     ASSERT(storageSession);
+@@ -65,15 +89,128 @@ NetworkSessionSoup::NetworkSessionSoup(const NetworkSessionCreationParameters& p
  
      if (!parameters.hstsStorageDirectory.isEmpty())
          m_networkSession->setHSTSPersistentStorage(parameters.hstsStorageDirectory);
@@ -174251,41 +174281,130 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
 +#endif
  }
  
- NetworkSessionSoup::~NetworkSessionSoup() = default;
-@@ -74,6 +115,21 @@ SoupSession* NetworkSessionSoup::soupSession() const
+-NetworkSessionSoup::~NetworkSessionSoup() = default;
++NetworkSessionSoup::~NetworkSessionSoup()
++{
++#if USE(SUMMIT)
++    if (m_cookieJarSummit)
++        g_signal_handlers_disconnect_by_data(m_cookieJarSummit.get(), this);
++#endif
++}
+ 
+ SoupSession* NetworkSessionSoup::soupSession() const
+ {
      return m_networkSession->soupSession();
  }
  
 +#if USE(SUMMIT)
++static int64_t deleteExpiredCookies(sqlite3* database)
++{
++    sqlite3_exec(database, "PRAGMA secure_delete = 1; DELETE FROM moz_cookies WHERE expiry <= CAST(strftime('%s', 'now') AS INTEGER)", nullptr, nullptr, nullptr);
++    return sqlite3_changes(database);
++}
++
++// The first of the times at which a cookie of the file expires, in seconds since the epoch; 0: none does.
++static int64_t firstCookieExpiry(sqlite3* database)
++{
++    sqlite3_stmt* statement = nullptr;
++    int64_t expiry = 0;
++    if (sqlite3_prepare_v2(database, "SELECT MIN(expiry) FROM moz_cookies", -1, &statement, nullptr) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW)
++        expiry = sqlite3_column_int64(statement, 0);
++    sqlite3_finalize(statement);
++    return expiry;
++}
++
 +// libsoup's cookie database writes each change as a transaction of its own in SQLite's default
 +// rollback-journal mode: a journal file created and deleted every time, on the network process's
 +// main thread (~150 ms over five news pages on a Helio G85). With write-ahead logging, which the
 +// database file keeps once set, a change is appended to the log instead.
 +// libsoup skips the expired cookies when it reads the file; they are deleted here first.
-+static void useWriteAheadLogSummit(const char* path)
++// Returns firstCookieExpiry().
++static int64_t useWriteAheadLogSummit(const char* path)
 +{
 +    sqlite3* database = nullptr;
-+    if (sqlite3_open_v2(path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK)
-+        sqlite3_exec(database, "PRAGMA journal_mode=WAL; " "PRAGMA secure_delete = 1; DELETE FROM moz_cookies WHERE expiry <= CAST(strftime('%s', 'now') AS INTEGER)", nullptr, nullptr, nullptr);
++    int64_t expiry = 0;
++    if (sqlite3_open_v2(path, &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK) {
++        sqlite3_exec(database, "PRAGMA journal_mode=WAL", nullptr, nullptr, nullptr);
++        deleteExpiredCookies(database);
++        expiry = firstCookieExpiry(database);
++    }
 +    sqlite3_close(database);
++    return expiry;
++}
++
++// Cookies that expire while the browser runs go from the file as well: when the first of them has
++// expired, but not more often than this.
++static constexpr Seconds expiredCookiesInterval = 10_min;
++
++void NetworkSessionSoup::cookieChangedSummit(SoupCookieJar*, SoupCookie*, SoupCookie* cookie, NetworkSessionSoup* session)
++{
++    if (auto* expires = cookie ? soup_cookie_get_expires(cookie) : nullptr)
++        session->cookieExpiresSummit(g_date_time_to_unix(expires));
++}
++
++void NetworkSessionSoup::cookieExpiresSummit(int64_t expiry)
++{
++    if (expiry <= 0 || (m_firstCookieExpirySummit && expiry >= m_firstCookieExpirySummit))
++        return;
++    m_firstCookieExpirySummit = expiry;
++    if (m_expiredCookiesPausedSummit)
++        return;
++    auto wait = Seconds(expiry + 1) - WallTime::now().secondsSinceEpoch();
++    m_expiredCookiesTimerSummit.startOneShot(std::max({ wait, m_expiredCookiesDeletedSummit + expiredCookiesInterval - MonotonicTime::now(), 0_s }));
++}
++
++void NetworkSessionSoup::pauseExpiredCookiesSummit(bool pause)
++{
++    m_expiredCookiesPausedSummit = pause;
++    if (pause)
++        m_expiredCookiesTimerSummit.stop();
++    else
++        cookieExpiresSummit(std::exchange(m_firstCookieExpirySummit, 0));
++}
++
++void NetworkSessionSoup::deleteExpiredCookiesSummit()
++{
++    m_firstCookieExpirySummit = 0;
++    m_expiredCookiesDeletedSummit = MonotonicTime::now();
++    sqlite3* database = nullptr;
++    int64_t expiry = 0;
++    if (sqlite3_open_v2(m_cookieFileSummit.legacyCStringPointer(), &database, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK) {
++        // The cookie may have been removed or replaced since: then nothing is written.
++        expiry = firstCookieExpiry(database);
++        if (expiry && expiry <= WallTime::now().secondsSinceEpoch().secondsAs<int64_t>()) {
++            if (deleteExpiredCookies(database))
++                sqlite3_exec(database, "PRAGMA wal_checkpoint(TRUNCATE)", nullptr, nullptr, nullptr);
++            expiry = firstCookieExpiry(database);
++        }
++    }
++    sqlite3_close(database);
++    cookieExpiresSummit(expiry);
 +}
 +#endif
 +
  void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, SoupCookiePersistentStorageType storageType)
  {
      CheckedPtr storageSession = networkStorageSession();
-@@ -86,6 +142,10 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+@@ -86,7 +223,18 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
          jar = adoptGRef(soup_cookie_jar_text_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
          break;
      case SoupCookiePersistentStorageType::SQLite:
 +#if USE(SUMMIT)
++        m_cookieFileSummit = makeUTF8CString(storagePath);
 +        if (!storagePath.isEmpty())
-+            useWriteAheadLogSummit(makeUTF8CString(storagePath).legacyCStringPointer());
++            cookieExpiresSummit(useWriteAheadLogSummit(m_cookieFileSummit.legacyCStringPointer()));
 +#endif
          jar = adoptGRef(soup_cookie_jar_db_new(makeUTF8CString(storagePath).legacyCStringPointer(), FALSE));
++#if USE(SUMMIT)
++        if (!storagePath.isEmpty()) {
++            m_cookieJarSummit = jar;
++            g_signal_connect(jar.get(), "changed", G_CALLBACK(cookieChangedSummit), this);
++        }
++#endif
          break;
      }
-@@ -96,9 +156,40 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
+     storageSession->setCookieStorage(WTF::move(jar));
+@@ -96,8 +244,39 @@ void NetworkSessionSoup::setCookiePersistentStorage(const String& storagePath, S
  
  void NetworkSessionSoup::clearCredentials(WallTime)
  {
@@ -174297,8 +174416,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
 +#else
      soup_auth_manager_clear_cached_credentials(SOUP_AUTH_MANAGER(soup_session_get_feature(soupSession(), SOUP_TYPE_AUTH_MANAGER)));
 +#endif
- }
- 
++}
++
 +#if USE(SUMMIT)
 +// Summit's libsoup (0011-forget-the-sign-ins-of-some-hosts.patch).
 +extern "C" void soup_auth_manager_clear_credentials_for_hosts(SoupAuthManager*, gboolean (*matches)(const char* host, gpointer), gpointer);
@@ -174320,20 +174439,19 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
 +            return static_cast<HashSet<RegistrableDomain>*>(data)->contains(RegistrableDomain::uncheckedCreateFromHost(String::fromUTF8(host)));
 +        }, &domains);
 +    });
-+}
+ }
 +#endif
-+
+ 
  bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  {
- #if HAVE(SOUP_COMPRESSION_DICTIONARY_SUPPORT)
-@@ -108,8 +199,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
+@@ -108,8 +287,43 @@ bool NetworkSessionSoup::hasCompressionDictionarySupport() const
  #endif
  }
  
 -RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& request, const String& protocol, const ClientOrigin&, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
 +#if USE(SUMMIT)
 +Seconds NetworkSessionSoup::connectLimitSummit(const URL& url) const
-+{
+ {
 +    // Tor builds a circuit first. A SOCKS proxy on this computer is most likely Tor's.
 +    if (isTorSummit() || isOnionHostSummit(url.host()))
 +        return ConnectLimitSummit::throughTor;
@@ -174355,7 +174473,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
 +#endif
 +
 +RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdentifier webPageProxyID, std::optional<FrameIdentifier> frameID, std::optional<PageIdentifier> pageID, NetworkSocketChannel& channel, const ResourceRequest& originalRequest, const String& protocol, const ClientOrigin& clientOrigin, bool, bool, OptionSet<WebCore::AdvancedPrivacyProtections>, StoredCredentialsPolicy, IsInitiatedByWorker isInitiatedByWorker)
- {
++{
 +#if USE(SUMMIT)
 +    // Onion names only through tor (#357); no Referer from an onion page to
 +    // another host.
@@ -174371,7 +174489,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
      GRefPtr<SoupMessage> soupMessage = request.createSoupMessage(blobRegistry());
      if (!soupMessage)
          return nullptr;
-@@ -128,7 +254,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
+@@ -128,7 +342,17 @@ RefPtr<WebSocketTask> NetworkSessionSoup::createWebSocketTask(WebPageProxyIdenti
      if (shouldBlockCookies)
          soup_message_disable_feature(soupMessage.get(), SOUP_TYPE_COOKIE_JAR);
  
@@ -174389,7 +174507,7 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
  }
  
  void NetworkSessionSoup::setIgnoreTLSErrors(bool ignoreTLSErrors)
-@@ -143,7 +279,384 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
+@@ -143,7 +367,384 @@ void NetworkSessionSoup::allowSpecificHTTPSCertificateForHost(const CertificateI
  
  void NetworkSessionSoup::setProxySettings(const SoupNetworkProxySettings& settings)
  {
@@ -174458,8 +174576,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
 +    url.append("127.0.0.1:"_s, port ? port : closedTorPortSummit);
 +    // No ignored hosts: localhost goes to tor too, which refuses it.
 +    return SoupNetworkProxySettings(SoupNetworkProxySettings::Mode::Custom, makeUTF8CString(url.toString()), { }, { });
-+}
-+
+ }
+ 
 +void NetworkSessionSoup::setTorSettingsSummit(const String& json)
 +{
 +    TorSummit settings;
@@ -174659,8 +174777,8 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
 +void NetworkSessionSoup::setUserAcceptLanguagesSummit(const UTF8CString& languages)
 +{
 +    userAcceptLanguagesSummit() = languages;
- }
- 
++}
++
 +UTF8CString NetworkSessionSoup::acceptLanguagesSummit() const
 +{
 +    if (isTorSummit())
@@ -174775,10 +174893,10 @@ index 133b427cde4272debe1596142ebbd7dfca065e40..4e2c5d5094a790355ddb56113e73830b
 +
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-index a9d89e25d7196f428f5c7e46e1582644f922ad6d..81005169afa805d24d28ca29af03278f2fe7ba9a 100644
+index a9d89e25d7196f428f5c7e46e1582644f922ad6d..1e7aa7f1837863fe9fc7b7838723347b5165bfdf 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkSessionSoup.h
-@@ -26,14 +26,25 @@
+@@ -26,14 +26,29 @@
  #pragma once
  
  #include "NetworkSession.h"
@@ -174790,10 +174908,14 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..81005169afa805d24d28ca29af03278f
 +#include <wtf/Function.h>
 +#include <wtf/HashMap.h>
 +#include <wtf/MonotonicTime.h>
++#include <wtf/RunLoop.h>
 +#include <wtf/glib/GRefPtr.h>
++#include <wtf/text/CString.h>
 +#include <wtf/text/StringHash.h>
 +#endif
  
++typedef struct _SoupCookie SoupCookie;
++typedef struct _SoupCookieJar SoupCookieJar;
  typedef struct _SoupSession SoupSession;
  
  namespace WebCore {
@@ -174804,7 +174926,7 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..81005169afa805d24d28ca29af03278f
  class SoupNetworkSession;
  struct SoupNetworkProxySettings;
  }
-@@ -67,13 +78,113 @@ public:
+@@ -67,13 +82,125 @@ public:
      void allowSpecificHTTPSCertificateForHost(const WebCore::CertificateInfo&, const String&);
      void setProxySettings(const WebCore::SoupNetworkProxySettings&);
  
@@ -174866,6 +174988,9 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..81005169afa805d24d28ca29af03278f
 +    // The session's own SoupNetworkSession, then its sites'.
 +    void forEachSoupNetworkSessionSummit(NOESCAPE const Function<void(WebCore::SoupNetworkSession&)>&) const;
 +
++    // While no page is shown (an app in the background) expired cookies wait in the file.
++    void pauseExpiredCookiesSummit(bool);
++
 +    // A name under .onion (RFC 7686).
 +    static bool isOnionHostSummit(StringView host);
 +    // Where a connection to the address leads, for Local Network Access. A
@@ -174912,6 +175037,15 @@ index a9d89e25d7196f428f5c7e46e1582644f922ad6d..81005169afa805d24d28ca29af03278f
 +    HashMap<String, SiteSessionSummit> m_siteSessionsSummit;
 +    MonotonicTime m_siteSessionsSweptSummit;
 +    HashMap<String, WebCore::Credential> m_proxyCredentialsSummit;
++    static void cookieChangedSummit(SoupCookieJar*, SoupCookie*, SoupCookie*, NetworkSessionSoup*);
++    void cookieExpiresSummit(int64_t);
++    void deleteExpiredCookiesSummit();
++    GRefPtr<SoupCookieJar> m_cookieJarSummit;
++    UTF8CString m_cookieFileSummit;
++    RunLoop::Timer m_expiredCookiesTimerSummit;
++    MonotonicTime m_expiredCookiesDeletedSummit { MonotonicTime::now() };
++    int64_t m_firstCookieExpirySummit { 0 };
++    bool m_expiredCookiesPausedSummit { false };
 +    bool m_partitionsSummit { true };
 +    bool m_blendInSummit { false };
 +#endif
