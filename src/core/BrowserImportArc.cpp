@@ -244,6 +244,29 @@ bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, I
     imported = {};
     const bool read = source.bookmarks.empty() || ReadImport(source.bookmarks, options, imported, error);
     imported.source = source.browser;
+    if (source.zen && (source.kinds & OpenTabs)) {
+        auto sidebar = ReadZenSidebar(source);
+        if (!sidebar) {
+            const char* message = "Zen's pinned tabs could not be read. Close it and import again.";
+            if (source.bookmarks.empty()) {
+                error = message;
+                return false;
+            }
+            notes.push_back(message);
+            return read;
+        }
+        if (sidebar->recovered) notes.push_back("Zen's pinned tabs came from a backup. Some changes may be missing.");
+        if (sidebar->skippedLocked) notes.push_back("Locked Zen spaces were left out of the pinned tabs.");
+        if (!read) {
+            if (sidebar->bookmarks.empty()) return false;
+            notes.push_back("Zen's other bookmarks and history could not be read. " + error);
+            imported = {};
+            imported.source = source.browser;
+            error.clear();
+        }
+        for (auto& folder : sidebar->bookmarks) imported.bookmarks.children.push_back(std::move(folder));
+        return true;
+    }
     if (source.sidebar.empty()) return read;
     auto sidebar = ReadArcSidebar(source);
     if (!sidebar) {

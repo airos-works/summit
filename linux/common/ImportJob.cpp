@@ -109,9 +109,7 @@ void ImportJob::read()
         fBookmarks = std::make_shared<BookmarkPart>();
         summit::BookmarkImportOptions options;
         options.sqliteLibrary = "libsqlite3.so.0";
-        fBookmarks->ok = summit::ReadImport(fSource.bookmarks, options, fBookmarks->read, fBookmarks->error);
-        if (fBookmarks->ok)
-            fBookmarks->read.source = fSource.browser;
+        fBookmarks->ok = ReadBookmarks(fSource, options, fBookmarks->read, fBookmarks->error, fReport.notes);
     }
     if (!fCancelled)
         fEngine = ReadSearchEngine(fSource);

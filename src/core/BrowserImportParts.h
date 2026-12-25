@@ -73,6 +73,7 @@ struct ArcSidebar {
 std::optional<ArcSidebar> ReadArcSidebar(const Source& source);
 struct ZenSidebar {
     std::vector<Window> windows;
+    std::vector<BookmarkNode> bookmarks;
     bool recovered = false;
     bool skippedLocked = false;
 };

@@ -3,6 +3,7 @@
 #include "Messages.h"
 #include "SharedProfile.h"
 #include "core/Address.h"
+#include "core/BrowserImport.h"
 #include <Button.h>
 #include <CheckBox.h>
 #include <DateTime.h>
@@ -132,6 +133,22 @@ static std::string Count(size_t count, const char* one, const char* many)
     return std::to_string(count) + " " + (count == 1 ? one : many);
 }
 
+static ImportOutcome AddImportedBookmarks(SharedProfile&, const ImportedBookmarks&, bool history);
+
+ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const importing::Source& source)
+{
+    ImportedBookmarks imported;
+    std::string error;
+    std::vector<std::string> notes;
+    ImportOutcome outcome;
+    if (importing::ReadBookmarks(source, {}, imported, error, notes))
+        outcome = AddImportedBookmarks(shared, imported, true);
+    else
+        outcome.message = error;
+    for (const auto& note : notes) outcome.message += (outcome.message.empty() ? "" : "\n") + note;
+    return outcome;
+}
+
 ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history, const std::string& source)
 {
     ImportOutcome outcome;
@@ -151,6 +168,12 @@ ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::
     }
     if (!source.empty()) imported.source = source;
     if (history && imported.source == "WebPositive") ReadWebPositiveHistory(imported.history);
+    return AddImportedBookmarks(shared, imported, history);
+}
+
+static ImportOutcome AddImportedBookmarks(SharedProfile& shared, const ImportedBookmarks& imported, bool history)
+{
+    ImportOutcome outcome;
     const std::string folderTitle = "Imported from " + imported.source;
     BookmarkImportResult result;
     bool historyChanged = false;

@@ -126,7 +126,7 @@ struct Imported {
 };
 Imported Read(const Source& source, uint32_t kinds, const Helpers& helpers);
 // Step 2 for a browser's profile: ReadImport() of source.bookmarks, and what
-// Arc pins, a folder for each of its spaces. Lines for the user go into notes.
+// Arc or Zen pins, a folder for each space. Lines for the user go into notes.
 bool ReadBookmarks(const Source& source, const BookmarkImportOptions& options, ImportedBookmarks& imported, std::string& error,
     std::vector<std::string>& notes);
 

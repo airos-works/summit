@@ -1,0 +1,1 @@
+{"spaces":[{"uuid":"work","name":"Work"}],"folders":[{"id":"x","parentId":"y"},{"id":"y","parentId":"x"},{"id":"split","splitViewGroup":true}],"tabs":[{"pinned":true,"groupId":"x","entries":[{"url":"https://cycle.example/"}]},{"pinned":true,"groupId":"split","entries":[{"url":"https://ordinary.example/"}]}]}

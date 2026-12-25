@@ -60,11 +60,61 @@ struct Item {
     const Json* page;
     size_t space;
     bool essential, pinned, active;
+    std::vector<const Json*> parents;
+};
+
+BookmarkNode Folder(std::string name)
+{
+    BookmarkNode node;
+    node.title = std::move(name);
+    node.folder = true;
+    return node;
+}
+
+// Items arrive in sidebar order. Use indices for subfolders, since adding
+// the next pin can move its siblings in the parent's vector.
+struct Pins {
+    std::vector<BookmarkNode> roots;
+    std::map<const Json*, size_t> positions;
+    std::optional<size_t> current;
+
+    void Add(const Item& item, const std::vector<std::string>& names)
+    {
+        if (item.essential) {
+            if (roots.empty()) roots.push_back(Folder("Essentials"));
+        } else if (current != item.space) {
+            current = item.space;
+            positions.clear();
+            std::string name = item.space < names.size() ? names[item.space] : "";
+            if (name.empty()) name = "Space " + std::to_string(item.space + 1);
+            roots.push_back(Folder(std::move(name)));
+        }
+        auto* parent = &roots.back();
+        for (auto it = item.parents.rbegin(); it != item.parents.rend(); ++it) {
+            const auto [pos, added] = positions.emplace(*it, parent->children.size());
+            if (added) {
+                auto name = CleanTabName(Text(**it, "name"));
+                parent->children.push_back(Folder(name.empty() ? "Folder" : std::move(name)));
+            }
+            parent = &parent->children[pos->second];
+        }
+        // Open Tabs follows the current page. A bookmark should return to
+        // the place the person pinned, even after navigating away from it.
+        const auto& saved = Field(Field(*item.tab, "_zenPinnedInitialState"), "entry");
+        const auto& page = WebPage(Text(saved, "url")) ? saved : *item.page;
+        BookmarkNode bookmark;
+        bookmark.url = Text(page, "url");
+        bookmark.title = CleanTabName(Text(*item.tab, "zenStaticLabel"));
+        if (bookmark.title.empty()) bookmark.title = CleanTabName(Text(page, "title"));
+        if (bookmark.title.empty()) bookmark.title = bookmark.url;
+        parent->children.push_back(std::move(bookmark));
+    }
 };
 
 // Strings and pointers in the index refer to the immutable JSON tree.
 struct Reader {
     std::map<std::string_view, size_t> spaces;
+    std::vector<std::string> spaceNames;
     std::set<std::string_view> locked;
     std::map<std::string_view, const Json*> folders;
     std::map<std::string_view, size_t> synced;
@@ -77,7 +127,7 @@ struct Reader {
                 const auto id = Text(space, "uuid");
                 if (id.empty()) continue;
                 if (Flag(space, "locked") || Flag(space, "isPrivate")) locked.insert(id);
-                else spaces.emplace(id, spaces.size());
+                else if (spaces.emplace(id, spaces.size()).second) spaceNames.push_back(CleanTabName(Text(space, "name")));
             }
         }
         if (const auto& list = Field(data, "folders"); list.is_array()) {
@@ -92,14 +142,16 @@ struct Reader {
             || !Text(tab, "zenLiveFolderItemId").empty()) return;
         auto workspace = Text(tab, "zenWorkspace");
         auto group = Text(tab, "groupId");
+        std::vector<const Json*> parents;
         // Also check the parents. A tab in a folder can omit its workspace.
         for (size_t depth = 0; !group.empty(); ++depth) {
             const auto match = folders.find(group);
             if (match == folders.end()) break;
             const auto& folder = *match->second;
             const auto owner = Text(folder, "workspaceId");
-            if (depth >= 32 || Flag(folder, "isLiveFolder") || locked.contains(owner)) return;
+            if (depth >= kMaxBookmarkDepth || Flag(folder, "isLiveFolder") || locked.contains(owner)) return;
             if (workspace.empty()) workspace = owner;
+            if (!Flag(folder, "splitViewGroup")) parents.push_back(&folder);
             group = Text(folder, "parentId");
         }
         const bool essential = Flag(tab, "zenEssential");
@@ -109,19 +161,21 @@ struct Reader {
         if (!page) return;
         size_t space = spaces.empty() ? window : 0;
         if (const auto pos = spaces.find(workspace); pos != spaces.end()) space = pos->second;
-        Item item { &tab, page, essential ? 0 : space, essential, pinned, selected || Flag(tab, "_zenIsActiveTab") };
+        Item item { &tab, page, essential ? 0 : space, essential, pinned, selected || Flag(tab, "_zenIsActiveTab"), std::move(parents) };
         // Synced tabs can occur once per window. Keep their original order
         // but prefer the visible copy. Two separate tabs may share a URL.
         auto id = Text(tab, "zenSyncId");
         if (id.empty()) id = Text(tab, "zenPinnedId");
         if (!id.empty()) {
             if (const auto seen = synced.find(id); seen != synced.end()) {
-                if (item.active) items[seen->second] = item;
+                if (item.active) items[seen->second] = std::move(item);
                 return;
             }
-            if (items.size() < kMaxTabs) synced.emplace(id, items.size());
         }
-        if (items.size() < kMaxTabs) items.push_back(item);
+        // Pins after the limit for opening tabs can still be bookmarked.
+        if (items.size() >= kMaxTabs + (pinned ? kMaxBookmarks : 0)) return;
+        if (!id.empty()) synced.emplace(id, items.size());
+        items.push_back(std::move(item));
     }
 
     ZenSidebar Finish()
@@ -133,10 +187,16 @@ struct Reader {
             return a.pinned > b.pinned;
         });
         ZenSidebar result;
+        Pins pins;
         result.skippedLocked = !locked.empty();
-        size_t last = 0;
+        size_t last = 0, added = 0, bookmarked = 0;
         bool selected = false;
         for (const auto& item : items) {
+            if (item.pinned && bookmarked < kMaxBookmarks) {
+                pins.Add(item, spaceNames);
+                ++bookmarked;
+            }
+            if (added >= kMaxTabs) continue;
             if (result.windows.empty() || last != item.space) {
                 result.windows.emplace_back();
                 last = item.space;
@@ -150,7 +210,9 @@ struct Reader {
             auto title = CleanTabName(Text(*item.tab, "zenStaticLabel"));
             if (title.empty()) title = CleanTabName(Text(*item.page, "title"));
             window.tabs.push_back({std::string(Text(*item.page, "url")), std::move(title), item.pinned});
+            ++added;
         }
+        result.bookmarks = std::move(pins.roots);
         return result;
     }
 };

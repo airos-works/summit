@@ -1236,6 +1236,10 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   not transfer. If the current file is missing or unreadable, Summit tries
   the clean backup, the 16 newest dated backups, then Firefox session files.
   A readable empty session stays empty.
+  Bookmarks and History also brings the Essentials and pinned pages into
+  bookmark folders by workspace. A bookmark uses the pin's original address
+  and its custom name. Nested folders stay together. Split views become
+  separate bookmarks. Choose this without Open Tabs to keep the pages closed.
 - **Arc** (#827, Windows; `src/core/BrowserImportArc.cpp`) is a Chromium, but its
   favorites, pinned tabs and folders are in `StorableSidebar.json` beside its
   `User Data`, for all profiles. They come as bookmarks, a folder for each space,

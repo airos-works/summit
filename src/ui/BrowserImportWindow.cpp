@@ -396,7 +396,7 @@ private:
                                   target = BMessenger(this)] {
             std::string text;
             auto line = [&](const std::string& what) { if (!what.empty()) text += what + "\n"; };
-            if (kinds & importing::BookmarksAndHistory) line(ImportBookmarksFrom(*shared, source.bookmarks, true, source.browser).message);
+            if (kinds & importing::BookmarksAndHistory) line(ImportBookmarksFrom(*shared, source).message);
             if (kinds & ~uint32(importing::BookmarksAndHistory)) {
                 importing::Helpers helpers;
                 helpers.cancelled = [cancelled] { return cancelled->load(); };

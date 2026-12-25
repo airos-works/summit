@@ -10,6 +10,7 @@
 
 namespace summit {
 class SharedProfile;
+namespace importing { struct Source; }
 
 // Haiku's bookmark files, which WebPositive keeps and Tracker shows: the
 // address is the file's META:url attribute, its name the title.
@@ -40,6 +41,7 @@ struct ImportOutcome {
 // copies it into the profile and announces the change. Any thread.
 // source: the browser's name, when it is known better than the file says.
 ImportOutcome ImportBookmarksFrom(SharedProfile& shared, const std::filesystem::path& path, bool history, const std::string& source = {});
+ImportOutcome ImportBookmarksFrom(SharedProfile&, const importing::Source&);
 // Every bookmark as Netscape bookmarks HTML, and how many there are.
 std::pair<std::string, size_t> BookmarksFile(SharedProfile& shared);
 // Writes it (text/html); the reason when it could not. Any thread.

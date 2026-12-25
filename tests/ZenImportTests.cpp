@@ -91,6 +91,62 @@ void CheckTabs(const Source& source)
     Check(got.windows[1].tabs.size() == 1 && got.windows[1].tabs.front().url == "https://home.example/", "spaces in saved order");
 }
 
+void CheckBookmarks(Source source)
+{
+    Check(source.kinds & BookmarksAndHistory, "offer Zen bookmarks even without Places");
+    summit::ImportedBookmarks imported;
+    std::string error;
+    std::vector<std::string> notes;
+    const auto read = [&] {
+        notes.clear();
+        return ReadBookmarks(source, {}, imported, error, notes) && error.empty();
+    };
+    Check(read() && imported.source == source.browser && imported.history.empty(), "read Zen pins independently");
+    const auto& roots = imported.bookmarks.children;
+    Check(roots.size() == 2, "Essentials and the workspace with pins");
+    if (roots.size() == 2) {
+        Check(roots[0].folder && roots[0].title == "Essentials" && roots[0].children.size() == 1
+            && roots[0].children[0].url == "https://mail.example/", "shared essentials become a single bookmark folder");
+        auto* at = &roots[1];
+        for (const auto* name : { "Work", "Team", "Development" }) {
+            Check(at->title == name && at->folder && at->children.size() == 1, "nested pin folder");
+            if (at->children.size() != 1) break;
+            at = &at->children[0];
+        }
+        Check(at->url == "https://tracker.example/" && at->title == "Tracker", "use the original pin with its custom label");
+    }
+    Check(Read(source, BookmarksAndHistory, {}).windows.empty(), "bookmarks never open windows");
+    source.bookmarks = source.folder / "bookmarks.html";
+    Write(source.bookmarks, R"(<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<TITLE>Bookmarks</TITLE>
+<DL><p>
+<DT><A HREF="https://saved.example/">Existing</A>
+</DL><p>)");
+    Check(read() && roots.size() == 3 && roots.front().url == "https://saved.example/", "keep existing bookmarks first");
+    const auto file = source.folder / "zen-sessions.jsonlz4";
+    Write(file, "damaged");
+    Check(read() && !notes.empty() && roots.size() == 1 && roots.front().url == "https://saved.example/",
+        "broken sidebar does not hide the original bookmarks");
+    Write(file, Compressed(R"({"spaces":[{"uuid":"one","name":"One"}],
+        "folders":[{"id":"cycle","parentId":"cycle"},{"id":"pair","splitViewGroup":true}],
+        "tabs":[
+          {"pinned":true,"groupId":"cycle","entries":[{"url":"https://cycle.example/"}]},
+          {"pinned":true,"groupId":"pair","entries":[{"url":"https://left.example/"}]},
+          {"pinned":true,"groupId":"pair","entries":[{"url":"https://right.example/"}]},
+          {"pinned":true,"entries":[{"url":"file:///internal"}]},
+          {"entries":[{"url":"https://ordinary.example/"}]}]})"));
+    Check(read() && roots.size() == 2 && roots[1].children.size() == 2
+        && roots[1].children.front().url == "https://left.example/" && roots[1].children.back().url == "https://right.example/",
+        "flatten split pins in order and skip cyclic folders and unrelated pages");
+    fs::remove(source.bookmarks);
+    Check(read() && !notes.empty() && roots.size() == 1 && roots.front().children.size() == 2,
+        "keep the pins when the original bookmarks disappear");
+    source.bookmarks.clear();
+    Write(file, "damaged");
+    Check(!read() && !error.empty() && roots.empty(), "report a failed import if the only source is damaged");
+    Write(file, Compressed(kSidebar));
+}
+
 void Test(const fs::path& home)
 {
     Folders folders;
@@ -108,6 +164,7 @@ void Test(const fs::path& home)
     if (sources.empty()) return;
     const auto source = sources.front();
     CheckTabs(source);
+    CheckBookmarks(source);
     Check(Read(source, 0, {}).windows.empty(), "do not open unselected data");
     Helpers cancel;
     cancel.cancelled = [] { return true; };
@@ -142,10 +199,15 @@ void Test(const fs::path& home)
         "distinct tabs can share an address and a later selection wins");
     std::string large = R"({"tabs":[)";
     for (int i = 0; i < 2020; ++i) large += R"({"entries":[{"url":"https://page.example/"}]},)";
-    large.back() = ']';
-    Write(current, Compressed(large + "}"));
+    large += R"({"pinned":true,"entries":[{"url":"https://lastpin.example/"}]}]})";
+    Write(current, Compressed(large));
     const auto capped = Read(source, OpenTabs, {});
     Check(capped.windows.size() == 1 && capped.windows.front().tabs.size() == 2000, "respect Summit's tab limit");
+    summit::ImportedBookmarks saved;
+    std::string error;
+    std::vector<std::string> notes;
+    Check(ReadBookmarks(source, {}, saved, error, notes) && saved.bookmarks.children.size() == 1
+        && saved.bookmarks.children.front().children.size() == 1, "bookmarks have a separate limit from open tabs");
     fs::remove(current);
     fs::remove_all(backup);
     const auto normal = Read(source, OpenTabs, {});
