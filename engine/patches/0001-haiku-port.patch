@@ -350847,7 +350847,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..52a78d12e963f6e7c67503617c9e472e
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..b230db49bdfba99745ec5db20982201f96fd3b3c 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..969e7db4c962d80c4620c66d456c866b55c7c877 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -350889,8 +350889,8 @@ index d303785b6c6536e462531495bfb9783b6d69877f..b230db49bdfba99745ec5db20982201f
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
-+#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
-+    // Printing and Save as PDF on Linux and Windows (WebPagePrintSummitWPE.cpp): the
++#if USE(SUMMIT) && PLATFORM(WPE)
++    // Printing and Save as PDF on Linux (WebPagePrintSummitWPE.cpp): the
 +    // frame laid out for printInfo, every page in one PDF.
 +    void drawPagesForPrintingSummit(WebCore::FrameIdentifier, const PrintInfo&, bool printBackgrounds,
 +        CompletionHandler<void(std::optional<WebCore::SharedMemoryHandle>&&, uint32_t pageCount)>&&);
@@ -351140,7 +351140,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..b230db49bdfba99745ec5db20982201f
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 519835784c5e7a430f8db02f176af9fbe34c6475..9bf1d968543d674b194664f1d4dd4bc71c9f1c8e 100644
+index 519835784c5e7a430f8db02f176af9fbe34c6475..983c98f04d21f3c91e76bc7733dc6ac686eb9c9f 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -68,7 +68,7 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -351223,7 +351223,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..9bf1d968543d674b194664f1d4dd4bc7
 +    RemoteFrameAccessibilityParentHaiku(WebCore::FrameIdentifier frameID, String parentReference)
 +#endif
 +#endif
-+#if USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
++#if USE(SUMMIT) && PLATFORM(WPE)
 +    DrawPagesForPrintingSummit(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo, bool printBackgrounds) -> (std::optional<WebCore::SharedMemory::Handle> data, uint32_t pageCount)
 +#endif
  #if PLATFORM(GTK)
