@@ -9422,10 +9422,11 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
             g_clear_error(&error);
             (*pending)->finished(message);
         };
-        // The cache goes whole also for a time range: the engine cannot tell
-        // the age of every file in it, and keeps those.
+        // With a time range only the cache is left here: what was stored in
+        // that time goes. The memory cache goes whole.
+        const GTimeSpan span = since > 0 ? std::max<GTimeSpan>(1, (static_cast<GTimeSpan>(std::time(nullptr)) - since) * G_TIME_SPAN_SECOND) : 0;
         ++pending->count;
-        webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), 0, nullptr, cleared, new std::shared_ptr<Pending>(pending));
+        webkit_website_data_manager_clear(manager, static_cast<WebKitWebsiteDataTypes>(types), span, nullptr, cleared, new std::shared_ptr<Pending>(pending));
     }
     if (bySite) {
         ++pending->count;

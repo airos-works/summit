@@ -628,8 +628,8 @@ certificate exceptions and bounce tracking protection.
   signs out even those. The names and passwords typed for a site's sign-in
   questions go with its cookies, those typed for proxies whatever the range,
   except those remembered in the keyring. Forget This Site and
-  clearing one site's data forget those of that site's hosts. The cache is always cleared whole:
-  the engine cannot tell the age of all its files and would keep those. Clearing the
+  clearing one site's data forget those of that site's hosts. From the cache goes
+  what was stored in the time range. Clearing the
   history, also a time range, empties the Back and Forward lists of the open and the
   sleeping tabs; the pages that show stay (#915). Forget This Site does so in tabs whose
   list leads to the site. What is cleared from the
