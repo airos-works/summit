@@ -32,6 +32,15 @@ namespace summit::quitclearing {
 // So many starts try a clearing that does not get done.
 inline constexpr int kStarts = 3;
 
+// The file is closed when this returns: Windows neither replaces nor removes a
+// file that is open. nullopt: there is none.
+inline std::optional<nlohmann::json> ReadNote(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return std::nullopt;
+    return nlohmann::json::parse(file, nullptr, false);
+}
+
 struct Work {
     std::set<std::string> choices;  // Profile::clearOnQuit's
     std::set<std::string> kept;     // sites that stay signed in keep their cookies and data
@@ -93,9 +102,9 @@ public:
 private:
     std::optional<Work> Read()
     {
-        std::ifstream file(fPath, std::ios::binary);
-        if (!file) return std::nullopt;
-        const auto json = nlohmann::json::parse(file, nullptr, false);
+        const auto note = ReadNote(fPath);
+        if (!note) return std::nullopt;
+        const auto& json = *note;
         Work work;
         for (const auto& [name, into] : { std::pair { "choices", &work.choices }, { "kept", &work.kept } })
             if (json.is_object() && json.contains(name) && json[name].is_array())
@@ -164,11 +173,10 @@ public:
 
     explicit Pending(std::filesystem::path path) : fPath(std::move(path))
     {
-        std::ifstream file(fPath, std::ios::binary);
-        if (!file) return;
-        const auto json = nlohmann::json::parse(file, nullptr, false);
-        if (json.is_array())
-            for (const auto& item : json) {
+        const auto note = ReadNote(fPath);
+        if (!note) return;
+        if (note->is_array())
+            for (const auto& item : *note) {
                 int tries = 0;
                 auto clearing = Read(item, tries);
                 if (!clearing) continue;

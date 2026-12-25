@@ -8,6 +8,14 @@ using quitclearing::Note;
 using quitclearing::Pending;
 #define CHECK(x) do { if (!(x)) { std::cerr << __FILE__ << ':' << __LINE__ << ": " #x "\n"; std::exit(1); } } while (0)
 
+// How many starts the file says have tried it; -1: no file, or one that says nothing of it.
+static int TriesOnDisk(const std::filesystem::path& path)
+{
+    auto json = quitclearing::ReadNote(path).value_or(nullptr);
+    if (json.is_array() && !json.empty()) json = nlohmann::json(json.front());
+    return json.is_object() ? json.value("tries", -1) : -1;
+}
+
 int main()
 {
     const auto folder = std::filesystem::temp_directory_path() / ("summit-quit-" + std::to_string(std::rand()) + "-" + std::to_string(std::time(nullptr)));
@@ -132,6 +140,8 @@ int main()
     for (int start = 0; start < quitclearing::kStarts; ++start) {
         Pending pending(asked);
         CHECK(pending.Left().size() == 1 && pending.Left().begin()->second == site && pending.GivenUp().empty());
+        // Counted on disk before it is tried, or it would be tried for ever.
+        CHECK(TriesOnDisk(asked) == start + 1);
     }
     {
         Pending pending(asked);
@@ -158,9 +168,13 @@ int main()
         const auto file = folder / "clear-on-quit.json";
         CHECK(!Note(file).Begin(profile));
         for (int round = 0; round < 2; ++round) {
-            for (int start = 1; start < quitclearing::kStarts; ++start) CHECK(Note(file).Begin(profile));
+            for (int start = 1; start < quitclearing::kStarts; ++start) {
+                CHECK(Note(file).Begin(profile));
+                CHECK(TriesOnDisk(file) == start);
+            }
             Note note(file);
             CHECK(note.Begin(profile) && !note.GivenUp());
+            CHECK(TriesOnDisk(file) == quitclearing::kStarts);
             if (round == 0) note.Cleared(profile);
         }
         Note note(file);
