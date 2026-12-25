@@ -1980,8 +1980,11 @@ Done:
       by MediaCodec only. The encoder element is patched too: it copies a
       picture by the row length and plane height the codec asks for, tells
       key frames, and starts the codec again after the end of a stream. If
-      Android's codec service dies, encoders and decoders report an error
-      (a call goes on with a new encoder); it ended the web process. The
+      Android's codec service dies, an encoder reports an error, and a call
+      goes on with a new one. A video and its sound go on with new decoders,
+      the picture at the next key frame (recipe patch 0007, #863).
+      A late picture of a closed decoder doesn't end the next one either, for
+      example when a site changes the quality. The
       codec gives frames out later than it takes them, so
       `VideoEncoderGStreamer.cpp` finds each one's timestamp again by a
       time of its own. Key frames come when they are asked for and else

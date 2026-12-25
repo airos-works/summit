@@ -16,7 +16,8 @@ class Recipe(custom.GStreamer):
                'gst-plugins-bad-1.0/0003-androidmedia-encode-by-the-codecs-layout.patch',
                'gst-plugins-bad-1.0/0004-androidmedia-decode-odd-sizes.patch',
                'gst-plugins-bad-1.0/0005-androidmedia-hevc-encoder-level-and-profile.patch',
-               'gst-plugins-bad-1.0/0006-androidmedia-leave-the-egl-display.patch']
+               'gst-plugins-bad-1.0/0006-androidmedia-leave-the-egl-display.patch',
+               'gst-plugins-bad-1.0/0007-androidmedia-a-new-decoder-when-the-codec-is-lost.patch']
     # Explicitly enable plugins that we provide dependencies for to ensure that
     # we error out if they weren't found.
     meson_options = {'gpl': 'enabled',
