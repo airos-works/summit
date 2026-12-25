@@ -164,11 +164,14 @@ public:
     void Draw(BRect update) override;
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MouseDown(BPoint where) override;
+    // None after a press, as ToolButton's.
+    bool GetToolTipAt(BPoint where, BToolTip** tip) override { return !fPressed && BButton::GetToolTipAt(where, tip); }
     BSize MinSize() override;
     BSize MaxSize() override;
     BSize PreferredSize() override;
 private:
     void Preload();
+    bool fPressed = false;
     std::string fIdentifier;
     bool fPageAction = false;
     int32 fClickButtons = 0;

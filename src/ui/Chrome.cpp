@@ -701,12 +701,15 @@ void ExtensionActionButton::Preload()
 
 void ExtensionActionButton::MouseMoved(BPoint where, uint32 transit, const BMessage* drag)
 {
+    if (transit == B_EXITED_VIEW || transit == B_OUTSIDE_VIEW) fPressed = false;
     BButton::MouseMoved(where, transit, drag);
     if (transit == B_ENTERED_VIEW && !drag) Preload();
 }
 
 void ExtensionActionButton::MouseDown(BPoint where)
 {
+    fPressed = true;
+    HideToolTip();
     int32 buttons = 0;
     if (Window() && Window()->CurrentMessage()) Window()->CurrentMessage()->FindInt32("buttons", &buttons);
     if (buttons & B_SECONDARY_MOUSE_BUTTON) {
