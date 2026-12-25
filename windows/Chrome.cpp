@@ -1019,7 +1019,7 @@ void Window::menu(unsigned kind)
         if (tab()->captureChoiceSaved()) add(root, ForgetCapture, L"Forget camera and microphone choice for this site");
         separator(root);
         if (!privateMode) {
-            add(root, ManageExtensions, L"E&xtensions…\tCtrl+Shift+X", !!app.extensions);
+            add(root, ManageExtensions, (L"E&xtensions…\t" + shortcutFor("extensions")).c_str(), !!app.extensions);
             add(root, SavedSignIns, L"Saved sign-&ins…", !!app.sync);
             add(root, CloudSync, L"Summit S&ync…", !!app.sync);
         }

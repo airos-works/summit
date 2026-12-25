@@ -70,7 +70,7 @@ std::string builtIn(const wchar_t* name)
 void startCommands()
 {
     // Where Windows browsers have other keys than the registry.
-    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+X" }, { "responsive-design", "Mod+Shift+M" }, { "clear-history", "Mod+Shift+Delete" },
+    shortcuts::SetFrontEndDefaults({ { "show-history", "Mod+H" }, { "extensions", "Mod+Shift+A" }, { "responsive-design", "Mod+Shift+M" }, { "clear-history", "Mod+Shift+Delete" },
         { "next-tab", "Mod+Tab" }, { "previous-tab", "Mod+Shift+Tab" },
         { "reader", "Mod+Option+R" }, { "next-pane", "Mod+Option+]" }, { "previous-pane", "Mod+Option+[" },
         // None: Ctrl+Alt is AltGr here, and with Shift and L it types a letter

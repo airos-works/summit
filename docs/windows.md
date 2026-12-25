@@ -118,7 +118,8 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
   a notice with a **Stop** button shows what it uses. The toolbar menu's
   **Forget camera and microphone choice for this site** revokes a saved
   answer. Tor windows can't use cameras, microphones, screens or WebRTC.
-* Ctrl+Shift+X opens [Manage extensions](#extensions) in a regular window.
+* Ctrl+Shift+A opens [Manage extensions](#extensions) in a regular window
+  (Ctrl+Shift+X until December 2026: 1Password and Proton Pass open with it).
   Alt+X opens the toolbar menu with actions for the current tab.
 * **Summit Sync…** in the toolbar menu connects your normal profile to an
   [encrypted vault on your drive](sync.md). You can opt in to addresses,

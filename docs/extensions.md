@@ -620,7 +620,7 @@ extension's redirect URL. For a completed download with no installed viewer,
 
 ## Windows
 
-Open **Manage extensions** with Ctrl+Shift+X in a regular window. The
+Open **Manage extensions** with Ctrl+Shift+A in a regular window. The
 [Windows guide](windows.md#extensions) covers package review, updates
 and the [reading light test](windows.md#testing-extensions).
 
