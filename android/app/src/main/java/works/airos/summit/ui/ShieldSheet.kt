@@ -54,7 +54,7 @@ fun ShieldButton(browser: Browser, tab: Tab) {
   ) {
     Icon(
       if (up) SummitIcons.Shield else SummitIcons.ShieldOutline,
-      contentDescription = if (up) "Shields: $count requests stopped" else "Shields are down",
+      contentDescription = if (up) "Shields: $count ${if (count == 1) "request" else "requests"} stopped" else "Shields are down",
       modifier = Modifier.size(18.dp),
       tint = if (up) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
