@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] auth: one message gives up a sign-in, the others go on waiting
+
+All messages that wait for a server's sign-in share one SoupAuth, and
+soup_auth_cancel () ends the question for every one of them. A request that
+may not ask, for example a service worker's navigation preload, took the
+question away from a page of the same server in another tab, which then
+showed the 401.
+
+A message can give up by itself now: "auth-given-up" is set on it and
+"is-cancelled" notified on the auth, which carries "auth-gives-up-each" when
+this libsoup knows that. When nobody waits any more the auth is cancelled as
+before. Questions of proxies are not changed.
+
+Ours, not upstream as of December 2026.
+
+---
+--- a/libsoup/auth/soup-auth-manager.c
++++ b/libsoup/auth/soup-auth-manager.c
+@@ -674,12 +674,60 @@
+ 		g_queue_push_tail (&trial->waiting, msg);
+ }
+ 
++/* All messages that wait for a server's sign-in share its auth. The one that
++ * gives up goes on by itself: who sends it sets "auth-given-up" on it and
++ * notifies "is-cancelled", instead of soup_auth_cancel (), which ends the
++ * question for every message. Only for an auth with "auth-gives-up-each". */
++static guint
++auth_waiting (SoupAuth *auth)
++{
++	return GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (auth), "auth-waiting"));
++}
++
++static void
++auth_stop_waiting (SoupMessage *msg)
++{
++	SoupAuth *auth = g_object_steal_data (G_OBJECT (msg), "auth-waits-for");
++
++	if (!auth)
++		return;
++	g_object_set_data (G_OBJECT (auth), "auth-waiting", GUINT_TO_POINTER (auth_waiting (auth) - 1));
++	g_object_unref (auth);
++}
++
++static void
++auth_start_waiting (SoupAuth *auth, SoupMessage *msg)
++{
++	if (g_object_get_data (G_OBJECT (msg), "auth-waits-for") == auth)
++		return;
++	auth_stop_waiting (msg);
++	g_object_set_data (G_OBJECT (auth), "auth-waiting", GUINT_TO_POINTER (auth_waiting (auth) + 1));
++	g_object_set_data_full (G_OBJECT (msg), "auth-waits-for", g_object_ref (auth), g_object_unref);
++}
++
++/* Nobody waits for it any more: the next message that is asked gets a new
++ * auth, with what the server says then. */
++static void
++auth_given_up (SoupAuth *auth)
++{
++	if (!auth_waiting (auth) && !soup_auth_is_authenticated (auth))
++		soup_auth_cancel (auth);
++}
++
+ static void
+ async_auth_finished (SoupAuth    *auth,
+ 		     GParamSpec  *pspec,
+ 		     SoupMessage *msg)
+ {
+ 	SoupSession *session;
++	gboolean given_up = g_object_steal_data (G_OBJECT (msg), "auth-given-up") != NULL;
++
++	/* Another message gave up: the question of this one stays. */
++	if (g_object_get_data (G_OBJECT (msg), "auth-waits-for") == auth) {
++		if (!given_up && !soup_auth_is_cancelled (auth) && !soup_auth_is_authenticated (auth))
++			return;
++		auth_stop_waiting (msg);
++	}
+ 
+ 	/* The next one that asks makes a new auth. */
+ 	if (soup_auth_is_cancelled (auth)) {
+@@ -705,12 +753,10 @@
+ 		}
+ 	}
+ 
+-	session = g_object_steal_data (G_OBJECT (msg), "auth-msg-session");
+-	if (!session)
+-		return;
++	resume_message (msg);
+ 
+-	soup_session_unpause_message (session, msg);
+-	g_object_unref (session);
++	if (given_up)
++		auth_given_up (auth);
+ }
+ 
+ static void
+@@ -763,9 +809,19 @@
+ 
+ 		original_msg = soup_session_get_original_message_for_authentication (priv->session,
+ 										     msg);
++		if (!proxy) {
++			g_object_set_data (G_OBJECT (auth), "auth-gives-up-each", GINT_TO_POINTER (1));
++			g_object_set_data (G_OBJECT (msg), "auth-given-up", NULL);
++		}
+ 		handled = soup_message_authenticate (original_msg, auth, prior_auth_failed);
+-		if (handled && !soup_auth_is_authenticated (auth) && !soup_auth_is_cancelled (auth))
++		if (!proxy && g_object_steal_data (G_OBJECT (msg), "auth-given-up"))
++			/* At once, before it waited. */
++			auth_given_up (auth);
++		else if (handled && !soup_auth_is_authenticated (auth) && !soup_auth_is_cancelled (auth)) {
++			if (!proxy)
++				auth_start_waiting (auth, msg);
+ 			pause_for_auth (priv, auth, msg);
++		}
+ 	}
+ }
+ 
+@@ -1109,6 +1165,7 @@
+ 
+ 	if (waited)
+ 		g_object_unref (waited);
++	auth_stop_waiting (msg);
+ 
+         g_mutex_lock (&priv->mutex);
+ 	g_hash_table_iter_init (&iter, priv->proxy_auths);
