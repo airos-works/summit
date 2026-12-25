@@ -913,7 +913,11 @@ void Window::menu(unsigned kind)
     }
     else if (kind == TabList) {
         for (unsigned i = 0; i < tabs.size(); ++i)
-            add(root, ChooseTab + i, escape(label(*tabs[i])).c_str(), true, i == active);
+            if (inStrip(*tabs[i])) add(root, ChooseTab + i, escape(label(*tabs[i])).c_str(), true, i == active);
+        // Those of the other spaces, with the name of theirs.
+        if (stripTabs().size() < tabs.size()) separator(root);
+        for (unsigned i = 0; i < tabs.size(); ++i)
+            if (!inStrip(*tabs[i])) add(root, ChooseTab + i, escape(label(*tabs[i]) + L" — " + spaceWords(*tabs[i])).c_str());
         separator(root);
         add(root, CloseTab, L"Close current tab\tCtrl+W");
         add(root, CloseDuplicateTabs, L"Close &duplicate tabs", tabs.size() > 1);

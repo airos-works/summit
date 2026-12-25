@@ -578,7 +578,7 @@ std::vector<int64_t> Window::cycleIDs() const
         });
     else {
         std::erase_if(list, [&](const Tab* each) {
-            return each != tab() && strip.Hidden(each->id);
+            return each != tab() && (!inStrip(*each) || strip.Hidden(each->id));
         });
         if (const auto at = std::ranges::find(list, tab()); at != list.end()) std::rotate(list.begin(), at, list.end());
     }

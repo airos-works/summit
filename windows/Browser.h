@@ -25,6 +25,7 @@
 #include "core/FormResend.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
+#include "core/Spaces.h"
 #include "core/Suggest.h"
 #include "core/TabFreezing.h"
 #include "core/TabHygiene.h"
@@ -187,6 +188,8 @@ struct Tab {
     int64_t lastUsed = 0, opener = 0;
     // A pinned tab's own page and name (#632).
     std::string pinTarget, pinTitle;
+    // Its space (Spaces.cpp), and the pin of the profile it belongs to.
+    std::string space, pin;
     bool audible = false, muted = false;
     // Mute Site (#730): the site last looked at, and whether it muted the tab.
     std::string muteSite;
@@ -453,6 +456,7 @@ struct StripState {
         std::string pinTarget, pinTitle;
         int64_t lastUsed = 0;
         bool muted = false;
+        std::string space, pin;
     };
     TabStrip strip;
     std::vector<TabTiling> tilings;
@@ -863,6 +867,23 @@ struct Window {
     void acceptDrops();
     void dropMark(std::optional<POINT>);
     void dropped(POINT, const std::vector<fs::path>& files, const std::vector<std::string>& links);
+    // Spaces.cpp (#1033). space: the one on show, by its id.
+    std::string space;
+    bool spacesOn() const; // not in private and small windows
+    const SpaceEntry& activeSpace() const;
+    std::string newTabSpace() const { return spacesOn() ? activeSpace().id : std::string(); }
+    const SpaceEntry& spaceOf(const Tab&) const;
+    bool inSpace(const Tab&, const std::string& id) const;
+    // Whether the strip has it: the tabs of the space on show.
+    bool inStrip(const Tab&) const;
+    std::vector<Tab*> stripTabs() const;
+    std::vector<int64_t> shownMembers(int64_t groupOrFolder) const;
+    std::wstring spaceWords(const Tab&) const; // its space's name when that is not on show
+    void followSpace();
+    bool alignSpaces();
+    void joinSpace(Tab&, const Tab& anchor);
+    void selectSpace(const std::string& id);
+    void switchSpace(int by);
     // Startup.cpp: the questions before closing (#729).
     bool asking = false;
     bool ask(Closing, const ClosingState&);
@@ -1069,6 +1090,12 @@ struct Application {
     std::unique_ptr<WebApps> webApps;
     bool torReady() const { return tor && tor->state().ready(); }
     void startTor();
+    // Spaces.cpp
+    const std::vector<SpaceEntry>& spaces() const;
+    const std::string* pinSpace(const std::string& pin) const;
+    void refreshSpaces();
+    mutable std::vector<SpaceEntry> spaceList;
+    mutable std::optional<std::map<std::string, std::string>> pinSpaces;
     // Startup.cpp (#728).
     // pages: with those to open at every start.
     void startWith(WindowSession&, bool pages) const;

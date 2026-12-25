@@ -1,0 +1,182 @@
+#include "Browser.h"
+#include "core/Pins.h"
+#include <algorithm>
+#include <tuple>
+#include <utility>
+
+// Spaces (#629, #1033): the profile keeps the list (core/Spaces.h), a window
+// shows one at a time and its strip the tabs of that one. The tabs of the
+// others stay in Window::tabs and in the strip's order, as any tab that is not
+// selected: what goes by the strip asks inStrip(). docs/spaces.md.
+namespace summit::win {
+
+// ---- The window ----
+
+bool Window::spacesOn() const { return !privateMode && !compact; }
+
+const SpaceEntry& Window::activeSpace() const { return ResolveSpace(app.spaces(), space); }
+
+// Of a pinned tab it says nothing: ask inSpace().
+const SpaceEntry& Window::spaceOf(const Tab& item) const { return ResolveSpace(app.spaces(), item.space); }
+
+bool Window::inSpace(const Tab& item, const std::string& id) const
+{
+    const auto* entry = strip.Find(item.id);
+    const bool pinned = entry && entry->pinned;
+    // A pin of the profile says where it is; others show in every space.
+    if (pinned && !item.pin.empty())
+        if (const auto* place = app.pinSpace(item.pin)) return *place == kFavorites || *place == id;
+    return TabInSpace(app.spaces(), id, item.space, pinned, 0);
+}
+
+bool Window::inStrip(const Tab& item) const
+{
+    return &item == tab() || !spacesOn() || app.spaces().size() < 2 || inSpace(item, activeSpace().id);
+}
+
+std::vector<Tab*> Window::stripTabs() const
+{
+    std::vector<Tab*> shown;
+    for (const auto& item : tabs) if (inStrip(*item)) shown.push_back(item.get());
+    return shown;
+}
+
+// The tabs of a group or a folder that the strip shows: a folder can hold
+// pins of several spaces.
+std::vector<int64_t> Window::shownMembers(int64_t id) const
+{
+    auto ids = strip.FindGroup(id) ? strip.Members(id) : strip.Pins(id);
+    std::erase_if(ids, [this](int64_t member) { const auto* item = findTab(member); return !item || !inStrip(*item); });
+    return ids;
+}
+
+std::wstring Window::spaceWords(const Tab& item) const
+{
+    return inStrip(item) ? std::wstring() : wide(DisplayText(spaceOf(item).space.name, 60));
+}
+
+// The space of the selected tab is the one on show.
+void Window::followSpace()
+{
+    const auto* shown = tab();
+    if (!shown || !spacesOn() || app.spaces().size() < 2 || inSpace(*shown, activeSpace().id)) return;
+    auto next = spaceOf(*shown).id;
+    if (const auto* entry = strip.Find(shown->id); entry && entry->pinned)
+        for (const auto& each : app.spaces())
+            if (inSpace(*shown, each.id)) {
+                next = each.id;
+                break;
+            }
+    if (next == activeSpace().id) return;
+    space = next;
+    stripScroll = 0;
+    revealSelected = true;
+    closePanel();
+    if (!privateMode) app.schedule();
+}
+
+// A group is in one space, its first tab's, and so are the tabs of a split
+// view: those that are not leave it. True when one did.
+bool Window::alignSpaces()
+{
+    if (!spacesOn() || app.spaces().size() < 2) return false;
+    for (const auto& group : strip.groups) {
+        if (group.parent) continue;
+        const Tab* first = nullptr;
+        for (auto id : strip.Members(group.id)) {
+            auto* member = findTab(id);
+            if (!member) continue;
+            if (!first) first = member;
+            else if (spaceOf(*member).id != spaceOf(*first).id) member->space = first->space;
+        }
+    }
+    std::vector<int64_t> leaving;
+    for (const auto& tiling : tilings) {
+        const Tab* first = nullptr;
+        for (auto id : tiling.Tabs()) {
+            const auto* pane = findTab(id);
+            const auto* entry = strip.Find(id);
+            if (!pane || !entry || entry->pinned) continue;
+            if (!first) first = pane;
+            else if (spaceOf(*pane).id != spaceOf(*first).id) leaving.push_back(id);
+        }
+    }
+    for (auto id : leaving) dropTile(id);
+    return !leaving.empty();
+}
+
+// Before a tab is put beside another in a split view: into that one's space,
+// and so out of a group of its own.
+void Window::joinSpace(Tab& item, const Tab& anchor)
+{
+    if (!spacesOn() || strip.Find(item.id)->pinned) return;
+    const auto target = strip.Find(anchor.id)->pinned ? activeSpace().id : spaceOf(anchor).id;
+    if (spaceOf(item).id == target) return;
+    while (strip.Find(item.id)->group && strip.Ungroup({ item.id })) { }
+    item.space = target;
+}
+
+void Window::selectSpace(const std::string& id)
+{
+    if (!spacesOn() || closing) return;
+    const auto next = ResolveSpace(app.spaces(), id).id;
+    if (next == activeSpace().id) return;
+    space = next;
+    stripScroll = 0;
+    closePanel();
+    // Its tab used last, before the pinned ones that it shares.
+    const Tab* best = nullptr;
+    const auto rank = [this](const Tab& item) { return std::tuple(!strip.Find(item.id)->pinned, item.turn, item.lastUsed); };
+    for (const auto& item : tabs)
+        if (inSpace(*item, next) && (!best || rank(*item) > rank(*best))) best = item.get();
+    if (best) selectTab(best->id);
+    else open(); // An empty one starts with a new tab.
+}
+
+void Window::switchSpace(int by)
+{
+    if (spacesOn() && app.spaces().size() > 1) selectSpace(NeighbourSpace(app.spaces(), activeSpace().id, by));
+}
+
+// ---- The profile's list ----
+
+// Never empty: a profile without spaces has one that is not saved.
+const std::vector<SpaceEntry>& Application::spaces() const
+{
+    if (spaceList.empty()) spaceList = OrderedSpaces(profile.spaces, profile.spaceContainers);
+    return spaceList;
+}
+
+// The space a pin of the profile is shown in, or kFavorites; null when the
+// profile has no such pin.
+const std::string* Application::pinSpace(const std::string& id) const
+{
+    if (!pinSpaces) {
+        pinSpaces.emplace();
+        for (auto& pin : PlacePins(profile.pins, spaces())) pinSpaces->emplace(std::move(pin.id), std::move(pin.space));
+    }
+    const auto found = pinSpaces->find(id);
+    return found == pinSpaces->end() ? nullptr : &found->second;
+}
+
+// After the list, or the pins, changed: here, by Sync or by an import.
+void Application::refreshSpaces()
+{
+    const auto before = spaces();
+    const auto pinsBefore = std::exchange(pinSpaces, std::nullopt);
+    spaceList.clear();
+    const auto& now = spaces();
+    const bool same = std::ranges::equal(before, now, [](const auto& a, const auto& b) { return a.id == b.id && a.space == b.space && a.container == b.container; });
+    if (same) {
+        if (!pinsBefore) return; // no window has asked about a pin
+        pinSpace({});
+        if (*pinsBefore == *pinSpaces) return;
+    }
+    for (const auto& window : windows) {
+        if (!window->spacesOn() || window->closing) continue;
+        for (const auto& tab : window->tabs) tab->space = SpaceAfterChange(now, tab->space);
+        window->space = SpaceAfterChange(now, window->space);
+        window->follow();
+    }
+}
+}

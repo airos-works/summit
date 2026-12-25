@@ -155,12 +155,15 @@ Tab* Window::findTab(int64_t id) const
 void Window::follow()
 {
     const auto current = tab() ? tab()->id : 0;
+    const bool untiled = alignSpaces();
     std::map<int64_t, size_t> place;
     for (size_t i = 0; i < strip.tabs.size(); ++i) place[strip.tabs[i].id] = i;
     std::ranges::stable_sort(tabs, {}, [&](const auto& item) { return place.contains(item->id) ? place[item->id] : place.size(); });
     active = std::min(indexOf(current), tabs.empty() ? 0 : tabs.size() - 1);
+    followSpace();
     revealSelected = true;
     layout();
+    if (untiled) showPages();
     invalidate();
     if (panel) panel->refresh();
     if (app.extensions) app.extensions->changed(*this);
@@ -173,7 +176,7 @@ void Window::step(int by)
     const auto count = int(tabs.size());
     for (int i = 1; i <= count; ++i) {
         const auto index = size_t(((int(active) + by * i) % count + count) % count);
-        if (strip.Hidden(tabs[index]->id)) continue;
+        if (!inStrip(*tabs[index]) || strip.Hidden(tabs[index]->id)) continue;
         select(index);
         return;
     }
@@ -191,7 +194,7 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
         const bool goes = std::ranges::find(closing, item->id) != closing.end();
         // Only a tab about to close needs its back list.
         if (goes) item->keepSession();
-        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted };
+        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted, item->space, item->pin };
         if (!goes) entry.record.sessionState.clear();
         // Undo would bring it back in the ordinary session.
         if (!privateMode && item->unrecorded()) {
@@ -252,13 +255,19 @@ void Window::apply(const StripState& state, bool redo)
             present->record.tabName = entry.record.tabName;
             present->record.tabIcon = entry.record.tabIcon;
             present->pinTitle = entry.pinTitle;
-            if (privateMode || !present->unrecorded()) present->pinTarget = entry.pinTarget;
+            if (privateMode || !present->unrecorded()) {
+                present->pinTarget = entry.pinTarget;
+                present->pin = entry.pin;
+            }
+            present->space = SpaceAfterChange(app.spaces(), entry.space);
             continue;
         }
         if (std::ranges::find(state.gone, id) != state.gone.end()) continue;
         auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, entry.record, id));
         added->pinTarget = entry.pinTarget;
         added->pinTitle = entry.pinTitle;
+        added->pin = entry.pin;
+        added->space = SpaceAfterChange(app.spaces(), entry.space);
         added->muted = entry.muted;
         added->lastUsed = TabUseNow();
         back.push_back(id);
@@ -294,12 +303,12 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
     int64_t next = 0;
     if (std::ranges::find(ids, selected) != ids.end()) {
         next = openerReturn.AfterClose(selected, app.profile.tabPreferences.returnToOpener);
-        if (std::ranges::find(ids, next) != ids.end() || !findTab(next)) next = 0;
+        if (std::ranges::find(ids, next) != ids.end() || !findTab(next) || !inStrip(*findTab(next))) next = 0;
         // The nearest tab that stays: to the right, then to the left; not
-        // into a collapsed group while there is another.
-        for (int pass = 0; !next && pass < 2; ++pass) {
+        // into a collapsed group, nor another space, while there is another.
+        for (int pass = 0; !next && pass < 3; ++pass) {
             auto good = [&](size_t i) {
-                return std::ranges::find(ids, tabs[i]->id) == ids.end() && (pass || !strip.Hidden(tabs[i]->id));
+                return std::ranges::find(ids, tabs[i]->id) == ids.end() && (pass > 1 || inStrip(*tabs[i])) && (pass || !strip.Hidden(tabs[i]->id));
             };
             for (size_t i = active; !next && i < tabs.size(); ++i) if (good(i)) next = tabs[i]->id;
             for (size_t i = active; !next && i-- > 0;) if (good(i)) next = tabs[i]->id;
@@ -350,6 +359,7 @@ std::shared_ptr<const ClosedPlace> Window::closedPlace(const Tab& target) const
         place.pinTarget = target.pinTarget;
         place.pinTitle = target.pinTitle;
     }
+    if (spacesOn()) place.space = target.space;
     return std::make_shared<const ClosedPlace>(std::move(place));
 }
 
@@ -362,7 +372,14 @@ void Window::putBack(Tab& target, size_t index)
     const auto place = std::exchange(target.record.closedPlace, nullptr);
     target.pinTarget = place->pinTarget;
     target.pinTitle = place->pinTitle;
-    strip.PutBack(target.id, *place, index);
+    if (spacesOn() && HasSpace(app.spaces(), place->space)) target.space = place->space;
+    // A group of another space keeps to itself, whatever its name.
+    strip.PutBack(target.id, *place, index, [&](int64_t group) {
+        return !spacesOn() || std::ranges::any_of(strip.Members(group), [&](int64_t id) {
+            const auto* other = id == target.id ? nullptr : findTab(id);
+            return other && spaceOf(*other).id == spaceOf(target).id;
+        });
+    });
     // Not hidden in a collapsed group.
     if (&target == tab() && strip.Hidden(target.id))
         for (auto group : strip.Path(strip.Find(target.id)->group)) strip.SetCollapsed(group, false);
@@ -404,8 +421,10 @@ void Window::closeByUser(Tab* target)
 void Window::unloadPinned(Tab& target, bool reset)
 {
     if (&target == tab()) {
-        if (tabs.size() < 2) open();
-        else select(active + 1 < tabs.size() ? active + 1 : active - 1);
+        const auto shown = stripTabs();
+        const auto at = size_t(std::ranges::find(shown, &target) - shown.begin());
+        if (shown.size() < 2) open();
+        else selectTab(shown[at + 1 < shown.size() ? at + 1 : at - 1]->id);
     }
     target.unload();
     if (reset && !target.pinTarget.empty() && target.record.url != target.pinTarget) {
@@ -459,7 +478,10 @@ void Window::closeDuplicates()
 void Window::sort(TabSort by)
 {
     auto next = strip;
-    if (!next.SetOrder(SortedTabs(hygieneTabs(), by))) return;
+    auto list = hygieneTabs();
+    // Those of the other spaces keep their places.
+    for (auto& one : list) if (!inStrip(*findTab(one.id))) one.pinned = true;
+    if (!next.SetOrder(SortedTabs(list, by))) return;
     changing("Sort tabs");
     strip = std::move(next);
     follow();
@@ -504,6 +526,9 @@ void Window::pin(Tab& target, bool on)
     changing(on ? "Pin tab" : "Unpin tab");
     target.pinTarget = on && target.record.url != "summit:home" ? target.record.url : std::string();
     target.pinTitle.clear();
+    target.pin.clear();
+    // Pinned tabs are the spaces' together; unpinned, in the one on show.
+    if (!on) target.space = newTabSpace();
     strip = std::move(next);
     follow();
     // Pinned, it stays awake.
@@ -582,6 +607,8 @@ void Window::tidyTabs()
 {
     std::vector<TidyTab> loose;
     for (const auto& item : tabs) {
+        // A group is in one space.
+        if (!inStrip(*item)) continue;
         const auto* entry = strip.Find(item->id);
         loose.push_back({ item->id, item->record.url, item->record.title, entry->group,
             entry->pinned || tilingOf(item->id) || item->audible || item->captureKinds() });
@@ -702,9 +729,12 @@ void Window::duplicate(Tab& target)
 
 void Window::moveBy(Tab& target, int by)
 {
-    const auto index = int(strip.Index(target.id)) + by;
+    // Past its neighbour in the strip, over the tabs of other spaces between.
+    const auto shown = stripTabs();
+    const auto at = std::ranges::find(shown, &target) - shown.begin() + by;
+    if (at < 0 || at >= std::ssize(shown) || strip.Find(shown[size_t(at)]->id)->pinned != strip.Find(target.id)->pinned) return;
     auto next = strip;
-    if (index < 0 || !next.Move(target.id, size_t(index))) return;
+    if (!next.Move(target.id, strip.Index(shown[size_t(at)]->id))) return;
     changing("Move tab");
     strip = std::move(next);
     follow();
@@ -860,9 +890,10 @@ void Window::tabMenu(Tab& target, POINT screen)
         }, !host.empty() && profile.tabPreferences.unreadBadges, !profile.tabPreferences.unreadBadgesOff.contains(host));
         auto folders = menu.sub(L"Move to &folder");
         folders.add(L"&New folder…", on([this](Tab& t) { putInFolder(t, 0); }));
-        if (strip.folders.size() > (entry.folder ? 1 : 0)) folders.separator();
-        for (const auto& other : strip.folders)
-            if (other.id != entry.folder) folders.add(PopupMenu::plain(folderName(other.id)), on([this, to = other.id](Tab& t) { putInFolder(t, to); }));
+        std::vector<int64_t> others;
+        for (const auto& other : strip.folders) if (other.id != entry.folder && !shownMembers(other.id).empty()) others.push_back(other.id);
+        if (!others.empty()) folders.separator();
+        for (auto other : others) folders.add(PopupMenu::plain(folderName(other)), on([this, other](Tab& t) { putInFolder(t, other); }));
         if (entry.folder) {
             menu.add(L"Name folder…", [this, folder = entry.folder] { nameFolder(folder); });
             menu.add(L"Remove from folder", on([this](Tab& t) {
@@ -876,9 +907,10 @@ void Window::tabMenu(Tab& target, POINT screen)
         groups.add(L"&New group…", on([this](Tab& t) { group(t); }));
         if (entry.group && strip.Path(entry.group).size() < size_t(summit::groups::kMaxDepth))
             groups.add(L"New group &inside this one…", on([this, parent = entry.group](Tab& t) { group(t, 0, parent); }));
-        if (strip.groups.size() > (entry.group ? 1 : 0)) groups.separator();
-        for (const auto& other : strip.groups)
-            if (other.id != entry.group) groups.add(PopupMenu::plain(groupName(other.id)), on([this, to = other.id](Tab& t) { group(t, to); }));
+        std::vector<int64_t> others;
+        for (const auto& other : strip.groups) if (other.id != entry.group && !shownMembers(other.id).empty()) others.push_back(other.id);
+        if (!others.empty()) groups.separator();
+        for (auto other : others) groups.add(PopupMenu::plain(groupName(other)), on([this, other](Tab& t) { group(t, other); }));
         menu.add(L"Remove &from group", on([this](Tab& t) {
             changing("Ungroup tab");
             strip.Ungroup({ t.id });
@@ -906,7 +938,7 @@ void Window::tabMenu(Tab& target, POINT screen)
     std::vector<int64_t> others, left, right;
     for (size_t i = 0; i < strip.tabs.size(); ++i) {
         const auto& other = strip.tabs[i];
-        if (other.id == id || other.pinned) continue;
+        if (other.id == id || other.pinned || !inStrip(*findTab(other.id))) continue;
         others.push_back(other.id);
         (i < index ? left : right).push_back(other.id);
     }
@@ -955,7 +987,7 @@ void Window::groupMenu(int64_t id, POINT screen)
         };
     };
     std::vector<int64_t> places;
-    for (const auto& other : strip.groups) if (strip.CanPutGroup(id, other.id)) places.push_back(other.id);
+    for (const auto& other : strip.groups) if (strip.CanPutGroup(id, other.id) && !shownMembers(other.id).empty()) places.push_back(other.id);
     auto into = menu.sub(L"&Move group into", group->parent || !places.empty());
     if (group->parent) into.add(L"&Top level", put(0));
     if (group->parent && !places.empty()) into.separator();

@@ -164,6 +164,12 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   `QTabBar`; GNOME (`linux/gnome/BrowserWindowSpaces.cpp`) keeps their pages
   in a second, hidden `AdwTabView`, as an `AdwTabBar` shows every page of its
   view. A tab moved to a new window opens there in its space.
+- Windows: `windows/Spaces.cpp` (#1033). `Window::inStrip` says what the strip
+  shows, and everything that goes by the strip asks it; `Window::follow` keeps
+  a group and a split view in one space and shows the selected tab's.
+  `Application::refreshSpaces` follows a change of the list. A pinned tab that
+  belongs to a pin of the profile shows where that pin is (`PlacePins`), any
+  other by its container.
 - The sideways swipe is counted by `src/core/SpaceSwipe.h`: 40 pixels, one
   space until the fingers lift or pause for 300 ms; a wheel's sideways notch
   counts by itself.

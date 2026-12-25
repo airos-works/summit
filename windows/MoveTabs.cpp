@@ -28,6 +28,8 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->lastUsed = lastUsed;
     next->pinTarget = pinTarget;
     next->pinTitle = pinTitle;
+    next->space = space;
+    next->pin = pin;
     next->audible = audible;
     next->audibleUntil = audibleUntil;
     next->reopened = reopened;
@@ -97,6 +99,8 @@ Tab* Application::transfer(Tab& tab, Window& to, size_t index, bool merging)
     if (from.tab() == &tab) from.closeFind();
     auto created = tab.moved(to);
     auto* added = created.get();
+    // Into the space on show there; merged windows' tabs stay in theirs.
+    if (!merging && to.spacesOn()) added->space = to.activeSpace().id;
     // Undo there would open it a second time.
     from.changes.Clear();
     from.remove({ id }, false);
@@ -138,6 +142,12 @@ Window* Application::moveToNewWindow(Tab& tab, const POINT* at)
         // Where the tab was dropped, as large as the window it came from.
         const RECT wanted { at->x - to->px(120), at->y - to->px(20), at->x - to->px(120) + frame.right - frame.left, at->y - to->px(20) + frame.bottom - frame.top };
         if (!IsZoomed(from.hwnd)) SetWindowPos(to->hwnd, nullptr, wanted.left, wanted.top, wanted.right - wanted.left, wanted.bottom - wanted.top, SWP_NOZORDER);
+    }
+    // The new window shows the tab's space.
+    if (to->spacesOn() && moving->window.spacesOn()) {
+        auto& source = moving->window;
+        to->space = source.strip.Find(id)->pinned ? source.activeSpace().id : source.spaceOf(*moving).id;
+        to->tab()->space = to->space;
     }
     const auto blank = to->tab()->id;
     if (auto* moved = transfer(*moving, *to, to->tabs.size())) {
@@ -430,6 +440,7 @@ void Window::dropped(POINT point, const std::vector<fs::path>& files, const std:
         }
         auto created = std::make_unique<Tab>(*this, PageRecord { url });
         const auto id = created->id;
+        created->space = newTabSpace();
         strip.Insert(id, index);
         if (inStrip) strip.Drop(id, index, group);
         index = strip.Index(id) + 1;

@@ -37,9 +37,10 @@ std::vector<OpenTab> openTabs(const Window& window)
     std::vector<OpenTab> result;
     size_t position = 0;
     for (const auto& tab : window.tabs) {
-        ++position;
+        const auto space = utf8(window.spaceWords(*tab));
+        if (space.empty()) ++position;
         if (tab.get() == window.tab()) continue;
-        auto where = "Tab " + std::to_string(position);
+        auto where = space.empty() ? "Tab " + std::to_string(position) : "Space " + space;
         if (auto* item = window.strip.Find(tab->id))
             if (auto* group = window.strip.FindGroup(item->group); group && !group->title.empty()) where += " · " + group->title;
         auto title = tab->record.title;

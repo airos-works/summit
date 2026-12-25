@@ -67,7 +67,7 @@ GroupPanel::~GroupPanel()
 
 std::vector<int64_t> GroupPanel::ids() const
 {
-    return fWindow.strip.FindGroup(-fItem) ? fWindow.strip.Members(-fItem) : fWindow.strip.Pins(-fItem);
+    return fWindow.shownMembers(-fItem);
 }
 
 void GroupPanel::fill(int64_t chosen)

@@ -397,7 +397,7 @@ private:
         if (fKind != Item) return {};
         if (fKey < 0) {
             const auto* group = window.strip.FindGroup(-fKey);
-            const auto count = (group ? window.strip.Members(-fKey) : window.strip.Pins(-fKey)).size();
+            const auto count = window.shownMembers(-fKey).size();
             const auto tabs = L", " + std::to_wstring(count) + (count == 1 ? L" tab" : L" tabs");
             if (!group) return window.folderName(-fKey) + (window.strip.FindFolder(-fKey)->title.empty() ? L"" : L" folder") + L" of pinned tabs" + tabs;
             auto text = (group->title.empty() ? std::wstring(L"Unnamed group") : wide(group->title) + L" group") + tabs;

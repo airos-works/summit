@@ -166,9 +166,26 @@ bool Window::create(const WindowSession* session)
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
     if (session) {
+        // The space it showed, else the one of its selected tab.
+        const auto spaceAt = [&](size_t i) {
+            const auto& place = session->tabs[i].closedPlace;
+            return place ? place->space : i < session->tabSpaces.size() ? session->tabSpaces[i] : std::string();
+        };
+        const auto& list = app.spaces();
+        std::string shown;
+        if (HasSpace(list, session->space)) shown = session->space;
+        else if (session->selected < session->tabs.size() && HasSpace(list, spaceAt(session->selected))) shown = spaceAt(session->selected);
+        else shown = SpaceAfterChange(list, session->space);
         std::vector<int64_t> ids;
         for (size_t i = 0; i < session->tabs.size(); ++i) {
             auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, session->tabs[i]));
+            if (spacesOn()) {
+                // One that came to the session just now, or was closed in a
+                // space that is gone: into the one on show.
+                const bool known = i < session->tabSpaces.size() && !added->record.closedPlace;
+                added->space = known ? SpaceAfterChange(list, spaceAt(i)) : HasSpace(list, spaceAt(i)) ? spaceAt(i) : shown;
+                if (i < session->pinned && i < session->pinIDs.size()) added->pin = session->pinIDs[i];
+            }
             added->pinTarget = session->PinTarget(i);
             added->pinTitle = session->PinTitle(i);
             if (i < session->lastUsed.size() && session->lastUsed[i] > 0) added->lastUsed = session->lastUsed[i];
@@ -178,9 +195,12 @@ bool Window::create(const WindowSession* session)
         restoreTilings(session->tilings);
         if (tilings.empty()) follow();
         else tilingsChanged();
+        // The tab selected until now was only the first.
+        if (spacesOn()) space = shown;
     }
     if (tabs.empty()) {
         tabs.push_back(std::make_unique<Tab>(*this, PageRecord {}));
+        tabs.front()->space = newTabSpace();
         strip.Insert(tabs.front()->id, 0);
     }
     select(session ? std::min(session->selected, tabs.size() - 1) : 0);
@@ -207,8 +227,13 @@ WindowSession Window::session() const
         if (result.pinTargets.size() < result.pinned) {
             result.pinTargets.push_back(item->unrecorded() && !privateMode ? std::string() : item->pinTarget);
             result.pinTitles.push_back(item->pinTitle);
+            result.pinIDs.push_back(item->pin);
         }
+        if (spacesOn()) result.tabSpaces.push_back(item->space);
     }
+    if (spacesOn()) result.space = activeSpace().id;
+    // Nothing to keep until there are spaces.
+    if (std::ranges::all_of(result.tabSpaces, [](const auto& each) { return each.empty(); })) result.tabSpaces.clear();
     result.selected = active;
     result.compact = compactMode;
     result.focus = focusMode;
@@ -231,13 +256,19 @@ void Window::insertTab(std::unique_ptr<Tab> created, Tab* opener)
 {
     // A link in the preview opens beside the page the preview is over.
     if (opener && !strip.Find(opener->id)) opener = findTab(preview.source);
+    // In the space it was closed in or the opener's, else in the one on show.
+    created->space = newTabSpace();
+    if (spacesOn()) {
+        if (const auto& place = created->record.closedPlace; place && !place->pinned && HasSpace(app.spaces(), place->space)) created->space = place->space;
+        else if (opener && !strip.Find(opener->id)->pinned) created->space = spaceOf(*opener).id;
+    }
     size_t index = tabs.size();
     int64_t group = 0;
     if (opener) {
         // After the opener and the tabs it opened before, in its group.
         index = strip.Index(opener->id) + 1;
         group = strip.Find(opener->id)->group;
-        while (index < tabs.size() && tabs[index]->opener == opener->id) ++index;
+        while (index < tabs.size() && tabs[index]->opener == opener->id && (tabs[index]->space == created->space || strip.Find(tabs[index]->id)->pinned)) ++index;
     } else if (app.profile.tabPreferences.newTabsNextToCurrent && tab()) index = active + 1;
     // Not between the tabs of a split view.
     while (index > 0 && index < tabs.size() && tilingOf(tabs[index]->id) && tilingOf(tabs[index]->id) == tilingOf(tabs[index - 1]->id)) ++index;
@@ -322,6 +353,7 @@ void Window::select(size_t index)
     showBars();
     if (preview.frame && tabs[index]->id != preview.source) closePreview();
     active = index;
+    followSpace();
     editing = false;
     palette->leaveSite();
     tab()->lastUsed = TabUseNow();
@@ -995,7 +1027,9 @@ bool Window::handle(MSG& msg)
             break;
         default:
             if (key >= '1' && key <= '9') {
-                select(key == '9' ? tabs.size() - 1 : key - '1');
+                const auto shown = stripTabs();
+                const auto number = key == '9' ? shown.size() - 1 : size_t(key - '1');
+                if (number < shown.size()) selectTab(shown[number]->id);
                 return true;
             }
         }

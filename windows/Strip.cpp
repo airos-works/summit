@@ -72,6 +72,7 @@ void Window::layoutStrip()
     std::vector<int64_t> folders;
     for (const auto& item : strip.tabs) {
         if (!item.pinned) break;
+        if (const auto* pin = findTab(item.id); pin && !inStrip(*pin)) continue;
         // In the sidebar a folder is one tile, where its first pin is.
         const bool folder = item.folder && vertical();
         if (!folder) places.push_back({ item.id, true });
@@ -81,7 +82,11 @@ void Window::layoutStrip()
         }
     }
     // A collapsed group shows its header, and the selected tab.
-    for (const auto& row : strip.Rows(selected ? selected->id : 0)) places.push_back({ row.header ? -row.id : row.id, false, false, row.depth });
+    for (const auto& row : strip.Rows(selected ? selected->id : 0)) {
+        const auto* item = row.header ? nullptr : findTab(row.id);
+        if (row.header ? shownMembers(row.id).empty() : item && !inStrip(*item)) continue;
+        places.push_back({ row.header ? -row.id : row.id, false, false, row.depth });
+    }
     if (vertical()) {
         const int left = stripRect.left + px(6), right = stripRect.right - px(6);
         const int tile = px(kTile), columns = std::max(1, (right - left) / tile);
@@ -223,7 +228,7 @@ void Window::paintGroup(const Painter& paint, const Colors& color, const StripIt
 // A folder of pinned tabs: the icons of its first four.
 void Window::paintFolder(const Painter& paint, const Colors& color, const StripItem& item)
 {
-    const auto pins = strip.Pins(-item.key);
+    const auto pins = shownMembers(-item.key);
     const bool here = tab() && std::ranges::find(pins, tab()->id) != pins.end(), hot = hoverItem == item.key, joins = drag.join == item.key;
     const RECT area = item.rect;
     const int size = px(12), gap = px(3), half = size + (gap + 1) / 2;
