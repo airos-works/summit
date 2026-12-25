@@ -19,7 +19,7 @@
 #                   libcurl.so.4 differ in symbol versions.
 #   libjpeg-turbo   static, hidden inside the engine (its version script
 #   libxml2 2.13    exports only the API): their sonames differ between the
-#   libxslt 1.1.43  distributions (libjpeg .so.8 on Ubuntu, .so.62 on Debian and
+#   libxslt 1.1.45  distributions (libjpeg .so.8 on Ubuntu, .so.62 on Debian and
 #                   Fedora; libxml2 .so.16 from 2.14), and a shared copy shipped
 #                   with Summit would take the place of the system's in the
 #                   libraries that load it beside the engine (GdkPixbuf, ...).
@@ -64,6 +64,7 @@ unpack() { # TARBALL DIR
 # rebuilds the static archives even when the compiler flags haven't changed.
 OPENSSL_VERSION=3.5.10
 CURL_VERSION=8.24.0
+LIBXSLT_VERSION=1.1.45
 # A new SDK key must also invalidate the installed library on an incremental
 # builder, even when the patch filename and compiler flags stayed the same.
 SOUP_INPUTS=$(cd "$SUMMIT_REPO" && sha256sum tools/android/cerbero-recipes/libsoup/00[0-9][0-9]-*.patch | sha256sum)
@@ -75,6 +76,7 @@ stamp() {
         icu) value+=" | $ICU_INPUTS" ;;
         openssl) value+=" | $OPENSSL_VERSION" ;;
         curl) value+=" | $CURL_VERSION | $OPENSSL_VERSION" ;;
+        libxslt) value+=" | $LIBXSLT_VERSION" ;;
     esac
     echo "$value"
 }
@@ -233,8 +235,8 @@ if ! built libxml2; then
     done_ libxml2
 fi
 if ! built libxslt; then
-    tarball=$(fetch https://download.gnome.org/sources/libxslt/1.1/libxslt-1.1.43.tar.xz \
-        5a3d6b383ca5afc235b171118e90f5ff6aa27e9fea3303065231a6d403f0183a)
+    tarball=$(fetch https://download.gnome.org/sources/libxslt/1.1/libxslt-$LIBXSLT_VERSION.tar.xz \
+        9acfe68419c4d06a45c550321b3212762d92f41465062ca4ea19e632ee5d216e)
     unpack "$tarball" "$WORK/libxslt"
     cmake_lib "$WORK/libxslt" "$WORK/libxslt/b" -DBUILD_SHARED_LIBS=OFF -DLIBXSLT_WITH_PYTHON=OFF \
         -DLIBXSLT_WITH_PROGRAMS=OFF -DLIBXSLT_WITH_TESTS=OFF -DLIBXSLT_WITH_CRYPTO=OFF -DLIBXSLT_WITH_MODULES=OFF
