@@ -266,7 +266,8 @@ the files stay. One that still runs goes on in the session it began in, tor
 with it, and leaves when it ends. A Tor window's files come over https first,
 and a question names the host before one comes over http
 (`windows/SecureFiles.cpp`). **Clear history**
-clears the list as well if you say so; the files stay. A download that Summit's end interrupted
+clears the list as well if you say so; the files stay. It also empties Back and Forward of the open
+tabs; the pages that show stay. A download that Summit's end interrupted
 can only be started again from the beginning.
 
 ### Split view and link preview

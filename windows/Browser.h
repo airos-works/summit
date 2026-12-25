@@ -1112,6 +1112,9 @@ struct Application {
     // History, recently closed tabs and what goes with them, all or since a
     // time (seconds since 1970); false when that is not saved.
     bool forgetHistory(int64_t since = 0);
+    // Back and Forward of the open tabs lead to no cleared page (#915). Call it
+    // before the session is saved.
+    void clearTabLists();
     // "When Summit quits, clear" (Clearing.cpp, #819). At a start: what the
     // last end left over; pages wait (holdNavigation) until it is gone.
     std::unique_ptr<quitclearing::Note> quitNote;

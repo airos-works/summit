@@ -6,7 +6,9 @@
 #include "Palette.h"
 #include "SinceLastVisit.h"
 #include "TabCards.h"
+#include <WebKit/WKBackForwardListRef.h>
 #include <WebKit/WKMutableArray.h>
+#include <WebKit/WKPage.h>
 #include <WebKit/WKString.h>
 #include <WebKit/WKWebsiteDataStoreRef.h>
 #include <commctrl.h>
@@ -70,6 +72,23 @@ std::optional<ClearQuestion> askWhatToClear(HWND owner)
     return ClearQuestion { seconds ? int64_t(std::time(nullptr)) - seconds : 0, downloads != FALSE };
 }
 
+void Application::clearTabLists()
+{
+    for (const auto& window : windows)
+        for (const auto& tab : window->tabs) {
+            if (tab->unrecorded()) continue;
+            if (tab->page) {
+                // The page that shows stays, as the only entry.
+                WKBackForwardListClear(WKPageGetBackForwardList(tab->page));
+                tab->sessionChanged = true;
+                tab->keepSession();
+                tab->changed();
+            }
+            // Loads its address again.
+            if (!tab->page || tab->failed) tab->record.sessionState.clear();
+        }
+}
+
 bool Application::forgetHistory(int64_t since)
 {
     if (pictures) pictures->forget();
@@ -85,6 +104,7 @@ bool Application::forgetHistory(int64_t since)
         else copy.ClearHistory();
     };
     clear(profile);
+    clearTabLists();
     typedWatch.Clear();
     forgetIcons();
     if (sinceLastVisit) sinceLastVisit->forgetSince(since);
