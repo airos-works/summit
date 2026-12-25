@@ -74,7 +74,17 @@ void InstallStyle()
     g_object_unref(provider);
 }
 
-void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items)
+// GTK finds a menu's submenus by their labels, and a second one with the same
+// label ("Bitwarden" in "Bitwarden") cannot be opened: it gets a character
+// nobody sees.
+std::string SubmenuLabel(std::string label, std::set<std::string>& used)
+{
+    while (!used.insert(label).second)
+        label += "\u200B";
+    return label;
+}
+
+void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items, std::set<std::string>& used)
 {
     GMenu* part = g_menu_new();
     auto flush = [&] {
@@ -91,7 +101,8 @@ void AppendItems(GMenu* menu, const std::vector<Extensions::MenuItem>& items)
         std::string label = MenuLabel((item.checkable && item.checked ? "✓ " : "") + item.title);
         if (!item.items.empty()) {
             GMenu* submenu = g_menu_new();
-            AppendItems(submenu, item.items);
+            label = SubmenuLabel(std::move(label), used);
+            AppendItems(submenu, item.items, used);
             g_menu_append_submenu(part, label.c_str(), G_MENU_MODEL(submenu));
             g_object_unref(submenu);
             continue;
@@ -270,17 +281,20 @@ void AddSiteAccessRows(GtkWidget* group, const Extensions::Installed& extension,
 
 } // namespace
 
-// As other browsers: an extension with one item shows it in the menu itself,
-// one with more a submenu named after the extension.
+// As other browsers: an extension with one item shows it in the menu itself
+// (Bitwarden's has a submenu of its own), one with more a submenu named after
+// the extension.
 void AppendExtensionMenus(GMenu* menu, const std::vector<Extensions::ExtensionMenu>& menus)
 {
+    std::set<std::string> used;
     for (auto& extension : menus) {
-        if (extension.items.size() == 1 && extension.items.front().items.empty())
-            AppendItems(menu, extension.items);
+        if (extension.items.size() == 1)
+            AppendItems(menu, extension.items, used);
         else if (!extension.items.empty()) {
             GMenu* submenu = g_menu_new();
-            AppendItems(submenu, extension.items);
-            g_menu_append_submenu(menu, MenuLabel(extension.name).c_str(), G_MENU_MODEL(submenu));
+            const auto label = SubmenuLabel(MenuLabel(extension.name), used);
+            AppendItems(submenu, extension.items, used);
+            g_menu_append_submenu(menu, label.c_str(), G_MENU_MODEL(submenu));
             g_object_unref(submenu);
         }
     }

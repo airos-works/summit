@@ -212,12 +212,13 @@ void FillSiteAccess(QDialog* dialog, const std::string& identifier)
 
 } // namespace
 
-// As other browsers: an extension with one item shows it in the menu itself,
-// one with more a submenu named after the extension.
+// As other browsers: an extension with one item shows it in the menu itself
+// (Bitwarden's has a submenu of its own), one with more a submenu named after
+// the extension.
 void addExtensionMenus(QMenu* menu, const std::vector<Extensions::ExtensionMenu>& menus)
 {
     for (auto& extension : menus) {
-        if (extension.items.size() == 1 && extension.items.front().items.empty())
+        if (extension.items.size() == 1)
             addItems(menu, extension.items);
         else if (!extension.items.empty())
             addItems(menu->addMenu(menuText(extension.name)), extension.items);
