@@ -285,7 +285,46 @@ GtkWidget* BrowserWindow::buildMainMenu()
         if (gtk_menu_button_get_active(button))
             self->fillMainMenus();
     }), this);
+    if (auto* popover = gtk_menu_button_get_popover(GTK_MENU_BUTTON(button))) {
+        // What had the keys before the menu takes them gets them back when it
+        // closes (#1204), as from a menu bar: GTK leaves them to the button.
+        const auto id = GSIZE_TO_POINTER(fModel->id());
+        g_signal_connect(popover, "map", G_CALLBACK(+[](GtkWidget*, gpointer id) {
+            auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(id));
+            if (!self)
+                return;
+            auto* focus = gtk_root_get_focus(GTK_ROOT(self->fWindow));
+            g_set_weak_pointer(&self->fMenuFocus, self->focusInMenuButton() ? nullptr : focus);
+        }), id);
+        g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover*, gpointer id) {
+            // After what was chosen, which can have moved them itself.
+            g_idle_add_once(LeaveMenuButton, id);
+        }), id);
+    }
     return button;
+}
+
+void BrowserWindow::LeaveMenuButton(gpointer id)
+{
+    auto* self = BrowserWindow::fromWindowId(GPOINTER_TO_SIZE(id));
+    if (!self || !self->fMenuFocus)
+        return;
+    // A dialog from the menu gives the keys to the button when it closes.
+    if (auto* dialog = adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(self->fWindow))) {
+        g_signal_connect(dialog, "closed", G_CALLBACK(+[](AdwDialog*, gpointer id) { g_idle_add_once(LeaveMenuButton, id); }), id);
+        return;
+    }
+    auto* wanted = self->fMenuFocus;
+    g_clear_weak_pointer(&self->fMenuFocus);
+    if ((self->focusInMenuButton() || !gtk_root_get_focus(GTK_ROOT(self->fWindow))) && gtk_widget_get_mapped(wanted))
+        gtk_widget_grab_focus(wanted);
+}
+
+// Its popover is a child of it.
+bool BrowserWindow::focusInMenuButton() const
+{
+    auto* focus = gtk_root_get_focus(GTK_ROOT(fWindow));
+    return focus && (focus == fMenuButton || gtk_widget_is_ancestor(focus, fMenuButton));
 }
 
 // The tab menu: the tab, where it can go, its address, more about it and all

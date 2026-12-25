@@ -156,7 +156,11 @@ public:
 
 private:
     BrowserWindow() = default;
-    ~BrowserWindow() override { g_clear_weak_pointer(&fPopupFocus); }
+    ~BrowserWindow() override
+    {
+        g_clear_weak_pointer(&fPopupFocus);
+        g_clear_weak_pointer(&fMenuFocus);
+    }
     void build(AdwApplication*, bool isPrivate, bool tor);
     void installActions();
     summit::desktop::Tab* selectedTab() const;
@@ -425,6 +429,8 @@ private:
     bool chromeKey(guint keyval, GdkModifierType);
     GtkWidget* fRevealStrip = nullptr; // Focus Mode's line at the top
     GtkWidget* fMenuButton = nullptr; // GtkMenuButton: the main menu
+    bool focusInMenuButton() const;
+    static void LeaveMenuButton(gpointer id); // the window's id
     bool fChromePressed = false; // a button pressed in the chrome is down
     // The bars go while the page is scrolled down (#732): the page has the
     // window's height meanwhile, and is moved with them.
@@ -615,6 +621,7 @@ private:
     GtkWidget* fActionButtons = nullptr; // GtkBox: the extensions' actions
     GtkWidget* fPopup = nullptr; // GtkPopover: an action's popup
     GtkWidget* fPopupFocus = nullptr; // weak: what had the keys before it
+    GtkWidget* fMenuFocus = nullptr; // weak: what had the keys before the main menu
     bool fPopupLeft = false; // closed by a click beside it
     GtkWidget* fExtensionsDialog = nullptr; // AdwDialog
     GtkWidget* fExtensionsStack = nullptr;
