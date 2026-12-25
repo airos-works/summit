@@ -3996,15 +3996,37 @@ void BrowserWindow::ContinueWindowClose()
         StartCloseRequest(*selected);
         return;
     }
+    // One at a time, as a page can ask about unsaved work. Tabs without a
+    // page have nothing to say: all of them at once, after the others.
+    const auto empty = [](const Tab& tab) { return !tab.hasPage && !tab.deferredURL.empty(); };
     for (auto& tab : fTabs) {
-        if (tab.closeApproved) continue;
+        if (tab.closeApproved || empty(tab)) continue;
         StartCloseRequest(tab);
         return;
     }
+    bool asked = false;
+    for (auto& tab : fTabs) {
+        if (tab.closeApproved) continue;
+        StartCloseRequest(tab);
+        asked = true;
+    }
+    if (asked) return;
     // The application asks about unfinished downloads before Summit quits.
     std::vector<int64> identifiers;
     for (const auto& tab : fTabs) identifiers.push_back(tab.id);
     CommitTabCloses(identifiers, true);
+}
+
+// Another page came after the tab was asked to close, such as the one that was
+// loading: that page is asked too. One that never stops going on stays.
+bool BrowserWindow::AskCloseAgain(Tab& tab)
+{
+    tab.closeOvertaken = false;
+    if (fCloseCommitPending || tab.closeRepeats >= 20) return false;
+    ++tab.closeRepeats;
+    tab.closeApproved = false;
+    StartCloseRequest(tab);
+    return true;
 }
 
 void BrowserWindow::InvalidateWindowClose()
@@ -4053,6 +4075,10 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
     SUMMIT_QUIT_TRACE("close committed: %s", closed ? "closed" : "kept");
     if (fCommitWholeWindow) {
         if (!closed) {
+            bool again = false;
+            if (!fWindowCloseInvalidated)
+                for (auto& tab : fTabs) again |= tab.closeOvertaken && AskCloseAgain(tab);
+            if (again) return;
             CancelWindowClose();
             fStatus->SetText("Close cancelled");
             return;
@@ -4094,8 +4120,11 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
         const bool restoreFocus = focus && id == fSelected && focus->generation == fSelectionGeneration;
         if (closed)
             FinishCloseTab(id);
+        else if (!fWindowCloseQueued && found->closeOvertaken && AskCloseAgain(*found))
+            continue;
         else {
             found->closeApproved = found->closeRequested = found->closeQueued = false;
+            found->closeRepeats = 0;
             found->closeFocus.reset();
             found->view->ResetCloseRequest();
             TabCloseSettled(id, false);
@@ -4110,7 +4139,8 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
 void BrowserWindow::CancelWindowClose()
 {
     for (auto& tab : fTabs) {
-        tab.closeQueued = tab.closeRequested = tab.closeApproved = false;
+        tab.closeQueued = tab.closeRequested = tab.closeApproved = tab.closeOvertaken = false;
+        tab.closeRepeats = 0;
         tab.closeFocus.reset();
         tab.view->ResetCloseRequest();
     }
@@ -4144,7 +4174,9 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
     SUMMIT_QUIT_TRACE("tab %lld %s", static_cast<long long>(tab->id), message.what == B_WEBKIT_CLOSE_CANCELLED ? "stays" : "may close");
     if (message.what == B_WEBKIT_CLOSE_CANCELLED) {
         if (!tab->closeRequested) return;
+        if (tab->closeOvertaken && AskCloseAgain(*tab)) return;
         tab->closeRequested = false;
+        tab->closeRepeats = 0;
         if (!fClosingWindow) TabCloseSettled(tab->id, false);
         if (fClosingWindow)
             CancelWindowClose();
@@ -4163,7 +4195,7 @@ void BrowserWindow::WebKitCloseResult(const BMessage& message)
         fStatus->SetText("Close cancelled");
         return;
     }
-    tab->closeRequested = tab->closeQueued = false;
+    tab->closeRequested = tab->closeQueued = tab->closeOvertaken = false;
     if (fClosingWindow) {
         tab->closeApproved = true;
         ContinueWindowClose();
@@ -11887,8 +11919,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     if (int32 process = 0; message.FindInt32("processID", &process) == B_OK) tab->processID = process;
     if (uint64 page = 0; message.FindUInt64("pageIdentifier", &page) == B_OK) tab->pageIdentifier = page;
     bool closeInvalidated = false;
-    if (message.FindBool("closeApprovalInvalidated", &closeInvalidated) == B_OK && closeInvalidated)
-        InvalidateWindowClose();
+    if (message.FindBool("closeApprovalInvalidated", &closeInvalidated) == B_OK) {
+        // Still being asked, or closing: the answer to that comes first.
+        if (tab->closeRequested || (tab->closeApproved && fCloseCommitPending)) tab->closeOvertaken = closeInvalidated;
+        else if (closeInvalidated && fClosingWindow && tab->closeApproved && !AskCloseAgain(*tab)) InvalidateWindowClose();
+    }
     const char* value = nullptr;
     uint64 generation;
     // Error fields are a copied snapshot, never a native pointer into WebKit.

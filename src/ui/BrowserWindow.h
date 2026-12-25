@@ -374,6 +374,9 @@ private:
         std::string unsentForm { };
         bool closeQueued = false;
         bool closeRequested = false;
+        // Its page went on while it was asked to close; how often it was asked again.
+        bool closeOvertaken = false;
+        int32 closeRepeats = 0;
         bool closeApproved = false;
         std::optional<CloseFocusState> closeFocus { };
         double pageZoom = 1, textZoom = 1;
@@ -729,6 +732,7 @@ private:
     void CommitTabCloses(const std::vector<int64>&, bool wholeWindow);
     bool PrepareNavigation();
     void InvalidateWindowClose();
+    bool AskCloseAgain(Tab& tab);
     void FinishCloseTab(int64 id);
     void StartCloseRequest(Tab&);
     void ContinueTabCloses();
