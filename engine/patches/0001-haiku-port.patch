@@ -97,6 +97,32 @@ index 0000000000000000000000000000000000000000..6d3d18801675659f02d850e3f437c384
 +list(APPEND JavaScriptCore_LIBRARIES
 +	bsd network
 +)
+diff --git a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generator.py b/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generator.py
+index f996350b72ff160e90d305ef1d63e24017c198ef..0ad7423680435b1c034d4fcd607db2e6dae42e4f 100644
+--- a/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generator.py
++++ b/Source/JavaScriptCore/Scripts/wkbuiltins/builtins_generator.py
+@@ -237,6 +237,21 @@ class BuiltinsGenerator:
+         lines.append("constinit const JSC::ConstructorKind s_%(codeName)sConstructorKind = JSC::ConstructorKind::%(constructorKind)s;" % data)
+         lines.append("constinit const JSC::ImplementationVisibility s_%(codeName)sImplementationVisibility = JSC::ImplementationVisibility::%(visibility)s;" % data)
+         lines.append("constinit const JSC::InlineAttribute s_%(codeName)sInlineAttribute = JSC::InlineAttribute::%(inlineAttribute)s;" % data)
++        # WebCore builtins are embedded before the target's feature flags are
++        # known. Let the C++ preprocessor choose the guarded lines and measure
++        # the resulting source, including its final newline but excluding NUL.
++        if self.model().framework.name == 'WebCore' and '\n#if USE(SUMMIT)\n' in data['originalSource']:
++            lines.append("static constexpr char s_%(codeName)sSource[] =" % data)
++            for line in data['originalSource'].splitlines(keepends=True):
++                if line.strip() in ('#if USE(SUMMIT)', '#else', '#endif'):
++                    lines.append(line.strip())
++                else:
++                    lines.append('    ' + json.dumps(line))
++            lines.append(";")
++            lines.append("constinit const int s_%(codeName)sLength = sizeof(s_%(codeName)sSource) - 1;" % data)
++            lines.append("static constinit const JSC::Intrinsic s_%(codeName)sIntrinsic = JSC::%(intrinsic)s;" % data)
++            lines.append("constinit const char* const s_%(codeName)s = s_%(codeName)sSource;" % data)
++            return '\n'.join(lines)
+         lines.append("constinit const int s_%(codeName)sLength = %(embeddedSourceLength)d;" % data)
+         lines.append("static constinit const JSC::Intrinsic s_%(codeName)sIntrinsic = JSC::%(intrinsic)s;" % data)
+         lines.append("constinit const char* const s_%(codeName)s =\n%(embeddedSource)s\n;" % data)
 diff --git a/Source/JavaScriptCore/assembler/ARM64Assembler.h b/Source/JavaScriptCore/assembler/ARM64Assembler.h
 index 68c34d186d283d329113990b39e5d0b92466f820..d07723609d475db5287238329746cb35be8b13ba 100644
 --- a/Source/JavaScriptCore/assembler/ARM64Assembler.h
@@ -25272,6 +25298,183 @@ index 69b7fae398e64afaac5750dce25ba717028834f4..3ab0ab8a7c558d443d3f09f6c150f6e3
  
      bool isReachableFromOpaqueRoots() const { return m_isSourceReachableFromOpaqueRoot && m_state == State::Readable; }
      enum class VisitTeedChildren : bool { No, Yes };
+diff --git a/Source/WebCore/Modules/streams/TransformStreamInternals.js b/Source/WebCore/Modules/streams/TransformStreamInternals.js
+index 4e8a5c5739b1184e7ed469511b4950ac9a4780f6..5a43f0e28b9ba4183f2a6d08915d3c70f0b5233f 100644
+--- a/Source/WebCore/Modules/streams/TransformStreamInternals.js
++++ b/Source/WebCore/Modules/streams/TransformStreamInternals.js
+@@ -53,6 +53,14 @@ function createInternalTransformStreamFromTransformer(transformer, writableStrat
+     // We set __proto__ to null so property assignments can never hit an Object.prototype setter installed by page script.
+     let transformerDict = { __proto__: null };
+     if (transformer !== null) {
++#if USE(SUMMIT)
++        const cancel = transformer["cancel"];
++        if (cancel !== @undefined) {
++            if (typeof cancel !== "function")
++                @throwTypeError("transformer.cancel should be a function");
++            transformerDict["cancel"] = cancel;
++        }
++#endif
+         if ("start" in transformer) {
+             transformerDict["start"] = transformer["start"];
+             if (typeof transformerDict["start"] !== "function")
+@@ -88,6 +96,12 @@ function createInternalTransformStreamFromTransformer(transformer, writableStrat
+ 
+     if ("start" in transformerDict) {
+         const controller = @getByIdDirectPrivate(internalTransformStream, "controller");
++#if USE(SUMMIT)
++        // Resolve directly with the start result. Wrapping a synchronous start
++        // in an extra reaction delays errors raised by a cancel callback.
++        const result = transformerDict["start"].@call(transformer, controller);
++        @resolvePromiseWithFirstResolvingFunctionCallCheck(startPromise, result);
++#else
+         const startAlgorithm = () => @promiseInvokeOrNoopMethodNoCatch(transformer, transformerDict["start"], [controller]);
+         startAlgorithm().@then(() => {
+             // FIXME: We probably need to resolve start promise with the result of the start algorithm.
+@@ -95,6 +109,7 @@ function createInternalTransformStreamFromTransformer(transformer, writableStrat
+         }, (error) => {
+             @rejectPromiseWithFirstResolvingFunctionCallCheck(startPromise, error);
+         });
++#endif
+     } else
+         @resolvePromiseWithFirstResolvingFunctionCallCheck(startPromise, @undefined);
+ 
+@@ -142,8 +157,37 @@ function initializeTransformStream(stream, startPromise, writableHighWaterMark,
+ 
+     const pullAlgorithm = () => { return @transformStreamDefaultSourcePullAlgorithm(stream); };
+     const cancelAlgorithm = (reason) => {
++#if USE(SUMMIT)
++        // https://streams.spec.whatwg.org/#transform-stream-default-source-cancel-algorithm
++        const controller = @getByIdDirectPrivate(stream, "controller");
++        const finish = @getByIdDirectPrivate(controller, "promise");
++        if (finish !== @undefined)
++            return finish;
++
++        const writable = @getByIdDirectPrivate(stream, "internalWritable");
++        const promise = @newPromise();
++        @putByIdDirectPrivate(controller, "promise", promise);
++        const cancel = @getByIdDirectPrivate(controller, "cancelAlgorithm");
++        const result = cancel === @undefined ? @promiseResolve(@Promise, @undefined) : cancel(reason);
++        @transformStreamDefaultControllerClearAlgorithms(controller);
++        result.@then(() => {
++            // With no transformer cleanup, a previously queued abort owns the
++            // writer's error and must not reject the reader's cancellation.
++            if (cancel !== @undefined && @getByIdDirectPrivate(writable, "state") === "errored") {
++                @rejectPromiseWithFirstResolvingFunctionCallCheck(promise, @getByIdDirectPrivate(writable, "storedError"));
++                return;
++            }
++            @transformStreamErrorWritableAndUnblockWrite(stream, reason);
++            @resolvePromiseWithFirstResolvingFunctionCallCheck(promise, @undefined);
++        }, (error) => {
++            @transformStreamErrorWritableAndUnblockWrite(stream, error);
++            @rejectPromiseWithFirstResolvingFunctionCallCheck(promise, error);
++        });
++        return promise;
++#else
+         @transformStreamErrorWritableAndUnblockWrite(stream, reason);
+         return @promiseResolve(@Promise, @undefined);
++#endif
+     };
+     const underlyingSource = { };
+     @putByIdDirectPrivate(underlyingSource, "start", startAlgorithm);
+@@ -249,6 +293,12 @@ function setUpTransformStreamDefaultControllerFromTransformer(stream, transforme
+     }
+ 
+     @setUpTransformStreamDefaultController(stream, controller, transformAlgorithm, flushAlgorithm);
++#if USE(SUMMIT)
++    if ("cancel" in transformerDict) {
++        const cancel = (reason) => @promiseInvokeOrNoopMethod(transformer, transformerDict["cancel"], [reason]);
++        @putByIdDirectPrivate(controller, "cancelAlgorithm", cancel);
++    }
++#endif
+ }
+ 
+ function transformStreamDefaultControllerClearAlgorithms(controller)
+@@ -258,6 +308,9 @@ function transformStreamDefaultControllerClearAlgorithms(controller)
+     // We set transformAlgorithm to true to allow GC but keep the isTransformStreamDefaultController check.
+     @putByIdDirectPrivate(controller, "transformAlgorithm", true);
+     @putByIdDirectPrivate(controller, "flushAlgorithm", @undefined);
++#if USE(SUMMIT)
++    @putByIdDirectPrivate(controller, "cancelAlgorithm", @undefined);
++#endif
+ }
+ 
+ function transformStreamDefaultControllerEnqueue(controller, chunk)
+@@ -366,8 +419,35 @@ function transformStreamDefaultSinkAbortAlgorithm(stream, reason)
+ {
+     "use strict";
+ 
++#if USE(SUMMIT)
++    // https://streams.spec.whatwg.org/#transform-stream-default-sink-abort-algorithm
++    const controller = @getByIdDirectPrivate(stream, "controller");
++    const finish = @getByIdDirectPrivate(controller, "promise");
++    if (finish !== @undefined)
++        return finish;
++
++    const readable = @getByIdDirectPrivate(stream, "internalReadable");
++    const promise = @newPromise();
++    @putByIdDirectPrivate(controller, "promise", promise);
++    const cancel = @getByIdDirectPrivate(controller, "cancelAlgorithm");
++    const result = cancel === @undefined ? @promiseResolve(@Promise, @undefined) : cancel(reason);
++    @transformStreamDefaultControllerClearAlgorithms(controller);
++    result.@then(() => {
++        if (@getByIdDirectPrivate(readable, "state") === @streamErrored) {
++            @rejectPromiseWithFirstResolvingFunctionCallCheck(promise, @getByIdDirectPrivate(readable, "storedError"));
++            return;
++        }
++        @readableStreamDefaultControllerError(@getByIdDirectPrivate(readable, "readableStreamController"), reason);
++        @resolvePromiseWithFirstResolvingFunctionCallCheck(promise, @undefined);
++    }, (error) => {
++        @readableStreamDefaultControllerError(@getByIdDirectPrivate(readable, "readableStreamController"), error);
++        @rejectPromiseWithFirstResolvingFunctionCallCheck(promise, error);
++    });
++    return promise;
++#else
+     @transformStreamError(stream, reason);
+     return @promiseResolve(@Promise, @undefined);
++#endif
+ }
+ 
+ function transformStreamDefaultSinkCloseAlgorithm(stream)
+@@ -378,12 +458,25 @@ function transformStreamDefaultSinkCloseAlgorithm(stream)
+     const controller = @getByIdDirectPrivate(stream, "controller");
+     const readableController = @getByIdDirectPrivate(readable, "readableStreamController");
+ 
++#if USE(SUMMIT)
++    // Publish the finish promise before invoking user code. A callback can
++    // reenter through either endpoint, including while flush is still running.
++    const finish = @getByIdDirectPrivate(controller, "promise");
++    if (finish !== @undefined)
++        return finish;
++    const finishPromise = @newPromise();
++    @putByIdDirectPrivate(controller, "promise", finishPromise);
++#endif
+     const flushAlgorithm = @getByIdDirectPrivate(controller, "flushAlgorithm");
+     @assert(flushAlgorithm !== @undefined);
+     const flushPromise = @getByIdDirectPrivate(controller, "flushAlgorithm").@call();
+     @transformStreamDefaultControllerClearAlgorithms(controller);
+ 
++#if USE(SUMMIT)
++    const promise = finishPromise;
++#else
+     const promise = @newPromise();
++#endif
+     flushPromise.@then(() => {
+         if (@getByIdDirectPrivate(readable, "state") === @streamErrored) {
+             @rejectPromiseWithFirstResolvingFunctionCallCheck(promise, @getByIdDirectPrivate(readable, "storedError"));
+@@ -395,8 +488,13 @@ function transformStreamDefaultSinkCloseAlgorithm(stream)
+             @readableStreamDefaultControllerClose(readableController);
+         @resolvePromiseWithFirstResolvingFunctionCallCheck(promise, @undefined);
+     }, (r) => {
++#if USE(SUMMIT)
++        @readableStreamDefaultControllerError(readableController, r);
++        @rejectPromiseWithFirstResolvingFunctionCallCheck(promise, r);
++#else
+         @transformStreamError(@getByIdDirectPrivate(controller, "stream"), r);
+         @rejectPromiseWithFirstResolvingFunctionCallCheck(promise, @getByIdDirectPrivate(readable, "storedError"));
++#endif
+     });
+     return promise;
+ }
 diff --git a/Source/WebCore/Modules/web-locks/WebLockManager.cpp b/Source/WebCore/Modules/web-locks/WebLockManager.cpp
 index e43bb8ad014d02921db887ae36c75d38547d48d0..91383e44b0bc1f92fac66a6d33633ebc8982963c 100644
 --- a/Source/WebCore/Modules/web-locks/WebLockManager.cpp

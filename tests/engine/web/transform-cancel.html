@@ -1,0 +1,63 @@
+<!doctype html>
+<title>FAIL</title>
+<script>
+async function expectRejection(promise, reason) {
+    try {
+        await promise;
+    } catch (error) {
+        if (error === reason)
+            return;
+        throw new Error("Changed rejection reason");
+    }
+    throw new Error("Expected rejection");
+}
+
+(async () => {
+    const reason = {};
+    const failure = new Error("cleanup");
+    let release;
+    let calls = 0;
+    let flushed = false;
+    const transformer = {
+        cancel(value) {
+            if (this !== transformer || value !== reason)
+                throw new Error("Wrong cancel receiver or reason");
+            ++calls;
+            return new Promise((_, reject) => release = reject);
+        },
+        flush() { flushed = true; },
+    };
+    const stream = new TransformStream(transformer);
+    const cancel = stream.readable.cancel(reason);
+    const close = stream.writable.close();
+    if (calls !== 1)
+        throw new Error("Missing cancel callback");
+    release(failure);
+    await Promise.all([expectRejection(cancel, failure), expectRejection(close, failure)]);
+    if (flushed || calls !== 1)
+        throw new Error("Parallel close ran a second callback");
+
+    let reentrant;
+    const other = new TransformStream({
+        cancel(value) {
+            if (value !== reason || ++calls !== 2)
+                throw new Error("Wrong abort reason or duplicate cancel");
+            reentrant = other.readable.cancel("nested");
+        },
+    });
+    await other.writable.abort(reason);
+    if (!reentrant)
+        throw new Error("Abort skipped cancel");
+    await reentrant;
+
+    const blocked = new TransformStream({cancel() { throw failure; }});
+    const writer = blocked.writable.getWriter();
+    const write = writer.write("data");
+    await Promise.all([
+        expectRejection(blocked.readable.cancel(reason), failure),
+        expectRejection(write, failure),
+        expectRejection(writer.closed, failure),
+    ]);
+    document.title = "PASS";
+})().catch(error => document.title = "FAIL " + error.message);
+</script>
