@@ -2890,6 +2890,28 @@ index 64060f66dae92432486672c649b7abc60edefd9d..a36cbef1d60e7e35be57d26112b11fe8
              ASSERT_UNUSED(status, U_SUCCESS(status));
          }
          if (U_SUCCESS(status)) {
+diff --git a/Source/JavaScriptCore/runtime/JSFunction.cpp b/Source/JavaScriptCore/runtime/JSFunction.cpp
+index bc317f03d1bdaafc50a82bada292da8776358175..af26f060ab7148d758987ef18babd8ebd723c8df 100644
+--- a/Source/JavaScriptCore/runtime/JSFunction.cpp
++++ b/Source/JavaScriptCore/runtime/JSFunction.cpp
+@@ -271,11 +271,17 @@ JSString* JSFunction::toString(JSGlobalObject* globalObject)
+ {
+     VM& vm = getVM(globalObject);
+     if (inherits<JSBoundFunction>()) {
++#if USE(SUMMIT)
++        // A bound target's name can be arbitrary script-provided text. Bound
++        // functions have no [[InitialName]] requirement in NativeFunction.
++        return jsNontrivialString(vm, "function () {\n    [native code]\n}"_s);
++#else
+         JSBoundFunction* function = uncheckedDowncast<JSBoundFunction>(this);
+         auto scope = DECLARE_THROW_SCOPE(vm);
+         JSValue string = jsMakeNontrivialString(globalObject, "function "_s, function->nameString(vm), "() {\n    [native code]\n}"_s);
+         RETURN_IF_EXCEPTION(scope, nullptr);
+         return asString(string);
++#endif
+     }
+ 
+     if (isHostFunction())
 diff --git a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h b/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
 index 19a7dc868e4c3f3d5eca7cbe0d85b7775c38bc4e..d76b6d74fbc34151e513ee6887376c15288fe178 100644
 --- a/Source/JavaScriptCore/runtime/JSGenericTypedArrayViewPrototypeFunctions.h
@@ -3327,6 +3349,27 @@ index 047d6a94369e498098bf6547ff29498fb4606e22..4544ed845044e28264486cc0c2fbf1e3
 +#endif
      return fmod(x, y);
  }
+ 
+diff --git a/Source/JavaScriptCore/runtime/NativeExecutable.cpp b/Source/JavaScriptCore/runtime/NativeExecutable.cpp
+index 445d776e217e8adbca175764a20fe5816b2681c0..fc49796f9af0afbb14f4dda6a273198323401528 100644
+--- a/Source/JavaScriptCore/runtime/NativeExecutable.cpp
++++ b/Source/JavaScriptCore/runtime/NativeExecutable.cpp
+@@ -126,7 +126,16 @@ JSString* NativeExecutable::toStringSlow(JSGlobalObject *globalObject)
+ 
+     auto throwScope = DECLARE_THROW_SCOPE(vm);
+ 
++#if USE(SUMMIT)
++    // The legacy RegExp punctuation aliases aren't IdentifierNames. Keep the
++    // accessor's name visible using a computed property in NativeFunction.
++    String property = name();
++    if (property == "$*"_s || property == "$&"_s || property == "$+"_s || property == "$`"_s || property == "$'"_s)
++        property = makeString("[\""_s, property, "\"]"_s);
++    JSValue value = jsMakeNontrivialString(globalObject, "function "_s, property, "() {\n    [native code]\n}"_s);
++#else
+     JSValue value = jsMakeNontrivialString(globalObject, "function "_s, name(), "() {\n    [native code]\n}"_s);
++#endif
+ 
+     RETURN_IF_EXCEPTION(throwScope, nullptr);
  
 diff --git a/Source/JavaScriptCore/runtime/ParseInt.h b/Source/JavaScriptCore/runtime/ParseInt.h
 index 156e8daae0088e423653f2bd229183091f39ec93..d41a2d1d58009daa01d3c6ae60a384e07aca1f14 100644
