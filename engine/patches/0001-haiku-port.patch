@@ -48618,6 +48618,48 @@ index da16607874d08d4b1b4b53bdd53f68ff8ba851e7..71038d7253b7abe49776e1e37f528a4e
  #endif
  
      // Checks if there is an opened popup, called by RenderMenuList::showPopup().
+diff --git a/Source/WebCore/page/DOMWindow.cpp b/Source/WebCore/page/DOMWindow.cpp
+index e796f41beeb9c28d0e6217675f25942ed52f45b5..b114023cfc63105b887395b748d6a75cf9646b3e 100644
+--- a/Source/WebCore/page/DOMWindow.cpp
++++ b/Source/WebCore/page/DOMWindow.cpp
+@@ -37,6 +37,7 @@
+ #if ENABLE(DOCUMENT_PIP)
+ #include "DocumentPictureInPicture.h"
+ #endif
++#include "Document.h"
+ #include "DocumentSecurityOrigin.h"
+ #include "DocumentView.h"
+ #include "ExceptionOr.h"
+@@ -132,6 +133,17 @@ void DOMWindow::close(Document& document)
+     close();
+ }
+ 
++#if USE(SUMMIT)
++// An extension's own page may close its window or popup whatever pages it went
++// through, as in Chrome: password managers do after filling in a login.
++static bool isExtensionWindow(const Frame& frame)
++{
++    RefPtr localFrame = dynamicDowncast<LocalFrame>(frame);
++    RefPtr document = localFrame ? localFrame->document() : nullptr;
++    return document && (document->url().protocolIs("webkit-extension"_s) || document->url().protocolIs("chrome-extension"_s) || document->url().protocolIs("moz-extension"_s));
++}
++#endif
++
+ void DOMWindow::close()
+ {
+     RefPtr frame = this->frame();
+@@ -145,7 +157,11 @@ void DOMWindow::close()
+     if (!frame->isMainFrame())
+         return;
+ 
++#if USE(SUMMIT)
++    if (!(page->openedByDOM() || protect(page->backForward())->count() <= 1 || isExtensionWindow(*frame))) {
++#else
+     if (!(page->openedByDOM() || protect(page->backForward())->count() <= 1)) {
++#endif
+         protect(console())->addMessage(MessageSource::JS, MessageLevel::Warning, "Can't close the window since it was not opened by JavaScript"_s);
+         return;
+     }
 diff --git a/Source/WebCore/page/DragController.cpp b/Source/WebCore/page/DragController.cpp
 index fa46b3e1915b8f5a95c0e8285a1e646ec5b73168..e149df157a2ce0d3709cbd9fe6126f7fdab78732 100644
 --- a/Source/WebCore/page/DragController.cpp
