@@ -1,4 +1,5 @@
 #include "Palette.h"
+#include "DialogLook.h"
 #include "core/AddressField.h"
 #include "core/Bangs.h"
 #include "core/Commands.h"
@@ -465,8 +466,8 @@ void Palette::go(const std::string& value, Where where)
     if (auto onion = summit::tor::OnionAddress(trimmed)) {
         // Onion sites open only through Tor (#609).
         if (window.tor) open(*onion, where, false);
-        else if (MessageBoxW(window.hwnd, L"This is an onion site, which opens only through Tor. Open it in a Tor window?",
-                     L"Summit", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        else if (showMessage(window.hwnd, L"This is an onion site, which opens only through Tor. Open it in a Tor window?",
+                     L"Summit", MB_YESNO | MB_ICONQUESTION, L"&Open in Tor window", L"Cancel") == IDYES) {
             if (auto* other = window.app.open(true, nullptr, true)) other->navigate(*onion);
         }
         return;
@@ -474,7 +475,7 @@ void Palette::go(const std::string& value, Where where)
     const auto result = window.resolve(trimmed);
     std::string http;
     if (result.error.empty()) open(window.typedAddress(result, http), where, !result.search && result.bang.empty(), {}, http);
-    else MessageBoxW(window.hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
+    else showMessage(window.hwnd, wide(result.error).c_str(), L"Summit", MB_ICONWARNING);
 }
 
 void Palette::open(const std::string& url, Where where, bool typed, const std::string& title, const std::string& http)

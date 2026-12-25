@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DialogLook.h"
 #include "FileDialogs.h"
 #include "Menu.h"
 #include "core/LoadError.h"
@@ -21,6 +22,7 @@ struct Prompt {
             SetWindowTextW(dialog, data.title.c_str());
             SetDlgItemTextW(dialog, 201, data.message.c_str());
             SetDlgItemTextW(dialog, 202, data.value.c_str());
+            followTheme(dialog);
             return TRUE;
         }
         if (msg == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
@@ -114,13 +116,13 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
 {
     ui.runJavaScriptAlert = [](WKPageRef, WKStringRef text, WKFrameRef, WKSecurityOriginRef origin,
         WKPageRunJavaScriptAlertResultListenerRef listener, const void* info) {
-        if (auto parent = owner(info)) MessageBoxW(parent, string(text).c_str(), title(origin).c_str(), MB_OK);
+        if (auto parent = owner(info)) showMessage(parent, string(text).c_str(), title(origin).c_str(), MB_OK);
         WKPageRunJavaScriptAlertResultListenerCall(listener);
     };
     ui.runJavaScriptConfirm = [](WKPageRef, WKStringRef text, WKFrameRef, WKSecurityOriginRef origin,
         WKPageRunJavaScriptConfirmResultListenerRef listener, const void* info) {
         auto parent = owner(info);
-        auto answer = parent && MessageBoxW(parent, string(text).c_str(), title(origin).c_str(), MB_OKCANCEL) == IDOK;
+        auto answer = parent && showMessage(parent, string(text).c_str(), title(origin).c_str(), MB_OKCANCEL) == IDOK;
         WKPageRunJavaScriptConfirmResultListenerCall(listener, answer);
     };
     ui.runJavaScriptPrompt = [](WKPageRef, WKStringRef text, WKStringRef initial, WKFrameRef, WKSecurityOriginRef origin,
@@ -134,8 +136,8 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
     ui.runBeforeUnloadConfirmPanel = [](WKPageRef, WKStringRef, WKFrameRef,
         WKPageRunBeforeUnloadConfirmPanelResultListenerRef listener, const void* info) {
         auto parent = owner(info);
-        auto ok = parent && MessageBoxW(parent, L"Leave this page? Unsaved changes may be lost.",
-            L"Summit", MB_OKCANCEL | MB_ICONWARNING) == IDOK;
+        auto ok = parent && showMessage(parent, L"Leave this page? Unsaved changes may be lost.",
+            L"Summit", MB_OKCANCEL | MB_ICONWARNING, L"&Leave", L"&Stay") == IDOK;
         WKPageRunBeforeUnloadConfirmPanelResultListenerCall(listener, ok);
     };
     ui.runOpenPanel = [](WKPageRef, WKFrameRef frame, WKOpenPanelParametersRef parameters,

@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DialogLook.h"
 #include "Extensions.h"
 #include "MainThread.h"
 #include "Script.h"
@@ -85,7 +86,7 @@ bool anyway(HWND over, const std::vector<std::string>& titles, const std::vector
     config.pButtons = &button;
     config.nDefaultButton = IDCANCEL;
     int answer = 0;
-    return SUCCEEDED(TaskDialogIndirect(&config, &answer, nullptr, nullptr)) && answer == IDYES;
+    return SUCCEEDED(showTaskDialog(&config, &answer, nullptr, nullptr)) && answer == IDYES;
 }
 
 std::vector<Tab*> loaded(const std::vector<int64_t>& ids)

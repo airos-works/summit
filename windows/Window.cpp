@@ -1,4 +1,5 @@
 #include "SinceLastVisit.h"
+#include "DialogLook.h"
 #include "Browser.h"
 #include "Bookmarks.h"
 #include "OwnPages.h"
@@ -360,7 +361,7 @@ void Window::navigate(std::string url)
     closeFind();
     if (url == "summit:history") { showHistory(); return; }
     if (url.starts_with("summit:") && url != "summit:home" && !BookmarkPages::is(url) && !pagesource::is(url)) {
-        MessageBoxW(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
+        showMessage(hwnd, L"This Summit page is unavailable on Windows.", L"Summit", MB_ICONINFORMATION);
         return;
     }
     if (tab()) tab()->downloadInput.reset(); // a typed address counts as input
@@ -765,7 +766,7 @@ void Window::command(unsigned id)
             app.tools->changed();
             for (auto& window : app.windows) window->dismiss();
             if (!saved)
-                MessageBoxW(hwnd, L"Summit could not save the cleared history to disk.", L"Summit", MB_ICONWARNING);
+                showMessage(hwnd, L"Summit could not save the cleared history to disk.", L"Summit", MB_ICONWARNING);
         }
         break;
     case BlockOff: case BlockStandard: case BlockAggressive:
@@ -785,12 +786,12 @@ void Window::command(unsigned id)
     case OwnConnections: showOwnConnections(*this); break;
     case CheckUpdates:
         if (OwnConnectionAllowed("updates")) update(hwnd, false);
-        else MessageBoxW(hwnd, wide(OwnConnectionOffText("updates")).c_str(), L"Summit", MB_ICONINFORMATION);
+        else showMessage(hwnd, wide(OwnConnectionOffText("updates")).c_str(), L"Summit", MB_ICONINFORMATION);
         break;
     case DefaultBrowser: ShellExecuteW(hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOW); break;
     case Inspect: if (page) WKInspectorShow(WKPageGetInspector(page)); break;
     case About:
-        MessageBoxW(hwnd, (L"Summit for Windows  " SUMMIT_WVERSION L"  •  x64\nWebKit  •  "
+        showMessage(hwnd, (L"Summit for Windows  " SUMMIT_WVERSION L"  •  x64\nWebKit  •  "
             + wide(SUMMIT_COMMIT).substr(0, 12) + L"\n\nsummitbrowser.works").c_str(), L"About Summit", MB_ICONINFORMATION);
         break;
     case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;

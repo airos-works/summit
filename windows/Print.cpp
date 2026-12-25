@@ -3,6 +3,7 @@
 #include <objbase.h>
 
 #include "Browser.h"
+#include "DialogLook.h"
 #include "Downloads.h"
 #include "FileDialogs.h"
 #include "MainThread.h"
@@ -329,7 +330,7 @@ bool askPrinter(HWND owner, const std::optional<PageSize>& wish, Job& job, Paper
             lastMode = mode;
         }
     } keep { ownMode, wish.has_value() };
-    if (FAILED(shown)) MessageBoxW(owner, L"Windows' print dialog could not be shown. Is there a printer in Windows' settings?", L"Summit", MB_OK | MB_ICONWARNING);
+    if (FAILED(shown)) showMessage(owner, L"Windows' print dialog could not be shown. Is there a printer in Windows' settings?", L"Summit", MB_OK | MB_ICONWARNING);
     bool print = SUCCEEDED(shown) && dialog.dwResultAction == PD_RESULT_PRINT && dialog.hDC && dialog.hDevNames;
     if (print) {
         paper = paperOf(dialog.hDC);

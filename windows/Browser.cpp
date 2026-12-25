@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "OffTheRecord.h"
+#include "DialogLook.h"
 #include "Bookmarks.h"
 #include "OwnPages.h"
 #include "CrashNotes.h"
@@ -191,7 +192,7 @@ bool update(HWND window, bool automatic)
     if (application) {
         application->save();
         if (const auto error = application->writer.Flush(); !error.empty()) {
-            if (!automatic) MessageBoxW(window, (L"Summit couldn’t save your changes.\n\n" + wide(error)).c_str(), L"Summit", MB_ICONERROR);
+            if (!automatic) showMessage(window, (L"Summit couldn’t save your changes.\n\n" + wide(error)).c_str(), L"Summit", MB_ICONERROR);
             return false;
         }
     }
@@ -202,7 +203,7 @@ bool update(HWND window, bool automatic)
     PROCESS_INFORMATION process {};
     if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
             executable.parent_path().c_str(), &startup, &process)) {
-        if (!automatic) MessageBoxW(window, L"Unable to start the updater.", L"Summit", MB_ICONERROR);
+        if (!automatic) showMessage(window, L"Unable to start the updater.", L"Summit", MB_ICONERROR);
         return false;
     }
     CloseHandle(process.hThread);
@@ -878,8 +879,8 @@ int Application::run(const LaunchRequest& request)
     if (std::exchange(picturesLeftOver, false)) pictures->forget();
     if (std::exchange(clearingGivenUp, false)) onMain([] {
         if (shared && !shared->windows.empty())
-            MessageBoxW(shared->windows.back()->hwnd, L"Some website data you asked Summit to clear is still there.\n\n"
-                L"Summit tried again at its last three starts and could not finish. To try once more, open Preferences, choose History and data, and clear it there.",
+            showMessage(shared->windows.back()->hwnd, L"Some website data you asked Summit to clear is still there.\n\n"
+                L"Summit tried again at its last three starts and could not finish. To try once more, open Settings, choose History and data, and clear it there.",
                 L"Summit", MB_ICONWARNING);
     });
     if (startup.entry) startup.record(path.parent_path());

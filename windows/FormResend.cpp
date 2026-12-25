@@ -2,6 +2,7 @@
 // before the form is sent a second time, and Summit never sends one by itself.
 // The rules and the words are src/core/FormResend.
 #include "Browser.h"
+#include "DialogLook.h"
 #include "MainThread.h"
 #include "Script.h"
 #include "SiteWarnings.h"
@@ -88,7 +89,7 @@ bool ask(HWND parent, Question& question)
     config.pfCallback = dialogEvent;
     config.lpCallbackData = LONG_PTR(&question);
     int button = 0;
-    return SUCCEEDED(TaskDialogIndirect(&config, &button, nullptr, nullptr)) && button == IDYES;
+    return SUCCEEDED(showTaskDialog(&config, &button, nullptr, nullptr)) && button == IDYES;
 }
 
 // A tab without its page says so and offers to send the form.

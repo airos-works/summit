@@ -2,6 +2,7 @@
 #include "ExtensionCommands.h"
 #include "ExtensionAccess.h"
 #include "ExtensionDesk.h"
+#include "DialogLook.h"
 #include "ExtensionsWin.h"
 #include "core/ExtensionArchiveInstall.h"
 #include "core/ExtensionManagement.h"
@@ -151,6 +152,7 @@ bool confirm(HWND owner, const ExtensionArchiveReview& review, const InstalledEx
                 SetDlgItemTextW(dialog, 520, prompt.message.c_str());
                 SetDlgItemTextW(dialog, 521, prompt.details.c_str());
                 if (prompt.update) SetDlgItemTextW(dialog, IDOK, L"&Update");
+                followTheme(dialog);
                 SetFocus(GetDlgItem(dialog, IDCANCEL));
                 return FALSE;
             }
@@ -558,7 +560,7 @@ struct WinExtensions::Impl {
         }
         finish(wide(reason));
         if (manager)
-            MessageBoxW(manager, wide(reason).c_str(), L"Summit extensions", MB_OK | MB_ICONWARNING);
+            showMessage(manager, wide(reason).c_str(), L"Summit extensions", MB_OK | MB_ICONWARNING);
     }
 
     void recover(InstalledExtension prior, std::string reason)
@@ -923,7 +925,7 @@ struct WinExtensions::Impl {
     void remove(InstalledExtension entry)
     {
         auto question = L"Remove " + line(entry.name) + L" and delete its saved settings?";
-        if (MessageBoxW(manager, question.c_str(), L"Remove extension", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES)
+        if (showMessage(manager, question.c_str(), L"Remove extension", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION, L"&Remove", L"Cancel") != IDYES)
             return;
         busy = true;
         status = L"Removing the extension and its data…";
@@ -952,10 +954,10 @@ struct WinExtensions::Impl {
     void developer()
     {
         bool enable = IsDlgButtonChecked(manager, developerID) == BST_CHECKED;
-        if (enable && MessageBoxW(manager,
+        if (enable && showMessage(manager,
             L"Unsigned packages have no verified store publisher. An extension can read or change data on sites you allow.\n\n"
             L"Allow local development packages in this profile?", L"Extension developer mode",
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) != IDYES)
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING, L"&Allow", L"Cancel") != IDYES)
             enable = false;
         app.profile.extensionDeveloperMode = enable;
         app.schedule();
@@ -1000,6 +1002,7 @@ struct WinExtensions::Impl {
                 SetWindowLongPtrW(hwnd, DWLP_USER, l);
                 list->hwnd = hwnd;
                 SetWindowTextW(hwnd, (L"Access of " + line(list->entry.name)).c_str());
+                followTheme(hwnd);
                 list->fill();
                 return TRUE;
             }
@@ -1011,7 +1014,7 @@ struct WinExtensions::Impl {
             }
             const auto changed = [list, alive = std::weak_ptr<bool>(list->alive)](bool ok) {
                 if (alive.expired() || !list->hwnd) return;
-                if (!ok) MessageBoxW(list->hwnd, L"This could not be changed.", L"Extensions", MB_ICONWARNING);
+                if (!ok) showMessage(list->hwnd, L"This could not be changed.", L"Extensions", MB_ICONWARNING);
                 list->fill();
             };
             if (LOWORD(w) == userScriptsID) {
@@ -1039,6 +1042,7 @@ struct WinExtensions::Impl {
             self = reinterpret_cast<Impl*>(l);
             SetWindowLongPtrW(hwnd, DWLP_USER, l);
             self->manager = hwnd;
+            followTheme(hwnd);
             self->redraw();
             const auto package = std::exchange(self->given, {});
             const auto item = std::exchange(self->wanted, std::nullopt);
@@ -1374,7 +1378,7 @@ struct WinExtensions::Impl {
             { "load", action.load }, { "page", action.page }, { "pageAction", action.pageAction } },
             [this, owner](const json& reply) {
                 if (find(owner) && !ExtensionReplySucceeded(reply))
-                    MessageBoxW(owner, wide(ExtensionReplyError(reply)).c_str(), L"Extension action", MB_ICONWARNING);
+                    showMessage(owner, wide(ExtensionReplyError(reply)).c_str(), L"Extension action", MB_ICONWARNING);
             });
     }
 

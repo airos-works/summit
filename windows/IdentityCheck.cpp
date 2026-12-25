@@ -1,4 +1,5 @@
 #include "IdentityCheck.h"
+#include "DialogLook.h"
 #include "Browser.h"
 #include "Sync.h"
 
@@ -121,7 +122,7 @@ bool IdentityCheck::confirm(HWND owner, const wchar_t* reason)
         for (int attempt = 0; attempt < 5 && answer == Answer::Wrong; ++attempt)
             answer = askWindows(owner, text, attempt ? ERROR_LOGON_FAILURE : ERROR_SUCCESS, empty);
         if (answer == Answer::Failed)
-            MessageBoxW(owner, L"Windows could not ask who you are, so the password stays hidden.", L"Summit", MB_ICONWARNING);
+            showMessage(owner, L"Windows could not ask who you are, so the password stays hidden.", L"Summit", MB_ICONWARNING);
         yes = answer == Answer::Yes;
     }
     if (yes) confirmed = GetTickCount64();

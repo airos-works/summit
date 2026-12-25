@@ -1,4 +1,5 @@
 #include "SinceLastVisit.h"
+#include "DialogLook.h"
 
 #include <WebKit/WKFrameInfoRef.h>
 #include <WebKit/WKScriptMessageRef.h>
@@ -221,8 +222,8 @@ bool WinSinceLastVisit::command(unsigned id, Tab* current)
         return true;
     } else if (id == SinceLastVisitStopAll) {
         HWND owner = GetForegroundWindow();
-        if (MessageBoxW(owner, L"Stop tracking changes on every page? What Summit kept of them is forgotten.",
-                L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES)
+        if (showMessage(owner, L"Stop tracking changes on every page? What Summit kept of them is forgotten.",
+                L"Summit", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION, L"&Stop tracking", L"Cancel") == IDYES)
             forgetAll();
         return true;
     } else

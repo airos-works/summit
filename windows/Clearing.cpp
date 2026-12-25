@@ -1,5 +1,6 @@
 #include "Browser.h"
 #include "OwnPages.h"
+#include "DialogLook.h"
 #include "Clearing.h"
 #include "Downloads.h"
 #include "MainThread.h"
@@ -72,7 +73,7 @@ std::optional<ClearQuestion> askWhatToClear(HWND owner)
     config.pszVerificationText = L"Also clear the whole downloads list";
     int button = 0, range = 0;
     BOOL downloads = FALSE;
-    if (FAILED(TaskDialogIndirect(&config, &button, &range, &downloads)) || button != IDOK) return std::nullopt;
+    if (FAILED(showTaskDialog(&config, &button, &range, &downloads)) || button != IDOK) return std::nullopt;
     const auto seconds = ranges[std::clamp(range - firstRange, 0, int(std::size(ranges)) - 1)].second;
     return ClearQuestion { seconds ? int64_t(std::time(nullptr)) - seconds : 0, downloads != FALSE };
 }

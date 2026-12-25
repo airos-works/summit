@@ -1,5 +1,6 @@
 #include "Sync.h"
 #include "Bookmarks.h"
+#include "DialogLook.h"
 #include "FieldList.h"
 #include "MainThread.h"
 #include "Passwords.h"
@@ -461,7 +462,7 @@ struct WinSync::Impl {
         if (choice < 0 || !current()) return;
         bool ok = offer.SignIn() ? store.Save(offer.login) : offer.OfCard() ? cards.Save(offer.card) : sync::SaveAddress(offer, app.profile);
         if (ok && offer.kind == sync::DetailOffer::SaveAddress) app.schedule();
-        if (!ok) MessageBoxW(owner, L"Couldn’t save these details.", L"Summit", MB_ICONWARNING);
+        if (!ok) showMessage(owner, L"Couldn’t save these details.", L"Summit", MB_ICONWARNING);
     }
 };
 

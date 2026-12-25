@@ -1,4 +1,5 @@
 #include "Passwords.h"
+#include "DialogLook.h"
 #include "Browser.h"
 #include "IdentityCheck.h"
 #include "MainThread.h"
@@ -177,7 +178,7 @@ private:
             there = true;
         }
         wipe(logins);
-        if (!opened) MessageBoxW(hwnd, kNoStore, L"Summit", MB_ICONWARNING);
+        if (!opened) showMessage(hwnd, kNoStore, L"Summit", MB_ICONWARNING);
         else if (!there) {
             again();
             say(L"That password is no longer saved.");
@@ -187,7 +188,7 @@ private:
 
     void again()
     {
-        if (!read()) MessageBoxW(hwnd, kNoStore, L"Summit", MB_ICONWARNING);
+        if (!read()) showMessage(hwnd, kNoStore, L"Summit", MB_ICONWARNING);
         std::ranges::sort(all, {}, [](const auto& entry) { return std::tuple(siteText(entry.site), entry.user, entry.id); });
         fill();
     }
@@ -406,7 +407,7 @@ void showSignIns(HWND owner, Application& app)
     if (app.sync->store().Unopenable()) return startNewSignIns(owner, app);
     SignInsDialog dialog(app);
     if (!dialog.read()) {
-        MessageBoxW(owner, kNoStore, L"Summit", MB_ICONWARNING);
+        showMessage(owner, kNoStore, L"Summit", MB_ICONWARNING);
         return;
     }
     dialog.run(owner, L"Saved Sign-ins", 640, 480, true);
@@ -421,7 +422,7 @@ void startNewSignIns(HWND owner, Application& app)
     const auto status = app.sync->service().GetStatus();
     const auto text = kept.empty() ? std::wstring(L"The old file could not be renamed, so nothing was changed.")
         : (status.connected && status.locked ? L"Unlock Summit Sync to save sign-ins again" : L"New sign-ins are saved again") + std::wstring(L". The old file is now “") + kept.filename().wstring() + L"”.";
-    MessageBoxW(owner, text.c_str(), L"Summit", kept.empty() ? MB_ICONWARNING : MB_OK);
+    showMessage(owner, text.c_str(), L"Summit", kept.empty() ? MB_ICONWARNING : MB_OK);
     refreshPreferences();
 }
 
@@ -460,7 +461,7 @@ void importPasswords(HWND owner, Application& app)
     }
     sync::Erase(text);
     wipe(read.logins);
-    MessageBoxW(owner, said.empty() ? wide(error).c_str() : said.c_str(), L"Import passwords", said.empty() ? MB_ICONWARNING : MB_OK);
+    showMessage(owner, said.empty() ? wide(error).c_str() : said.c_str(), L"Import passwords", said.empty() ? MB_ICONWARNING : MB_OK);
 }
 
 void exportPasswords(HWND owner, Application& app)
@@ -480,14 +481,14 @@ void exportPasswords(HWND owner, Application& app)
     if (!GetSaveFileNameW(&panel)) return;
     std::vector<sync::Login> logins;
     if (!app.sync->store().All(logins)) {
-        MessageBoxW(owner, kNoStore, L"Summit", MB_ICONWARNING);
+        showMessage(owner, kNoStore, L"Summit", MB_ICONWARNING);
         return;
     }
     const auto count = logins.size();
     auto text = PasswordsCSV(std::move(logins));
     const bool written = writePrivate(fs::path(name.c_str()), text);
     sync::Erase(text);
-    MessageBoxW(owner, written ? (L"Exported " + countText(count, L"password.", L"passwords.")).c_str() : L"The file could not be written.", L"Export passwords", written ? MB_OK : MB_ICONWARNING);
+    showMessage(owner, written ? (L"Exported " + countText(count, L"password.", L"passwords.")).c_str() : L"The file could not be written.", L"Export passwords", written ? MB_OK : MB_ICONWARNING);
 }
 
 void checkPasswords(HWND owner, Application& app)
@@ -503,7 +504,7 @@ void checkPasswords(HWND owner, Application& app)
                        : L"\n\nThe breach check is off in Summit’s own connections."), L"Check", allowed ? L"Also look for them in &data breaches" : nullptr, &breaches)) return;
     std::vector<sync::Login> logins;
     if (!app.sync->store().All(logins)) {
-        MessageBoxW(owner, kNoStore, L"Summit", MB_ICONWARNING);
+        showMessage(owner, kNoStore, L"Summit", MB_ICONWARNING);
         return;
     }
     running = true;
@@ -515,7 +516,7 @@ void checkPasswords(HWND owner, Application& app)
         onMain([report = std::move(report)] {
             running = false;
             const auto window = preferencesWindow();
-            MessageBoxW(window ? window : GetActiveWindow(), wide(report).c_str(), L"Check passwords", MB_OK);
+            showMessage(window ? window : GetActiveWindow(), wide(report).c_str(), L"Check passwords", MB_OK);
         });
     });
 }

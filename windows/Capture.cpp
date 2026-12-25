@@ -4,6 +4,7 @@
 // and Linux (Profile::sitePermissions "camera" and "microphone"); screens
 // are asked for every time.
 #include "Browser.h"
+#include "DialogLook.h"
 #include "MediaPanel.h"
 #include "SiteQuestions.h"
 #include <commctrl.h>
@@ -112,7 +113,7 @@ std::wstring chooseDisplay(HWND parent, const std::wstring& site, const std::vec
     config.pRadioButtons = choices.data();
     config.nDefaultRadioButton = choices.empty() ? 0 : choices.front().nButtonID;
     int button = 0, choice = 0;
-    if (choices.empty() || FAILED(TaskDialogIndirect(&config, &button, &choice, nullptr)) || button != IDOK
+    if (choices.empty() || FAILED(showTaskDialog(&config, &button, &choice, nullptr)) || button != IDOK
         || choice < 1000 || static_cast<size_t>(choice - 1000) >= names.size())
         return {};
     return ids[choice - 1000];
@@ -123,7 +124,7 @@ std::pair<bool, bool> askCapture(HWND parent, const std::wstring& site, bool cam
 {
     std::wstring what = camera && microphone ? L"use your camera and microphone" : camera ? L"use your camera" : L"use your microphone";
     auto instruction = L"Allow " + site + L" to " + what + L"?";
-    TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t Allow" } };
+    TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t allow" } };
     TASKDIALOGCONFIG config { sizeof(config) };
     config.hwndParent = parent;
     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | (rememberable ? TDF_VERIFICATION_FLAG_CHECKED : 0);
@@ -138,7 +139,7 @@ std::pair<bool, bool> askCapture(HWND parent, const std::wstring& site, bool cam
     config.nDefaultButton = IDNO;
     int button = 0;
     BOOL remember = FALSE;
-    if (FAILED(TaskDialogIndirect(&config, &button, nullptr, &remember)))
+    if (FAILED(showTaskDialog(&config, &button, nullptr, &remember)))
         return { false, false };
     return { button == IDYES, rememberable && remember };
 }
@@ -189,7 +190,7 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
             auto device = blockedCamera && blockedMicrophone ? L"camera and microphone" : blockedCamera ? L"camera" : L"microphone";
             auto text = site + L" asked to use your " + device + L", but Windows privacy settings don’t let desktop apps use it.\n\n"
                 L"Open Windows Settings to change that?";
-            if (MessageBoxW(parent, text.c_str(), L"Summit", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+            if (showMessage(parent, text.c_str(), L"Summit", MB_YESNO | MB_ICONINFORMATION, L"&Open Settings", L"Not now") == IDYES)
                 ShellExecuteW(parent, L"open", blockedCamera ? L"ms-settings:privacy-webcam" : L"ms-settings:privacy-microphone", nullptr, nullptr, SW_SHOWNORMAL);
         }
         WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);

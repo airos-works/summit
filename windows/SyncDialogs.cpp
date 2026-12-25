@@ -1,4 +1,5 @@
 #include "Menu.h"
+#include "DialogLook.h"
 #include "Sync.h"
 #include "core/SyncPanel.h"
 #include "core/SyncVault.h"
@@ -111,7 +112,10 @@ struct Settings {
                 DrawTextW(dc, title.c_str(), -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
                 int h = std::max(px(18), int(r.bottom) + px(2));
                 const auto line = control(id, L"STATIC", SS_LEFT | SS_NOPREFIX, title, 0, width, h, heading);
-                if (row.kind == Kind::Problem) problem = line;
+                if (row.kind == Kind::Problem) {
+                    problem = line;
+                    markProblem(line);
+                }
                 y += h + px(6);
                 break;
             }
@@ -164,6 +168,7 @@ struct Settings {
         SCROLLINFO range { sizeof(range), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
             0, height - 1, static_cast<UINT>(page()), 0 };
         SetScrollInfo(dialog, SB_VERT, &range, TRUE);
+        followTheme(dialog);
         auto first = GetNextDlgTabItem(dialog, nullptr, FALSE);
         if (first) SendMessageW(dialog, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(first), TRUE);
         InvalidateRect(dialog, nullptr, TRUE);
@@ -182,8 +187,8 @@ struct Settings {
             bool replacing = action.starts_with("keep-");
             auto text = replacing ? L"Replace the other saved passwords for this account with the one you chose?"
                                   : L"Include the selected sign-ins? Anyone who can unlock this vault can use them.";
-            bool ok = MessageBoxW(dialog, text,
-                L"Summit Sync", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES;
+            bool ok = showMessage(dialog, text,
+                L"Summit Sync", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION, replacing ? L"&Replace" : L"&Include", L"Cancel") == IDYES;
             if (ok && hello.available())
                 ok = hello.verify(dialog, replacing ? L"Replace saved password" : L"Allow Summit to sync saved sign-ins");
             confirming = false;
@@ -264,13 +269,6 @@ struct Settings {
             self->scroll(where);
             return TRUE;
         }
-        case WM_CTLCOLORSTATIC: {
-            int row = GetDlgCtrlID(reinterpret_cast<HWND>(l)) - firstRow;
-            if (row < 0 || row >= self->panel.Rows().size() || self->panel.Rows()[row].kind != Kind::Problem) break;
-            SetTextColor(reinterpret_cast<HDC>(w), RGB(153, 25, 25));
-            SetBkMode(reinterpret_cast<HDC>(w), TRANSPARENT);
-            return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_3DFACE));
-        }
         }
         return FALSE;
     }
@@ -303,6 +301,7 @@ INT_PTR CALLBACK choiceProc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
         }
         EnableWindow(GetDlgItem(dialog, IDOK), self.rows.size() == 1);
         if (self.rows.size() == 1) ListBox_SetCurSel(list, 0);
+        followTheme(dialog);
         SetFocus(GetDlgItem(dialog, IDCANCEL));
         return FALSE;
     }

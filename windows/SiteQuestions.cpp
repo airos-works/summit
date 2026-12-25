@@ -2,6 +2,7 @@
 // itself: notifications (#942). The answers are those of the
 // other platforms (Profile::sitePermissions).
 #include "SiteQuestions.h"
+#include "DialogLook.h"
 #include "MainThread.h"
 
 #include <commctrl.h>
@@ -38,7 +39,7 @@ std::pair<std::optional<bool>, bool> ask(HWND parent, const SiteQuestion& questi
     if (privateMode) content += L"\n\nIn a private window, the answer is forgotten when the window closes.";
     else if (visit) content += L"\n\nOff the record, the answer is forgotten when the tab leaves the site or closes.";
     const bool box = rememberable && !question.always;
-    TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t Allow" } };
+    TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t allow" } };
     TASKDIALOGCONFIG config { sizeof(config) };
     config.hwndParent = parent;
     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_CALLBACK_TIMER | TDF_POSITION_RELATIVE_TO_WINDOW | (box && question.remember ? TDF_VERIFICATION_FLAG_CHECKED : 0);
@@ -53,7 +54,7 @@ std::pair<std::optional<bool>, bool> ask(HWND parent, const SiteQuestion& questi
     config.pfCallback = dialogEvent;
     int button = 0;
     BOOL remember = FALSE;
-    const auto shown = TaskDialogIndirect(&config, &button, nullptr, &remember);
+    const auto shown = showTaskDialog(&config, &button, nullptr, &remember);
     dialog = nullptr;
     if (FAILED(shown) || (button != IDYES && button != IDNO)) return { std::nullopt, false };
     return { button == IDYES, rememberable && (question.always || remember) };

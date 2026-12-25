@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DialogLook.h"
 #include "core/InternalPages.h"
 #include <commctrl.h>
 #include <ctime>
@@ -79,6 +80,7 @@ struct History {
             column(0, L"Visited", 22);
             column(1, L"Page", 34);
             column(2, L"Address", 44);
+            followTheme(dialog);
             reinterpret_cast<History*>(l)->show(dialog, 0);
             return TRUE;
         }

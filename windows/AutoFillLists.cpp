@@ -1,4 +1,5 @@
 #include "AutoFillLists.h"
+#include "DialogLook.h"
 #include "Browser.h"
 #include "Menu.h"
 #include "PanelDialog.h"
@@ -101,7 +102,7 @@ private:
         } else if (id == Remove && !at.empty()) {
             const auto row = std::ranges::find(shown, at, &Entry::id);
             if (!askQuestion(hwnd, question, row->first + (row->second.empty() ? L"" : L"\n" + row->second), L"Remove")) return;
-            if (!remove(at)) MessageBoxW(hwnd, kNotSaved, L"Summit", MB_ICONWARNING);
+            if (!remove(at)) showMessage(hwnd, kNotSaved, L"Summit", MB_ICONWARNING);
             fill({});
         }
     }
@@ -208,7 +209,7 @@ private:
     {
         std::vector<AutoFillCard> all;
         std::vector<Entry> rows;
-        if (!cards.List(all)) MessageBoxW(hwnd, kNoCards, L"Summit", MB_ICONWARNING);
+        if (!cards.List(all)) showMessage(hwnd, kNoCards, L"Summit", MB_ICONWARNING);
         for (const auto& card : all) {
             auto detail = card.name;
             if (const auto expiry = CardExpiry(card); !expiry.empty()) detail += (detail.empty() ? "" : ", ") + expiry;
@@ -221,7 +222,7 @@ private:
     {
         std::vector<AutoFillCard> all;
         if (!cards.List(all)) {
-            MessageBoxW(hwnd, kNoCards, L"Summit", MB_ICONWARNING);
+            showMessage(hwnd, kNoCards, L"Summit", MB_ICONWARNING);
             return {};
         }
         AutoFillCard card;
@@ -280,7 +281,7 @@ void showCards(HWND owner, Application& app)
     if (!askQuestion(owner, L"Windows cannot open the saved cards any more", L"They are protected for a Windows account, and this is another one: the profile came from another computer or account, or the Windows password was reset from outside.\n\n"
             L"Summit can start a new list. The old file stays in the profile folder under another name.", L"Start a new list")) return;
     const auto kept = cards.SetAside();
-    MessageBoxW(owner, kept.empty() ? L"The old file could not be renamed, so nothing was changed." : (L"Cards can be saved again. The old file is now “" + kept.filename().wstring() + L"”.").c_str(),
+    showMessage(owner, kept.empty() ? L"The old file could not be renamed, so nothing was changed." : (L"Cards can be saved again. The old file is now “" + kept.filename().wstring() + L"”.").c_str(),
         L"Summit", kept.empty() ? MB_ICONWARNING : MB_OK);
     refreshPreferences();
 }

@@ -1,6 +1,7 @@
 // document.requestStorageAccess() (#758): a frame of another site, such as a
 // sign-in or comments box, asks for the cookies it has on its own site.
 #include "Browser.h"
+#include "DialogLook.h"
 
 #include <commctrl.h>
 #include <ctime>
@@ -25,7 +26,7 @@ std::pair<std::optional<bool>, bool> ask(HWND parent, const std::wstring& site, 
     const auto instruction = L"Allow " + embedded + L" to use cookies and website data while you browse " + site + L"?";
     auto content = L"This lets " + embedded + L" recognize you here, for example to keep you signed in, and see your activity on " + site + L".";
     if (!rememberable) content += L"\n\nYour answer is forgotten when you close this tab.";
-    TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t Allow" } };
+    TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t allow" } };
     TASKDIALOGCONFIG config { sizeof(config) };
     config.hwndParent = parent;
     config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | (rememberable ? TDF_VERIFICATION_FLAG_CHECKED : 0);
@@ -39,7 +40,7 @@ std::pair<std::optional<bool>, bool> ask(HWND parent, const std::wstring& site, 
     config.nDefaultButton = IDNO;
     int button = 0;
     BOOL remember = FALSE;
-    if (FAILED(TaskDialogIndirect(&config, &button, nullptr, &remember)) || (button != IDYES && button != IDNO)) return { std::nullopt, false };
+    if (FAILED(showTaskDialog(&config, &button, nullptr, &remember)) || (button != IDYES && button != IDNO)) return { std::nullopt, false };
     return { button == IDYES, rememberable && remember };
 }
 

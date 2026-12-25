@@ -1,6 +1,7 @@
 // The debugging server for Windows (docs/mcp.md, #738): settings, sessions, the
 // question to the person, and what the window shows while a client acts.
 #include "Mcp.h"
+#include "DialogLook.h"
 #include "MainThread.h"
 #include "Palette.h"
 #include "Preferences.h"
@@ -150,7 +151,7 @@ Approval question(HWND parent, const mcp::Caller& caller)
     };
     if (asked.gone()) return Approval::None; // while another question was open
     int button = 0;
-    if (FAILED(TaskDialogIndirect(&config, &button, nullptr, nullptr))) return Approval::Denied;
+    if (FAILED(showTaskDialog(&config, &button, nullptr, nullptr))) return Approval::Denied;
     // An answer that comes too late for the client.
     if (asked.unanswered || asked.gone()) return Approval::None;
     return button == kOnce ? Approval::Once : button == kMinutes ? Approval::ThirtyMinutes : button == kAlways ? Approval::Always : Approval::Denied;

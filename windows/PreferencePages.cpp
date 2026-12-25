@@ -2,6 +2,7 @@
 #include "OffTheRecord.h"
 #include "Extensions.h"
 #include "ExtensionCommands.h"
+#include "DialogLook.h"
 #include "AutoFillLists.h"
 #include "Passwords.h"
 #include "Preferences.h"
@@ -233,7 +234,7 @@ void linkRows(Application& app, std::vector<Row>& rows)
         const bool added = item < 0;
         auto& list = app.profile.linkRouting.rules;
         if (added && list.size() >= routing::kMaxRules) {
-            MessageBoxW(owner(), L"There can be 100 rules.", L"Preferences", MB_ICONINFORMATION);
+            showMessage(owner(), L"There can be 100 rules.", L"Preferences", MB_ICONINFORMATION);
             return;
         }
         auto rule = added ? routing::Rule {} : list[size_t(item)];
@@ -303,7 +304,7 @@ Row downloadFolder(Application& app)
         const auto usual = downloadsFolder();
         if (fs::equivalent(folder.front(), usual, ignored)) app.profile.downloadFolder.clear();
         else if (const auto problem = downloads::FolderProblem(folder.front()); !problem.empty())
-            MessageBoxW(owner(), (L"Files cannot be saved there: the folder " + wide(problem) + L".").c_str(), L"Summit", MB_OK | MB_ICONWARNING);
+            showMessage(owner(), (L"Files cannot be saved there: the folder " + wide(problem) + L".").c_str(), L"Summit", MB_OK | MB_ICONWARNING);
         else app.profile.downloadFolder = utf8(folder.front().wstring());
         app.schedule();
         refreshPreferences();
@@ -337,7 +338,7 @@ PreferencePage general(Application& app)
         auto login = toggle(app, "open-at-login", L"Open Summit at login", profile.checkForUpdates, L"Summit is then in Windows’ list of startup apps.");
         login.on = opensAtLogin();
         login.toggle = [](bool on) {
-            if (!setOpenAtLogin(on)) MessageBoxW(owner(), L"Windows did not let Summit change its startup apps.", L"Summit", MB_ICONWARNING);
+            if (!setOpenAtLogin(on)) showMessage(owner(), L"Windows did not let Summit change its startup apps.", L"Summit", MB_ICONWARNING);
         };
         rows.push_back(std::move(login));
     }
@@ -902,7 +903,7 @@ PreferencePage shortcutsPage(Application& app)
                 if (!keys) return;
                 const auto result = shortcuts::Assign(app.profile.shortcuts, id, *keys);
                 if (result.ok) break;
-                MessageBoxW(owner(), wide(result.error).c_str(), L"Preferences", MB_ICONWARNING);
+                showMessage(owner(), wide(result.error).c_str(), L"Preferences", MB_ICONWARNING);
             }
             app.schedule();
         }, true },
@@ -922,7 +923,7 @@ PreferencePage shortcutsPage(Application& app)
             // The extension may be gone meanwhile.
             if (auto* commands = app.extensions ? app.extensions->commands() : nullptr)
                 commands->setKeys(command, wanted, [](const std::wstring& error) {
-                    if (!error.empty()) MessageBoxW(owner(), error.c_str(), L"Preferences", MB_ICONWARNING);
+                    if (!error.empty()) showMessage(owner(), error.c_str(), L"Preferences", MB_ICONWARNING);
                     refreshPreferences();
                 });
         };
@@ -944,7 +945,7 @@ PreferencePage shortcutsPage(Application& app)
                     if (!typed) return;
                     const auto why = problem(*typed);
                     if (why.empty()) return change(command, typed);
-                    MessageBoxW(owner(), wide(why).c_str(), L"Preferences", MB_ICONWARNING);
+                    showMessage(owner(), wide(why).c_str(), L"Preferences", MB_ICONWARNING);
                 }
             }, true },
             { L"Remove keys", [keys, change](int item) { change(keys[size_t(item)], std::string()); }, true },
@@ -1375,7 +1376,7 @@ void Application::clearSiteData(bool everything)
         if (!shared) return;
         shared->clearDone(note);
         if (shared->windows.empty()) return; // Summit quits
-        MessageBoxW(preferencesWindow(), everything ? L"Cookies and site data are deleted." : L"The cache is cleared.", L"Summit", MB_ICONINFORMATION);
+        showMessage(preferencesWindow(), everything ? L"Cookies and site data are deleted." : L"The cache is cleared.", L"Summit", MB_ICONINFORMATION);
     })) clearDone(note);
 }
 }
