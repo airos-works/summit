@@ -28,7 +28,8 @@ import works.airos.summit.browser.ExternalLinks
 @Composable
 fun ExternalLinkDialog(browser: Browser, question: ExternalLinks.Question) = key(question) {
   var always by remember { mutableStateOf(false) }
-  val cancel = { browser.externalLinks.answer(question, open = false, always = false) }
+  val settled = settled(question)
+  val cancel = { settled { browser.externalLinks.answer(question, open = false, always = false) } }
   AlertDialog(
     onDismissRequest = cancel,
     title = { Text(question.title) },
@@ -43,7 +44,7 @@ fun ExternalLinkDialog(browser: Browser, question: ExternalLinks.Question) = key
           }
       }
     },
-    confirmButton = { TextButton(onClick = { browser.externalLinks.answer(question, open = true, always = always) }) { Text("Open") } },
+    confirmButton = { TextButton(onClick = { settled { browser.externalLinks.answer(question, open = true, always = always) } }) { Text("Open") } },
     dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } },
   )
 }

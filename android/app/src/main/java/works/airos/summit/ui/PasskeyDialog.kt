@@ -51,6 +51,7 @@ internal fun PasskeyDialog(browser: Browser, request: SignIns.Request, visible: 
     var providerUnavailable by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(if (request.local) 0 else -1) }
     val android = selected == -1
+    val settled = settled(request)
     DisposableEffect(request) { onDispose { signal.cancel() } }
     AlertDialog(
       onDismissRequest = { SignIns.finish(request) },
@@ -94,7 +95,7 @@ internal fun PasskeyDialog(browser: Browser, request: SignIns.Request, visible: 
         }
       },
       confirmButton = {
-        TextButton(enabled = !checking, onClick = {
+        TextButton(enabled = !checking, onClick = { settled {
           if (android) {
             checking = true
             providerUnavailable = false
@@ -109,7 +110,7 @@ internal fun PasskeyDialog(browser: Browser, request: SignIns.Request, visible: 
               SignIns.finish(request, if (it) selected else -1, it)
             }
           }
-        }) { Text(if (android) "Continue" else if (create) "Create" else "Sign in") }
+        } }) { Text(if (android) "Continue" else if (create) "Create" else "Sign in") }
       },
       dismissButton = { TextButton(onClick = { SignIns.finish(request) }) { Text("Cancel") } },
     )

@@ -64,8 +64,9 @@ fun PermissionPromptDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
   var menu by remember(prompt) { mutableStateOf(false) }
   // As air/OS's Tor windows: what is shared can show who you are.
   val torWarning = if (prompt.tab.tor) "Sharing this can identify you, which Tor otherwise hides." else null
+  val settled = settled(prompt)
   AlertDialog(
-    onDismissRequest = { browser.answerPermission(prompt, allow = false, duration = null) },
+    onDismissRequest = { settled { browser.answerPermission(prompt, allow = false, duration = null) } },
     title = { Text("${prompt.site} wants to $what") },
     text = {
       Column {
@@ -89,8 +90,8 @@ fun PermissionPromptDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
         } else Text("Asked each time", color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     },
-    confirmButton = { TextButton(onClick = { browser.answerPermission(prompt, true, duration) }) { Text("Allow") } },
-    dismissButton = { TextButton(onClick = { browser.answerPermission(prompt, false, duration) }) { Text("Block") } },
+    confirmButton = { TextButton(onClick = { settled { browser.answerPermission(prompt, true, duration) } }) { Text("Allow") } },
+    dismissButton = { TextButton(onClick = { settled { browser.answerPermission(prompt, false, duration) } }) { Text("Block") } },
   )
 }
 

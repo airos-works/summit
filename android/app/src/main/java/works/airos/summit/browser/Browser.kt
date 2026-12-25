@@ -2586,36 +2586,36 @@ class Browser private constructor(private val appContext: Context) {
 
   /**
    * A question with two answers for the person (repeated downloads, risky files), one at a time. [closed]: a tab
-   * closed; true when no one is left who wants the answer, and the question goes.
+   * closed; true when no one is left who wants the answer, and the question goes. [over]: whether a page of this tab
+   * asked, so that the question shows over it; null for Summit's own questions.
    */
   class Question(val title: String, val text: String, val yes: String, val no: String, val closed: ((Tab) -> Boolean)? = null,
-    val answer: (Boolean) -> Unit)
+    val over: ((Tab) -> Boolean)? = null, val answer: (Boolean) -> Unit)
 
-  var question by mutableStateOf<Question?>(null)
-    private set
-  private val questions = ArrayDeque<Question>()
+  private val questions = mutableStateListOf<Question>()
+  /** The one to show now. A page's waits while its tab is not in front. */
+  val question: Question? get() {
+    val tab = visibleTab
+    return questions.firstOrNull { it.over == null || tab != null && it.over.invoke(tab) }
+  }
 
   fun ask(next: Question) {
-    if (question == null) question = next else questions.addLast(next)
+    questions += next
   }
 
   /** The questions that a closed tab's pages asked go with it. */
   private fun questionsWithout(tab: Tab) {
     questions.removeAll { it.closed?.invoke(tab) == true }
-    if (question?.closed?.invoke(tab) == true) question = questions.removeFirstOrNull()
   }
 
   /** Whoever asked no longer wants the answer. */
   fun withdraw(gone: Question) {
     questions.remove(gone)
-    if (question === gone) question = questions.removeFirstOrNull()
   }
 
-  /** The interface answered [question]. */
-  fun answerQuestion(yes: Boolean) {
-    val current = question ?: return
-    question = questions.removeFirstOrNull()
-    current.answer(yes)
+  /** The interface answered this question. */
+  fun answerQuestion(answered: Question, yes: Boolean) {
+    if (questions.remove(answered)) answered.answer(yes)
   }
 
   // Sites allowed to download several files by themselves, until Summit quits, and the downloads waiting for an answer:
@@ -2654,7 +2654,7 @@ class Browser private constructor(private val appContext: Context) {
           held.filter { it.first === gone }.forEach { it.second.cancel() }
           held.removeAll { it.first === gone }
           held.isEmpty().also { if (it) heldDownloads.remove(asked) }
-        }) { allow ->
+        }, over = { shown -> held.any { it.first === shown } }) { allow ->
           val waiting = heldDownloads.remove(asked).orEmpty()
           if (allow) multipleDownloadSites += asked
           for ((owner, item) in waiting) {
@@ -2676,7 +2676,10 @@ class Browser private constructor(private val appContext: Context) {
 
   // LAN and loopback can ask concurrently. Never overwrite an unanswered request.
   private val permissionPrompts = mutableStateListOf<PermissionPrompt>()
-  val permissionPrompt: PermissionPrompt? get() = permissionPrompts.firstOrNull()
+  /** The one to show now: a question is only over its own tab, and waits while another one is in front. */
+  val permissionPrompt: PermissionPrompt? get() = visibleTab?.takeUnless { it.private && privateLocked }?.let { tab ->
+    permissionPrompts.firstOrNull { it.tab === tab }
+  }
 
   /** Grants Android runtime permissions (location, notifications) for page permissions. */
   fun interface SystemPermissions {
@@ -2713,8 +2716,7 @@ class Browser private constructor(private val appContext: Context) {
 
   /** The interface answered [permissionPrompt], for how long (null: this request only). */
   fun answerPermission(prompt: PermissionPrompt, allow: Boolean, duration: Permissions.Duration?) {
-    if (prompt !== permissionPrompt) return
-    permissionPrompts.removeAt(0)
+    if (!permissionPrompts.remove(prompt)) return
     // A player asks for audio and video apart, and again for each quality: one answer serves them all.
     val same = permissionPrompts.filter { it.tab === prompt.tab && it.origin == prompt.origin &&
       it.permissions == prompt.permissions && it.permissions == listOf("protected-media") }

@@ -65,13 +65,14 @@ internal fun MissingVoiceDialog(speech: Speech, missing: Speech.Missing) = Alert
 @Composable
 internal fun FormResendDialog(browser: Browser, question: FormResends.Question) = key(question) {
   val cancel = remember { FocusRequester() }
+  val settled = settled(question)
   AlertDialog(
-    onDismissRequest = { browser.forms.answer(question, false) },
+    onDismissRequest = { settled { browser.forms.answer(question, false) } },
     title = { Text(question.title) },
     text = { Text(question.text) },
-    confirmButton = { TextButton(onClick = { browser.forms.answer(question, true) }) { Text(question.confirm) } },
+    confirmButton = { TextButton(onClick = { settled { browser.forms.answer(question, true) } }) { Text(question.confirm) } },
     dismissButton = {
-      TextButton(onClick = { browser.forms.answer(question, false) }, modifier = Modifier.focusRequester(cancel)) { Text(question.cancel) }
+      TextButton(onClick = { settled { browser.forms.answer(question, false) } }, modifier = Modifier.focusRequester(cancel)) { Text(question.cancel) }
       LaunchedEffect(Unit) { cancel.requestFocus() }
     },
   )

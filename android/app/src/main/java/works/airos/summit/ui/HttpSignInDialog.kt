@@ -32,8 +32,9 @@ import works.airos.summit.browser.HttpSignIns
 fun HttpSignInDialog(browser: Browser, question: HttpSignIns.Question) = key(question) {
   val name = remember { FocusRequester() }
   val password = remember { FocusRequester() }
-  val signIn = { browser.signIns.answer(question, signIn = true) }
-  val cancel = { browser.signIns.answer(question, signIn = false) }
+  val settled = settled(question)
+  val signIn = { settled { browser.signIns.answer(question, signIn = true) } }
+  val cancel = { settled { browser.signIns.answer(question, signIn = false) } }
   AlertDialog(
     onDismissRequest = cancel,
     // A touch beside the question would lose what was typed.

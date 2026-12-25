@@ -459,7 +459,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           )
         }
         browser.forms.question?.let { FormResendDialog(browser, it) }
-        browser.permissionPrompt?.let { PermissionPromptDialog(browser, it) }
+        browser.permissionPrompt?.takeIf { panel == Panel.Page }?.let { PermissionPromptDialog(browser, it) }
           ?: browser.signIns.question?.takeIf { panel == Panel.Page && preview == null }?.let { HttpSignInDialog(browser, it) }
           ?: browser.externalLinks.question?.takeIf { panel == Panel.Page && preview == null }?.let { ExternalLinkDialog(browser, it) }
         works.airos.summit.core.SignIns.pending?.let {
@@ -473,12 +473,13 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
         }
         PrivacyReportHost(browser)
         browser.question?.let { question ->
+          val settled = settled(question)
           androidx.compose.material3.AlertDialog(
-            onDismissRequest = { browser.answerQuestion(false) },
+            onDismissRequest = { settled { browser.answerQuestion(question, false) } },
             title = { Text(question.title) },
             text = { Text(question.text) },
-            confirmButton = { TextButton(onClick = { browser.answerQuestion(true) }) { Text(question.yes) } },
-            dismissButton = { TextButton(onClick = { browser.answerQuestion(false) }) { Text(question.no) } },
+            confirmButton = { TextButton(onClick = { settled { browser.answerQuestion(question, true) } }) { Text(question.yes) } },
+            dismissButton = { TextButton(onClick = { settled { browser.answerQuestion(question, false) } }) { Text(question.no) } },
           )
         }
         CrashReportDialog(browser)
