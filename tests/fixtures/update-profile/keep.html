@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>What a site keeps</title>
+<script>
+// Used by tools/haiku-vm/test-extension-handshake.py --before: ?set=VALUE stores VALUE in a cookie, in localStorage and
+// in IndexedDB. Every load tells the test server what it finds there. ?next then goes on to the extension's page.
+(async () => {
+    const asked = new URLSearchParams(location.search);
+    const done = (request) => new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+    const found = {};
+    try {
+        const opening = indexedDB.open('kept', 1);
+        opening.onupgradeneeded = () => opening.result.createObjectStore('values');
+        const database = await done(opening);
+        const value = asked.get('set');
+        if (value) {
+            document.cookie = `kept=${value}; Max-Age=86400; Path=/`;
+            localStorage.kept = value;
+            const writing = database.transaction('values', 'readwrite');
+            writing.objectStore('values').put(value, 'kept');
+            await new Promise((resolve, reject) => { writing.oncomplete = resolve; writing.onabort = () => reject(writing.error); });
+            // A restored tab only reads.
+            history.replaceState(null, '', location.pathname);
+        }
+        found.cookie = (document.cookie.match(/kept=(\w+)/) || [])[1] || null;
+        found.localStorage = localStorage.kept || null;
+        found.indexedDB = await done(database.transaction('values').objectStore('values').get('kept')) || null;
+    } catch (error) {
+        found.error = String(error);
+    }
+    await fetch('/kept', { method: 'POST', body: JSON.stringify(found) });
+    if (asked.has('next'))
+        location.href = '/ext106/page.html?ci';
+})();
+</script>

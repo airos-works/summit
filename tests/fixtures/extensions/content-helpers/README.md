@@ -18,15 +18,24 @@ Firefox content-script helpers (`cloneInto`, `exportFunction`,
 
 ## Release check
 
-The air/OS workflow runs this fixture before publication with the x86_64
-Haiku R1/beta6 packages from the same build. To run it on the Summit runner,
-use the VM prepared by `tools/haiku-vm/make-stock-vm.sh` with the Summit
-package dependencies installed. The package list contains one path per
-line, including the browser and engine packages.
+The air/OS workflow runs this fixture before each of its two releases, with
+the x86_64 packages that are to be published. The package list contains one
+path per line, including the browser and engine packages.
 
 ```sh
+# air/OS: a VM of the newest published image, and the packages of the release before
+tools/haiku-vm/airos-vm.sh /data1/airos/summit-vm-airos
+python3 tools/haiku-vm/test-extension-handshake.py /data1/airos/summit-vm-airos packages.txt --before DIR
+# Haiku R1/beta6: a VM made by make-stock-vm.sh with the Summit package dependencies installed
 python3 tools/haiku-vm/test-extension-handshake.py /data1/airos/summit-pgo/vm packages-r1beta6.txt
 ```
+
+`--before DIR` first installs the browser and engine of the release before
+from DIR, makes a profile with them (this extension, and a site that stores a
+value in a cookie, in localStorage and in IndexedDB), and then installs the
+packages under test. The site must find its value and the extension must work
+after the update, and again after quitting and starting. A Summit that has not
+quit after 60 seconds fails the check.
 
 QEMU uses disposable writes. The test serves the fixture on host loopback,
 adjusts the extension's match pattern in a temporary copy and starts Summit

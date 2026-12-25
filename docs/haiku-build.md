@@ -61,8 +61,9 @@ are installed, and they are built against air/OS's newer system.
 ## How the Haiku build is made
 
 air/OS CI builds it after every air/OS build of Summit's `main` branch
-(`jmgasper/airos-ci`, `AIROS_TARGET=r1beta6`). It shares no binaries with
-the air/OS build.
+(`airos-works/airos-ci`, `AIROS_TARGET=r1beta6`). It shares no binaries with
+the air/OS build. The air/OS packages are published first, so this release is
+a few hours older for a while, or longer when only the build for Haiku failed.
 
 - **SDK** (`sdk/build-release-sdk.sh x86_64 r1beta6`): the sysroot is a
   fresh R1/beta6 installation. It holds every package of the release's ISO

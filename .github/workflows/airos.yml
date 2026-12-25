@@ -6,6 +6,11 @@
 # incremental; the first one takes hours. The pipeline itself lives in
 # airos-works/airos-ci (summit/, .github/workflows/summit.yml).
 #
+# air/OS comes first: built, checked in an air/OS virtual machine and
+# published. Then the same commit for stock Haiku ("latest-haiku"), which has
+# the older Summit until that is done; a failure there leaves the air/OS
+# release alone.
+#
 # Publishing recreates the release, so the links summitbrowser.works had to
 # the build before stop working: the build then pushes the new ones to
 # airos-works/summit-website (data/releases.json), which deploys the site.
@@ -36,11 +41,12 @@ on:
 
 jobs:
   airos:
-    uses: airos-works/airos-ci/.github/workflows/summit.yml@4afa9c147eedc6ae875daee9e7f4547f49ec195b
+    uses: airos-works/airos-ci/.github/workflows/summit.yml@376c2e1cf8ee04492b1074237a77458df2ba90a5
     permissions:
       contents: write
     with:
-      # Also runs the privacy self-test in normal and private windows.
+      # Also an update of the published air/OS packages, and the privacy
+      # self-test in normal and private windows.
       extension-handshake: true
       website: airos-works/summit-website
     secrets:

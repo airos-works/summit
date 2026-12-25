@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check the extension handshake and privacy defaults on the packages from this build."""
+"""Check the extension handshake and privacy defaults on the packages from this build.
+
+With --before, first an update: a profile that the packages of the release
+before made is opened by this build's, which must quit, and start again with it.
+VM_DIR is made by make-stock-vm.sh, from a stock Haiku or an air/OS image."""
 import argparse
 from contextlib import contextmanager
 import functools
@@ -176,13 +180,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
-        if self.path != '/results':
+        answers = {'/results': self.server.results, '/kept': self.server.kept}.get(self.path)
+        if answers is None:
             self.send_error(404)
             return
         data = self.rfile.read(int(self.headers['Content-Length']))
         self.send_response(204)
         self.end_headers()
-        self.server.results.put((data, self.headers))
+        answers.put((data, self.headers))
 
 
 def check_headers(method, headers):
@@ -211,7 +216,67 @@ def check(data, origin):
     print('PASS: cloned event detail, object identity, page prototypes and isolation')
 
 
-def run(vm, work, packages, server=None):
+def install(guest, packages):
+    for name, path in packages.items():
+        with path.open('rb') as package:
+            guest(f'cat > /Data/{name}.hpkg', stdin=package, check=True)
+    # The stock boot volume has about 139 MiB free. pkgman cleanup
+    # retains old states, including an 80 MiB copy of Summit WebKit.
+    # Drop only those inactive packages in this disposable snapshot.
+    guest('rm -f /boot/system/packages/administrative/state_*/summit_webkit-[0-9]*.hpkg',
+          check=True)
+    # Install in the disposable overlay so the loader and WebProcess both
+    # use the build under test. The VM already has the package dependencies.
+    guest('pkgman install -y -R /Data/summit_webkit.hpkg /Data/summit.hpkg', check=True)
+
+
+def start(guest, token, profile, address, log):
+    guest('read -r SUMMIT_MCP_TOKEN && export SUMMIT_MCP_TOKEN || exit 1\n'
+          'SUMMIT_MCP=1 SUMMIT_MCP_LOCAL=1 SUMMIT_MCP_PRIVATE=1 SUMMIT_MCP_PORT=7828 '
+          'SUMMIT_EXTENSION_DEVELOPER_MODE=1 /boot/system/apps/Summit --testing '
+          f'--profile {profile} "{address}" </dev/null >>{log} 2>&1 &', input=token, check=True)
+
+
+def update(guest, server, origin, token, before, packages):
+    profile, log, value = '/Data/update-profile', '/Data/update.log', secrets.token_hex(8)
+
+    def opened(query, what):
+        start(guest, token, profile, f'{origin}/update/keep.html{query}', log)
+        try:
+            data, _ = server.kept.get(timeout=150)
+        except queue.Empty:
+            raise SystemExit(f'{what}: the page did not load')
+        if json.loads(data) != {'cookie': value, 'localStorage': value, 'indexedDB': value}:
+            raise SystemExit(f'{what}: the site has {data.decode()}, not {value}')
+        print(f'PASS: {what}', flush=True)
+
+    def quit():
+        guest('hey Summit quit >/dev/null; for n in $(seq 60); do '
+              'ps | grep -q "[a]pps/Summit --testing" || exit 0; sleep 1; done; exit 1', check=True)
+        while not server.kept.empty():
+            server.kept.get()
+
+    try:
+        print('Testing an update of the release before', flush=True)
+        install(guest, before)
+        guest(f'EXT106_ORIGIN={origin} sh -s {profile}', input=(FIXTURE / 'setup-profile.sh').read_bytes(), check=True)
+        opened(f'?set={value}', 'a profile of the release before')
+        quit()
+        install(guest, packages)
+        opened('', 'the same profile after the update')
+        quit()
+        opened('?next', 'the same profile after quitting and starting again')
+        data, _ = server.results.get(timeout=150)
+        check(data, origin)
+        quit()
+        while not server.results.empty():
+            server.results.get()
+    except (SystemExit, queue.Empty, subprocess.SubprocessError):
+        guest(f'ps | grep -i summit; tail -60 {log}')
+        raise
+
+
+def run(vm, work, packages, server=None, before=None):
     for name in ('disk.raw', 'data.raw', 'id_ed25519'):
         (work / name).symlink_to((vm / name).resolve(strict=True))
     port = str(loopback_port())
@@ -229,17 +294,13 @@ def run(vm, work, packages, server=None):
             if time.monotonic() >= deadline:
                 raise SystemExit('Haiku guest did not boot')
             time.sleep(2)
-        for name, path in packages.items():
-            with path.open('rb') as package:
-                guest(f'cat > /Data/{name}.hpkg', stdin=package, check=True)
-        # The stock boot volume has about 139 MiB free. pkgman cleanup
-        # retains old states, including an 80 MiB copy of Summit WebKit.
-        # Drop only those inactive packages in this disposable snapshot.
-        guest('rm -f /boot/system/packages/administrative/state_*/summit_webkit-[0-9]*.hpkg',
-              check=True)
-        # Install in the disposable overlay so the loader and WebProcess both
-        # use the build under test. The VM already has the package dependencies.
-        guest('pkgman install -y -R /Data/summit_webkit.hpkg /Data/summit.hpkg', check=True)
+        if server is not None:
+            origin = f'http://10.0.2.2:{server.server_port}'
+            token = (secrets.token_hex(32) + '\n').encode()
+        if before:
+            update(guest, server, origin, token, before, packages)
+        else:
+            install(guest, packages)
         if server is None:
             # Optional lab. Only this disposable snapshot ever receives the
             # .test root, the test CT list or the hosts file entries.
@@ -248,15 +309,9 @@ def run(vm, work, packages, server=None):
             with mcp_forward(env) as (url, _):
                 test_transport(work, guest, url)
             return
-        origin = f'http://10.0.2.2:{server.server_port}'
         guest(f'EXT106_ORIGIN={origin} sh -s /Data/test-profile',
               input=(FIXTURE / 'setup-profile.sh').read_bytes(), check=True)
-        token = (secrets.token_hex(32) + '\n').encode()
-        guest('read -r SUMMIT_MCP_TOKEN && export SUMMIT_MCP_TOKEN || exit 1\n'
-              'SUMMIT_MCP=1 SUMMIT_MCP_LOCAL=1 SUMMIT_MCP_PRIVATE=1 SUMMIT_MCP_PORT=7828 '
-              'SUMMIT_EXTENSION_DEVELOPER_MODE=1 /boot/system/apps/Summit --testing '
-              f'--profile /Data/test-profile "{origin}/ext106/page.html?ci" '
-              '</dev/null >/Data/handshake.log 2>&1 &', input=token, check=True)
+        start(guest, token, '/Data/test-profile', f'{origin}/ext106/page.html?ci', '/Data/handshake.log')
         try:
             data, headers = server.results.get(timeout=150)
             check(data, origin)
@@ -270,20 +325,29 @@ def run(vm, work, packages, server=None):
         os.kill(pid, signal.SIGTERM)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('vm', type=Path)
-    parser.add_argument('package_list', type=Path)
-    parser.add_argument('--transport', action='store_true',
-                        help='run the HTTPS, HSTS, HTTP/3 and local SOCKS lab instead (requires aioquic)')
-    args = parser.parse_args()
-    paths = [Path(line) for line in args.package_list.read_text().splitlines()]
+def pair(paths, where):
     packages = {}
     for name in ('summit', 'summit_webkit'):
         matches = [p for p in paths if p.match(f'{name}-[0-9]*-x86_64.hpkg')]
         if len(matches) != 1:
-            raise SystemExit(f'Expected one x86_64 {name} package, got {matches}')
+            raise SystemExit(f'Expected one x86_64 {name} package in {where}, got {matches}')
         packages[name] = matches[0]
+    return packages
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('vm', type=Path)
+    parser.add_argument('package_list', type=Path)
+    parser.add_argument('--transport', action='store_true',
+                        help='run the HTTPS, HSTS, HTTP/3 and local SOCKS lab instead (requires aioquic)')
+    parser.add_argument('--before', type=Path, metavar='DIR',
+                        help='packages of the release before: also check that a profile survives the update')
+    args = parser.parse_args()
+    if args.transport and args.before:
+        parser.error('--before is not part of the --transport lab')
+    packages = pair([Path(line) for line in args.package_list.read_text().splitlines()], args.package_list)
+    before = pair(list(args.before.iterdir()), args.before) if args.before else None
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         if args.transport:
@@ -291,6 +355,7 @@ def main():
             return
         site = work / 'site'
         shutil.copytree(FIXTURE, site / 'ext106')
+        shutil.copytree(HERE.parents[1] / 'tests/fixtures/update-profile', site / 'update')
         manifest = site / 'ext106/ext/manifest.json'
         config = json.loads(manifest.read_text())
         config['content_scripts'][0]['matches'] = ['http://10.0.2.2/ext106/*']
@@ -298,9 +363,10 @@ def main():
         handler = functools.partial(Handler, directory=site)
         with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server:
             server.results = queue.Queue()
+            server.kept = queue.Queue()
             server.navigation = None
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            run(args.vm, work, packages, server)
+            run(args.vm, work, packages, server, before)
 
 
 if __name__ == '__main__':
