@@ -143428,7 +143428,7 @@ index 0000000000000000000000000000000000000000..6127000bc7fda2ac9c3e8a68b070ef8f
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.cpp b/Source/WebCore/platform/network/curl/CurlRequest.cpp
-index 6f34cfb3d6ed016a19258a41816e11aa0f952187..a9f74e38bcb0fc10a7a4ee6ccc744742beff7026 100644
+index 6f34cfb3d6ed016a19258a41816e11aa0f952187..83e960ffc86751961bf2977205bf1ede97b8f97f 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.cpp
 @@ -25,30 +25,522 @@
@@ -144400,7 +144400,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..a9f74e38bcb0fc10a7a4ee6ccc744742
 +    // The short time an upgraded load gets is for its host to have https
 +    // (the handshakes, below). A form that is on its way is not given up: it
 +    // could not be sent again.
-+    if (m_request.wasSchemeOptimisticallyUpgraded() && m_request.httpMethod() != "GET"_s) {
++    if (m_request.wasSchemeOptimisticallyUpgraded() && (m_request.httpMethod() != "GET"_s || m_isRedirectedSummit)) {
 +        m_curlHandle->setTimeout(CurlContext::singleton().defaultTimeoutInterval());
 +        curl_easy_setopt(m_curlHandle->handle(), CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(std::ceil(timeoutInterval().milliseconds())));
 +    } else
@@ -145106,7 +145106,7 @@ index 6f34cfb3d6ed016a19258a41816e11aa0f952187..a9f74e38bcb0fc10a7a4ee6ccc744742
  {
      return static_cast<CurlRequest*>(userData)->willSendData(ptr, blockSize, numberOfBlocks);
 diff --git a/Source/WebCore/platform/network/curl/CurlRequest.h b/Source/WebCore/platform/network/curl/CurlRequest.h
-index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e544baf75 100644
+index 3b060605bbff32f845804a848610eca23dea834c..faca17d4ecf7b3cafc21e148c31db013db6658ec 100644
 --- a/Source/WebCore/platform/network/curl/CurlRequest.h
 +++ b/Source/WebCore/platform/network/curl/CurlRequest.h
 @@ -28,20 +28,35 @@
@@ -145146,7 +145146,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e
  
  class CurlRequest final : public ThreadSafeRefCounted<CurlRequest>, public CurlRequestSchedulerClient, public CurlMultipartHandleClient, public CanMakeThreadSafeCheckedPtr<CurlRequest> {
      WTF_MAKE_TZONE_ALLOCATED(CurlRequest);
-@@ -58,19 +73,29 @@ public:
+@@ -58,19 +73,32 @@ public:
          return adoptRef(*new CurlRequest(request, &client, captureMetrics));
      }
  
@@ -145174,11 +145174,14 @@ index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e
 +#if USE(SUMMIT)
 +    // Once it has failed.
 +    bool mayHaveSentRequestSummit() const { return m_mayHaveSentRequestSummit; }
++    // A redirect led here: the short time that an upgraded load gets counts for
++    // the handshakes only, not for the answer. Before start().
++    void setIsRedirectedSummit() { m_isRedirectedSummit = true; }
 +#endif
      bool isCancelled();
      bool isCompletedOrCancelled();
      Seconds timeoutInterval() const;
-@@ -81,6 +106,64 @@ public:
+@@ -81,6 +109,64 @@ public:
      // Processing for DidReceiveResponse
      WEBCORE_EXPORT void completeDidReceiveResponse();
  
@@ -145243,7 +145246,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e
  private:
      WEBCORE_EXPORT CurlRequest(const ResourceRequest&, CurlRequestClient*, CaptureNetworkLoadMetrics);
  
-@@ -113,6 +196,7 @@ private:
+@@ -113,6 +199,7 @@ private:
      void didCompleteTransfer(CURLcode) override;
      void didCancelTransfer() override;
      void finalizeTransfer();
@@ -145251,7 +145254,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e
  
      int didReceiveDebugInfo(curl_infotype, std::span<const char>);
  
-@@ -126,15 +210,44 @@ private:
+@@ -126,15 +213,44 @@ private:
      bool needToInvokeDidCancelTransfer() const { return m_didNotifyResponse && !m_didReturnFromNotify && m_mustInvokeCancelTransfer; }
      void invokeDidReceiveResponseForFile(const URL&);
      void invokeDidReceiveResponse(const CurlResponse&, Function<void()>&& completionHandler = { });
@@ -145296,7 +145299,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e
  
  
      CurlRequestClient* m_client { };
-@@ -147,25 +260,100 @@ private:
+@@ -147,25 +263,101 @@ private:
      String m_password;
      unsigned long m_authType { CURLAUTH_ANY };
      bool m_shouldDisableServerTrustEvaluation { false };
@@ -145349,6 +145352,7 @@ index 3b060605bbff32f845804a848610eca23dea834c..4456182db5fb4e6940f74c8e7655476e
      size_t m_totalReceivedSize { 0 };
 +#if USE(SUMMIT)
 +    std::atomic<bool> m_mayHaveSentRequestSummit { true };
++    bool m_isRedirectedSummit { false };
 +#endif
 +#if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
 +    IPAddressSpace m_localNetworkGuardHaiku { IPAddressSpace::Loopback };
@@ -171068,7 +171072,7 @@ index 78ebb92d361c43551f1a75ce1b2db9754c37ea39..d8bd43b9fec135a83a1889acb0033f6d
  
  using WebCore::FetchingWorkerIdentifier = Variant<std::monostate, WebCore::SharedWorkerIdentifier, WebCore::ServiceWorkerIdentifier>;
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
-index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e061d2784 100644
+index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..b383b702a32a79a24913b32421829a3820f75c91 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.cpp
 @@ -26,6 +26,10 @@
@@ -171860,7 +171864,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          m_resourceLoadID,
          m_parameters.webFrameID,
          m_parameters.parentFrameID,
-@@ -682,9 +1159,62 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
+@@ -682,10 +1159,63 @@ ResourceLoadInfo NetworkResourceLoader::resourceLoadInfo()
          originalRequest().httpMethod(),
          WallTime::now(),
          loadedFromCache(m_response),
@@ -171872,8 +171876,8 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
 +        fillWebRequestDetailsHaiku(info);
 +#endif
 +    return info;
-+}
-+
+ }
+ 
 +#if ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 +void NetworkResourceLoader::fillWebRequestDetailsHaiku(ResourceLoadInfo& info) const
 +{
@@ -171919,11 +171923,12 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
 +    if (RefPtr body = originalRequest().httpBody())
 +        info.requestSize = body->lengthInBytes();
 +    info.responseSize = m_numBytesReceived;
- }
++}
 +#endif
- 
++
  void NetworkResourceLoader::cleanup(LoadResult result)
  {
+     RELEASE_ASSERT(RunLoop::isMain());
 @@ -1037,7 +1567,27 @@ void NetworkResourceLoader::checkLocalNetworkAccess(const ResourceRequest& reque
          if (requesterProcess != connection->webProcessIdentifier() && NetworkProcess::singleton().allowsWebPageProxyIdentifier(requesterProcess, webPageProxyID()))
              clientConnection = NetworkProcess::singleton().webProcessConnection(requesterProcess);
@@ -172393,7 +172398,17 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          if (localNetworkAccessError) {
              LOADER_RELEASE_LOG_ERROR("willSendRedirectedRequest: Blocked by Local Network Access check");
              didFailLoading(*localNetworkAccessError);
-@@ -2073,8 +2958,7 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
+@@ -2044,6 +2929,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
+ 
+         redirectRequest.resetTimeoutInterval();
+     }
++#if USE(SUMMIT)
++    m_redirectsToHTTPSummit = redirectRequest.url().protocolIs("http"_s);
++#endif
+ 
+     if (privateClickMeasurementAttributionTriggerData)
+         m_networkLoadChecker->enableContentExtensionsCheck();
+@@ -2073,8 +2961,7 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
  
          LOADER_RELEASE_LOG("willSendRedirectedRequest: NetworkLoadChecker::checkRedirection is done");
          if (m_parameters.options.redirect == FetchOptions::Redirect::Manual) {
@@ -172403,7 +172418,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          }
  
          if (this->isSynchronous()) {
-@@ -2091,7 +2975,15 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
+@@ -2091,7 +2978,15 @@ void NetworkResourceLoader::continueWillSendRedirectedRequestAfterLocalNetworkAc
              return;
          }
  
@@ -172419,7 +172434,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          this->continueWillSendRedirectedRequest(WTF::move(result->request), WTF::move(result->redirectRequest), WTF::move(result->redirectResponse), WTF::move(privateClickMeasurementAttributionTriggerData), WTF::move(completionHandler));
      };
      m_networkLoadChecker->checkRedirection(WTF::move(request), WTF::move(redirectRequest), WTF::move(redirectResponse), this, WTF::move(continueAfterRedirectionCheck));
-@@ -2117,6 +3009,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2117,6 +3012,20 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
          return;
      }
  
@@ -172440,7 +172455,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
      // We send the request body separately because the ResourceRequest body normally does not get encoded when sent over IPC, as an optimization.
      // However, we really need the body here because a redirect cross-site may cause a process-swap and the request to start again in a new WebContent process.
      sendWithAsyncReply(Messages::WebResourceLoader::WillSendRequest(redirectRequest, IPC::FormDataReference { redirectRequest.httpBody() }, sanitizeResponseIfPossible(WTF::move(redirectResponse), ResourceResponse::SanitizationType::Redirection)), [weakThis = WeakPtr { *this }, completionHandler = WTF::move(completionHandler), firstPartyForCookiesFromRedirectRequest = redirectRequest.firstPartyForCookies()] (ResourceRequest&& newRequest, bool isAllowedToAskUserForCredentials) mutable {
-@@ -2124,6 +3030,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2124,6 +3033,9 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
          if (!protectedThis)
              return completionHandler({ });
  
@@ -172450,7 +172465,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          Ref connection = protectedThis->m_connection;
          if (!connection->connection().isValid())
              return completionHandler({ });
-@@ -2142,25 +3051,52 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
+@@ -2142,25 +3054,52 @@ void NetworkResourceLoader::continueWillSendRedirectedRequest(ResourceRequest&&
      });
  }
  
@@ -172516,7 +172531,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
  }
  
  static bool shouldSanitizeResponse(const NetworkProcess& process, std::optional<PageIdentifier> pageIdentifier, const FetchOptions& options, const URL& url)
-@@ -2221,6 +3157,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
+@@ -2221,6 +3160,15 @@ void NetworkResourceLoader::restartNetworkLoad(WebCore::ResourceRequest&& newReq
  
      completionHandler({ });
  
@@ -172532,7 +172547,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
      if (!newRequest.isEmpty())
          startNetworkLoad(WTF::move(newRequest), load);
  }
-@@ -2235,6 +3180,18 @@ NODELETE static bool shouldTryToMatchRegistrationOnRedirection(const FetchOption
+@@ -2235,6 +3183,18 @@ NODELETE static bool shouldTryToMatchRegistrationOnRedirection(const FetchOption
  void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest, bool isAllowedToAskUserForCredentials, CompletionHandler<void(WebCore::ResourceRequest&&)>&& completionHandler)
  {
      LOADER_RELEASE_LOG("continueWillSendRequest: (isAllowedToAskUserForCredentials=%d)", isAllowedToAskUserForCredentials);
@@ -172551,7 +172566,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
  
      // If there is a match in the network cache, we need to reuse the original cache policy and partition.
      // This must happen before any branch below that may store a redirect in the disk cache, otherwise a
-@@ -2314,6 +3271,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2314,6 +3274,18 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
          LOG(NetworkCache, "(NetworkProcess) Retrieving cached redirect");
          LOADER_RELEASE_LOG("continueWillSendRequest: m_isWaitingContinueWillSendRequestForCachedRedirect was set");
  
@@ -172570,7 +172585,20 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          if (canUseCachedRedirect(newRequest))
              retrieveCacheEntry(newRequest);
          else
-@@ -2324,6 +3293,27 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+@@ -2321,9 +3293,40 @@ void NetworkResourceLoader::continueWillSendRequest(ResourceRequest&& newRequest
+         return completionHandler({ });
+     }
+ 
++#if USE(SUMMIT)
++    // An http address that a redirect leads to is tried over https first, as any
++    // other: its host gets the short time of startNetworkLoad() too.
++    if (std::exchange(m_redirectsToHTTPSummit, false) && newRequest.url().protocolIs("https"_s) && newRequest.wasSchemeOptimisticallyUpgraded()) {
++        CheckedPtr session = protect(connectionToWebProcess())->networkSession();
++        double average = session ? session->currentHTTPSConnectionAverageTiming() : 0;
++        newRequest.setTimeoutInterval(average ? average : 3);
++    }
++#endif
++
      if (m_networkLoad) {
          LOADER_RELEASE_LOG("continueWillSendRequest: Telling NetworkLoad to proceed with the redirect");
  
@@ -172598,7 +172626,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          if (shouldSendResourceLoadMessages() && !newRequest.isNull())
              protect(NetworkProcess::singleton())->parentProcessConnection()->send(Messages::NetworkProcessProxy::ResourceLoadDidPerformHTTPRedirection(webPageProxyID(), resourceLoadInfo(), m_redirectResponse, newRequest), 0);
  
-@@ -2488,6 +3478,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
+@@ -2488,6 +3491,12 @@ void NetworkResourceLoader::sendBuffer(const FragmentedSharedBuffer& buffer)
  
  void NetworkResourceLoader::tryStoreAsCacheEntry()
  {
@@ -172611,7 +172639,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
      if (!canUseCache(m_networkLoad->currentRequest())) {
          LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Not storing cache entry because request is not eligible");
          return;
-@@ -2498,6 +3494,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
+@@ -2498,6 +3507,10 @@ void NetworkResourceLoader::tryStoreAsCacheEntry()
      }
  
      if (isCrossOriginPrefetch()) {
@@ -172622,7 +172650,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          if (CheckedPtr session = protect(NetworkProcess::singleton())->networkSession(sessionID())) {
              LOADER_RELEASE_LOG("tryStoreAsCacheEntry: Storing entry in prefetch cache");
              session->prefetchCache().store(m_networkLoad->currentRequest().url(), WTF::move(m_response), m_privateRelayed, m_bufferedDataForCache.takeBuffer());
-@@ -2574,7 +3574,13 @@ void NetworkResourceLoader::initializeReportingEndpoints(const ResourceResponse&
+@@ -2574,7 +3587,13 @@ void NetworkResourceLoader::initializeReportingEndpoints(const ResourceResponse&
  void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::Entry> entry)
  {
      LOADER_RELEASE_LOG("didRetrieveCacheEntry:");
@@ -172636,7 +172664,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
  
      // A cached response still carries Use-As-Dictionary, and re-fetching a dictionary is how a page
      // renews its registration, so a cache hit has to register it just as a network response does.
-@@ -2607,6 +3613,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
+@@ -2607,6 +3626,11 @@ void NetworkResourceLoader::didRetrieveCacheEntry(std::unique_ptr<NetworkCache::
  void NetworkResourceLoader::continueDidRetrieveCacheEntryAfterLocalNetworkAccessCheck(std::unique_ptr<NetworkCache::Entry> entry)
  {
      auto response = entry->response();
@@ -172648,7 +172676,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
      recordLocalNetworkAccessFrame(protect(connectionToWebProcess()), response);
      if (!m_firstResponseURL.isValid())
          m_firstResponseURL = response.url();
-@@ -2673,8 +3684,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2673,8 +3697,17 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
          metrics.responseBodyDecodedSize = 0;
          send(Messages::WebResourceLoader::DidFinishResourceLoad(WTF::move(metrics)));
  
@@ -172667,7 +172695,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
      };
  
      LOADER_RELEASE_LOG("sendResultForCacheEntry:");
-@@ -2724,6 +3744,8 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
+@@ -2724,6 +3757,8 @@ void NetworkResourceLoader::sendResultForCacheEntry(std::unique_ptr<NetworkCache
  
  void NetworkResourceLoader::validateCacheEntry(WebCore::ResourceRequest&& request, std::unique_ptr<NetworkCache::Entry> entry)
  {
@@ -172676,7 +172704,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
      LOADER_RELEASE_LOG("validateCacheEntry:");
      ASSERT(!m_networkLoad);
  
-@@ -3030,6 +4052,12 @@ void NetworkResourceLoader::startWithServiceWorker()
+@@ -3030,6 +4065,12 @@ void NetworkResourceLoader::startWithServiceWorker()
  {
      LOADER_RELEASE_LOG("startWithServiceWorker:");
  
@@ -172690,7 +172718,7 @@ index e5e7fb2cc2fc5cfa146f4188843784aa89cd16ee..235c34f09610a2ee08910ec9725f088e
          ASSERT(RunLoop::isMain());
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
-index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..7874da0b33156e4110ac0c7544a36986f25ec126 100644
+index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..dd927eda504c446c14a7a4e55b9b7b0645f7361b 100644
 --- a/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 +++ b/Source/WebKit/NetworkProcess/NetworkResourceLoader.h
 @@ -35,6 +35,16 @@
@@ -172836,7 +172864,7 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..7874da0b33156e4110ac0c7544a36986
  
      NODELETE bool shouldSendResourceLoadMessages() const;
  
-@@ -398,9 +475,39 @@ private:
+@@ -398,9 +475,40 @@ private:
      WebCore::ResourceRequest m_requestForCacheEntryValidation;
      std::unique_ptr<NetworkCache::Entry> m_cacheEntryForMaxAgeCapValidation;
      bool m_isWaitingContinueWillSendRequestForCachedRedirect { false };
@@ -172872,6 +172900,7 @@ index 09c17697114f2d9c79d2b16bcd1ec036ddcc1e71..7874da0b33156e4110ac0c7544a36986
      bool m_shouldRestartLoad { false };
 +#if USE(SUMMIT)
 +    bool m_repeatsFormOverHTTPSummit { false };
++    bool m_redirectsToHTTPSummit { false };
 +#endif
      // Holds the completion handler of the response currently awaiting ContinueDidReceiveResponse from the WebProcess.
      // Multipart/x-mixed-replace can add more than one when the network layer does not serialize the parts itself
@@ -175273,7 +175302,7 @@ index 3669a3571a0efe7a23e10880ab82c18c66bcced9..1aaff7400e507343f2281e56891a7358
              }
              FileSystem::deleteFile(filePath.impl());
 diff --git a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
-index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee70789982b6ad50 100644
+index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..aab2a2456e3987a5998b229d1cf77b73d1a9778c 100644
 --- a/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 +++ b/Source/WebKit/NetworkProcess/curl/NetworkDataTaskCurl.cpp
 @@ -35,12 +35,34 @@
@@ -176009,7 +176038,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
      request.setURL(WTF::move(redirectedURL));
-@@ -402,6 +902,14 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
+@@ -402,13 +902,25 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
          if (m_curlRequest)
              m_curlRequest->cancel();
  
@@ -176024,7 +176053,10 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
          auto requestCopy = newRequest;
          restrictRequestReferrerToOriginIfNeeded(requestCopy);
          m_curlRequest = createCurlRequest(WTF::move(requestCopy));
-@@ -409,6 +917,7 @@ void NetworkDataTaskCurl::willPerformHTTPRedirection()
++#if USE(SUMMIT)
++        m_curlRequest->setIsRedirectedSummit();
++#endif
+         if (didChangeCredential && !m_initialCredential.isEmpty()) {
              m_curlRequest->setUserPass(m_initialCredential.user(), m_initialCredential.password());
              m_curlRequest->setAuthenticationScheme(ProtectionSpace::AuthenticationScheme::HTTPBasic);
          }
@@ -176032,7 +176064,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
  
          if (m_state != State::Suspended) {
              m_state = State::Suspended;
-@@ -476,9 +985,117 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
+@@ -476,9 +988,117 @@ void NetworkDataTaskCurl::tryHttpAuthentication(AuthenticationChallenge&& challe
      });
  }
  
@@ -176152,7 +176184,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
          if (m_state == State::Canceling || m_state == State::Completed)
              return;
  
-@@ -489,11 +1106,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -489,11 +1109,20 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
          }
  
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
@@ -176177,7 +176209,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
              return;
          }
  
-@@ -501,6 +1127,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
+@@ -501,6 +1130,39 @@ void NetworkDataTaskCurl::tryProxyAuthentication(WebCore::AuthenticationChalleng
      });
  }
  
@@ -176217,7 +176249,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
  void NetworkDataTaskCurl::tryServerTrustEvaluation(AuthenticationChallenge&& challenge)
  {
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = Ref { *this }, challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
-@@ -523,14 +1182,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -523,14 +1185,40 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      ASSERT(m_curlRequest);
  
      auto previousRequest = m_curlRequest->resourceRequest();
@@ -176258,7 +176290,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
  
      if (m_state != State::Suspended) {
          m_state = State::Suspended;
-@@ -538,11 +1223,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
+@@ -538,11 +1226,72 @@ void NetworkDataTaskCurl::restartWithCredential(const ProtectionSpace& protectio
      }
  }
  
@@ -176332,7 +176364,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
          if (!cookieHeaderField.isEmpty())
              request.addHTTPHeaderField(HTTPHeaderName::Cookie, cookieHeaderField);
      }
-@@ -552,14 +1298,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
+@@ -552,14 +1301,79 @@ void NetworkDataTaskCurl::handleCookieHeaders(const WebCore::ResourceRequest& re
  {
      static constexpr auto setCookieHeader = "set-cookie: "_s;
  
@@ -176412,7 +176444,7 @@ index 691ab383bf1f6e6341bbb2e6f38c1be6a969dd85..308eaca619973e3ba29bdff7ee707899
  }
  
  void NetworkDataTaskCurl::blockCookies()
-@@ -572,12 +1383,22 @@ void NetworkDataTaskCurl::unblockCookies()
+@@ -572,12 +1386,22 @@ void NetworkDataTaskCurl::unblockCookies()
      m_blockingCookies = false;
  }
  
@@ -179607,7 +179639,7 @@ index 0000000000000000000000000000000000000000..6b5d02a6575f88c37652129def37e82d
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b057474f8e7 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..b146ecf415ac7e4e7979fc08b60365f1c2071604 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -180001,18 +180033,24 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      if (m_state == State::Canceling || m_state == State::Completed || !m_client) {
          clearRequest();
          return;
-@@ -374,6 +615,10 @@ void NetworkDataTaskSoup::timeoutFired()
+@@ -374,6 +615,16 @@ void NetworkDataTaskSoup::timeoutFired()
  
  void NetworkDataTaskSoup::startTimeout()
  {
 +#if USE(SUMMIT)
-+    if (m_firstRequest.wasSchemeOptimisticallyUpgraded() && !m_limitsAnswerSummit)
++    bool isUpgraded = m_currentRequest.wasSchemeOptimisticallyUpgraded();
++    if ((isUpgraded || m_firstRequest.wasSchemeOptimisticallyUpgraded()) && !m_limitsAnswerSummit)
 +        return;
++    // The address that a redirect led to may be the first that was upgraded.
++    if (isUpgraded && m_currentRequest.timeoutInterval() > 0) {
++        m_timeoutSource.startOneShot(1_s * m_currentRequest.timeoutInterval());
++        return;
++    }
 +#endif
      if (m_firstRequest.timeoutInterval() > 0)
          m_timeoutSource.startOneShot(1_s * m_firstRequest.timeoutInterval());
  }
-@@ -416,12 +661,194 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
+@@ -416,12 +667,194 @@ void NetworkDataTaskSoup::sendRequestCallback(SoupSession* soupSession, GAsyncRe
  
      GUniqueOutPtr<GError> error;
      GRefPtr<GInputStream> inputStream = adoptGRef(soup_session_send_finish(soupSession, result, &error.outPtr()));
@@ -180207,7 +180245,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
  enum class ShouldStartHTTPRedirection {
      No,
      Yes,
-@@ -442,6 +869,7 @@ static ShouldStartHTTPRedirection shouldStartHTTPRedirection(const WebCore::Reso
+@@ -442,6 +875,7 @@ static ShouldStartHTTPRedirection shouldStartHTTPRedirection(const WebCore::Reso
      return ShouldStartHTTPRedirection::Yes;
  }
  
@@ -180215,7 +180253,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
  static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
  {
      auto* address = soup_message_get_remote_address(message);
-@@ -465,12 +893,24 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
+@@ -465,12 +899,24 @@ static std::optional<IPAddress> remoteIPAddress(SoupMessage* message)
      }
      return std::nullopt;
  }
@@ -180240,7 +180278,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
  
      switch (shouldStartHTTPRedirection(m_response)) {
      case ShouldStartHTTPRedirection::Yes:
-@@ -497,6 +937,41 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
+@@ -497,6 +943,41 @@ void NetworkDataTaskSoup::setTimingAllowFailedFlag()
      m_networkLoadMetrics.failsTAOCheck = true;
  }
  
@@ -180282,7 +180320,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
  void NetworkDataTaskSoup::dispatchDidReceiveResponse()
  {
      ASSERT(!m_response.isNull());
-@@ -510,6 +985,13 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
+@@ -510,6 +991,13 @@ void NetworkDataTaskSoup::dispatchDidReceiveResponse()
              return;
          }
  
@@ -180296,7 +180334,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
          switch (policyAction) {
          case PolicyAction::Use:
              if (m_inputStream)
-@@ -635,6 +1117,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
+@@ -635,6 +1123,16 @@ gboolean NetworkDataTaskSoup::authenticateCallback(SoupMessage* soupMessage, Sou
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
  
@@ -180313,7 +180351,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      task->authenticate(AuthenticationChallenge(soupMessage, soupAuth, retrying));
      return TRUE;
  }
-@@ -646,6 +1138,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
+@@ -646,6 +1144,10 @@ static inline bool isAuthenticationFailureStatusCode(int httpStatusCode)
  
  void NetworkDataTaskSoup::completeAuthentication(const AuthenticationChallenge& challenge, const Credential& credential)
  {
@@ -180324,7 +180362,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      switch (challenge.protectionSpace().authenticationScheme()) {
      case ProtectionSpace::AuthenticationScheme::Default:
      case ProtectionSpace::AuthenticationScheme::HTTPBasic:
-@@ -698,6 +1194,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
+@@ -698,6 +1200,10 @@ void NetworkDataTaskSoup::cancelAuthentication(const AuthenticationChallenge& ch
  void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  {
      ASSERT(m_soupMessage);
@@ -180335,7 +180373,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
          if (!m_initialCredential.isEmpty() || challenge.previousFailureCount()) {
              // The stored credential wasn't accepted, stop using it. There is a race condition
-@@ -744,6 +1244,14 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
+@@ -744,6 +1250,14 @@ void NetworkDataTaskSoup::authenticate(AuthenticationChallenge&& challenge)
  
  void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challenge)
  {
@@ -180350,7 +180388,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      m_client->didReceiveChallenge(AuthenticationChallenge(challenge), NegotiatedLegacyTLS::No, [this, protectedThis = protect(*this), challenge](AuthenticationChallengeDisposition disposition, const Credential& credential) {
          if (m_state == State::Canceling || m_state == State::Completed) {
              cancelAuthentication(challenge);
-@@ -758,6 +1266,10 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
+@@ -758,6 +1272,10 @@ void NetworkDataTaskSoup::continueAuthenticate(AuthenticationChallenge&& challen
              return;
          }
  
@@ -180361,7 +180399,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
          if (disposition == AuthenticationChallengeDisposition::UseCredential && !credential.isEmpty()) {
              if (m_storedCredentialsPolicy == StoredCredentialsPolicy::Use) {
                  // Eventually we will manage per-session credentials only internally or use some newly-exposed API from libsoup,
-@@ -854,6 +1366,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -854,6 +1372,9 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      URL redirectedURL = URL(m_response.url(), m_response.httpHeaderField(HTTPHeaderName::Location).impl());
      if (!redirectedURL.hasFragmentIdentifier() && request.url().hasFragmentIdentifier())
          redirectedURL.setFragmentIdentifier(request.url().fragmentIdentifier());
@@ -180371,7 +180409,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      request.setURL(WTF::move(redirectedURL));
  
      m_networkLoadMetrics.hasCrossOriginRedirect = m_networkLoadMetrics.hasCrossOriginRedirect || !SecurityOrigin::create(m_currentRequest.url())->canRequest(request.url(), WebCore::EmptyOriginAccessPatterns::singleton());
-@@ -914,11 +1429,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
+@@ -914,11 +1435,20 @@ void NetworkDataTaskSoup::continueHTTPRedirection()
      clearRequest();
  
      auto response = ResourceResponse(m_response);
@@ -180393,7 +180431,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
          if (request.url().protocolIsInHTTPFamily()) {
              m_networkLoadMetrics.fetchStart = { };
              m_networkLoadMetrics.responseEnd = { };
-@@ -1071,9 +1595,17 @@ void NetworkDataTaskSoup::didRequestNextPart(GRefPtr<GInputStream>&& inputStream
+@@ -1071,9 +1601,17 @@ void NetworkDataTaskSoup::didRequestNextPart(GRefPtr<GInputStream>&& inputStream
      m_inputStream = WTF::move(inputStream);
      auto* headers = soup_multipart_input_stream_get_headers(m_multipartInputStream.get());
      auto contentType = String::fromLatin1(soup_message_headers_get_one(headers, "Content-Type"));
@@ -180411,7 +180449,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      dispatchDidReceiveResponse();
  }
  
-@@ -1093,6 +1625,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
+@@ -1093,6 +1631,16 @@ void NetworkDataTaskSoup::gotHeadersCallback(SoupMessage* soupMessage, NetworkDa
          return;
      }
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -180420,7 +180458,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
 +    // The short time an upgraded load gets is for its host to answer over
 +    // https. It has: what it sends, a page or a download, may take longer. (Not
 +    // once the send has finished: soup reads the start of a page before that.)
-+    if (task->m_firstRequest.wasSchemeOptimisticallyUpgraded())
++    if (task->m_firstRequest.wasSchemeOptimisticallyUpgraded() || task->m_currentRequest.wasSchemeOptimisticallyUpgraded())
 +        task->stopTimeout();
 +    if (task->isTopLevelNavigation() && !task->m_isBlockingCookies)
 +        holdOffTheRecordCookies(soupMessage);
@@ -180428,7 +180466,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      task->didGetHeaders();
  }
  
-@@ -1291,6 +1833,36 @@ void NetworkDataTaskSoup::didWriteBodyData(uint64_t bytesSent)
+@@ -1291,6 +1839,36 @@ void NetworkDataTaskSoup::didWriteBodyData(uint64_t bytesSent)
      m_client->didSendData(m_bodyDataTotalBytesSent, soup_message_headers_get_content_length(soup_message_get_request_headers(m_soupMessage.get())));
  }
  
@@ -180465,7 +180503,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
  void NetworkDataTaskSoup::download()
  {
      ASSERT(isDownload());
-@@ -1303,9 +1875,22 @@ void NetworkDataTaskSoup::download()
+@@ -1303,9 +1881,22 @@ void NetworkDataTaskSoup::download()
      }
  
      auto downloadDestinationPath = makeUTF8CString(m_pendingDownloadLocation);
@@ -180489,7 +180527,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      if (m_allowOverwriteDownload)
          outputStream = adoptGRef(g_file_replace(m_downloadDestinationFile.get(), nullptr, FALSE, G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
      else
-@@ -1317,6 +1902,22 @@ void NetworkDataTaskSoup::download()
+@@ -1317,6 +1908,22 @@ void NetworkDataTaskSoup::download()
  
      auto intermediatePath = makeUTF8CString(makeString(m_pendingDownloadLocation, ".wkdownload"_s));
      m_downloadIntermediateFile = gFileNewForPath(intermediatePath);
@@ -180512,7 +180550,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      outputStream = adoptGRef(g_file_replace(m_downloadIntermediateFile.get(), nullptr, TRUE, G_FILE_CREATE_NONE, nullptr, &error.outPtr()));
      if (!outputStream) {
          didFailDownload(downloadDestinationError(m_response, String::fromUTF8(error->message)));
-@@ -1371,6 +1972,20 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1371,6 +1978,20 @@ void NetworkDataTaskSoup::didFinishDownload()
  {
      ASSERT(!m_response.isNull());
      ASSERT(m_downloadOutputStream);
@@ -180533,7 +180571,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      g_output_stream_close(m_downloadOutputStream.get(), nullptr, nullptr);
      m_downloadOutputStream = nullptr;
  
-@@ -1382,11 +1997,15 @@ void NetworkDataTaskSoup::didFinishDownload()
+@@ -1382,11 +2003,15 @@ void NetworkDataTaskSoup::didFinishDownload()
          return;
      }
  
@@ -180549,7 +180587,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
  
      clearRequest();
      auto* download = protect(NetworkProcess::singleton())->downloadManager().download(*m_pendingDownloadID);
-@@ -1414,6 +2033,9 @@ void NetworkDataTaskSoup::cleanDownloadFiles()
+@@ -1414,6 +2039,9 @@ void NetworkDataTaskSoup::cleanDownloadFiles()
          m_downloadDestinationFile = nullptr;
      }
      if (m_downloadIntermediateFile) {
@@ -180559,7 +180597,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
          g_file_delete(m_downloadIntermediateFile.get(), nullptr, nullptr);
          m_downloadIntermediateFile = nullptr;
      }
-@@ -1472,6 +2094,34 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
+@@ -1472,6 +2100,35 @@ void NetworkDataTaskSoup::startingCallback(SoupMessage* soupMessage, NetworkData
          return;
  
      ASSERT(task->m_soupMessage.get() == soupMessage);
@@ -180587,14 +180625,15 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
 +    }
 +    task->m_mayHaveSentRequestSummit = true;
 +    // The short time an upgraded load gets is for its host to have https. A
-+    // form that is on its way is not given up: it could not be sent again.
-+    if (task->m_currentRequest.wasSchemeOptimisticallyUpgraded() && task->m_currentRequest.httpMethod() != "GET"_s)
++    // form that is on its way is not given up: it could not be sent again. Nor
++    // is the address that an https one led to, once its host has https.
++    if (task->m_currentRequest.wasSchemeOptimisticallyUpgraded() && (task->m_currentRequest.httpMethod() != "GET"_s || !task->m_firstRequest.wasSchemeOptimisticallyUpgraded()))
 +        task->stopTimeout();
 +#endif
      task->didStartRequest();
  }
  
-@@ -1495,6 +2145,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
+@@ -1495,6 +2152,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
  void NetworkDataTaskSoup::protocolUpgradedViaHSTS(SoupMessage* soupMessage)
  {
      m_response = ResourceResponse::syntheticRedirectResponse(m_currentRequest.url(), soupURIToURL(soup_message_get_uri(soupMessage)));
@@ -180605,7 +180644,7 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..3a5410ac3b7cff5da031631cd9965b05
      continueHTTPRedirection();
  }
  
-@@ -1543,6 +2197,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +2204,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
