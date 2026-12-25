@@ -179927,7 +179927,7 @@ index fe9cafd6daad096b5e4b5609140f9b07f813a8af..4fa91563b498b50f526530e10dae56da
      void openDatabase(WebCore::IDBServer::IDBConnectionToClient&, const WebCore::IDBOpenRequestData&);
      void openDBRequestCancelled(const WebCore::IDBOpenRequestData&);
 diff --git a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
-index dca9250da60d348e71831029ad006ed1b4e61bf0..e1a2a508cb363bf2e01ec6caf989a510035ff79c 100644
+index dca9250da60d348e71831029ad006ed1b4e61bf0..b0bbcb68f5617389599c0fb05c7c90a9f0f5156a 100644
 --- a/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 +++ b/Source/WebKit/NetworkProcess/storage/NetworkStorageManager.cpp
 @@ -25,6 +25,12 @@
@@ -179960,7 +179960,20 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..e1a2a508cb363bf2e01ec6caf989a510
          if (timeBasedEvictionMode != TimeBasedEvictionMode::Disabled)
              protectedThis->performTimeBasedEviction(timeBasedEvictionMode, timeBasedEvictionThreshold, timeBasedEvictionIntervalOverride);
      });
-@@ -1571,6 +1580,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
+@@ -810,7 +819,12 @@ CheckedRef<OriginStorageManager> NetworkStorageManager::originStorageManager(con
+ 
+     CheckedRef originStorageManager = *m_originStorageManagers.ensure(origin, [&] {
+         auto originDirectory = originDirectoryPath(m_path, origin, m_salt);
++#if USE(SUMMIT)
++        // The file belongs to the origin as first party. A frame's local storage is only kept in memory.
++        auto localStoragePath = origin.topOrigin == origin.clientOrigin ? LocalStorageManager::localStorageFilePath(m_customLocalStoragePath, origin) : emptyString();
++#else
+         auto localStoragePath = LocalStorageManager::localStorageFilePath(m_customLocalStoragePath, origin);
++#endif
+         auto idbStoragePath = IDBStorageManager::idbStorageOriginDirectory(m_customIDBStoragePath, origin);
+         auto cacheStoragePath = CacheStorageManager::cacheStorageOriginDirectory(m_customCacheStoragePath, origin);
+         CacheStorageManager::copySaltFileToOriginDirectory(m_customCacheStoragePath, cacheStoragePath);
+@@ -1571,6 +1585,322 @@ void NetworkStorageManager::deleteDataForRegistrableDomains(OptionSet<WebsiteDat
      });
  }
  
@@ -180283,7 +180296,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..e1a2a508cb363bf2e01ec6caf989a510
  void NetworkStorageManager::moveData(OptionSet<WebsiteDataType> types, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&& completionHandler)
  {
      ASSERT(RunLoop::isMain());
-@@ -1633,8 +1958,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
+@@ -1633,8 +1963,13 @@ void NetworkStorageManager::suspend(CompletionHandler<void()>&& completionHandle
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -180298,7 +180311,7 @@ index dca9250da60d348e71831029ad006ed1b4e61bf0..e1a2a508cb363bf2e01ec6caf989a510
          }
      }, WTF::move(completionHandler));
  }
-@@ -1697,6 +2027,11 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
+@@ -1697,6 +2032,11 @@ void NetworkStorageManager::syncLocalStorage(CompletionHandler<void()>&& complet
          for (auto& manager : borrow(m_originStorageManagers).values()) {
              if (auto localStorageManager = manager->existingLocalStorageManager())
                  localStorageManager->syncLocalStorage();
@@ -180325,6 +180338,20 @@ index 600aac3ce7d6fc68515062ef01c9ba4da71226a8..dd3bc805b946398acdbb52817929578b
      void moveData(OptionSet<WebsiteDataType>, WebCore::SecurityOriginData&& source, WebCore::SecurityOriginData&& target, CompletionHandler<void()>&&);
      void getOriginDirectory(WebCore::ClientOrigin&&, WebsiteDataType, CompletionHandler<void(const String&)>&&);
      void suspend(CompletionHandler<void()>&&);
+diff --git a/Source/WebKit/NetworkProcess/storage/OriginStorageManager.cpp b/Source/WebKit/NetworkProcess/storage/OriginStorageManager.cpp
+index efc4f9f461010ec50e02d8d14be00280b490f59c..098ebe8d9d33b672822c082b9c95f53054b12923 100644
+--- a/Source/WebKit/NetworkProcess/storage/OriginStorageManager.cpp
++++ b/Source/WebKit/NetworkProcess/storage/OriginStorageManager.cpp
+@@ -523,7 +523,9 @@ String OriginStorageManager::StorageBucket::resolvedLocalStoragePath()
+         return m_resolvedLocalStoragePath;
+ 
+     if (m_level == UnifiedOriginStorageLevel::None) {
++#if !USE(SUMMIT)
+         ASSERT(m_customLocalStoragePath.isEmpty() == m_rootPath.isEmpty());
++#endif
+         m_resolvedLocalStoragePath = m_customLocalStoragePath;
+     } else if (!m_rootPath.isEmpty()) {
+         auto localStorageDirectory = typeStoragePath(StorageType::LocalStorage);
 diff --git a/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp b/Source/WebKit/NetworkProcess/webrtc/MDNSResponderSummit.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..0c354922db36b3c149516353596ccefb39e5cb89
