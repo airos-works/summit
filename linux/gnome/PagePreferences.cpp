@@ -1,4 +1,4 @@
-// Preferences › General › Browsing: the tools of common/PageTools.cpp (#719,
+// Preferences › Browsing › Pages: the tools of common/PageTools.cpp (#719,
 // #720, #732, #739), and the video codecs (common/VideoCodecs.h). docs/linux.md.
 #include "Preferences.h"
 
@@ -56,25 +56,30 @@ void AddVideoCodecRow(AdwPreferencesGroup* group)
 
 } // namespace
 
-void AddPageToolRows(AdwPreferencesGroup* group)
+namespace {
+// The page's tools, or what is about the look of the window and its pages.
+void AddRows(AdwPreferencesGroup* group, bool look)
 {
     using Profile = summit::Profile;
     struct Row {
         const char *title, *subtitle;
         bool& (*setting)(Profile&);
+        bool look = false;
     };
     static const Row rows[] = {
-        { "Move playing videos to Picture in Picture when leaving their tab", "Videos with sound and video calls. View › Automatic Picture in Picture on This Site has exceptions.",
+        { "Move playing videos to Picture in Picture when leaving their tab", "Videos with sound and video calls. Exceptions: Page Tools › This Site › Automatic Picture in Picture in the main menu.",
             [](Profile& profile) -> bool& { return profile.autoPictureInPicture.enabled; } },
         { "Show a Search button at selected text", nullptr, [](Profile& profile) -> bool& { return profile.selectionSearchButton; } },
         { "Hide the toolbar while scrolling down", "It comes back when you scroll up or point at the window's top edge.",
-            [](Profile& profile) -> bool& { return profile.hideToolbarWhileScrolling; } },
-        { "Dark pages", "In the dark style, sites without a dark version of their own are shown dark. View › Dark Page on This Site has exceptions.",
-            [](Profile& profile) -> bool& { return profile.darkPages.enabled; } },
+            [](Profile& profile) -> bool& { return profile.hideToolbarWhileScrolling; }, true },
+        { "Dark pages", "In the dark style, sites without a dark version of their own are shown dark. Exceptions: Page Tools › This Site › Dark Page in the main menu.",
+            [](Profile& profile) -> bool& { return profile.darkPages.enabled; }, true },
         { "Show help on videos that cannot be played", "When this computer has no codec for them.",
             [](Profile& profile) -> bool& { return profile.videoHelp; } },
     };
     for (const auto& row : rows) {
+        if (row.look != look)
+            continue;
         auto* widget = adw_switch_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(widget), row.title);
         if (row.subtitle)
@@ -87,6 +92,14 @@ void AddPageToolRows(AdwPreferencesGroup* group)
         }), const_cast<Row*>(&row));
         adw_preferences_group_add(group, widget);
     }
+}
+} // namespace
+
+void AddLookRows(AdwPreferencesGroup* group) { AddRows(group, true); }
+
+void AddPageToolRows(AdwPreferencesGroup* group)
+{
+    AddRows(group, false);
     AddVideoCodecRow(group);
 }
 

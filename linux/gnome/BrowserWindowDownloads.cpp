@@ -94,6 +94,8 @@ GtkWidget* BrowserWindow::buildDownloadsButton()
     fDownloadsButton = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fDownloadsButton), "folder-download-symbolic");
     gtk_widget_set_tooltip_text(fDownloadsButton, "Downloads");
+    // (Else its popover's buttons are in its name too.)
+    gtk_accessible_update_property(GTK_ACCESSIBLE(fDownloadsButton), GTK_ACCESSIBLE_PROPERTY_LABEL, "Downloads", -1);
 
     auto* popover = gtk_popover_new();
     auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -148,13 +150,21 @@ GtkWidget* BrowserWindow::buildDownloadsButton()
     gtk_box_append(GTK_BOX(box), footer);
     gtk_popover_set_child(GTK_POPOVER(popover), box);
     g_signal_connect(popover, "show", G_CALLBACK(+[](GtkPopover*, BrowserWindow* self) { self->fillDownloads(); }), this);
+    // Whether the pointer is over it. The controller's own answer stays yes
+    // after a row was dragged out: the popover closes under the drag.
     auto* pointer = gtk_event_controller_motion_new();
+    g_signal_connect(pointer, "enter", G_CALLBACK(+[](GtkEventController*, double, double, GObject* popover) {
+        g_object_set_data(popover, "summit-pointer", GINT_TO_POINTER(1));
+    }), popover);
+    g_signal_connect(pointer, "leave", G_CALLBACK(+[](GtkEventController*, GObject* popover) {
+        g_object_set_data(popover, "summit-pointer", nullptr);
+    }), popover);
     gtk_widget_add_controller(popover, pointer);
-    g_object_set_data(G_OBJECT(popover), "summit-pointer", pointer);
     // Opened with its button it is an ordinary one again.
     g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkPopover* popover, gpointer) {
         if (const guint away = GPOINTER_TO_UINT(g_object_steal_data(G_OBJECT(popover), "summit-away")))
             g_source_remove(away);
+        g_object_set_data(G_OBJECT(popover), "summit-pointer", nullptr);
         gtk_popover_set_autohide(popover, TRUE);
     }), nullptr);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(fDownloadsButton), popover);
@@ -183,8 +193,7 @@ void BrowserWindow::downloadStarted()
     gtk_popover_set_autohide(popover, FALSE);
     showDownloads();
     const guint away = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, 5, [](gpointer popover) -> gboolean {
-        auto* pointer = GTK_EVENT_CONTROLLER_MOTION(g_object_get_data(G_OBJECT(popover), "summit-pointer"));
-        if (gtk_event_controller_motion_contains_pointer(pointer))
+        if (g_object_get_data(G_OBJECT(popover), "summit-pointer"))
             return G_SOURCE_CONTINUE;
         g_object_set_data(G_OBJECT(popover), "summit-away", nullptr);
         // The focus stays where it was: closing gives it to the button. An
@@ -270,7 +279,9 @@ void BrowserWindow::fillDownloads()
             return;
         }
     }
-    gtk_list_box_remove_all(GTK_LIST_BOX(fDownloadsList));
+    // Row by row: gtk_list_box_remove_all() takes the status page with them.
+    while (auto* row = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fDownloadsList), 0))
+        gtk_list_box_remove(GTK_LIST_BOX(fDownloadsList), GTK_WIDGET(row));
     // The card is the rows'; without any the status page shows.
     if (downloads.items().empty())
         gtk_widget_remove_css_class(fDownloadsList, "boxed-list");
@@ -313,6 +324,9 @@ void BrowserWindow::fillDownloads()
         gtk_widget_add_css_class(status, "caption");
         gtk_box_append(GTK_BOX(text), status);
         g_object_set_data(G_OBJECT(row), "summit-status", status);
+        // For a screen reader, on the row that the arrow keys reach.
+        gtk_accessible_update_relation(GTK_ACCESSIBLE(row), GTK_ACCESSIBLE_RELATION_LABELLED_BY, title, nullptr,
+            GTK_ACCESSIBLE_RELATION_DESCRIBED_BY, status, nullptr, -1);
         gtk_box_append(GTK_BOX(line), text);
         switch (item.record.state) {
         case State::Active:

@@ -210,7 +210,7 @@ void AddSiteDefaultsGroups(AdwPreferencesPage* page)
 {
     const auto& profile = Browser::shared().profile();
     auto* group = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "All sites");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "All Sites");
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), Toggle("Block requests to send notifications",
         "Sites you allowed keep sending them", profile.blockNotificationRequests,
         [](bool on) { Browser::shared().profile().blockNotificationRequests = on; }));
@@ -223,7 +223,7 @@ void AddSiteDefaultsGroups(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 
     auto* muted = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(muted), "Muted sites");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(muted), "Muted Sites");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(muted), "Mute Site in a tab's menu turns a site's sound off in every tab.");
     g_object_set_data_full(G_OBJECT(muted), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
         delete static_cast<std::vector<GtkWidget*>*>(data);

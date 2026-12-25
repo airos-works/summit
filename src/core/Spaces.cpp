@@ -160,6 +160,17 @@ bool RemoveSpace(SpaceMap& spaces, SpaceContainers& containers, const std::strin
     return true;
 }
 
+bool RestoreSpace(SpaceMap& spaces, SpaceContainers& containers, const SpaceEntry& entry)
+{
+    if (entry.id.empty() || spaces.size() >= kMaxSpaces || spaces.contains(entry.id)) return false;
+    auto order = Order(spaces);
+    order.insert(order.begin() + std::clamp<std::ptrdiff_t>(entry.space.order, 0, std::ptrdiff_t(order.size())), entry.id);
+    spaces[entry.id] = entry.space;
+    if (entry.container) containers[entry.id] = entry.container;
+    Renumber(spaces, order);
+    return true;
+}
+
 std::string SpaceMark(const Space& space)
 {
     if (!space.icon.empty()) return space.icon;

@@ -1,4 +1,4 @@
-// Summit for KDE: Preferences › General › Translation (#952): the rules of
+// Summit for KDE: Preferences › Browsing › Translation (#952): the rules of
 // what is translated without asking or never offered, and the languages'
 // files, downloaded ahead of time or removed (common/Translation,
 // core/TranslationModels).

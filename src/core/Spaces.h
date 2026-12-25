@@ -70,6 +70,9 @@ bool MoveSpace(SpaceMap&, const std::string& id, int direction);
 // Never the last space: false. The deleted space's tabs go to the first
 // remaining space (ResolveSpace does it); its container is forgotten.
 bool RemoveSpace(SpaceMap&, SpaceContainers&, const std::string& id);
+// Undoes a deletion: the space is back at its place, with its container (0:
+// none). False when the id is taken or the list is full.
+bool RestoreSpace(SpaceMap&, SpaceContainers&, const SpaceEntry&);
 // A space's mark: its icon, else its name's first letter (UTF-8), upper case.
 std::string SpaceMark(const Space&);
 bool ValidSpaceColor(const std::string&);

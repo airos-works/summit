@@ -121,7 +121,7 @@ void Browser::startAutomation()
     // Chrome refuses its default profile and Safari asks for "Allow Remote
     // Automation"; a profile of its own (--profile) is for tests.
     if (CurrentProfileID() == summit::BrowserProfiles::kDefaultID && !fProfile.automationAllowed) {
-        fprintf(stderr, "Summit: refused remote automation of your own profile: allow it in Preferences › General › Developer, "
+        fprintf(stderr, "Summit: refused remote automation of your own profile: allow it in Preferences › Developer, "
             "or start Summit with --profile and another profile\n");
         fAutomation = false;
         return;

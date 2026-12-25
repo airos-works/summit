@@ -29,7 +29,8 @@ Front ends: air/OS, GNOME and KDE (#685).
   Colour ▸ (the nine tab group colours, or none), Container for New Tabs ▸
   (no container or one of the containers), Move Space Left / Right, and
   Delete Space. The last space cannot be deleted; a deleted space's tabs go
-  to the first space.
+  to the first space. On Linux a notice offers Undo, which brings the space
+  back at its place with its tabs.
 - **Tab menu › Move Tab to Space ▸** (Linux: **Move Tab to ▸**, with the
   windows) moves a tab to another space or a new one. A moved tab leaves its tiling (on GNOME and KDE its group too). Pinned tabs are not moved: they show by
   their container (below).

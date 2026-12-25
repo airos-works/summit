@@ -345,8 +345,7 @@ void AddFilterListRows(AdwPreferencesGroup* group)
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(lists), TRUE);
     gtk_widget_set_sensitive(lists, available);
     g_signal_connect(lists, "activated", G_CALLBACK(+[](GtkWidget* row, gpointer) {
-        if (auto* dialog = gtk_widget_get_ancestor(row, ADW_TYPE_PREFERENCES_DIALOG))
-            adw_preferences_dialog_push_subpage(ADW_PREFERENCES_DIALOG(dialog), ListsPage::make());
+        PushPreferences(row, ListsPage::make());
     }), nullptr);
     adw_preferences_group_add(group, lists);
     shown->lists = lists;

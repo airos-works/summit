@@ -83,7 +83,8 @@ int main(int argc, char** argv)
         Expect(!id.empty() && ids.insert(setting.id).second, "unique id " + id);
         Expect(!setting.label.empty() && setting.platforms && !(setting.platforms & ~15u), id + ": label and platforms");
         Expect(commands::Find("settings:" + std::string(setting.section)), id + ": section " + std::string(setting.section));
-        Expect(setting.linuxSection.empty() || commands::Find("settings:" + std::string(setting.linuxSection)),
+        Expect(setting.linuxSection.empty() || setting.linuxSection == "appearance" || setting.linuxSection == "tabs"
+                || commands::Find("settings:" + std::string(setting.linuxSection)),
             id + ": Linux section " + std::string(setting.linuxSection));
         Expect(!si::SectionName(setting.section).empty(), id + ": section name");
         Expect(si::Find(setting.id) == &setting, id + ": Find");

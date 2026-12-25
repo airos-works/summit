@@ -1,4 +1,4 @@
-// Summit for KDE: Preferences › General › Mouse: gestures drawn with the
+// Summit for KDE: Preferences › Browsing › Mouse: gestures drawn with the
 // right button and what the extra buttons do (#717, core's MouseGestures.h).
 #include "BrowserWindow.h"
 

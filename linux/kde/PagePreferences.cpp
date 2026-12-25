@@ -1,4 +1,4 @@
-// Preferences › General › Browsing: the tools of common/PageTools.cpp (#719,
+// Preferences › Browsing › Pages: the tools of common/PageTools.cpp (#719,
 // #720, #732, #739), and the video codecs (common/VideoCodecs.h). docs/linux.md.
 #include "BrowserWindow.h"
 #include "common/SpellingLanguages.h"

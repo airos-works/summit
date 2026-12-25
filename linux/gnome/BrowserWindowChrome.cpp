@@ -301,4 +301,88 @@ bool BrowserWindow::chromeKey(guint keyval, GdkModifierType state)
     return false;
 }
 
+// ---------------------------------------------------------------- narrow windows
+
+GtkWidget* BrowserWindow::headerSlot(GtkWidget* button, int gives)
+{
+    // The button hides and shows itself for its own reasons.
+    auto* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(box), button);
+    gtk_widget_set_visible(box, gtk_widget_get_visible(button));
+    fSlots.push_back({ box, button, gives });
+    g_signal_connect(button, "notify::visible", G_CALLBACK(+[](GtkWidget*, GParamSpec*, BrowserWindow* self) { self->applySlots(); }), this);
+    if (GTK_IS_MENU_BUTTON(button))
+        g_signal_connect(button, "notify::active", G_CALLBACK(+[](GtkWidget* button, GParamSpec*, BrowserWindow* self) {
+            if (!gtk_menu_button_get_active(GTK_MENU_BUTTON(button)))
+                self->hideRevealed(button);
+        }), this);
+    return box;
+}
+
+void BrowserWindow::applySlots()
+{
+    for (const auto& slot : fSlots)
+        gtk_widget_set_visible(slot.box, gtk_widget_get_visible(slot.button) && (fNarrow < slot.gives || slot.button == fRevealed));
+}
+
+void BrowserWindow::setNarrow(int narrow)
+{
+    if (fNarrow == narrow)
+        return;
+    const bool collapsed = sidebarCollapsed();
+    fNarrow = narrow;
+    applySlots();
+    extensionActionsChanged();
+    gtk_editable_set_width_chars(GTK_EDITABLE(fAddress), narrow > 1 ? 3 : 8);
+    if (sidebarCollapsed() != collapsed && Browser::shared().profile().verticalTabs)
+        windowChromeChanged();
+}
+
+bool BrowserWindow::sidebarCollapsed() const
+{
+    return Browser::shared().profile().verticalTabsCollapsed || fNarrow > 1;
+}
+
+void BrowserWindow::addBreakpoints()
+{
+    // What a window with breakpoints has to be told.
+    gtk_widget_set_size_request(fWindow, 320, 200);
+    // The last one that fits counts.
+    for (const auto& [condition, narrow] : { std::pair { "max-width: 760sp", 1 }, std::pair { "max-width: 540sp", 2 } }) {
+        auto* breakpoint = adw_breakpoint_new(adw_breakpoint_condition_parse(condition));
+        g_object_set_data(G_OBJECT(breakpoint), "summit-narrow", GINT_TO_POINTER(narrow));
+        g_signal_connect(breakpoint, "apply", G_CALLBACK(+[](GObject* breakpoint, BrowserWindow* self) {
+            self->setNarrow(GPOINTER_TO_INT(g_object_get_data(breakpoint, "summit-narrow")));
+        }), this);
+        g_signal_connect(breakpoint, "unapply", G_CALLBACK(+[](GObject*, BrowserWindow* self) { self->setNarrow(0); }), this);
+        adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(fWindow), breakpoint);
+    }
+}
+
+void BrowserWindow::revealSlot(GtkWidget* button, std::function<void()> show)
+{
+    auto* box = gtk_widget_get_parent(button);
+    if (!box || gtk_widget_get_visible(box))
+        return show();
+    fRevealed = button;
+    applySlots();
+    // At the second frame the button has its place, for the menu to point to.
+    struct Wait { std::function<void()> show; int frames = 0; };
+    gtk_widget_add_tick_callback(fWindow, [](GtkWidget*, GdkFrameClock*, gpointer data) -> gboolean {
+        auto* wait = static_cast<Wait*>(data);
+        if (++wait->frames < 2)
+            return G_SOURCE_CONTINUE;
+        wait->show();
+        return G_SOURCE_REMOVE;
+    }, new Wait { std::move(show) }, [](gpointer data) { delete static_cast<Wait*>(data); });
+}
+
+void BrowserWindow::hideRevealed(GtkWidget* button)
+{
+    if (fRevealed != button)
+        return;
+    fRevealed = nullptr;
+    applySlots();
+}
+
 } // namespace summit::gnome

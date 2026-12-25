@@ -353,7 +353,7 @@ void BrowserWindow::addSearchEngine()
             return;
         }
         auto* dialog = adw_alert_dialog_new("Add Search Engine", "This page offers several.");
-        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel");
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel");
         for (size_t i = 0; i < links.size(); ++i) {
             // A response's label is a mnemonic: a "_" of the title's is two.
             std::string label;

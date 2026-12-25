@@ -397,8 +397,22 @@ summit::PageTweak Look::tweak(const std::string& host) const
 bool Look::changeTweak(Tab& tab, const std::function<void(summit::PageTweak&)>& change)
 {
     const std::string host = summit::PageTweakHost(tab.url());
-    if (host.empty() || tab.unrecorded())
-        return false;
+    return !host.empty() && !tab.unrecorded() && changeTweak(host, change);
+}
+
+void Look::resetTweak(Tab& tab)
+{
+    const std::string host = summit::PageTweakHost(tab.url());
+    const auto before = tweak(host);
+    if (before.Empty() || !changeTweak(tab, [](summit::PageTweak& tweak) { tweak = { }; }) || !tab.window().delegate())
+        return;
+    tab.window().delegate()->offerUndo("Reset the page tweaks of " + host, [this, host, before] {
+        changeTweak(host, [&](summit::PageTweak& tweak) { tweak = before; });
+    });
+}
+
+bool Look::changeTweak(const std::string& host, const std::function<void(summit::PageTweak&)>& change)
+{
     auto& tweaks = fBrowser.profile().pageTweaks;
     summit::PageTweak changed = tweak(host);
     const summit::PageTweak before = changed;

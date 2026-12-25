@@ -368,7 +368,7 @@ GtkWidget* ShortcutsWindow()
 
 // The vertical tabs' sidebar's widths (logical pixels): collapsed, the
 // expanded one's range and default, and the edge drag that collapses or
-// expands it (as Arc's).
+// expands it.
 constexpr int kCollapsedTabWidth = 64;
 constexpr int kMinimumTabWidth = 150;
 constexpr int kMaximumTabWidth = 480;
@@ -501,6 +501,9 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, GO
         gtk_list_item_set_accessible_label(item, gtk_label_get_text(label));
     }), item, G_CONNECT_DEFAULT);
     BindExpanded(collapsed, title);
+    // Without its title the icon is in the middle of the row.
+    g_object_bind_property(title, "visible", icon, "hexpand",
+        static_cast<GBindingFlags>(G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN));
     g_object_bind_property(page, "title", title, "label", G_BINDING_SYNC_CREATE);
     g_object_bind_property(page, "tooltip", row, "tooltip-markup", G_BINDING_SYNC_CREATE);
     // An unloaded tab's title is dimmed, as its icon (updateTabPage).
@@ -534,7 +537,7 @@ GtkWidget* VerticalTab(AdwTabView* view, AdwTabPage* page, GtkListItem* item, GO
     return row;
 }
 
-// A pinned tab in the sidebar's grid (Arc's favourites): its site's icon on
+// A pinned tab in the sidebar's grid: its site's icon on
 // a rounded tile, highlighted while selected, its indicator as a badge.
 GtkWidget* PinnedTile(AdwTabView* view, AdwTabPage* page)
 {
@@ -601,6 +604,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     isPrivate = fModel->isPrivate();
     fWindow = adw_application_window_new(GTK_APPLICATION(application));
     setFrame(fModel->frame());
+    addBreakpoints();
     gtk_window_set_title(GTK_WINDOW(fWindow), "Summit");
     gtk_window_set_icon_name(GTK_WINDOW(fWindow), "works.airos.Summit");
     {
@@ -796,7 +800,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         gtk_widget_add_controller(button, GTK_EVENT_CONTROLLER(hold));
     }
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fBack);
-    adw_header_bar_pack_start(ADW_HEADER_BAR(header), fForward);
+    adw_header_bar_pack_start(ADW_HEADER_BAR(header), headerSlot(fForward, 2));
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fReload);
 
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), buildShieldButton());
@@ -884,29 +888,29 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fBookmark), "win.bookmark");
     gtk_widget_add_css_class(fBookmark, "summit-bookmark");
     // Page Tweaks (#637) and what other tabs play (#646).
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildTweaksButton());
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildMediaButton());
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(buildTweaksButton(), 1));
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(buildMediaButton(), 1));
     // The VPN button (#333), left of the shield.
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), buildVpnButton());
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(buildVpnButton(), 2));
     // Reader view, shown for pages with an article.
     fReader = gtk_toggle_button_new();
     gtk_button_set_icon_name(GTK_BUTTON(fReader), "view-paged-symbolic");
     gtk_widget_set_tooltip_text(fReader, "Show Reader View");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fReader), "win.reader");
     gtk_widget_set_visible(fReader, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fReader);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fReader, 2));
     // The capture button (#439): shown while the page uses the camera,
     // microphone or screen; its menu pauses or stops each.
     // The page's feeds (#335): one opens its preview, more a menu of them.
     fFeed = gtk_button_new_from_icon_name("application-rss+xml-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fFeed), "win.feed");
     gtk_widget_set_visible(fFeed, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fFeed);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fFeed, 2));
     // A site's .onion address (Onion-Location, #556): opens it with Tor.
     fOnion = gtk_button_new_with_label(".onion");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fOnion), "win.onion-location");
     gtk_widget_set_visible(fOnion, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fOnion);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fOnion, 1));
     // An off-the-record tab (#345): the mask, whose menu names the site and
     // ends the visit (as air/OS's address-field indicator).
     fOffTheRecord = gtk_menu_button_new();
@@ -921,7 +925,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fProfileLabel = gtk_label_new(nullptr);
     gtk_widget_set_margin_start(fProfileLabel, 6);
     gtk_widget_set_visible(fProfileLabel, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fProfileLabel);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fProfileLabel, 1));
     if (fModel->isTor()) {
         auto* badge = gtk_label_new("Tor");
         gtk_widget_add_css_class(badge, "summit-tor-badge");
@@ -947,7 +951,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
             ? "translate-symbolic" : "preferences-desktop-locale-symbolic");
     gtk_actionable_set_action_name(GTK_ACTIONABLE(fTranslate), "win.translate-menu");
     gtk_widget_set_visible(fTranslate, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fTranslate);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fTranslate, 2));
     fCapture = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fCapture), "camera-web-symbolic");
     gtk_widget_set_visible(fCapture, FALSE);
@@ -957,14 +961,20 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionButtons);
     fActionMenuButton = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fActionMenuButton), "view-more-symbolic");
-    gtk_widget_set_tooltip_text(fActionMenuButton, "Extension actions");
+    gtk_widget_set_tooltip_text(fActionMenuButton, "Extension Actions");
     auto* actionPanel = gtk_popover_new();
     fMenuActions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_popover_set_child(GTK_POPOVER(actionPanel), fMenuActions);
+    // It scrolls where it is too long: a popover with no room does not open.
+    auto* actionScroll = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(actionScroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_propagate_natural_width(GTK_SCROLLED_WINDOW(actionScroll), TRUE);
+    gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(actionScroll), TRUE);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(actionScroll), fMenuActions);
+    gtk_popover_set_child(GTK_POPOVER(actionPanel), actionScroll);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(fActionMenuButton), actionPanel);
     adw_header_bar_pack_end(ADW_HEADER_BAR(header), fActionMenuButton);
     gtk_widget_set_visible(fActionMenuButton, FALSE);
-    adw_header_bar_pack_end(ADW_HEADER_BAR(header), fBookmark);
+    adw_header_bar_pack_end(ADW_HEADER_BAR(header), headerSlot(fBookmark, 2));
 
     fTabView = GTK_WIDGET(adw_tab_view_new());
     fTabBar = GTK_WIDGET(adw_tab_bar_new());
@@ -1332,7 +1342,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     gtk_paned_set_shrink_start_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_shrink_end_child(GTK_PANED(fSidebarPaned), FALSE);
     gtk_paned_set_position(GTK_PANED(fSidebarPaned), 300);
-    // The vertical tabs' sidebar (Arc's layout), from top to bottom: a fixed
+    // The vertical tabs' sidebar, from top to bottom: a fixed
     // header (the sidebar toggle; New Tab, the extensions' tab-strip actions
     // and List All Tabs at its end), then, scrolling together, the pinned
     // tabs' tiles, the bookmarks bar's items, a divider and the other tabs.
@@ -2228,6 +2238,12 @@ void BrowserWindow::installActions()
             if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
                 browser().openInBrowser(tab->url());
         } },
+        { "vpn", [](BrowserWindow* self, GVariant*) {
+            if (gtk_widget_get_visible(self->fVpn))
+                self->withChrome([self] {
+                    self->revealSlot(self->fVpn, [self] { gtk_menu_button_popup(GTK_MENU_BUTTON(self->fVpn)); });
+                });
+        } },
         { "onion-location", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
                 browser().openOnionLocation(*tab);
@@ -2262,14 +2278,15 @@ void BrowserWindow::installActions()
             GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
             g_object_unref(menu);
             gtk_widget_set_parent(popover, self->fFeed);
-            g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+            g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, BrowserWindow* self) {
+                self->hideRevealed(self->fFeed);
                 // After the item's action ran.
                 g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
                     gtk_widget_unparent(GTK_WIDGET(data));
                     return G_SOURCE_REMOVE;
                 }, g_object_ref(popover), g_object_unref);
-            }), nullptr);
-            gtk_popover_popup(GTK_POPOVER(popover));
+            }), self);
+            self->revealSlot(self->fFeed, [popover] { gtk_popover_popup(GTK_POPOVER(popover)); });
         } },
         { "feed-open", [](BrowserWindow* self, GVariant* parameter) {
             std::string url = g_variant_get_string(parameter, nullptr);
@@ -2400,8 +2417,10 @@ void BrowserWindow::installActions()
         } },
         { "copy-clean-link", [](BrowserWindow* self, GVariant*) {
             // The page's address without its tracking parameters (#324).
-            if (auto* tab = self->selectedTab(); tab && !tab->url().empty())
+            if (auto* tab = self->selectedTab(); tab && !tab->url().empty()) {
                 gdk_clipboard_set_text(gtk_widget_get_clipboard(self->fWindow), browser().protections().cleanForSharing(tab->url()).c_str());
+                self->toast("Copied a clean link to the page");
+            }
         } },
         // Copy Address, Copy as Markdown and Copy Link with Highlight (#644).
         { "copy-address", [](BrowserWindow* self, GVariant*) {
@@ -2854,6 +2873,17 @@ void BrowserWindow::offerUndoClose(const std::string& text)
     adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
 }
 
+void BrowserWindow::offerUndo(const std::string& text, std::function<void()> undo)
+{
+    auto* toast = adw_toast_new(text.c_str());
+    adw_toast_set_button_label(toast, "Undo");
+    adw_toast_set_timeout(toast, 8);
+    adw_toast_set_use_markup(toast, FALSE);
+    g_signal_connect_data(toast, "button-clicked", G_CALLBACK(+[](AdwToast*, std::function<void()>* undo) { (*undo)(); }),
+        new std::function<void()>(std::move(undo)), +[](gpointer undo, GClosure*) { delete static_cast<std::function<void()>*>(undo); }, G_CONNECT_DEFAULT);
+    adw_toast_overlay_add_toast(ADW_TOAST_OVERLAY(g_object_get_data(G_OBJECT(fWindow), "summit-toasts")), toast);
+}
+
 void BrowserWindow::showLinkPreview(Tab& preview)
 {
     // Over the page area: a dimmed scrim (a click on it closes the preview)
@@ -2976,7 +3006,7 @@ void BrowserWindow::editPin(uint64_t id)
         if (GTK_IS_LABEL(child))
             gtk_label_set_xalign(GTK_LABEL(child), 0);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), box);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -3557,7 +3587,7 @@ void BrowserWindow::profilesChanged()
         g_autofree char* markup = g_strdup_printf("<span background=\"%s\" foreground=\"%s\" weight=\"bold\">  %s  </span>", color,
             dark ? "#ffffff" : "#1e1e1e", name);
         gtk_label_set_markup(GTK_LABEL(fProfileLabel), markup);
-        gtk_widget_set_tooltip_text(fProfileLabel, ("This window is the profile " + label.name + "'s (main menu › Profiles)").c_str());
+        gtk_widget_set_tooltip_text(fProfileLabel, ("This window is the profile " + label.name + "'s (main menu › More Tools › Profiles)").c_str());
     }
     if (!fProfilesMenu)
         return;
@@ -3697,13 +3727,14 @@ void BrowserWindow::showTranslateMenu()
     GtkWidget* popover = gtk_popover_menu_new_from_model_full(G_MENU_MODEL(menu), GTK_POPOVER_MENU_NESTED);
     g_object_unref(menu);
     gtk_widget_set_parent(popover, fTranslate);
-    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, gpointer) {
+    g_signal_connect(popover, "closed", G_CALLBACK(+[](GtkWidget* popover, BrowserWindow* self) {
+        self->hideRevealed(self->fTranslate);
         g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer data) -> gboolean {
             gtk_widget_unparent(GTK_WIDGET(data));
             return G_SOURCE_REMOVE;
         }, g_object_ref(popover), g_object_unref);
-    }), nullptr);
-    gtk_popover_popup(GTK_POPOVER(popover));
+    }), this);
+    revealSlot(fTranslate, [popover] { gtk_popover_popup(GTK_POPOVER(popover)); });
 }
 
 void BrowserWindow::updateToolbar()
@@ -4760,8 +4791,8 @@ void BrowserWindow::tabPanePositionChanged()
         fSettingTabWidth = false;
     };
     fTabWidthDragged = true;
-    if (browser().profile().verticalTabsCollapsed) {
-        if (position > kCollapseTabWidth) {
+    if (sidebarCollapsed()) {
+        if (position > kCollapseTabWidth && fNarrow < 2) {
             // Wider than the threshold: expanded, following the pointer.
             fExpandedTabWidth = std::clamp(position, kMinimumTabWidth, kMaximumTabWidth);
             browser().setVerticalTabsCollapsed(false);
@@ -4783,7 +4814,7 @@ void BrowserWindow::tabPaneDragEnded()
         return;
     fTabWidthDragged = false;
     // The expanded width is remembered when the drag ends.
-    if (!browser().profile().verticalTabsCollapsed)
+    if (!sidebarCollapsed())
         browser().setVerticalTabsWidth(fExpandedTabWidth);
 }
 
@@ -4816,13 +4847,15 @@ void BrowserWindow::updateTabLayout()
         return;
     const bool shown = fModel && fModel->type() != "popup" && fModel->webApp().empty() && !fFullscreenPage;
     const bool vertical = browser().profile().verticalTabs;
-    const bool collapsed = browser().profile().verticalTabsCollapsed;
+    const bool collapsed = sidebarCollapsed();
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "vertical-tabs"))
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(vertical));
     if (auto* action = g_action_map_lookup_action(G_ACTION_MAP(fWindow), "collapse-tabs")) {
-        g_simple_action_set_enabled(G_SIMPLE_ACTION(action), vertical);
+        g_simple_action_set_enabled(G_SIMPLE_ACTION(action), vertical && fNarrow < 2);
         g_simple_action_set_state(G_SIMPLE_ACTION(action), g_variant_new_boolean(collapsed));
     }
+    // A window too narrow for the expanded sidebar has nothing to expand.
+    gtk_widget_set_visible(fCollapseTabs, fNarrow < 2);
     const char* description = collapsed ? "Expand Sidebar" : "Collapse Sidebar";
     gtk_accessible_update_property(GTK_ACCESSIBLE(fCollapseTabs), GTK_ACCESSIBLE_PROPERTY_LABEL, description, -1);
     gtk_widget_set_tooltip_text(fCollapseTabs, description);
@@ -4990,7 +5023,7 @@ void BrowserWindow::fullscreenChanged(Tab&, bool fullscreen)
 void BrowserWindow::showPermissionPrompt(PermissionPrompt& prompt)
 {
     auto* dialog = adw_alert_dialog_new(PermissionQuestion(prompt).c_str(), prompt.detail.empty() ? nullptr : prompt.detail.c_str());
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "Don't Allow", "allow", "Allow", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "deny", "_Don't Allow", "allow", "_Allow", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "allow", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "allow");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "deny");
@@ -5434,7 +5467,7 @@ bool BrowserWindow::autoFillKey(guint keyval)
 void BrowserWindow::offerToSaveAddress(const summit::desktop::AddressSaveOffer& offer)
 {
     const std::string explanation = offer.explanation.empty()
-        ? "Summit fills it into forms when you choose it in the list under a field. Preferences › Privacy › AutoFill lists what is saved."
+        ? "Summit fills it into forms when you choose it in the list under a field. Preferences › Passwords and AutoFill lists what is saved."
         : offer.explanation;
     auto* dialog = adw_alert_dialog_new(offer.heading.empty() ? "Save this address for AutoFill?" : offer.heading.c_str(),
         (offer.summary + (offer.summary.empty() ? "" : "\n\n") + explanation).c_str());
@@ -5484,16 +5517,16 @@ bool BrowserWindow::showScriptDialog(Tab& tab, WebKitScriptDialog* scriptDialog)
     auto* dialog = adw_alert_dialog_new(heading.c_str(), message);
     switch (type) {
     case WEBKIT_SCRIPT_DIALOG_ALERT:
-        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "OK");
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "_OK");
         adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "ok");
         break;
     case WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM:
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Stay", "ok", "Leave", nullptr);
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Stay", "ok", "_Leave", nullptr);
         adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "ok", ADW_RESPONSE_DESTRUCTIVE);
         adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
         break;
     default:
-        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "ok", "OK", nullptr);
+        adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "ok", "_OK", nullptr);
         adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "ok", ADW_RESPONSE_SUGGESTED);
         adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
         break;
@@ -6007,7 +6040,7 @@ bool BrowserWindow::authenticate(Tab& tab, WebKitAuthenticationRequest* request)
     for (const auto& line : summit::httpsignin::Lines(asked))
         text += (text.empty() ? "" : "\n\n") + line;
     auto* dialog = adw_alert_dialog_new(summit::httpsignin::Heading(asked).c_str(), text.empty() ? nullptr : text.c_str());
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "sign-in", "Sign In", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "sign-in", "_Sign In", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "sign-in", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "sign-in");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -6330,6 +6363,14 @@ void BrowserWindow::fillMainMenus()
 {
     updateZoomRow();
     fillSpacesMenu();
+    g_menu_remove_all(fPageOffersMenu);
+    if (gtk_widget_get_visible(fFeed))
+        g_menu_append(fPageOffersMenu, "Feeds of This Page…", "win.feed");
+    if (gtk_widget_get_visible(fOnion))
+        g_menu_append(fPageOffersMenu, "Open .onion Address", "win.onion-location");
+    g_menu_remove_all(fVpnMenu);
+    if (gtk_widget_get_visible(fVpn))
+        g_menu_append(fVpnMenu, "VPN…", "win.vpn");
     if (fSendPageMenu) {
         g_menu_remove_all(fSendPageMenu);
         if (auto* tab = selectedTab(); tab && !tab->unrecorded())
@@ -6372,6 +6413,7 @@ void BrowserWindow::fillMainMenus()
         const auto* bar = browser().profile().bookmarks.Find(summit::kBookmarksBarFolder);
         const auto* other = browser().profile().bookmarks.Find(summit::kOtherBookmarksFolder);
         auto* folders = g_menu_new();
+        g_menu_append_submenu(folders, "Reading List and Feeds", G_MENU_MODEL(fReadingMenu));
         if (bar && !bar->children.empty()) {
             auto* sub = BookmarkFolderMenu(*bar, budget);
             g_menu_append_submenu(folders, "Bookmarks Bar", G_MENU_MODEL(sub));
@@ -6464,7 +6506,7 @@ void BrowserWindow::updateBookmarksBar()
         gtk_box_remove(GTK_BOX(fSidebarBookmarks), child);
     gtk_widget_set_visible(fSidebarBookmarks, sidebarShown && !bar.children.empty());
     if (sidebarShown) {
-        const bool collapsed = browser().profile().verticalTabsCollapsed;
+        const bool collapsed = sidebarCollapsed();
         for (const auto& item : bar.children)
             if (auto* row = sidebarBookmark(item, collapsed))
                 gtk_box_append(GTK_BOX(fSidebarBookmarks), row);
@@ -6922,7 +6964,7 @@ void BrowserWindow::editBookmark(int64_t id, bool added)
     gtk_widget_add_css_class(scrolled, "card");
     add("Description", scrolled);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), grid);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -6986,7 +7028,7 @@ void BrowserWindow::nameGroup(int64_t id)
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Group name");
     NameField(entry, "Group name");
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");

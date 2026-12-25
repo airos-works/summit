@@ -135,9 +135,18 @@ GtkWidget* NewCard(const MediaCard& card)
     gtk_widget_set_margin_top(top, 6);
     gtk_widget_set_margin_start(top, 6);
     gtk_widget_set_margin_end(top, 4);
+    // The picture and the titles show the tab.
+    auto* show = gtk_button_new();
+    gtk_widget_add_css_class(show, "flat");
+    gtk_widget_set_hexpand(show, TRUE);
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(show), "win.media-card");
+    gtk_actionable_set_action_target(GTK_ACTIONABLE(show), "s", (std::to_string(card.tab) + ":show").c_str());
+    auto* what = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_button_set_child(GTK_BUTTON(show), what);
+    gtk_box_append(GTK_BOX(top), show);
     auto* art = gtk_image_new();
     gtk_image_set_pixel_size(GTK_IMAGE(art), 40);
-    gtk_box_append(GTK_BOX(top), art);
+    gtk_box_append(GTK_BOX(what), art);
     auto* labels = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_hexpand(labels, TRUE);
     gtk_widget_set_valign(labels, GTK_ALIGN_CENTER);
@@ -152,24 +161,9 @@ GtkWidget* NewCard(const MediaCard& card)
     gtk_widget_add_css_class(artist, "dim-label");
     gtk_box_append(GTK_BOX(labels), title);
     gtk_box_append(GTK_BOX(labels), artist);
-    gtk_box_append(GTK_BOX(top), labels);
+    gtk_box_append(GTK_BOX(what), labels);
     if (!card.call)
         gtk_box_append(GTK_BOX(top), CardButton("window-close-symbolic", "Hide", card.tab, "close"));
-    // A click on the picture or the titles shows the tab.
-    auto* click = gtk_gesture_click_new();
-    g_object_set_data_full(G_OBJECT(click), "summit-target", g_strdup((std::to_string(card.tab) + ":show").c_str()), g_free);
-    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* gesture, int, double, double, gpointer) {
-        auto* target = static_cast<const char*>(g_object_get_data(G_OBJECT(gesture), "summit-target"));
-        gtk_widget_activate_action(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)), "win.media-card", "s", target);
-    }), nullptr);
-    gtk_widget_add_controller(art, GTK_EVENT_CONTROLLER(click));
-    click = gtk_gesture_click_new();
-    g_object_set_data_full(G_OBJECT(click), "summit-target", g_strdup((std::to_string(card.tab) + ":show").c_str()), g_free);
-    g_signal_connect(click, "released", G_CALLBACK(+[](GtkGestureClick* gesture, int, double, double, gpointer) {
-        auto* target = static_cast<const char*>(g_object_get_data(G_OBJECT(gesture), "summit-target"));
-        gtk_widget_activate_action(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture)), "win.media-card", "s", target);
-    }), nullptr);
-    gtk_widget_add_controller(labels, GTK_EVENT_CONTROLLER(click));
     gtk_box_append(GTK_BOX(widget), top);
     g_object_set_data(G_OBJECT(widget), "title", title);
     g_object_set_data(G_OBJECT(widget), "artist", artist);
@@ -226,7 +220,9 @@ void BrowserWindow::installLookActions()
     auto* tweaks = g_simple_action_new("page-tweaks", nullptr);
     g_signal_connect(tweaks, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant*, BrowserWindow* self) {
         if (self->fTweaks && gtk_widget_get_visible(self->fTweaks))
-            self->withChrome([self] { gtk_menu_button_popup(GTK_MENU_BUTTON(self->fTweaks)); });
+            self->withChrome([self] {
+                self->revealSlot(self->fTweaks, [self] { gtk_menu_button_popup(GTK_MENU_BUTTON(self->fTweaks)); });
+            });
     }), this);
     g_action_map_add_action(G_ACTION_MAP(fWindow), G_ACTION(tweaks));
     g_object_unref(tweaks);
@@ -248,7 +244,7 @@ GtkWidget* BrowserWindow::buildTweaksButton()
     installLookActions();
     fTweaks = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(fTweaks), "applications-graphics-symbolic");
-    gtk_widget_set_tooltip_text(fTweaks, "Page Tweaks: this site's look");
+    gtk_widget_set_tooltip_text(fTweaks, "Page Tweaks");
     gtk_menu_button_set_create_popup_func(GTK_MENU_BUTTON(fTweaks), [](GtkMenuButton* button, gpointer data) {
         auto* self = static_cast<BrowserWindow*>(data);
         gtk_menu_button_set_popover(button, self->buildTweaksPanel());
@@ -406,7 +402,7 @@ GtkWidget* BrowserWindow::buildTweaksPanel()
     gtk_widget_set_sensitive(reset, saved);
     g_signal_connect(reset, "clicked", G_CALLBACK(+[](GtkButton* button, BrowserWindow* self) {
         if (Tab* tab = self->fModel ? self->fModel->find(self->fTweaksTab) : nullptr)
-            browser().look().changeTweak(*tab, [](summit::PageTweak& tweak) { tweak = { }; });
+            browser().look().resetTweak(*tab);
         // The panel shows the defaults when it opens again.
         if (auto* popover = gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_POPOVER))
             gtk_popover_popdown(GTK_POPOVER(popover));
@@ -557,7 +553,7 @@ void BrowserWindow::showMediaControls()
 {
     mediaCardsChanged();
     if (fMediaButton && gtk_widget_get_visible(fMediaButton))
-        gtk_menu_button_popup(GTK_MENU_BUTTON(fMediaButton));
+        revealSlot(fMediaButton, [this] { gtk_menu_button_popup(GTK_MENU_BUTTON(fMediaButton)); });
     else if (!fMediaCards || !gtk_widget_get_visible(fMediaCards) || !gtk_widget_child_focus(fMediaCards, GTK_DIR_TAB_FORWARD))
         toast("Nothing is playing in this window's tabs.");
 }
@@ -567,8 +563,7 @@ void BrowserWindow::mediaCardsChanged()
     if (!fModel || !fMediaCards)
         return;
     auto cards = browser().look().mediaCards(*fModel);
-    const auto& profile = browser().profile();
-    const bool sidebar = profile.verticalTabs && !profile.verticalTabsCollapsed && fTabSidebar && gtk_widget_get_visible(fTabSidebar);
+    const bool sidebar = browser().profile().verticalTabs && !sidebarCollapsed() && fTabSidebar && gtk_widget_get_visible(fTabSidebar);
     gtk_widget_set_visible(fMediaCards, sidebar && !cards.empty());
     if (fMediaButton) {
         gtk_widget_set_visible(fMediaButton, !sidebar && !cards.empty() && !fFullscreenPage);

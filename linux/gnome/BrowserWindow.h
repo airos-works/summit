@@ -121,6 +121,7 @@ public:
     void notice(const std::string&) override;
     void searchSuggestionsArrived(const std::vector<summit::Suggestion>&) override;
     void actionNotice(const std::string&, std::vector<summit::desktop::WindowDelegate::NoticeAction>) override;
+    void offerUndo(const std::string&, std::function<void()> undo) override;
     void offerUndoClose(const std::string&) override;
     void showLinkPreview(summit::desktop::Tab&) override;
     void closeLinkPreview(summit::desktop::Tab&) override;
@@ -317,6 +318,9 @@ private:
     void showDeviceTabs();
     GMenu* fSendTabMenu = nullptr;
     GMenu* fSendPageMenu = nullptr;
+    // What a narrow window's header bar has no room for: the page's feeds and
+    // .onion address, and the VPN's menu.
+    GMenu *fPageOffersMenu = nullptr, *fVpnMenu = nullptr;
     // Searching one site and a page's own engine (#721, SearchEngines.cpp).
     GtkWidget* buildSiteChip();
     void showSiteSearch();
@@ -441,7 +445,7 @@ private:
     GMenu* fTileWithSection = nullptr; // the tab menu's Tile with ▸, while there are other tabs
     GMenu* fGroupMenu = nullptr; // the tab menu's Add Tab to Group ▸
     GMenu* fBookmarksMenu = nullptr; // the main menu's Bookmarks ▸, filled as it opens
-    GMenu* fReadingMenu = nullptr; // the main menu's Reading List ▸, filled as it opens
+    GMenu* fReadingMenu = nullptr; // in Bookmarks ▸, filled as it opens
     GMenu* fContainersMenu = nullptr; // the main menu's New Container Tab ▸ (#528)
     GMenu* fSidebarMenu = nullptr; // the main menu's Sidebar ▸ (#389), filled as it opens
     // The extension sidebar beside the pages (#389): the paned, the sidebar's
@@ -476,7 +480,7 @@ private:
     GtkWidget* fTitleBar = nullptr; // GtkWindowHandle: controls, tabs, controls
     GtkWidget* fToolbar = nullptr; // AdwHeaderBar: back, address, menu
     GtkWidget* fNewTabButton = nullptr; // first in fTabActions
-    // The vertical-tab sidebar (Arc's layout): a fixed header (the sidebar
+    // The vertical-tab sidebar: a fixed header (the sidebar
     // toggle, New Tab and the extensions' tab-strip actions, List All Tabs),
     // then, scrolling together, the pinned tabs as a grid of icon tiles, the
     // bookmarks bar's items (when the bar is on) and the other tabs' list.
@@ -591,6 +595,23 @@ private:
     GtkWidget* fBookmarkActions = nullptr;
     GtkWidget* fMenuActions = nullptr;
     GtkWidget* fActionMenuButton = nullptr;
+    // The header bar in a narrow window (BrowserWindowChrome.cpp): buttons for
+    // what the main menu has too give way, those with 1 before those with 2,
+    // and the extensions' icons go into their menu.
+    struct Slot { GtkWidget *box, *button; int gives; };
+    std::vector<Slot> fSlots;
+    int fNarrow = 0;
+    GtkWidget* fRevealed = nullptr;
+    GtkWidget* headerSlot(GtkWidget* button, int gives);
+    void applySlots();
+    void setNarrow(int narrow);
+    // The vertical tabs' sidebar as icons only: set so, or for want of room.
+    bool sidebarCollapsed() const;
+    void addBreakpoints();
+    // Runs show once the button is there, to open its menu; hideRevealed when
+    // that closed.
+    void revealSlot(GtkWidget* button, std::function<void()> show);
+    void hideRevealed(GtkWidget* button);
     GtkWidget* fActionButtons = nullptr; // GtkBox: the extensions' actions
     GtkWidget* fPopup = nullptr; // GtkPopover: an action's popup
     GtkWidget* fPopupFocus = nullptr; // weak: what had the keys before it
@@ -626,7 +647,7 @@ std::string_view CommandAction(std::string_view id);
 // application's accelerators (the defaults, main.cpp's, where the user
 // changed nothing), and the page.
 void ApplyShortcuts(GtkApplication*);
-void AddShortcutsPage(AdwPreferencesDialog*);
+void AddShortcutsPage(AdwDialog*);
 // Its group of the extensions' commands (#952, ExtensionKeys.cpp), and a key
 // press as such a command's keys.
 void AddExtensionKeys(AdwPreferencesPage*);

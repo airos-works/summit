@@ -20,7 +20,7 @@ Summit's own.
 
 **Reset Site** removes all of the site's tweaks (hidden elements stay: they
 are My filters' rules). On air/OS the button then says **Undo Reset** until the
-next change or until the panel closes.
+next change or until the panel closes; on Linux a notice offers Undo.
 
 ## Which pages
 

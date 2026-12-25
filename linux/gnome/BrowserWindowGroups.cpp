@@ -123,7 +123,6 @@ void Style()
     g_object_unref(provider);
 }
 
-bool Collapsed() { return browser().profile().verticalTabsCollapsed; }
 
 } // namespace
 
@@ -136,6 +135,9 @@ GtkWidget* BrowserWindow::sidebarRow(AdwTabPage* page, GtkWidget* tab)
     auto* row = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     auto* headers = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(tab, "summit-tab-part");
+    // The tab fills its row, which is higher than an icon; the list doesn't grow with it.
+    gtk_widget_set_vexpand(tab, TRUE);
+    gtk_widget_set_vexpand(row, FALSE);
     gtk_box_append(GTK_BOX(row), headers);
     gtk_box_append(GTK_BOX(row), tab);
     g_object_set_data(G_OBJECT(row), kHeaders, headers);
@@ -287,7 +289,7 @@ void BrowserWindow::fillSidebarRow(GtkWidget* row)
     const auto found = tab ? fSidebarRows.find(tab->id()) : fSidebarRows.end();
     static const summit::desktop::Window::SidebarRow plain;
     const auto& info = found == fSidebarRows.end() ? plain : found->second;
-    const bool narrow = Collapsed();
+    const bool narrow = sidebarCollapsed();
     gtk_widget_set_margin_start(part, narrow ? 0 : info.depth * kIndent);
     gtk_widget_set_visible(part, info.shown);
     // The same headers are kept: one of them may have the keyboard.
@@ -505,7 +507,7 @@ void BrowserWindow::nameFolder(int64_t id)
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "Folder name");
     gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, "Folder name", -1);
     adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), entry);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "save", "Save", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "save", "_Save", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "save", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "save");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");

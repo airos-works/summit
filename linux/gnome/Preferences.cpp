@@ -1020,7 +1020,7 @@ void AddPasswordsGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 
     auto* list = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(list), "Saved passwords");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(list), "Saved Passwords");
     g_object_set_data_full(G_OBJECT(list), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
         delete static_cast<std::vector<GtkWidget*>*>(data);
     });
@@ -1254,7 +1254,7 @@ void FillProfiles(AdwPreferencesGroup* group)
                     "Its history, bookmarks, cookies, website data, extensions and settings go to the Trash.", "_Delete", [group, id] {
                     auto error = Browser::shared().deleteProfile(id);
                     if (!error.empty()) {
-                        auto* failed = adw_alert_dialog_new("The profile was not deleted", error.c_str());
+                        auto* failed = adw_alert_dialog_new("Profile Not Deleted", error.c_str());
                         adw_alert_dialog_add_response(ADW_ALERT_DIALOG(failed), "close", "_Close");
                         adw_dialog_present(ADW_DIALOG(failed), GTK_WIDGET(group));
                     }
@@ -1631,15 +1631,15 @@ void AddDeveloperPreferences(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(mcp));
 }
 
-void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
+void AddSitePermissionsPage(AdwDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(page), "Site Permissions");
     adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(page), "sites");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "dialog-password-symbolic");
+    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "camera-web-symbolic");
     AddSiteDefaultsGroups(ADW_PREFERENCES_PAGE(page));
     auto* group = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Saved answers");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Saved Answers");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
         "What sites may use without asking again, or may not ask for. Screen sharing and clipboard reading are never remembered.");
     g_object_set_data_full(G_OBJECT(group), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {
@@ -1658,7 +1658,7 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
 
     // Certificate exceptions (#409, #483).
     auto* certificates = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(certificates), "Accepted certificates");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(certificates), "Accepted Certificates");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(certificates),
         "Certificates you chose to trust although Summit could not verify them, such as a router's own. Each lapses a week after "
         "you accepted it. A removed certificate is refused again once Summit restarts.");
@@ -1675,7 +1675,7 @@ void AddSitePermissionsPage(AdwPreferencesDialog* dialog)
     adw_preferences_group_set_header_suffix(ADW_PREFERENCES_GROUP(certificates), removeCertificates);
     FillCertificates(ADW_PREFERENCES_GROUP(certificates));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(certificates));
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(page));
 }
 
 // Secure DNS (#484), as air/OS's Preferences › Network: Off, Automatic, a
@@ -1810,12 +1810,12 @@ void AddPrivateProxyGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, group);
 }
 
-void AddNetworkPage(AdwPreferencesDialog* dialog)
+void AddNetworkPage(AdwDialog* dialog)
 {
     auto* page = adw_preferences_page_new();
     adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(page), "Network");
     adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(page), "network");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "network-wired-symbolic");
+    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(page), "preferences-system-network-symbolic");
     auto* group = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), "Proxy");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(group),
@@ -1909,7 +1909,7 @@ void AddNetworkPage(AdwPreferencesDialog* dialog)
     AddSwitch(ADW_PREFERENCES_GROUP(vpn), "Stop loading pages when Proton VPN disconnects",
         "Until it is connected again, or you load pages without it. Tor windows go on.", &Profile::vpnNetworkLock);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(vpn));
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(page));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(page));
 }
 
 void AddUpdateCheckRow(AdwPreferencesGroup* group)
@@ -1924,7 +1924,7 @@ void ShowClearDataDialog(GtkWidget* parent)
 {
     auto* dialog = adw_alert_dialog_new("Clear History and Website Data",
         summit::desktop::kClearRangeText);
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "Cancel", "clear", "Clear", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "clear", "C_lear", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "clear", ADW_RESPONSE_DESTRUCTIVE);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -2114,7 +2114,7 @@ void AddSinceLastVisitGroup(AdwPreferencesPage* page)
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));
 
     auto* pages = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(pages), "Tracked pages");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(pages), "Tracked Pages");
     adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(pages),
         "Only fingerprints of each page’s paragraphs are kept, on this computer; never the text.");
     g_object_set_data_full(G_OBJECT(pages), "summit-rows", new std::vector<GtkWidget*>, [](gpointer data) {

@@ -1,4 +1,4 @@
-// Summit for GNOME: Preferences › General › Translation (#952): the rules of
+// Summit for GNOME: Preferences › Browsing › Translation (#952): the rules of
 // what is translated without asking or never offered, and the languages'
 // files, downloaded ahead of time or removed (common/Translation,
 // core/TranslationModels).
@@ -238,8 +238,7 @@ void PageRow(AdwPreferencesGroup* group, const char* title, const char* text, Ad
     adw_action_row_add_suffix(ADW_ACTION_ROW(row), gtk_image_new_from_icon_name("go-next-symbolic"));
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
     g_signal_connect(row, "activated", G_CALLBACK(+[](GtkWidget* row, gpointer page) {
-        if (auto* dialog = gtk_widget_get_ancestor(row, ADW_TYPE_PREFERENCES_DIALOG))
-            adw_preferences_dialog_push_subpage(ADW_PREFERENCES_DIALOG(dialog), reinterpret_cast<AdwNavigationPage* (*)()>(page)());
+        PushPreferences(row, reinterpret_cast<AdwNavigationPage* (*)()>(page)());
     }), reinterpret_cast<gpointer>(page));
     adw_preferences_group_add(group, row);
 }

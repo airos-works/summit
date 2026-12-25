@@ -84,6 +84,8 @@ public:
     // Changes the tab's host's tweaks; false when they are not kept (a
     // private window, an off-the-record visit, not a web page).
     bool changeTweak(Tab&, const std::function<void(summit::PageTweak&)>&);
+    // Reset Site: all of them go, which can be undone for a while.
+    void resetTweak(Tab&);
     // The text size the tab's page gets (1 for none), multiplied into its zoom.
     double textFactor(const std::string& url) const;
     // Edit Text: the page's designMode on or off (this page only).
@@ -101,6 +103,7 @@ public:
     void mediaCommand(Tab&, const std::string& command);
 
 private:
+    bool changeTweak(const std::string& host, const std::function<void(summit::PageTweak&)>&);
     struct TabState {
         // Website colours: the colour shown, and whether the page gave it.
         std::optional<uint32_t> color;

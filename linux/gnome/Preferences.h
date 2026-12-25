@@ -17,24 +17,24 @@ void AddFilterListRows(AdwPreferencesGroup*);
 void AddSiteDataRows(AdwPreferencesGroup*);
 // Translation's rules and language packs (LanguagePreferences.cpp).
 void AddTranslationRows(AdwPreferencesGroup*);
-// Preferences › General › Developer: extension developer mode (#443).
+// Preferences › Developer: extension developer mode (#443).
 void AddDeveloperPreferences(AdwPreferencesPage*);
-// Preferences › General › Web Apps: the installed apps, each removable (#75).
+// Preferences › Browsing › Web Apps: the installed apps, each removable (#75).
 void AddWebAppsGroup(AdwPreferencesPage*);
 // Preferences › General › Profiles: open or delete one (#157).
 void AddProfilesGroup(AdwPreferencesPage*);
-// Preferences › General › Translation: the language pages go to, and
+// Preferences › Browsing › Translation: the language pages go to, and
 // whether they are offered (#334).
 void AddTranslationGroup(AdwPreferencesPage*);
 // Since Last Visit (docs/since-last-visit.md).
 void AddSinceLastVisitGroup(AdwPreferencesPage*);
-// Preferences › General › Energy (#626, #640): Energy Saver's mode, unloading
+// Preferences › Browsing › Energy (#626, #640): Energy Saver's mode, unloading
 // unused tabs, sites kept awake and busy-tab warnings.
 void AddEnergyGroup(AdwPreferencesPage*);
-// Preferences › Privacy › Passwords: the saved accounts, Import, Export,
+// Preferences › Passwords and AutoFill: the saved accounts, Import, Export,
 // Check Passwords (#487, as air/OS's).
 void AddPasswordsGroup(AdwPreferencesPage*);
-// Preferences › Privacy › AutoFill: addresses and form history (#149).
+// Preferences › Passwords and AutoFill: addresses and form history (#149).
 void AddAutoFillGroup(AdwPreferencesPage*);
 // Preferences › Privacy › Tor: bridges for Tor windows (#556, #332).
 void AddTorGroup(AdwPreferencesPage*);
@@ -50,24 +50,37 @@ void AddLinksGroup(AdwPreferencesPage*);
 void AddMouseGroup(AdwPreferencesPage*);
 // The page's tools (#719, #720, #739; PagePreferences.cpp).
 void AddPageToolRows(AdwPreferencesGroup*);
+void AddLookRows(AdwPreferencesGroup*);
 // Which dictionary "Check spelling while typing" uses (#952); the row works while its switch is on.
 void AddSpellingLanguageRow(AdwPreferencesGroup*, GtkWidget* spelling);
 void AddSiteDefaultsGroups(AdwPreferencesPage*);
 void AddMemorySaverRow(AdwPreferencesGroup*);
-void AddSitePermissionsPage(AdwPreferencesDialog*);
+void AddSitePermissionsPage(AdwDialog*);
 // Preferences › Containers (#634, #635, ContainerPreferences.cpp).
-void AddContainersPage(AdwPreferencesDialog*);
-void AddSyncPage(AdwPreferencesDialog*);
-void AddNetworkPage(AdwPreferencesDialog*);
-// Search in Preferences (#727, PreferencesSearch.cpp): the header's button,
-// Ctrl+F or typing. After the pages are in.
-void AddPreferencesSearch(AdwPreferencesDialog*);
+void AddContainersPage(AdwDialog*);
+void AddSyncPage(AdwDialog*);
+void AddNetworkPage(AdwDialog*);
+// The dialog (PreferencesDialog.cpp): pages in a sidebar. A page's title, name
+// and icon are its row there; ShowPreferencesPage takes the name.
+AdwDialog* NewPreferencesDialog();
+// Closes the one WINDOW shows: asked for again, a new one takes its place.
+void ClosePreferencesDialog(GtkWindow* window);
+void AddPreferencesPage(AdwDialog*, AdwPreferencesPage*);
+bool ShowPreferencesPage(AdwDialog*, const std::string& name);
+void ShowPreferencesSidebar(AdwDialog*);
+GtkWidget* ShownPreferencesPage(AdwDialog*);
+GtkWidget* PreferencesSidebar(AdwDialog*); // an AdwToolbarView
+// Opens a page over the one that a row is on.
+void PushPreferences(GtkWidget* from, AdwNavigationPage*);
+// Search in Preferences (#727, PreferencesSearch.cpp): the field above the
+// pages, reached with Ctrl+F or by typing.
+void AddPreferencesSearch(AdwDialog*);
 // One of core/SettingsIndex's settings, in view and marked (#740).
-void ShowSetting(AdwPreferencesDialog*, const std::string& id);
+void ShowSetting(AdwDialog*, const std::string& id);
 // Ctrl+F, which is the window's: true when Preferences is open over it and
 // took it.
 bool SearchInPreferences(GtkWindow*);
-// Preferences › General (#721, #722, SearchEngines.cpp): the engine menus and
+// Preferences › Browsing (#721, #722, SearchEngines.cpp): the engine menus and
 // "Return goes to an open tab first"; returns the group of the user's own
 // engines, for the page.
 GtkWidget* AddSearchEngineRows(AdwPreferencesGroup* browsing);

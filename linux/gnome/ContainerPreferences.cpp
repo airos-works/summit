@@ -439,7 +439,7 @@ void Fill(Page* page)
 
 } // namespace
 
-void AddContainersPage(AdwPreferencesDialog* dialog)
+void AddContainersPage(AdwDialog* dialog)
 {
     InstallDotStyles();
     auto* widget = adw_preferences_page_new();
@@ -451,7 +451,7 @@ void AddContainersPage(AdwPreferencesDialog* dialog)
     g_object_set_data_full(G_OBJECT(widget), "summit-containers", page, [](gpointer data) { delete static_cast<Page*>(data); });
 
     auto* tabs = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(tabs), "New tabs");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(tabs), "New Tabs");
     page->newTabs = ADW_COMBO_ROW(adw_combo_row_new());
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(page->newTabs), "New tabs open in");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(page->newTabs), "New Tab, Ctrl+T and the New Tab button; not links, nor private windows.");
@@ -478,7 +478,7 @@ void AddContainersPage(AdwPreferencesDialog* dialog)
 
     Fill(page);
     Measure(page);
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(widget));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(widget));
 }
 
 } // namespace summit::gnome

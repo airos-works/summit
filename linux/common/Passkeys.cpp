@@ -543,7 +543,7 @@ void Passkeys::changed(Tab& tab, GVariant* message)
     std::string notice = "The site " + Shown(site);
     for (size_t i = 0; i < parts.size(); ++i)
         notice += (i ? ", " : " ") + parts[i];
-    notice += " (Preferences › Privacy › Passwords).";
+    notice += " (Preferences › Passwords and AutoFill).";
     if (!tab.unrecorded())
         g_message("Summit: %s", log::Private(notice));
     if (auto* delegate = tab.window().delegate(); delegate && tab.window().selected() == &tab)

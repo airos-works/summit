@@ -116,7 +116,7 @@ if (SUMMIT_GNOME)
     gnome/BrowserWindowAgent.cpp gnome/FirstRun.cpp gnome/Shortcuts.cpp gnome/ExtensionKeys.cpp
     gnome/PictureInPictureWindow.cpp gnome/KeepAbove.cpp gnome/Preferences.cpp gnome/SyncPreferences.cpp gnome/BrowserWindowLook.cpp gnome/BrowserWindowChrome.cpp gnome/TaskManagerWindow.cpp gnome/TileArea.cpp gnome/WebViewWidget.cpp
     gnome/BrowserWindowMenus.cpp gnome/BrowserWindowTabs.cpp gnome/BrowserWindowSpaces.cpp gnome/BrowserWindowTabCards.cpp gnome/BrowserWindowDrops.cpp gnome/StartPreferences.cpp
-    gnome/PreferencesSearch.cpp
+    gnome/PreferencesDialog.cpp gnome/PreferencesSearch.cpp
     gnome/SearchEngines.cpp gnome/FilterLists.cpp gnome/SiteDataPreferences.cpp gnome/LanguagePreferences.cpp
     gnome/DeviceTabs.cpp gnome/ImportWindow.cpp
     gnome/BrowserWindowLinks.cpp gnome/LinkPreferences.cpp gnome/MousePreferences.cpp

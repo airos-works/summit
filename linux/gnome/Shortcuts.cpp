@@ -11,6 +11,7 @@
 #include "Announce.h"
 #include "BrowserWindow.h"
 #include "ConfirmLoss.h"
+#include "Preferences.h"
 #include "common/Browser.h"
 #include "core/Commands.h"
 #include "core/Shortcuts.h"
@@ -354,7 +355,7 @@ void ApplyShortcuts(GtkApplication* application)
     }
 }
 
-void AddShortcutsPage(AdwPreferencesDialog* dialog)
+void AddShortcutsPage(AdwDialog* dialog)
 {
     auto* preferences = adw_preferences_page_new();
     adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(preferences), "shortcuts");
@@ -431,7 +432,7 @@ void AddShortcutsPage(AdwPreferencesDialog* dialog)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), footer);
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(preferences), ADW_PREFERENCES_GROUP(group));
     AddExtensionKeys(ADW_PREFERENCES_PAGE(preferences));
-    adw_preferences_dialog_add(dialog, ADW_PREFERENCES_PAGE(preferences));
+    AddPreferencesPage(dialog, ADW_PREFERENCES_PAGE(preferences));
     Refresh(page);
 }
 

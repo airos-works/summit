@@ -1,4 +1,4 @@
-// Summit for GNOME: Preferences › General › Links: where links from other
+// Summit for GNOME: Preferences › Tabs › Links: where links from other
 // applications open, the rules for links (#715, core's LinkRouting.h) with
 // their editor and Test a Link, and the addresses that are rewritten.
 #include "Preferences.h"
@@ -370,7 +370,7 @@ AdwNavigationPage* LinkRulesPage()
         editor->fillRules();
     }));
     editor->rewriteGroup = ADW_PREFERENCES_GROUP(adw_preferences_group_new());
-    adw_preferences_group_set_title(editor->rewriteGroup, "Sites to replace");
+    adw_preferences_group_set_title(editor->rewriteGroup, "Sites to Replace");
     adw_preferences_group_set_description(editor->rewriteGroup, "The rest of the address stays the same.");
     adw_preferences_group_set_header_suffix(editor->rewriteGroup, AddButton("Add Site", [editor] {
         if (editor->rules.rewrites.size() >= routing::kMaxRewrites)
@@ -415,8 +415,7 @@ void AddLinksGroup(AdwPreferencesPage* page)
     adw_action_row_add_suffix(ADW_ACTION_ROW(rules), gtk_image_new_from_icon_name("go-next-symbolic"));
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(rules), TRUE);
     Connect(rules, "activated", [rules] {
-        if (auto* dialog = gtk_widget_get_ancestor(rules, ADW_TYPE_PREFERENCES_DIALOG))
-            adw_preferences_dialog_push_subpage(ADW_PREFERENCES_DIALOG(dialog), LinkRulesPage());
+        PushPreferences(rules, LinkRulesPage());
     });
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), rules);
     adw_preferences_page_add(page, ADW_PREFERENCES_GROUP(group));

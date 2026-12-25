@@ -1901,13 +1901,12 @@ void Window::acceptSuggestion(std::string text, uint64_t tabID, std::string engi
 
 std::string_view preferencesPage(std::string_view section)
 {
-    if (section == "privacy" || section == "security" || section == "data" || section == "autofill" || section == "compatibility")
-        return "privacy";
-    if (section == "sites" || section == "links") return "sites";
-    if (section == "network") return "network";
-    if (section == "sync") return "sync";
-    if (section == "containers") return "containers";
-    if (section == "shortcuts") return "shortcuts";
+    if (section == "security" || section == "data" || section == "compatibility") return "privacy";
+    if (section == "links") return "sites";
+    if (section == "languages" || section == "since-last-visit") return "browsing";
+    for (std::string_view page : { "appearance", "tabs", "browsing", "privacy", "autofill", "sites", "containers", "network", "sync", "shortcuts",
+             "developer" })
+        if (section == page) return page;
     return "general";
 }
 
@@ -2461,7 +2460,7 @@ std::string Browser::open(WPEDisplay* display)
     fPageTools = std::make_unique<PageTools>(*this);
     if (fAutomation)
         startAutomation();
-    // Off unless Preferences › General › Debugging Tools (or SUMMIT_MCP)
+    // Off unless Preferences › Developer (or SUMMIT_MCP)
     // turns it on.
     fMcp = std::make_unique<McpService>(*this);
     fMcp->apply();
@@ -7533,7 +7532,16 @@ void Browser::loadErrorPage(Tab& tab, const std::string& html, const char* uri)
     if (!tab.fView)
         return;
     tab.fErrorPageComes = uri ? uri : "";
-    webkit_web_view_load_alternate_html(tab.fView, html.c_str(), uri, uri);
+    webkit_web_view_load_alternate_html(tab.fView, nameSettings(html).c_str(), uri, uri);
+}
+
+std::string Browser::nameSettings(std::string text) const
+{
+    constexpr std::string_view kName = "Preferences";
+    if (preferencesName != kName)
+        for (size_t at = 0; (at = text.find("Preferences ›", at)) != std::string::npos; at += preferencesName.size())
+            text.replace(at, kName.size(), preferencesName);
+    return text;
 }
 
 void Browser::showWarningPage(Tab& tab, const std::string& url, const std::string& title, const std::vector<std::string>& paragraphs,

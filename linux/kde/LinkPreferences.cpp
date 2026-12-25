@@ -1,4 +1,4 @@
-// Summit for KDE: Preferences › General › Links: where links from other
+// Summit for KDE: Preferences › Tabs › Links: where links from other
 // applications open, the rules for links (#715, core's LinkRouting.h) with
 // their editor and Test a Link, and the addresses that are rewritten.
 #include "BrowserWindow.h"

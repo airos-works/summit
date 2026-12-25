@@ -4,8 +4,8 @@
 //
 // GNOME's guidelines ask for a short main menu: what is used often is in it,
 // the rest one level down, by what it is about: the page (Print, Save and
-// Share; Page Tools), the window (View), and Summit (More Tools, Help). Every
-// item is in one place. All of it fits a screen 800 points high: a new item
+// Share; Page Tools), the window (View), and Summit (More Tools). Every item
+// is in one place. All of it fits a screen 768 points high: a new item
 // goes into a submenu.
 #include "BrowserWindow.h"
 
@@ -137,6 +137,8 @@ GtkWidget* BrowserWindow::buildMainMenu()
         auto* part = Section(history);
         Add(part, "Show History", "win.history");
         Add(part, "Home", "win.home");
+        // Its button leaves a narrow window's header bar.
+        Add(part, "Forward", "win.forward");
         part = Section(history);
         Add(part, "Reopen Closed Tab", "win.reopen-tab");
         if (!isPrivate) {
@@ -148,7 +150,9 @@ GtkWidget* BrowserWindow::buildMainMenu()
     }
     // Their commands, then the bookmarks and the unread pages (fillMainMenus).
     fBookmarksMenu = Submenu(library, "Bookmarks");
-    fReadingMenu = Submenu(library, "Reading List and Feeds");
+    // Inside Bookmarks, which is made anew each time.
+    fReadingMenu = g_menu_new();
+    g_object_set_data_full(G_OBJECT(fWindow), "summit-reading-menu", fReadingMenu, g_object_unref);
     Add(library, "Downloads", "win.downloads");
     Add(library, "Extensions", "win.extensions");
 
@@ -185,6 +189,7 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Translate Text…", "win.translate-text");
         // The page's largest video (as air/OS's View menu).
         Add(part, "Picture in Picture", "win.picture-in-picture", "largest");
+        fPageOffersMenu = Section(part);
         part = Section(tools);
         Add(part, "Start Speaking", "win.start-speaking");
         Add(part, "Stop Speaking", "win.stop-speaking");
@@ -192,7 +197,7 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(part, "Find and Replace…", "win.find-replace");
         Add(part, "Use Selection for Find", "win.find-selection");
         Add(part, "Jump to Selection", "win.jump-to-selection");
-        // As air/OS's Edit menu (also Preferences › General).
+        // As air/OS's Edit menu (also Preferences › Browsing).
         Add(part, "Check Spelling While Typing", "win.spell-checking");
         part = Section(tools, "This Site");
         Add(part, "Page Tweaks…", "win.page-tweaks");
@@ -243,31 +248,30 @@ GtkWidget* BrowserWindow::buildMainMenu()
     {
         auto* tools = Submenu(page, "More Tools");
         auto* part = Section(tools);
+        // Profiles (#157): each opens a window of its own Summit.
+        fProfilesMenu = Submenu(part, "Profiles");
         Add(part, "Open File…", "win.open-file");
         Add(part, "Import from Another Browser…", "win.import-browser");
         Add(part, "Export Bookmarks…", "win.export-bookmarks");
         part = Section(tools);
         Add(part, "Privacy Report", "win.privacy-report");
         Add(part, "Lock Private Windows", "win.lock-private-windows");
+        fVpnMenu = Section(part);
         part = Section(tools);
         Add(part, "Task Manager", "win.task-manager");
         Add(part, "View Page Source", "win.view-source");
         Add(part, "Web Inspector", "win.inspector");
         Add(part, "Responsive Design Mode", "win.responsive-design");
+        part = Section(tools);
+        Add(part, "Run Setup Again…", "win.run-setup");
+        Add(part, "Check for Updates…", "win.check-updates");
+        Add(part, "Quit", "app.quit");
     }
 
     auto* app = Section(menu);
-    // Profiles (#157): each opens a window of its own Summit.
-    fProfilesMenu = Submenu(app, "Profiles");
     Add(app, "Preferences", "app.preferences");
-    {
-        auto* help = Submenu(app, "Help");
-        Add(help, "Keyboard Shortcuts", "win.show-help-overlay");
-        Add(help, "Run Setup Again…", "win.run-setup");
-        Add(help, "Check for Updates…", "win.check-updates");
-        Add(help, "About Summit", "app.about");
-    }
-    Add(app, "Quit", "app.quit");
+    Add(app, "Keyboard Shortcuts", "win.show-help-overlay");
+    Add(app, "About Summit", "app.about");
 
     auto* button = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(button), "open-menu-symbolic");

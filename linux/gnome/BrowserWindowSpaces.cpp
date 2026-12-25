@@ -159,7 +159,9 @@ void BrowserWindow::installSpaceActions()
     });
     add("space-earlier", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().moveSpace(g_variant_get_string(id, nullptr), -1); });
     add("space-later", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().moveSpace(g_variant_get_string(id, nullptr), 1); });
-    add("space-delete", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer) { browser().removeSpace(g_variant_get_string(id, nullptr)); });
+    add("space-delete", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer self) {
+        browser().deleteSpace(*static_cast<BrowserWindow*>(self)->fModel, g_variant_get_string(id, nullptr));
+    });
     // The tab menu's Move Tab to Space ▸ (empty: a new one).
     add("tab-move-space", true, nullptr, +[](GSimpleAction*, GVariant* id, gpointer data) {
         auto* self = static_cast<BrowserWindow*>(data);
@@ -257,7 +259,7 @@ void BrowserWindow::fillSpaceFoot()
     gtk_flow_box_remove_all(GTK_FLOW_BOX(fSpaceMarks));
     if (!on)
         return;
-    const bool collapsed = browser().profile().verticalTabsCollapsed;
+    const bool collapsed = sidebarCollapsed();
     gtk_widget_set_halign(fSpaceMarks, collapsed ? GTK_ALIGN_CENTER : GTK_ALIGN_START);
     GtkWidget* refocus = nullptr;
     auto add = [&](GtkWidget* button, const std::string& key, const char* name) {
@@ -293,7 +295,7 @@ void BrowserWindow::fillSpaceFoot()
         // Switching makes the marks again, so not inside the click.
         g_signal_connect(button, "clicked", G_CALLBACK(+[](GtkWidget* button, BrowserWindow* self) {
             const std::string id = static_cast<const char*>(g_object_get_data(G_OBJECT(button), "summit-space")) + 1;
-            if (browser().profile().verticalTabsCollapsed) {
+            if (self->sidebarCollapsed()) {
                 self->showSpaceMenu(button, {}, true);
                 return;
             }
@@ -462,25 +464,24 @@ void BrowserWindow::editSpace(const std::string& id, bool fresh, uint64_t moving
 {
     const summit::Space space = fresh ? summit::Space {} : summit::ResolveSpace(browser().spaces(), id).space;
     auto* dialog = adw_alert_dialog_new(fresh ? "New Space" : "Rename Space", nullptr);
-    auto* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    auto field = [box](const char* title, const std::string& text, size_t limit, const char* hint) {
-        auto* label = gtk_label_new(title);
-        gtk_label_set_xalign(GTK_LABEL(label), 0);
-        auto* entry = gtk_entry_new();
-        gtk_editable_set_text(GTK_EDITABLE(entry), text.c_str());
-        gtk_entry_set_max_length(GTK_ENTRY(entry), static_cast<int>(limit));
-        gtk_entry_set_placeholder_text(GTK_ENTRY(entry), hint);
-        gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
-        gtk_accessible_update_property(GTK_ACCESSIBLE(entry), GTK_ACCESSIBLE_PROPERTY_LABEL, title, -1);
-        gtk_box_append(GTK_BOX(box), label);
-        gtk_box_append(GTK_BOX(box), entry);
-        return entry;
+    auto* rows = gtk_list_box_new();
+    gtk_list_box_set_selection_mode(GTK_LIST_BOX(rows), GTK_SELECTION_NONE);
+    gtk_widget_add_css_class(rows, "boxed-list");
+    auto field = [rows](const char* title, const std::string& text, int limit) {
+        auto* row = adw_entry_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
+        gtk_editable_set_text(GTK_EDITABLE(row), text.c_str());
+        adw_entry_row_set_activates_default(ADW_ENTRY_ROW(row), TRUE);
+        if (auto* delegate = gtk_editable_get_delegate(GTK_EDITABLE(row)); GTK_IS_TEXT(delegate))
+            gtk_text_set_max_length(GTK_TEXT(delegate), limit);
+        gtk_list_box_append(GTK_LIST_BOX(rows), row);
+        return row;
     };
-    auto* name = field("Name", space.name, summit::kMaxSpaceName, nullptr);
-    auto* icon = field("Icon", space.icon, summit::kMaxSpaceIcon, "An emoji or a letter or two");
+    auto* name = field("Name", space.name, summit::kMaxSpaceName);
+    auto* icon = field("Icon (an emoji or a letter or two)", space.icon, summit::kMaxSpaceIcon);
     gtk_widget_set_tooltip_text(icon, "Empty: the name's first letter");
     auto* alert = ADW_ALERT_DIALOG(dialog);
-    adw_alert_dialog_set_extra_child(alert, box);
+    adw_alert_dialog_set_extra_child(alert, rows);
     adw_alert_dialog_add_responses(alert, "cancel", "_Cancel", "done", fresh ? "C_reate" : "_Done", nullptr);
     adw_alert_dialog_set_response_appearance(alert, "done", ADW_RESPONSE_SUGGESTED);
     adw_alert_dialog_set_default_response(alert, "done");

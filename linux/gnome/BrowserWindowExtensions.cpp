@@ -348,7 +348,7 @@ void BrowserWindow::extensionActionsChanged()
             box = fBookmarkActions;
             hasBookmarkAction = true;
         }
-        else if (action.area == "menupanel") box = fMenuActions;
+        else if (action.area == "menupanel" || fNarrow) box = fMenuActions;
         auto* button = gtk_button_new();
         gtk_widget_add_css_class(button, "flat");
         gtk_widget_set_tooltip_text(button, action.title.c_str());
@@ -390,7 +390,7 @@ void BrowserWindow::extensionActionsChanged()
             std::string extension = static_cast<const char*>(g_object_get_data(G_OBJECT(button), kExtensionKey));
             for (auto& action : browser().extensions().actions(*self->fModel)) {
                 if (action.extension == extension) {
-                    if (action.area == "menupanel") gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fActionMenuButton));
+                    if (gtk_widget_get_ancestor(GTK_WIDGET(button), GTK_TYPE_POPOVER)) gtk_menu_button_popdown(GTK_MENU_BUTTON(self->fActionMenuButton));
                     browser().extensions().activate(action, *self->fModel);
                     return;
                 }

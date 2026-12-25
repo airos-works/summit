@@ -700,6 +700,8 @@ public:
         std::function<void()> run;
     };
     virtual void actionNotice(const std::string& text, std::vector<NoticeAction> actions) { notice(text); }
+    // Something was deleted at once: a message for a while with an Undo.
+    virtual void offerUndo(const std::string& text, std::function<void()> undo) { actionNotice(text, { { "Undo", std::move(undo) } }); }
     // Tabs closed together (Close Other Tabs, Close Duplicate Tabs, the
     // clean-up, ...): the message with an Undo (Window::undoClose).
     virtual void offerUndoClose(const std::string& message) { notice(message); }
@@ -1512,6 +1514,10 @@ public:
     // Whether a window can stay above other programs' (#841): in an X11
     // session. Wayland has no way to ask for it. The interface says it once.
     bool canKeepAbove = false;
+    // What the interface calls its settings: core's and common's texts say
+    // "Preferences › Privacy", which pages and notices show with this name.
+    std::string preferencesName = "Preferences";
+    std::string nameSettings(std::string text) const;
     // Preferences shows no row for this one of core's SettingsIndex here.
     bool settingHidden(std::string_view id) const { return id == "small-windows-above" && !canKeepAbove; }
     // While windowFactory runs: the window the new one must not be hidden
@@ -1667,6 +1673,8 @@ public:
     bool setSpaceContainer(const std::string& id, uint32_t container);
     bool moveSpace(const std::string& id, int direction);
     bool removeSpace(const std::string& id);
+    // Delete Space, from a window's menu: it can be undone there for a while.
+    void deleteSpace(Window&, const std::string& id);
     // After the profile's list changed (an edit, sync).
     void refreshSpaces();
     // Firefox's colour code for a container colour ("#37adff" for blue).
@@ -2955,7 +2963,7 @@ private:
     WebKitWebsitePolicies* websitePolicies(bool tor = false, const std::string& url = { }, bool unrecorded = false);
 };
 
-// Preferences › General › Energy (#626): Energy Saver's modes (Profile::
+// Preferences › Browsing › Energy (#626): Energy Saver's modes (Profile::
 // energySaver's values, as air/OS's), and "Keep these sites awake" as text
 // (sites between commas or spaces, each normalized; empty ones dropped).
 struct EnergyModeChoice {

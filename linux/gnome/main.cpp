@@ -368,8 +368,10 @@ void Startup(GApplication* application, gpointer)
             adw_about_dialog_set_version(ADW_ABOUT_DIALOG(about), SUMMIT_VERSION);
             adw_about_dialog_set_comments(ADW_ABOUT_DIALOG(about), "A fast, private web browser.");
             adw_about_dialog_set_website(ADW_ABOUT_DIALOG(about), "https://summitbrowser.works");
-            adw_about_dialog_set_license_type(ADW_ABOUT_DIALOG(about), GTK_LICENSE_CUSTOM);
-            adw_about_dialog_set_license(ADW_ABOUT_DIALOG(about), "Summit is built on WebKit (LGPL 2.1 and BSD licenses).");
+            adw_about_dialog_set_issue_url(ADW_ABOUT_DIALOG(about), "https://github.com/airos-works/summit/issues");
+            adw_about_dialog_set_license_type(ADW_ABOUT_DIALOG(about), GTK_LICENSE_MIT_X11);
+            adw_about_dialog_add_legal_section(ADW_ABOUT_DIALOG(about), "WebKit", nullptr, GTK_LICENSE_CUSTOM,
+                "Summit is built on WebKit (LGPL 2.1 and BSD licenses).");
             std::string engine = "WebKit " + std::to_string(webkit_get_major_version()) + "." + std::to_string(webkit_get_minor_version())
                 + "." + std::to_string(webkit_get_micro_version());
             adw_about_dialog_set_debug_info(ADW_ABOUT_DIALOG(about), engine.c_str());
@@ -614,24 +616,25 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
 {
     auto& browser = Browser::shared();
     auto& profile = browser.profile();
-    auto* dialog = adw_preferences_dialog_new();
-    auto* general = adw_preferences_page_new();
-    adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(general), "General");
-    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(general), "general");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(general), "preferences-system-symbolic");
+    auto* dialog = summit::gnome::NewPreferencesDialog();
+    auto addPage = [dialog](const char* name, const char* title, const char* icon) {
+        auto* page = ADW_PREFERENCES_PAGE(adw_preferences_page_new());
+        adw_preferences_page_set_name(page, name);
+        adw_preferences_page_set_title(page, title);
+        adw_preferences_page_set_icon_name(page, icon);
+        summit::gnome::AddPreferencesPage(dialog, page);
+        return page;
+    };
+    auto* general = addPage("general", "General", "preferences-system-symbolic");
+    auto* look = addPage("appearance", "Appearance", "preferences-desktop-appearance-symbolic");
+    auto* tabsPage = addPage("tabs", "Tabs", "preferences-desktop-multitasking-symbolic");
+    auto* browsing = addPage("browsing", "Browsing", "web-browser-symbolic");
+    auto* privacy = addPage("privacy", "Privacy", "preferences-system-privacy-symbolic");
+    auto* autofill = addPage("autofill", "Passwords and AutoFill", "dialog-password-symbolic");
     auto* startup = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(startup), "Starting");
 
     summit::gnome::AddStartRows(ADW_PREFERENCES_GROUP(startup));
-
-    auto* recentOrder = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(recentOrder), "Cycle through recently used tabs with Ctrl+Tab");
-    adw_switch_row_set_active(ADW_SWITCH_ROW(recentOrder), profile.recentTabOrder);
-    g_signal_connect(recentOrder, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
-        Browser::shared().profile().recentTabOrder = adw_switch_row_get_active(row);
-        Browser::shared().saveSoon();
-    }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), recentOrder);
 
     // Push messages (#148) arrive only while Summit runs.
     auto* background = adw_switch_row_new();
@@ -679,7 +682,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(startup), home);
     summit::gnome::AddUpdateCheckRow(ADW_PREFERENCES_GROUP(startup));
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(startup));
+    adw_preferences_page_add(general, ADW_PREFERENCES_GROUP(startup));
 
     // Tabs (#632, #633, #645): profile.tabPreferences, as air/OS's.
     {
@@ -712,6 +715,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
             }), reinterpret_cast<gpointer>(set));
             adw_preferences_group_add(ADW_PREFERENCES_GROUP(tabs), row);
         };
+        toggle("Cycle through recently used tabs with Ctrl+Tab", profile.recentTabOrder,
+            [](bool on) { Browser::shared().profile().recentTabOrder = on; });
         toggle("Open new tabs next to the current tab", preferences.newTabsNextToCurrent,
             [](bool on) { Browser::shared().profile().tabPreferences.newTabsNextToCurrent = on; });
         toggle("Return to the opener when closing a tab", preferences.returnToOpener,
@@ -753,15 +758,15 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
                 if (index < std::size(choices))
                     Browser::shared().profile().tabPreferences.linkPreviewClick = summit::PreviewClickName(choices[index]);
             });
-        adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(tabs));
+        adw_preferences_page_add(tabsPage, ADW_PREFERENCES_GROUP(tabs));
     }
-    summit::gnome::AddDownloadsGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddClosingGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddLinksGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddMouseGroup(ADW_PREFERENCES_PAGE(general));
+    summit::gnome::AddLinksGroup(tabsPage);
+    summit::gnome::AddClosingGroup(general);
+    summit::gnome::AddDownloadsGroup(general);
+    summit::gnome::AddProfilesGroup(general);
 
     auto* searching = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Browsing");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(searching), "Search");
     auto* ownEngines = summit::gnome::AddSearchEngineRows(ADW_PREFERENCES_GROUP(searching));
 
     auto* bangs = adw_switch_row_new();
@@ -787,7 +792,11 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangs);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), bangsAI);
+    adw_preferences_page_add(browsing, ADW_PREFERENCES_GROUP(searching));
+    adw_preferences_page_add(browsing, ADW_PREFERENCES_GROUP(ownEngines));
 
+    auto* reading = adw_preferences_group_new();
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(reading), "Pages");
     auto* spelling = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(spelling), "Check spelling while typing");
     adw_switch_row_set_active(ADW_SWITCH_ROW(spelling), profile.spellChecking);
@@ -796,8 +805,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().applySettings();
         Browser::shared().saveSoon();
     }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), spelling);
-    summit::gnome::AddSpellingLanguageRow(ADW_PREFERENCES_GROUP(searching), spelling);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(reading), spelling);
+    summit::gnome::AddSpellingLanguageRow(ADW_PREFERENCES_GROUP(reading), spelling);
     // Freezing hidden tabs (#617), as air/OS's Preferences › Browsing › Memory.
     auto* freeze = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(freeze), "Freeze tabs left in the background for 5 minutes");
@@ -808,13 +817,17 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().updateFreezing();
         Browser::shared().saveSoon();
     }), nullptr);
-    adw_preferences_group_add(ADW_PREFERENCES_GROUP(searching), freeze);
-    summit::gnome::AddPageToolRows(ADW_PREFERENCES_GROUP(searching));
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(searching));
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(ownEngines));
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(reading), freeze);
+    summit::gnome::AddPageToolRows(ADW_PREFERENCES_GROUP(reading));
+    adw_preferences_page_add(browsing, ADW_PREFERENCES_GROUP(reading));
+    summit::gnome::AddMouseGroup(browsing);
+    summit::gnome::AddTranslationGroup(browsing);
+    summit::gnome::AddSinceLastVisitGroup(browsing);
+    summit::gnome::AddEnergyGroup(browsing);
+    summit::gnome::AddWebAppsGroup(browsing);
 
     auto* appearance = adw_preferences_group_new();
-    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance), "Appearance");
+    adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(appearance), "Window");
     auto* vertical = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(vertical), "Show vertical tabs on the left");
     adw_switch_row_set_active(ADW_SWITCH_ROW(vertical), profile.verticalTabs);
@@ -841,7 +854,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), websiteColors);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(appearance));
+    summit::gnome::AddLookRows(ADW_PREFERENCES_GROUP(appearance));
+    adw_preferences_page_add(look, ADW_PREFERENCES_GROUP(appearance));
 
     // Accessibility (as air/OS's Preferences › Browsing; also the menu's
     // Accessibility submenu).
@@ -880,19 +894,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().setMinimumFontSize(kMinimumFontSizes[std::min<guint>(adw_combo_row_get_selected(row), G_N_ELEMENTS(kMinimumFontSizes) - 1)]);
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(accessibility), fontSize);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(general), ADW_PREFERENCES_GROUP(accessibility));
-    summit::gnome::AddTranslationGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddSinceLastVisitGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddEnergyGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddProfilesGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddWebAppsGroup(ADW_PREFERENCES_PAGE(general));
-    summit::gnome::AddDeveloperPreferences(ADW_PREFERENCES_PAGE(general));
-    adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(general));
+    adw_preferences_page_add(look, ADW_PREFERENCES_GROUP(accessibility));
 
-    auto* privacy = adw_preferences_page_new();
-    adw_preferences_page_set_title(ADW_PREFERENCES_PAGE(privacy), "Privacy");
-    adw_preferences_page_set_name(ADW_PREFERENCES_PAGE(privacy), "privacy");
-    adw_preferences_page_set_icon_name(ADW_PREFERENCES_PAGE(privacy), "security-high-symbolic");
     auto* tracking = adw_preferences_group_new();
     auto* crossSite = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(crossSite), "Prevent cross-site tracking");
@@ -904,9 +907,9 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(tracking), crossSite);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(tracking));
-    summit::gnome::AddProtectionPreferences(ADW_PREFERENCES_PAGE(privacy));
-    summit::gnome::AddTorGroup(ADW_PREFERENCES_PAGE(privacy));
+    adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(tracking));
+    summit::gnome::AddProtectionPreferences(privacy);
+    summit::gnome::AddTorGroup(privacy);
 
     // Hardened mode (#456, #517). Explicit choices in the shield take priority.
     auto* security = adw_preferences_group_new();
@@ -928,9 +931,9 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(security), hardened);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(security));
-    summit::gnome::AddPasswordsGroup(ADW_PREFERENCES_PAGE(privacy));
-    summit::gnome::AddAutoFillGroup(ADW_PREFERENCES_PAGE(privacy));
+    adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(security));
+    summit::gnome::AddPasswordsGroup(autofill);
+    summit::gnome::AddAutoFillGroup(autofill);
 
     auto* compatibility = adw_preferences_group_new();
     adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(compatibility), "Compatibility");
@@ -958,27 +961,28 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(compatibility), agent);
-    adw_preferences_page_add(ADW_PREFERENCES_PAGE(privacy), ADW_PREFERENCES_GROUP(compatibility));
-    summit::gnome::AddOwnConnectionsGroup(ADW_PREFERENCES_PAGE(privacy));
-    adw_preferences_dialog_add(ADW_PREFERENCES_DIALOG(dialog), ADW_PREFERENCES_PAGE(privacy));
-    summit::gnome::AddSitePermissionsPage(ADW_PREFERENCES_DIALOG(dialog));
+    adw_preferences_page_add(privacy, ADW_PREFERENCES_GROUP(compatibility));
+    summit::gnome::AddOwnConnectionsGroup(privacy);
+    summit::gnome::AddSitePermissionsPage(dialog);
     // Containers (#634, #635): none without the extension host's list.
-    summit::gnome::AddContainersPage(ADW_PREFERENCES_DIALOG(dialog));
-    summit::gnome::AddNetworkPage(ADW_PREFERENCES_DIALOG(dialog));
-    summit::gnome::AddSyncPage(ADW_PREFERENCES_DIALOG(dialog));
+    summit::gnome::AddContainersPage(dialog);
+    summit::gnome::AddNetworkPage(dialog);
+    summit::gnome::AddSyncPage(dialog);
     // Keyboard shortcuts (#642).
-    summit::gnome::AddShortcutsPage(ADW_PREFERENCES_DIALOG(dialog));
-    summit::gnome::AddPreferencesSearch(ADW_PREFERENCES_DIALOG(dialog));
+    summit::gnome::AddShortcutsPage(dialog);
+    summit::gnome::AddDeveloperPreferences(addPage("developer", "Developer", "applications-engineering-symbolic"));
+    summit::gnome::AddPreferencesSearch(dialog);
     // A section the address field's settings rows name (#631).
     const bool one = page.starts_with("setting:");
     if (!page.empty() && !one)
-        adw_preferences_dialog_set_visible_page_name(ADW_PREFERENCES_DIALOG(dialog),
-            std::string(summit::desktop::preferencesPage(page)).c_str());
+        summit::gnome::ShowPreferencesPage(dialog, std::string(summit::desktop::preferencesPage(page)));
 
-    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(gtk_application_get_active_window(application)));
+    auto* window = gtk_application_get_active_window(application);
+    summit::gnome::ClosePreferencesDialog(window);
+    adw_dialog_present(dialog, GTK_WIDGET(window));
     // Or one of its settings (#740).
     if (one)
-        summit::gnome::ShowSetting(ADW_PREFERENCES_DIALOG(dialog), page.substr(8));
+        summit::gnome::ShowSetting(dialog, page.substr(8));
 }
 
 } // namespace

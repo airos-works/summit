@@ -360,4 +360,35 @@ bool Browser::removeSpace(const std::string& id)
     });
 }
 
+void Browser::deleteSpace(Window& window, const std::string& id)
+{
+    const auto entry = summit::ResolveSpace(spaces(), id);
+    if (entry.id != id)
+        return;
+    std::vector<uint64_t> tabs;
+    for (const auto& each : fWindows)
+        for (const auto& tab : each->fTabs)
+            if (tab->fSpace == id)
+                tabs.push_back(tab->fId);
+    if (!removeSpace(id) || !window.delegate())
+        return;
+    window.delegate()->offerUndo("Deleted the space “" + entry.space.name + "”", [this, entry, tabs] {
+        // Its tabs are where the deletion put them, unless they were moved.
+        const std::string first = spaces().front().id;
+        if (!summit::RestoreSpace(fProfile.spaces, fProfile.spaceContainers, entry))
+            return;
+        refreshSpaces();
+        for (const auto& each : fWindows) {
+            for (const auto& tab : each->fTabs)
+                if (tab->fSpace == first && std::find(tabs.begin(), tabs.end(), tab->fId) != tabs.end())
+                    tab->fSpace = entry.id;
+            if (each->fSelected)
+                each->followTabToSpace(*each->fSelected);
+            each->stripChanged();
+        }
+        tabsChanged();
+        saveSoon();
+    });
+}
+
 } // namespace summit::desktop

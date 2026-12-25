@@ -65,6 +65,12 @@ int main()
     list = OrderedSpaces(spaces, containers);
     Check(list[1].id == play && list[2].id == work, "reordered");
     Check(!MoveSpace(spaces, home, -1) && !MoveSpace(spaces, work, 1), "no move past the ends");
+    const auto deleted = ResolveSpace(list, play);
+    containers[play] = 7;
+    Check(RemoveSpace(spaces, containers, play) && RestoreSpace(spaces, containers, { play, deleted.space, 7 })
+        && OrderedSpaces(spaces, containers)[1].id == play && spaces[play] == deleted.space && containers[play] == 7, "a deletion undone");
+    Check(!RestoreSpace(spaces, containers, deleted), "not twice");
+    containers.erase(play);
     Check(RemoveSpace(spaces, containers, work) && !containers.contains(work) && spaces.size() == 2, "delete forgets its container");
     list = OrderedSpaces(spaces, containers);
     Check(TabInSpace(list, home, work, false, 0), "a deleted space's tabs go to the first");

@@ -796,7 +796,7 @@ certificate exceptions and bounce tracking protection.
   without a question when the form is sent; not in private windows, without a
   keyring, or where saving is off. Preferences switches it off (**Suggest
   strong passwords**). The offer also has **Never for This Site** (the
-  profile's `passwordNever`, as air/OS's). Preferences › Privacy ›
+  profile's `passwordNever`, as air/OS's). Preferences › Passwords and AutoFill ›
   Passwords, as air/OS's Preferences › Browsing › Passwords: "Offer to save
   passwords", the saved accounts with Show Password and Remove, the sites
   saving was refused for, **Import…** (Firefox and Chrome CSV exports),
@@ -838,7 +838,7 @@ certificate exceptions and bounce tracking protection.
   key's progress), the passkeys in a sign-in field's AutoFill list
   (conditional mediation), a passkey without a prompt right after a sign-in
   with a saved password (conditional create), and the notices when a site
-  changes its passkeys or nobody answered. Preferences › Privacy ›
+  changes its passkeys or nobody answered. Preferences › Passwords and AutoFill ›
   Passwords lists them ("Passkey: *account*") with Remove. Where fprintd
   knows a finger of the user, the finger confirms, as air/OS's fingerprint
   reader does (15 December; `linux/common/Fingerprint.cpp`, user
@@ -1058,7 +1058,7 @@ they carry the run's random token and come from the page itself.
   while it loads, Bookmark This Page (or Remove Bookmark), Add to Reading
   List, Copy Page Address, Copy Clean Link (or Copy Original Address, #822), Select All, Save Page As… and
   Print…. Tests: `kit/ui/steps/ctxmenu.txt`, `ctxmenu-kde.txt`.
-- **Spelling language** (#952, Preferences › General, under Check spelling
+- **Spelling language** (#952, Preferences › Browsing, under Check spelling
   while typing; `linux/common/SpellingLanguages.cpp`): the system's languages
   or one of the installed dictionaries (Enchant's: Hunspell and others). It
   changes pages that are open; a language that sync brought from another
@@ -1070,10 +1070,22 @@ they carry the run's random token and come from the page itself.
   GNOME puts window controls on the strip. Drag empty space to move the
   window or double click it to maximize. KDE has a List All Tabs button
   beside New Tab. The main menu (F10) contains the menus from the
-  traditional menu bar. Show Menu Bar (Ctrl+M) toggles that bar for the
-  current window.
-- **Vertical tabs' sidebar** (View › Vertical Tabs, Ctrl+Alt+V), laid out
-  as Arc's: a fixed header with the sidebar toggle (Collapse Sidebar /
+  traditional menu bar. Settings › Show Menubar (Ctrl+M) shows that bar, in
+  every window and after a restart (`kde.conf` in the profile's folder).
+- **Narrow windows** (GNOME, `BrowserWindow::addBreakpoints`): below 760
+  scaled pixels Page Tweaks, the media button and the profile's name leave
+  the header bar, and the extensions' icons go into the Extension Actions
+  menu; below 540 Forward, the bookmark star, Reader View, Translate, the
+  feed button and the VPN button go too, and the vertical tabs' sidebar shows
+  icons only, whatever is set. The main menu and the keys still
+  have their commands (History › Forward, Page Tools › Feeds of This Page… and Open .onion
+  Address, More Tools › VPN…, while there is one), and a button whose menu is
+  opened that way shows until the menu closes.
+- **KDE's icons** are the icon theme's. Where a theme lacks one of the
+  toolbar's, or draws them in a colour that does not show on the window's,
+  Summit draws all of the toolbar's itself (`linux/kde/NavigationIcon.h`).
+- **Vertical tabs' sidebar** (View › Vertical Tabs, Ctrl+Alt+V):
+  a fixed header with the sidebar toggle (Collapse Sidebar /
   Expand Sidebar, also View › Collapse Sidebar, Ctrl+Alt+B) at its start
   and New Tab, extensions' tab-strip actions and List All Tabs (a menu of
   every tab, the selected one marked) at its end; then, scrolling
@@ -1092,7 +1104,7 @@ they carry the run's random token and come from the page itself.
   GtkFlowBox of tiles and the GtkListView of rows; KDE: the QTabBar's rows
   (pinned tabs hidden) under the tiles in a QScrollArea, a drawn edge.
   Full screen, pop-ups and web apps have no sidebar.
-- **Keyboard Shortcuts**: GNOME's and KDE's Help ›
+- **Keyboard Shortcuts**: GNOME's main menu and KDE's Help ›
   Keyboard Shortcuts (Ctrl+?), every menu command with keys, read from the
   menus.
 - **The bookmarks bar**, as air/OS's: the Bookmarks Bar folder under the
@@ -1239,7 +1251,7 @@ to a window's tabs, `BrowserWindowTabs.cpp` of each desktop shows them.
   their back and forward lists, container, pin, group and name. Moving tabs to another window, by its menu, by
   dragging or with Merge All Windows, is not a change that can be undone: each window keeps its own changes, and a
   window that lost its last tab is gone with them. With no other change the entry is grey (KDE) or left out (GNOME).
-- **Go to the tab that already shows a link** (#731; Preferences › General › Tabs): for plain clicks on links and for
+- **Go to the tab that already shows a link** (#731; Preferences › Tabs): for plain clicks on links and for
   links from other applications. The found tab goes to the link's place on the page (`#…`). Links from other
   applications never open in a private window.
 
@@ -1254,7 +1266,7 @@ in `linux/gnome` and `linux/kde`. The behaviour is air/OS's ([browser-ui.md](bro
 - Ctrl+Tab held for 0.18 s shows the window's tabs as cards. Releasing Ctrl selects, Escape cancels, the arrow keys and a
   click work too, and a quick press shows none. The order is the strip's, or the recently used one with **Cycle through
   recently used tabs with Ctrl+Tab**. Ctrl+Page Up and Ctrl+Page Down go to the next tab at once, as before.
-- Each has a switch in Preferences › General › Tabs. With the cards of Ctrl+Tab off, Ctrl+Tab selects each tab as it passes.
+- Each has a switch in Preferences › Tabs. With the cards of Ctrl+Tab off, Ctrl+Tab selects each tab as it passes.
 - A picture is taken when a card needs one, never when a tab is left, so switching tabs costs nothing more. An unloaded tab
   has the one taken before, if any. They are at most 320 × 200 pixels and 8 MB in all, in memory only, and never of private
   or Tor windows or off-the-record visits; Clear History and Forget This Site drop them.
@@ -1380,15 +1392,26 @@ sync, and is in the list of answers. Private pages keep only refusals.
 `linux/common/MemorySaver.cpp` gives core's `MemorySaver.h` the tabs and the
 memory of Summit's processes once a minute: their proportional share
 (`Pss` of `/proc/PID/smaps_rollup`), read in a thread as the kernel walks
-every mapping for it. The mode is in Preferences › General › Energy. A tab
+every mapping for it. The mode is in Preferences › Browsing › Energy. A tab
 with typed text in a form stays, as with Energy Saver, and so do private
 tabs. `SUMMIT_MEMORY_MIB=4096` pretends the computer has
 that much memory. A group's menu has **Unload Tabs**.
 
+## The pages of the settings
+
+GNOME's Preferences and KDE's Configure Summit list the same pages at the
+side: General, Appearance, Tabs, Browsing, Privacy, Passwords and AutoFill,
+Site Permissions, Containers, Network, Sync, Shortcuts and Developer
+(`linux/gnome/PreferencesDialog.cpp`, `linux/kde/SettingsPages.h`;
+`desktop::preferencesPage` gives the page of a section of core's). In a
+narrow window GNOME shows the list and the page in turn. This page writes
+Preferences › Network for both; KDE's own texts say Settings › Configure
+Summit › Network (`Browser::nameSettings`).
+
 ## Search in Preferences
 
-Preferences searches its settings ([browser-ui.md](browser-ui.md#search-in-preferences-727)). GNOME: the header's search
-button, Ctrl+F, or simply typing. KDE: the field above the pages, Ctrl+F. Choosing a result opens its page, scrolls to
+Preferences searches its settings ([browser-ui.md](browser-ui.md#search-in-preferences-727)). GNOME: the field above the
+pages, Ctrl+F, or simply typing. KDE: the field above the pages, Ctrl+F. Choosing a result opens its page, scrolls to
 the setting, gives it the keyboard and marks it for two seconds. `linux/gnome/PreferencesSearch.cpp` and
 `linux/kde/PreferencesSearch.cpp` find the row by its text, so a row whose text changes needs its line in
 `src/core/SettingsIndex.cpp` changed too.
@@ -1423,11 +1446,11 @@ fits, it shows the host's end, which names the site (`AddressHostEnd`).
 ## The address field's memory and site search
 
 - An address that is open in the window is offered as its tab first; **Return goes to an open tab first** is in
-  Preferences › General. What the field learns from is described in
+  Preferences › Browsing. What the field learns from is described in
   [browser-ui.md](browser-ui.md#address-field-type-ahead); private windows add nothing to it.
 - A site's address or an engine's keyword, then **Tab**, searches that site only (#721). The field shows a chip with the
   site's name; Backspace in the empty field, Escape or a click on the chip leaves it.
-- **Your search engines** in Preferences › General adds, edits and removes engines. **Add Search Engine…** (the address
+- **Your search engines** in Preferences › Browsing adds, edits and removes engines. **Add Search Engine…** (the address
   field's menu, KDE's Tools menu, or typed as a command) reads the page's own (OpenSearch) and shows the form filled in.
 
 `linux/common/AddressField.cpp` is shared by both desktops; `SearchEngines.cpp` of each has the dialogs and the chip.
@@ -1482,7 +1505,7 @@ The rules are core's (`LinkRouting.h`, docs/tabs-and-links.md);
   window, in a running Summit too.
 - "Sites to replace" change every main-frame address before it loads, except
   redirects, Back and Forward, and Reload.
-- Preferences › General › Links has the editor (`LinkPreferences.cpp` of each
+- Preferences › Tabs › Links has the editor (`LinkPreferences.cpp` of each
   interface) with Test a Link. A rule that is not finished says why, and is
   not saved.
 
@@ -1494,7 +1517,7 @@ its bar moves the tab with its page.
 
 **Keep Above Other Windows** in its bar keeps this small window above the
 windows of other programs; "Keep small windows above other windows" in
-Preferences › General (`Profile::smallWindowsAbove`, off) does it for new ones.
+Preferences › Tabs (`Profile::smallWindowsAbove`, off) does it for new ones.
 Only an X11 session has them (`Browser::canKeepAbove`): under Wayland a program
 cannot ask for this, so neither the button nor the setting is shown. The window
 menu of the desktop often can (Plasma: More Actions › Keep Above Others; GNOME:
@@ -1510,7 +1533,7 @@ the page widgets, before an event goes to the page: with gestures on, a right
 press is held back, and the page gets the click after all when nothing was
 drawn. Escape, another button and the wheel stop a gesture. A full-screen page
 and the Web Inspector keep the right button. Buttons 4 and up run a command
-too (4 and 5: Back and Forward). Preferences › General › Mouse turns gestures
+too (4 and 5: Back and Forward). Preferences › Browsing › Mouse turns gestures
 on and lists what each does.
 
 Ctrl and the wheel zoom (`PageCommands.cpp`, #740; a switch in the same
@@ -1564,7 +1587,7 @@ field without moving the page; Jump to Selection scrolls to it; E-mail Page
 Address opens a message with the page's title and cleaned address.
 
 A window a page opens with a size of its own is a tab; "Open pop-up windows as
-tabs" in Preferences › General turns that off, and it is a small window of that
+tabs" in Preferences › Tabs turns that off, and it is a small window of that
 size (`Profile::popUps`).
 
 Both switches are among the address field's commands ("wheel zoom", "pop-ups
@@ -1586,8 +1609,8 @@ draw the rows.
 
 `linux/common/PageTools.cpp` puts core's scripts into the pages while their
 setting is on, and takes them out of open pages when it is turned off. The
-switches are in Preferences › General › Browsing (`PagePreferences.cpp` of each
-interface); all are off at first.
+switches are in Preferences › Browsing › Pages and Preferences › Appearance
+(`PagePreferences.cpp` of each interface); all are off at first.
 
 - **Automatic Picture in Picture** ([picture-in-picture.md](picture-in-picture.md#automatic-picture-in-picture-719)):
   `Window::select` asks before it shows another tab, and puts the video back when
@@ -1708,8 +1731,8 @@ the first window of a new profile, GNOME an `AdwDialog` with an
 `AdwNavigationView`, KDE a `QWizard`. Welcome (Use Recommended Settings,
 or Customise…), Summit's own connections, search engine, protection level,
 and importing, passwords and the default browser. The first time it cannot
-be closed; if its window goes, the next window shows it. Help › Run Setup
-Again… shows it again with the profile's current
+be closed; if its window goes, the next window shows it. Run Setup
+Again… (GNOME: More Tools, KDE: Help) shows it again with the profile's current
 choices and Keep Current Settings. `--no-first-run`, WebDriver and the MCP
 server skip it (stderr says why). Until it is done Summit holds its own
 connections; finishing (`common/Setup.cpp`, `Browser::finishFirstRun`)
@@ -1748,8 +1771,8 @@ for https and text/html after, the button greyed out).
 ## Accessibility
 
 As air/OS's View menu and Preferences › Browsing (GNOME: menu › View ›
-Accessibility and Preferences › General › Accessibility; KDE: View ›
-Accessibility and Preferences › Browsing): **Caret Browsing** (F7), **Zoom
+Accessibility and Preferences › Appearance › Accessibility; KDE: View ›
+Accessibility and Preferences › Appearance): **Caret Browsing** (F7), **Zoom
 Text Only**, **Reduce Motion** and **Increase Contrast** (pages'
 `prefers-reduced-motion` and `prefers-contrast` media queries, through the
 display's WPE settings; at start only an aid that is on is set, so off leaves
@@ -1939,7 +1962,7 @@ data.
   folders themselves. `~/.config/summit/profiles.json` lists every profile
   with its name and colour (core `BrowserProfiles`), and every running Summit
   watches that file.
-- **The menu.** The main menu's Profiles submenu (File › Profiles on KDE)
+- **The menu.** More Tools › Profiles in the main menu (File › Profiles on KDE)
   opens a window of any profile, starting its process if needed. New
   Profile… asks for a name, picks an unused colour and opens the new
   profile.
@@ -1988,7 +2011,7 @@ rest:
   followed, with its name, folder, how often to look and *Notify me of new
   posts*. A feed document opened directly (an XML page that is a feed) shows
   as its preview once; *Show the feed file* and Back show the file.
-- **The Feeds page** (GNOME: menu › Reading List and Feeds; KDE: Go › Show Feeds;
+- **The Feeds page** (GNOME: menu › Bookmarks › Reading List and Feeds; KDE: Go › Show Feeds;
   `summit:feeds`): unread, all, starred, per feed and folder, search, mark
   read, star, save to the Reading List, each feed's settings, Refresh,
   Unfollow (asked first), Import OPML and Export OPML.
@@ -2021,7 +2044,7 @@ field offers what was typed into fields of its name before (the form
 history, `form-history.json` in the profile, `core/FormHistory`). A form
 sent with a new address asks "Save this address for AutoFill?"; private
 windows fill but never save, and their forms add nothing to the history.
-Preferences › Privacy › AutoFill turns each part on or off, lists the saved
+Preferences › Passwords and AutoFill turns each part on or off, lists the saved
 addresses (each removable) and clears the form history. The helpers shared
 with air/OS are in `src/core/AutoFill` (#552 moves air/OS onto them).
 Payment cards (15 December 2026), as air/OS's: a form sent on a secure
@@ -2035,7 +2058,7 @@ code; `linux/common/Secrets.cpp`). Card fields of secure pages list them
 first where fprintd knows one ("Touch the fingerprint reader to fill in a
 payment card on *site*", five minutes per confirmation), then reads the
 number and fills the form. Insecure pages get "Summit fills in payment
-cards only on secure (https) pages." Preferences › Privacy › AutoFill ›
+cards only on secure (https) pages." Preferences › Passwords and AutoFill ›
 Saved Cards lists them with Remove and Add Card…. The card checks shared
 with air/OS (`CardNumberDigits`, `CardBrand`, `MaskedCard`, `CardExpiry`)
 moved to `src/core/PaymentCards`. Test `kit/ui/steps/card.txt` and
@@ -2065,7 +2088,7 @@ Pages are translated on the computer (#334), with air/OS's translator
   (`DecideTranslation`: never for the site, never or always for the language,
   whether to offer at all). *Translate Page…* (GNOME menu, KDE Tools) asks
   whatever the rules say, or says why it cannot.
-- **Translation rules** and **Language packs** (#952, Preferences › General ›
+- **Translation rules** and **Language packs** (#952, Preferences › Browsing ›
   Translation; `linux/gnome/LanguagePreferences.cpp`,
   `linux/kde/LanguagePreferences.cpp`): the rules in a list, to add and to
   remove; each language's files with their size, downloaded ahead of time or
@@ -2118,7 +2141,7 @@ A website can be installed as an app (#75), as on air/OS
   Summit*; redirects (a sign-in's) stay. Apps' windows are not part of the
   session that Summit reopens; launching an app whose window is open brings
   it forward (a running Summit takes `--app` over D-Bus).
-- **Preferences › General › Web Apps** lists them; removing one removes its
+- **Preferences › Browsing › Web Apps** lists them; removing one removes its
   desktop entry and icon (the site's data stays). The profile keeps the apps
   (`webApps`), as air/OS's does.
 
@@ -2162,7 +2185,7 @@ stands for FFmpeg's. Where one is missing:
   that show a text of their own instead of a video, are not seen.
 - **In a bar**, once per start, when H.264 is missing, until **Don't Show
   Again**.
-- **In Preferences › General › Browsing**: Video codecs, with what this
+- **In Preferences › Browsing › Pages**: Video codecs, with what this
   computer plays, **Install…** and **Help**; and a switch for the message on
   videos (`videoHelp` in the profile).
 
@@ -2189,7 +2212,7 @@ Tests: `tests/VideoCodecHelpTests.cpp`, `tools/test-video-codec-help.mjs`.
 Added 12 December 2026. Like air/OS ([mcp.md](mcp.md)), Summit for Linux can
 run a [Model Context Protocol](https://modelcontextprotocol.io) server, so a
 client such as Claude Code can look inside the running browser on the
-computer that shows a problem. It is off unless Preferences › General ›
+computer that shows a problem. It is off unless Preferences › Developer ›
 Debugging Tools turns it on (the same `mcp` profile entry as air/OS: port,
 only from this computer, also in private windows, the access token). While a
 client is using the tools, and for 20 seconds after its last call, the address
@@ -2268,7 +2291,7 @@ the Linux tools, 52 of them:
   export, on the shared core store), `preferences` (the profile's settings;
   `show` opens Preferences, through the shells' `preferencesOpener`),
   `updates` (the installed package, the daily check and its last answer;
-  `do` check asks now, as Help › Check for Updates), `clear_data` (history,
+  `do` check asks now, as Check for Updates… (GNOME: More Tools, KDE: Help)), `clear_data` (history,
   site data and cache for all time, as Clear History and Website Data,
   waiting until the engine has removed them), `privacy_test`, `tor`
   (`new_circuit`, as New Tor Connection for This Site), `extension_control`
@@ -2540,7 +2563,7 @@ As on air/OS (docs/webdriver.md): the engine's WebDriver,
 ["--automation", "--profile", "wpt"]}`; summit-kde works the same). The
 address it gives (`WEBKIT_INSPECTOR_SERVER`) must be on this computer
 (`SUMMIT_REMOTE_AUTOMATION=1`, a testing switch, allows another). Your own
-profile is automated only when Preferences › General › Developer allows it;
+profile is automated only when Preferences › Developer allows it;
 another profile always is. Under automation Summit opens no window of its
 own, restores and saves no session and runs no content blocker; the
 session's windows and tabs (`create-web-view::window` and `::tab`) are the
