@@ -362536,10 +362536,10 @@ index 0000000000000000000000000000000000000000..cbe8a07cfccacaac1c69b5dda685ab3e
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..61f6a53ab224c2c6f9ab2839044c843b44cad182
+index 0000000000000000000000000000000000000000..34ed43c8f46bb36fad3793da618682dce15bdae5
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
-@@ -0,0 +1,629 @@
+@@ -0,0 +1,634 @@
 +/*
 + * Copyright (C) 2014 Haiku, inc.
 + *
@@ -362999,8 +362999,8 @@ index 0000000000000000000000000000000000000000..61f6a53ab224c2c6f9ab2839044c843b
 +    }
 +#endif
 +    // PrintInfo holds the paper's printable area and margins in CSS pixels
-+    // (the host converts its points), so that pages are laid out as wide as
-+    // in other browsers; pages are drawn on paper measured in points.
++    // (the host converts its points); pages are laid out and drawn on paper
++    // measured in points.
 +    constexpr float pointsPerPixel = 0.75f;
 +    const float scale = printInfo.pageSetupScaleFactor > 0 ? printInfo.pageSetupScaleFactor : 1;
 +    const FloatSize paper((printInfo.availablePaperWidth + printInfo.margin.left() + printInfo.margin.right()) * pointsPerPixel * scale,
@@ -363013,6 +363013,11 @@ index 0000000000000000000000000000000000000000..61f6a53ab224c2c6f9ab2839044c843b
 +    settings.setShouldPrintBackgrounds(printBackgrounds);
 +    PrintInfo layoutInfo = printInfo;
 +    layoutInfo.pageSetupScaleFactor = 1;
++    // PrintContext takes points and makes them CSS pixels itself.
++    layoutInfo.availablePaperWidth *= pointsPerPixel;
++    layoutInfo.availablePaperHeight *= pointsPerPixel;
++    layoutInfo.margin = FloatBoxExtent(printInfo.margin.top() * pointsPerPixel, printInfo.margin.right() * pointsPerPixel,
++        printInfo.margin.bottom() * pointsPerPixel, printInfo.margin.left() * pointsPerPixel);
 +    beginPrinting(frameID, layoutInfo);
 +    RefPtr printContext = m_printContext;
 +    const uint32_t pageCount = printContext ? printContext->pageCount() : 0;
@@ -363490,10 +363495,10 @@ index 0000000000000000000000000000000000000000..2c4c34c4696fcd35ffb03b8253c551e7
 +#endif
 diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..281192ba8455450443ac8215f2d165960756c691
+index 0000000000000000000000000000000000000000..8a2c0ac83eb53a81a76601a5c6a278168a7ad82b
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,148 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -363572,8 +363577,8 @@ index 0000000000000000000000000000000000000000..281192ba8455450443ac8215f2d16596
 +        return;
 +    }
 +    // PrintInfo holds the printable area and margins in CSS pixels (the
-+    // application converts its points), so pages are laid out as wide as in
-+    // other browsers; they are drawn on paper measured in points.
++    // application converts its points); pages are laid out and drawn on paper
++    // measured in points.
 +    constexpr float pointsPerPixel = 0.75f;
 +    const float scale = printInfo.pageSetupScaleFactor > 0 ? printInfo.pageSetupScaleFactor : 1;
 +    const FloatSize paper((printInfo.availablePaperWidth + printInfo.margin.left() + printInfo.margin.right()) * pointsPerPixel * scale,
@@ -363586,6 +363591,11 @@ index 0000000000000000000000000000000000000000..281192ba8455450443ac8215f2d16596
 +    settings.setShouldPrintBackgrounds(printBackgrounds);
 +    PrintInfo layoutInfo = printInfo;
 +    layoutInfo.pageSetupScaleFactor = 1;
++    // PrintContext takes points and makes them CSS pixels itself.
++    layoutInfo.availablePaperWidth *= pointsPerPixel;
++    layoutInfo.availablePaperHeight *= pointsPerPixel;
++    layoutInfo.margin = FloatBoxExtent(printInfo.margin.top() * pointsPerPixel, printInfo.margin.right() * pointsPerPixel,
++        printInfo.margin.bottom() * pointsPerPixel, printInfo.margin.left() * pointsPerPixel);
 +    beginPrinting(frameID, layoutInfo);
 +    RefPtr printContext = m_printContext;
 +    const uint32_t pageCount = printContext ? printContext->pageCount() : 0;
