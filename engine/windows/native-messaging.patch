@@ -1,0 +1,169 @@
+--- a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINativeMessagingHaiku.cpp
++++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionContextAPINativeMessagingHaiku.cpp
+@@ -14,19 +14,9 @@
+ #include <FindDirectory.h>
+ #endif
+ #if OS(WINDOWS)
+-namespace WebKit {
+-
+-void WebExtensionContext::runtimeSendNativeMessage(const String& applicationID, const String& messageJSON, CompletionHandler<void(std::expected<String, WebExtensionError>&&)>&& completionHandler)
+-{
+-    completionHandler(makeUnexpected(String { "Native messaging is unavailable on Windows."_s }));
+-}
+-
+-void WebExtensionContext::runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier channelIdentifier, WebPageProxyIdentifier pageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
+-{
+-    completionHandler(makeUnexpected(String { "Native messaging is unavailable on Windows."_s }));
+-}
+-
+-} // namespace WebKit
++#include "ExtensionPermissionPromptHaiku.h"
++#include "WebExtensionController.h"
++#include <windows.h>
+ #else
+ #include <csignal>
+ #include <cstdlib>
+@@ -34,6 +24,7 @@
+ #include <spawn.h>
+ #include <sys/wait.h>
+ #include <unistd.h>
++#endif
+ #include <wtf/FileSystem.h>
+ #include <wtf/JSONValues.h>
+ #include <wtf/Lock.h>
+@@ -42,7 +33,9 @@
+ #include <wtf/WorkQueue.h>
+ #include <wtf/text/MakeString.h>
+ 
++#if !OS(WINDOWS)
+ extern char** environ;
++#endif
+ 
+ // Native messaging hosts, as in Chrome and Firefox: a JSON manifest names the
+ // host's program, which Summit starts with pipes for its standard input and
+@@ -86,6 +79,9 @@
+     NativeHostManifestFormat format;
+ };
+ 
++#if OS(WINDOWS)
++#include "NativeMessagingWin.inl"
++#else
+ static Vector<NativeHostDirectory> nativeHostDirectories(WebExtensionPackageFamily family)
+ {
+     Vector<NativeHostDirectory> directories;
+@@ -136,12 +132,18 @@
+     return directories;
+ }
+ 
++#endif
++
+ // The host's manifest, if one allows this extension.
+ static std::optional<NativeHostLaunchHaiku> findNativeHostHaiku(WebExtensionContext& context, const String& name)
+ {
+     if (!isValidNativeHostName(name))
+         return std::nullopt;
++#if OS(WINDOWS)
++    auto directories = nativeHostManifestsWin(webExtensionPackageFamily(context.uniqueIdentifier()), name);
++#else
+     auto directories = nativeHostDirectories(webExtensionPackageFamily(context.uniqueIdentifier()));
++#endif
+     if (directories.isEmpty())
+         return std::nullopt;
+     // The extension as Chrome (its origin) and Firefox (its add-on ID) name it.
+@@ -156,7 +158,13 @@
+         }
+     }
+     for (auto& directory : directories) {
++#if OS(WINDOWS)
++        auto path = directory.path;
++        if (!isLocalPathWin(path))
++            continue;
++#else
+         auto path = makeString(directory.path, '/', name, ".json"_s);
++#endif
+         auto contents = FileSystem::readEntireFile(path.impl());
+         if (!contents || contents->size() > 1024 * 1024)
+             continue;
+@@ -167,8 +175,17 @@
+         String program = manifest->getString("path"_s);
+         if (program.isEmpty())
+             continue;
++#if OS(WINDOWS)
++        // Beside the manifest, or anywhere on this computer.
++        if (!isLocalPathWin(program))
++            program = FileSystem::pathByAppendingComponent(FileSystem::parentPath(path.impl()), program);
++        program = makeStringByReplacingAll(program, '/', '\\');
++        if (!isLocalPathWin(program))
++            continue;
++#else
+         if (!program.startsWith('/'))
+             program = FileSystem::pathByAppendingComponent(FileSystem::parentPath(path.impl()), program);
++#endif
+         auto allowed = [&](ASCIILiteral key, const String& identity) {
+             RefPtr list = manifest->getArray(key);
+             if (!list || identity.isEmpty())
+@@ -194,6 +211,7 @@
+     return std::nullopt;
+ }
+ 
++#if !OS(WINDOWS)
+ // A running host. Messages and its exit are reported on the main thread.
+ class NativeMessagingHostHaiku : public ThreadSafeRefCounted<NativeMessagingHostHaiku> {
+ public:
+@@ -372,6 +390,8 @@
+     bool m_exited { false };
+ };
+ 
++#endif // !OS(WINDOWS)
++
+ static std::optional<String> nativeMessagingRefusalHaiku(WebExtensionContext& context)
+ {
+     if (!context.hasPermission(WebExtensionPermission::nativeMessaging()))
+@@ -386,6 +406,11 @@
+         return;
+     }
+     auto launch = findNativeHostHaiku(*this, applicationID);
++#if OS(WINDOWS)
++    askForNativeHostWin(*this, applicationID, launch, [launch, applicationID = applicationID, messageJSON = messageJSON, completionHandler = WTF::move(completionHandler)](bool allowed) mutable {
++    if (!allowed)
++        launch = std::nullopt;
++#endif
+     RefPtr host = launch ? NativeMessagingHostHaiku::launch(*launch) : nullptr;
+     if (!host) {
+         completionHandler(makeUnexpected(nativeHostErrorText(applicationID)));
+@@ -406,6 +431,9 @@
+             (*completion)(makeUnexpected(WTF::move(error)));
+     });
+     host->send(messageJSON);
++#if OS(WINDOWS)
++    });
++#endif
+ }
+ 
+ void WebExtensionContext::runtimeConnectNative(String&& applicationID, WebExtensionPortChannelIdentifier channelIdentifier, WebPageProxyIdentifier pageProxyIdentifier, CompletionHandler<void(std::expected<void, WebExtensionError>&&)>&& completionHandler)
+@@ -421,6 +449,12 @@
+ 
+     auto refusal = nativeMessagingRefusalHaiku(*this);
+     auto launch = refusal ? std::nullopt : findNativeHostHaiku(*this, applicationID);
++#if OS(WINDOWS)
++    // What the page sends meanwhile waits in the port's queue.
++    askForNativeHostWin(*this, applicationID, launch, [this, protectedThis = Ref { *this }, launch, refusal, applicationID, channelIdentifier](bool allowed) mutable {
++    if (!allowed)
++        launch = std::nullopt;
++#endif
+     RefPtr host = launch ? NativeMessagingHostHaiku::launch(*launch) : nullptr;
+     if (!host) {
+         // No native endpoint will join this channel. Tell the page's port now,
+@@ -452,9 +486,11 @@
+         return;
+     }
+     sendQueuedNativePortMessagesIfNeeded(channelIdentifier);
++#if OS(WINDOWS)
++    });
++#endif
+ }
+ 
+ } // namespace WebKit
+ 
+-#endif // OS(WINDOWS)
+ #endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
