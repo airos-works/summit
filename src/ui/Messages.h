@@ -124,6 +124,12 @@ constexpr uint32 kOpenSites = 'opst';
 // To the application: a window let go of pages (tabs closed or unloaded), so
 // the engine's free memory is given back a few seconds later (#620).
 constexpr uint32 kPagesReleased = 'pgrl';
+// To the application: a tab's page (view) gave way to another one; what it
+// asked is over (#1236).
+constexpr uint32 kPageLeft = 'pglf';
+// To the application: a tab went to another window; its page was "view" and is
+// "to" now.
+constexpr uint32 kPageMoved = 'pgmv';
 // Edit › Copy Clean Link and the address field's (#324); the tab menu's Forget This Site… ("id").
 constexpr uint32 kCopyCleanLink = 'cpcl';
 // Edit › Copy Address, Copy as Markdown and Copy Link with Highlight (#644,

@@ -2179,7 +2179,19 @@ public:
             }
             return;
         }
+        if (message->what == summit::kPageLeft) {
+            BMessenger page;
+            if (message->FindMessenger("view", &page) == B_OK) EndPageQuestions(&page);
+            return;
+        }
+        if (message->what == summit::kPageMoved) {
+            BMessenger from, to;
+            if (message->FindMessenger("view", &from) == B_OK && message->FindMessenger("to", &to) == B_OK)
+                ForSitePermissions([&](auto& service) { service.PageMoved(from, to); });
+            return;
+        }
         if (message->what == summit::kPagesReleased) {
+            EndPageQuestions(nullptr);
             ScheduleFreeMemoryRelease();
             return;
         }
@@ -3242,6 +3254,18 @@ private:
         };
         if (!fPrivateContext && fOffTheRecord.empty()) end(summit::BrowsingKind::Private);
         if (!fTorContext) end(summit::BrowsingKind::Tor);
+    }
+    // Those of every kind of window.
+    template<typename Do> void ForSitePermissions(Do run)
+    {
+        for (auto* service : { fSitePermissions.get(), fPrivateSitePermissions.get(), fTorSitePermissions.get() })
+            if (service) run(*service);
+        for (const auto& [token, visit] : fOffTheRecord)
+            if (visit.permissions) run(*visit.permissions);
+    }
+    void EndPageQuestions(const BMessenger* page)
+    {
+        ForSitePermissions([page](auto& service) { service.PageLeft(page); });
     }
     // The name of the loaded extension with this origin, or nothing.
     std::string ExtensionName(const std::string& origin) const

@@ -267,6 +267,24 @@ std::string BrowserWindow::SignInPage(int64 tab) const
     return std::to_string(reinterpret_cast<uintptr_t>(this)) + "." + std::to_string(tab);
 }
 
+void BrowserWindow::PutAwaySheets()
+{
+    const auto behind = [this](const auto& requests, uint64 shown) {
+        return std::any_of(requests.begin(), requests.end(),
+            [&](const auto& request) { return request.identifier == shown && request.tab != fSelected; });
+    };
+    if (fAuthenticationPrompt.IsValid() && behind(fAuthentications, fAuthenticationShown)) {
+        fAuthenticationPrompt.SendMessage(kAuthenticationPutAway);
+        fAuthenticationPrompt = BMessenger();
+        fAuthenticationShown = 0;
+    }
+    if (fPasskeyPrompt.IsValid() && behind(fPasskeyRequests, fPasskeyShown)) {
+        fPasskeyPrompt.SendMessage(kPasskeyReplaced);
+        fPasskeyPrompt = BMessenger();
+        fPasskeyShown = 0;
+    }
+}
+
 void BrowserWindow::ShowAuthenticationPrompt()
 {
     if (fAuthenticationPrompt.IsValid()) return;

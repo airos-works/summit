@@ -116,6 +116,7 @@ AuthenticationPrompt::AuthenticationPrompt(const Fields& fields, BMessenger targ
     auto* signIn = new BButton("signin", "Sign in", new BMessage(kSignIn));
     layout.AddGroup(B_HORIZONTAL).AddGlue().Add(cancel).Add(signIn).End();
     SetDefaultButton(signIn);
+    fGuard.Add(signIn);
     if (fields.user.empty() || fields.failed) fName->MakeFocus(true);
     else fPassword->MakeFocus(true);
     if (fields.failed && !fields.user.empty()) {
@@ -133,7 +134,12 @@ bool AuthenticationPrompt::QuitRequested()
 
 void AuthenticationPrompt::MessageReceived(BMessage* message)
 {
+    if (fGuard.Handle(this, message)) return;
     switch (message->what) {
+        case kAuthenticationPutAway:
+            fAnswered = true;
+            Quit();
+            return;
         case kSignIn:
         case kCancel:
             Answer(message->what == kSignIn);

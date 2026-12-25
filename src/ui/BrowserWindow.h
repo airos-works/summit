@@ -361,6 +361,8 @@ private:
         // it: the http address its error page offers (#1016).
         std::string httpOffer { };
         uint64 askedGeneration = 0;
+        // The load whose page can have asked something (#1236).
+        uint64 questionGeneration = 0;
         // Sending a form again (#912, BrowserWindowFormResend.cpp): who wanted
         // the load under way (until loads later than loadStartGeneration show
         // a page), whether the person said no, and the list of a tab that
@@ -2297,6 +2299,8 @@ private:
     void ForgetProxyCancel(int64 tab);
     std::string SignInPage(int64 tab) const;
     void ShowAuthenticationPrompt();
+    // Those of a tab that is not in front any more: they come back with it.
+    void PutAwaySheets();
     // A tab closes or moves to another window: its requests go on without
     // a name and password, and its passkey requests are declined.
     void DropTabAuthentications(int64 tab);
@@ -2707,6 +2711,7 @@ private:
     std::string PreviewTarget(const Tab&, std::string_view link) const;
     void ShowLinkPreview(Tab&&, int64 source);
     void FinishLinkPreview(int64 page, bool keep, bool select = true);
+    void PageLeft(Tab&);
     void ReleasePage(Tab&);
     summit::LinkPreview fPreview;
     std::optional<Tab> fPreviewPage;

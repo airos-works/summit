@@ -2805,6 +2805,18 @@ void BrowserWindow::FinishLinkPreview(int64 page, bool keep, bool select)
     if (keep) SaveSession();
 }
 
+// The tab shows another page: what the last one asked is over.
+void BrowserWindow::PageLeft(Tab& tab)
+{
+    fProtocolHandlers->TabLeft(tab.id);
+    for (const auto& url : tab.heldDownloads) fHeldDownloadPaths.erase(url);
+    if (!std::exchange(tab.heldDownloads, {}).empty() && tab.id == fSelected) RefreshNoticeBar();
+    if (!tab.view) return;
+    BMessage left(kPageLeft);
+    left.AddMessenger("view", BMessenger(tab.view));
+    be_app->PostMessage(&left);
+}
+
 void BrowserWindow::ReleasePage(Tab& tab)
 {
     tab.view->RemoveSelf();
@@ -3671,6 +3683,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
             // Where the user left the page it hides (#627).
             if (auto* previous = FindTabByID(fSelected); previous && !forClose) UpdateSessionState(*previous);
             DropFormQuestion(fSelected);
+            fProtocolHandlers->TabLeft(fSelected);
             // Left now: its last use (#633).
             if (auto* previous = FindTabByID(fSelected); previous && !fRestoringSession) previous->lastUsed = TabUseNow();
             CloseTabCard();
@@ -3728,6 +3741,7 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         fOpenerReturn.Selected(id);
         if (!forClose && !fRestoringSession && fTabs[i].certificate && !fTabs[i].certificate->asked)
             AskAboutCertificate(fTabs[i]);
+        PutAwaySheets();
         ShowAuthenticationPrompt();
         ShowPasskeyPrompt();
         ClosePasskeyAutofill();
@@ -4044,6 +4058,7 @@ void BrowserWindow::WebKitCloseCommitted(const BMessage& message)
             delete tab.view;
         }
         fTabs.clear();
+        be_app->PostMessage(kPagesReleased);
         fSelected = 0;
         --sOpenWindows;
         SUMMIT_QUIT_TRACE("window's views deleted");
@@ -11933,6 +11948,13 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         if (bool loading = false; tab->id == fSelected && tab->url != before
             && message.FindBool("loading", &loading) == B_OK && loading)
             fHoveredLink.clear();
+        // Once for a load: its page may change its own address afterwards.
+        if (bool loading = false; tab->questionGeneration != tab->loadGeneration
+            && tab->url.substr(0, tab->url.find('#')) != before.substr(0, before.find('#'))
+            && message.FindBool("loading", &loading) == B_OK && loading) {
+            tab->questionGeneration = tab->loadGeneration;
+            PageLeft(*tab);
+        }
         UpdateBookmarkQueryLocation(*tab, value);
         ApplySiteZoom(*tab);
         if (const std::string host = linkprivacy::HostOf(tab->url);

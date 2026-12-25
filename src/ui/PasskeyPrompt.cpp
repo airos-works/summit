@@ -230,6 +230,7 @@ PasskeyPrompt::PasskeyPrompt(const Fields& fields, BMessenger target)
     if (confirm) {
         fConfirmLabel = confirm;
         fConfirmButton = new BButton("confirm", confirm, new BMessage(kConfirm));
+        fGuard.Add(fConfirmButton);
         buttons.Add(fConfirmButton);
     }
     buttons.End();
@@ -414,6 +415,7 @@ void PasskeyPrompt::Confirm()
 
 void PasskeyPrompt::MessageReceived(BMessage* message)
 {
+    if (fGuard.Handle(this, message)) return;
     switch (message->what) {
         case kChoose:
             fChosen = message->GetInt32("account", 0);

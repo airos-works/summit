@@ -647,9 +647,10 @@ void BrowserWindow::DetachTab(int64 id, const BMessenger& target, int32 index, u
     // The page view moves with its state; its notifications follow it.
     auto* moved = new Tab(std::move(*found));
     fTabs.erase(found);
+    BMessage adopt(kAdoptTab);
+    adopt.AddMessenger("view", BMessenger(moved->view));
     moved->view->RemoveSelf();
     moved->messenger = BMessenger();
-    BMessage adopt(kAdoptTab);
     adopt.AddPointer("tab", moved);
     adopt.AddInt32("index", index);
     if (fMovingTabGroup && fMovingTabGroup->tabs.contains(id)) AddGroupsTo(adopt, fMovingTabGroup->groups, fMovingTabGroup->tabs[id]);
@@ -729,6 +730,13 @@ void BrowserWindow::AdoptTab(BMessage& message)
             message.GetString("folder_color", "")});
     fCards->AddView(tab->view);
     tab->messenger = BMessenger(tab->view);
+    // What the page asks comes along (#1236).
+    if (BMessenger before; message.FindMessenger("view", &before) == B_OK) {
+        BMessage moved(kPageMoved);
+        moved.AddMessenger("view", before);
+        moved.AddMessenger("to", tab->messenger);
+        be_app->PostMessage(&moved);
+    }
     tab->view->SetNotificationTarget(BMessenger(this));
     // From a pop-up or a small window, whose pages may be smaller.
     tab->view->SetExplicitMinSize(fPopup ? BSize(160, 100) : BSize(320, 200));

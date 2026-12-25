@@ -146,6 +146,11 @@ void ProtocolHandlers::Clear()
     fAlert = {};
     fPanel.reset();
 }
+void ProtocolHandlers::TabLeft(int64 tab)
+{
+    // An answer would not count any more.
+    if (fRequest && fRequest->tab == tab) Clear();
+}
 std::optional<ProtocolHandler> ProtocolHandlers::Saved(const std::string& scheme) const
 {
     if (fPrivate) {

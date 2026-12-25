@@ -24,6 +24,8 @@ public:
     // the page's: asks only when no application or site is known for it.
     void OpenOwn(const std::string& url, int64 tab, const std::string& source);
     void Register(const std::string& scheme, const std::string& target, bool remove, int64 tab, const std::string& source);
+    // Another tab is in front now: a question of this one's page goes.
+    void TabLeft(int64 tab);
     void MessageReceived(BMessage*) override;
 private:
     struct Request {
