@@ -316,6 +316,101 @@ index f372161bff4d9c621f52f0709ab26c49822a4f04..e527fb7d3f9655ff8bfb470fc095b516
  
  public:
      inline static Structure* createStructure(VM&, JSGlobalObject*, JSValue);
+diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
+index 91bd8aef12e73cbf3dc2c7ce892c92ff10034224..32df1e0091226dc6510cfd4515d9059bd978498b 100644
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.cpp
+@@ -4187,6 +4187,14 @@ RegisterID* BytecodeGenerator::emitReturn(RegisterID* src)
+ 
+                 ASSERT(m_scopeNode->isFunctionNode());
+                 StringView className { static_cast<FunctionNode*>(m_scopeNode)->ident() };
++#if USE(SUMMIT)
++                String message;
++                if (!className.isEmpty())
++                    message = tryMakeString("Cannot return a non-object type in the constructor of a derived class "_s, className, "."_s);
++                if (!message) [[unlikely]]
++                    message = "Cannot return a non-object type in the constructor of a derived class."_s;
++                emitThrowStaticError(ErrorTypeWithExtension::InvalidDerivedReturn, message);
++#else
+                 if (className.isEmpty())
+                     emitThrowTypeError("Cannot return a non-object type in the constructor of a derived class."_s);
+                 else {
+@@ -4196,11 +4204,16 @@ RegisterID* BytecodeGenerator::emitReturn(RegisterID* src)
+                     else
+                         emitThrowTypeError(errorMessageStr);
+                 }
++#endif
+ 
+                 emitLabel(isUndefinedLabel.get());
+             }
+ 
++#if USE(SUMMIT)
++            OpRet::emit(this, ensureThis(ThisUse::ConstructorReturn));
++#else
+             OpRet::emit(this, ensureThis());
++#endif
+             emitLabel(isObjectLabel.get());
+         }
+     }
+@@ -5785,12 +5798,25 @@ RegisterID* BytecodeGenerator::emitLoadDerivedConstructor()
+     return emitLoadDerivedConstructorFromArrowFunctionLexicalEnvironment();
+ }
+ 
++#if USE(SUMMIT)
++RegisterID* BytecodeGenerator::ensureThis(ThisUse use)
++#else
+ RegisterID* BytecodeGenerator::ensureThis()
++#endif
+ {
+     if (constructorKind() == ConstructorKind::Extends || isDerivedConstructorContext()) {
+         if ((needsToUpdateArrowFunctionContext() && isSuperCallUsedInInnerArrowFunction()) || m_codeBlock->parseMode() == SourceParseMode::AsyncArrowFunctionBodyMode)
+             emitLoadThisFromArrowFunctionLexicalEnvironment();
+ 
++#if USE(SUMMIT)
++        if (use == ThisUse::ConstructorReturn) {
++            Ref<Label> initialized = newLabel();
++            emitJumpIfFalse(emitIsEmpty(newTemporary(), thisRegister()), initialized.get());
++            emitThrowStaticError(ErrorTypeWithExtension::MissingDerivedThis, "'super()' must be called in derived constructor before accessing |this| or returning non-object."_s);
++            emitLabel(initialized.get());
++            return thisRegister();
++        }
++#endif
+         emitTDZCheck(thisRegister());
+     }
+ 
+diff --git a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
+index 0f3ccc5ecb612f71de0a377d8a15bc4800134cae..b3674ce571a927d396c0176e73006f9ebb036896 100644
+--- a/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
++++ b/Source/JavaScriptCore/bytecompiler/BytecodeGenerator.h
+@@ -710,7 +710,12 @@ namespace JSC {
+         void emitProfileControlFlow(int);
+         
+         RegisterID* emitLoadArrowFunctionLexicalEnvironment(UniquedStringImpl*);
++#if USE(SUMMIT)
++        enum class ThisUse : bool { Expression, ConstructorReturn };
++        RegisterID* ensureThis(ThisUse = ThisUse::Expression) LIFETIME_BOUND;
++#else
+         RegisterID* ensureThis() LIFETIME_BOUND;
++#endif
+         void emitLoadThisFromArrowFunctionLexicalEnvironment();
+         RegisterID* emitLoadNewTargetFromArrowFunctionLexicalEnvironment();
+ 
+diff --git a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+index e03a5048b56d27e03d404721f0d5ad218ff8d19a..3df348e74c984f59897bb97f54e29e5f1dad4f9c 100644
+--- a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
++++ b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
+@@ -5638,7 +5638,11 @@ void FunctionNode::emitBytecode(BytecodeGenerator& generator, RegisterID*)
+         if (!returnNode) {
+             RegisterID* r0 = nullptr;
+             if (generator.isConstructor() && generator.constructorKind() != ConstructorKind::Naked)
++#if USE(SUMMIT)
++                r0 = generator.ensureThis(BytecodeGenerator::ThisUse::ConstructorReturn);
++#else
+                 r0 = generator.ensureThis();
++#endif
+             else
+                 r0 = generator.emitLoad(nullptr, jsUndefined());
+             generator.emitProfileType(r0, ProfileTypeBytecodeFunctionReturnStatement); // Do not emit expression info for this profile because it's not in the user's source code.
 diff --git a/Source/JavaScriptCore/dfg/DFGOperations.cpp b/Source/JavaScriptCore/dfg/DFGOperations.cpp
 index e79d456a533696531ad1cdb38efffafdee5422e1..7c751929d090caaa7ac55df8d179cb47debe339e 100644
 --- a/Source/JavaScriptCore/dfg/DFGOperations.cpp
@@ -1317,6 +1412,55 @@ index 154ffa4f8708a24cb88966f541ce9c17f79ae991..3df8665674c53d7d317e842d70c2ee56
  };
  
  template <typename T> struct CacheTypes { };
+diff --git a/Source/JavaScriptCore/runtime/Error.cpp b/Source/JavaScriptCore/runtime/Error.cpp
+index a0423067764b0f145df6cf18e3dd427121228d47..338345cde53d7601362f3cd9ed6ac74c7646b5f0 100644
+--- a/Source/JavaScriptCore/runtime/Error.cpp
++++ b/Source/JavaScriptCore/runtime/Error.cpp
+@@ -103,6 +103,14 @@ JSObject* createError(JSGlobalObject* globalObject, ErrorTypeWithExtension error
+         return createSyntaxError(globalObject, message);
+     case ErrorTypeWithExtension::TypeError:
+         return createTypeError(globalObject, message);
++#if USE(SUMMIT)
++    // ECMAScript [[Construct]] checks the result after restoring the caller.
++    // Ordinary exceptions inside the constructor still use its own realm.
++    case ErrorTypeWithExtension::InvalidDerivedReturn:
++        return createTypeError(globalObject->vm().topCallFrame->callerRealmForInternalMethod(globalObject), message);
++    case ErrorTypeWithExtension::MissingDerivedThis:
++        return createReferenceError(globalObject->vm().topCallFrame->callerRealmForInternalMethod(globalObject), message);
++#endif
+     case ErrorTypeWithExtension::URIError:
+         return createURIError(globalObject, message);
+     case ErrorTypeWithExtension::AggregateError:
+diff --git a/Source/JavaScriptCore/runtime/ErrorType.cpp b/Source/JavaScriptCore/runtime/ErrorType.cpp
+index 1e4b220d0324fc14becab9f7af271628dbc7edf9..fe9214acd2874926ae987b4e7e7602897adb146e 100644
+--- a/Source/JavaScriptCore/runtime/ErrorType.cpp
++++ b/Source/JavaScriptCore/runtime/ErrorType.cpp
+@@ -44,6 +44,10 @@ ASCIILiteral errorTypeName(ErrorTypeWithExtension errorType)
+ #define DECLARE_ERROR_TYPES_STRING(name) #name ""_s,
+         JSC_ERROR_TYPES_WITH_EXTENSION(DECLARE_ERROR_TYPES_STRING)
+ #undef DECLARE_ERROR_TYPES_STRING
++#if USE(SUMMIT)
++        "TypeError"_s,
++        "ReferenceError"_s,
++#endif
+     });
+     return errorTypeNames[static_cast<unsigned>(errorType)];
+ }
+diff --git a/Source/JavaScriptCore/runtime/ErrorType.h b/Source/JavaScriptCore/runtime/ErrorType.h
+index 0e00750f3825a88ae0159cbf3708c984020b1571..6df4703662a09004f909b4202d2699e69d651109 100644
+--- a/Source/JavaScriptCore/runtime/ErrorType.h
++++ b/Source/JavaScriptCore/runtime/ErrorType.h
+@@ -60,6 +60,10 @@ enum class ErrorTypeWithExtension : uint8_t {
+ #define DECLARE_ERROR_TYPES_ENUM(name) name,
+     JSC_ERROR_TYPES_WITH_EXTENSION(DECLARE_ERROR_TYPES_ENUM)
+ #undef DECLARE_ERROR_TYPES_ENUM
++#if USE(SUMMIT)
++    InvalidDerivedReturn,
++    MissingDerivedThis,
++#endif
+ };
+ 
+ ASCIILiteral errorTypeName(ErrorType);
 diff --git a/Source/JavaScriptCore/runtime/Exception.cpp b/Source/JavaScriptCore/runtime/Exception.cpp
 index 03a4fef8a5946d35ed87e64d6e94d2c9d9f48fca..248e9745fad814fd6f791c17a40bc10f88874ebd 100644
 --- a/Source/JavaScriptCore/runtime/Exception.cpp
