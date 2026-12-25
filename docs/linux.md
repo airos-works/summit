@@ -82,10 +82,11 @@ Ubuntu 24.04's packages (unpacked for the architecture under
 settings schemas, the Adwaita icons, gdk-pixbuf's loaders), Qt 6.4 with its
 Wayland and X11 plugins (`bin/qt.conf`), GStreamer 1.24 with the plugins
 Summit plays, captures and records with (VA-API, V4L2, VP8/VP9, AV1 with
-libaom, OpenH264 and FAAD2 for H.264 and AAC as Fedora has them, Opus, Vorbis,
-FLAC, MP3, PulseAudio, PipeWire, ALSA; not gst-libav, whose FFmpeg brings
-hundreds of libraries), bubblewrap and xdg-dbus-proxy, GIO's TLS module and
-shared-mime-info's database for systems without them. `AppRun`
+libaom, OpenH264 and FAAD2 for H.264 and AAC as Fedora has them, VisualOn's
+encoder for recording AAC, Opus, Vorbis, FLAC, MP3, PulseAudio, PipeWire, ALSA;
+not gst-libav, whose FFmpeg brings hundreds of libraries), bubblewrap and
+xdg-dbus-proxy, GIO's TLS module and shared-mime-info's database for systems
+without them. `AppRun`
 (`linux/data/AppRun`) points GStreamer, GTK and gdk-pixbuf at them.
 
 The system provides (the script's `HOST_LIBS`) glibc 2.39 or later and GCC

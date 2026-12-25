@@ -91,11 +91,13 @@ TOOL_PACKAGES=(squashfs-tools zsync libgdk-pixbuf2.0-bin librsvg2-common shared-
 # GStreamer's plugins (libgst<name>.so): playback (WebKit's pipelines, MSE,
 # Web Audio), the decoders (VA-API and V4L2 hardware, software), capture
 # (PipeWire, V4L2) and MediaRecorder's encoders and muxers, the audio
-# outputs of Summit's audio helper. No plugin with a large set of libraries
-# of its own Summit does not use (GTK 3's, Qt 5's, WebRTC's: Summit has
-# libwebrtc). H.264 and AAC in software are OpenH264's and FAAD2's, as
-# Fedora's packages have them: gst-libav would bring all of Ubuntu's FFmpeg
-# (libavfilter alone needs speech recognition and BLAS).
+# outputs of Summit's audio helper. MediaRecorder's pipeline itself is
+# transcode's uritranscodebin; sound needs audiorate and, in MP4, voaacenc.
+# No plugin with a large set of libraries of its own Summit does not use
+# (GTK 3's, Qt 5's, WebRTC's: Summit has libwebrtc). H.264 and AAC in
+# software are OpenH264's and FAAD2's, as Fedora's packages have them:
+# gst-libav would bring all of Ubuntu's FFmpeg (libavfilter alone needs
+# speech recognition and BLAS).
 GST_PLUGINS=(
     coreelements
     app audioconvert audioresample autodetect encoding gio ogg opengl opus pbtypes playback
@@ -105,6 +107,7 @@ GST_PLUGINS=(
     va videoparsersbad codecalpha codectimestamper debugutilsbad aom mpegtsdemux opusparse
     v4l2codecs autoconvert openh264 faad subenc subparse
     pipewire
+    transcode audiorate voaacenc
 )
 # Qt's plugins (lib/<triple>/qt6/plugins/...).
 QT_PLUGINS=(
