@@ -142,11 +142,16 @@ jobs:
           tools/linux/ci-sdk.py fetch "${args[@]}" --artifact-id "$ARTIFACT"
       # Avoid downloading and unpacking the entire arm64 sysroot on each
       # clean VM. This cache is independent of WebKit and the object cache.
+      # The packages carry a few libraries of the image: a new image each day
+      # takes the distribution's updates.
+      - name: Date for the image
+        id: today
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: image
         with:
           path: ${{ runner.temp }}/linux-image.tar.zst
-          key: linux-image-v1-${{ hashFiles('tools/linux/Dockerfile', 'tools/linux/make-sysroot.sh', 'tools/linux/env.sh') }}
+          key: linux-image-v2-${{ steps.today.outputs.date }}-${{ hashFiles('tools/linux/Dockerfile', 'tools/linux/make-sysroot.sh', 'tools/linux/env.sh') }}
       - name: Load or build the Linux toolchain
         env:
           HIT: ${{ steps.image.outputs.cache-hit }}
