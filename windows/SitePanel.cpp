@@ -503,6 +503,8 @@ void Application::reloadSite(const std::function<bool(const Tab&)>& which)
 void Application::forgetSite(const std::string& site)
 {
     if (site.empty()) return;
+    // Before anything else: a quit or a crash right after this loses nothing.
+    const auto note = noteClear({ .forget = true, .sites = { site } });
     // Its pages stop first: one that runs on would write its data again. They
     // load again, from the address and history of the tab, once it is gone.
     const auto its = [site](const Tab& tab) { return RegistrableDomain(siteOf(tab)) == site; };
@@ -513,26 +515,41 @@ void Application::forgetSite(const std::string& site)
         window->invalidate();
     }
     if (ownWorlds()) inOtherPages(*this, std::string(kStopFrames) + "(" + nlohmann::json(site).dump() + ")");
+    forgetSiteData(site, [note] {
+        shared->clearDone(note);
+        // The others load when they are selected.
+        for (const auto& window : shared->windows)
+            for (const auto& tab : window->tabs)
+                if (!tab->page && window->onScreen(*tab)) tab->load();
+        if (ownWorlds()) inOtherPages(*shared, std::string(kLoadFrames));
+    });
+    forgetSiteRecords(site);
+}
+
+void Application::forgetSiteData(const std::string& site, std::function<void()> done)
+{
+    using Then = std::function<void()>;
+    static constexpr auto ask = [](const std::string& site, Then then) {
+        WKSummitForgetSite(shared->dataStore(false), wkString(wide(site)).get(), new Then(std::move(then)), [](void* context) {
+            const std::unique_ptr<Then> then(static_cast<Then*>(context));
+            // Not from inside the engine's answer.
+            onMain([then = std::move(*then)] { if (shared) then(); });
+        });
+    };
     // Twice: what a page had sent before it stopped can arrive behind the
     // first request, and is there by the time of the second.
     clearBegins();
-    WKSummitForgetSite(dataStore(false), wkString(wide(site)).get(), new std::string(site), [](void* context) {
-        // Not from inside the engine's answer.
-        onMain([site = *std::unique_ptr<std::string>(static_cast<std::string*>(context))] {
-            if (!Application::shared) return;
-            WKSummitForgetSite(Application::shared->dataStore(false), wkString(wide(site)).get(), nullptr, [](void*) {
-                onMain([] {
-                    if (!Application::shared) return;
-                    Application::shared->clearEnds();
-                    // The others load when they are selected.
-                    for (const auto& window : Application::shared->windows)
-                        for (const auto& tab : window->tabs)
-                            if (!tab->page && window->onScreen(*tab)) tab->load();
-                    if (ownWorlds()) inOtherPages(*Application::shared, std::string(kLoadFrames));
-                });
-            });
+    ask(site, [site, done = std::move(done)] {
+        ask(site, [done] {
+            shared->clearEnds();
+            done();
         });
     });
+}
+
+// What Summit itself keeps about the site.
+void Application::forgetSiteRecords(const std::string& site)
+{
     // Choices are kept by host: those of all its hosts go.
     const auto ofSite = [site](const std::string& host) { return RegistrableDomain(host) == site; };
     std::set<std::string> hosts;
@@ -548,6 +565,11 @@ void Application::forgetSite(const std::string& site)
     };
     forget(profile);
     clearTabLists(site);
+    // At a start, before the tabs are there (clearUnfinished).
+    if (windows.empty())
+        for (auto& session : profile.windows)
+            for (auto& tab : session.tabs)
+                if (tab.sessionState.find(site) != std::string::npos) tab.sessionState.clear();
     for (const auto& host : hosts) applySiteChoices(host);
     applyTracking();
     applyPageTools();
@@ -562,7 +584,8 @@ void Application::forgetSite(const std::string& site)
     refreshPreferences();
     // Also out of the file and its backup copies.
     if (!writable) return;
-    save();
+    if (windows.empty()) writer.Schedule(profile, path);
+    else save();
     if (!writer.Flush().empty()) scrubWhenSaved.push_back(forget);
     Profile::ScrubBackups(path, forget);
 }

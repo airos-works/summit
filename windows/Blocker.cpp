@@ -211,6 +211,8 @@ void Application::startBlockerService()
     // the lists (holdNavigation).
     auto& service = ContentBlockerService::Shared();
     service.Start(path.parent_path() / "ContentBlocker", service.CurrentLevel());
+    // Its settings are read now.
+    for (const auto& site : std::exchange(forgottenAtStart, {})) service.ForgetSite(site);
     blockerStarted = true;
 }
 

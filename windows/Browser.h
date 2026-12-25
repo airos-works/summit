@@ -1123,6 +1123,8 @@ struct Application {
     void applySiteChoices(const std::string& site);
     void changeShield(const std::string& site, const std::string& permission, int32_t state);
     void forgetSite(const std::string& site);
+    void forgetSiteData(const std::string& site, std::function<void()> done);
+    void forgetSiteRecords(const std::string& site);
     void reloadSite(const std::function<bool(const Tab&)>& which);
     // PreferencePages.cpp: a setting takes effect in the open windows.
     void applySearch();
@@ -1159,6 +1161,7 @@ struct Application {
     // What was asked to be cleared and is not done; the next start does it.
     std::unique_ptr<quitclearing::Pending> pendingClears;
     int leftOverClears = 0;
+    std::vector<std::string> forgottenAtStart;
     uint64_t noteClear(quitclearing::Pending::Clearing);
     void clearDone(uint64_t note) { if (pendingClears) pendingClears->Finished(note); }
     void leftOverCleared();

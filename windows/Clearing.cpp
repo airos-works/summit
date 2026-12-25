@@ -182,19 +182,32 @@ void Application::clearUnfinished()
     pendingClears = std::make_unique<quitclearing::Pending>(path.parent_path() / L"clear-at-start.json");
     const auto left = pendingClears->Left();
     for (const auto& [number, one] : left) {
+        const auto done = [this, number] {
+            clearDone(number);
+            leftOverCleared();
+        };
+        if (one.forget && !one.sites.empty()) {
+            clearing = true;
+            leftOverClears += int(one.sites.size());
+            auto waiting = std::make_shared<size_t>(one.sites.size());
+            for (const auto& site : one.sites) {
+                forgetSiteRecords(site);
+                forgottenAtStart.push_back(site);
+                forgetSiteData(site, [this, number, waiting] {
+                    if (!--*waiting) clearDone(number);
+                    leftOverCleared();
+                });
+            }
+            continue;
+        }
         // Another version's: this one asks for these two of every site only.
-        if (one.forget) continue;
         const bool data = one.kinds.contains("cookies"), caches = one.kinds.contains("cache");
-        if ((!data && !caches) || one.since || !one.sites.empty()) {
+        if (one.forget || (!data && !caches) || one.since || !one.sites.empty()) {
             pendingClears->Finished(number);
             continue;
         }
         clearing = true;
         ++leftOverClears;
-        const auto done = [this, number] {
-            clearDone(number);
-            leftOverCleared();
-        };
         if (!removeSiteData(data, caches, one.kept, done)) done();
     }
 }
