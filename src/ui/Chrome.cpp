@@ -9,7 +9,6 @@
 #include "core/ExtensionPackage.h"
 #include "core/KeyFocus.h"
 #include "core/Pins.h"
-#include "core/SpaceTheme.h"
 #include "core/TabGroups.h"
 #include <DataIO.h>
 #include <TranslationUtils.h>
@@ -958,7 +957,7 @@ void DrawUnreadBadge(BView* view, BPoint leftTop, int count)
     view->PopState();
 }
 
-void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
+void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded, const rgb_color* ink)
 {
     if (icon) {
         view->PushState();
@@ -970,8 +969,9 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
         return;
     }
     view->PushState();
-    view->SetHighColor(faded ? rgb_color { 128, 142, 135, 110 } : rgb_color { 128, 142, 135, 255 });
-    if (faded) view->SetDrawingMode(B_OP_ALPHA);
+    if (ink) view->SetHighColor(*ink);
+    else view->SetHighColor(faded ? rgb_color { 128, 142, 135, 110 } : rgb_color { 128, 142, 135, 255 });
+    if (faded && !ink) view->SetDrawingMode(B_OP_ALPHA);
     view->SetPenSize(1.2f);
     const BPoint centre = leftTop + BPoint(7.5f, 7.5f);
     view->StrokeEllipse(centre, 6.5f, 6.5f);
@@ -1866,12 +1866,13 @@ void TabStripView::DrawGroups(const Layout& layout, rgb_color base, bool haiku)
 }
 // A folder of pinned tabs: a tile with the icons of its first four, lit with
 // the selected tab in it, and a dot when one of them has something unread.
-void TabStripView::DrawFolders(const Layout& layout, rgb_color base, rgb_color text)
+void TabStripView::DrawFolders(const Layout& layout, rgb_color stripColor, rgb_color text)
 {
     const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
     for (const auto& folder : layout.folders) {
         const BRect rect = FolderRect(layout, folder);
         if (rect.bottom < layout.area.top || rect.top > layout.area.bottom) continue;
+        const rgb_color base = Behind(rect, stripColor);
         bool selected = false, unread = false;
         for (const size_t pin : folder.pins) {
             selected |= fTabs[pin].id == fSelected;
@@ -1905,7 +1906,7 @@ void TabStripView::DrawFolders(const Layout& layout, rgb_color base, rgb_color t
 }
 static void DrawFolderIcon(BView* view, BPoint leftTop, rgb_color ink, bool haiku);
 // The folders among the space's pins, as rows: the pins themselves are tabs.
-void TabStripView::DrawPinRows(const Layout& layout, rgb_color base, rgb_color text)
+void TabStripView::DrawPinRows(const Layout& layout, rgb_color stripColor, rgb_color text)
 {
     font_height metrics;
     GetFontHeight(&metrics);
@@ -1914,6 +1915,7 @@ void TabStripView::DrawPinRows(const Layout& layout, rgb_color base, rgb_color t
         const auto& folder = fPinRows[row];
         const BRect rect = PinRowRect(layout, row);
         if (!folder.folder || rect.bottom < layout.area.top || rect.top > layout.area.bottom) continue;
+        const rgb_color base = Behind(rect, stripColor);
         const float middle = std::floor((rect.top + rect.bottom) / 2);
         const BPoint icon(fCollapsed ? std::floor((rect.left + rect.right) / 2) - 8 : rect.left + 8, middle - 8);
         if (folder.icon) DrawSiteIcon(this, folder.icon.get(), icon);
@@ -1940,18 +1942,14 @@ void TabStripView::DrawPinRows(const Layout& layout, rgb_color base, rgb_color t
         const float left = icon.x + 22;
         BString title(folder.title.c_str());
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, right - left));
-        SetHighColor(TitleColor(text, base, 0.75));
-        SetLowColor(base);
-        SetDrawingMode(B_OP_OVER);
-        DrawString(title.String(), BPoint(left, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
-        SetDrawingMode(B_OP_COPY);
+        DrawTitle(title.String(), BPoint(left, std::floor(middle + (metrics.ascent - metrics.descent) / 2)), text, base, kOpenTitle, fPaint.open);
     }
     if (layout.pinsDividerAt < 0) return;
     const float y = std::floor(layout.area.top + layout.pinsDividerAt - fScroll);
-    SetHighColor(Mix(text, base, 0.8f));
+    SetHighColor(Mix(text, Behind(BRect(0, y, Bounds().right, y), stripColor), 0.8f));
     StrokeLine(BPoint(10, y), BPoint(Bounds().right - 11, y));
 }
-void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
+void TabStripView::DrawTilings(const Layout& layout, rgb_color stripColor)
 {
     // The tiling on screen in the accent colour, others dimmer; a tile next
     // to another of its tiling joins it, so that the tiling reads as one.
@@ -1962,6 +1960,7 @@ void TabStripView::DrawTilings(const Layout& layout, rgb_color base)
         const size_t i = visible[position];
         if (!fTabs[i].tiling || (i >= FixedTabs() && layout.tabWidth[i] <= 0)) continue;
         BRect rect = TabRect(layout, i);
+        const rgb_color base = Behind(rect, stripColor);
         const bool joined = position + 1 < visible.size() && fTabs[visible[position + 1]].tiling == fTabs[i].tiling;
         const auto [first, last] = EntryOf(i);
         // In an entry (Split View) the focused tile's part in the accent
@@ -2012,10 +2011,10 @@ void TabStripView::ShowBookmarkFolder(size_t index)
 }
 // The bookmarks and the divider (clipped to the scrolled part), then the
 // header's toggle and the edge, over everything.
-void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color text)
+void TabStripView::DrawSidebar(const Layout& layout, rgb_color stripColor, rgb_color text)
 {
-    DrawFolders(layout, base, text);
-    DrawPinRows(layout, base, text);
+    DrawFolders(layout, stripColor, text);
+    DrawPinRows(layout, stripColor, text);
     font_height metrics;
     GetFontHeight(&metrics);
     const auto& bookmarks = SidebarBookmarks();
@@ -2024,29 +2023,28 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
         const BRect row = BookmarkRect(layout, i);
         if (row.bottom < layout.area.top || row.top > layout.area.bottom) continue;
         const auto& item = bookmarks[i];
+        const rgb_color base = Behind(row, stripColor);
         const float middle = std::floor((row.top + row.bottom) / 2);
         if (item.separator) {
             SetHighColor(Mix(text, base, 0.75f));
             StrokeLine(BPoint(row.left + 8, middle), BPoint(row.right - 8, middle));
             continue;
         }
-        if (int32(i) == fHoverBookmark || int32(i) == fPressedBookmark) {
-            SetHighColor(Mix(base, text, int32(i) == fPressedBookmark ? 0.16f : 0.09f));
-            FillRoundRect(row, 5, 5);
-        }
+        if (int32(i) == fHoverBookmark || int32(i) == fPressedBookmark)
+            FillRow(row, 5, text, int32(i) == fPressedBookmark ? 0.16f : 0.09f, base);
         const BPoint icon(fCollapsed ? std::floor((row.left + row.right) / 2) - 8 : row.left + 8, middle - 8);
         if (item.folder) DrawFolderIcon(this, icon, text, haiku);
-        else DrawSiteIcon(this, item.icon.get(), icon);
+        else {
+            const rgb_color ink = Mix(text, base, 0.25f);
+            DrawSiteIcon(this, item.icon.get(), icon, false, Themed() ? &ink : nullptr);
+        }
         if (fCollapsed) continue;
         BString title((item.title.empty() ? item.url : item.title).c_str());
         const float textLeft = row.left + 30;
         // A folder opens to the side: a chevron says so.
         const float textRight = item.folder ? row.right - 18 : row.right - 6;
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, textRight - textLeft));
-        SetHighColor(Mix(text, base, 0.2f));
-        SetDrawingMode(B_OP_OVER);
-        DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
-        SetDrawingMode(B_OP_COPY);
+        DrawTitle(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)), text, base, kBookmarkTitle, fPaint.bookmark);
         if (item.folder) {
             SetHighColor(Mix(text, base, 0.45f));
             SetPenSize(1.4f);
@@ -2056,10 +2054,11 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
     }
     if (layout.dividerAt >= 0) {
         const float y = std::floor(layout.area.top + layout.dividerAt - fScroll);
-        SetHighColor(Mix(text, base, 0.8f));
+        SetHighColor(Mix(text, Behind(BRect(0, y, Bounds().right, y), stripColor), 0.8f));
         StrokeLine(BPoint(10, y), BPoint(Bounds().right - 11, y));
     }
     ConstrainClippingRegion(nullptr);
+    const rgb_color base = Behind(BRect(0, 0, Bounds().right, layout.area.top), stripColor);
     // Content scrolled under the header: a line under it.
     if (fScroll > 0.5f) {
         SetHighColor(Mix(text, base, 0.85f));
@@ -2083,7 +2082,7 @@ void TabStripView::DrawSidebar(const Layout& layout, rgb_color base, rgb_color t
         SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
         FillRect(BRect(edge.right - 1, edge.top, edge.right, edge.bottom));
     } else {
-        SetHighColor(Mix(text, base, 0.82f));
+        SetHighColor(Mix(text, Behind(edge, stripColor), 0.82f));
         StrokeLine(BPoint(edge.right, edge.top), BPoint(edge.right, edge.bottom));
     }
 }
@@ -2220,12 +2219,14 @@ std::pair<int32, std::string> TabStripView::CardAt(BPoint where) const
     }
     return {-1, ""};
 }
-void TabStripView::DrawMediaCards(rgb_color base, rgb_color text)
+void TabStripView::DrawMediaCards(rgb_color stripColor, rgb_color text)
 {
     const BRect cards = CardsRect();
     if (!cards.IsValid()) return;
-    SetHighColor(base);
-    FillRect(cards);
+    if (!Themed()) {
+        SetHighColor(stripColor);
+        FillRect(cards);
+    }
     font_height metrics;
     GetFontHeight(&metrics);
     const float line = std::ceil(metrics.ascent + metrics.descent + metrics.leading);
@@ -2233,9 +2234,10 @@ void TabStripView::DrawMediaCards(rgb_color base, rgb_color text)
         const auto& card = fCards[i];
         const BRect rect = CardRect(i);
         if (!rect.IsValid()) continue;
+        const rgb_color base = Behind(rect, stripColor);
         const bool hover = fHoverCard == int32(i);
-        SetHighColor(Mix(base, text, hover && fHoverCardButton == "show" ? 0.13f : 0.08f));
-        FillRoundRect(rect, 6, 6);
+        const float raised = hover && fHoverCardButton == "show" ? 0.13f : 0.08f;
+        FillRow(rect, 6, text, raised, base);
         SetHighColor(Mix(base, text, 0.2f));
         StrokeRoundRect(rect, 6, 6);
         // The picture: the page's artwork, else its site icon.
@@ -2253,21 +2255,18 @@ void TabStripView::DrawMediaCards(rgb_color base, rgb_color text)
             for (const auto& [command, button] : buttons) textRight = std::min(textRight, button.left - 4);
         else textRight = rect.right - 20;
         const float textLeft = art.right + 6;
-        SetDrawingMode(B_OP_OVER);
-        auto drawText = [&](std::string label, float baseline, rgb_color color) {
+        auto drawText = [&](std::string label, float baseline, bool faded) {
             BString shown(label.c_str());
             TruncateString(&shown, B_TRUNCATE_END, std::max(10.f, textRight - textLeft));
-            SetHighColor(color);
-            DrawString(shown.String(), BPoint(textLeft, baseline));
+            DrawTitle(shown.String(), BPoint(textLeft, baseline), text, Mix(base, text, raised), faded ? 0.65 : 1, faded ? fPaint.bookmark : 1);
         };
         if (card.call) {
-            drawText(card.title, std::floor((rect.top + rect.bottom + metrics.ascent - metrics.descent) / 2), text);
+            drawText(card.title, std::floor((rect.top + rect.bottom + metrics.ascent - metrics.descent) / 2), false);
         } else {
             const float first = rect.top + 4 + std::floor((picture - 2 * line) / 2) + metrics.ascent;
-            drawText(card.title, card.artist.empty() ? first + std::floor(line / 2) : first, text);
-            if (!card.artist.empty()) drawText(card.artist, first + line, Mix(text, base, 0.35f));
+            drawText(card.title, card.artist.empty() ? first + std::floor(line / 2) : first, false);
+            if (!card.artist.empty()) drawText(card.artist, first + line, true);
         }
-        SetDrawingMode(B_OP_COPY);
         // The progress line under the picture, only while it is known.
         if (!card.call && card.position >= 0) {
             const float y = art.bottom + 4;
@@ -2333,15 +2332,64 @@ rgb_color TabStripView::SidebarTint(rgb_color base) const
 {
     if (!fVertical) return base;
     for (const auto& space : fSpaces)
-        if (space.active && space.color.alpha) return Mix(base, space.color, 0.13f);
+        if (space.active && space.color.alpha && !space.theme) return Mix(base, space.color, 0.13f);
     return base;
 }
-void TabStripView::DrawSpaces(rgb_color base, rgb_color text)
+bool TabStripView::PrepareTheme(const SidebarColors& colors)
+{
+    const auto active = std::find_if(fSpaces.begin(), fSpaces.end(), [](const SpaceLabel& space) { return space.active; });
+    if (!fVertical || active == fSpaces.end() || !active->theme) {
+        fPaint = {};
+        return false;
+    }
+    if (fPaint.theme != *active->theme || !(fPaintColors == colors)) {
+        fPaint = PaintSidebar(*active->theme, colors);
+        fPaintColors = colors;
+    }
+    return fPaint.Shown();
+}
+rgb_color TabStripView::Behind(BRect rect, rgb_color base) const
+{
+    return Themed() ? SidebarPaintAt(Bounds(), fPaint, BPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)) : base;
+}
+void TabStripView::FillRow(BRect rect, float radius, rgb_color color, float amount, rgb_color base)
+{
+    if (!Themed()) {
+        SetHighColor(Mix(base, color, amount));
+        FillRoundRect(rect, radius, radius);
+        return;
+    }
+    color.alpha = uint8(std::lround(255 * amount));
+    SetHighColor(color);
+    SetDrawingMode(B_OP_ALPHA);
+    SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
+    FillRoundRect(rect, radius, radius);
+    SetDrawingMode(B_OP_COPY);
+}
+void TabStripView::DrawTitle(const char* title, BPoint at, rgb_color color, rgb_color row, double alpha, double themed)
+{
+    if (Themed()) {
+        color.alpha = uint8(std::lround(255 * themed));
+        SetHighColor(color);
+        SetDrawingMode(B_OP_ALPHA);
+        SetBlendingMode(B_PIXEL_ALPHA, B_ALPHA_OVERLAY);
+    } else {
+        SetHighColor(TitleColor(color, row, alpha));
+        SetLowColor(row);
+        SetDrawingMode(B_OP_OVER);
+    }
+    DrawString(title, at);
+    SetDrawingMode(B_OP_COPY);
+}
+void TabStripView::DrawSpaces(rgb_color stripColor, rgb_color text)
 {
     const BRect foot = FootRect();
     if (!foot.IsValid()) return;
-    SetHighColor(base);
-    FillRect(foot);
+    const rgb_color base = Behind(foot, stripColor);
+    if (!Themed()) {
+        SetHighColor(base);
+        FillRect(foot);
+    }
     SetHighColor(Mix(text, base, 0.82f));
     StrokeLine(BPoint(foot.left, foot.top), BPoint(foot.right, foot.top));
     font_height metrics;
@@ -2354,17 +2402,17 @@ void TabStripView::DrawSpaces(rgb_color base, rgb_color text)
             SetHighColor(Mix(base, fill, active ? 0.35f : 0.18f));
             FillEllipse(c, r + 2, r + 2);
         }
-        SetHighColor(active ? fill : Mix(fill, base, 0.45f));
+        rgb_color ring = active ? fill : Mix(fill, base, 0.45f);
+        // A theme may be close to it: more of the text's colour then, 3:1.
+        for (int step = 0; Themed() && step < 9 && ColorContrast(Packed(ring), Packed(base)) < 3; ++step) ring = Mix(ring, text, 0.15f);
+        SetHighColor(ring);
         SetPenSize(active ? 2 : 1.3f);
         StrokeEllipse(c, r, r);
         SetPenSize(1);
         BString shown(label.c_str());
         TruncateString(&shown, B_TRUNCATE_END, 2 * r);
-        SetHighColor(active ? text : Mix(text, base, 0.3f));
-        SetDrawingMode(B_OP_OVER);
-        DrawString(shown.String(), BPoint(std::floor(c.x - StringWidth(shown.String()) / 2),
-            std::floor(c.y + (metrics.ascent - metrics.descent) / 2)));
-        SetDrawingMode(B_OP_COPY);
+        DrawTitle(shown.String(), BPoint(std::floor(c.x - StringWidth(shown.String()) / 2),
+            std::floor(c.y + (metrics.ascent - metrics.descent) / 2)), text, base, active ? 1 : kSpaceMark, active ? 1 : fPaint.mark);
     };
     if (fCollapsed) {
         for (const auto& space : fSpaces)
@@ -2446,15 +2494,19 @@ void TabStripView::DrawHaiku(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
     const rgb_color frameColor = ThemeColorFor(this, "frame", colors.panel);
-    const rgb_color base = SidebarTint(Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frameColor) : frameColor);
+    const rgb_color stripColor = SidebarTint(Window() && !Window()->IsActive() ? ThemeColorFor(this, "frame_inactive", frameColor) : frameColor);
     const rgb_color text = ThemeColorFor(this, "tab_background_text", colors.text);
     const rgb_color selectedText = ThemeColorFor(this, "tab_text", colors.text);
+    // A selected tab of an extension's theme has that colour, not the accent.
+    const rgb_color selectedRow = ThemeColorFor(this, "tab_selected", rgb_color {0, 0, 0, 0});
+    const bool themed = PrepareTheme({ stripColor, text, selectedText, ui_color(B_CONTROL_HIGHLIGHT_COLOR) });
     const uint32 borders = BControlLook::B_TOP_BORDER | BControlLook::B_BOTTOM_BORDER;
     BRect frame = Bounds();
-    if (fVertical) {
-        SetHighColor(base);
+    if (themed) DrawSidebarPaint(this, frame, fPaint);
+    else if (fVertical) {
+        SetHighColor(stripColor);
         FillRect(frame);
-    } else be_control_look->DrawTabFrame(this, frame, update, base, 0, borders, B_NO_BORDER);
+    } else be_control_look->DrawTabFrame(this, frame, update, stripColor, 0, borders, B_NO_BORDER);
     DrawThemeFrame();
     const Layout layout = ComputeLayout();
     const auto visible = VisibleTabs();
@@ -2480,6 +2532,7 @@ void TabStripView::DrawHaiku(BRect update)
     for (size_t position = 0; position < visible.size(); ++position) {
         const size_t i = visible[position];
         const BRect rect = TabRect(i);
+        const rgb_color base = Behind(rect, stripColor);
         const bool selected = int32(i) == selectedIndex;
         // As an icon alone; a pin of the space is a row, as a tab is.
         const bool pinned = fTabs[i].pinned && !IsPinRow(i);
@@ -2499,8 +2552,7 @@ void TabStripView::DrawHaiku(BRect update)
                 drawnEntry = entryFirst;
                 const BRect entry = EntryRect(layout, entryFirst, entryLast);
                 const bool onScreen = fTabs[i].tileShown;
-                SetHighColor(onScreen ? Mix(base, accent, 0.10f) : Mix(base, text, 0.05f));
-                FillRoundRect(entry, 6, 6);
+                FillRow(entry, 6, onScreen ? accent : text, onScreen ? 0.10f : 0.05f, base);
                 SetHighColor(onScreen ? accent : Mix(base, text, 0.22f));
                 StrokeRoundRect(entry, 6, 6);
                 SetHighColor(Mix(base, text, onScreen ? 0.28f : 0.18f));
@@ -2511,16 +2563,15 @@ void TabStripView::DrawHaiku(BRect update)
                     if (cell.bottom < entry.bottom - 4) StrokeLine(BPoint(cell.left + 5, cell.bottom + 1), BPoint(cell.right - 5, cell.bottom + 1));
                 }
             }
-            if (selected || fTabs[i].highlighted) {
-                SetHighColor(selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f)) : Mix(base, accent, 0.15f));
-                FillRoundRect(rect.InsetByCopy(2, 2), 4, 4);
-            }
+            const BRect cell = rect.InsetByCopy(2, 2);
+            if (selected && selectedRow.alpha) FillRow(cell, 4, selectedRow, 1, base);
+            else if (selected || fTabs[i].highlighted) FillRow(cell, 4, accent, selected ? kSelectedRow : kMarkedRow, base);
         } else if (fVertical) {
             // A pinned tab is a tile, on a patch of its own.
             const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
-            SetHighColor(selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f))
-                : fTabs[i].highlighted ? Mix(base, accent, 0.15f) : pinned ? Mix(base, text, 0.08f) : base);
-            FillRoundRect(rect, 5, 5);
+            if (selected && selectedRow.alpha) FillRow(rect, 5, selectedRow, 1, base);
+            else if (selected || fTabs[i].highlighted) FillRow(rect, 5, accent, selected ? kSelectedRow : kMarkedRow, base);
+            else if (pinned) FillRow(rect, 5, text, 0.08f, base);
             if (selected) {
                 SetHighColor(accent);
                 StrokeRoundRect(rect, 5, 5);
@@ -2578,7 +2629,11 @@ void TabStripView::DrawHaiku(BRect update)
         if (fTabs[i].loading && !fTabs[i].icon) {
             SetHighColor(Mix(text, base, 0.35f));
             FillEllipse(icon + BPoint(7.5f, 7.5f), 2.5f, 2.5f);
-        } else DrawSiteIcon(this, fTabs[i].icon.get(), icon, fTabs[i].unloaded);
+        } else {
+            // Over a theme the sign of a page without an icon has the text's colour.
+            const rgb_color ink = Mix(text, base, fTabs[i].unloaded ? 0.6f : 0.25f);
+            DrawSiteIcon(this, fTabs[i].icon.get(), icon, fTabs[i].unloaded, themed ? &ink : nullptr);
+        }
         if (fTabs[i].loading && fTabs[i].icon) {
             SetHighColor(ui_color(B_CONTROL_HIGHLIGHT_COLOR));
             FillEllipse(icon + BPoint(15, 15), 2.5f, 2.5f);
@@ -2608,16 +2663,15 @@ void TabStripView::DrawHaiku(BRect update)
         TruncateString(&title, B_TRUNCATE_END, std::max(0.0f, content.right - textLeft));
         // An unloaded tab's title is dimmed too (#632), as far as it stays readable.
         const auto accent = ui_color(B_CONTROL_HIGHLIGHT_COLOR);
-        const rgb_color row = fVertical ? selected ? ThemeColorFor(this, "tab_selected", Mix(base, accent, 0.32f))
-                : fTabs[i].highlighted ? Mix(base, accent, 0.15f) : base
-            : selected || (inEntry && Raised(i)) ? ThemeColorFor(this, "tab_selected", colors.panel)
-                // BControlLook shades a tab behind the selected one.
-                : tint_color(fTabs[i].highlighted ? Mix(base, accent, 0.45f) : base, base.IsDark() ? 0.95f : 1.12f);
-        SetHighColor(TitleColor(selected ? selectedText : text, row, (selected ? 1 : 0.75) * (fTabs[i].unloaded ? 0.6 : 1)));
-        SetLowColor(base);
-        SetDrawingMode(B_OP_OVER);
-        DrawString(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)));
-        SetDrawingMode(B_OP_COPY);
+        const bool unloaded = fTabs[i].unloaded;
+        const rgb_color row = selected && selectedRow.alpha ? selectedRow
+            : fVertical ? selected ? Mix(base, accent, kSelectedRow) : fTabs[i].highlighted ? Mix(base, accent, kMarkedRow) : base
+            : selected || (inEntry && Raised(i)) ? colors.panel
+            // BControlLook shades a tab behind the selected one.
+            : tint_color(fTabs[i].highlighted ? Mix(base, accent, 0.45f) : base, base.IsDark() ? 0.95f : 1.12f);
+        DrawTitle(title.String(), BPoint(textLeft, std::floor(middle + (metrics.ascent - metrics.descent) / 2)), selected ? selectedText : text, row,
+            (selected ? 1 : kOpenTitle) * (unloaded ? kSleepingFade : 1),
+            selected ? unloaded ? fPaint.selectedSleeping : 1 : unloaded ? fPaint.sleeping : fPaint.open);
         if (!CloseShown(i)) continue;
         // A small close cross, darker under the pointer (WebPositive's tab close box).
         const BRect close = CloseRect(i);
@@ -2635,22 +2689,23 @@ void TabStripView::DrawHaiku(BRect update)
         SetPenSize(1);
     }
     ConstrainClippingRegion(&scrolled);
-    DrawGroups(layout, base, true);
-    DrawTilings(layout, base);
+    DrawGroups(layout, stripColor, true);
+    DrawTilings(layout, stripColor);
     if (fVertical) {
-        DrawSidebar(layout, base, text);
-        DrawSpaces(base, text);
-        DrawMediaCards(base, text);
+        DrawSidebar(layout, stripColor, text);
+        DrawSpaces(stripColor, text);
+        DrawMediaCards(stripColor, text);
     }
     ConstrainClippingRegion(nullptr);
     if (!fVertical && layout.overflow) {
         // Where the scrolled tabs are cut off, a tab's edge between them and the arrows.
-        SetHighColor(tint_color(base, B_DARKEN_2_TINT));
+        SetHighColor(tint_color(stripColor, B_DARKEN_2_TINT));
         for (const float x : { layout.area.left - 1, layout.area.right + 1 })
             StrokeLine(BPoint(x, frame.top + 5), BPoint(x, frame.bottom - 2));
     }
     // The new-tab "+" at the end of the tabs: just the sign, darker under the pointer.
     const BRect plus = layout.newTab;
+    const rgb_color base = Behind(plus, stripColor);
     SetHighColor(fHoverNewTab ? text : Mix(text, base, 0.35f));
     SetPenSize(fHoverNewTab ? 2.0f : 1.6f);
     const BPoint c(std::floor((plus.left + plus.right) / 2) + 0.5f, std::floor((plus.top + plus.bottom) / 2) + 0.5f);

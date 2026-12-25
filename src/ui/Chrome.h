@@ -1,6 +1,7 @@
 #pragma once
 #include "core/TabStrip.h"
 #include "ItemAccess.h"
+#include "SpaceThemes.h"
 #include <Button.h>
 #include <GroupView.h>
 #include <Message.h>
@@ -323,7 +324,7 @@ struct PinRowLabel {
 };
 struct BookmarkButton;
 // Draws a site icon, or a neutral globe when there is none (faded: lighter).
-void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded = false);
+void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded = false, const rgb_color* ink = nullptr);
 // A copy of an icon desaturated at half opacity, for unloaded tabs (#632).
 std::shared_ptr<const BBitmap> MakeFadedIcon(const BBitmap& icon);
 // A tab's own icon (#712): an emoji, or one or two letters on a tile. Kept
@@ -362,9 +363,10 @@ struct SpaceLabel {
     std::string id, name, mark;
     rgb_color color = {0, 0, 0, 0};
     bool active = false;
+    std::optional<SpaceTheme> theme {};
     bool operator==(const SpaceLabel& other) const
     {
-        return id == other.id && name == other.name && mark == other.mark && active == other.active
+        return theme == other.theme && id == other.id && name == other.name && mark == other.mark && active == other.active
             && color.red == other.color.red && color.green == other.color.green && color.blue == other.color.blue
             && color.alpha == other.color.alpha;
     }
@@ -728,6 +730,17 @@ private:
     int32 SpaceAt(BPoint where) const;
     void DrawSpaces(rgb_color base, rgb_color text);
     rgb_color SidebarTint(rgb_color base) const;
+    // The active space's theme (#1035), kept until it or the colours change.
+    SidebarColors fPaintColors {};
+    SidebarPaint fPaint;
+    bool PrepareTheme(const SidebarColors&);
+    bool Themed() const { return fVertical && fPaint.Shown(); }
+    // The background behind the middle of a rectangle, `base` without a theme.
+    rgb_color Behind(BRect, rgb_color base) const;
+    // Fills with `amount` of a colour over what is behind.
+    void FillRow(BRect, float radius, rgb_color color, float amount, rgb_color base);
+    // A title: `alpha` of its colour, over a theme `themed` of it.
+    void DrawTitle(const char* title, BPoint at, rgb_color color, rgb_color row, double alpha, double themed);
     // Media cards (#646): their place (above the foot), each card's, its
     // buttons (command, rectangle) and the one under the pointer.
     std::vector<MediaCardLabel> fCards;

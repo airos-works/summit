@@ -11,6 +11,7 @@
 #include "Messages.h"
 #include "FeatureMessages.h"
 #include "SharedProfile.h"
+#include "SpaceThemes.h"
 #include "core/Profile.h"
 #include "core/Spaces.h"
 #include <Button.h>
@@ -211,11 +212,11 @@ void BrowserWindow::UpdateSpaceFoot()
     auto SpaceColor = [](const std::string& color) { return color.empty() ? rgb_color {0, 0, 0, 0} : TabGroupColor(color); };
     if (SpacesOn() && fSpaceList.size() > 1) {
         for (const auto& entry : fSpaceList)
-            labels.push_back({entry.id, entry.space.name, SpaceMark(entry.space), SpaceColor(entry.space.color), entry.id == fSpace});
+            labels.push_back({entry.id, entry.space.name, SpaceMark(entry.space), SpaceColor(entry.space.color), entry.id == fSpace, entry.space.theme});
     } else if (SpacesOn()) {
         // One space: the foot only offers New Space.
         const auto& only = ActiveSpace();
-        labels.push_back({only.id, only.space.name, SpaceMark(only.space), SpaceColor(only.space.color), true});
+        labels.push_back({only.id, only.space.name, SpaceMark(only.space), SpaceColor(only.space.color), true, only.space.theme});
     }
     fTabStrip->SetSpaces(std::move(labels));
 }
@@ -252,6 +253,7 @@ void BrowserWindow::FillSpaceMenu(BMenu* menu, const std::string& id)
     colors->AddItem(none);
     colors->SetTargetForItems(this);
     menu->AddItem(colors);
+    menu->AddItem(action("Theme…", "edit-theme"));
     // The container its new tabs open in.
     auto* containers = new BMenu("Container for new tabs");
     auto container = [&](const char* label, uint32 value, std::optional<rgb_color> color) {
@@ -413,6 +415,11 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                 } else (new SpaceNameWindow(this, entry.id, entry.space, 0))->Show();
                 return;
             }
+            if (action == "edit-theme") {
+                const auto& entry = ResolveSpace(fSpaceList, id);
+                ShowSpaceThemeWindow(this, entry.id.empty() ? kDefaultSpaceID : entry.id, entry.space.name, entry.space.color, entry.space.theme);
+                return;
+            }
             fShared->Change([&](Profile& profile) -> uint32 {
                 // The default space becomes a real one when it is changed.
                 if (id == kDefaultSpaceID && !profile.spaces.contains(id) && profile.spaces.empty())
@@ -422,7 +429,16 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                     changed |= RenameSpace(profile.spaces, id, message->GetString("name", ""));
                     changed |= SetSpaceIcon(profile.spaces, id, message->GetString("icon", ""));
                 } else if (action == "color") changed = SetSpaceColor(profile.spaces, id, message->GetString("color", ""));
-                else if (action == "container" && profile.spaces.contains(id)) {
+                else if (action == "theme") {
+                    SpaceTheme theme;
+                    const char* color = nullptr;
+                    for (int32 i = 0; message->FindString("colors", i, &color) == B_OK; ++i)
+                        if (uint32_t rgb = 0; ParseThemeColor(color, rgb)) theme.colors.push_back(rgb);
+                    theme.angle = message->GetInt32("angle", theme.angle);
+                    theme.strength = message->GetInt32("strength", theme.strength);
+                    theme.grain = message->GetInt32("grain", theme.grain);
+                    changed = SetSpaceTheme(profile.spaces, id, theme);
+                } else if (action == "container" && profile.spaces.contains(id)) {
                     // (int32 from scripts: hey.)
                     const uint32 container = message->GetUInt32("container", uint32(message->GetInt32("container", 0)));
                     auto& current = profile.spaceContainers[id];
@@ -435,7 +451,7 @@ void BrowserWindow::SpaceMessage(BMessage* message)
                 return changed ? SharedProfile::kSettingsChanged : 0;
             });
             if (action == "delete" && fSpace == id) fSpace.clear();
-            if (action == "color" || action == "container" || action == "rename") {
+            if (action == "color" || action == "theme" || action == "container" || action == "rename") {
                 // Edits of the unsaved default space name it in this window too.
                 if (fSpace.empty() && id == kDefaultSpaceID) fSpace = id;
             }
