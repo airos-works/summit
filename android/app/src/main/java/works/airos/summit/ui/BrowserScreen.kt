@@ -456,6 +456,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
             },
           )
         }
+        browser.forms.question?.let { FormResendDialog(browser, it) }
         browser.permissionPrompt?.let { PermissionPromptDialog(browser, it) }
           ?: browser.signIns.question?.takeIf { panel == Panel.Page && preview == null }?.let { HttpSignInDialog(browser, it) }
           ?: browser.externalLinks.question?.takeIf { panel == Panel.Page && preview == null }?.let { ExternalLinkDialog(browser, it) }

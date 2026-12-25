@@ -1,9 +1,10 @@
 // What the Android app does to pages by the shared rules: automatic Picture
-// in Picture (#719, core/AutoPictureInPicture.h) and Dark Pages (#739,
-// core/DarkPages.h). Kotlin: works.airos.summit.browser.PagesNative. Main
+// in Picture (#719, core/AutoPictureInPicture.h), Dark Pages (#739,
+// core/DarkPages.h) and forms sent again (#912, core/FormResend.h). Kotlin: works.airos.summit.browser.PagesNative. Main
 // thread only.
 #include "core/AutoPictureInPicture.h"
 #include "core/DarkPages.h"
+#include "core/FormResend.h"
 #include "core/Profile.h"
 #include "ui/PageScripts.h"
 
@@ -136,4 +137,41 @@ PAGES_JNI(jboolean, setDarkSite)(JNIEnv* env, jclass, jstring url, jboolean priv
 {
     std::lock_guard lock(gLock);
     return summit::darkpages::SetSite(gProfile.darkPages, Sites(privateTab), gProfile.pageTweaks, summit::PageTweakHost(ToString(env, url)), dark);
+}
+
+// ---- A form that would be sent again (#912): FormResends.kt ----
+
+#define FORM_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_FormResendNative_##name
+
+namespace {
+std::string Bytes(JNIEnv* env, jbyteArray value)
+{
+    std::string result(value ? env->GetArrayLength(value) : 0, 0);
+    if (value)
+        env->GetByteArrayRegion(value, 0, static_cast<jsize>(result.size()), reinterpret_cast<jbyte*>(result.data()));
+    return result;
+}
+}
+
+FORM_JNI(jint, decide)(JNIEnv*, jclass, jint start, jboolean onScreen, jboolean questionOpen, jboolean refused)
+{
+    summit::FormResendFacts facts;
+    facts.start = start == 1 ? summit::LoadStart::Person : start == 2 ? summit::LoadStart::Summit : summit::LoadStart::Page;
+    facts.onScreen = onScreen;
+    facts.questionOpen = questionOpen;
+    facts.refused = refused;
+    switch (summit::BeforeFormIsSentAgain(facts)) {
+    case summit::FormResend::Ask:
+        return 1;
+    case summit::FormResend::ShowTabAndAsk:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+FORM_JNI(jstring, question)(JNIEnv* env, jclass, jbyteArray url)
+{
+    const auto text = summit::AskToSendFormAgain(Bytes(env, url));
+    return ToJava(env, { { "title", text.title }, { "text", text.text }, { "confirm", text.confirm }, { "cancel", text.cancel } });
 }

@@ -579,6 +579,10 @@ profile format matches the compiler's.
   file**, which opens the picker before a download begins; Cancel there cancels
   it. A folder that is gone or refuses the file is said, and the file goes to
   the shared Downloads.
+- **A form is not sent again without a question** (#912, `FormResends.kt`; the
+  rule is in [Tabs, links and questions](tabs-and-links.md)). The engine's
+  decision is kept while "Send the form again?" is open
+  (`WebPageClient.onFormResend`), so a yes sends what was sent before.
 - **After a crash** of Summit itself (#956, `CrashReports.kt`) the next start
   shows a report and asks whether to open GitHub's form with it. For native
   code it is read from what Android keeps of an app's last exits: the signal

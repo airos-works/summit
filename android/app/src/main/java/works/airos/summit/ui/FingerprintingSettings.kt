@@ -179,7 +179,7 @@ fun FingerprintingSiteSwitch(browser: Browser, tab: Tab, onChanged: () -> Unit) 
   fun change(protect: Boolean) {
     fingerprinting.setSiteProtected(tab, protect)
     on = fingerprinting.protects(tab)
-    tab.page?.reload()
+    tab.reloadBySummit()
     onChanged()
   }
   Row(Modifier.fillMaxWidth().clickable { change(!on) }.padding(vertical = 4.dp),

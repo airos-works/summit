@@ -29,6 +29,15 @@ import org.wpewebkit.wpe.WebKitWebView;
  * the constants of {@link WPEResourceError}.
  */
 public class WebPageClient {
+    /**
+     * Summit (#912): the page, or a frame of it, is the answer to a sent form, and to show it the form is sent again.
+     * Return true to decide with {@link WebPage.FormResend#answer} later; false sends the form.
+     */
+    public boolean onFormResend(@NonNull WebPage page, @NonNull String uri, boolean mainFrame,
+                                @NonNull WebPage.FormResend resend) {
+        return false;
+    }
+
     /** Return true to stop an HTTP(S) page or frame before its request, including app loads and form submissions. */
     public boolean shouldCancelNavigation(@NonNull WebPage page, @NonNull String uri, @NonNull String method,
                                           boolean mainFrame) {

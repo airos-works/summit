@@ -189,6 +189,7 @@ class Browser private constructor(private val appContext: Context) {
   val savedDetails = SavedDetails(this)
   val signIns = HttpSignIns(this)
   val externalLinks = ExternalLinks(this)
+  val forms = FormResends(this)
   val bookmarkFiles by lazy { BookmarkFiles(this, appContext) }
   val pageShare by lazy { PageShare(this, appContext) }
   internal val packages get() = appContext.packageManager
@@ -427,11 +428,11 @@ class Browser private constructor(private val appContext: Context) {
   fun reloadForLayout(tab: Tab) {
     val page = tab.page ?: return
     if (tab.url.isEmpty() || '#' in tab.url) {
-      page.reload()
+      tab.reloadBySummit()
       return
     }
     page.evaluateJavascriptInWorld(TextSelection.WORLD, RELOAD_FOR_LAYOUT) { result ->
-      if (result != "true" && !page.isDestroyed) page.reload()
+      if (result != "true" && tab.page === page && !page.isDestroyed) tab.reloadBySummit()
     }
   }
 
@@ -1273,15 +1274,18 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   /** Loads the page anew, or the address the person asked for while no page of it shows yet (#812, #821). */
-  fun reload(tab: Tab) {
+  fun reload(tab: Tab, bypassCache: Boolean = false) {
     if (tab in waiting) return
+    tab.loadStart = FormResends.PERSON
     if (tab.page?.let { offTheRecord.restoreQuestion(tab, it) } == true) return
     val asked = if (tab.loading && tab.url != tab.committedUrl) tab.url else ""
-    if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url) else tab.page?.reload()
+    if (AddressNative.reloadLoads(asked, !tab.hasPage, tab.url)) navigateResolved(tab, tab.url)
+    else if (bypassCache) tab.page?.reloadBypassingCache() else tab.page?.reload()
   }
 
   /** Stops the load. A tab without a page keeps the address it was asked for, also over a restart (#821). */
   fun stop(tab: Tab) {
+    forms.drop(tab)
     tab.page?.stopLoading()
     if (!tab.hasPage) tab.awaitingResponse = false
     sessionChanged(tab)
@@ -1460,6 +1464,7 @@ class Browser private constructor(private val appContext: Context) {
   /** Makes the tab's page live (again, if it was discarded), shows it and keeps within the budget. */
   private fun show(tab: Tab) {
     if (textSelection?.tab !== tab) textSelection?.end()
+    forms.shown(tab)
     tab.lastShown = SystemClock.uptimeMillis()
     scheduleBudgetCheck()
     val v = view ?: return
@@ -1632,6 +1637,7 @@ class Browser private constructor(private val appContext: Context) {
 
       override fun onPageFinished(page: WebPage, url: String) {
         visitAwaitingTitle = 0L
+        if (forms.question?.tab !== tab) tab.loadStart = FormResends.PAGE
         // Stopped, or answered without a page: the previous one stays, with its address.
         val arrived = tab.arriving.isEmpty()
         if (!arrived) {
@@ -1673,9 +1679,13 @@ class Browser private constructor(private val appContext: Context) {
           page.settings.setNavigationUserAgent(if (tab.private || tab.tor || tab.desktopSite) null else SummitCore.siteUserAgent(uri))
           page.settings.autoplayPolicy = autoplayPolicy(tab, uri)
         }
+        if (mainFrame) forms.goes(tab, uri, method)
         if (mainFrame && shouldCancelMainFrameNavigation(page, uri, method)) return true
         return safeBrowsing.stopNavigation(tab, page, uri, method, mainFrame)
       }
+
+      override fun onFormResend(page: WebPage, uri: String, mainFrame: Boolean, resend: WebPage.FormResend): Boolean =
+        forms.holds(tab, page, uri, mainFrame, resend)
 
       override fun shouldCancelMainFrameNavigation(page: WebPage, uri: String, method: String): Boolean {
         val visit = tab.visit ?: return false
@@ -1721,6 +1731,8 @@ class Browser private constructor(private val appContext: Context) {
         }
         tab.postPage = tab.postPending
         tab.postPending = false
+        // Not for the page that stays after the no.
+        if (tab.arriving == url) tab.formRefused = false
         if (!tab.private && !offTheRecord.asking(tab)) tab.lastCommittedUrl = url
         if (tab.url != url) pictures.invalidate(tab)
         // Not for a navigation within the page.
@@ -1975,7 +1987,7 @@ class Browser private constructor(private val appContext: Context) {
   fun networkReturned() {
     for (tab in tabs.filter { it.offline }) {
       tab.offline = false
-      tab.page?.reload()
+      tab.reloadBySummit()
     }
   }
 
@@ -2298,7 +2310,7 @@ class Browser private constructor(private val appContext: Context) {
     if (host.isEmpty()) return
     torGenerations[host] = ++torCircuitCounter
     giveTorSettings()
-    tab.page?.reload()
+    tab.reloadBySummit()
   }
 
   /** A loaded https page that names its onion service (Onion-Location): the address field offers it. */
@@ -2401,7 +2413,9 @@ class Browser private constructor(private val appContext: Context) {
     externalLinks.closed(tab)
     contentBlocker.pageClosed(extensions.pageIdOf(tab))
     tab.stoppedRequests = 0
+    forms.drop(tab)
     if (keepState) tab.state = tab.pageState()
+    tab.formRefused = false
     tab.page = null
     tab.askedToUnload = false
     tab.formKeptUntil = 0

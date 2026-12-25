@@ -776,6 +776,24 @@ public final class WebPage {
         return webKitWebView.saveState();
     }
 
+    /** A form that is sent again only after an answer (Summit #912). It is not sent once the page is destroyed. */
+    public final class FormResend {
+        private long decision;
+
+        private FormResend(long decision) { this.decision = decision; }
+
+        /** Counts once. */
+        public void answer(boolean send) {
+            long current = decision;
+            decision = 0;
+            formResends.remove(this);
+            if (current != 0)
+                webKitWebView.answerFormResend(current, send);
+        }
+    }
+
+    private final java.util.Set<FormResend> formResends = new java.util.HashSet<>();
+
     /**
      * Gives a new page, before it loads anything, the history that {@link #saveState} saved, and loads its current
      * page again, as {@link WebView#restoreState} does. Returns false, and loads nothing, if the state has no page or
@@ -1138,6 +1156,8 @@ public final class WebPage {
         }
         // Answer the dialogs while the page can still take the answers.
         cancelScriptDialogs();
+        for (FormResend resend : new ArrayList<>(formResends))
+            resend.answer(false);
         alertToShow = null;
         fileChooser = null;
         // The listener of a search, which may hold a view or an activity, goes with the clients.
@@ -1361,6 +1381,19 @@ public final class WebPage {
         @Override
         public boolean shouldCancelNavigation(@NonNull String uri, @NonNull String method, boolean mainFrame) {
             return client.shouldCancelNavigation(WebPage.this, uri, method, mainFrame);
+        }
+
+        @Override
+        public boolean onFormResend(@NonNull String uri, boolean mainFrame, long decision) {
+            FormResend resend = new FormResend(decision);
+            formResends.add(resend);
+            if (client.onFormResend(WebPage.this, uri, mainFrame, resend))
+                return true;
+            // The engine uses the decision, unless the client answered all the same.
+            if (!formResends.remove(resend))
+                return true;
+            resend.decision = 0;
+            return false;
         }
 
         @Override

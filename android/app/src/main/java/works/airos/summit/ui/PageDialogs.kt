@@ -26,11 +26,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -38,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
+import works.airos.summit.browser.FormResends
 import works.airos.summit.browser.HomeScreen
 import works.airos.summit.browser.PageTranslation
 import works.airos.summit.browser.Tab
@@ -45,6 +49,22 @@ import works.airos.summit.core.SummitCore
 
 private fun copy(context: android.content.Context, label: String, text: String) {
   context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+/** A form that would be sent again (#912). Enter on a keyboard means Cancel too. */
+@Composable
+internal fun FormResendDialog(browser: Browser, question: FormResends.Question) = key(question) {
+  val cancel = remember { FocusRequester() }
+  AlertDialog(
+    onDismissRequest = { browser.forms.answer(question, false) },
+    title = { Text(question.title) },
+    text = { Text(question.text) },
+    confirmButton = { TextButton(onClick = { browser.forms.answer(question, true) }) { Text(question.confirm) } },
+    dismissButton = {
+      TextButton(onClick = { browser.forms.answer(question, false) }, modifier = Modifier.focusRequester(cancel)) { Text(question.cancel) }
+      LaunchedEffect(Unit) { cancel.requestFocus() }
+    },
+  )
 }
 
 /** What a page's menu and the bar of selected text open over the page (#951). */

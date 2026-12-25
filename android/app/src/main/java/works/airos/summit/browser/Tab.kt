@@ -175,6 +175,12 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The back/forward list and scroll positions of a discarded page, or of a tab restored and not shown yet. */
   internal var state: ByteArray? = null
 
+  /** Summit loads the page again by itself: a form is not sent for that. */
+  internal fun reloadBySummit() {
+    loadStart = FormResends.SUMMIT
+    page?.reload()
+  }
+
   /** The back/forward list now (#627), the live page's first; null for a tab whose visits are not kept. */
   internal fun sessionState(): ByteArray? =
     if (private || tor || visit != null) null else pageState() ?: state
@@ -196,6 +202,9 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   /** The page is, and the page being loaded will be, the answer to a form sent (POST): Energy Saver keeps it loaded. */
   internal var postPage = false
   internal var postPending = false
+  /** Who wanted the load (#912, FormResends), and the page's no to a form sent again, until another page shows. */
+  internal var loadStart = FormResends.PAGE
+  internal var formRefused = false
   /** The page stays loaded until then (uptime): a form has changes, or the page did not answer. */
   internal var formKeptUntil = 0L
   /** The page is being asked for changed forms, and goes when it has none (MemorySaver.unload). */

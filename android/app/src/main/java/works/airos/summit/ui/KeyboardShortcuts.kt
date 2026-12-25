@@ -43,7 +43,7 @@ object KeyboardShortcuts {
     add(Shortcut("Find previous", KeyEvent.KEYCODE_G, CTRL or SHIFT) { b -> if (b.findMatches != null) b.findNext(false) })
     add(Shortcut("Reload", KeyEvent.KEYCODE_R, CTRL) { b -> b.selected?.let(b::reload) })
     add(Shortcut("Reload", KeyEvent.KEYCODE_F5, 0) { b -> b.selected?.let(b::reload) })
-    add(Shortcut("Reload without the cache", KeyEvent.KEYCODE_R, CTRL or SHIFT) { b -> b.selected?.page?.reloadBypassingCache() })
+    add(Shortcut("Reload without the cache", KeyEvent.KEYCODE_R, CTRL or SHIFT) { b -> b.selected?.let { b.reload(it, bypassCache = true) } })
     add(Shortcut("Back", KeyEvent.KEYCODE_DPAD_LEFT, ALT) { b -> b.selected?.let(b::goBack) })
     add(Shortcut("Forward", KeyEvent.KEYCODE_DPAD_RIGHT, ALT) { b -> b.selected?.takeIf { it.canGoForward }?.let { PageHistory.step(it, forward = true) } })
     // Tab stays within a page, so a key opens the buttons' lists (#829).

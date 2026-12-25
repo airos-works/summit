@@ -504,6 +504,12 @@ public final class WebKitWebView {
         }
         default boolean shouldCancelMainFrameNavigation(@NonNull String uri, @NonNull String method) { return false; }
 
+        /**
+         * Summit (#912): the page is the answer to a sent form, and to show it the form is sent again. Return true to
+         * keep the decision, for {@link WebKitWebView#answerFormResend} once; false sends the form.
+         */
+        default boolean onFormResend(@NonNull String uri, boolean mainFrame, long decision) { return false; }
+
         boolean shouldOverrideUrlLoading(@NonNull String uri, @NonNull String method, boolean isMainFrame,
                                          boolean hasGesture, boolean isRedirect, boolean isLinkClick);
         void onDownloadStarted(@NonNull WebKitDownload download);
@@ -685,6 +691,16 @@ public final class WebKitWebView {
         Listener currentListener = listener;
         return currentListener != null && currentListener.shouldCancelNavigation(uri, method, mainFrame);
     }
+
+    // Given right away, as above.
+    @Keep
+    private boolean onFormResend(String uri, boolean mainFrame, long decision) {
+        Listener currentListener = listener;
+        return currentListener != null && currentListener.onFormResend(uri, mainFrame, decision);
+    }
+
+    /** Sends the form that {@link Listener#onFormResend} kept, or not. */
+    public void answerFormResend(long decision, boolean send) { nativeAnswerFormResend(mNativePtr, decision, send); }
 
     @Keep
     private boolean onRequestOffTheRecord(String uri) {
@@ -1183,6 +1199,7 @@ public final class WebKitWebView {
     private native boolean nativeClearBackForwardList(long nativePtr);
     private native byte[] nativeSaveState(long nativePtr);
     private native boolean nativeRestoreState(long nativePtr, @NonNull byte[] state);
+    private native void nativeAnswerFormResend(long nativePtr, long decision, boolean send);
     private native boolean nativeCanGoBack(long nativePtr);
     private native String nativeGetMainResourceHeader(long nativePtr, String name);
     private native String nativeGetTLSInfo(long nativePtr);

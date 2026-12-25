@@ -436,6 +436,7 @@ public:
         , m_onCreateWindow(getMethod<jlong(jboolean)>("onCreateWindow"))
         , m_onRequestOffTheRecord(getMethod<jboolean(jstring)>("onRequestOffTheRecord"))
         , m_shouldCancelNavigation(getMethod<jboolean(jstring, jstring, jboolean)>("shouldCancelNavigation"))
+        , m_onFormResend(getMethod<jboolean(jstring, jboolean, jlong)>("onFormResend"))
         , m_shouldOverrideUrlLoading(
               getMethod<jboolean(jstring, jstring, jboolean, jboolean, jboolean, jboolean)>("shouldOverrideUrlLoading"))
         , m_onDownloadStarted(
@@ -519,6 +520,7 @@ public:
             JNI::NativeMethod<jboolean(jlong)>("nativeClearBackForwardList", nativeClearBackForwardList),
             JNI::NativeMethod<jbyteArray(jlong)>("nativeSaveState", nativeSaveState),
             JNI::NativeMethod<jboolean(jlong, jbyteArray)>("nativeRestoreState", nativeRestoreState),
+            JNI::NativeMethod<void(jlong, jlong, jboolean)>("nativeAnswerFormResend", nativeAnswerFormResend),
             JNI::NativeMethod<jboolean(jlong)>("nativeCanGoBack", nativeCanGoBack),
             JNI::NativeMethod<jstring(jlong, jstring)>("nativeGetMainResourceHeader", nativeGetMainResourceHeader),
             JNI::NativeMethod<jstring(jlong)>("nativeGetTLSInfo", nativeGetTLSInfo),
@@ -560,6 +562,7 @@ public:
     const JNI::Method<jlong(jboolean)> m_onCreateWindow;
     const JNI::Method<jboolean(jstring)> m_onRequestOffTheRecord;
     const JNI::Method<jboolean(jstring, jstring, jboolean)> m_shouldCancelNavigation;
+    const JNI::Method<jboolean(jstring, jboolean, jlong)> m_onFormResend;
     const JNI::Method<jboolean(jstring, jstring, jboolean, jboolean, jboolean, jboolean)> m_shouldOverrideUrlLoading;
     const JNI::Method<void(jlong, jstring, jstring, jstring, jlong, jboolean, jstring)> m_onDownloadStarted;
     const JNI::Method<void(jstring, jint, jstring)> m_onDownloadFailedBeforeResponse;
@@ -609,6 +612,7 @@ private:
         WebKitWebViewBridge* bridge, WebKitNavigationAction* action, bool isMainFrame, bool isUserLoad);
     static bool takeNavigationGesture(WebKitWebViewBridge* bridge, const char* uri);
     static bool takeAppLoad(WebKitWebViewBridge* bridge, const char* uri);
+    static gboolean goOn(WebKitWebViewBridge* bridge, WebKitPolicyDecision* decision, bool isMainFrame, bool isAppLoad, bool isOpenedByUser);
     static gboolean onLoadFailed(
         WebKitWebView*, WebKitLoadEvent, const gchar* failingUri, GError* error, WebKitWebViewBridge* bridge);
     static gboolean onScriptDialog(WebKitWebView* webView, WebKitScriptDialog* dialog, WebKitWebViewBridge* bridge);
@@ -720,6 +724,7 @@ private:
     static jboolean nativeClearBackForwardList(JNIEnv*, jobject, jlong nativePtr);
     static jbyteArray nativeSaveState(JNIEnv* env, jobject, jlong nativePtr);
     static jboolean nativeRestoreState(JNIEnv* env, jobject, jlong nativePtr, jbyteArray data);
+    static void nativeAnswerFormResend(JNIEnv*, jobject, jlong nativePtr, jlong decision, jboolean send);
     static jboolean nativeCanGoBack(JNIEnv*, jobject, jlong nativePtr);
     static jstring nativeGetMainResourceHeader(JNIEnv*, jobject, jlong nativePtr, jstring name);
     static jstring nativeGetTLSInfo(JNIEnv*, jobject, jlong nativePtr);
@@ -1265,6 +1270,61 @@ void JNIWebKitWebViewCache::reportTitle(WebKitWebViewBridge* bridge)
         Logging::logError("cannot deliver WebKitWebView onTitleChanged callback");
 }
 
+// The app lets a navigation go on: what goes with it. Returns whether the decision was used.
+gboolean JNIWebKitWebViewCache::goOn(WebKitWebViewBridge* bridge, WebKitPolicyDecision* decision, bool isMainFrame,
+    bool isAppLoad, bool isOpenedByUser)
+{
+    auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+    auto* request = webkit_navigation_action_get_request(action);
+    const char* uri = webkit_uri_request_get_uri(request);
+    if (isMainFrame) {
+        const char* method = webkit_uri_request_get_http_method(request);
+        bridge->m_navigationUri = uri ? uri : "";
+        bridge->m_navigationMethod = method ? method : "GET";
+        bridge->m_navigationPending = true;
+        if (webkit_navigation_action_is_redirect(action))
+            bridge->m_startedUri = bridge->m_navigationUri;
+        else
+            bridge->m_appLoadDecided = isAppLoad;
+    }
+    countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
+    // The page's autoplay policy goes with the navigation of its main frame (as GNOME Web gives its per-site
+    // choice); its frames have the page's.
+    // So does Global Privacy Control (#325: Sec-GPC on the page's requests and navigator.globalPrivacyControl).
+    bool hasAutoplay = bridge->m_autoplayPolicy >= WEBKIT_AUTOPLAY_ALLOW && bridge->m_autoplayPolicy <= WEBKIT_AUTOPLAY_DENY;
+    // And the user agent the app chose for its site (summit#639).
+    const char* agent = bridge->m_navigationUserAgent.empty() ? nullptr : bridge->m_navigationUserAgent.c_str();
+    if (isMainFrame && (hasAutoplay || agent || bridge->m_globalPrivacyControl >= 0)) {
+        // The policies' properties are construct-only: unset ones keep their defaults.
+        auto autoplay = hasAutoplay ? static_cast<WebKitAutoplayPolicy>(bridge->m_autoplayPolicy)
+                                    : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND;
+        auto gpc = bridge->m_globalPrivacyControl < 0 ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET
+            : bridge->m_globalPrivacyControl ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED
+                                             : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_DISABLED;
+        g_autoptr(WebKitWebsitePolicies) policies
+            = webkit_website_policies_new_with_policies("autoplay", autoplay, "global-privacy-control", gpc,
+                "custom-user-agent", agent, nullptr);
+        webkit_policy_decision_use_with_policies(decision, policies);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void JNIWebKitWebViewCache::nativeAnswerFormResend(JNIEnv*, jobject, jlong nativePtr, jlong decisionPtr, jboolean send)
+{
+    auto* decision = JNI::from_jlong<WebKitPolicyDecision>(decisionPtr);
+    auto* bridge = nativePtr ? JNI::from_jlong<WebKitWebViewBridge>(nativePtr) : nullptr;
+    if (!send || !bridge)
+        webkit_policy_decision_ignore(decision);
+    else {
+        auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+        auto* frame = webkit_navigation_action_get_target_frame_info(action);
+        if (!goOn(bridge, decision, frame && webkit_frame_info_is_main_frame(frame), false, false))
+            webkit_policy_decision_use(decision);
+    }
+    g_object_unref(decision);
+}
+
 gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPolicyDecision* decision,
     WebKitPolicyDecisionType decisionType, WebKitWebViewBridge* bridge)
 {
@@ -1319,37 +1379,21 @@ gboolean JNIWebKitWebViewCache::onDecidePolicy(WebKitWebView* webView, WebKitPol
         // A new window loads its page in a web view of its own, which decides on it again (onCreate).
         if (!bridge || isNewWindow)
             return FALSE;
-        if (isMainFrame) {
-            const char* method = webkit_uri_request_get_http_method(request);
-            bridge->m_navigationUri = uri ? uri : "";
-            bridge->m_navigationMethod = method ? method : "GET";
-            bridge->m_navigationPending = true;
-            if (webkit_navigation_action_is_redirect(action))
-                bridge->m_startedUri = bridge->m_navigationUri;
-            else
-                bridge->m_appLoadDecided = isAppLoad;
+        // The answer to a sent form, which would be sent again (summit#912): asked last, so that nothing else asks
+        // after a yes. The app keeps the decision until nativeAnswerFormResend.
+        if (webkit_navigation_action_get_navigation_type(action) == WEBKIT_NAVIGATION_TYPE_FORM_RESUBMITTED
+            && !webkit_navigation_action_is_redirect(action)) {
+            auto jUri = JNI::String(uri ? uri : "");
+            g_object_ref(decision);
+            if (getJNIWebKitWebViewCache().m_onFormResend.invoke(bridge->m_javaRef.get(), static_cast<jstring>(jUri),
+                    static_cast<jboolean>(isMainFrame), reinterpret_cast<jlong>(decision)))
+                return TRUE;
+            g_object_unref(decision);
+            bridge = webViewBridge(webView);
+            if (!bridge)
+                return FALSE;
         }
-        countNavigation(bridge, action, isMainFrame, isAppLoad || isOpenedByUser);
-        // The page's autoplay policy goes with the navigation of its main frame (as GNOME Web gives its per-site
-        // choice); its frames have the page's.
-        // So does Global Privacy Control (#325: Sec-GPC on the page's requests and navigator.globalPrivacyControl).
-        bool hasAutoplay = bridge->m_autoplayPolicy >= WEBKIT_AUTOPLAY_ALLOW && bridge->m_autoplayPolicy <= WEBKIT_AUTOPLAY_DENY;
-        // And the user agent the app chose for its site (summit#639).
-        const char* agent = bridge->m_navigationUserAgent.empty() ? nullptr : bridge->m_navigationUserAgent.c_str();
-        if (isMainFrame && (hasAutoplay || agent || bridge->m_globalPrivacyControl >= 0)) {
-            // The policies' properties are construct-only: unset ones keep their defaults.
-            auto autoplay = hasAutoplay ? static_cast<WebKitAutoplayPolicy>(bridge->m_autoplayPolicy)
-                                        : WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND;
-            auto gpc = bridge->m_globalPrivacyControl < 0 ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_UNSET
-                : bridge->m_globalPrivacyControl ? WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_ENABLED
-                                                 : WEBKIT_GLOBAL_PRIVACY_CONTROL_POLICY_DISABLED;
-            g_autoptr(WebKitWebsitePolicies) policies
-                = webkit_website_policies_new_with_policies("autoplay", autoplay, "global-privacy-control", gpc,
-                    "custom-user-agent", agent, nullptr);
-            webkit_policy_decision_use_with_policies(decision, policies);
-            return TRUE;
-        }
-        return FALSE;
+        return goOn(bridge, decision, isMainFrame, isAppLoad, isOpenedByUser);
     }
 
     if (decisionType != WEBKIT_POLICY_DECISION_TYPE_RESPONSE)

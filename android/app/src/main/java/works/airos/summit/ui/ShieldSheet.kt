@@ -86,7 +86,7 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
   fun change(permission: String, state: Int) {
     if (blocker.changeShield(tab.url, permission, state)) {
       generation++
-      tab.page?.reload()
+      tab.reloadBySummit()
     }
   }
 
