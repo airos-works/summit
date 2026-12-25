@@ -18,7 +18,7 @@ SUMMIT_ENGINE_SOURCE="${SUMMIT_ENGINE_SOURCE:-$SUMMIT_LINUX_ROOT/webkit-src}"
 SUMMIT_LINUX_JOBS="${SUMMIT_LINUX_JOBS:-$(( $(nproc) < 16 ? $(nproc) : 16 ))}"
 # The build container (tools/linux/Dockerfile): run.sh builds it when no image
 # has this tag, so a change to the Dockerfile or make-sysroot.sh needs a new tag.
-SUMMIT_LINUX_IMAGE="${SUMMIT_LINUX_IMAGE:-summit-linux-build:4}"
+SUMMIT_LINUX_IMAGE="${SUMMIT_LINUX_IMAGE:-summit-linux-build:5}"
 # The build servers' lock for big engine builds (airos-ci takes it for air/OS's
 # engines): build-engine.sh waits for it. Empty: no lock.
 SUMMIT_BUILD_LOCK="${SUMMIT_BUILD_LOCK-/data2/airos/locks/webkit-build.lock}"

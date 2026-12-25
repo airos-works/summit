@@ -100,7 +100,8 @@ FLAGS_STAMP="$SUMMIT_ENGINE_BUILD/.summit-flags"
 # new default): 2, Web Authentication on (passkeys, #111).
 # 3: use Summit's libsoup for cookie write dates even on builders that
 # previously found a system copy (#541).
-OPTIONS_VERSION=3
+# 4: libjxl from build-deps.sh; a kept folder remembers the image's.
+OPTIONS_VERSION=4
 FLAGS="$CFLAGS_ | $LDFLAGS_ | $OPTIONS_VERSION | pgo $PGO_GENERATE ${PGO_USE:-none} | lto ${LTO:-off}"
 [ "$(cat "$FLAGS_STAMP" 2>/dev/null)" = "$FLAGS" ] || RECONFIGURE=1
 
@@ -184,7 +185,10 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
     )
     # shellcheck disable=SC2206
     OPTIONS+=(${SUMMIT_ENGINE_CMAKE_EXTRA:-})
-    cmake "${OPTIONS[@]}"
+    # A kept folder has the decoder compiled with the image's older libjxl, which
+    # ninja takes for up to date while those headers exist: it would crash.
+    rm -f "$SUMMIT_ENGINE_BUILD/Source/WebCore/CMakeFiles/WebCore.dir/platform/image-decoders/jpegxl/JPEGXLImageDecoder.cpp.o"
+    cmake -U 'JPEGXL_*' -U 'PC_JPEGXL_*' -U '__pkg_config_*_PC_JPEGXL' "${OPTIONS[@]}"
     echo "$FLAGS" > "$FLAGS_STAMP"
 fi
 

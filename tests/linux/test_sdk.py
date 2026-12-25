@@ -30,7 +30,7 @@ class LinuxSDK(unittest.TestCase):
             deps = self.builder / 'deps' / arch
             for path in (engine / 'lib/pkgconfig/wpe-webkit-2.0.pc', engine / 'lib/libWPEWebKit-2.0.so.1',
                          engine / 'libexec/wpe-webkit-2.0/WPEWebProcess', deps / 'lib/libsoup-3.0.so',
-                         deps / 'lib/libssl.a', deps / '.stamp-icu'):
+                         deps / 'lib/libssl.a', deps / '.stamp-icu', deps / 'media/.stamp'):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(arch)
             (engine / 'libexec/wpe-webkit-2.0/WPEWebProcess').chmod(0o755)
@@ -209,9 +209,10 @@ if [[ $1 == tools/linux/package.sh ]]; then touch "$3/$2.deb"; fi
         trace.unlink()
         subprocess.run([tools / 'ci-build.sh', self.base / 'out', 'arm64'], env=env, check=True, capture_output=True)
         self.assertFalse(marker.exists())
-        self.assertEqual(trace.read_text().splitlines()[:4], [
+        self.assertEqual(trace.read_text().splitlines()[:5], [
             'run.sh tools/linux/build-deps.sh x86_64',
             'run.sh tools/linux/build-deps.sh arm64',
+            'run.sh tools/linux/build-media.sh arm64',
             'run.sh tools/linux/build-engine.sh arm64',
             'run.sh tools/linux/build-app.sh arm64',
         ])

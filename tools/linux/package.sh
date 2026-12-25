@@ -184,6 +184,7 @@ while [ $i -lt ${#QUEUE[@]} ]; do
     done
 done
 echo "shipped: ${BUNDLED[*]:-none}"
+"$SUMMIT_REPO/tools/linux/check-bundled.py" "$OPT/lib"
 
 # The system libraries each package needs.
 system_needs() { # ROOT

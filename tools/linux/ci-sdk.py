@@ -19,7 +19,7 @@ INPUTS = (
     'tools/pgo/fetch-profile.py', 'tools/pgo/check-capture.py',
     'tools/linux/Dockerfile', 'tools/linux/make-sysroot.sh', 'tools/linux/env.sh',
     'tools/linux/run.sh', 'tools/linux/ci-engine.sh', 'tools/linux/build-engine.sh',
-    'tools/linux/build-deps.sh', 'tools/linux/toolchain-x86_64.cmake',
+    'tools/linux/build-deps.sh', 'tools/linux/build-media.sh', 'tools/linux/toolchain-x86_64.cmake',
     'tools/linux/toolchain-arm64.cmake',
 )
 
@@ -70,7 +70,8 @@ def check_files(root, arches):
     for arch in arches:
         engine = root / 'engine' / arch
         for path in (engine / 'lib/pkgconfig/wpe-webkit-2.0.pc', engine / 'lib/libWPEWebKit-2.0.so',
-                     root / 'deps' / arch / 'lib/libsoup-3.0.so', root / 'deps' / arch / 'lib/libssl.a'):
+                     root / 'deps' / arch / 'lib/libsoup-3.0.so', root / 'deps' / arch / 'lib/libssl.a',
+                     root / 'deps' / arch / 'media/.stamp'):
             if not path.is_file():
                 sys.exit(f'Incomplete Linux SDK: missing {path}')
         if not os.access(engine / 'libexec/wpe-webkit-2.0/WPEWebProcess', os.X_OK):

@@ -17,6 +17,7 @@
 #   libcurl 8       static, HTTPS only, for the shared core's extension store
 #                   downloads (src/core/ExtensionStoreDownload): distributions'
 #                   libcurl.so.4 differ in symbol versions.
+#   libjxl          shared, shipped: Fedora and Debian have other sonames.
 #   libjpeg-turbo   static, hidden inside the engine (its version script
 #   libxml2 2.13    exports only the API): their sonames differ between the
 #   libxslt 1.1.45  distributions (libjpeg .so.8 on Ubuntu, .so.62 on Debian and
@@ -65,6 +66,8 @@ unpack() { # TARBALL DIR
 OPENSSL_VERSION=3.5.10
 CURL_VERSION=8.24.0
 LIBXSLT_VERSION=1.1.45
+HIGHWAY_VERSION=1.3.0
+LIBJXL_VERSION=0.13.0
 # A new SDK key must also invalidate the installed library on an incremental
 # builder, even when the patch filename and compiler flags stayed the same.
 SOUP_INPUTS=$(cd "$SUMMIT_REPO" && sha256sum tools/android/cerbero-recipes/libsoup/00[0-9][0-9]-*.patch | sha256sum)
@@ -77,6 +80,7 @@ stamp() {
         openssl) value+=" | $OPENSSL_VERSION" ;;
         curl) value+=" | $CURL_VERSION | $OPENSSL_VERSION" ;;
         libxslt) value+=" | $LIBXSLT_VERSION" ;;
+        libjxl) value+=" | $LIBJXL_VERSION | $HIGHWAY_VERSION" ;;
     esac
     echo "$value"
 }
@@ -95,7 +99,7 @@ cmake_lib() { # SRC BUILD options...
 # OpenSSL at every job beside an engine build of air/OS's once left the server
 # without memory. With every library built, nothing waits.
 if [ -z "${SUMMIT_DEPS_LOCKED:-}" ] && [ -n "$SUMMIT_BUILD_LOCK" ] && [ -d "$(dirname "$SUMMIT_BUILD_LOCK")" ]; then
-    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libzip libsoup; do
+    for lib in icu openssl nghttp3 ngtcp2 curl libjpeg libxml2 libxslt libjxl libzip libsoup; do
         if ! built "$lib"; then
             echo "waiting for $SUMMIT_BUILD_LOCK (another engine build)" >&2
             SUMMIT_DEPS_LOCKED=1 exec flock "$SUMMIT_BUILD_LOCK" "$0" "$@"
@@ -241,6 +245,24 @@ if ! built libxslt; then
     cmake_lib "$WORK/libxslt" "$WORK/libxslt/b" -DBUILD_SHARED_LIBS=OFF -DLIBXSLT_WITH_PYTHON=OFF \
         -DLIBXSLT_WITH_PROGRAMS=OFF -DLIBXSLT_WITH_TESTS=OFF -DLIBXSLT_WITH_CRYPTO=OFF -DLIBXSLT_WITH_MODULES=OFF
     done_ libxslt
+fi
+
+# libjxl (shared, shipped) with Highway (static, inside it); brotli and Little CMS are the system's
+if ! built libjxl; then
+    tarball=$(fetch "https://github.com/google/highway/releases/download/$HIGHWAY_VERSION/highway-$HIGHWAY_VERSION.tar.gz" \
+        e8d696900b45f4123be8a9d6866f4e7b6831bf599f4b9c178964d968e6a58a69)
+    unpack "$tarball" "$WORK/highway"
+    cmake_lib "$WORK/highway" "$WORK/highway/b" -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTING=OFF \
+        -DHWY_ENABLE_TESTS=OFF -DHWY_ENABLE_EXAMPLES=OFF -DHWY_ENABLE_CONTRIB=OFF
+    tarball=$(fetch "https://github.com/libjxl/libjxl/archive/refs/tags/v$LIBJXL_VERSION.tar.gz" \
+        24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2)
+    unpack "$tarball" "$WORK/libjxl"
+    cmake_lib "$WORK/libjxl" "$WORK/libjxl/b" -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF \
+        -DJPEGXL_FORCE_SYSTEM_HWY=ON -DJPEGXL_FORCE_SYSTEM_BROTLI=ON -DJPEGXL_FORCE_SYSTEM_LCMS2=ON \
+        -DJPEGXL_ENABLE_SKCMS=OFF -DJPEGXL_BUNDLE_LIBPNG=OFF -DJPEGXL_ENABLE_TOOLS=OFF -DJPEGXL_ENABLE_DOXYGEN=OFF \
+        -DJPEGXL_ENABLE_MANPAGES=OFF -DJPEGXL_ENABLE_BENCHMARK=OFF -DJPEGXL_ENABLE_EXAMPLES=OFF -DJPEGXL_ENABLE_JNI=OFF \
+        -DJPEGXL_ENABLE_SJPEG=OFF -DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_ENABLE_PLUGINS=OFF
+    done_ libjxl
 fi
 
 echo "dependencies for $SUMMIT_ARCH in $SUMMIT_DEPS"

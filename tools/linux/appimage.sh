@@ -78,16 +78,17 @@ RUNTIME_PACKAGES=(
     libgtk-4-1 libgtk-4-common libadwaita-1-0 adwaita-icon-theme hicolor-icon-theme
     libqt6core6t64 libqt6gui6t64 libqt6widgets6t64 libqt6opengl6t64 libqt6openglwidgets6t64
     libqt6printsupport6t64 libqt6dbus6t64 libqt6waylandclient6 qt6-wayland qt6-qpa-plugins libqt6svg6
-    libgstreamer1.0-0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
-    gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-pipewire gstreamer1.0-alsa
     bubblewrap xdg-dbus-proxy glib-networking librsvg2-common
 )
 # The tools that make the AppImage, for the build machine (x86_64).
 # gdk-pixbuf's loader query writes the loaders' list (the same for both
 # architectures) from x86_64's loaders.
 # shared-mime-info's database compiler, for the fallback database below.
-# gst-inspect, for the check of the plugins.
-TOOL_PACKAGES=(squashfs-tools zsync libgdk-pixbuf2.0-bin librsvg2-common shared-mime-info gstreamer1.0-tools)
+TOOL_PACKAGES=(squashfs-tools zsync libgdk-pixbuf2.0-bin librsvg2-common shared-mime-info)
+# All of Ubuntu's GStreamer plugins, to see which of them is missing here
+# (appimage-plugins.py): build-media.sh builds only those that are carried.
+[ "$SUMMIT_ARCH" != x86_64 ] || TOOL_PACKAGES+=(gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+    gstreamer1.0-plugins-bad gstreamer1.0-gl gstreamer1.0-pulseaudio gstreamer1.0-alsa)
 
 # GStreamer's plugins (libgst<name>.so): playback (WebKit's pipelines, MSE,
 # Web Audio), the decoders (VA-API and V4L2 hardware, software), capture
@@ -99,7 +100,8 @@ TOOL_PACKAGES=(squashfs-tools zsync libgdk-pixbuf2.0-bin librsvg2-common shared-
 # (GTK 3's, Qt 5's, WebRTC's: Summit has libwebrtc). H.264 and AAC in
 # software are OpenH264's and FAAD2's, as Fedora's packages have them:
 # gst-libav would bring all of Ubuntu's FFmpeg (libavfilter alone needs
-# speech recognition and BLAS).
+# speech recognition and BLAS). All are built from source
+# (build-media.sh: a plugin added here may need its option there).
 GST_PLUGINS=(
     coreelements
     app audioconvert audioresample autodetect encoding gio ogg opengl opus pbtypes playback
@@ -196,16 +198,24 @@ ubuntu_root() {
 echo "== packages for $SUMMIT_ARCH"
 declare -A WANT=()
 for p in "${RUNTIME_PACKAGES[@]}"; do WANT[$p]=1; done
-for f in $(elves "$STAGE/common" "$STAGE/gnome" "$STAGE/kde"); do
-    for lib in $(needed "$f"); do
-        [[ $lib =~ $HOST_LIBS ]] && continue
-        [ -e "$STAGE/common$SUMMIT_PREFIX/lib/$lib" ] && continue
-        for path in "/usr/lib/x86_64-linux-gnu/$lib" "/lib/x86_64-linux-gnu/$lib"; do
-            owner=$(dpkg -S "$path" 2>/dev/null | head -1 | cut -d: -f1) || true
-            if [ -n "$owner" ]; then WANT[$owner]=1; break; fi
+want_owners() { # ROOT...
+    local f lib path owner
+    for f in $(elves "$@"); do
+        for lib in $(needed "$f"); do
+            [[ $lib =~ $HOST_LIBS ]] && continue
+            [ -e "$STAGE/common$SUMMIT_PREFIX/lib/$lib" ] || [ -e "$SUMMIT_DEPS/media/lib/$lib" ] && continue
+            for path in "/usr/lib/x86_64-linux-gnu/$lib" "/lib/x86_64-linux-gnu/$lib"; do
+                owner=$(dpkg -S "$path" 2>/dev/null | head -1 | cut -d: -f1) || true
+                if [ -n "$owner" ]; then WANT[$owner]=1; break; fi
+            done
         done
     done
-done
+}
+want_owners "$STAGE/common" "$STAGE/gnome" "$STAGE/kde"
+# The same for the GStreamer built from source (build-media.sh).
+MEDIA="$SUMMIT_DEPS/media"
+[ -f "$MEDIA/.stamp" ] || { echo "no GStreamer in $MEDIA: run build-media.sh $SUMMIT_ARCH first" >&2; exit 1; }
+want_owners "$MEDIA/lib"
 mapfile -t PACKAGES < <(printf '%s\n' "${!WANT[@]}" | sort)
 ubuntu_root "$SUMMIT_DEB_ARCH" "$RUNTIME_ROOT" "${PACKAGES[@]}"
 ubuntu_root amd64 "$TOOLS_ROOT" "${TOOL_PACKAGES[@]}"
@@ -236,11 +246,11 @@ install -m755 "$RUNTIME_ROOT/usr/bin/xdg-dbus-proxy" "$LIBEXEC/xdg-dbus-proxy"
 # sandbox sees the engine's lib/ folder).
 mkdir -p "$OPT/lib/gstreamer-1.0"
 for plugin in "${GST_PLUGINS[@]}"; do
-    src="$RLIB/gstreamer-1.0/libgst$plugin.so"
-    [ -f "$src" ] || { echo "GStreamer plugin $plugin is not in Ubuntu's packages" >&2; exit 1; }
+    src="$MEDIA/lib/gstreamer-1.0/libgst$plugin.so"
+    [ -f "$src" ] || { echo "no GStreamer plugin $plugin in $(dirname "$src")" >&2; exit 1; }
     install -m644 "$src" "$OPT/lib/gstreamer-1.0/"
 done
-install -m755 "$RLIB/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$OPT/lib/gstreamer-1.0/gst-plugin-scanner"
+install -m755 "$MEDIA/libexec/gstreamer-1.0/gst-plugin-scanner" "$OPT/lib/gstreamer-1.0/gst-plugin-scanner"
 
 # Qt's plugins, found through qt.conf beside summit-kde (not QT_PLUGIN_PATH,
 # which the system's Qt programs Summit starts would inherit).
@@ -300,7 +310,7 @@ install -Dm644 "$STAGE/common/usr/share/metainfo/works.airos.Summit.metainfo.xml
 # The libraries everything here links (from the runtime root), as package.sh
 # gathers them, in the engine's lib/.
 echo "== libraries"
-SEARCH=("$RLIB" "$RUNTIME_ROOT/lib/$SUMMIT_TRIPLE" "$RLIB/pulseaudio" "$RUNTIME_ROOT/usr/lib")
+SEARCH=("$MEDIA/lib" "$RLIB" "$RUNTIME_ROOT/lib/$SUMMIT_TRIPLE" "$RLIB/pulseaudio" "$RUNTIME_ROOT/usr/lib")
 declare -A SEEN=()
 mapfile -t QUEUE < <(elves "$OPT")
 for f in "${QUEUE[@]}"; do SEEN[$(basename "$f")]=1; done
@@ -330,11 +340,13 @@ while [ $i -lt ${#QUEUE[@]} ]; do
     done
 done
 echo "added: ${#BUNDLED[@]} libraries"
+"$SUMMIT_REPO/tools/linux/check-bundled.py" "$OPT/lib" "$MEDIA/share/licenses/versions.txt"
 # (The plugins are the same for both architectures; gst-inspect runs x86_64's.)
 if [ "$SUMMIT_ARCH" = x86_64 ]; then
-    LD_LIBRARY_PATH="$RLIB:$RLIB/pulseaudio:$RLIB/blas:$RLIB/lapack" GST_REGISTRY="$APPIMAGE_ROOT/inspect.registry" \
+    TLIB="$TOOLS_ROOT/usr/lib/$SUMMIT_TRIPLE"
+    LD_LIBRARY_PATH="$TLIB:$TLIB/pulseaudio:$TLIB/blas:$TLIB/lapack" GST_REGISTRY="$APPIMAGE_ROOT/inspect.registry" \
         GST_PLUGIN_SYSTEM_PATH=/nonexistent "$SUMMIT_REPO/tools/linux/appimage-plugins.py" \
-        "$OPT/lib" "$RLIB/gstreamer-1.0" "$TOOLS_ROOT/usr/bin/gst-inspect-1.0"
+        "$OPT/lib" "$TLIB/gstreamer-1.0" "$TOOLS_ROOT/usr/bin/gst-inspect-1.0"
 fi
 # (HOST_LIBS, above.)
 if [ -e "$OPT/lib/libxkbcommon-x11.so.0" ] && [ ! -e "$OPT/lib/libxkbcommon.so.0" ]; then
@@ -378,6 +390,9 @@ for name in $(sed 's/_.*//' "$RUNTIME_ROOT/.packages"); do
         [ ! -f "$text" ] || install -m644 "$text" "$OPT/share/doc/summit/packages/$name/"
     done
 done
+# What was built from source (build-media.sh).
+mkdir -p "$OPT/share/doc/summit/built"
+cp -r "$MEDIA/share/licenses/." "$OPT/share/doc/summit/built/"
 mkdir -p "$OPT/share/doc/summit/common-licenses"
 cp -L /usr/share/common-licenses/* "$OPT/share/doc/summit/common-licenses/"
 

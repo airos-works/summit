@@ -80,22 +80,29 @@ tree, with what the packages take from the distribution instead taken from
 Ubuntu 24.04's packages (unpacked for the architecture under
 `$SUMMIT_LINUX_ROOT/appimage`): GTK 4.14 and libadwaita 1.5 (with GTK's
 settings schemas, the Adwaita icons, gdk-pixbuf's loaders), Qt 6.4 with its
-Wayland and X11 plugins (`bin/qt.conf`), GStreamer 1.24 with the plugins
+Wayland and X11 plugins (`bin/qt.conf`), bubblewrap and xdg-dbus-proxy, GIO's
+TLS module and shared-mime-info's database for systems without them.
+GStreamer 1.28, OpenH264 and PipeWire's plugin are built from source instead
+(`tools/linux/build-media.sh`, into `/opt/summit-deps/media`, where the engine's
+build does not look: the engine is built against Ubuntu 24.04's GStreamer, which
+the .deb and .rpm use). They come with the plugins
 Summit plays, captures and records with (VA-API, V4L2, VP8/VP9, AV1 with
 libaom, OpenH264 and FAAD2 for H.264 and AAC as Fedora has them, VisualOn's
 encoder for recording AAC, Opus, Vorbis, FLAC, MP3, PulseAudio, PipeWire, ALSA;
-not gst-libav, whose FFmpeg brings hundreds of libraries), bubblewrap and
-xdg-dbus-proxy, GIO's TLS module and shared-mime-info's database for systems
-without them. `AppRun`
+not gst-libav, whose FFmpeg brings hundreds of libraries); PipeWire's plugin
+is PipeWire 1.6's, built against 1.0.5: the library is the system's, and Ubuntu
+24.04's plugin crashes or stops with some cameras. `AppRun`
 (`linux/data/AppRun`) points GStreamer, GTK and gdk-pixbuf at them.
 
 `appimage-plugins.py` stops the build when a GStreamer plugin is left out that
 the engine or another plugin asks for by name (`LEFT_OUT` has the exceptions,
 with their reasons), and the start test records picture and sound in the
-AppImage (#1129). The packages' licences and notices are in
+AppImage (#1129). `check-bundled.py` reads the versions of GStreamer, OpenH264,
+PipeWire's plugin and libjxl out of the finished tree and stops the build when one is not what the
+scripts name. The packages' licences and notices are in
 `share/doc/summit/packages`, the licences they refer to in
-`share/doc/summit/common-licenses`. WebM cannot be recorded with this
-GStreamer (#1133).
+`share/doc/summit/common-licenses`, those of what was built from source in
+`share/doc/summit/built`.
 
 The system provides (the script's `HOST_LIBS`) glibc 2.39 or later and GCC
 14's libstdc++ (as Ubuntu 24.04), GLib 2.80 or later, the graphics drivers
@@ -3501,6 +3508,7 @@ under `SUMMIT_LINUX_ROOT` (default `/data3/airos/summit-linux`):
 python3 tools/prepare-webkit.py --destination $SUMMIT_LINUX_ROOT/webkit-src   # the engine tree
 tools/linux/run.sh tools/linux/build-deps.sh x86_64      # ICU, OpenSSL, ngtcp2, curl, libjpeg, libxml2...
 tools/linux/run.sh tools/linux/build-deps.sh arm64
+tools/linux/run.sh tools/linux/build-media.sh x86_64     # GStreamer, OpenH264, PipeWire's plugin: for the AppImage only
 tools/linux/run.sh tools/linux/build-engine.sh x86_64    # WPE WebKit with -DSUMMIT_LINUX=ON, into /opt/summit
 tools/linux/run.sh tools/linux/build-app.sh x86_64       # summit-gnome and summit-kde
 SUMMIT_LINUX_NETWORK=none tools/linux/run.sh tools/linux/start-test.sh   # both start, bring a tab back and let closed tabs go, without a screen

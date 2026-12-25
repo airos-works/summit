@@ -41,6 +41,8 @@ for arch in "${ARCHES[@]}"; do
         echo "== $arch: libraries"
         tools/linux/run.sh tools/linux/build-deps.sh "$arch"
     fi
+    echo "== $arch: GStreamer for the AppImage"
+    tools/linux/run.sh tools/linux/build-media.sh "$arch"
     echo "== $arch: engine"
     # The profile engine/pgo.json pins for this architecture, fetched by its
     # SHA-256 (none: an engine without PGO), and what it covers (docs/pgo.md).
