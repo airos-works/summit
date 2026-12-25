@@ -325,6 +325,8 @@ public:
 private:
     void SaveLoop();
     bool Write(std::string& error);
+    std::vector<WindowSession> WindowsToSave() const;
+    std::vector<WindowSession> SavedWindowsNow() const;
     // After a clearing has been saved: the same removal in the backup copies
     // of profile.json (#425).
     void ScrubCopies(const std::function<void(Profile&)>& removal);

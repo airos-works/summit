@@ -397,7 +397,10 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
     }
     std::string error;
     Save(error);
-    ScrubCopies([](Profile& profile) { profile.ClearHistory(); });
+    ScrubCopies([open = SavedWindowsNow()](Profile& profile) {
+        profile.ClearHistory();
+        profile.ReplaceTabsUsedSince(0, open);
+    });
     const auto directory = fPath.parent_path();
     std::error_code ignored;
     fSinceLastVisit->ForgetAll();
@@ -432,7 +435,10 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
     std::string error;
     Save(error);
     fSinceLastVisit->ForgetVisitedBetween(since * 1000, std::numeric_limits<int64_t>::max());
-    ScrubCopies([since](Profile& profile) { profile.ForgetVisitsSince(since); });
+    ScrubCopies([since, open = SavedWindowsNow()](Profile& profile) {
+        profile.ForgetVisitsSince(since);
+        profile.ReplaceTabsUsedSince(since, open);
+    });
     RemoveHistoryPages();
     BMessage details;
     details.AddInt64("history_since", since);
@@ -678,6 +684,22 @@ bool SharedProfile::Save(std::string& error)
     return false;
 }
 
+std::vector<WindowSession> SharedProfile::SavedWindowsNow() const
+{
+    std::lock_guard lock(fMutex);
+    return WindowsToSave();
+}
+
+// With fMutex held.
+std::vector<WindowSession> SharedProfile::WindowsToSave() const
+{
+    if (fKeepSavedWindows) return fSavedWindows;
+    std::vector<WindowSession> windows;
+    for (const auto& [key, session] : fSessions)
+        if (!session.tabs.empty()) windows.push_back(session);
+    return windows;
+}
+
 bool SharedProfile::Write(std::string& error)
 {
     summit::StallScope scope("profile save", 'save');
@@ -689,10 +711,7 @@ bool SharedProfile::Write(std::string& error)
         std::lock_guard lock(fMutex);
         if (!fWritable || fRevision == fSavedRevision) return true;
         snapshot = fProfile;
-        if (fKeepSavedWindows) snapshot.windows = fSavedWindows;
-        else
-            for (const auto& [key, session] : fSessions)
-                if (!session.tabs.empty()) snapshot.windows.push_back(session);
+        snapshot.windows = WindowsToSave();
         revision = fRevision;
     }
     if (!snapshot.Save(fPath, error)) return false;
