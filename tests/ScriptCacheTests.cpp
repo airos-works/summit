@@ -75,6 +75,46 @@ int main()
         Check(!fs::exists(files.a) && !fs::exists(files.b) && !fs::exists(files.older) && fs::exists(files.contained), "all of the profile's");
         RemoveIn(gRoot / "missing", { });
     }
+    // The same with the names that say no site.
+    fs::remove_all(gRoot);
+    fs::create_directories(gRoot);
+    const std::string salt("\x01\x00\xffsalt!", 8), a = SiteFolder(salt, "a.example"), b = SiteFolder(salt, "b-c.example");
+    // printf '\x01\x00\xffsalt!a.example' | sha1sum
+    Check(a == "C4BB8AC90726609C76D3829EA2FB2FEB97C8436E", "a site's folder is named as the engine names it");
+    const auto hashed = [&] {
+        std::ofstream(gRoot / "salt", std::ios::binary) << salt;
+        return Files { File(("e1/1/" + a + "/one.script").c_str(), 7200), File(("e1/1/" + a + "/two.script").c_str()), File(("e1/1/" + b + "/one.script").c_str()),
+            File(("e1/1000000000003/" + a + "/one.script").c_str()), File(("e0/1/" + a + "/one.script").c_str(), 7200), File("e1/notes/one.script") };
+    };
+    {
+        const auto files = hashed();
+        RemoveIn(gRoot, { 0, { "a.example" }, { }, 0 });
+        Check(!fs::exists(files.a.parent_path()) && !fs::exists(files.older) && fs::exists(files.b) && fs::exists(files.contained) && fs::exists(files.foreign), "hashed: a site");
+    }
+    {
+        const auto files = hashed();
+        RemoveIn(gRoot, { 3, { }, { }, 0 });
+        Check(!fs::exists(files.contained) && fs::exists(files.a) && fs::exists(files.b), "hashed: a container's alone");
+    }
+    {
+        const auto files = hashed();
+        RemoveIn(gRoot, { 0, { }, { "a.example" }, 0 });
+        Check(fs::exists(files.a) && !fs::exists(files.b) && fs::exists(files.contained), "hashed: all but the kept sites");
+    }
+    {
+        const auto files = hashed();
+        RemoveIn(gRoot, { 0, { }, { }, std::time(nullptr) - 3600 });
+        Check(fs::exists(files.a) && !fs::exists(files.a2) && !fs::exists(files.b.parent_path()) && fs::exists(files.older) && fs::exists(files.contained),
+            "hashed: those of the last hour, and no empty folder stays");
+    }
+    {
+        const auto files = hashed();
+        fs::remove(gRoot / "salt");
+        RemoveIn(gRoot, { 0, { "a.example" }, { }, 0 });
+        Check(fs::exists(files.a), "hashed: without the salt no site is found");
+        RemoveIn(gRoot, { 0, { }, { "a.example" }, 0 });
+        Check(!fs::exists(files.a), "and none is kept");
+    }
     {
         setenv("SUMMIT_BYTECODE_CACHE", "1", 1);
         Start(gRoot);

@@ -7,9 +7,11 @@
 #include <string>
 
 // The compiled code of sites' scripts, which the engine's network process can
-// keep on disk (#1074): <folder>/<engine>/<site>-<session>/<script>, the
-// session in hexadecimal digits. The folders say which sites were visited, so
-// they go with the cache of WebKit's own clearing, which does not know them.
+// keep on disk (#1074): <folder>/<engine>/<session>/<site>/<script>, the session
+// in hexadecimal digits and the site as SiteFolder() names it with the bytes of
+// <folder>/salt (WebKit's SummitBytecodeCache.cpp). Engines before that had
+// <engine>/<site>-<session>/<script>. They go with the cache; WebKit's own
+// clearing does not know them.
 namespace summit::desktop::scriptcache {
 
 struct Removal {
@@ -44,5 +46,8 @@ struct Owner {
     uint32_t container = 0;
 };
 std::optional<Owner> OwnerOf(const std::string& folderName);
+
+// The name of a site's folder: SHA-1 of the salt and the site, in capitals.
+std::string SiteFolder(const std::string& salt, const std::string& site);
 
 } // namespace summit::desktop::scriptcache
