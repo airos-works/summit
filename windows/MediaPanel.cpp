@@ -95,6 +95,7 @@ MediaPanel::MediaPanel(Window& window, RECT anchor) : fWindow(window), fAnchor(a
     const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
     DwmSetWindowAttribute(fHwnd, 33, &corner, sizeof(corner));
     fTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, fHwnd, nullptr, instance, nullptr);
+    tipTheme(fTip, fWindow.dark);
     build();
     ShowWindow(fHwnd, SW_SHOW);
     SetFocus(fCards.empty() ? fHwnd : fCards.front().parts[Play]);

@@ -1,4 +1,5 @@
 #include "PictureInPicture.h"
+#include "Menu.h"
 #include "DialogLook.h"
 #include "PageTools.h"
 #include "Script.h"
@@ -288,6 +289,7 @@ void PictureInPicture::open(Tab& tab)
     const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
     DwmSetWindowAttribute(fHwnd, 33, &corner, sizeof(corner));
     fTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, fHwnd, nullptr, instance, nullptr);
+    tipTheme(fTip, true);
     constexpr const wchar_t* names[] = { L"Back 10 seconds", L"Pause", L"Forward 10 seconds", L"Mute", L"Back to tab", L"Close" };
     for (unsigned i = 0; i < 6; ++i) {
         fButtons[i] = CreateWindowExW(0, L"BUTTON", names[i], WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW, 0, 0, 0, 0, fHwnd, HMENU(INT_PTR(i + 1)), instance, nullptr);

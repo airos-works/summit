@@ -109,6 +109,7 @@ DownloadPanel::DownloadPanel(Window& window, RECT anchor, bool quiet) : fWindow(
     const DWORD corner = 2; // DWMWCP_ROUND, Windows 11
     DwmSetWindowAttribute(fHwnd, 33, &corner, sizeof(corner));
     fTip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, 0, 0, 0, 0, fHwnd, nullptr, instance, nullptr);
+    tipTheme(fTip, fWindow.dark);
     fScroll = CreateWindowExW(0, L"SCROLLBAR", L"", WS_CHILD | SBS_VERT, 0, 0, 0, 0, fHwnd, nullptr, instance, nullptr);
     SetWindowTheme(fScroll, fWindow.dark ? L"DarkMode_Explorer" : nullptr, nullptr);
     build();

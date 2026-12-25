@@ -133,6 +133,8 @@ void allowDarkMenus()
 
 static constexpr COLORREF darkBack = RGB(32, 36, 42), darkField = RGB(24, 27, 32), darkInk = RGB(233, 240, 242);
 
+void tipTheme(HWND tip, bool dark) { if (tip) setWindowTheme(tip, dark ? L"DarkMode_Explorer" : nullptr); }
+
 void setWindowTheme(HWND window, const wchar_t* name)
 {
     static auto function = reinterpret_cast<HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR)>(

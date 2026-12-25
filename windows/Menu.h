@@ -91,6 +91,8 @@ std::optional<std::string> askShortcut(HWND owner, const std::wstring& command, 
 // too (EM_SETCUEBANNER's cannot).
 // A visual style by name, for a control of its own look.
 void setWindowTheme(HWND, const wchar_t* name);
+// The tips of a window, in its colors.
+void tipTheme(HWND tip, bool dark);
 void setCue(HWND edit, const std::wstring& text);
 
 // Dark mode for pop-up menus, dialogs and common controls.

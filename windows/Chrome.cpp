@@ -58,6 +58,7 @@ void Window::theme()
     accentShown = accentOn(dark ? RGB(40, 46, 52) : RGB(242, 246, 247), dark ? RGB(113, 207, 193) : RGB(26, 111, 107));
     BOOL value = dark;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &value, sizeof(value));
+    tipTheme(tip, dark);
     auto make = [&](int height, int weight, const wchar_t* name) {
         return CreateFontW(-px(height), 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, name);
