@@ -2682,7 +2682,8 @@ void TabStripView::MouseDown(BPoint point)
         const int32 space = SpaceAt(point);
         if (space < 0) return;
         const bool add = size_t(space) >= fSpaces.size();
-        const BRect cell = SpaceRect(space);
+        // Collapsed, whichever space it is, there is the one mark.
+        const BRect cell = SpaceRect(fCollapsed ? 0 : space);
         if ((buttons & B_SECONDARY_MOUSE_BUTTON) || fCollapsed || add) {
             BMessage menu(add ? kNewSpace : kSpaceMenu);
             if (!add) menu.AddString("space", fSpaces[space].id.c_str());
