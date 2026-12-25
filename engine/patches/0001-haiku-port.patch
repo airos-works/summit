@@ -6417,6 +6417,36 @@ index baece1f410fae21588bf92657e8add43d4ee54c7..5435aead8390983f2ac29861f6f534e8
  set(WTF_LIBRARIES
      ${CMAKE_DL_LIBS}
      ICU::data
+diff --git a/Source/WTF/wtf/DateMath.cpp b/Source/WTF/wtf/DateMath.cpp
+index 78c993ddedd8d988c14b68abc45de4d184e1f42b..5bdb47ffa5fb2975d2248c9a7158faa5cae68822 100644
+--- a/Source/WTF/wtf/DateMath.cpp
++++ b/Source/WTF/wtf/DateMath.cpp
+@@ -545,6 +545,17 @@ static bool parseES5TimePortion(std::span<const Latin1Character>& currentPositio
+                 return false;
+             
+             // We are more lenient than ES5 by accepting more or less than 3 fraction digits.
++#if USE(SUMMIT)
++            // Keep complete milliseconds within the second. Converting the
++            // whole fraction to a double first can round into the next one.
++            unsigned scale = 100;
++            postParsePosition = currentPosition;
++            while (!postParsePosition.empty() && isASCIIDigit(postParsePosition.front())) {
++                milliseconds += (postParsePosition.front() - '0') * scale;
++                scale /= 10;
++                postParsePosition = postParsePosition.subspan(1);
++            }
++#else
+             long fracSeconds;
+             postParsePosition = currentPosition;
+             if (!parseLong(postParsePosition, 10, &fracSeconds))
+@@ -552,6 +563,7 @@ static bool parseES5TimePortion(std::span<const Latin1Character>& currentPositio
+             
+             long numFracDigits = postParsePosition.data() - currentPosition.data();
+             milliseconds = fracSeconds * pow(10.0, static_cast<double>(-numFracDigits + 3));
++#endif
+         }
+         currentPosition = postParsePosition;
+     }
 diff --git a/Source/WTF/wtf/FastMalloc.cpp b/Source/WTF/wtf/FastMalloc.cpp
 index 0b6cedcbb84040a0fbaed60cdbed18860ef7db2f..af3a9baf37967e69b7756195a4fbf3c47419e548 100644
 --- a/Source/WTF/wtf/FastMalloc.cpp
