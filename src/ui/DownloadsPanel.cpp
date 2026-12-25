@@ -106,9 +106,10 @@ std::shared_ptr<BBitmap> FileIcon(const DownloadList::Entry& entry, int pixels)
 }
 }
 
-class DownloadsView final : public BView {
+class DownloadsView final : public BView, private ItemSource {
 public:
-    explicit DownloadsView(bool mobile) : BView("downloads-list", B_WILL_DRAW | B_FRAME_EVENTS), fMobile(mobile)
+    explicit DownloadsView(bool mobile) : BView("downloads-list", B_WILL_DRAW | B_FRAME_EVENTS | (mobile ? 0 : B_NAVIGABLE)), fMobile(mobile),
+        fAccess(*this, *this, ItemAccess::List::List, "Downloads")
     {
         SetViewUIColor(B_DOCUMENT_BACKGROUND_COLOR);
     }
@@ -118,6 +119,7 @@ public:
         fHover = -1;
         fHoverButton = -1;
         Invalidate();
+        fAccess.Changed();
     }
     const std::vector<Row>& Rows() const { return fRows; }
     float RowHeight() const { return std::ceil(56 * FontScale()); }
@@ -225,6 +227,11 @@ public:
             }
             for (size_t b = 0; b < buttons.size(); ++b) DrawButton(i, b, ButtonFrame(i, b, buttons.size()), buttons[b].glyph, text, background);
         }
+        if (fKeyed && IsFocus() && Window()->IsActive()) {
+            const auto [row, button] = Focused();
+            DrawItemFocus(this, button >= 0 ? ButtonFrame(row, button, ButtonsOf(fRows[row]).size())
+                : BRect(1, row * rowHeight + 1, Bounds().right - 1, (row + 1) * rowHeight - 1));
+        }
     }
 
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override
@@ -266,17 +273,11 @@ public:
             return;
         }
         if (row < 0 || row != pressed || ButtonAt(row, where) != fPressedButton) return;
-        const auto& entry = fRows[row].entry;
-        uint32 what = 0;
-        if (fPressedButton >= 0) what = ButtonsOf(fRows[row])[fPressedButton].what;
-        else if (entry.state == DownloadStatus::State::Succeeded && !fRows[row].missing) what = kOpenDownload;
-        if (!what) return;
-        BMessage message(what);
-        message.AddUInt64("identifier", entry.identifier);
-        Window()->PostMessage(&message);
+        if (fPressedButton >= 0 || Opens(row)) Press(row, fPressedButton);
     }
     void MessageReceived(BMessage* message) override
     {
+        if (IsFocus() && fMenuKey.Pressed(*message)) { MenuForFocus(); return; }
         if (!fMobile || message->what != B_MOUSE_WHEEL_CHANGED)
             return BView::MessageReceived(message);
         const int32 phase = message->GetInt32("be:wheel_phase", 0);
@@ -304,12 +305,161 @@ public:
         Invalidate();
     }
 
+    // With the keyboard (#1049): Up and Down go through the downloads, Left
+    // and Right to a download's buttons; Return opens it or presses the
+    // button, Delete takes it off the list, the menu key and Shift+F10 have
+    // its menu.
+    void KeyDown(const char* bytes, int32 count) override
+    {
+        const auto* current = Window()->CurrentMessage();
+        if (current && fMenuKey.Pressed(*current)) { MenuForFocus(); return; }
+        if (count != 1 || fRows.empty() || (current && (current->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_CONTROL_KEY)))) {
+            BView::KeyDown(bytes, count);
+            return;
+        }
+        const auto [row, button] = Focused();
+        const int32 last = int32(fRows.size()) - 1, buttons = int32(ButtonsOf(fRows[row]).size());
+        // The first key shows where the keyboard is.
+        const bool shown = std::exchange(fKeyed, true);
+        switch (bytes[0]) {
+        case B_UP_ARROW: Focus(shown ? std::max<int32>(row - 1, 0) : row, -1); return;
+        case B_DOWN_ARROW: Focus(shown ? std::min(row + 1, last) : row, -1); return;
+        case B_HOME: case B_PAGE_UP: Focus(0, -1); return;
+        case B_END: case B_PAGE_DOWN: Focus(last, -1); return;
+        case B_LEFT_ARROW: Focus(row, std::max<int32>(button - 1, -1)); return;
+        case B_RIGHT_ARROW: Focus(row, std::min(button + 1, buttons - 1)); return;
+        case B_ENTER: case B_SPACE: Press(row, button); return;
+        case B_DELETE:
+            if (const auto state = fRows[row].entry.state; state != DownloadStatus::State::Active && state != DownloadStatus::State::Paused)
+                Send(kRemoveDownload, row);
+            return;
+        default: BView::KeyDown(bytes, count);
+        }
+    }
+    void MakeFocus(bool focus = true) override
+    {
+        BView::MakeFocus(focus);
+        // Reached with Tab: seen at once.
+        if (const auto* message = focus && Window() ? Window()->CurrentMessage() : nullptr; message && message->what == B_KEY_DOWN) fKeyed = true;
+        Invalidate();
+    }
+    void WindowActivated(bool active) override
+    {
+        BView::WindowActivated(active);
+        Invalidate();
+    }
+    void AttachedToWindow() override
+    {
+        BView::AttachedToWindow();
+        fAccess.Attached();
+    }
+    void DetachedFromWindow() override
+    {
+        fAccess.Detached();
+        BView::DetachedFromWindow();
+    }
+
     // While a file is dragged out of the list its panel stays open.
     bool Dragging() const { return fDragging; }
 
     void SetMenusCancelled(std::shared_ptr<std::atomic<bool>> cancelled) { fMenusCancelled = std::move(cancelled); }
 
 private:
+    void Send(uint32 what, int32 row)
+    {
+        BMessage message(what);
+        message.AddUInt64("identifier", fRows[row].entry.identifier);
+        Window()->PostMessage(&message);
+    }
+    bool Opens(int32 row) const { return fRows[row].entry.state == DownloadStatus::State::Succeeded && !fRows[row].missing; }
+    // One of the row's buttons, or the row (-1): the file opens, or what its
+    // first button does for one that can't.
+    void Press(int32 row, int32 button)
+    {
+        if (button < 0 && Opens(row)) Send(kOpenDownload, row);
+        else Send(ButtonsOf(fRows[row])[std::max<int32>(button, 0)].what, row);
+    }
+    // The row and button (-1: the row) with the keyboard. The row stays with
+    // its download when the list changes; {-1, -1} in an empty list.
+    std::pair<int32, int32> Focused() const
+    {
+        if (fRows.empty()) return {-1, -1};
+        int32 row = std::clamp(fFocusRow, 0, int32(fRows.size()) - 1);
+        for (size_t i = 0; i < fRows.size(); ++i) if (fRows[i].entry.identifier == fFocusEntry) row = int32(i);
+        return {row, std::min(fFocusButton, int32(ButtonsOf(fRows[row]).size()) - 1)};
+    }
+    void Focus(int32 row, int32 button)
+    {
+        fFocusRow = row;
+        fFocusButton = button;
+        fFocusEntry = fRows[row].entry.identifier;
+        Invalidate();
+        fAccess.Focused(Key(row, button));
+    }
+    void MenuForFocus()
+    {
+        const auto [row, button] = Focused();
+        if (row >= 0) ShowMenu(row, BPoint(std::round(52 * FontScale()), (row + 1) * RowHeight() - std::round(10 * FontScale())));
+    }
+    std::string Key(int32 row, int32 button) const { return std::to_string(fRows[row].entry.identifier) + ":" + std::to_string(button); }
+    static const char* ButtonName(const RowButton& button)
+    {
+        switch (button.glyph) {
+        case Glyph::Cancel: return "Cancel";
+        case Glyph::Pause: return "Pause";
+        case Glyph::Resume: return "Resume";
+        case Glyph::Retry: return button.what == kResumeDownload ? "Restart" : "Retry";
+        case Glyph::Folder: return "Show in Folder";
+        }
+        return "";
+    }
+    std::vector<AccessItem> AccessItems() override
+    {
+        std::vector<AccessItem> items;
+        const auto [focusRow, focusButton] = Focused();
+        for (int32 row = 0; row < int32(fRows.size()); ++row) {
+            const auto& entry = fRows[row].entry;
+            const std::string name = entry.filename.empty() ? "Download" : entry.filename;
+            const auto buttons = ButtonsOf(fRows[row]);
+            for (int32 button = -1; button < int32(buttons.size()); ++button) {
+                AccessItem item;
+                item.key = Key(row, button);
+                item.focused = IsFocus() && row == focusRow && button == focusButton;
+                if (button < 0) {
+                    auto status = entry.Status();
+                    status.missing = fRows[row].missing;
+                    item.role = AccessRole::ListItem;
+                    item.name = name;
+                    item.description = DownloadStatusText(status);
+                    item.menu = true;
+                    item.frame = BRect(0, row * RowHeight(), Bounds().right, (row + 1) * RowHeight() - 1);
+                } else {
+                    item.name = std::string(ButtonName(buttons[button])) + ": " + name;
+                    item.frame = ButtonFrame(row, button, buttons.size());
+                }
+                item.frame = ConvertToScreen(item.frame);
+                items.push_back(std::move(item));
+            }
+        }
+        return items;
+    }
+    bool AccessAct(const std::string& key, AccessAction action) override
+    {
+        for (int32 row = 0; row < int32(fRows.size()); ++row)
+            for (int32 button = -1; button < int32(ButtonsOf(fRows[row]).size()); ++button) {
+                if (Key(row, button) != key || !Window()) continue;
+                if (action == AccessAction::Press) Press(row, button);
+                else {
+                    MakeFocus();
+                    fKeyed = true;
+                    Focus(row, button);
+                    if (action == AccessAction::ShowMenu) MenuForFocus();
+                }
+                return true;
+            }
+        return false;
+    }
+
     // The pressed row's file, for Tracker, another program or a page. Only a
     // finished download whose file is still there has one to give.
     void StartDrag()
@@ -433,6 +583,12 @@ private:
     uint64 fPressedEntry = 0;
     BPoint fPressPoint;
     bool fDragging = false;
+    // The keyboard's place, and whether it is shown: not before a key is used.
+    int32 fFocusRow = 0, fFocusButton = -1;
+    uint64 fFocusEntry = 0;
+    bool fKeyed = false;
+    MenuKey fMenuKey;
+    ItemAccess fAccess;
 };
 
 DownloadsButton::DownloadsButton() : ToolButton("downloads", "Downloads", Icon::Downloads, kToggleDownloadsPanel) { }
@@ -516,6 +672,7 @@ DownloadsPanel::DownloadsPanel(BWindow* owner, bool privateBrowsing, BRect ancho
         GetLayout()->AddView(fUndo);
         fUndo->Hide();
     }
+    if (fWidth <= 0) fList->MakeFocus();
     AddToSubset(owner);
     if (fByItself) {
         BMessage leave(kLeaveByItself);

@@ -1930,6 +1930,14 @@ private:
     void ConcealChrome();
     void UncoverChrome();
     void RevealChrome(bool top, bool side);
+    // The keyboard (#1049): F6 takes it from the address field to the tabs,
+    // the bookmarks bar and the page, Shift+F6 the other way (false: there is
+    // no other place); FocusPage gives it to the page.
+    bool FocusNextPane(bool back);
+    void FocusPage();
+    // A tab chosen or closed from the strip with the keyboard, which stays there.
+    bool StripKeepsFocus() const;
+    bigtime_t fStripFocusUntil = 0;
     void ChromePointerMoved(BPoint where);
     void ChromeTick();
     bool ChromeHeld() const;

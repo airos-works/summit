@@ -3284,7 +3284,7 @@ bool BrowserWindow::MoveTabToSession(Tab& tab, std::shared_ptr<OffTheRecordVisit
     tab.nextTransition = 0;
     if (PrepareTabNavigation(tab)) LoadIn(tab, url);
     if (auto* active = ActiveTab()) ShowCard(TabCard(*active));
-    if (focused || tab.id == fSelected) webView->MakeFocus();
+    if (focused || (tab.id == fSelected && !StripKeepsFocus())) webView->MakeFocus();
     SyncBrowserWindow();
     RefreshChrome();
     return true;
@@ -3699,7 +3699,10 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         ProbeReader(fTabs[i]);
         ProbeTranslation(fTabs[i]);
 #endif
-        fTabs[i].view->MakeFocus();
+#if SUMMIT_MODERN_WEBKIT
+        if (!StripKeepsFocus())
+#endif
+            fTabs[i].view->MakeFocus();
         fAddressOfPage = DisplayURL(fTabs[i].ShownURL());
         fAddress->SetText(fAddressOfPage.c_str());
 #if SUMMIT_MODERN_WEBKIT
@@ -5624,6 +5627,13 @@ void BrowserWindow::DispatchMessage(BMessage* message, BHandler* handler)
         PostMessage(kToggleCaretBrowsing);
         return;
     }
+#if SUMMIT_MODERN_WEBKIT
+    // F6 and Shift+F6: the next part of the window, as in other browsers.
+    if (message && message->what == B_KEY_DOWN && message->GetString("bytes", "")[0] == B_FUNCTION_KEY
+        && message->GetInt32("key", 0) == B_F6_KEY
+        && !(message->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY))
+        && FocusNextPane(message->GetInt32("modifiers", 0) & B_SHIFT_KEY)) return;
+#endif
     // Media keys (#144): input_server sends a keyboard's consumer-page keys
     // as unmapped keys, (page 0x0c << 16) | usage. They go to the tab that is
     // playing sound (the selected one first), else to the selected tab: its
@@ -7077,6 +7087,18 @@ void BrowserWindow::ApplyInterfaceStyle()
     BView* reload = fReload;
     reload->RemoveSelf();
     toolbar->AddView(haiku ? 2 : 5, reload);
+    // Tab goes by the views' own order, in which one that was added later is last.
+    std::vector<std::pair<BView*, float>> parts;
+    bool ordered = true;
+    for (int32 i = 0; i < toolbar->CountItems(); ++i)
+        if (auto* view = toolbar->ItemAt(i)->View()) {
+            ordered = ordered && fToolbar->ChildAt(parts.size()) == view;
+            parts.push_back({view, toolbar->ItemWeight(i)});
+        }
+    if (!ordered) {
+        for (const auto& [view, weight] : parts) view->RemoveSelf();
+        for (const auto& [view, weight] : parts) toolbar->AddView(view, weight);
+    }
     for (int32 i = 0; i < toolbar->CountItems(); ++i) {
         auto* view = toolbar->ItemAt(i)->View();
         if (view && !std::strcmp(view->Name(), "toolbar-glue")) show(view, !haiku);
@@ -8886,6 +8908,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             int64 id;
             if (message->FindInt64("id", &id) != B_OK) id = fSelected;
 #if SUMMIT_MODERN_WEBKIT
+            fStripFocusUntil = message->GetBool("keep_focus", false) ? system_time() + 1000000 : 0;
             // The user's close: a pinned tab unloads and resets (#632).
             if (message->what == kCloseTab) { UserCloseTab(id); break; }
 #endif
@@ -8935,6 +8958,13 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             break;
         case kHome: Navigate(HomeAddress()); break;
+#if SUMMIT_MODERN_WEBKIT
+        case kFocusPage: FocusPage(); break;
+        case kStripItemFocused:
+            if (const char* text = message->GetString("text", nullptr)) fStatus->SetText(text);
+            else if (tab) ShowTabStatus(*tab);
+            break;
+#endif
         case kFocusAddress:
 #if SUMMIT_MODERN_WEBKIT
             // Compact and Focus Mode: the toolbar comes for it (#630).

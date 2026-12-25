@@ -332,6 +332,7 @@ void BrowserWindow::SpaceMessage(BMessage* message)
     if (IsClosing()) return;
     switch (message->what) {
         case kSelectSpace:
+            fStripFocusUntil = message->GetBool("keep_focus", false) ? system_time() + 1000000 : 0;
             SelectSpace(message->GetString("space", ""));
             return;
         case kSwitchSpace:

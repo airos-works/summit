@@ -185,10 +185,67 @@ void BrowserWindow::RevealChrome(bool top, bool side)
     ConcealChrome();
 }
 
+bool BrowserWindow::StripKeepsFocus() const
+{
+    return fTabStrip->IsFocus() && system_time() < fStripFocusUntil;
+}
+
+void BrowserWindow::FocusPage()
+{
+    auto* tab = ActiveTab();
+    if (!tab || !tab->view) return;
+    tab->view->MakeFocus();
+    // Its buttons, where one of Summit's own pages stands before it.
+    if (tab->errorView) ShowLoadErrorView(*tab);
+    ShowUnloadedPage(*tab);
+    ShowSafetyWarningCard(*tab);
+}
+
+bool BrowserWindow::FocusNextPane(bool back)
+{
+    if (fMobile || fFullScreenTab) return false;
+    const bool sidebar = fTabRow->Parent() == static_cast<BView*>(fTabSplit);
+    // Shown, or it comes when it is asked for (Compact and Focus Mode, a
+    // toolbar gone with the scrolling); Focus Mode has no sidebar.
+    auto reachable = [&](BView* row, BView* view) {
+        const bool concealed = std::find(fConcealed.begin(), fConcealed.end(), row) != fConcealed.end();
+        return concealed ? view->IsHidden(view) == (view == row) && !(fFocus && sidebar && row == fTabRow) : !view->IsHidden();
+    };
+    const auto bookmarks = fBookmarksBar->Bookmarks();
+    const bool panes[] = { reachable(fToolbar, fToolbar), reachable(fTabRow, fTabStrip),
+        reachable(fBookmarksRow, fBookmarksBar) && bookmarks && !bookmarks->children.empty(), true };
+    constexpr int kPanes = 4;
+    int at = 3;
+    for (BView* view = CurrentFocus(); view; view = view->Parent()) {
+        if (view == fToolbar) at = 0;
+        else if (view == fTabStrip) at = 1;
+        else if (view == fBookmarksBar) at = 2;
+    }
+    int to = at;
+    do to = (to + (back ? kPanes - 1 : 1)) % kPanes;
+    while (to != at && !panes[to]);
+    if (to == at) return false;
+    switch (to) {
+    case 0: PostMessage(kFocusAddress); break;
+    case 1:
+        RevealChrome(!sidebar, sidebar);
+        fTabStrip->MakeFocus();
+        break;
+    case 2:
+        RevealChrome(true, false);
+        fBookmarksBar->MakeFocus();
+        break;
+    case 3: FocusPage(); break;
+    }
+    return true;
+}
+
 bool BrowserWindow::ChromeHeld() const
 {
     // The address field has the focus (Command-L), or its suggestions show.
     if (fAddress->TextView()->IsFocus() || fSuggestions->IsShowing()) return true;
+    // So have the tabs or the bookmarks bar (F6).
+    if (fTabStrip->IsFocus() || fBookmarksBar->IsFocus()) return true;
     // A tab is dragged, the sidebar's edge held.
     if (fTabStrip->Dragging() || fTabStrip->Resizing()) return true;
     // A menu of the window (from its menu bar, a button, a tab), or one of

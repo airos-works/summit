@@ -1,5 +1,6 @@
 #pragma once
 #include "core/TabStrip.h"
+#include "ItemAccess.h"
 #include <Button.h>
 #include <Message.h>
 #include <Messenger.h>
@@ -362,7 +363,19 @@ DroppedItems ReadDroppedItems(const BMessage&);
 // Tells the source of a drag that its data was taken.
 void AcceptPageDrop(BMessage&);
 
-class TabStripView : public BView {
+// The menu key, which comes as a modifier or as a key without a character, and
+// Shift+F10.
+class MenuKey {
+public:
+    // To a view's MessageReceived and KeyDown: whether its menu was asked for.
+    bool Pressed(const BMessage& message);
+private:
+    bool fDown = false;
+};
+// The outline of the item with the keyboard.
+void DrawItemFocus(BView* view, BRect rect);
+
+class TabStripView : public BView, private ItemSource {
 public:
     TabStripView();
     ~TabStripView() override;
@@ -405,6 +418,14 @@ public:
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MessageReceived(BMessage* message) override;
     void FrameResized(float width, float height) override;
+    // With the keyboard (#1049): the arrows go through what the strip shows,
+    // Return shows a tab, Space shows it and stays, Delete closes it, the
+    // menu key and Shift+F10 have its menu, Escape goes back to the page.
+    void MakeFocus(bool focus = true) override;
+    void KeyDown(const char* bytes, int32 count) override;
+    void WindowActivated(bool active) override;
+    void AttachedToWindow() override;
+    void DetachedFromWindow() override;
     BSize MinSize() override;
     BSize MaxSize() override;
     BSize PreferredSize() override;
@@ -549,6 +570,40 @@ private:
     int64 fHoverTab = 0, fHoverGroup = 0, fHoverFolder = 0;
     // The folder a pinned tab is dragged over.
     int64 fDropFolder = 0;
+    // What the keyboard goes through: every item in sight or scrolled out of
+    // it, in reading order.
+    enum class StopKind { Toggle, NewTab, List, Tab, Folder, Group, Bookmark, Card, Space, NewSpace };
+    struct Stop {
+        StopKind kind;
+        // The tab, folder, group or bookmark; a card's tab.
+        int64 id = 0;
+        // Its place in fTabs, the bookmarks, fCards or fSpaces.
+        size_t index = 0;
+        // A card's button; a space's ID.
+        std::string text;
+        BRect rect;
+        bool scrolled = false;
+        std::string Key() const { return std::to_string(int(kind)) + ":" + std::to_string(id) + ":" + text; }
+    };
+    std::vector<Stop> Stops() const;
+    // The one that has the keyboard, or -1. When it is gone, the one in its
+    // place.
+    int32 FocusedStop(const std::vector<Stop>&) const;
+    void FocusStop(const std::vector<Stop>&, int32 index);
+    // Return or a press; stay: the keyboard stays in the strip.
+    void ActivateStop(const Stop&, bool stay);
+    void ShowStopMenu(const Stop&);
+    std::string StopName(const Stop&) const;
+    std::string CardCommandName(const MediaCardLabel&, const std::string& command) const;
+    void DrawFocus();
+    void SayFocus(const Stop&);
+    std::string fFocusKey;
+    std::string fFocusName;
+    int32 fFocusIndex = 0;
+    MenuKey fMenuKey;
+    std::vector<AccessItem> AccessItems() override;
+    bool AccessAct(const std::string& key, AccessAction action) override;
+    ItemAccess fAccess;
     // Pages dragged over the strip (#734): the tab they would go before (as
     // an index; the number of tabs: at the end), or -1.
     int32 fPageDrop = -1;
@@ -651,7 +706,7 @@ BMenuItem* NewBookmarkFolderItem(std::shared_ptr<const BookmarkButton> root, con
 // be dragged to another place or into a folder, and pages (tabs, links from
 // other applications, Tracker's bookmark files) dropped on the bar are
 // bookmarked there. Messages go to the window.
-class BookmarksBar : public BView {
+class BookmarksBar : public BView, private ItemSource {
 public:
     BookmarksBar();
     // The bar's folder: its children are the buttons.
@@ -665,8 +720,17 @@ public:
     void MouseMoved(BPoint where, uint32 transit, const BMessage* drag) override;
     void MessageReceived(BMessage* message) override;
     void FrameResized(float width, float height) override;
-    // The menu of the button at index (-1: the bar): extend adds the
-    // extensions' "bookmark" items (#374); closed is sent when it goes.
+    // With the keyboard (#1049): Left and Right, Return opens, Down opens a
+    // folder, the menu key and Shift+F10 have the menu, Escape goes back to
+    // the page.
+    void MakeFocus(bool focus = true) override;
+    void KeyDown(const char* bytes, int32 count) override;
+    void WindowActivated(bool active) override;
+    void AttachedToWindow() override;
+    void DetachedFromWindow() override;
+    // The menu of the button at index (-1: the bar), at a point of the
+    // screen: extend adds the extensions' "bookmark" items (#374); closed is
+    // sent when it goes.
     void ShowContextMenu(int32 index, BPoint where, const std::function<void(BMenu*)>& extend = { },
         const BMessage* closed = nullptr);
     static constexpr uint32 kBookmarkBarMenu = 'bbxm';
@@ -694,6 +758,19 @@ private:
     std::string fDraggedURL, fDraggedTitle;
     const std::shared_ptr<std::atomic<bool>>* fMenusCancelled = nullptr;
     BPopUpMenu* NewMenu(const char* name);
+    // Asks the window for a button's menu, or shows it, at a point of the screen.
+    void AskForMenu(int32 index, BPoint where);
+    // The button with the keyboard (kOverflowItem: »), as an index.
+    int32 fFocus = 0;
+    MenuKey fMenuKey;
+    std::vector<int32> FocusOrder() const;
+    BRect ItemRect(int32 index) const;
+    void FocusItem(int32 index);
+    void MenuForFocus();
+    void Activate(int32 index);
+    std::vector<AccessItem> AccessItems() override;
+    bool AccessAct(const std::string& key, AccessAction action) override;
+    ItemAccess fAccess;
 };
 class ProgressLine : public BView {
 public:

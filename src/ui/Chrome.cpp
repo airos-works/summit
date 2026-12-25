@@ -7,6 +7,7 @@
 #include <PropertyInfo.h>
 #include "core/Address.h"
 #include "core/ExtensionPackage.h"
+#include "core/KeyFocus.h"
 #include "core/TabGroups.h"
 #include <DataIO.h>
 #include <TranslationUtils.h>
@@ -460,6 +461,10 @@ void ZoomButton::Draw(BRect update)
             : colors.Dark() ? Mix(colors.panel, colors.text, Value() ? 0.24f : fHover ? 0.18f : 0.12f)
             : Value() ? rgb_color{200, 216, 212, 255} : fHover ? rgb_color{212, 225, 222, 255} : rgb_color{225, 232, 230, 255});
         FillRoundRect(Bounds().InsetByCopy(2, 4), 8, 8);
+        if (IsFocus()) {
+            SetHighColor(colors.text);
+            StrokeRoundRect(Bounds().InsetByCopy(2, 4), 8, 8);
+        }
         ink = colors.Dark() ? colors.text : rgb_color{49, 69, 66, 255};
     }
     font_height metrics;
@@ -522,10 +527,7 @@ void VpnButton::Draw(BRect update)
 {
     const auto colors = ChromeColorsFor(this);
     if (HaikuInterfaceStyle()) DrawHaikuButton(this, update, fHover);
-    else {
-        SetHighColor(colors.panel);
-        FillRect(Bounds());
-    }
+    else DrawFlatButton(this, Value(), IsFocus(), colors);
     // A pill: outlined while off, amber while it connects, green when up.
     BRect pill = Bounds().InsetByCopy(4, HaikuInterfaceStyle() ? 6 : 7);
     pill.left = std::floor(pill.left) + 0.5f;
@@ -954,7 +956,7 @@ void DrawSiteIcon(BView* view, const BBitmap* icon, BPoint leftTop, bool faded)
 
 // The strip's own repeating tick: an arrow held down, or a tab dragged past an end.
 static constexpr uint32 kTabStripRepeat = 'tsrp';
-TabStripView::TabStripView() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS)
+TabStripView::TabStripView() : BView("tabs", B_WILL_DRAW | B_FRAME_EVENTS | B_NAVIGABLE), fAccess(*this, *this, ItemAccess::List::Tabs, "Tabs")
 {
     SetViewColor(B_TRANSPARENT_COLOR);
 }
@@ -1057,6 +1059,13 @@ void TabStripView::SetTabs(std::vector<StripTab> tabs, int64 selected, std::vect
     fScroll = std::clamp(offset, 0.0f, MaxScroll());
     UpdateAttention();
     Invalidate();
+    fAccess.Changed();
+    // The tab with the keyboard is gone: the one in its place has it. One
+    // that moved (pinned, sorted) stays in sight.
+    if (IsFocus()) {
+        const auto stops = Stops();
+        if (const int32 at = FocusedStop(stops); at >= 0 && (stops[at].Key() != fFocusKey || at != fFocusIndex)) FocusStop(stops, at);
+    }
 }
 void TabStripView::SetPinFolders(std::vector<PinFolderLabel> folders)
 {
@@ -1132,7 +1141,7 @@ size_t TabStripView::PinnedCount() const
     return count;
 }
 // Pinned tabs show only their icon (and the speaker of a tab with sound).
-float TabStripView::PinnedWidth() const { return HaikuInterfaceStyle() ? 44 : 46; }
+float TabStripView::PinnedWidth() const { return std::ceil((HaikuInterfaceStyle() ? 44 : 46) * Scale()); }
 const TabGroupLabel* TabStripView::Group(int64 id) const
 {
     for (const auto& group : fGroups) if (group.id == id) return &group;
@@ -1622,6 +1631,7 @@ void TabStripView::Draw(BRect update)
     else DrawSafari(update);
     if (fDropOn) DrawDropTarget(ComputeLayout());
     if (fPageDrop >= 0) DrawPageDrop(ComputeLayout());
+    DrawFocus();
 }
 std::pair<size_t, size_t> TabStripView::EntryOf(size_t index) const
 {
@@ -3012,13 +3022,7 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
                 } else if (const int32 space = SpaceAt(where); space >= 0)
                     tip = size_t(space) < fSpaces.size() ? fSpaces[space].name : "New Space…";
                 else if (const auto [card, command] = CardAt(where); card >= 0) {
-                    const auto& shown = fCards[card];
-                    tip = command == "toggle" ? (shown.playing ? "Pause" : "Play") : command == "previous" ? "Previous"
-                        : command == "next" ? "Next" : command == "mute" ? (shown.muted ? "Unmute" : "Mute")
-                        : command == "pip" ? "Picture in Picture" : command == "close" ? "Close"
-                        : command == "microphone" ? (shown.microphoneMuted ? "Turn On Microphone" : "Mute Microphone")
-                        : command == "camera" ? (shown.cameraMuted ? "Turn On Camera" : "Turn Off Camera")
-                        : "Show Tab";
+                    tip = CardCommandName(fCards[card], command);
                 }
                 else if (hoverToggle) tip = fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
                 else if (hoverEdge) tip = fCollapsed ? "Drag to expand the sidebar" : "Drag to resize the sidebar";
@@ -3280,6 +3284,11 @@ void TabStripView::MessageReceived(BMessage* message)
         }
         return;
     }
+    if (IsFocus() && fMenuKey.Pressed(*message)) {
+        const auto stops = Stops();
+        if (const int32 at = FocusedStop(stops); at >= 0) ShowStopMenu(stops[at]);
+        return;
+    }
     if (message->WasDropped()) {
         const int32 place = PageDropPlace(ConvertFromScreen(message->DropPoint()));
         SetPageDrop(-1);
@@ -3306,6 +3315,434 @@ void TabStripView::FrameResized(float, float)
     fScroll = offset;
     UpdateAttention();
     Invalidate();
+}
+
+// ---- The keyboard in the strip (#1049) ----
+bool MenuKey::Pressed(const BMessage& message)
+{
+    constexpr int32 kKey = 0x68;
+    const int32 modifiers = message.GetInt32("modifiers", 0);
+    switch (message.what) {
+    case B_MODIFIERS_CHANGED: {
+        const bool down = modifiers & B_MENU_KEY;
+        return down != std::exchange(fDown, down) && down;
+    }
+    case B_UNMAPPED_KEY_DOWN: return message.GetInt32("key", 0) == kKey && !message.GetInt32("be:key_repeat", 0) && !(modifiers & B_MENU_KEY);
+    case B_KEY_DOWN:
+        return message.GetInt32("key", 0) == B_F10_KEY && message.GetString("bytes", "")[0] == B_FUNCTION_KEY
+            && (modifiers & (B_SHIFT_KEY | B_COMMAND_KEY | B_CONTROL_KEY | B_OPTION_KEY)) == B_SHIFT_KEY;
+    }
+    return false;
+}
+void DrawItemFocus(BView* view, BRect rect)
+{
+    view->PushState();
+    // The system's colour is for the system's panels: a private window and an
+    // extension's theme have their own.
+    const auto colors = ChromeColorsFor(view);
+    const bool own = colors.privateBrowsing || colors.panel.IsDark() != ui_color(B_PANEL_BACKGROUND_COLOR).IsDark();
+    view->SetHighColor(own ? colors.text : ui_color(B_KEYBOARD_NAVIGATION_COLOR));
+    const float width = std::max(2.0f, std::round(2 * FontScale()));
+    view->SetPenSize(width);
+    rect.InsetBy(width / 2, width / 2);
+    view->StrokeRoundRect(rect, 4, 4);
+    view->PopState();
+}
+namespace {
+FocusBox BoxOf(BRect rect) { return { rect.left, rect.top, rect.right + 1, rect.bottom + 1 }; }
+// Command and Control keys are the window's, not a list's.
+bool OthersKey(BView* view)
+{
+    const auto* message = view->Window() ? view->Window()->CurrentMessage() : nullptr;
+    return message && (message->GetInt32("modifiers", 0) & (B_COMMAND_KEY | B_CONTROL_KEY));
+}
+}
+std::vector<TabStripView::Stop> TabStripView::Stops() const
+{
+    std::vector<Stop> header, strip, stops;
+    const Layout layout = ComputeLayout();
+    if (fVertical) header.push_back({ StopKind::Toggle, 0, 0, "", layout.toggle });
+    header.push_back({ StopKind::NewTab, 0, 0, "", layout.newTab });
+    header.push_back({ StopKind::List, 0, 0, "", layout.list });
+    // Labels and folders come before the tab after them.
+    std::vector<std::pair<float, Stop>> scrolled;
+    for (const auto& folder : layout.folders)
+        scrolled.push_back({ folder.top * 4 + folder.left, { StopKind::Folder, folder.id, 0, "", FolderRect(layout, folder), true } });
+    for (size_t i = 0; i < fTabs.size(); ++i) {
+        if (i < FixedTabs()) strip.push_back({ StopKind::Tab, fTabs[i].id, i, "", TabRect(layout, i) });
+        else if (layout.tabWidth[i] > 0)
+            scrolled.push_back({ layout.tabLeft[i] * 4 + layout.crossLeft[i], { StopKind::Tab, fTabs[i].id, i, "", TabRect(layout, i), true } });
+    }
+    for (size_t i = 0; i < SidebarBookmarks().size(); ++i)
+        if (const auto& item = SidebarBookmarks()[i]; !item.separator)
+            scrolled.push_back({ (layout.bookmarksAt + i * layout.bookmarkHeight) * 4, { StopKind::Bookmark, item.id, i, item.id ? "" : item.url, BookmarkRect(layout, i), true } });
+    for (const auto& chip : layout.chips)
+        scrolled.push_back({ chip.left * 4, { StopKind::Group, chip.group, 0, "", ChipRect(layout, chip), true } });
+    std::stable_sort(scrolled.begin(), scrolled.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& [at, stop] : scrolled) strip.push_back(std::move(stop));
+    // The buttons come first in the sidebar, last in a row.
+    if (fVertical) stops = std::move(header);
+    stops.insert(stops.end(), std::make_move_iterator(strip.begin()), std::make_move_iterator(strip.end()));
+    if (!fVertical) stops.insert(stops.end(), std::make_move_iterator(header.begin()), std::make_move_iterator(header.end()));
+    for (size_t i = 0; i < fCards.size(); ++i) {
+        BRect card = CardRect(i);
+        if (!card.IsValid()) break;
+        const auto buttons = CardButtons(i);
+        // The card itself, above or beside its buttons.
+        for (const auto& [command, rect] : buttons)
+            if (fCards[i].call) card.right = std::min(card.right, rect.left - 2);
+            else if (command == "close") card.right = rect.left - 2;
+            else card.bottom = std::min(card.bottom, rect.top - 2);
+        stops.push_back({ StopKind::Card, fCards[i].tab, i, "show", card });
+        for (const auto& [command, rect] : buttons) stops.push_back({ StopKind::Card, fCards[i].tab, i, command, rect });
+    }
+    if (FootRect().IsValid()) {
+        for (size_t i = 0; i <= fSpaces.size(); ++i) {
+            const bool add = i == fSpaces.size();
+            if (fCollapsed && (add || !fSpaces[i].active)) continue;
+            const BRect rect = SpaceRect(fCollapsed ? 0 : i);
+            if (rect.IsValid()) stops.push_back({ add ? StopKind::NewSpace : StopKind::Space, 0, i, add ? "" : fSpaces[i].id, rect });
+        }
+    }
+    return stops;
+}
+int32 TabStripView::FocusedStop(const std::vector<Stop>& stops) const
+{
+    for (size_t i = 0; i < stops.size(); ++i) if (stops[i].Key() == fFocusKey) return int32(i);
+    return stops.empty() ? -1 : std::clamp(fFocusIndex, 0, int32(stops.size()) - 1);
+}
+void TabStripView::FocusStop(const std::vector<Stop>& stops, int32 index)
+{
+    if (index < 0 || size_t(index) >= stops.size()) return;
+    const Stop& stop = stops[index];
+    const bool moved = fFocusKey != stop.Key();
+    fFocusKey = stop.Key();
+    fFocusIndex = index;
+    if (stop.scrolled) {
+        // Wholly in sight, moving as little as possible.
+        const Layout layout = ComputeLayout();
+        const float start = Start(stop.rect), end = End(stop.rect);
+        if (start < Start(layout.area)) ScrollBy(start - Start(layout.area));
+        else if (end > End(layout.area)) ScrollBy(end - End(layout.area));
+    }
+    Invalidate();
+    if (!moved || !IsFocus()) return;
+    SayFocus(stop);
+    fAccess.Focused(fFocusKey);
+}
+void TabStripView::SayFocus(const Stop& stop)
+{
+    // The strip shows icons alone in places: the status line says what this is.
+    fFocusName = StopName(stop);
+    BMessage focused(kStripItemFocused);
+    focused.AddString("text", fFocusName.c_str());
+    Window()->PostMessage(&focused);
+}
+void TabStripView::MakeFocus(bool focus)
+{
+    if (focus == IsFocus()) return;
+    BView::MakeFocus(focus);
+    if (!Window()) return;
+    if (focus) {
+        // On the tab that is shown.
+        const auto stops = Stops();
+        int32 at = -1;
+        for (size_t i = 0; i < stops.size() && at < 0; ++i) if (stops[i].kind == StopKind::Tab && stops[i].id == fSelected) at = int32(i);
+        fFocusKey.clear();
+        FocusStop(stops, std::max(at, 0));
+    } else {
+        BMessage left(kStripItemFocused);
+        Window()->PostMessage(&left);
+    }
+    Invalidate();
+}
+void TabStripView::WindowActivated(bool active)
+{
+    BView::WindowActivated(active);
+    if (IsFocus()) Invalidate();
+}
+void TabStripView::AttachedToWindow()
+{
+    BView::AttachedToWindow();
+    fAccess.Attached();
+}
+void TabStripView::DetachedFromWindow()
+{
+    fAccess.Detached();
+    BView::DetachedFromWindow();
+}
+void TabStripView::KeyDown(const char* bytes, int32 count)
+{
+    if (const auto* message = Window()->CurrentMessage(); message && fMenuKey.Pressed(*message)) {
+        const auto stops = Stops();
+        if (const int32 at = FocusedStop(stops); at >= 0) ShowStopMenu(stops[at]);
+        return;
+    }
+    if (count != 1 || OthersKey(this)) { BView::KeyDown(bytes, count); return; }
+    if (bytes[0] == B_ESCAPE) { Window()->PostMessage(kFocusPage); return; }
+    const auto stops = Stops();
+    const int32 at = FocusedStop(stops);
+    if (at < 0) { BView::KeyDown(bytes, count); return; }
+    const Stop& stop = stops[at];
+    // Where each is without the scrolling: the header above the scrolled
+    // part, the cards and the foot under it.
+    std::vector<FocusBox> boxes;
+    const float end = MaxScroll();
+    bool before = true;
+    for (const auto& item : stops) {
+        if (item.scrolled) before = false;
+        const float by = item.scrolled ? fScroll : before ? 0 : end;
+        boxes.push_back(BoxOf(fVertical ? item.rect.OffsetByCopy(0, by) : item.rect.OffsetByCopy(by, 0)));
+    }
+    const auto* group = stop.kind == StopKind::Group ? Group(stop.id) : nullptr;
+    auto move = [&](FocusMove to) {
+        const int next = MoveFocus(boxes, at, to, Span(ComputeLayout().area));
+        FocusStop(stops, next);
+        return next != at;
+    };
+    auto listed = [](const Stop& item) { return item.scrolled || item.kind == StopKind::Tab; };
+    switch (bytes[0]) {
+    case B_UP_ARROW: move(FocusMove::Up); return;
+    case B_DOWN_ARROW: move(FocusMove::Down); return;
+    case B_PAGE_UP: move(FocusMove::PageUp); return;
+    case B_PAGE_DOWN: move(FocusMove::PageDown); return;
+    case B_LEFT_ARROW: case B_RIGHT_ARROW: {
+        const bool left = bytes[0] == B_LEFT_ARROW;
+        // In the sidebar a group folds and unfolds, as a list's rows do, and
+        // Left goes from a tab to its group.
+        if (fVertical && group && group->collapsed != left) { ActivateStop(stop, true); return; }
+        if (move(left ? FocusMove::Left : FocusMove::Right) || !fVertical || !left) return;
+        const int64 parent = group ? group->parent : stop.kind == StopKind::Tab ? fTabs[stop.index].group : 0;
+        for (size_t i = 0; parent && i < stops.size(); ++i)
+            if (stops[i].kind == StopKind::Group && stops[i].id == parent) FocusStop(stops, int32(i));
+        return;
+    }
+    case B_HOME:
+        FocusStop(stops, int32(std::find_if(stops.begin(), stops.end(), listed) - stops.begin()));
+        return;
+    case B_END:
+        for (size_t i = stops.size(); i-- > 0;) if (listed(stops[i])) { FocusStop(stops, int32(i)); return; }
+        return;
+    case B_ENTER: ActivateStop(stop, false); return;
+    case B_SPACE: ActivateStop(stop, true); return;
+    case B_DELETE:
+        if (stop.kind == StopKind::Tab) {
+            BMessage close(kCloseTab);
+            close.AddInt64("id", stop.id);
+            close.AddBool("keep_focus", true);
+            Window()->PostMessage(&close);
+        }
+        return;
+    default: BView::KeyDown(bytes, count);
+    }
+}
+void TabStripView::ActivateStop(const Stop& stop, bool stay)
+{
+    const BPoint below = ConvertToScreen(BPoint(stop.rect.left, stop.rect.bottom + 1));
+    switch (stop.kind) {
+    case StopKind::Toggle: Window()->PostMessage(kCollapseVerticalTabs); return;
+    case StopKind::NewTab: Window()->PostMessage(kNewTab); return;
+    case StopKind::List: {
+        BMessage list(kTabListMenu);
+        list.AddPoint("where", below);
+        list.AddRect("button", ConvertToScreen(stop.rect));
+        Window()->PostMessage(&list);
+        return;
+    }
+    case StopKind::Tab: {
+        BMessage select(kSelectTab);
+        select.AddInt64("id", stop.id);
+        select.AddBool("keep_focus", stay);
+        Window()->PostMessage(&select);
+        return;
+    }
+    case StopKind::Group: case StopKind::Folder: {
+        BMessage open(stop.kind == StopKind::Group ? kToggleTabGroup : kShowGroupPanel);
+        open.AddInt64(stop.kind == StopKind::Group ? "group" : "folder", stop.id);
+        open.AddPoint("where", below);
+        Window()->PostMessage(&open);
+        return;
+    }
+    case StopKind::Bookmark: {
+        const auto& item = SidebarBookmarks()[stop.index];
+        if (item.folder) { ShowBookmarkFolder(stop.index); return; }
+        BMessage open(kOpenBookmark);
+        open.AddString("url", item.url.c_str());
+        open.AddInt64("id", item.id);
+        Window()->PostMessage(&open);
+        if (!stay) Window()->PostMessage(kFocusPage);
+        return;
+    }
+    case StopKind::Card: {
+        BMessage command(kMediaCardCommand);
+        command.AddInt64("tab", stop.id);
+        command.AddString("command", stop.text.c_str());
+        Window()->PostMessage(&command);
+        return;
+    }
+    case StopKind::Space: {
+        // Collapsed, the one mark lists them all.
+        if (fCollapsed) {
+            BMessage list(kSpaceMenu);
+            list.AddString("space", stop.text.c_str());
+            list.AddBool("list", true);
+            list.AddPoint("where", ConvertToScreen(stop.rect.LeftTop()));
+            Window()->PostMessage(&list);
+            return;
+        }
+        BMessage select(kSelectSpace);
+        select.AddString("space", stop.text.c_str());
+        select.AddBool("keep_focus", stay);
+        Window()->PostMessage(&select);
+        return;
+    }
+    case StopKind::NewSpace: Window()->PostMessage(kNewSpace); return;
+    }
+}
+void TabStripView::ShowStopMenu(const Stop& stop)
+{
+    BMessage menu(kTabMenu);
+    BPoint where(stop.rect.left, stop.rect.bottom + 1);
+    switch (stop.kind) {
+    case StopKind::Tab: menu.AddInt64("id", stop.id); break;
+    case StopKind::Group: menu.what = kTabGroupMenu; menu.AddInt64("group", stop.id); break;
+    case StopKind::Folder: menu.what = kPinFolderMenu; menu.AddInt64("folder", stop.id); break;
+    case StopKind::NewTab: menu.what = kNewTabMenu; break;
+    case StopKind::Bookmark: {
+        const auto& item = SidebarBookmarks()[stop.index];
+        menu.what = BookmarksBar::kBookmarkBarMenu;
+        menu.AddInt32("index", int32(stop.index));
+        menu.AddInt64("bookmark", item.queryContents ? 0 : item.id);
+        break;
+    }
+    case StopKind::Space:
+        menu.what = kSpaceMenu;
+        menu.AddString("space", stop.text.c_str());
+        menu.AddBool("list", false);
+        where.y = stop.rect.top;
+        break;
+    // The strip's own.
+    case StopKind::Toggle: case StopKind::List: case StopKind::Card: case StopKind::NewSpace: menu.AddInt64("id", 0); break;
+    }
+    menu.AddPoint("where", ConvertToScreen(where));
+    Window()->PostMessage(&menu);
+}
+std::string TabStripView::CardCommandName(const MediaCardLabel& shown, const std::string& command) const
+{
+    return command == "toggle" ? (shown.playing ? "Pause" : "Play") : command == "previous" ? "Previous"
+        : command == "next" ? "Next" : command == "mute" ? (shown.muted ? "Unmute" : "Mute")
+        : command == "pip" ? "Picture in Picture" : command == "close" ? "Close"
+        : command == "microphone" ? (shown.microphoneMuted ? "Turn On Microphone" : "Mute Microphone")
+        : command == "camera" ? (shown.cameraMuted ? "Turn On Camera" : "Turn Off Camera")
+        : "Show Tab";
+}
+std::string TabStripView::StopName(const Stop& stop) const
+{
+    switch (stop.kind) {
+    case StopKind::Toggle: return fCollapsed ? "Expand Sidebar" : "Collapse Sidebar";
+    case StopKind::NewTab: return "New Tab";
+    case StopKind::List: return "List All Tabs";
+    case StopKind::Tab: return TabName(stop.index);
+    case StopKind::Group: {
+        const auto* group = Group(stop.id);
+        return !group || group->title.empty() ? "Unnamed group" : "Group " + group->title;
+    }
+    case StopKind::Folder:
+        for (const auto& folder : fPinFolders) if (folder.id == stop.id) return "Folder " + folder.title;
+        return "Folder";
+    case StopKind::Bookmark: {
+        const auto& item = SidebarBookmarks()[stop.index];
+        return item.title.empty() ? item.url : item.title;
+    }
+    case StopKind::Card: {
+        const auto& card = fCards[stop.index];
+        const auto name = CardCommandName(card, stop.text);
+        return card.title.empty() ? name : name + ": " + card.title;
+    }
+    case StopKind::Space: return "Space " + fSpaces[stop.index].name;
+    case StopKind::NewSpace: return "New Space…";
+    }
+    return "";
+}
+void TabStripView::DrawFocus()
+{
+    if (!IsFocus() || !Window() || !Window()->IsActive()) return;
+    const auto stops = Stops();
+    const int32 at = FocusedStop(stops);
+    if (at < 0) return;
+    // Pause became Play, or the page has its title now.
+    if (StopName(stops[at]) != fFocusName) SayFocus(stops[at]);
+    PushState();
+    if (stops[at].scrolled) ClipToRect(ComputeLayout().area);
+    DrawItemFocus(this, stops[at].rect);
+    PopState();
+}
+std::vector<AccessItem> TabStripView::AccessItems()
+{
+    std::vector<AccessItem> items;
+    const auto stops = Stops();
+    const int32 at = IsFocus() ? FocusedStop(stops) : -1;
+    const BRect area = ComputeLayout().area;
+    for (size_t i = 0; i < stops.size(); ++i) {
+        const Stop& stop = stops[i];
+        AccessItem item;
+        item.key = stop.Key();
+        item.name = StopName(stop);
+        item.focused = int32(i) == at;
+        if (const BRect shown = stop.scrolled ? stop.rect & area : stop.rect; shown.IsValid()) item.frame = ConvertToScreen(shown);
+        switch (stop.kind) {
+        case StopKind::Tab: {
+            const auto& tab = fTabs[stop.index];
+            item.role = AccessRole::Tab;
+            item.selected = tab.id == fSelected;
+            item.menu = true;
+            std::string& says = item.description;
+            auto add = [&](const char* state) { says += (says.empty() ? "" : ", ") + std::string(state); };
+            if (tab.pinned) add("pinned");
+            if (const auto* group = Group(tab.group); group && !group->title.empty()) add(("in the group " + group->title).c_str());
+            if (tab.unread > 0) add((std::to_string(tab.unread) + " unread").c_str());
+            if (tab.audio == TabAudio::Muted) add("muted");
+            else if (tab.audio != TabAudio::None) add("plays sound");
+            if (tab.unloaded) add("not loaded");
+            break;
+        }
+        case StopKind::Group:
+            item.expandable = true;
+            if (const auto* group = Group(stop.id)) item.expanded = !group->collapsed;
+            item.menu = true;
+            break;
+        case StopKind::Folder: item.role = AccessRole::MenuButton; item.menu = true; break;
+        case StopKind::Bookmark:
+            item.role = SidebarBookmarks()[stop.index].folder ? AccessRole::MenuButton : AccessRole::Link;
+            item.menu = true;
+            break;
+        case StopKind::Space:
+            item.role = AccessRole::ToggleButton;
+            item.selected = fSpaces[stop.index].active;
+            item.menu = true;
+            break;
+        case StopKind::List: item.role = AccessRole::MenuButton; break;
+        case StopKind::NewTab: item.menu = true; break;
+        case StopKind::Toggle: case StopKind::Card: case StopKind::NewSpace: break;
+        }
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+bool TabStripView::AccessAct(const std::string& key, AccessAction action)
+{
+    const auto stops = Stops();
+    for (size_t i = 0; i < stops.size(); ++i) {
+        if (stops[i].Key() != key || !Window()) continue;
+        if (action == AccessAction::Press) ActivateStop(stops[i], false);
+        else if (action == AccessAction::ShowMenu) ShowStopMenu(stops[i]);
+        else {
+            MakeFocus();
+            FocusStop(stops, int32(i));
+        }
+        return true;
+    }
+    return false;
 }
 static constexpr int32 kOverflowItem = -2;
 namespace {
@@ -3587,7 +4024,7 @@ BMenuItem* NewBookmarkFolderItem(std::shared_ptr<const BookmarkButton> root, con
     return new BMenuItem(new BookmarkFolderMenu(std::move(root), folder, target));
 }
 
-BookmarksBar::BookmarksBar() : BView("bookmarks-bar", B_WILL_DRAW | B_FRAME_EVENTS)
+BookmarksBar::BookmarksBar() : BView("bookmarks-bar", B_WILL_DRAW | B_FRAME_EVENTS | B_NAVIGABLE), fAccess(*this, *this, ItemAccess::List::ToolBar, "Bookmarks bar")
 {
     SetViewColor(B_TRANSPARENT_COLOR);
     SetExplicitMinSize(BSize(200, Scaled(27)));
@@ -3605,6 +4042,7 @@ void BookmarksBar::SetBookmarks(std::shared_ptr<const BookmarkButton> bar)
     fDropIndex = -1;
     LayoutItems();
     Invalidate();
+    fAccess.Changed();
 }
 void BookmarksBar::LayoutItems()
 {
@@ -3729,6 +4167,8 @@ void BookmarksBar::Draw(BRect update)
         }
         SetPenSize(1);
     }
+    if (IsFocus() && Window()->IsActive())
+        if (const BRect rect = ItemRect(fFocus); rect.IsValid()) DrawItemFocus(this, rect);
 }
 void BookmarksBar::MouseDown(BPoint where)
 {
@@ -3738,19 +4178,7 @@ void BookmarksBar::MouseDown(BPoint where)
     const int32 index = ItemAt(where);
     if (index == kOverflowItem) { ShowOverflow(); return; }
     if (buttons & B_SECONDARY_MOUSE_BUTTON) {
-#if SUMMIT_MODERN_WEBKIT
-        // A bookmark's or folder's menu has the extensions' items (#374):
-        // the window asks for them first.
-        if (index >= 0 && !Items()[index].separator && !Items()[index].queryContents && Items()[index].id) {
-            BMessage menu(kBookmarkBarMenu);
-            menu.AddInt32("index", index);
-            menu.AddPoint("where", where);
-            menu.AddInt64("bookmark", Items()[index].id);
-            Window()->PostMessage(&menu);
-            return;
-        }
-#endif
-        ShowContextMenu(index, where);
+        AskForMenu(index, ConvertToScreen(where));
         return;
     }
     if (index < 0) return;
@@ -3837,6 +4265,10 @@ void BookmarksBar::SetDropTarget(int32 index, bool into)
 }
 void BookmarksBar::MessageReceived(BMessage* message)
 {
+    if (IsFocus() && fMenuKey.Pressed(*message)) {
+        MenuForFocus();
+        return;
+    }
     if (message->what == B_COPY_TARGET) {
         // Tracker asks for the file of a button dragged to it.
         std::string error;
@@ -3968,7 +4400,145 @@ void BookmarksBar::ShowContextMenu(int32 index, BPoint where, const std::functio
     if (auto* cancellable = dynamic_cast<CancellableMenu*>(menu); cancellable && closed)
         cancellable->SetNotices(BMessenger(Window()), BMessage(uint32(0)), *closed);
     menu->SetAsyncAutoDestruct(true);
-    menu->Go(ConvertToScreen(where), true, false, true);
+    menu->Go(where, true, false, true);
+}
+
+// ---- The keyboard in the bookmarks bar (#1049) ----
+std::vector<int32> BookmarksBar::FocusOrder() const
+{
+    std::vector<int32> order;
+    for (size_t i = 0; i < fVisible; ++i) if (!Items()[i].separator) order.push_back(int32(i));
+    if (fOverflow.IsValid()) order.push_back(kOverflowItem);
+    return order;
+}
+BRect BookmarksBar::ItemRect(int32 index) const
+{
+    return index == kOverflowItem ? fOverflow : index >= 0 && size_t(index) < fRects.size() ? fRects[index] : BRect();
+}
+void BookmarksBar::FocusItem(int32 index)
+{
+    fFocus = index;
+    Invalidate();
+    if (!IsFocus() || !Window()) return;
+    BMessage focused(kStripItemFocused);
+    if (index == kOverflowItem) focused.AddString("text", "More bookmarks");
+    else if (index >= 0 && size_t(index) < Items().size())
+        focused.AddString("text", (Items()[index].title.empty() ? Items()[index].url : Items()[index].title).c_str());
+    Window()->PostMessage(&focused);
+    fAccess.Focused(std::to_string(index));
+}
+void BookmarksBar::MakeFocus(bool focus)
+{
+    if (focus == IsFocus()) return;
+    BView::MakeFocus(focus);
+    if (!Window()) return;
+    const auto order = FocusOrder();
+    if (focus) FocusItem(std::find(order.begin(), order.end(), fFocus) != order.end() ? fFocus : order.empty() ? -1 : order.front());
+    else {
+        BMessage left(kStripItemFocused);
+        Window()->PostMessage(&left);
+    }
+    Invalidate();
+}
+void BookmarksBar::WindowActivated(bool active)
+{
+    BView::WindowActivated(active);
+    if (IsFocus()) Invalidate();
+}
+void BookmarksBar::AttachedToWindow()
+{
+    BView::AttachedToWindow();
+    fAccess.Attached();
+}
+void BookmarksBar::DetachedFromWindow()
+{
+    fAccess.Detached();
+    BView::DetachedFromWindow();
+}
+void BookmarksBar::Activate(int32 index)
+{
+    if (index == kOverflowItem) { ShowOverflow(); return; }
+    if (index < 0 || size_t(index) >= Items().size()) return;
+    if (Items()[index].folder) { ShowFolder(index); return; }
+    Open(index, false);
+    Window()->PostMessage(kFocusPage);
+}
+void BookmarksBar::MenuForFocus()
+{
+    const BRect rect = ItemRect(fFocus);
+    AskForMenu(std::max<int32>(fFocus, -1), ConvertToScreen(rect.IsValid() ? BPoint(rect.left, rect.bottom + 1) : Bounds().LeftBottom()));
+}
+void BookmarksBar::KeyDown(const char* bytes, int32 count)
+{
+    if (const auto* message = Window()->CurrentMessage(); message && fMenuKey.Pressed(*message)) {
+        MenuForFocus();
+        return;
+    }
+    if (count != 1 || OthersKey(this)) { BView::KeyDown(bytes, count); return; }
+    const auto order = FocusOrder();
+    const auto at = std::find(order.begin(), order.end(), fFocus);
+    switch (bytes[0]) {
+    case B_ESCAPE: Window()->PostMessage(kFocusPage); return;
+    case B_LEFT_ARROW: if (at != order.end() && at != order.begin()) FocusItem(*(at - 1)); return;
+    case B_RIGHT_ARROW: if (at != order.end() && at + 1 != order.end()) FocusItem(*(at + 1)); return;
+    case B_HOME: if (!order.empty()) FocusItem(order.front()); return;
+    case B_END: if (!order.empty()) FocusItem(order.back()); return;
+    case B_DOWN_ARROW:
+        if (fFocus == kOverflowItem || (fFocus >= 0 && size_t(fFocus) < Items().size() && Items()[fFocus].folder)) Activate(fFocus);
+        return;
+    case B_ENTER: case B_SPACE: Activate(fFocus); return;
+    default: BView::KeyDown(bytes, count);
+    }
+}
+void BookmarksBar::AskForMenu(int32 index, BPoint where)
+{
+#if SUMMIT_MODERN_WEBKIT
+    // A bookmark's or folder's menu has the extensions' items (#374): the
+    // window asks for them first.
+    if (index >= 0 && size_t(index) < Items().size() && !Items()[index].separator && !Items()[index].queryContents && Items()[index].id) {
+        BMessage menu(kBookmarkBarMenu);
+        menu.AddInt32("index", index);
+        menu.AddPoint("where", where);
+        menu.AddInt64("bookmark", Items()[index].id);
+        Window()->PostMessage(&menu);
+        return;
+    }
+#endif
+    ShowContextMenu(index, where);
+}
+std::vector<AccessItem> BookmarksBar::AccessItems()
+{
+    std::vector<AccessItem> items;
+    for (const int32 index : FocusOrder()) {
+        AccessItem item;
+        item.key = std::to_string(index);
+        item.focused = IsFocus() && index == fFocus;
+        item.frame = ConvertToScreen(ItemRect(index));
+        item.role = AccessRole::MenuButton;
+        if (index == kOverflowItem) item.name = "More bookmarks";
+        else {
+            const auto& shown = Items()[index];
+            item.name = shown.title.empty() ? shown.url : shown.title;
+            if (!shown.folder) item.role = AccessRole::Link;
+            item.menu = true;
+        }
+        items.push_back(std::move(item));
+    }
+    return items;
+}
+bool BookmarksBar::AccessAct(const std::string& key, AccessAction action)
+{
+    for (const int32 index : FocusOrder()) {
+        if (std::to_string(index) != key || !Window()) continue;
+        if (action == AccessAction::Press) Activate(index);
+        else if (action == AccessAction::ShowMenu) AskForMenu(index, ConvertToScreen(ItemRect(index).LeftBottom()));
+        else {
+            MakeFocus();
+            FocusItem(index);
+        }
+        return true;
+    }
+    return false;
 }
 
 ProgressLine::ProgressLine() : BView("progress", B_WILL_DRAW)

@@ -21,6 +21,11 @@ constexpr uint32 kStopLoading = 'rlst';
 constexpr uint32 kReloadOrStop = 'rlos'; // the toolbar's button
 constexpr uint32 kHome = 'home';
 constexpr uint32 kFocusAddress = 'fadr';
+// The keyboard goes back to the page (Escape in the tabs or the bookmarks bar).
+constexpr uint32 kFocusPage = 'fcpg';
+// The tab strip or the bookmarks bar has the keyboard on an item: its name
+// ("text") for the status line; without it the keyboard left (#1049).
+constexpr uint32 kStripItemFocused = 'sifc';
 // The address field's text changed (BTextControl modification message).
 constexpr uint32 kAddressModified = 'admo';
 constexpr uint32 kAddressUndo = 'adun', kAddressRedo = 'adre';
