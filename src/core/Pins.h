@@ -83,15 +83,31 @@ bool RestorePins(PinMap&, const PinList&);
 // cleans names. For lists from a file or another device.
 void NormalizePins(PinMap&);
 
+// Whether this start shows the profile's pins (SUMMIT_PINS=1 in the
+// environment, read once). Not for everybody yet: until all desktop front ends
+// have them, a front end that is not asked for them calls none of the functions
+// below and keeps the ids its tabs came with (WindowSession::pinIDs).
+// FOR TEST PROFILES ONLY: MakePins() changes a profile for good. Its pins are
+// then the profile's own, and are synced.
+bool PinsWanted();
+
 // The name of a container of this device, empty for one that is gone.
 using ContainerName = std::function<std::string(uint32_t)>;
 using ContainerNumber = std::function<uint32_t(const std::string&)>;
 // Once per profile (Profile::pinsKept): makes pins of the pinned tabs that the
 // windows have, and gives each of those tabs its pin's id. They become
 // favourites, except where only one of several spaces showed them: there they
-// become that space's. The ids come from the contents, so that two devices
+// become that space's. Folders that KeepForOlder() named go back to their
+// places. The ids come from the contents, so that two devices
 // that do this apart have one set together. False when it was done already.
 bool MakePins(Profile&, const ContainerName&);
+// Gives the pinned tabs of a window that have no pin's id one: that of a pin
+// with their address and container that no other tab of the window has. add:
+// one that has no such pin becomes one, as in MakePins(). For a window that a
+// version without the profile's pins saved, or one from another browser (add);
+// and for a closed window that opens again, where a pin that was removed since
+// is not to come back (not add). True when pins were added.
+bool AdoptPins(PinMap&, const std::vector<SpaceEntry>&, WindowSession&, const ContainerName&, bool add);
 
 // Brings a saved window in line with the profile's pins: its pinned tabs are
 // then the profile's pages, in their order. A tab whose pin is there keeps its
@@ -100,7 +116,18 @@ bool MakePins(Profile&, const ContainerName&);
 // ordinary tab when it was at another address than its pin's.
 void FitPins(WindowSession&, const PinMap&, const std::vector<SpaceEntry>&, const ContainerNumber&);
 
-// The same for an open window: what to do with its pinned tabs. have: each
+// What versions without the profile's pins read of a window's pins (pinTargets,
+// pinTitles, pinFolders, pinFolderOf), from its pinIDs: to call before a
+// session is saved. Such a version drops Profile::pins, and MakePins() makes
+// them again from these keys. They therefore say what it cannot know, in names
+// of folders that it shows and keeps: "Outer › Inner" is a folder in a
+// folder, and "Work »" or "Work » Outer" is in the space Work, where a pin's
+// container alone would not say so. A character that is not seen marks these
+// signs, so that the same ones in a name that a person typed mean nothing. Lost on that way are empty folders, and
+// the icon and color of a folder that holds only folders.
+void KeepForOlder(WindowSession&, const PinMap&, const std::vector<SpaceEntry>&, const ContainerNumber&);
+
+// FitPins() for an open window: what to do with its pinned tabs. have: each
 // tab's number and pin, in their order.
 struct PinPlan {
     std::vector<int64_t> gone;        // tabs whose pin is no more
@@ -110,4 +137,14 @@ struct PinPlan {
     bool Empty(const std::vector<std::pair<int64_t, std::string>>& have) const;
 };
 PinPlan PlanPins(const PinMap&, const std::vector<PlacedPin>&, const std::vector<std::pair<int64_t, std::string>>& have);
+// What becomes of a tab whose pin is no more (PinPlan::gone): it closes, or
+// stays as an ordinary tab of the window's space, so that nothing is lost that
+// the user has open: the page on the screen, another page than the pin's own,
+// sound, a recording, text typed in a form, a download.
+struct GonePin {
+    bool atPin = false;    // at its pin's own address
+    bool onScreen = false; // selected, or in a tiling that is shown
+    bool playing = false, recording = false, typed = false, downloading = false;
+};
+bool ClosesWithPin(const GonePin&);
 }

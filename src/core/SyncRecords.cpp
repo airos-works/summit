@@ -780,7 +780,9 @@ bool PinRow(std::string_view id) { return id.starts_with(kPinRows); }
 // at a device's first sync with pins, and again after an older version of
 // Summit, which knows none, had the profile. Pins get their ids from what
 // they are, but those that the user added have others: the same page in the
-// same space is then the one in the vault.
+// same space is then the one in the vault. So is one in another space that no
+// pin here is: which space it is in was not known here (another container, a
+// folder renamed in the older version), and the page would be there twice.
 void JoinEqualPins(const Archive& archive, Rows& local)
 {
     const auto what = [](const Json& pin) {
@@ -795,14 +797,30 @@ void JoinEqualPins(const Archive& archive, Rows& local)
     std::set<std::string> held, holding;     // folders with something in them, before and after
     for (const auto& [row, value] : local)
         if (PinRow(row)) held.insert(value.at(1).value("parent", ""));
-    std::erase_if(local, [&](const auto& row) {
-        if (!PinRow(row.first) || archive.rows.contains(row.first)) return false;
-        const auto found = known.find(what(row.second.at(1)));
-        if (found == known.end()) return false;
-        same[row.second.at(0).template get<std::string>()] = found->second;
-        known.erase(found);
-        return true;
-    });
+    const auto join = [&](const auto& key) {
+        std::erase_if(local, [&](const auto& row) {
+            if (!PinRow(row.first) || archive.rows.contains(row.first)) return false;
+            const auto text = key(row.second.at(1));
+            const auto found = text.empty() ? known.end() : known.find(text);
+            if (found == known.end()) return false;
+            same[row.second.at(0).template get<std::string>()] = found->second;
+            known.erase(found);
+            return true;
+        });
+    };
+    join(what);
+    // Those that are left, wherever they are. Two folders of one name in two
+    // spaces are not the same.
+    const auto page = [](const Json& pin) {
+        return pin.value("folder", false) ? std::string() : Json::array({pin.value("url", ""), pin.value("container", "")}).dump();
+    };
+    std::set<std::string> left;
+    for (const auto& entry : known) left.insert(entry.second);
+    known.clear();
+    for (const auto& [row, record] : archive.rows)
+        if (PinRow(row) && !record.value.is_null() && left.contains(record.value.at(0).get<std::string>()))
+            if (const auto text = page(record.value.at(1)); !text.empty()) known.emplace(text, record.value.at(0).get<std::string>());
+    join(page);
     for (auto& [row, value] : local) {
         if (!PinRow(row)) continue;
         auto& pin = value.at(1);

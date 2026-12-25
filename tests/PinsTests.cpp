@@ -275,7 +275,7 @@ static void Fitting()
     AddPin(pins, spaces, Page("deep", kFavorites, inner));
     WindowSession empty;
     FitPins(empty, pins, spaces, {});
-    CHECK(empty.pinned == 2 && empty.tabs.size() == 2 && empty.pinFolders.size() == 1 && empty.pinFolders[0].title == "Outer / Inner"
+    CHECK(empty.pinned == 2 && empty.tabs.size() == 2 && empty.pinFolders.size() == 1 && empty.pinFolders[0].title == "Outer \u200C\u203A Inner"
         && empty.pinFolderOf == std::vector<uint32_t>({ 0, 1 }));
 
     // The same for a window that is open.
@@ -287,6 +287,174 @@ static void Fitting()
     CHECK(PlanPins(pins, placed, have).Empty(have));
     std::swap(have[0], have[1]);
     CHECK(!PlanPins(pins, placed, have).Empty(have));
+}
+
+// A window saved without the profile's pins, by a version that does not know
+// them or before they were shown, and one from another browser.
+static void Adopting()
+{
+    Profile profile;
+    const auto work = AddSpace(profile.spaces, "Work", "", "");
+    AddSpace(profile.spaces, "Play", "", "");
+    profile.spaceContainers[work] = 5;
+    const auto spaces = OrderedSpaces(profile.spaces, profile.spaceContainers);
+    const auto name = [](uint32_t id) { return std::string(id == 5 ? "Office" : ""); };
+    PinMap pins;
+    const auto a = AddPin(pins, spaces, Page("a", kFavorites)), again = AddPin(pins, spaces, Page("a", work)), b = AddPin(pins, spaces, Page("b", kFavorites));
+    WindowSession window;
+    window.tabs = { { "https://b.test/", "b" }, { "https://a.test/elsewhere", "a" }, { "https://a.test/", "a" }, { "https://c.test/", "C" },
+        { "https://a.test/", "a" }, { "https://t.test/", "t" } };
+    window.pinned = 5;
+    window.pinTargets = { "https://b.test/", "https://a.test/", "https://a.test/", "https://c.test/", "https://a.test/" };
+    window.pinTitles = { "", "", "", "Mine", "" };
+    window.pinIDs = { b };
+    window.containers = { 0, 0, 0, 5, 5 };
+    // One that reopens: only pins that are there, each for one tab, and none
+    // with another container.
+    auto reopened = window;
+    CHECK(!AdoptPins(pins, spaces, reopened, name, false) && pins.size() == 3);
+    CHECK(reopened.pinIDs == std::vector<std::string>({ b, a, again, "", "" }));
+    CHECK(AdoptPins(pins, spaces, window, name, true) && pins.size() == 5);
+    CHECK(window.pinIDs[1] == a && window.pinIDs[2] == again);
+    const auto& made = pins.at(window.pinIDs[3]);
+    CHECK(made.title == "Mine" && made.pageTitle == "C" && made.container == "Office" && made.space == work);
+    // Then it fits, with every tab it had, and a second time changes nothing.
+    const auto had = pins;
+    FitPins(window, pins, spaces, [](const std::string& container) { return container == "Office" ? 5u : 0u; });
+    CHECK(window.pinned == 5 && window.tabs.size() == 6 && window.tabs[5].url == "https://t.test/");
+    const auto ids = window.pinIDs;
+    CHECK(!AdoptPins(pins, spaces, window, name, true) && pins == had && window.pinIDs == ids);
+    WindowSession none;
+    CHECK(!AdoptPins(pins, spaces, none, name, true) && none.pinIDs.empty());
+}
+
+// To a version that does not know the pins and back: what is in which space
+// and folder is still so, once each.
+static void ThereAndBack()
+{
+    const auto number = [](const std::string& container) { return container == "Office" ? 5u : 0u; };
+    const auto name = [](uint32_t id) { return std::string(id == 5 ? "Office" : ""); };
+    Profile profile;
+    const auto home = AddSpace(profile.spaces, "Play", "", ""), work = AddSpace(profile.spaces, "Work", "", ""), same = AddSpace(profile.spaces, "Work", "", "");
+    profile.spaceContainers[same] = 5;
+    profile.windows.resize(2);
+    profile.windows[0].tabs = profile.windows[1].tabs = { { "https://t.test/", "t" } };
+    MakePins(profile, name);
+    const auto spaces = OrderedSpaces(profile.spaces, profile.spaceContainers);
+    auto& pins = profile.pins;
+    const auto office = [&](const char* title, const std::string& space, const std::string& parent = {}) {
+        auto pin = Page(title, space, parent);
+        pin.container = "Office";
+        return AddPin(pins, spaces, pin);
+    };
+    AddPin(pins, spaces, Page("fav", kFavorites));
+    office("ofav", kFavorites);
+    AddPin(pins, spaces, Page("a", work));
+    auto outer = Folder("Outer", work);
+    outer.icon = "O";
+    outer.color = "blue";
+    const auto out = AddPin(pins, spaces, outer), in = AddPin(pins, spaces, Folder("Inner", work, out)), twin = AddPin(pins, spaces, Folder("Inner", work, out));
+    AddPin(pins, spaces, Page("b", work, in));
+    AddPin(pins, spaces, Page("c", work, twin));
+    AddPin(pins, spaces, Page("d", work, out));
+    AddPin(pins, spaces, Page("a", home)); // the same page in another space
+    office("o", same);
+    AddPin(pins, spaces, Page("e", same));
+    AddPin(pins, spaces, Page("f", kFavorites, AddPin(pins, spaces, Folder("A / B", kFavorites, AddPin(pins, spaces, Folder("Read", kFavorites))))));
+    AddPin(pins, spaces, Folder("Empty", work));
+    const auto shape = [&](const PinMap& map) {
+        std::string text;
+        for (const auto& space : { std::string(kFavorites), home, work, same }) text += Shape(map, spaces, space) + "; ";
+        return text;
+    };
+    CHECK(shape(pins) == "fav ofav Read(A / B(f)); a; a Outer(Inner(b) Inner(c) d) Empty(); o e; ");
+    for (auto& window : profile.windows) FitPins(window, pins, spaces, number);
+    const auto& window = profile.windows[0];
+    std::set<std::string> titles;
+    for (const auto& folder : window.pinFolders) titles.insert(folder.title);
+    CHECK(titles == std::set<std::string>({ "Favorites \u200C\u00BB", "Play \u200C\u00BB", "Work \u200C\u00BB", "Work \u200C\u00BB Outer",
+        "Work \u200C\u00BB Outer \u200C\u203A Inner", "Work 2 \u200C\u00BB", "Read \u200C\u203A A / B" }));
+    auto back = SavedByOlder(profile);
+    CHECK(back.windows[0].pinned == window.pinned && MakePins(back, name));
+    CHECK(shape(back.pins) == "fav ofav Read(A / B(f)); a; a Outer(Inner(b) Inner(c) d); o e; ");
+    const auto kept = std::find_if(back.pins.begin(), back.pins.end(), [](const auto& pin) { return pin.second.title == "Outer"; });
+    CHECK(kept->second.icon == "O" && kept->second.color == "blue");
+    // Again: the same ids, so that other devices see no change.
+    for (auto& entry : back.windows) FitPins(entry, back.pins, spaces, number);
+    auto twice = SavedByOlder(back);
+    CHECK(MakePins(twice, name) && twice.pins == back.pins);
+    // The space was renamed in the older version: its pins are in a folder with
+    // its old name, none is lost.
+    auto renamed = SavedByOlder(profile);
+    CHECK(RenameSpace(renamed.spaces, home, "Job") && MakePins(renamed, name));
+    CHECK(shape(renamed.pins) == "fav ofav Read(A / B(f)) Play(a); ; a Outer(Inner(b) Inner(c) d); o e; ");
+    // One of two spaces with the same name: they may change places.
+    renamed = SavedByOlder(profile);
+    CHECK(RenameSpace(renamed.spaces, work, "Job") && MakePins(renamed, name));
+    const auto count = [](const PinMap& map) { return std::count_if(map.begin(), map.end(), [](const auto& pin) { return !pin.second.folder; }); };
+    CHECK(count(renamed.pins) == count(pins) && count(pins) == 10);
+
+    // Names that a person typed stay names, whatever signs are in them, at the
+    // first start and on the way there and back.
+    Profile own;
+    const auto tech = AddSpace(own.spaces, "Tech", "", "");
+    WindowSession plain;
+    const std::vector<std::string> typed { "News \u203A Tech", "Tech \u00BB x", "Tech \u00BB", "Home / Work", "Tech\u200C\u00BB y", "" };
+    for (size_t i = 0; i < typed.size(); ++i) {
+        plain.tabs.push_back({ "https://" + std::to_string(i) + ".test/", std::to_string(i) });
+        plain.pinFolders.push_back({ typed[i], "", "" });
+        plain.pinFolderOf.push_back(uint32_t(i) + 1);
+    }
+    plain.pinned = plain.tabs.size();
+    own.windows = { plain };
+    MakePins(own, {});
+    const auto two = OrderedSpaces(own.spaces, own.spaceContainers);
+    const std::string names = "News \u203A Tech(0) Tech \u00BB x(1) Tech \u00BB(2) Home / Work(3) Tech\u00BB y(4) Folder(5)"; // the mark itself goes
+    CHECK(Shape(own.pins, two, kFavorites) == names);
+    for (const auto& [id, pin] : PinMap(own.pins)) if (pin.folder && pin.title == typed[0]) CHECK(MovePin(own.pins, two, id, tech, ""));
+    FitPins(own.windows[0], own.pins, two, {});
+    CHECK(own.windows[0].pinFolders[0].title != typed[0] || own.windows[0].pinFolders.back().title != typed[0]);
+    auto returned = SavedByOlder(own);
+    MakePins(returned, {});
+    CHECK(Shape(returned.pins, two, tech) == "News \u203A Tech(0)");
+    CHECK(Shape(returned.pins, two, kFavorites) == "Tech \u00BB x(1) Tech \u00BB(2) Home / Work(3) Tech\u00BB y(4) Folder(5)");
+}
+
+// Names that are cut where an older version cuts them, at every length: each
+// page is still there once, and nothing is no text.
+static void LongNames()
+{
+    for (const auto* letter : { "x", "\u00E9", "\u4E2D", "\U0001F600" })
+        for (size_t length = 1; length <= 40; ++length) {
+            Profile profile;
+            std::string word;
+            for (size_t i = 0; i < length; ++i) word += letter;
+            const auto space = AddSpace(profile.spaces, word, "", "");
+            profile.windows.resize(1);
+            MakePins(profile, {});
+            const auto spaces = OrderedSpaces(profile.spaces, profile.spaceContainers);
+            std::string parent;
+            std::multiset<std::string> pages;
+            for (int depth = 0; depth < kMaxPinDepth; ++depth) {
+                parent = AddPin(profile.pins, spaces, Folder((word + std::to_string(depth)).c_str(), space, parent));
+                CHECK(!parent.empty() && !AddPin(profile.pins, spaces, Page(("p" + std::to_string(depth)).c_str(), space, parent)).empty());
+                pages.insert("https://p" + std::to_string(depth) + ".test/");
+            }
+            FitPins(profile.windows[0], profile.pins, spaces, {});
+            auto back = SavedByOlder(profile);
+            CHECK(MakePins(back, {}));
+            std::multiset<std::string> now;
+            for (const auto& [id, pin] : back.pins) if (!pin.folder) now.insert(pin.url);
+            CHECK(now == pages && back.Serialize() == Read(Json(back)).Serialize());
+            CHECK(back.Serialize().find("\uFFFD") == std::string::npos);
+        }
+}
+
+static void Gone()
+{
+    CHECK(ClosesWithPin({ .atPin = true }) && !ClosesWithPin({}));
+    CHECK(!ClosesWithPin({ .atPin = true, .onScreen = true }) && !ClosesWithPin({ .atPin = true, .playing = true }));
+    CHECK(!ClosesWithPin({ .atPin = true, .recording = true }) && !ClosesWithPin({ .atPin = true, .typed = true }) && !ClosesWithPin({ .atPin = true, .downloading = true }));
 }
 
 static void Many()
@@ -323,6 +491,10 @@ int main()
     Damage();
     Making();
     Fitting();
+    Adopting();
+    ThereAndBack();
+    LongNames();
+    Gone();
     Many();
     std::cout << checks << " pin checks passed\n";
     return 0;

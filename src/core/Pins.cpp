@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <climits>
+#include <cstdlib>
 
 namespace summit {
 namespace {
@@ -65,6 +66,58 @@ std::string SavedSpace(const std::vector<SpaceEntry>& spaces, const std::string&
 {
     const auto shown = SpaceOf(spaces, space);
     return shown.empty() ? kDefaultSpaceID : shown;
+}
+// Where a pinned tab was shown before there were favourites: in every space
+// with its container.
+std::string SpaceShowing(const std::vector<SpaceEntry>& spaces, uint32_t container)
+{
+    const auto shows = [&](const SpaceEntry& space) { return space.container == container; };
+    if (spaces.size() < 2 || std::count_if(spaces.begin(), spaces.end(), shows) != 1) return kFavorites;
+    return std::find_if(spaces.begin(), spaces.end(), shows)->id;
+}
+// Names of folders for versions without the profile's pins (KeepForOlder). In
+// front of the sign is one that is not seen (U+200C, the one of them that
+// CleanTabName keeps in all versions): a name with a sign that a person typed
+// is just a name.
+constexpr std::string_view kInFolder = " \u200C\u203A ", kInSpace = " \u200C\u00BB";
+std::string WithoutMarks(std::string name)
+{
+    for (const auto sign : { std::string_view("\u200C\u203A"), std::string_view("\u200C\u00BB") })
+        for (size_t at; (at = name.find(sign)) != name.npos;) name.erase(at, std::string_view("\u200C").size());
+    return name;
+}
+constexpr size_t kOlderFolders = 512; // more than these they read as none
+// Spaces by a name each, as two can have the same.
+std::map<std::string, std::string> SpaceNames(const std::vector<SpaceEntry>& spaces)
+{
+    std::map<std::string, std::string> names { { "Favorites", kFavorites } };
+    for (const auto& space : spaces) {
+        const auto name = WithoutMarks(CleanTabName(space.space.name));
+        auto own = name;
+        for (int number = 2; names.contains(own); ++number) own = name + " " + std::to_string(number);
+        names[own] = space.id;
+    }
+    return names;
+}
+// The space such a name says (empty: none), and the folders, outermost first.
+std::pair<std::string, std::vector<std::string>> ReadFolderName(const std::map<std::string, std::string>& spaces, std::string_view title)
+{
+    std::string space;
+    std::vector<std::string> path;
+    const auto add = [&](std::string_view name) {
+        // What is left of a mark where a long name was cut.
+        if (auto clean = CleanTabName(WithoutMarks(std::string(name))); int(path.size()) < kMaxPinDepth && !clean.empty() && clean != "\u200C") path.push_back(std::move(clean));
+    };
+    if (const auto mark = title.find(kInSpace); mark != title.npos) {
+        const auto named = spaces.find(std::string(title.substr(0, mark)));
+        // Its space was renamed or deleted meanwhile: a folder with its name.
+        if (named != spaces.end()) space = named->second;
+        else add(title.substr(0, mark));
+        title.remove_prefix(mark + kInSpace.size());
+    }
+    for (size_t at; (at = title.find(kInFolder)) != title.npos; title.remove_prefix(at + kInFolder.size())) add(title.substr(0, at));
+    add(title);
+    return { space, path };
 }
 const PlacedPin* Find(const std::vector<PlacedPin>& placed, const std::string& id)
 {
@@ -280,6 +333,15 @@ void NormalizePins(PinMap& pins)
     while (pins.size() > kMaxPins) pins.erase(std::prev(pins.end()));
 }
 
+bool PinsWanted()
+{
+    static const bool wanted = [] {
+        const char* value = std::getenv("SUMMIT_PINS");
+        return value && std::string_view(value) == "1";
+    }();
+    return wanted;
+}
+
 bool MakePins(Profile& profile, const ContainerName& name)
 {
     if (profile.pinsKept) return false;
@@ -290,11 +352,13 @@ bool MakePins(Profile& profile, const ContainerName& name)
     const auto makeID = [](const nlohmann::json& content) {
         return sync::Hash(content.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)).substr(0, 32);
     };
+    const auto names = SpaceNames(spaces);
     int64_t position = 0;
     for (auto& window : profile.windows) {
         // Copies are counted in one window: the same pin in two is one.
         std::map<std::string, int> copies;
-        std::map<std::pair<uint32_t, std::string>, std::string> folders;
+        // By space and path: their ids, and which of the window's they are.
+        std::map<std::pair<std::string, std::vector<std::string>>, std::vector<std::pair<std::string, uint32_t>>> folders;
         window.pinIDs.assign(window.pinned, "");
         for (size_t i = 0; i < window.pinned; ++i) {
             Pin pin;
@@ -303,33 +367,52 @@ bool MakePins(Profile& profile, const ContainerName& name)
             pin.pageTitle = window.tabs[i].title;
             const auto container = i < window.containers.size() ? window.containers[i] : 0;
             if (container && name) pin.container = name(container);
-            const auto showing = std::count_if(spaces.begin(), spaces.end(), [&](const SpaceEntry& space) { return space.container == container; });
-            pin.space = kFavorites;
-            if (spaces.size() > 1 && showing == 1)
-                pin.space = std::find_if(spaces.begin(), spaces.end(), [&](const SpaceEntry& space) { return space.container == container; })->id;
+            pin.space = SpaceShowing(spaces, container);
             if (!Clean(pin)) continue; // no address to come back to
             const auto number = i < window.pinFolderOf.size() ? window.pinFolderOf[i] : 0;
             if (number && number <= window.pinFolders.size()) {
-                auto& folder = folders[{ number, pin.space }];
-                if (folder.empty()) {
-                    const auto& old = window.pinFolders[number - 1];
-                    Pin made;
-                    made.folder = true;
-                    made.title = old.title;
-                    made.icon = old.icon;
-                    made.color = old.color;
-                    made.space = pin.space;
-                    Clean(made);
-                    const auto what = nlohmann::json::array({ "folder", made.space, made.title }).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-                    const auto id = makeID({ what, copies[what]++ });
-                    if (!profile.pins.contains(id)) {
-                        if (profile.pins.size() >= kMaxPins) continue;
-                        made.position = position += kStep;
-                        profile.pins[id] = std::move(made);
+                const auto& old = window.pinFolders[number - 1];
+                auto [space, path] = ReadFolderName(names, old.title);
+                // One without a name stays a folder.
+                if (path.empty() && space.empty()) path.push_back(old.title);
+                if (!space.empty()) pin.space = space;
+                std::vector<std::string> walked;
+                bool full = false;
+                for (size_t depth = 0; depth < path.size() && !full; ++depth) {
+                    walked.push_back(path[depth]);
+                    const bool own = depth + 1 == path.size();
+                    // Two folders of the same name stay two; one that was
+                    // made only for what is in it is the one that comes later.
+                    auto& known = folders[{ pin.space, walked }];
+                    auto found = std::find_if(known.begin(), known.end(), [&](const auto& folder) { return !own || !folder.second || folder.second == number; });
+                    if (found == known.end()) {
+                        Pin made;
+                        made.folder = true;
+                        made.title = path[depth];
+                        made.space = pin.space;
+                        made.parent = pin.parent;
+                        Clean(made);
+                        auto content = nlohmann::json::array({ "folder", made.space, made.title });
+                        if (!made.parent.empty()) content.push_back(made.parent);
+                        const auto what = content.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+                        const auto id = makeID({ what, copies[what]++ });
+                        if (!profile.pins.contains(id)) {
+                            if (profile.pins.size() >= kMaxPins) { full = true; break; }
+                            made.position = position += kStep;
+                            profile.pins[id] = std::move(made);
+                        }
+                        known.emplace_back(id, 0);
+                        found = std::prev(known.end());
                     }
-                    folder = id;
+                    if (own && !found->second) {
+                        found->second = number;
+                        auto& folder = profile.pins.at(found->first);
+                        if (folder.icon.empty()) folder.icon = CleanTabIcon(old.icon);
+                        if (folder.color.empty() && ValidSpaceColor(old.color)) folder.color = old.color;
+                    }
+                    pin.parent = found->first;
                 }
-                pin.parent = folder;
+                if (full) continue;
             }
             const auto what = nlohmann::json::array({ "page", pin.space, pin.parent, pin.url, pin.container }).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
             const auto id = makeID({ what, copies[what]++ });
@@ -342,6 +425,97 @@ bool MakePins(Profile& profile, const ContainerName& name)
         }
     }
     return true;
+}
+
+bool AdoptPins(PinMap& pins, const std::vector<SpaceEntry>& spaces, WindowSession& window, const ContainerName& name, bool add)
+{
+    const size_t count = std::min(window.pinned, window.tabs.size());
+    window.pinIDs.resize(count);
+    std::set<std::string> taken(window.pinIDs.begin(), window.pinIDs.end());
+    std::vector<PlacedPin> placed;
+    bool added = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!window.pinIDs[i].empty()) continue;
+        if (placed.empty()) placed = PlacePins(pins, spaces);
+        Pin wanted;
+        wanted.url = window.PinTarget(i).empty() ? window.tabs[i].url : window.PinTarget(i);
+        const auto container = i < window.containers.size() ? window.containers[i] : 0;
+        if (container && name) wanted.container = name(container);
+        if (!Clean(wanted)) continue;
+        for (const auto& entry : placed) {
+            const auto& pin = pins.at(entry.id);
+            if (pin.folder || pin.url != wanted.url || pin.container != wanted.container || taken.contains(entry.id)) continue;
+            window.pinIDs[i] = entry.id;
+            break;
+        }
+        if (window.pinIDs[i].empty() && add) {
+            wanted.title = window.PinTitle(i);
+            wanted.pageTitle = window.tabs[i].title;
+            wanted.space = SpaceShowing(spaces, container);
+            window.pinIDs[i] = AddPin(pins, spaces, std::move(wanted));
+            added |= !window.pinIDs[i].empty();
+        }
+        taken.insert(window.pinIDs[i]);
+    }
+    return added;
+}
+
+void KeepForOlder(WindowSession& window, const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ContainerNumber& number)
+{
+    const auto placed = PlacePins(pins, spaces);
+    std::map<std::string, const PlacedPin*> places;
+    for (const auto& pin : placed) places[pin.id] = &pin;
+    std::map<std::string, std::string> names;
+    for (const auto& [name, id] : SpaceNames(spaces)) names[id] = name;
+    // Folders with a pin that MakePins() would put in another space say theirs.
+    const auto said = [&](const PlacedPin& place) {
+        const auto& container = pins.at(place.id).container;
+        return SpaceShowing(spaces, container.empty() || !number ? 0 : number(container)) == place.space;
+    };
+    std::set<std::string> unsaid;
+    const size_t count = std::min(window.pinned, window.pinIDs.size());
+    const auto placeOf = [&](size_t i) -> const PlacedPin* {
+        const auto found = places.find(window.pinIDs[i]);
+        return found == places.end() || pins.at(found->first).folder ? nullptr : found->second;
+    };
+    for (size_t i = 0; i < count; ++i)
+        if (const auto* place = placeOf(i); place && !said(*place)) unsaid.insert(place->parent.empty() ? place->space : place->parent);
+
+    auto targets = std::exchange(window.pinTargets, {});
+    auto titles = std::exchange(window.pinTitles, {});
+    targets.resize(window.pinned);
+    titles.resize(window.pinned);
+    window.pinFolders.clear();
+    window.pinFolderOf.clear();
+    std::map<std::string, uint32_t> folders; // by a folder's id, or a space's for its top
+    for (size_t i = 0; i < window.pinned; ++i) {
+        const auto* place = i < count ? placeOf(i) : nullptr;
+        if (!place) { // a pin of a page that is kept nowhere: as it was
+            window.pinTargets.push_back(std::move(targets[i]));
+            window.pinTitles.push_back(std::move(titles[i]));
+            window.pinFolderOf.push_back(0);
+            continue;
+        }
+        const auto& pin = pins.at(place->id);
+        window.pinTargets.push_back(pin.url);
+        window.pinTitles.push_back(pin.title);
+        const bool top = place->parent.empty();
+        const auto key = top ? place->space : place->parent;
+        if (top && said(*place)) { window.pinFolderOf.push_back(0); continue; }
+        auto& folder = folders[key];
+        if (!folder && window.pinFolders.size() < kOlderFolders) {
+            WindowSession::PinFolder made;
+            for (auto step = place->parent; !step.empty(); step = places.at(step)->parent)
+                made.title = WithoutMarks(PinLabel(pins.at(step))) + (made.title.empty() ? "" : std::string(kInFolder)) + made.title;
+            if (unsaid.contains(key)) made.title = names[place->space] + std::string(kInSpace) + (made.title.empty() ? "" : " ") + made.title;
+            made.title = CleanTabName(made.title);
+            if (!top) made.icon = pins.at(key).icon, made.color = pins.at(key).color;
+            window.pinFolders.push_back(std::move(made));
+            folder = uint32_t(window.pinFolders.size());
+        }
+        window.pinFolderOf.push_back(folder);
+    }
+    if (window.pinFolders.empty()) window.pinFolderOf.clear();
 }
 
 void FitPins(WindowSession& window, const PinMap& pins, const std::vector<SpaceEntry>& spaces, const ContainerNumber& number)
@@ -390,31 +564,9 @@ void FitPins(WindowSession& window, const PinMap& pins, const std::vector<SpaceE
     window.tabSpaces = take(old.tabSpaces, std::string());
     window.pinned = pages.size();
     window.pinIDs.clear();
-    window.pinTargets.clear();
-    window.pinTitles.clear();
-    window.pinFolders.clear();
-    window.pinFolderOf.clear();
-    std::map<std::string, uint32_t> folders;
     for (size_t i = 0; i < pages.size(); ++i) {
         const auto& pin = pins.at(pages[i]->id);
         window.pinIDs.push_back(pages[i]->id);
-        window.pinTargets.push_back(pin.url);
-        window.pinTitles.push_back(pin.title);
-        // Older versions know folders of one level.
-        uint32_t folder = 0;
-        if (!pages[i]->parent.empty()) {
-            auto& known = folders[pages[i]->parent];
-            if (!known) {
-                const auto& around = pins.at(pages[i]->parent);
-                std::string title;
-                for (auto step = pages[i]->parent; !step.empty(); step = Find(placed, step)->parent)
-                    title = title.empty() ? PinLabel(pins.at(step)) : PinLabel(pins.at(step)) + " / " + title;
-                window.pinFolders.push_back({ CleanTabName(title), around.icon, around.color });
-                known = uint32_t(window.pinFolders.size());
-            }
-            folder = known;
-        }
-        window.pinFolderOf.push_back(folder);
         if (i < window.tabGroups.size()) window.tabGroups[i] = 0;
         if (from[i] != kNew) continue;
         window.tabs[i] = PageRecord { pin.url, pin.pageTitle };
@@ -423,7 +575,7 @@ void FitPins(WindowSession& window, const PinMap& pins, const std::vector<SpaceE
             window.containers[i] = container;
         }
     }
-    if (window.pinFolders.empty()) window.pinFolderOf.clear();
+    KeepForOlder(window, pins, spaces, number);
     // Whatever names tabs by their place.
     std::vector<uint32_t> hidden;
     for (const auto place : old.hiddenTabs) if (const auto at = now.find(place); at != now.end()) hidden.push_back(uint32_t(at->second));
@@ -463,5 +615,10 @@ PinPlan PlanPins(const PinMap& pins, const std::vector<PlacedPin>& placed, const
     for (const auto& [tab, id] : have) if (!pages.contains(id) || !open.insert(id).second) plan.gone.push_back(tab);
     for (const auto& id : plan.order) if (!open.contains(id)) plan.missing.push_back(id);
     return plan;
+}
+
+bool ClosesWithPin(const GonePin& tab)
+{
+    return tab.atPin && !tab.onScreen && !tab.playing && !tab.recording && !tab.typed && !tab.downloading;
 }
 }

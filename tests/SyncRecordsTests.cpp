@@ -709,6 +709,103 @@ static void Pins()
     CHECK(pb.pins.empty() && pb.pinsKept && live(drive) == 0);
 }
 
+// The same with pins of spaces and with folders in folders, which an older
+// version has no place for: they are in names of its folders (KeepForOlder).
+static void PinsThroughOlder()
+{
+    using summit::Pin;
+    Client a, b;
+    a.groups = b.groups = Preferences;
+    auto& pa = a.data.profile;
+    auto& pb = b.data.profile;
+    const auto work = summit::AddSpace(pa.spaces, "Work", "", ""), play = summit::AddSpace(pa.spaces, "Play", "", "");
+    const auto spaces = summit::OrderedSpaces(pa.spaces, {});
+    for (auto* profile : { &pa, &pb }) {
+        profile->windows.resize(1);
+        profile->windows[0].tabs = { { "https://tab.test/", "tab" } };
+        summit::MakePins(*profile, {});
+    }
+    const auto add = [&](const std::string& name, const std::string& space, const std::string& parent, bool folder) {
+        Pin pin;
+        pin.folder = folder;
+        (folder ? pin.title : pin.url) = folder ? name : "https://" + name + ".test/";
+        pin.space = space;
+        pin.parent = parent;
+        const auto id = summit::AddPin(pa.pins, spaces, pin);
+        CHECK(!id.empty());
+        return id;
+    };
+    add("mail", summit::kFavorites, "", false);
+    add("wiki", work, "", false);
+    add("wiki", play, "", false);
+    const auto outer = add("Outer", work, "", true), inner = add("Inner", work, outer, true), other = add("Inner", play, "", true);
+    add("deep", work, inner, false);
+    add("mid", work, outer, false);
+    add("game", play, other, false);
+    add("Empty", work, "", true);
+    Archive drive;
+    const auto both = [&] { a.run(drive); b.run(drive); a.run(drive); b.run(drive); };
+    both();
+    CHECK(pa.pins == pb.pins && pa.pins.size() == 10);
+    // Each page and folder with its space and the folders around it.
+    const auto lines = [&](const summit::PinMap& pins) {
+        std::multiset<std::string> result;
+        for (const auto& [id, pin] : pins) {
+            std::string line = pin.folder ? pin.title + "/" : pin.url.substr(8, pin.url.find(".test") - 8);
+            for (auto step = pin.parent; !step.empty(); step = pins.at(step).parent) line = pins.at(step).title + "/" + line;
+            result.insert((pin.space == work ? "W:" : pin.space == play ? "P:" : pin.space == summit::kFavorites ? "*:" : "?:") + line);
+        }
+        return result;
+    };
+    const auto all = pa.pins;
+    const auto lined = lines(all);
+    const auto older = [&](auto&& change) {
+        summit::FitPins(pa.windows[0], pa.pins, spaces, {});
+        auto json = Json::parse(pa.Serialize());
+        json.erase("pins");
+        json.erase("pinsJoined");
+        json["windows"][0].erase("pinIDs");
+        std::string error;
+        pa = summit::Profile::FromJSON(json, error);
+        CHECK(error.empty() && !pa.pinsKept);
+        a.run(drive); // it syncs too
+        change(pa.windows[0]);
+        summit::MakePins(pa, {});
+        both();
+    };
+    older([](auto&) {});
+    CHECK(pa.pins == pb.pins && pb.pins == all);
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+
+    // Meanwhile the older version pinned a page, unpinned one and renamed a
+    // folder. The new page is a favorite; the one unpinned there is back, and
+    // the folder has its name again, as nothing says that the user did it.
+    older([](auto& window) {
+        window.tabs.insert(window.tabs.begin() + long(window.pinned), { "https://new.test/", "new" });
+        ++window.pinned;
+        window.pinTargets.push_back("https://new.test/");
+        window.pinTitles.push_back("");
+        window.pinFolderOf.push_back(0);
+        const auto at = size_t(std::find(window.pinTargets.begin(), window.pinTargets.end(), "https://mail.test/") - window.pinTargets.begin());
+        CHECK(at < window.pinned);
+        window.tabs.erase(window.tabs.begin() + long(at));
+        window.pinTargets.erase(window.pinTargets.begin() + long(at));
+        window.pinTitles.erase(window.pinTitles.begin() + long(at));
+        window.pinFolderOf.erase(window.pinFolderOf.begin() + long(at));
+        --window.pinned;
+        bool renamed = false;
+        for (auto& folder : window.pinFolders)
+            if (folder.title.ends_with("Outer")) folder.title = "Mine", renamed = true;
+        CHECK(renamed);
+    });
+    auto expected = lined;
+    expected.insert("*:new");
+    for (const auto& line : lines(pa.pins)) if (!expected.contains(line)) std::cerr << "more: " << line << "\n";
+    for (const auto& line : expected) if (!lines(pa.pins).contains(line)) std::cerr << "less: " << line << "\n";
+    CHECK(pa.pins == pb.pins && lines(pa.pins) == expected);
+    CHECK(a.run(drive).sent == 0 && b.run(drive).sent == 0);
+}
+
 // "Always open this site in" (#683): the rule names its container by name,
 // as each device has identifiers of its own.
 static void ContainerRules()
@@ -951,6 +1048,7 @@ int main()
     DifferentVersions();
     Spaces();
     Pins();
+    PinsThroughOlder();
     // Refuse to publish a version the next device would reject.
     Archive full;
     for (int i = 0; i <= 1024; ++i) full.seen[Hash(std::to_string(i)).substr(0, 32)] = 1;
