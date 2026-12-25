@@ -160345,7 +160345,7 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  
  } // namespace WebKit
 diff --git a/Source/WebKit/NetworkProcess/NetworkCORSPreflightChecker.cpp b/Source/WebKit/NetworkProcess/NetworkCORSPreflightChecker.cpp
-index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..ba3dfbee46bf7958a55d27d4aed1b2b965c85baf 100644
+index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..dcd7867a9d356d4c052cb81dad952352c5317891 100644
 --- a/Source/WebKit/NetworkProcess/NetworkCORSPreflightChecker.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkCORSPreflightChecker.cpp
 @@ -34,7 +34,9 @@
@@ -160358,7 +160358,7 @@ index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..ba3dfbee46bf7958a55d27d4aed1b2b9
  #include <wtf/TZoneMallocInlines.h>
  #include <wtf/text/MakeString.h>
  
-@@ -80,6 +82,14 @@ void NetworkCORSPreflightChecker::startPreflight()
+@@ -80,6 +82,16 @@ void NetworkCORSPreflightChecker::startPreflight()
  
      loadParameters.webPageProxyID = m_parameters.webPageProxyID;
      loadParameters.allowPrivacyProxy = m_parameters.allowPrivacyProxy;
@@ -160367,13 +160367,15 @@ index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..ba3dfbee46bf7958a55d27d4aed1b2b9
 +    // after it: that is a request too.
 +    RefPtr networkResourceLoader = m_networkResourceLoader.get();
 +    loadParameters.localNetworkGuardSummit = networkResourceLoader ? networkResourceLoader->localNetworkGuardSummit() : IPAddressSpace::Public;
++#if USE(SOUP)
 +    if (networkResourceLoader)
 +        loadParameters.localNetworkAllowedSummit = networkResourceLoader->localNetworkAllowedSummit();
++#endif
 +#endif
  
      if (CheckedPtr networkSession = NetworkProcess::singleton().networkSession(m_parameters.sessionID)) {
          Ref task = NetworkDataTask::create(*networkSession, *this, WTF::move(loadParameters));
-@@ -148,6 +158,23 @@ void NetworkCORSPreflightChecker::didCompleteWithError(const WebCore::ResourceEr
+@@ -148,6 +160,23 @@ void NetworkCORSPreflightChecker::didCompleteWithError(const WebCore::ResourceEr
      if (m_shouldCaptureExtraNetworkLoadMetrics)
          m_loadInformation.metrics = metrics;
  
