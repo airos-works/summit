@@ -89,6 +89,14 @@ xdg-dbus-proxy, GIO's TLS module and shared-mime-info's database for systems
 without them. `AppRun`
 (`linux/data/AppRun`) points GStreamer, GTK and gdk-pixbuf at them.
 
+`appimage-plugins.py` stops the build when a GStreamer plugin is left out that
+the engine or another plugin asks for by name (`LEFT_OUT` has the exceptions,
+with their reasons), and the start test records picture and sound in the
+AppImage (#1129). The packages' licences and notices are in
+`share/doc/summit/packages`, the licences they refer to in
+`share/doc/summit/common-licenses`. WebM cannot be recorded with this
+GStreamer (#1133).
+
 The system provides (the script's `HOST_LIBS`) glibc 2.39 or later and GCC
 14's libstdc++ (as Ubuntu 24.04), GLib 2.80 or later, the graphics drivers
 (Mesa's or NVIDIA's GL, EGL, GBM, Vulkan, VA-API), X11's and Wayland's client

@@ -12,7 +12,8 @@
 # Each must bring its window and the tab back (the test's server is asked for
 # the tab's page), still run some seconds later, let an extension's script run
 # in a page and in its frames, but not where it has no permission (#1070), let
-# the processes of closed tabs go, and end by itself when asked.
+# the processes of closed tabs go, and end by itself when asked. An AppImage
+# must also record picture and sound: it carries GStreamer's plugins (#1129).
 # The limits are long: a busy build server took 17 seconds. A crash ends the wait.
 # GNOME draws with GTK's broadway, from an AppImage on X11. KDE needs an X
 # server: Qt 6.4's offscreen platform cannot show the pages' OpenGL widget. The
@@ -38,12 +39,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
             port = self.server.server_port
             body = ''.join(f'<iframe src="{site}/frame"></iframe>' for site in ('', f'http://another-site.localhost:{port}', f'http://no-permission.localhost:{port}'))
             body = ('<!DOCTYPE html><title>Extension</title>' + body).encode()
+        if self.path.endswith('-record'):
+            with open(sys.argv[1] + '/record.html', 'rb') as page: body = page.read()
         self.send_response(200); self.send_header('Content-Type', 'text/html'); self.send_header('Content-Length', str(len(body)))
         self.end_headers(); self.wfile.write(body)
     def log_message(self, *arguments): pass
 server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 with open(sys.argv[1] + '/port', 'w') as port: port.write(str(server.server_port))
 server.serve_forever()
+P
+# Records a canvas with a tone after a click, plays it, and tells the server.
+cat > "$WORK/record.html" <<'P'
+<!DOCTYPE html><title>Record</title><canvas id=canvas width=320 height=240></canvas><video id=video muted></video><script>
+const say = text => fetch(location.pathname + 'ed?' + encodeURIComponent(text));
+const within = (promise, seconds, what) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(what + ' after ' + seconds + ' s'), seconds * 1000))]);
+canvas.onclick = async () => {
+    canvas.onclick = null;
+    try {
+        const draw = canvas.getContext('2d'); let count = 0;
+        setInterval(() => { draw.fillStyle = count++ % 2 ? 'red' : 'blue'; draw.fillRect(0, 0, 320, 240); }, 50);
+        const audio = new AudioContext, tone = audio.createOscillator(), sound = audio.createMediaStreamDestination();
+        tone.connect(sound); tone.start();
+        const recorder = new MediaRecorder(new MediaStream([...canvas.captureStream(20).getTracks(), ...sound.stream.getTracks()]), { mimeType: 'video/mp4' });
+        const parts = [], stopped = new Promise(done => recorder.onstop = done);
+        recorder.ondataavailable = event => parts.push(event.data);
+        recorder.start(); setTimeout(() => recorder.state === 'inactive' || recorder.stop(), 3000);
+        await within(stopped, 60, 'not stopped');
+        const file = new Blob(parts, { type: recorder.mimeType });
+        if (!file.size) throw 'an empty file';
+        const shown = new Promise((yes, no) => { video.onloadeddata = yes; video.onerror = () => no(video.error.message); });
+        video.src = URL.createObjectURL(file);
+        await within(shown, 60, 'no picture');
+        say(video.videoWidth === 320 && video.audioTracks.length === 1 ? 'right' : `${video.videoWidth} wide, ${video.audioTracks.length} sounds`);
+    } catch (error) { say(String(error)); }
+};
+</script>
 P
 # Opens tabs of one site through Summit's tool server and closes them. Of one
 # site the engine keeps one web process for later, so nearly all must end.
@@ -72,6 +102,18 @@ def wait(done, seconds):
 soft, hard = [line for line in open(f'/proc/{pid}/limits') if line.startswith('Max open files')][0].split()[3:5]
 if soft != 'unlimited' and int(soft) < (8192 if hard == 'unlimited' else min(8192, int(hard))): sys.exit(f'only {soft} open files of {hard}')
 first = tabs()
+if os.environ.get('SUMMIT_START_TEST_RECORDS'):
+    call('open_tab', url=f'{site}/{shell}-record')
+    told = lambda: [line.strip().split('-recorded?')[1] for line in open(work + '/asked') if f'/{shell}-recorded?' in line]
+    for attempt in range(30):
+        time.sleep(1)
+        try: call('click', selector='#canvas'); break
+        except SystemExit: pass
+    if not wait(told, 150): sys.exit('the recording page did not answer')
+    if urllib.parse.unquote(told()[0]) != 'right': sys.exit(f'a recording of picture and sound: {urllib.parse.unquote(told()[0])}')
+    print('picture and sound were recorded and played')
+    for tab in tabs():
+        if tab not in first: call('tab_control', tab=tab, action='close')
 # The extension answers with the addresses its script saw (extension.py).
 page, mark = f'{site}/{shell}-extension', f'/{shell}-said?'
 said = lambda: [line.strip().split(mark)[1] for line in open(work + '/asked') if mark in line]
@@ -145,7 +187,7 @@ J
     python3 -I "$WORK/extension.py" "$XDG_DATA_HOME/summit/extensions/catalog" $shell $HOST "$PORT"
     program="${INSTALLED:+$INSTALLED/bin/}"
     program="${program:-$SUMMIT_APP_BUILD/}summit-$shell"
-    [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell; }
+    [ -z "$APPIMAGE" ] || { program="$WORK/squashfs-root/AppRun"; export SUMMIT_SHELL=$shell SUMMIT_START_TEST_RECORDS=1; }
     if [ $shell = gnome ] && [ -z "$APPIMAGE" ]; then
         export GDK_BACKEND=broadway BROADWAY_DISPLAY=:7
         gtk4-broadwayd :7 >"$WORK/broadway.log" 2>&1 & DISPLAY_PID=$!
@@ -175,7 +217,7 @@ J
     # With NVIDIA's driver Summit starts once more after a crash (StartGuard.cpp).
     if grep -q "crashed while starting" "$WORK/$shell.log"; then status=1; fi
     if [ $status = 0 ]; then
-        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); $(grep "^web processes" "$WORK/$shell.log"))"
+        echo "summit-$shell: starts, brings its tab back and ends ($(grep "came back after" "$WORK/$shell.log"); $(grep "^an extension" "$WORK/$shell.log"); ${APPIMAGE:+$(grep "^picture and" "$WORK/$shell.log"); }$(grep "^web processes" "$WORK/$shell.log"))"
     else
         echo "summit-$shell: FAILED"
         tail -40 "$WORK/$shell.log"

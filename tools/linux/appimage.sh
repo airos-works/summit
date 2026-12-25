@@ -86,13 +86,16 @@ RUNTIME_PACKAGES=(
 # gdk-pixbuf's loader query writes the loaders' list (the same for both
 # architectures) from x86_64's loaders.
 # shared-mime-info's database compiler, for the fallback database below.
-TOOL_PACKAGES=(squashfs-tools zsync libgdk-pixbuf2.0-bin librsvg2-common shared-mime-info)
+# gst-inspect, for the check of the plugins.
+TOOL_PACKAGES=(squashfs-tools zsync libgdk-pixbuf2.0-bin librsvg2-common shared-mime-info gstreamer1.0-tools)
 
 # GStreamer's plugins (libgst<name>.so): playback (WebKit's pipelines, MSE,
 # Web Audio), the decoders (VA-API and V4L2 hardware, software), capture
 # (PipeWire, V4L2) and MediaRecorder's encoders and muxers, the audio
 # outputs of Summit's audio helper. MediaRecorder's pipeline itself is
 # transcode's uritranscodebin; sound needs audiorate and, in MP4, voaacenc.
+# soundtouch has the pitch of a page's speech. appimage-plugins.py stops the
+# build when one that the engine names is missing.
 # No plugin with a large set of libraries of its own Summit does not use
 # (GTK 3's, Qt 5's, WebRTC's: Summit has libwebrtc). H.264 and AAC in
 # software are OpenH264's and FAAD2's, as Fedora's packages have them:
@@ -107,7 +110,7 @@ GST_PLUGINS=(
     va videoparsersbad codecalpha codectimestamper debugutilsbad aom mpegtsdemux opusparse
     v4l2codecs autoconvert openh264 faad subenc subparse
     pipewire
-    transcode audiorate voaacenc
+    transcode audiorate voaacenc soundtouch
 )
 # Qt's plugins (lib/<triple>/qt6/plugins/...).
 QT_PLUGINS=(
@@ -328,6 +331,12 @@ while [ $i -lt ${#QUEUE[@]} ]; do
     done
 done
 echo "added: ${#BUNDLED[@]} libraries"
+# (The plugins are the same for both architectures; gst-inspect runs x86_64's.)
+if [ "$SUMMIT_ARCH" = x86_64 ]; then
+    LD_LIBRARY_PATH="$RLIB:$RLIB/pulseaudio:$RLIB/blas:$RLIB/lapack" GST_REGISTRY="$APPIMAGE_ROOT/inspect.registry" \
+        GST_PLUGIN_SYSTEM_PATH=/nonexistent "$SUMMIT_REPO/tools/linux/appimage-plugins.py" \
+        "$OPT/lib" "$RLIB/gstreamer-1.0" "$TOOLS_ROOT/usr/bin/gst-inspect-1.0"
+fi
 # (HOST_LIBS, above.)
 if [ -e "$OPT/lib/libxkbcommon-x11.so.0" ] && [ ! -e "$OPT/lib/libxkbcommon.so.0" ]; then
     echo "libxkbcommon-x11 is carried without its libxkbcommon: the KDE interface would crash on X11 (#926)" >&2
@@ -350,16 +359,28 @@ while IFS= read -r f; do
 done < <(elves "$OPT")
 
 # What came from Ubuntu, for the notices: the packages and their versions,
-# whose sources are in Ubuntu's archive.
+# whose sources are in Ubuntu's archive, with their licences and notices, and
+# the licences those refer to (/usr/share/common-licenses, this image's).
 mkdir -p "$OPT/share/doc/summit"
 {
     echo "Summit's AppImage carries files from these Ubuntu 24.04 packages ($SUMMIT_DEB_ARCH);"
-    echo "their sources and licences are in Ubuntu's archive (https://packages.ubuntu.com, apt-get source)."
+    echo "their licences are in packages/NAME/copyright here, and their sources in Ubuntu's archive"
+    echo "(https://packages.ubuntu.com, apt-get source). Texts that name a file in /usr/share/common-licenses"
+    echo "mean the one in common-licenses/ here."
     echo
     for deb in $(cat "$RUNTIME_ROOT/.packages"); do
         echo "$deb" | sed -E 's/^([^_]+)_([^_]+)_.*/\1 \2/; s/%3a/:/'
     done
 } > "$OPT/share/doc/summit/appimage-packages.txt"
+for name in $(sed 's/_.*//' "$RUNTIME_ROOT/.packages"); do
+    [ -f "$RUNTIME_ROOT/usr/share/doc/$name/copyright" ] || { echo "$name has no copyright file" >&2; exit 1; }
+    mkdir -p "$OPT/share/doc/summit/packages/$name"
+    for text in "$RUNTIME_ROOT/usr/share/doc/$name"/{copyright,NOTICE*}; do
+        [ ! -f "$text" ] || install -m644 "$text" "$OPT/share/doc/summit/packages/$name/"
+    done
+done
+mkdir -p "$OPT/share/doc/summit/common-licenses"
+cp -L /usr/share/common-licenses/* "$OPT/share/doc/summit/common-licenses/"
 
 # ---------------------------------------------------------------- AppRun, desktop entry, icon
 
