@@ -3157,7 +3157,7 @@ index 03d1091919def2aa0bfd5a9fe20e21481d41b3e9..0b9e7ab42ff1e130e91c44159c9a5529
      }
  
 diff --git a/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp b/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
-index f64716150c5d2d59738431b18788b525014afa64..aaf135de92ffe4d3d75f03cd07bbe65c6003ad1a 100644
+index f64716150c5d2d59738431b18788b525014afa64..105e63bf95acbca8285ddf88128a25b8a11b0691 100644
 --- a/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
 +++ b/Source/JavaScriptCore/runtime/temporal/core/CalendarICUBridge.cpp
 @@ -28,6 +28,9 @@
@@ -3183,6 +3183,23 @@ index f64716150c5d2d59738431b18788b525014afa64..aaf135de92ffe4d3d75f03cd07bbe65c
      // Set to ExactTime::minValue in ms — the minimum representable Temporal instant — making ICU
      // use proleptic Gregorian for all valid dates (effectively -infinity for our purposes).
      // ucal_setGregorianChange is only supported on the base Gregorian calendar; ICU returns
+@@ -902,10 +911,16 @@ std::optional<ASCIILiteral> canonicalizeEraInCalendar(CalendarID calendarId, Str
+     for (const auto& r : eraTable()) {
+         if (r.calendar != calendarId)
+             continue;
++#if USE(SUMMIT)
++        // CanonicalizeEraInCalendar compares both names and aliases exactly.
++        if (era == StringView(r.era) || (!r.alias.isNull() && era == StringView(r.alias)))
++            return r.era;
++#else
+         if (equalIgnoringASCIICase(era, StringView(r.era)))
+             return r.era;
+         if (!r.alias.isNull() && equalIgnoringASCIICase(era, StringView(r.alias)))
+             return r.era;
++#endif
+     }
+     // Steps 2-3: unknown era in a known calendar → undefined; unknown calendar → implementation-defined (both nullopt).
+     return std::nullopt;
 diff --git a/Source/JavaScriptCore/wasm/WasmMemory.cpp b/Source/JavaScriptCore/wasm/WasmMemory.cpp
 index 41b5fdccf02664e909e289619d220b877e88f1e2..d2a7f17a040194570c72d9825a9015a65ad222b6 100644
 --- a/Source/JavaScriptCore/wasm/WasmMemory.cpp
