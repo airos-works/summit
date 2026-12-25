@@ -14,7 +14,10 @@ internal fun successorAfterClose(
     return before.asSequence().dropWhile { it !== tab }.firstOrNull { it !in closing && sameWindow(it) } ?: peers.last()
   }
   if (!visible) return null
-  val kind = before.filter { it !in closing && sameKind(it) }
+  // An app's window ends with its last tab, and no other window shows an app's.
+  if (tab.app != null) return null
+  val others = before.filter { it !in closing && it.app == null }
+  val kind = others.filter(::sameKind)
   return kind.firstOrNull { it.activeInWindow } ?: kind.lastOrNull()
-    ?: before.lastOrNull { it !in closing && it.activeInWindow } ?: before.lastOrNull { it !in closing }
+    ?: others.lastOrNull { it.activeInWindow } ?: others.lastOrNull()
 }

@@ -79,7 +79,7 @@ import works.airos.summit.core.SummitCore
 fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone: () -> Unit) {
   val private = browser.showingPrivate
   val reduceMotion = remember { SummitCore.flag("reduceMotion") }
-  val tabs = browser.tabs.filter { it.private == private }
+  val tabs = browser.windowTabs.filter { it.private == private }
   var confirmCloseAll by remember { mutableStateOf(false) }
   // The group whose tabs are shown (#741); a group stands as one card among the others else.
   var opened by remember(private) { mutableStateOf<TabGroup?>(null) }
@@ -92,7 +92,7 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
     else Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
         SegmentedButton(selected = !private, onClick = { browser.showingPrivate = false },
-          shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Tabs (${browser.tabs.count { !it.private }})") }
+          shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("Tabs (${browser.windowTabs.count { !it.private }})") }
         SegmentedButton(selected = private, onClick = { browser.showingPrivate = true },
           shape = SegmentedButtonDefaults.itemShape(1, 2),
           icon = { Icon(SummitIcons.Private, null, Modifier.size(18.dp)) }) { Text("Private") }
@@ -118,7 +118,7 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
         val grid = rememberLazyGridState(initialFirstVisibleItemIndex = first)
         val reorder = rememberTabReorder(browser)
         fun cell(tab: Tab) = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == tab.id }
-        reorder.tabs = { shown(browser.tabs.filter { it.private == private }) }
+        reorder.tabs = { shown(browser.windowTabs.filter { it.private == private }) }
         if (group == null) reorder.move = { tab, other -> browser.groups.moveEntry(tab, other) }
         reorder.columns = columns
         reorder.onMoved = { from, to ->

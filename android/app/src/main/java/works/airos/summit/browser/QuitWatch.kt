@@ -32,6 +32,8 @@ class QuitWatch : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
 
   override fun onTaskRemoved(rootIntent: Intent?) {
+    // The window of an app from the Home screen (#951), and Summit's own is still there.
+    if (rootIntent?.component?.className == works.airos.summit.ui.WebAppActivity::class.java.name && Browser.instanceOrNull()?.ownWindowOpen() == true) return
     stopSelf()
     val privacy = Privacy.instanceOrNull() ?: return
     Log.i(TAG, "task removed: clearing what Settings says to clear on quit")

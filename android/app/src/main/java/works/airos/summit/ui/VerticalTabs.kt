@@ -187,7 +187,7 @@ private fun AllTabsButton(browser: Browser) {
     SidebarButton(SummitIcons.ChevronDown, "All tabs") { open = true }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       val selected = browser.selected
-      val tabs = browser.tabs.filter { it.private == (selected?.private == true) }
+      val tabs = browser.windowTabs.filter { it.private == (selected?.private == true) }
       for ((index, tab) in tabs.withIndex()) {
         val current = tab === selected
         DropdownMenuItem(
@@ -211,7 +211,7 @@ private fun AllTabsButton(browser: Browser) {
 @Composable
 private fun ColumnScope.SidebarContent(browser: Browser, narrow: Boolean, showBookmarks: Boolean) {
   val selected = browser.selected
-  val tabs = browser.tabs.filter { it.private == (selected?.private == true) }
+  val tabs = browser.windowTabs.filter { it.private == (selected?.private == true) }
   val pinned = tabs.filter { it.pinned }
   val bar = remember(browser.bookmarksVersion, showBookmarks) {
     if (showBookmarks) runCatching { SummitCore.barBookmarks() }.getOrDefault(emptyList()) else emptyList()
@@ -221,7 +221,7 @@ private fun ColumnScope.SidebarContent(browser: Browser, narrow: Boolean, showBo
   val reorder = rememberTabReorder(browser)
   val rowHeight = with(LocalDensity.current) { TabRowHeight.toPx() }
   var rowsTop by remember { mutableFloatStateOf(0f) }
-  reorder.tabs = { browser.tabs.filter { it.private == (browser.selected?.private == true) && !it.pinned } }
+  reorder.tabs = { browser.windowTabs.filter { it.private == (browser.selected?.private == true) && !it.pinned } }
   reorder.step = Offset(1f, rowHeight)
   TabReorderScroll(reorder, scroll, vertical = true, extent = rowHeight, viewport = { scroll.viewportSize }) {
     reorder.tab?.let { rowsTop + reorder.tabs().indexOf(it) * rowHeight + reorder.offset.y - scroll.value }
@@ -254,7 +254,7 @@ private fun PinnedTiles(browser: Browser, pinned: List<Tab>, selected: Tab?, nar
     val columns = if (narrow) 1 else ((maxWidth + gap) / (TileMinWidth + gap)).toInt().coerceIn(1, pinned.size.coerceAtLeast(1))
     val tileWidth = (maxWidth - gap * (columns - 1)) / columns
     val reorder = rememberTabReorder(browser)
-    reorder.tabs = { browser.tabs.filter { it.private == (browser.selected?.private == true) && it.pinned } }
+    reorder.tabs = { browser.windowTabs.filter { it.private == (browser.selected?.private == true) && it.pinned } }
     reorder.columns = columns
     val tile = with(LocalDensity.current) {
       reorder.step = Offset((tileWidth + gap).toPx(), (TileHeight + gap).toPx())
@@ -455,7 +455,7 @@ private fun BookmarkGlyph(browser: Browser, item: SummitCore.BookmarkItem) {
   }
   val host = remember(item.url) { siteHost(item.url) }
   val private = browser.selected?.private == true
-  val tabs = browser.tabs.filter { it.private == private && it.icon != null }
+  val tabs = browser.windowTabs.filter { it.private == private && it.icon != null }
   val icon = tabs.firstOrNull { it.url == item.url }?.icon
     ?: if (host.isEmpty()) null else tabs.firstOrNull { siteHost(it.url) == host }?.icon
   if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(20.dp))

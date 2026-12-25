@@ -126,6 +126,8 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
    * then closes.
    */
   var extensionWindow by mutableStateOf(0L)
+  /** The app from the Home screen whose window the tab is in (#951); extensions see that as a popup's. */
+  var app: WebApps.App? = null
   /** Extensions' settings (TABS command): unloaded by the memory budget, Firefox's successorTabId, zoom mode. */
   var autoDiscardable = true
   var successorId = 0L

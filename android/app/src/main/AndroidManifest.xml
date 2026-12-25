@@ -105,6 +105,16 @@
         <data android:mimeType="text/plain" />
       </intent-filter>
     </activity>
+    <!-- A site that is an app, from the Home screen (#951): a task for each. Only Summit's own shortcuts open it. -->
+    <activity
+        android:name=".ui.WebAppActivity"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|touchscreen|layoutDirection|colorMode|fontWeightAdjustment"
+        android:exported="false"
+        android:documentLaunchMode="intoExisting"
+        android:taskAffinity="${applicationId}.app"
+        android:supportsPictureInPicture="true"
+        android:resizeableActivity="true"
+        android:windowSoftInputMode="adjustResize" />
     <!-- Sees Summit's task removed from the recent apps, to clear what Settings says to clear on quit (#529). -->
     <!-- A captured page's picture, for the app the person shares it with (#711). -->
     <provider android:name=".browser.SharedFiles" android:authorities="${applicationId}.captures"

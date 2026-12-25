@@ -693,6 +693,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
   /** Windows whose type and state extensions were told (setWindowProperties). */
   private val reportedWindowProperties = HashSet<Long>()
   private var nextPopupWindow = POPUP_WINDOWS
+  /** A window of its own, for an app from the Home screen (#951). */
+  internal fun newWindow() = nextPopupWindow++
 
   private fun reportDiscarded(tab: Tab, id: Long, state: String) {
     val reply = call(JSONObject().put("op", "setTabDiscarded").put("page", id.toString()).put("discarded", tab.page == null)

@@ -453,6 +453,13 @@ profile format matches the compiler's.
   Home screen and a Quick Settings tile, too. **Add to Home Screen…**, in the
   page menu under More, keeps the page there under the name the person gives
   it, with the site's icon; not from private and Tor tabs. It opens as a tab.
+  A site whose web app manifest asks for a window of its own can have one
+  (`WebApps.kt`, `WebAppActivity`): its icon then opens the app with a short
+  toolbar, as an entry of its own among the recent apps, with the sign-ins of
+  the tab it was added from. Its tab is in no list of tabs and not in the saved
+  session, and closes with the window. There is one view for pages, which the
+  window in front takes over (`Browser.attach`); of two windows side by side
+  only the one used last shows its page.
 - **View Page Source** (#951), in the same place, shows the document as the
   server sent it (`WebPage.getSource`), without loading it again. It is kept
   nowhere.

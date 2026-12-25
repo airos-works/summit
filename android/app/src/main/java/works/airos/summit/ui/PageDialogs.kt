@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -19,6 +20,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +47,7 @@ import works.airos.summit.browser.HomeScreen
 import works.airos.summit.browser.PageTranslation
 import works.airos.summit.browser.Speech
 import works.airos.summit.browser.Tab
+import works.airos.summit.browser.WebApps
 import works.airos.summit.core.SummitCore
 
 private fun copy(context: android.content.Context, label: String, text: String) {
@@ -130,7 +134,18 @@ private fun SourceScreen(source: Browser.Source, onDone: () -> Unit) {
 @Composable
 private fun AddToHomeScreenDialog(browser: Browser, tab: Tab) {
   val context = LocalContext.current
-  var name by remember(tab) { mutableStateOf(tab.title.ifBlank { android.net.Uri.parse(tab.url).host.orEmpty() }.take(60)) }
+  val title = remember(tab) { tab.title.ifBlank { android.net.Uri.parse(tab.url).host.orEmpty() }.take(60) }
+  var name by remember(tab) { mutableStateOf(title) }
+  var plan by remember(tab) { mutableStateOf<WebApps.Plan?>(null) }
+  var looked by remember(tab) { mutableStateOf(false) }
+  var window by remember(tab) { mutableStateOf(true) }
+  LaunchedEffect(tab) {
+    plan = WebApps.plan(tab)
+    // What was typed meanwhile stays.
+    plan?.takeIf { it.window && name == title }?.let { name = it.name.take(60) }
+    looked = true
+  }
+  val app = plan?.takeIf { it.window }
   val dismiss = { browser.homeScreenPage = null }
   AlertDialog(
     onDismissRequest = dismiss,
@@ -138,14 +153,22 @@ private fun AddToHomeScreenDialog(browser: Browser, tab: Tab) {
     text = {
       Column {
         OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
-        Text(SummitCore.shortAddress(tab.url), Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(SummitCore.shortAddress(if (app != null && window) app.url else tab.url), Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
           style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (app != null) Row(Modifier.fillMaxWidth().padding(top = 8.dp).toggleable(window, role = Role.Switch) { window = it },
+          verticalAlignment = Alignment.CenterVertically) {
+          Text("Open as an app, in a window of its own", Modifier.weight(1f).padding(end = 12.dp))
+          Switch(window, onCheckedChange = null)
+        }
       }
     },
-    confirmButton = { TextButton(onClick = {
+    // The site says within moments whether it is an app, and which icon it has.
+    confirmButton = { TextButton(enabled = looked, onClick = {
       dismiss()
-      if (!HomeScreen.add(context, tab.url, name, tab.icon?.asAndroidBitmap()))
-        browser.showBarMessage(Browser.BarMessage("The Home screen did not take the page"))
+      val icon = plan?.icon ?: tab.icon?.asAndroidBitmap()
+      val added = if (app != null && window) HomeScreen.add(context, app.url, name, icon, WebApps.App(app.url, name, tab.container?.id ?: 0))
+        else HomeScreen.add(context, tab.url, name, icon)
+      if (!added) browser.showBarMessage(Browser.BarMessage("The Home screen did not take the page"))
     }) { Text("Add") } },
     dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
   )

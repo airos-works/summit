@@ -89,6 +89,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -371,7 +372,8 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
               top = {
                 if (preview != null) {
                   if (!(preview.private && browser.privateLocked)) PreviewBar(browser, preview)
-                } else ExtensionToolbarTheme(browser, tab, header = true) {
+                } else if (tab?.app != null) AppBar(browser, tab)
+                else ExtensionToolbarTheme(browser, tab, header = true) {
                   Column {
                     Toolbar(browser, tab, wide = wide, onEditing = { editing = it },
                       onTabs = {
@@ -394,7 +396,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                   Box(Modifier.background(MaterialTheme.colorScheme.surface)) {
                     if (tab != null && browser.pickingElement === tab) ElementPickerBar(browser, tab, wide)
                     else if (browser.findMatches != null) FindBar(browser)
-                    else if (!wide && !editing) {
+                    else if (!wide && !editing && tab?.app == null) {
                       BottomBar(browser, tab, onTabs = {
                         tab?.let { browser.capturePicture(it) }
                         panel = Panel.Tabs
@@ -407,7 +409,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
                 }
               },
               sidebar = {
-                if (vertical && preview == null && !(browser.privateLocked && tab?.private == true)) {
+                if (vertical && preview == null && tab?.app == null && !(browser.privateLocked && tab?.private == true)) {
                   ExtensionToolbarTheme(browser, tab) {
                     VerticalTabs(browser, windowWidth, collapsed, savedWidth, sidebarBookmarks,
                       onCollapsed = {
@@ -639,6 +641,60 @@ private fun PreviewBar(browser: Browser, tab: Tab) {
   }
 }
 
+/**
+ * The toolbar of an app from the Home screen (#951): its name, and the site it shows, which need not be the app's own
+ * (a sign-in page). It slides away as the page scrolls.
+ */
+@Composable
+private fun AppBar(browser: Browser, tab: Tab) {
+  val context = LocalContext.current
+  var menu by remember { mutableStateOf(false) }
+  // Among the recent apps it has the app's name and icon.
+  val window = context as? android.app.Activity
+  if (tab.openerId == 0L) LaunchedEffect(tab.app, tab.icon) {
+    @Suppress("DEPRECATION")
+    window?.setTaskDescription(android.app.ActivityManager.TaskDescription(tab.app?.name, tab.icon?.asAndroidBitmap()))
+  }
+  val address = remember(tab.url) { (if (tab.url.startsWith("http://")) "Not secure: " else "") + SummitCore.shortAddress(tab.url).substringBefore('/') }
+  Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+    Row(Modifier.fillMaxWidth().padding(start = if (tab.openerId != 0L) 4.dp else 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+      // A window the app's page opened.
+      if (tab.openerId != 0L) ToolIcon(SummitIcons.Close, "Close") { if (!browser.closeToOpener(tab)) browser.close(tab) }
+      Column(Modifier.weight(1f)) {
+        Text(tab.app?.name.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(address, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.StartEllipsis,
+          color = if (tab.url.startsWith("http://")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      if (tab.loading) ToolIcon(SummitIcons.Close, "Stop") { browser.stop(tab) } else ToolIcon(SummitIcons.Reload, "Reload") { browser.reload(tab) }
+      Box {
+        ToolIcon(SummitIcons.More, "Menu") { menu = true }
+        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+          @Composable fun entry(title: String, action: () -> Unit) = DropdownMenuItem(text = { Text(title) }, onClick = {
+            menu = false
+            action()
+          })
+          if (canShare(browser, tab)) entry("Share") { sharePage(context, browser, tab) }
+          entry("Find on Page") { browser.startFind() }
+          entry("Site Protections") { browser.shieldPanel = true }
+          entry("Open in Summit") { browser.newTab(tab.url, container = tab.container) }
+        }
+      }
+    }
+    Progress(tab)
+  }
+}
+
+/** Two of Summit's windows side by side: the page is in the one that was used last. A touch brings it here. */
+@Composable
+internal fun ElsewhereScreen() {
+  Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
+    Box(contentAlignment = Alignment.Center) {
+      Text("Summit shows its page in the other window. Tap here to continue.", Modifier.padding(32.dp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+  }
+}
+
 /** The view that shows the selected tab's page. Only that page is in a window; the others are hidden to the engine. */
 @Composable
 private fun PageHost(browser: Browser) {
@@ -717,7 +773,7 @@ private fun Toolbar(
         BookmarkStar(browser, tab)
         ShareButton(browser, tab)
         ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
-        TabCountButton(browser.tabs.count { it.private == (tab?.private == true) }, onTabs)
+        TabCountButton(browser.windowTabs.count { it.private == (tab?.private == true) }, onTabs)
         ToolIcon(SummitIcons.Add, "New tab") { browser.newTab(private = tab?.private == true, tor = tab?.tor == true) }
         ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
       }
@@ -1225,7 +1281,7 @@ private fun BottomBar(browser: Browser, tab: Tab?, onTabs: () -> Unit, onLibrary
       HistoryButton(browser, tab, forward = true)
       ShareButton(browser, tab)
       ToolIcon(SummitIcons.Bookmarks, "Bookmarks and history", onClick = onLibrary)
-      TabCountButton(browser.tabs.count { it.private == (tab?.private == true) }, onTabs)
+      TabCountButton(browser.windowTabs.count { it.private == (tab?.private == true) }, onTabs)
       ToolIcon(SummitIcons.More, "Menu", onClick = onMenu)
     }
   }
@@ -1276,7 +1332,7 @@ internal fun tabColor(tab: Tab, current: Boolean) = when {
 @Composable
 private fun TabStrip(browser: Browser) {
   val selected = browser.selected
-  val tabs = browser.tabs.filter { it.private == (selected?.private == true) }
+  val tabs = browser.windowTabs.filter { it.private == (selected?.private == true) }
   val scroll = rememberScrollState()
   val density = LocalDensity.current
   BoxWithConstraints(Modifier.fillMaxWidth().height(36.dp)) {
@@ -1299,7 +1355,7 @@ private fun TabStrip(browser: Browser) {
     // ⋮ and the vertical tabs' long press do.
     val tabWidthPx = with(density) { tabWidth.toPx() }
     val leading = with(density) { 6.dp.toPx() }
-    reorder.tabs = { browser.tabs.filter { it.private == (browser.selected?.private == true) } }
+    reorder.tabs = { browser.windowTabs.filter { it.private == (browser.selected?.private == true) } }
     reorder.columns = Int.MAX_VALUE
     reorder.step = Offset(tabWidthPx, 1f)
     TabReorderScroll(reorder, scroll, vertical = false, extent = tabWidthPx, viewport = { scroll.viewportSize }) {

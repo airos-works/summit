@@ -53,11 +53,13 @@ object HomeScreen {
     context.getSystemService(ShortcutManager::class.java)?.isRequestPinShortcutSupported == true
 
   /** The launcher asks the person before it adds the page. */
-  fun add(context: Context, url: String, name: String, icon: Bitmap?): Boolean {
+  fun add(context: Context, url: String, name: String, icon: Bitmap?, app: WebApps.App? = null): Boolean {
     val manager = context.getSystemService(ShortcutManager::class.java) ?: return false
     val label = name.trim().ifEmpty { Uri.parse(url).host.orEmpty().ifEmpty { "Summit" } }
-    val id = "page-" + MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
-    val open = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // The same page as an app is another shortcut.
+    val id = (if (app == null) "page-" else "app-") + MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+    val open = if (app != null) WebApps.intent(context, app.copy(name = label))
+      else Intent(Intent.ACTION_VIEW, Uri.parse(url)).setClass(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val shortcut = ShortcutInfo.Builder(context, id).setShortLabel(label).setLongLabel(label)
       .setIcon(Icon.createWithAdaptiveBitmap(picture(label, icon))).setIntent(open).build()
     return runCatching { manager.requestPinShortcut(shortcut, null) }.getOrDefault(false)

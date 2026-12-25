@@ -267,6 +267,8 @@ class PlaybackService : Service() {
   }
 
   override fun onTaskRemoved(rootIntent: Intent?) {
+    // What an app's window played ended with it (#951).
+    if (rootIntent?.component?.className == works.airos.summit.ui.WebAppActivity::class.java.name) return
     Browser.instanceOrNull()?.systemMedia?.quit() ?: stopSelf()
   }
 

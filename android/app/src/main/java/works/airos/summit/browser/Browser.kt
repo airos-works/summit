@@ -126,6 +126,8 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   val tabs = mutableStateListOf<Tab>()
+  /** The tabs of Summit's own window: not those of the apps from the Home screen (#951). */
+  val windowTabs: List<Tab> get() = tabs.filter { it.app == null }
   var selected by mutableStateOf<Tab?>(null)
     private set
   // The source stays selected (and protected from memory trimming). The
@@ -261,7 +263,15 @@ class Browser private constructor(private val appContext: Context) {
    * rest of the page still takes them directly. Set by the bar as it is placed; null without one.
    */
   var pageOverlay: android.graphics.Rect? = null
-  private var host: Activity? = null
+  /**
+   * The window that shows pages. There can be several, Summit's own and one for each app from the Home screen (#951),
+   * but one view for the pages: the window in front has it, and takes it over when it comes to the front.
+   */
+  var host: Activity? by mutableStateOf(null)
+    private set
+  /** The app whose window that is, null for Summit's own. */
+  var hostApp: WebApps.App? = null
+    private set
   private var taskBeforeAttention: ActivityManager.TaskDescription? = null
   private var normalContext: WebContext? = null
   private val containers = mutableMapOf<Container, WebContext>()
@@ -352,8 +362,14 @@ class Browser private constructor(private val appContext: Context) {
   // ---------------------------------------------------------------- hosting
 
   /** The activity's window: makes the view that shows pages. */
-  fun attach(activity: Activity): WebView {
+  fun attach(activity: Activity, app: WebApps.App? = null, address: String = ""): WebView {
+    host?.takeIf { it !== activity }?.let {
+      if (it.isInPictureInPictureMode) pictureInPicture.close(byPerson = true)
+      preview?.let { shown -> finishPreview(shown, restore = false) }
+      detach(it)
+    }
     host = activity
+    hostApp = app
     handler.removeCallbacks(backgroundDiscard)
     val v = WebView.createEmpty(activity)
     v.webChromeClient = object : WebChromeClient() {
@@ -383,8 +399,33 @@ class Browser private constructor(private val appContext: Context) {
     // not the address field above it, which would start every launch editing the address with the keyboard up.
     v.isFocusedByDefault = true
     view = v
-    visibleTab?.let { show(it) }
+    if (selected == null || selected?.app != app) {
+      selected = null
+      val last = tabs.filter { it.app == app }.maxByOrNull { it.selectionOrder }
+      if (last != null) select(last) else if (app != null) openApp(app, address.ifEmpty { app.url })
+    } else visibleTab?.let { show(it) }
     return v
+  }
+
+  /** The tab of an app's window, which starts anew. */
+  private fun openApp(app: WebApps.App, address: String) = newTab(address, container = Container.find(app.container), extensionWindow = extensions.newWindow(), app = app)
+
+  /** Whether Summit's own window is among the recent apps. */
+  internal fun ownWindowOpen() = appContext.getSystemService(ActivityManager::class.java).appTasks
+    .any { runCatching { it.taskInfo?.baseIntent?.component?.className }.getOrNull() == works.airos.summit.ui.MainActivity::class.java.name }
+
+  /** The page an app's window shows. */
+  internal fun appAddress(app: WebApps.App) = tabs.filter { it.app == app }.maxByOrNull { it.selectionOrder }?.url
+
+  /** An app's window was closed. */
+  fun closeApp(app: WebApps.App) = closeTabs(tabs.filter { it.app == app })
+
+  /** The tab is in a window that is not in front: that one comes forward, and shows it (attach). */
+  private fun bringForward(tab: Tab, from: Activity) {
+    tab.selectionOrder = ++selectionOrder
+    val app = tab.app
+    from.startActivity(if (app != null) WebApps.intent(from, app)
+      else android.content.Intent(from, works.airos.summit.ui.MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
   }
 
   /** Mark Summit in Android's recent tasks until its window receives focus. */
@@ -417,6 +458,7 @@ class Browser private constructor(private val appContext: Context) {
     view?.destroy()
     view = null
     host = null
+    hostApp = null
     fullscreen = false
   }
 
@@ -617,22 +659,26 @@ class Browser private constructor(private val appContext: Context) {
    * their place, or they would be gone from the session (#978); alone, or the home page, when there are none.
    */
   fun restoreSession(openHome: Boolean = true) {
-    if (tabs.isNotEmpty() || awaitingStartupPage) return
+    if (windowTabs.isNotEmpty() || awaitingStartupPage) return
     restoreSavedTabs()
+    sessionRestored = true
     if (!openHome) return
-    awaitingStartupPage = tabs.isEmpty()
+    awaitingStartupPage = windowTabs.isEmpty()
     contextFor(false)
     extensions.withStartupPage { url ->
       val alone = awaitingStartupPage
       awaitingStartupPage = false
       when {
-        tabs.isEmpty() -> newTab(url.ifEmpty { homeUrl() })
+        windowTabs.isEmpty() -> newTab(url.ifEmpty { homeUrl() })
         // Saved with the session the last time, perhaps under the address it leads to.
         !alone && url.isNotEmpty() && tabs.none { !it.private && ExtensionsNative.isStartupPage(it.url, url) } ->
           newTab(url, select = false)
       }
     }
   }
+
+  /** An app's window can be the first of a start (#951): the saved tabs stay as they are until Summit's own opens. */
+  private var sessionRestored = false
 
   private fun restoreSavedTabs() {
     val session = JSONObject(SummitCore.session())
@@ -641,7 +687,7 @@ class Browser private constructor(private val appContext: Context) {
       val saved = session.optJSONArray("groups") ?: JSONArray()
       val restored = (0 until saved.length()).map { saved.getJSONObject(it) }
         .map { groups.make(it.optString("title"), it.optString("color"), it.optBoolean("collapsed")) }
-      var selectedIndex = 0
+      var selectedIndex = tabs.size
       for (i in 0 until list.length()) {
         val t = list.getJSONObject(i)
         val id = t.optInt("container")
@@ -688,8 +734,12 @@ class Browser private constructor(private val appContext: Context) {
     handler.removeCallbacks(saveChangedSession)
     // A site may still answer that it wants no record (Request-OTR). A new tab that waits for one is written only when
     // Summit is left, which is when Android ends it (#918).
+    if (!sessionRestored) {
+      SummitCore.save(wait)
+      return
+    }
     val normal = tabs.filter {
-      !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty() || !syncForeground)
+      it.app == null && !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty() || !syncForeground)
     }
     val session = JSONObject()
     val grouped = normal.mapNotNull { it.group }.distinct()
@@ -729,7 +779,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun newTab(url: String = "", private: Boolean = false, select: Boolean = true, after: Tab? = null, tor: Boolean = false,
     openerCommand: String = "", extensionWindow: Long = 0L, focusWindow: Boolean = true, visit: Tab.Visit? = null,
-    container: Container? = after?.container, state: ByteArray? = null): Tab {
+    container: Container? = after?.container, state: ByteArray? = null, app: WebApps.App? = null): Tab {
     // A Tor tab is private: no history, no session, nothing kept after the last one closes.
     val source = after?.visit?.takeIf { private && !tor }
     val session = visit ?: source?.takeIf { OffTheRecordNative.visitSite(url) == it.site }
@@ -737,6 +787,7 @@ class Browser private constructor(private val appContext: Context) {
     val tab = Tab(nextId++, unrecorded, url, tor = tor, visit = session, container = container)
     tab.openerCommand = openerCommand
     tab.extensionWindow = extensionWindow
+    tab.app = app
     if (!unrecorded) tab.state = state
     // A new Tor tab shows the Tor page, which has a search field of its own once tor is connected.
     tab.focusAddress = select && !tor && (url.isEmpty() || url == "about:blank")
@@ -907,6 +958,7 @@ class Browser private constructor(private val appContext: Context) {
     val tab = Tab(nextId++, source.private, target, tor = source.tor, container = source.container)
     tab.desktopSite = source.desktopSite
     tab.extensionWindow = source.extensionWindow
+    tab.app = source.app
     savedDetails.dismiss()
     works.airos.summit.core.SignIns.cancel(source.page?.engineHandle ?: 0)
     showToolbars()
@@ -944,6 +996,7 @@ class Browser private constructor(private val appContext: Context) {
   fun select(tab: Tab, highlighted: Set<Tab> = emptySet(), focusWindow: Boolean = true) {
     markActive(tab, highlighted)
     if (!focusWindow && selected?.let { it.private != tab.private || it.extensionWindow != tab.extensionWindow } == true) return
+    host?.takeIf { hostApp != tab.app }?.let { return bringForward(tab, it) }
     preview?.let { finishPreview(it, restore = false) }
     showToolbars()
     val previous = selected
@@ -968,7 +1021,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun close(tab: Tab) = closeTabs(listOf(tab), undoable = true)
 
-  fun closeAll(private: Boolean) = closeTabs(tabs.filter { it.private == private }, undoable = true)
+  fun closeAll(private: Boolean) = closeTabs(windowTabs.filter { it.private == private }, undoable = true)
 
   /**
    * Tabs the person just closed, offered back (the "Tab closed" bar's Undo): the last session the profile recorded
@@ -1145,7 +1198,9 @@ class Browser private constructor(private val appContext: Context) {
     var replacement: Tab? = null
     if (visible != null && visible in closing) {
       val next = successorAfterClose(before, closing, visible, true, clearHighlightsOnActiveClose)
-      if (next != null) select(next, highlighted) else replacement = newTab(homeUrl())
+      if (next != null) select(next, highlighted)
+      else if (visible.app == null) replacement = newTab(homeUrl())
+      else host?.takeIf { hostApp == visible.app }?.finishAndRemoveTask()
     }
     if (undoable && recorded.isNotEmpty()) {
       val closed = ClosedTabs(recorded.size, recorded.indexOfFirst { it.first === visible }, replacement,
@@ -1932,6 +1987,9 @@ class Browser private constructor(private val appContext: Context) {
         val created = Tab(nextId++, tab.private, "about:blank", tor = tab.tor, visit = tab.visit, container = tab.container)
         created.openerId = tab.id
         created.group = tab.group
+        // A page's sign-in window and the like stay with the app (#951).
+        created.app = tab.app
+        if (tab.app != null) created.extensionWindow = tab.extensionWindow
         tabs.add((tabs.indexOf(tab) + 1).coerceAtLeast(tabs.count { it.pinned }), created)
         configure(created, request.createPage())
         select(created)

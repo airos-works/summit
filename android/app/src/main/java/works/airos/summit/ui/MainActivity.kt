@@ -25,8 +25,12 @@ import works.airos.summit.browser.Browser
 import works.airos.summit.browser.HomeScreen
 import works.airos.summit.browser.PageShare
 
-class MainActivity : ComponentActivity() {
+/** Summit's window; that of an app from the Home screen ([WebAppActivity]) is another with [app] set. */
+open class MainActivity : ComponentActivity() {
   private lateinit var browser: Browser
+  protected open val app: works.airos.summit.browser.WebApps.App? get() = null
+  /** Where the app's window starts, if not at the app's own address. */
+  protected var shownAddress = ""
   private var permissionsDone: ((Boolean) -> Unit)? = null
   private var filesDone: ((List<android.net.Uri>?) -> Unit)? = null
   private val pickOne = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -77,11 +81,14 @@ class MainActivity : ComponentActivity() {
   }
 
   private val appLifecycle = object : DefaultLifecycleObserver {
+    // Each window has one of these; the one that shows pages speaks for all.
     override fun onStop(owner: LifecycleOwner) {
+      if (browser.host !== this@MainActivity) return
       browser.onBackground()
       works.airos.summit.browser.Privacy.instanceOrNull()?.save()
     }
     override fun onStart(owner: LifecycleOwner) {
+      if (browser.host !== this@MainActivity) return
       browser.onForeground()
       // Clear on quit (#529): the watch for the task's removal, started while Summit is in the foreground.
       val privacy = browser.privacy
@@ -258,15 +265,10 @@ class MainActivity : ComponentActivity() {
     return super.dispatchKeyEvent(event)
   }
 
-  override fun onCreate(savedInstanceState: Bundle?) {
-    super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
-    works.airos.summit.browser.Privacy.taskRestored = savedInstanceState != null
-    browser = Browser.get(this)
-    if (works.airos.summit.browser.Privacy.mayHaveLeftOver(this)) browser.privacy
-    browser.attach(this)
-    // A picker that this window was made anew behind (another text size) has no one left to answer.
-    browser.leftForResult = false
+  /** Pages show in this window, and what they ask of Android is asked by it: when it is made and when it comes back in front of another. */
+  private fun takeOver() {
+    if (browser.host === this) return
+    browser.attach(this, app, shownAddress)
     ScreenProjection.attach(this)
     browser.placePicker = Browser.PlacePicker { name, type, done ->
       places.addLast(Triple(name, type, done))
@@ -298,16 +300,40 @@ class MainActivity : ComponentActivity() {
         permissionLauncher.launch(ask.toTypedArray())
       }
     }
-    val opensPage = savedInstanceState == null && intent?.action in
-      setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND) + HomeScreen.actions
-    browser.restoreSession(openHome = !opensPage)
-    if (savedInstanceState == null) handleIntent(intent)
+  }
+
+  override fun onStart() {
+    takeOver()
+    super.onStart()
+  }
+
+  // Two windows side by side: the one that is used has the page.
+  override fun onTopResumedActivityChanged(isTop: Boolean) {
+    super.onTopResumedActivityChanged(isTop)
+    if (isTop && ::browser.isInitialized) takeOver()
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
+    works.airos.summit.browser.Privacy.taskRestored = savedInstanceState != null
+    browser = Browser.get(this)
+    if (works.airos.summit.browser.Privacy.mayHaveLeftOver(this)) browser.privacy
+    takeOver()
+    // A picker that this window was made anew behind (another text size) has no one left to answer.
+    browser.leftForResult = false
+    if (app == null) {
+      val opensPage = savedInstanceState == null && intent?.action in
+        setOf(Intent.ACTION_VIEW, Intent.ACTION_WEB_SEARCH, Intent.ACTION_SEND) + HomeScreen.actions
+      browser.restoreSession(openHome = !opensPage)
+      if (savedInstanceState == null) handleIntent(intent)
+    }
     HomeScreen.setShortcuts(applicationContext)
     // Debug builds: install an extension package from the app's files (tests).
     if (works.airos.summit.BuildConfig.DEBUG) intent?.getStringExtra("summit.installExtension")?.let { path ->
       window.decorView.postDelayed({ browser.extensions.install(java.io.File(filesDir, path)) }, 3000)
     }
-    if (browser.tabs.isEmpty() && !browser.awaitingStartupPage) browser.newTab(browser.homeUrl())
+    if (app == null && browser.windowTabs.isEmpty() && !browser.awaitingStartupPage) browser.newTab(browser.homeUrl())
     // The window asks for the display's fastest mode before it is added: ColorOS (OPPO Find N2) decides a rate for
     // a new window that asks for none (60 Hz for Summit on the outer screen, where Chrome gets 90) and then ignores
     // what the window asks later. The page's views drop the request a second after the page stops animating and
@@ -330,7 +356,8 @@ class MainActivity : ComponentActivity() {
       // lives in Browser.
       androidx.compose.runtime.key(androidx.compose.ui.platform.LocalDensity.current) {
         SummitTheme {
-          PictureInPictureHost(browser) {
+          if (browser.host !== this@MainActivity) ElsewhereScreen()
+          else PictureInPictureHost(browser) {
             BrowserScreen(browser, onExit = { leave { moveTaskToBack(true) } }, onFullscreen = ::setFullscreen, onPrivateShown = ::setPrivateShown)
           }
         }
@@ -431,6 +458,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    takeOver()
     // Debug builds: run a script in the shown page and log its result (tag SummitEval), to look into a page
     // without WebDriver or the inspector, which change how it runs:
     // am start -n works.airos.summit/.ui.MainActivity --es summit.evaluateJavascript 'document.title'
@@ -438,7 +466,7 @@ class MainActivity : ComponentActivity() {
       browser.visibleTab?.page?.evaluateJavascript(script) { result -> android.util.Log.i("SummitEval", result) }
       return
     }
-    handleIntent(intent)
+    if (app == null) handleIntent(intent)
   }
 
   @Deprecated("Android activity result")
@@ -452,15 +480,19 @@ class MainActivity : ComponentActivity() {
     pictureActions?.let(::unregisterReceiver)
     pictureActions = null
     browser.saveSession(wait = isFinishing)
-    browser.systemPermissions = null
-    browser.filePicker = null
-    browser.placePicker = null
-    browser.folderPicker = null
+    val shown = browser.host === this
+    if (shown) {
+      browser.systemPermissions = null
+      browser.filePicker = null
+      browser.placePicker = null
+      browser.folderPicker = null
+    }
     while (true) (places.removeFirstOrNull() ?: break).third(null)
-    browser.pageShare.sheet = null
-    if (isFinishing) browser.pageShare.closed()
+    if (shown) browser.pageShare.sheet = null
+    if (shown && isFinishing) browser.pageShare.closed()
     ScreenProjection.detach(this)
     browser.detach(this)
+    if (isFinishing) app?.let(browser::closeApp)
     super.onDestroy()
   }
 
