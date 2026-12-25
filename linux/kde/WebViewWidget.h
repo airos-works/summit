@@ -140,6 +140,7 @@ private:
     summit::desktop::PageMouse m_mouse; // gestures and extra buttons (#717)
     QWidget* m_trail = nullptr;
     bool m_pointerInside = false;
+    bool m_menuOpen = false; // a menu took the keys: the page kept its focus
     double m_padScale = 1; // of the pinch on a touchpad (#921)
     bool m_dragDropped = false; // its own drag ended here
     QSize m_pageSize;

@@ -11,12 +11,14 @@
 #include "common/PageTools.h"
 #include "core/DarkPages.h"
 
+#include <QApplication>
 #include <QCursor>
 #include <QDrag>
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -25,6 +27,7 @@
 #include <QNativeGestureEvent>
 #include <QTouchEvent>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <epoxy/egl.h>
 #include <epoxy/gl.h>
@@ -158,6 +161,17 @@ void WebViewWidget::setUp()
     setMouseTracking(true);
     m_scrollEnd.setSingleShot(true);
     connect(&m_scrollEnd, &QTimer::timeout, this, &WebViewWidget::endScroll);
+    // Qt drops a change of window that happens while a popup is open: the page gets
+    // no focus event then, or one that is wrong. The window's own focus is right.
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow* now) {
+        if (!m_view || QApplication::focusWidget() != this)
+            return;
+        if (now && now == window()->windowHandle()) {
+            if (!QApplication::activePopupWidget())
+                wpe_view_focus_in(m_view);
+        } else if (m_menuOpen && !(now && now->type() == Qt::Popup))
+            wpe_view_focus_out(m_view);
+    });
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_InputMethodEnabled);
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -861,8 +875,16 @@ void WebViewWidget::bindToplevel()
 
 void WebViewWidget::focusInEvent(QFocusEvent* event)
 {
+    m_menuOpen = false;
     if (m_view)
         wpe_view_focus_in(m_view);
+    // Sent when a popup closes, also when another window took over meanwhile.
+    if (event->reason() == Qt::PopupFocusReason) {
+        QTimer::singleShot(200, this, [this] {
+            if (m_view && !QApplication::activePopupWidget() && QGuiApplication::focusWindow() != window()->windowHandle())
+                wpe_view_focus_out(m_view);
+        });
+    }
     QWidget::focusInEvent(event);
 }
 
@@ -871,7 +893,11 @@ void WebViewWidget::focusOutEvent(QFocusEvent* event)
     if (m_mouse.cancel())
         showTrail();
     summit::desktop::StopPinch(m_webView);
-    if (m_view)
+    // A menu that opens takes the keys, not the page's focus, as on GNOME: a page
+    // that hears "blur" there closes or misplaces what belongs to its field. An
+    // extension's popup and the app's panels are popups too, and take the focus.
+    m_menuOpen = event->reason() == Qt::PopupFocusReason && qobject_cast<QMenu*>(QApplication::activePopupWidget());
+    if (m_view && !m_menuOpen)
         wpe_view_focus_out(m_view);
     QWidget::focusOutEvent(event);
 }
