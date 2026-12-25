@@ -1,6 +1,7 @@
 #pragma once
 #if SUMMIT_MODERN_WEBKIT
 #include <WebKit/WebKitContext.h>
+#include <Application.h>
 #include <Entry.h>
 #include <FilePanel.h>
 #include <Handler.h>
@@ -8,6 +9,7 @@
 #include <Messenger.h>
 #include <Path.h>
 #include <Screen.h>
+#include <Roster.h>
 #include <Window.h>
 #include <deque>
 #include <functional>
@@ -96,6 +98,15 @@ private:
             window->Unlock();
         }
         fPanel->Show();
+        // In front of Summit's windows, and the one that is typed into: behind
+        // them nobody sees that a download waits for an answer. Not over
+        // another program.
+        app_info active;
+        if (BWindow* window = fPanel->Window(); window->Lock()) {
+            window->SetFeel(B_FLOATING_APP_WINDOW_FEEL);
+            if (be_roster->GetActiveAppInfo(&active) == B_OK && active.team == be_app->Team()) window->Activate();
+            window->Unlock();
+        }
     }
     bool fPrivate, fActive = true;
     std::weak_ptr<BWebKitContext> fContext;

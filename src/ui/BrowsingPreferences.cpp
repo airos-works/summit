@@ -7,7 +7,9 @@
 #include "LossAlert.h"
 #include "PasswordStore.h"
 #include "SecretVault.h"
+#include "DownloadPlaces.h"
 #include "core/Address.h"
+#include "core/DownloadPlace.h"
 #include "core/OwnConnections.h"
 #include "core/NetworkSettings.h"
 #include "core/OwnRequest.h"
@@ -24,6 +26,7 @@
 #include <CheckBox.h>
 #include <interface/ColumnListView.h>
 #include <interface/ColumnTypes.h>
+#include <Entry.h>
 #include <File.h>
 #include <FilePanel.h>
 #include <LayoutBuilder.h>
@@ -46,6 +49,7 @@
 
 namespace summit {
 namespace {
+constexpr uint32 chooseFolder = 'bpcf', useUsualFolder = 'bpuf', folderChosen = 'bpfc';
 constexpr uint32 spellingToggled = 'bpsp', passwordsToggled = 'bppw',
     accountSelected = 'bpas', showPassword = 'bpsh', removeAccount = 'bprm', removeAccountConfirmed = 'bprc', importPasswords = 'bpim',
     exportPasswords = 'bpex', importChosen = 'bpic', exportChosen = 'bpec', accountsRead = 'bpar',
@@ -147,6 +151,14 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
     fFreeze = aid("freeze-tabs", "Freeze tabs left in the background for 5 minutes", "freeze_hidden_tabs", aids.freezeHiddenTabs);
     fDownloadOrigin = aid("download-origin", "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)",
         "record_download_origin", aids.recordDownloadOrigin);
+    fDownloadFolder = new BStringView("downloads-folder", "");
+    fDownloadFolder->SetTruncation(B_TRUNCATE_MIDDLE);
+    fDownloadFolder->SetExplicitMinSize(BSize(100, B_SIZE_UNSET));
+    fDownloadFolder->SetExplicitMaxSize(BSize(B_SIZE_UNLIMITED, B_SIZE_UNSET));
+    fUsualFolder = new BButton("usual-download-folder", "Use Downloads", new BMessage(useUsualFolder));
+    fFolderProblem = new EntryProblem("download-folder-problem");
+    fFolder = aids.downloadFolder;
+    fAskDownload = aid("ask-each-download", "Ask where to save each file", "ask_download_place", aids.askDownloadPlace);
     fShiftContextMenu = aid("shift-context-menu", "Shift+right-click shows Summit's menu, even where a page replaces it",
         "shift_context_menu", aids.shiftContextMenu);
     fSpelling = new BCheckBox("spell-checking", "Check spelling while typing", new BMessage(spellingToggled));
@@ -241,6 +253,14 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
         .AddStrut(6)
         .Add(Title("downloads-title", "Downloads"))
         .AddGroup(B_VERTICAL, 6).SetInsets(12, 0, 0, 0)
+            .AddGroup(B_HORIZONTAL, 8)
+                .Add(new BStringView("download-folder-label", "Folder for downloads:"))
+                .Add(fDownloadFolder)
+                .Add(new BButton("choose-download-folder", "Choose…", new BMessage(chooseFolder)))
+                .Add(fUsualFolder)
+            .End()
+            .Add(fFolderProblem)
+            .Add(fAskDownload)
             .Add(fDownloadOrigin)
         .End()
         .AddStrut(6)
@@ -271,6 +291,15 @@ BrowsingPreferences::BrowsingPreferences(BMessenger owner, bool spellChecking,
 
 BrowsingPreferences::~BrowsingPreferences() = default;
 
+void BrowsingPreferences::ShowDownloadFolder(const std::string& folder)
+{
+    fFolder = folder;
+    std::string ignored;
+    fDownloadFolder->SetText(folder.empty() ? UsualDownloadFolder(ignored).c_str() : folder.c_str());
+    fDownloadFolder->SetToolTip(fDownloadFolder->Text());
+    fUsualFolder->SetEnabled(!folder.empty());
+}
+
 void BrowsingPreferences::ShowState(const BMessage& state)
 {
     bool value = false;
@@ -278,8 +307,9 @@ void BrowsingPreferences::ShowState(const BMessage& state)
             std::pair { "increase_contrast", fIncreaseContrast }, std::pair { "unload_when_memory_is_low", fUnload },
             std::pair { "override_colors", fOverrideColors }, std::pair { "record_download_origin", fDownloadOrigin },
             std::pair { "shift_context_menu", fShiftContextMenu }, std::pair { "busy_tab_warnings", fBusyTabs },
-            std::pair { "freeze_hidden_tabs", fFreeze } })
+            std::pair { "freeze_hidden_tabs", fFreeze }, std::pair { "ask_download_place", fAskDownload } })
         if (state.FindBool(name, &value) == B_OK) box->SetValue(value ? B_CONTROL_ON : B_CONTROL_OFF);
+    if (const char* folder = nullptr; state.FindString("download_folder", &folder) == B_OK) ShowDownloadFolder(folder);
     if (const char* mode = nullptr; state.FindString("memory_saver", &mode) == B_OK) {
         for (int32 i = 0; auto* item = fMemorySaver->Menu()->ItemAt(i); ++i)
             if (item->Message() && !std::strcmp(item->Message()->GetString("mode", ""), mode)) item->SetMarked(true);
@@ -308,9 +338,9 @@ void BrowsingPreferences::AttachedToWindow()
             static_cast<BView*>(fShow), static_cast<BView*>(fRemove), static_cast<BView*>(fCaretBrowsing),
             static_cast<BView*>(fReduceMotion), static_cast<BView*>(fIncreaseContrast), static_cast<BView*>(fOverrideColors),
             static_cast<BView*>(fUnload), static_cast<BView*>(fFreeze), static_cast<BView*>(fDownloadOrigin), static_cast<BView*>(fShiftContextMenu),
-            static_cast<BView*>(fKeepAwake), static_cast<BView*>(fBusyTabs) })
+            static_cast<BView*>(fKeepAwake), static_cast<BView*>(fBusyTabs), static_cast<BView*>(fAskDownload), static_cast<BView*>(fUsualFolder) })
         if (auto* control = dynamic_cast<BControl*>(view)) control->SetTarget(this);
-    for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords" })
+    for (const char* name : { "import-passwords", "export-passwords", "primary-password", "check-passwords", "choose-download-folder" })
         if (auto* button = dynamic_cast<BButton*>(FindView(name))) button->SetTarget(this);
     fSpellingLanguage->Menu()->SetTargetForItems(this);
     fMinimumFontSize->Menu()->SetTargetForItems(this);
@@ -325,6 +355,7 @@ void BrowsingPreferences::AttachedToWindow()
         : ("Dictionary: " + language + ". Words you add are kept in your settings folder.").c_str());
     fShow->SetEnabled(false);
     fRemove->SetEnabled(false);
+    ShowDownloadFolder(fFolder);
 }
 
 void BrowsingPreferences::ShowAccounts()
@@ -613,6 +644,40 @@ void BrowsingPreferences::MessageReceived(BMessage* message)
         else PasswordStore::Remove(message->GetString("origin", ""), message->GetString("username", ""));
         ShowAccounts();
         return;
+    case chooseFolder: {
+        BMessenger target(this);
+        BMessage chosen(folderChosen);
+        fPanel = std::make_unique<BFilePanel>(B_OPEN_PANEL, &target, nullptr, B_DIRECTORY_NODE, false, &chosen);
+        fPanel->Window()->SetTitle("Folder for downloads — Summit");
+        fPanel->SetButtonLabel(B_DEFAULT_BUTTON, "Choose");
+        std::string ignored;
+        if (const auto now = DownloadFolderNow({ fFolder, false }, ignored); !now.empty()) fPanel->SetPanelDirectory(now.c_str());
+        fPanel->Show();
+        return;
+    }
+    case useUsualFolder: case folderChosen: {
+        std::string folder;
+        if (message->what == folderChosen) {
+            entry_ref ref;
+            if (message->FindRef("refs", &ref) != B_OK) return;
+            BEntry entry(&ref, true);
+            BPath path;
+            if (entry.InitCheck() != B_OK || entry.GetPath(&path) != B_OK) return;
+            folder = path.Path();
+            if (const auto problem = downloads::FolderProblem(folder); !problem.empty()) {
+                fFolderProblem->Refuse(nullptr, folder + " " + problem + ".");
+                return;
+            }
+            std::string ignored;
+            if (folder == UsualDownloadFolder(ignored)) folder.clear();
+        }
+        fFolderProblem->Clear(nullptr);
+        ShowDownloadFolder(folder);
+        BMessage changed(kPreferencesChanged);
+        changed.AddString("download_folder", folder.c_str());
+        fOwner.SendMessage(&changed);
+        return;
+    }
     case exportPasswords: {
         // Warned before anything is written, and the user confirmed (#421).
         const int32 answer = (new BAlert("Export passwords — Summit", "The file will hold your saved passwords unencrypted: "

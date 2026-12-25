@@ -480,4 +480,6 @@ constexpr uint32 kNewLiveFolder = 'nlvf';
 constexpr uint32 kImportFromBrowser = 'imfb';
 // The answer to "Send the form again?" (#912).
 constexpr uint32 kFormResendAnswer = 'frsa';
+// Copy Image of a page's menu (#954).
+constexpr uint32 kCopyImage = 'cpim';
 }

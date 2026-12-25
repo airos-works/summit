@@ -44,6 +44,7 @@
 #include "DevToolsWindow.h"
 #include "PageSourceWindow.h"
 #include "DownloadList.h"
+#include "DownloadPlaces.h"
 #include "DownloadsPanel.h"
 #include "core/ExtensionBrowserData.h"
 #include "core/ExtensionPrivacy.h"
@@ -1255,6 +1256,14 @@ static std::string BookmarkAddress(const std::string& typed)
 {
     return NormalizeBookmarkAddress(typed);
 }
+#if SUMMIT_MODERN_WEBKIT
+// The folder of Preferences › Browsing, or the usual one (#954).
+static bool FindDownloads(SharedProfile& shared, BPath& path, std::string& error)
+{
+    const auto folder = DownloadFolderNow(shared.Read([](const Profile& profile) { return DownloadChoiceOf(profile); }), error);
+    return !folder.empty() && path.SetTo(folder.c_str()) == B_OK;
+}
+#else
 static bool FindDownloads(BPath& path, std::string& error)
 {
     status_t status = find_directory(B_USER_DIRECTORY, &path);
@@ -1271,6 +1280,7 @@ static bool FindDownloads(BPath& path, std::string& error)
     }
     return true;
 }
+#endif
 
 static void AddItem(BMenu* menu, const char* label, uint32 what, char key = 0, uint32 mods = 0)
 {
@@ -2250,11 +2260,7 @@ BrowserWindow::BrowserWindow(std::shared_ptr<SharedProfile> profile, std::string
             fStoreOfferToken += "0123456789abcdef"[byte & 15];
         }
     }
-    BPath downloadsPath;
-    std::string downloadsError;
-    if (!FindDownloads(downloadsPath, downloadsError)) ShowError(downloadsError);
-    else if (auto status = fWebKitContext->SetDownloadDirectory(downloadsPath.Path()); status != B_OK)
-        ShowError("Could not configure downloads: " + std::string(std::strerror(status)));
+    if (std::string downloadsError; UsualDownloadFolder(downloadsError).empty()) ShowError(downloadsError);
 #else
     BWebPage::SetDownloadListener(BMessenger(this));
 #endif
@@ -6979,7 +6985,7 @@ bool BrowserWindow::SaveSharedFiles(const BMessage& share)
 {
     BPath downloads;
     std::string error;
-    if (!FindDownloads(downloads, error)) { ShowError(error); return false; }
+    if (!FindDownloads(*fShared, downloads, error)) { ShowError(error); return false; }
     BMessage file;
     int32 saved = 0;
     for (int32 index = 0; share.FindMessage("file", index, &file) == B_OK; ++index) {
@@ -9563,6 +9569,11 @@ void BrowserWindow::MessageReceived(BMessage* message)
             RefreshNoticeBar();
             break;
         }
+#ifdef B_WEBKIT_HAS_COPY_IMAGE
+        case kCopyImage:
+            if (auto* target = FindTabByID(message->GetInt64("tab", 0)); target && target->view) target->view->CopyMenuImage();
+            break;
+#endif
         case B_WEBKIT_AUTHENTICATION_REQUESTED: AuthenticationRequested(*message); break;
 #ifdef B_WEBKIT_HAS_FORM_RESEND
         case B_WEBKIT_FORM_RESEND_REQUESTED: FormResendRequested(*message); break;
@@ -10074,7 +10085,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kShowDownloads: {
             BPath path;
             std::string error;
-            if (!FindDownloads(path, error)) { ShowError(error); break; }
+#if SUMMIT_MODERN_WEBKIT
+            const bool found = FindDownloads(*fShared, path, error);
+#else
+            const bool found = FindDownloads(path, error);
+#endif
+            if (!found) { ShowError(error); break; }
             entry_ref ref;
             status_t status = get_ref_for_path(path.Path(), &ref);
             if (status == B_OK) status = be_roster->Launch(&ref);
@@ -10097,7 +10113,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             fDownloads.push_back(download);
             download->SetProgressListener(BMessenger(this));
             download->Start(path);
-            fStatus->SetText("Downloading to your Downloads folder…"); break;
+            fStatus->SetText("Downloading…"); break;
         }
         case B_DOWNLOAD_PROGRESS: {
             int64 current = 0; message->FindInt64("current size", &current);
@@ -10188,7 +10204,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
                     // An off-the-record visit's download (#345) is a private
                     // one: listed in private windows only, never in History.
                     if (tab->offTheRecord) {
-                        tab->notice = "Downloading to your Downloads folder. Off-the-record downloads are not listed in Downloads.";
+                        tab->notice = "Downloading. Off-the-record downloads are not listed in Downloads.";
                         tab->noticeUntil = system_time() + 10 * 1000000LL;
                         if (tab->id == fSelected) ShowTabStatus(*tab);
                     }
@@ -10204,8 +10220,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
                 }
             // A download manager extension turned this off (downloads.setUiOptions).
             if (fShared->DownloadUIHidden()) break;
-            fStatus->SetText("Downloading to your Downloads folder…");
-            // As in Firefox, a download started here shows the panel.
+            fStatus->SetText("Downloading…");
+            // As in Firefox, a download started here shows the panel; not when
+            // the question where to save it comes first.
+            if (fShared->Read([](const Profile& profile) { return profile.askDownloadPlace; })) break;
             if (IsActive() && !fDownloadsPanel.IsValid() && fDownloadsButton
                 && !fDownloadsButton->IsHidden(fDownloadsButton))
                 ToggleDownloadsPanel(true);
@@ -10405,7 +10423,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
             else if (message->what == kDownloadLink) {
                 if (tab) tab->view->DownloadURL(url);
-                fStatus->SetText("Downloading to your Downloads folder…");
+                fStatus->SetText("Downloading…");
             } else SaveLinkAs(url, message->GetString("filename", ""));
             break;
         }
@@ -10849,6 +10867,12 @@ void BrowserWindow::ShowPageContextMenu(const BMessage& message)
         const std::string filename = FileNameFor(image, message.GetString("image_filename", ""));
         menu->AddItem(new BMenuItem("Save Image As…", withURL(kSaveLinkAs, image, filename.c_str())));
         menu->AddItem(new BMenuItem("Download Image", withURL(kDownloadLink, image)));
+#ifdef B_WEBKIT_HAS_COPY_IMAGE
+        // The picture itself, as the page has it (#954).
+        auto* picture = new BMessage(kCopyImage);
+        picture->AddInt64("tab", tab->id);
+        menu->AddItem(new BMenuItem("Copy Image", picture));
+#endif
         menu->AddItem(new BMenuItem("Copy Image Address", copy(image)));
     }
     if (!tab->pipToken.empty()) {
@@ -11210,7 +11234,12 @@ void BrowserWindow::SaveLinkAs(const std::string& url, const std::string& filena
         std::string error;
         // The name before the folder: the panel looks at it then to enable Save.
         fSavePanel->SetSaveText(filename.c_str());
-        if (FindDownloads(downloads, error)) fSavePanel->SetPanelDirectory(downloads.Path());
+#if SUMMIT_MODERN_WEBKIT
+        const bool found = FindDownloads(*fShared, downloads, error);
+#else
+        const bool found = FindDownloads(downloads, error);
+#endif
+        if (found) fSavePanel->SetPanelDirectory(downloads.Path());
     }
     fSavePanelURL = url;
 #if SUMMIT_MODERN_WEBKIT

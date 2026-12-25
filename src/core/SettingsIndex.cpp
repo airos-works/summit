@@ -120,6 +120,8 @@ const std::vector<Setting> kSettings {
         "Tell me when a background tab keeps using a lot of power"},
     {"shift-context-menu", "Shift+right-click shows Summit's menu", "browsing", "context menu, right click blocked", D,
         "Shift+right-click shows Summit's menu, even where a page replaces it", "", "", "", "autofill"},
+    {"downloads-folder", "Folder for downloads", "browsing", "download location, downloads folder, save files to, save to, directory", A},
+    {"ask-each-download", "Ask where to save each file", "browsing", "download location, always ask, save as, choose folder, downloads", A},
     {"download-origin", "Record where downloaded files came from", "browsing", "downloads, quarantine, file origin", A,
         "Record where downloaded files came from (Tracker shows it; Summit asks before opening risky ones)"},
     {"save-passwords", "Offer to save passwords", "browsing", "password manager, sign-ins, logins, accounts", All4,

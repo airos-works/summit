@@ -18,6 +18,7 @@
 #include "ui/LinkRouter.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "ui/DevToolsWindow.h"
+#include "ui/DownloadPlaces.h"
 #include "ui/HaikuExit.h"
 #endif
 #include "ui/PreferencesWindow.h"
@@ -1627,6 +1628,7 @@ public:
                 { "freeze_hidden_tabs", &summit::Profile::freezeHiddenTabs },
                 { "override_colors", &summit::Profile::overrideColors },
                 { "record_download_origin", &summit::Profile::recordDownloadOrigin },
+                { "ask_download_place", &summit::Profile::askDownloadPlace },
                 // Shift+right-click shows Summit's menu (#638).
                 { "shift_context_menu", &summit::Profile::shiftContextMenu },
                 // Busy background tabs (#640).
@@ -1686,6 +1688,11 @@ public:
 #else
                 (void)newMcpToken;
 #endif
+                // Checked by Preferences before they send it (#954).
+                if (const char* folder = nullptr; message->FindString("download_folder", &folder) == B_OK && profile.downloadFolder != folder) {
+                    profile.downloadFolder = folder;
+                    changed = true;
+                }
                 if (hasHome && profile.homeURL != summit::Trim(home)) { profile.homeURL = summit::Trim(home); changed = true; }
                 if (hasVertical && profile.verticalTabs != vertical) { profile.verticalTabs = vertical; changed = true; }
                 if (hasBar && profile.showBookmarksBar != bar) { profile.showBookmarksBar = bar; changed = true; }
@@ -1818,6 +1825,7 @@ public:
             if (hasSavePasswords || hasPreventTracking || hasFingerprinting || hasContentBlocking || hasWebRTCPolicy) GiveExtensionPrivacyDefaults();
             if (hasPreventTracking || hasFingerprinting || hasBlendIn) ApplyExtensionPrivacy();
             GiveLinkPrivacyChoices();
+            if (message->HasString("download_folder") || message->HasBool("ask_download_place")) GiveDownloadDirectories();
             if (networkChange) GiveNetworkSettings();
             if (hasVpnLock || hasBlendIn) WatchVpn();
             if ((hasHttpsOnly || message->HasBool("hardened_everywhere") || hasBlendIn || hasFingerprinting) && !networkChange) GiveNetworkSettings();
@@ -2927,6 +2935,8 @@ private:
     std::vector<std::string> fRelaunchArguments;
     std::vector<uint64> fClosedWhileQuitting;
     std::map<uint64, BMessenger> fDownloads;
+    // Downloads whose place was looked at (#954).
+    std::set<uint64> fDownloadPlacesSeen;
     // Downloads of the list that lost their connection and are continued by
     // themselves (DownloadLostConnection): tries without new data so far,
     // the bytes there were at the last one, and the timer of the next.
@@ -3138,6 +3148,17 @@ private:
             DownloadLostConnection(message);
         } else fDownloads[identifier] = target;
         if (message.what != B_WEBKIT_DOWNLOAD_PROGRESS) HoldDownloadContainers();
+        // Its place is known a little after the start.
+        if (const char* path = message.GetString("path", ""); target.IsValid() && fShared && *path && fDownloadPlacesSeen.insert(identifier).second) {
+            // The chosen folder is gone or cannot be written to (#954).
+            const auto choice = fShared->Read([](const summit::Profile& profile) { return summit::DownloadChoiceOf(profile); });
+            if (const auto text = summit::DownloadPlaceNotice(choice, path); !text.empty()) {
+                BMessage notice(summit::kWindowNotice);
+                notice.AddString("text", text.c_str());
+                target.SendMessage(&notice);
+            }
+        }
+        if (message.what == B_WEBKIT_DOWNLOAD_FINISHED) fDownloadPlacesSeen.erase(identifier);
         if (target.IsValid()) {
             BMessage forwarded(message);
             target.SendMessage(&forwarded);
@@ -5064,13 +5085,16 @@ private:
             return 0;
         });
     }
-    static void GiveDownloadDirectory(BWebKitContext& context)
+    void GiveDownloadDirectory(BWebKitContext& context)
     {
-        BPath path;
-        if (find_directory(B_USER_DIRECTORY, &path) != B_OK || path.Append("Downloads") != B_OK) return;
-        std::error_code ignored;
-        std::filesystem::create_directories(path.Path(), ignored);
-        context.SetDownloadDirectory(path.Path());
+        summit::GiveDownloadPlace(context, fShared ? fShared->Read([](const summit::Profile& profile) { return summit::DownloadChoiceOf(profile); })
+            : summit::DownloadChoice {});
+    }
+    void GiveDownloadDirectories()
+    {
+        for (const auto& context : { fWebKitContext, fPrivateContext, fTorContext })
+            if (context) GiveDownloadDirectory(*context);
+        for (const auto& [token, visit] : fOffTheRecord) GiveDownloadDirectory(*visit.context);
     }
     // The user's privacy choices extensions see (chrome.privacy, #378).
     void GiveExtensionPrivacyDefaults()
@@ -5715,7 +5739,8 @@ private:
         state.aids = fShared->Read([](const summit::Profile& profile) {
             return summit::BrowsingAids { profile.caretBrowsing, profile.reduceMotion, profile.increaseContrast,
                 profile.minimumFontSize, profile.unloadWhenMemoryIsLow, profile.overrideColors, profile.recordDownloadOrigin,
-                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings, profile.freezeHiddenTabs, profile.memorySaver };
+                profile.shiftContextMenu, profile.energySaver, profile.unloadUnusedMinutes, profile.keepAwakeSites, profile.busyTabWarnings, profile.freezeHiddenTabs, profile.memorySaver,
+                profile.downloadFolder, profile.askDownloadPlace };
         });
         state.dictionaries = summit::SpellingDictionaries(SpellingDirectories());
         fShared->Read([&](const summit::Profile& profile) {
@@ -5829,6 +5854,8 @@ private:
             state.AddBool("freeze_hidden_tabs", profile.freezeHiddenTabs);
             state.AddBool("override_colors", profile.overrideColors);
             state.AddBool("record_download_origin", profile.recordDownloadOrigin);
+            state.AddBool("ask_download_place", profile.askDownloadPlace);
+            state.AddString("download_folder", profile.downloadFolder.c_str());
             state.AddBool("shift_context_menu", profile.shiftContextMenu);
             state.AddString("energy_saver", profile.energySaver.c_str());
             state.AddString("memory_saver", profile.memorySaver.c_str());

@@ -32,6 +32,9 @@ struct BrowsingAids {
     bool freezeHiddenTabs = true;
     // Memory Saver (#735).
     std::string memorySaver = "balanced";
+    // Where downloads go (#954); empty: the usual folder.
+    std::string downloadFolder;
+    bool askDownloadPlace = false;
 };
 
 // Preferences › Browsing (#66, #67, #70): media that play by themselves,
@@ -78,6 +81,12 @@ private:
     BCheckBox* fBusyTabs;
     BCheckBox* fFreeze;
     BCheckBox* fDownloadOrigin = nullptr;
+    void ShowDownloadFolder(const std::string& folder);
+    BStringView* fDownloadFolder = nullptr;
+    BButton* fUsualFolder = nullptr;
+    class EntryProblem* fFolderProblem = nullptr;
+    BCheckBox* fAskDownload = nullptr;
+    std::string fFolder;
     std::vector<std::string> fAppIDs;
     // The list's passkey rows (PasskeyStore): row, site and credential.
     struct PasskeyRow {
