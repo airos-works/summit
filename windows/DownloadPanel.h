@@ -39,6 +39,7 @@ private:
     void paintRow(const Painter&, const RECT&, const DownloadList::Item&);
     void act(size_t row, Part);
     void menu(size_t row, POINT screen);
+    void drag(size_t row);
     void close();
     int px(int value) const;
 

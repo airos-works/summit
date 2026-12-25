@@ -263,7 +263,10 @@ much has come, the speed and the time left, and buttons to pause and cancel it, 
 show the file in its folder, try again or take the row off the list. A download that
 ended before its server answered has a row as well, with the reason. A click on a
 finished download opens it. Programs, scripts and other files that can run
-ask first, and so does every file from a Tor window.
+ask first, and so does every file from a Tor window. A finished row can be
+dragged to a folder, the desktop or another program, which gets a copy of the
+file (`windows/DragFile.cpp`, #1040); dropped on Summit's window it opens in a
+tab, as pages take no files by dragging yet (#913).
 
 The list keeps the last 100 downloads in `downloads.json` in the profile.
 Private windows' downloads are never written there. They leave the list when

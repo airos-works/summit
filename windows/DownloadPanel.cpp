@@ -1,4 +1,5 @@
 #include "DownloadPanel.h"
+#include "DragFile.h"
 #include "Menu.h"
 #include "Palette.h"
 #include <commctrl.h>
@@ -198,6 +199,7 @@ void DownloadPanel::build()
     while (int(fRows.size()) < most) {
         Row row;
         for (int i = 0; i < Parts; ++i) row.parts[i] = button(int(fRows.size() + 1) * kRows + i);
+        onDrag(row.parts[Main], [this, index = fRows.size()] { drag(index); });
         fRows.push_back(row);
     }
     if (!fClear) {
@@ -300,6 +302,20 @@ void DownloadPanel::act(size_t index, Part part)
         list().show(id, fWindow.hwnd);
         if (fWindow.downloadPanel.get() == this) close();
     } else if (part == Act) list().retry(id);
+}
+
+// A finished file goes to another program, a folder or a page.
+void DownloadPanel::drag(size_t index)
+{
+    const auto* item = index < fRows.size() ? list().find(fRows[index].id) : nullptr;
+    if (!item || item->record.state != State::Succeeded) return;
+    const auto panel = fHwnd;
+    // The place it is dropped on may come to the front.
+    fAsking = true;
+    dragFile(panel, item->target());
+    if (!IsWindow(panel)) return; // this
+    fAsking = false;
+    if (GetActiveWindow() != panel) SetTimer(panel, fQuiet ? kAway : kLeft, fQuiet ? 1000 : 120, nullptr);
 }
 
 void DownloadPanel::menu(size_t index, POINT screen)
