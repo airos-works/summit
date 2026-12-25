@@ -1209,8 +1209,10 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             ShowMobilePanel(kPagePanel);
             return true;
         case kMobileOpenTab:
-            ShowMobilePanel(kPagePanel);
+            // The tab first: leaving one takes its picture from the screen,
+            // which still shows the grid.
             SelectTab(message.GetInt64("id", fSelected));
+            ShowMobilePanel(kPagePanel);
             return true;
         case kMobileCloseTab:
             if (!FindTabByID(message.GetInt64("id", 0))) UserCloseTab(message.GetInt64("id", 0));
