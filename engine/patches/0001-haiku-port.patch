@@ -1279,10 +1279,21 @@ index 03a4fef8a5946d35ed87e64d6e94d2c9d9f48fca..248e9745fad814fd6f791c17a40bc10f
  
  const Vector<StackFrame>& Exception::stackForReporting(VM& vm)
 diff --git a/Source/JavaScriptCore/runtime/IntlLocale.cpp b/Source/JavaScriptCore/runtime/IntlLocale.cpp
-index 71c1998a203fee812f945ef6637db181e6c62e9a..463f6c4e847f188c5793b1470f0518cf950037ca 100644
+index 71c1998a203fee812f945ef6637db181e6c62e9a..e06bca83e156d586b8bb26f7ed86a12a36d09f02 100644
 --- a/Source/JavaScriptCore/runtime/IntlLocale.cpp
 +++ b/Source/JavaScriptCore/runtime/IntlLocale.cpp
-@@ -239,7 +239,13 @@ String IntlLocale::keywordValue(ASCIILiteral key, bool isBoolean) const
+@@ -36,6 +36,10 @@
+ #include <unicode/udatpg.h>
+ #include <unicode/uloc.h>
+ #include <unicode/unumsys.h>
++#if USE(SUMMIT)
++#include <unicode/uchar.h>
++#include <unicode/uscript.h>
++#endif
+ #include <wtf/unicode/icu/ICUHelpers.h>
+ 
+ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+@@ -239,7 +243,13 @@ String IntlLocale::keywordValue(ASCIILiteral key, bool isBoolean) const
      const char* value = uloc_toUnicodeLocaleType(key.characters(), buffer.span().data());
      if (!value)
          return nullString();
@@ -1296,7 +1307,7 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..463f6c4e847f188c5793b1470f0518cf
      if (result == "true"_s)
          return emptyString();
      return result;
-@@ -896,7 +902,36 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
+@@ -896,7 +906,36 @@ JSArray* IntlLocale::hourCycles(JSGlobalObject* globalObject)
      }
  
      UErrorCode status = U_ZERO_ERROR;
@@ -1333,6 +1344,42 @@ index 71c1998a203fee812f945ef6637db181e6c62e9a..463f6c4e847f188c5793b1470f0518cf
      if (U_FAILURE(status)) {
          throwTypeError(globalObject, scope, "invalid locale"_s);
          return nullptr;
+@@ -999,6 +1038,27 @@ JSValue IntlLocale::timeZones(JSGlobalObject* globalObject)
+ JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
+ {
+     VM& vm = globalObject->vm();
++#if USE(SUMMIT)
++    // https://tc39.es/ecma402/#sec-textdirectionoflocale
++    // An explicit script overrides the language's usual writing direction.
++    String scriptName = script();
++    if (scriptName.isEmpty()) {
++        auto subtags = maximal().split('-');
++        if (subtags.size() > 1 && isUnicodeScriptSubtag(subtags[1]))
++            scriptName = subtags[1];
++    }
++
++    JSValue layoutString = jsUndefined();
++    if (!scriptName.isEmpty()) {
++        auto code = static_cast<UScriptCode>(u_getPropertyValueEnum(UCHAR_SCRIPT, makeASCIICString(scriptName).data()));
++        // A false RTL flag alone cannot distinguish LTR from unknown direction.
++        if (code != USCRIPT_INVALID_CODE && code != USCRIPT_COMMON && code != USCRIPT_INHERITED) {
++            auto usage = uscript_getUsage(code);
++            if (usage != USCRIPT_USAGE_NOT_ENCODED && usage != USCRIPT_USAGE_UNKNOWN)
++                layoutString = jsNontrivialString(vm, uscript_isRightToLeft(code) ? "rtl"_s : "ltr"_s);
++        }
++    }
++#else
+     auto scope = DECLARE_THROW_SCOPE(vm);
+ 
+     UErrorCode status = U_ZERO_ERROR;
+@@ -1025,6 +1085,7 @@ JSObject* IntlLocale::textInfo(JSGlobalObject* globalObject)
+         break;
+     }
+ 
++#endif
+     JSObject* result = constructEmptyObject(globalObject);
+     result->putDirect(vm, Identifiers::directionAtom(), layoutString);
+     return result;
 diff --git a/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp b/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
 index 0013c1b9ee74f73cf77e5cdd7901b8df5657902e..1906358f8e4d0836f578d09784c363034de8db44 100644
 --- a/Source/JavaScriptCore/runtime/JSCBytecodeCacheVersion.cpp
