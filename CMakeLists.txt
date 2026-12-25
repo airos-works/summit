@@ -143,6 +143,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME summit_own_connections COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_own_connections.py)
     add_test(NAME summit_linux_sessions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_linux_sessions.py)
     add_test(NAME summit_linux_worlds COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_linux_worlds.py)
+    # The engine has every function that Linux and Android call in it (#915).
+    add_test(NAME summit_engine_functions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_engine_functions.py)
     add_test(NAME summit_windows_sessions COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_windows_sessions.py)
     add_test(NAME summit_android_network COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_android_network.py)
     # The store hears the Chrome version extensions see (#1045).
