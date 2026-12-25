@@ -142,8 +142,8 @@ void clicked(uint64_t id)
     if (tab && !tab->window.closing) {
         auto& window = tab->window;
         if (IsIconic(window.hwnd)) ShowWindow(window.hwnd, SW_RESTORE);
-        window.selectTab(tab->id);
-        SetForegroundWindow(window.hwnd);
+        window.showTab(tab->id);
+        SetForegroundWindow(GetLastActivePopup(window.hwnd));
     } else if (!one.tab)
         if (auto* window = app->openAsked(false, one.origin + "/")) SetForegroundWindow(window->hwnd);
     WKNotificationManagerProviderDidClickNotification(one.manager, id);

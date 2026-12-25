@@ -271,6 +271,10 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     insertTab(std::move(created), opener);
     if (opener) added->joinVisit(*opener, added->record.url, config);
     if (config) added->create(config);
+    if (activate && hwnd && !IsWindowEnabled(hwnd)) {
+        waitingTab = added->id;
+        activate = false;
+    }
     if (activate) selectTab(added->id);
     else {
         // A link opened behind its page loads now, as in other browsers.
@@ -282,6 +286,24 @@ Tab* Window::open(PageRecord data, bool activate, WKPageConfigurationRef config,
     dropBlank();
     if (!privateMode) app.schedule();
     return added;
+}
+
+void Window::showTab(int64_t id)
+{
+    if (hwnd && !IsWindowEnabled(hwnd) && tab() && tab()->id != id) waitingTab = id;
+    else selectTab(id);
+}
+
+void Window::questionOver()
+{
+    if (!waitingTab) return;
+    // Another question may follow at once, and the answer goes first.
+    onMain([id = id] {
+        if (!Application::shared) return;
+        for (const auto& window : Application::shared->windows)
+            if (window->id == id && !window->closing && IsWindowEnabled(window->hwnd))
+                if (const auto wanted = std::exchange(window->waitingTab, 0); window->findTab(wanted)) return window->selectTab(wanted);
+    });
 }
 
 void Window::select(size_t index)
@@ -1196,6 +1218,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if ((key == APPCOMMAND_MEDIA_PLAY_PAUSE || key == APPCOMMAND_MEDIA_PLAY || key == APPCOMMAND_MEDIA_PAUSE) && playPause(key)) return TRUE;
         break;
     }
+    case WM_ENABLE:
+        if (w) questionOver();
+        break;
     case WM_ACTIVATE:
         if (!LOWORD(w)) {
             dismiss();
@@ -1406,7 +1431,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         auto* target = privateMode || compact ? app.outsideWindow() : this;
         if (!target) return FALSE;
         if (IsIconic(target->hwnd)) ShowWindow(target->hwnd, SW_RESTORE);
-        SetForegroundWindow(target->hwnd);
+        SetForegroundWindow(GetLastActivePopup(target->hwnd));
         // A window that came for this start is enough.
         if (url.empty()) {
             if (app.windows.size() == before) target->open();

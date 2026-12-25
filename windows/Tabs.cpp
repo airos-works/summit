@@ -6,6 +6,7 @@
 #include "Extensions.h"
 #include "GroupPanel.h"
 #include "PageSource.h"
+#include "SiteQuestions.h"
 #include "Menu.h"
 #include "core/SiteDefaults.h"
 #include "core/TabOrganizer.h"
@@ -317,6 +318,7 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         if (index >= tabs.size()) continue;
         auto* target = tabs[index].get();
         if (fullscreenTab == target) toggleFullscreen();
+        dropSiteQuestions(*target, {}); // refused, with the tab
         if (record && !target->unrecorded() && !target->record.url.empty() && target->record.url != "summit:home") {
             target->keepSession();
             auto page = target->record;

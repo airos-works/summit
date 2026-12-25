@@ -85,7 +85,7 @@ std::wstring displayName(const std::wstring& id)
 
 // getDisplayMedia(): which screen or window, chosen in a dialog with the
 // page's site in it. Empty when the person cancels.
-std::wstring chooseDisplay(HWND parent, const std::wstring& site, const std::vector<std::wstring>& ids)
+std::wstring chooseDisplay(HWND parent, int64_t tab, const std::string& origin, const std::wstring& site, const std::vector<std::wstring>& ids)
 {
     std::vector<std::wstring> names;
     std::vector<TASKDIALOG_BUTTON> choices;
@@ -113,14 +113,14 @@ std::wstring chooseDisplay(HWND parent, const std::wstring& site, const std::vec
     config.pRadioButtons = choices.data();
     config.nDefaultRadioButton = choices.empty() ? 0 : choices.front().nButtonID;
     int button = 0, choice = 0;
-    if (choices.empty() || FAILED(showTaskDialog(&config, &button, &choice, nullptr)) || button != IDOK
+    if (choices.empty() || FAILED(askOnPage(config, tab, origin, IDOK, &button, &choice, nullptr)) || button != IDOK
         || choice < 1000 || static_cast<size_t>(choice - 1000) >= names.size())
         return {};
     return ids[choice - 1000];
 }
 
 // Allow or not, and whether to remember it for the site.
-std::pair<bool, bool> askCapture(HWND parent, const std::wstring& site, bool camera, bool microphone, bool rememberable)
+std::pair<bool, bool> askCapture(HWND parent, int64_t tab, const std::string& origin, const std::wstring& site, bool camera, bool microphone, bool rememberable)
 {
     std::wstring what = camera && microphone ? L"use your camera and microphone" : camera ? L"use your camera" : L"use your microphone";
     auto instruction = L"Allow " + site + L" to " + what + L"?";
@@ -139,9 +139,10 @@ std::pair<bool, bool> askCapture(HWND parent, const std::wstring& site, bool cam
     config.nDefaultButton = IDNO;
     int button = 0;
     BOOL remember = FALSE;
-    if (FAILED(showTaskDialog(&config, &button, nullptr, &remember)))
+    if (FAILED(askOnPage(config, tab, origin, IDYES, &button, nullptr, &remember)))
         return { false, false };
-    return { button == IDYES, rememberable && remember };
+    // Esc, or the page going, is no answer for the next time.
+    return { button == IDYES, rememberable && remember && (button == IDYES || button == IDNO) };
 }
 
 void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionRequestRef request)
@@ -164,7 +165,7 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
     if (WKUserMediaPermissionRequestRequiresDisplayCapture(request)) {
         // Only the selected tab may ask (WebKit wants focus for it too).
         WKRetain(request);
-        auto chosen = parent ? chooseDisplay(parent, site, videos) : std::wstring();
+        auto chosen = parent ? chooseDisplay(parent, tab.id, origin, site, videos) : std::wstring();
         auto release = adopt(request);
         if (chosen.empty() || !stillOpen(app, &tab)) {
             WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
@@ -229,7 +230,7 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
     bool rememberable = !tab.unrecorded() && app.writable;
     WKRetain(request);
     auto release = adopt(request);
-    auto [allowed, remember] = askCapture(parent, site, camera, microphone, rememberable);
+    auto [allowed, remember] = askCapture(parent, tab.id, origin, site, camera, microphone, rememberable);
     if (remember) {
         bool changed = false;
         for (const auto& permission : permissions)

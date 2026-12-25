@@ -1,5 +1,6 @@
 #pragma once
 #include "Browser.h"
+#include <commctrl.h>
 #include <functional>
 #include <optional>
 #include <string>
@@ -18,6 +19,10 @@ struct SiteQuestion {
 // A hidden tab's question waits until the tab is looked at, and goes with its
 // page. Main thread; not from inside the engine's call when it would ask.
 void askSite(int64_t tab, SiteQuestion);
+// A page's question in a dialog of its own: `accept` takes no click for a
+// moment, and the dialog goes when the tab does or shows another site. `button` is
+// then IDCANCEL. The strings of `config` and `origin` stay until it returns.
+HRESULT askOnPage(TASKDIALOGCONFIG&, int64_t tab, const std::string& origin, int accept, int* button, int* radio, BOOL* checked);
 // What is known without a question.
 std::optional<bool> siteAnswer(Tab&, const std::string& permission, const std::string& origin);
 // The site as a question names it.

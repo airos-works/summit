@@ -812,6 +812,12 @@ struct Window {
     size_t indexOf(int64_t id) const; // tabs.size() when missing
     Tab* findTab(int64_t id) const;
     void selectTab(int64_t id) { select(indexOf(id)); }
+    // For what comes from outside the window (another program, an extension, a
+    // new page): a question that is up belongs to the page behind it, so the
+    // tab waits until the question has its answer (#1236).
+    void showTab(int64_t id);
+    void questionOver(); // the window takes input again
+    int64_t waitingTab = 0;
     void step(int by); // the next or previous tab, past collapsed groups
     // Puts tabs in the strip's order after it changed, and shows it.
     void follow();

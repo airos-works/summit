@@ -216,7 +216,7 @@ void ExtensionCommands::run(const json& fields)
         // Several selected tabs are one here.
         if (fields.contains("highlight_tab") && !flag(fields, "highlight_tab"))
             return respond(id, "B_BAD_VALUE", {}, "Cannot unhighlight all tabs.");
-        tab->window.selectTab(tab->id);
+        tab->window.showTab(tab->id);
         return done();
     case NavigateTab:
         if (!tab) return missing();

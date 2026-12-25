@@ -17,23 +17,29 @@ struct Request {
 };
 // Main thread only.
 std::vector<Request> requests;
-int64_t askingTab = 0;
-std::string askingOrigin;
 bool asking = false;
-HWND dialog = nullptr;
+// The questions that are up now, one per window at most.
+struct Shown {
+    int64_t tab;
+    const std::string& origin;
+    int accept;
+    HWND dialog = nullptr;
+};
+std::vector<Shown*> shown;
 
-HRESULT CALLBACK dialogEvent(HWND window, UINT event, WPARAM elapsed, LPARAM, LONG_PTR)
+HRESULT CALLBACK dialogEvent(HWND window, UINT event, WPARAM elapsed, LPARAM, LONG_PTR data)
 {
-    if (event == TDN_CREATED) dialog = window;
-    if (event == TDN_DESTROYED) dialog = nullptr;
+    auto& one = *reinterpret_cast<Shown*>(data);
+    if (event == TDN_CREATED) one.dialog = window;
+    if (event == TDN_DESTROYED) one.dialog = nullptr;
     // A click that a page timed to land here is not an answer.
-    if (event == TDN_CREATED || event == TDN_TIMER) SendMessageW(window, TDM_ENABLE_BUTTON, IDYES, event == TDN_TIMER && elapsed >= 700);
+    if (event == TDN_CREATED || event == TDN_TIMER) SendMessageW(window, TDM_ENABLE_BUTTON, one.accept, event == TDN_TIMER && elapsed >= 700);
     return S_OK;
 }
 
 // Allow or not, and whether to remember it. No answer when the question was
 // only closed.
-std::pair<std::optional<bool>, bool> ask(HWND parent, const SiteQuestion& question, bool privateMode, bool visit, bool rememberable)
+std::pair<std::optional<bool>, bool> ask(HWND parent, int64_t tab, const SiteQuestion& question, bool privateMode, bool visit, bool rememberable)
 {
     auto content = question.content;
     if (privateMode) content += L"\n\nIn a private window, the answer is forgotten when the window closes.";
@@ -42,7 +48,7 @@ std::pair<std::optional<bool>, bool> ask(HWND parent, const SiteQuestion& questi
     TASKDIALOG_BUTTON buttons[] = { { IDYES, L"&Allow" }, { IDNO, L"&Don’t allow" } };
     TASKDIALOGCONFIG config { sizeof(config) };
     config.hwndParent = parent;
-    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_CALLBACK_TIMER | TDF_POSITION_RELATIVE_TO_WINDOW | (box && question.remember ? TDF_VERIFICATION_FLAG_CHECKED : 0);
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | (box && question.remember ? TDF_VERIFICATION_FLAG_CHECKED : 0);
     config.pszWindowTitle = L"Summit";
     config.pszMainIcon = TD_INFORMATION_ICON;
     config.pszMainInstruction = question.instruction.c_str();
@@ -51,12 +57,10 @@ std::pair<std::optional<bool>, bool> ask(HWND parent, const SiteQuestion& questi
     config.cButtons = 2;
     config.pButtons = buttons;
     config.nDefaultButton = IDNO;
-    config.pfCallback = dialogEvent;
     int button = 0;
     BOOL remember = FALSE;
-    const auto shown = showTaskDialog(&config, &button, nullptr, &remember);
-    dialog = nullptr;
-    if (FAILED(shown) || (button != IDYES && button != IDNO)) return { std::nullopt, false };
+    const auto answered = askOnPage(config, tab, question.origin, IDYES, &button, nullptr, &remember);
+    if (FAILED(answered) || (button != IDYES && button != IDNO)) return { std::nullopt, false };
     return { button == IDYES, rememberable && (question.always || remember) };
 }
 
@@ -86,11 +90,8 @@ void next()
         const auto windowID = window.id;
         const bool privateMode = window.privateMode, visit = bool(tab->offTheRecord);
         asking = true;
-        askingTab = request.tab;
-        askingOrigin = question.origin;
-        const auto [allowed, remember] = ask(window.hwnd, question, privateMode, visit, !privateMode && !visit && app->writable);
+        const auto [allowed, remember] = ask(window.hwnd, request.tab, question, privateMode, visit, !privateMode && !visit && app->writable);
         asking = false;
-        askingTab = 0;
         // The question ran the message loop: the tab may be gone, the list another.
         app = Application::shared;
         tab = app ? app->findTab(request.tab) : nullptr;
@@ -107,6 +108,18 @@ void next()
         i = 0;
     }
 }
+}
+
+HRESULT askOnPage(TASKDIALOGCONFIG& config, int64_t tab, const std::string& origin, int accept, int* button, int* radio, BOOL* checked)
+{
+    Shown one { tab, origin, accept };
+    shown.push_back(&one);
+    config.dwFlags |= TDF_CALLBACK_TIMER;
+    config.pfCallback = dialogEvent;
+    config.lpCallbackData = LONG_PTR(&one);
+    const auto result = showTaskDialog(&config, button, radio, checked);
+    std::erase(shown, &one);
+    return result;
 }
 
 std::optional<bool> siteAnswer(Tab& tab, const std::string& permission, const std::string& origin)
@@ -148,7 +161,8 @@ void showSiteQuestions()
 void dropSiteQuestions(Tab& tab, const std::string& origin)
 {
     tab.siteDismissed.clear();
-    if (dialog && askingTab == tab.id && askingOrigin != origin) PostMessageW(dialog, TDM_CLICK_BUTTON, IDCANCEL, 0);
+    for (const auto* one : shown)
+        if (one->dialog && one->tab == tab.id && one->origin != origin) PostMessageW(one->dialog, TDM_CLICK_BUTTON, IDCANCEL, 0);
     for (size_t i = 0; i < requests.size();) {
         if (requests[i].tab != tab.id || requests[i].question.origin == origin) {
             ++i;

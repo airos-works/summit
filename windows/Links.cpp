@@ -28,11 +28,11 @@ Window* Application::switchToOpenTab(const std::string& url, Tab* source, const 
         if (!found) continue;
         // To the link's place on the page.
         const bool place = found->record.url != url && url.find('#') != std::string::npos;
-        window->selectTab(id);
+        window->showTab(id);
         if (place) found->navigate(url, source != nullptr);
         if (!source || window.get() != here) {
             if (IsIconic(window->hwnd)) ShowWindow(window->hwnd, SW_RESTORE);
-            SetForegroundWindow(window->hwnd);
+            SetForegroundWindow(GetLastActivePopup(window->hwnd));
         }
         return window.get();
     }
