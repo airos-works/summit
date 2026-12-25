@@ -382,6 +382,10 @@ private:
         double pageZoom = 1, textZoom = 1;
         // system_time() of the last load's start and end, for benchmarks.
         bigtime_t loadStartedAt = 0, loadFinishedAt = 0;
+        // For a sign-in question of another tab (WaitsBehind): since when the
+        // load waits, and whether it has asked itself.
+        bigtime_t waitsSince = 0;
+        bool askedToSignIn = false;
         // The card ShowCard last showed for it (its page, error, crash or
         // safety page), for laying it out as a tile (#336).
         BView* card = nullptr;
@@ -2365,6 +2369,10 @@ private:
     void ForgetProxyCancel(int64 tab);
     std::string SignInPage(int64 tab) const;
     void ShowAuthenticationPrompt();
+    // The engine has six connections to a server, and a page that asks for a
+    // sign-in keeps its own. With enough of them behind it, the page in front
+    // never gets as far as asking: it shows the question of one of them.
+    bool WaitsBehind(const AuthenticationRequest& request);
     // Those of a tab that is not in front any more: they come back with it.
     void PutAwaySheets();
     // A tab closes or moves to another window: its requests go on without
@@ -2379,6 +2387,8 @@ private:
         BMessenger alert;
     } fFormQuestion;
     uint64 fAuthenticationShown = 0;
+    // The sheet shows another tab's question (WaitsBehind); a look is due.
+    bool fAuthenticationBorrowed = false, fAuthenticationLook = false;
     // The name last signed in with, by protection space (AuthenticationSpace).
     std::map<std::string, std::string> fAuthenticationUsers;
     // Typed with "Remember this password", not refused so far.

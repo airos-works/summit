@@ -3763,6 +3763,8 @@ void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& hi
         PutAwaySheets();
         ShowAuthenticationPrompt();
         ShowPasskeyPrompt();
+        // Again once the address field shows this tab (WaitsBehind).
+        if (!fAuthentications.empty()) BMessenger(this).SendMessage(kAuthenticationBehind);
         ClosePasskeyAutofill();
         CloseAutoFill();
         ProbeReader(fTabs[i]);
@@ -9928,6 +9930,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
 #endif
         case kAuthenticationAccounts: AuthenticationAccounts(*message); break;
         case kAuthenticationLate: AuthenticationLate(*message); break;
+        case kAuthenticationBehind:
+            fAuthenticationLook = false;
+            ShowAuthenticationPrompt();
+            break;
         case kAuthenticationWaits: ProxyAuthentication(message->GetUInt64("identifier", 0)); break;
         case kAuthenticationAnswer: AuthenticationAnswered(*message); break;
         case kAuthenticationWorked: SaveWorkingSignIns(); break;
@@ -11962,6 +11968,8 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     // cannot restore a previous navigation's load error.
     if (message.FindUInt64("loadGeneration", &generation) == B_OK && generation >= tab->loadGeneration) {
         if (generation != tab->loadGeneration) {
+            tab->waitsSince = system_time();
+            tab->askedToSignIn = false;
             // Not for http after an https try that the person left with Cancel.
             if (const std::string to = message.GetString("url", ""); !to.starts_with("http://") || tab->url != "https://" + to.substr(7))
                 ForgetProxyCancel(tab->id);
@@ -12103,7 +12111,11 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
     }
     const bool wasLoading = tab->loading;
     message.FindBool("loading", &tab->loading);
-    if (tab->loading && !wasLoading) { tab->loadStartedAt = system_time(); tab->loadFinishedAt = 0; }
+    if (tab->loading && !wasLoading) {
+        tab->loadStartedAt = tab->waitsSince = system_time();
+        tab->loadFinishedAt = 0;
+        tab->askedToSignIn = false;
+    }
     else if (!tab->loading && wasLoading) {
         tab->loadFinishedAt = system_time();
 #if SUMMIT_MODERN_WEBKIT
@@ -12269,6 +12281,13 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
         if (tab->certificate && !tab->certificate->asked) AskAboutCertificate(*tab);
         ProbeReader(*tab);
         ProbeTranslation(*tab);
+#if SUMMIT_MODERN_WEBKIT
+        // It may show another tab's sign-in question, or not any longer.
+        if (!fAuthentications.empty()) {
+            PutAwaySheets();
+            ShowAuthenticationPrompt();
+        }
+#endif
     }
 #if SUMMIT_MODERN_WEBKIT
     ProbeFeeds(*tab);

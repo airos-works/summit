@@ -19,6 +19,7 @@
 #include "core/Profile.h"
 #include <MessageRunner.h>
 #include <Roster.h>
+#include <TextControl.h>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -57,6 +58,9 @@ template<typename Request> std::string ProxySpace(const Request& request, bool u
 
 // How long the key store may take before the sheet is shown without it.
 constexpr bigtime_t kKeyStoreWait = 2000000;
+// How long a page in front waits before it shows another tab's question:
+// usually its own comes in a moment.
+constexpr bigtime_t kOwnQuestionWait = 2000000;
 // How long a typed name and password may be refused before they are saved.
 constexpr bigtime_t kSignInLook = 3000000;
 constexpr int32 kSignInLooks = 10;
@@ -98,6 +102,7 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
         BWebKitView::AnswerAuthentication(identifier, nullptr, nullptr);
         return;
     }
+    if (!message.GetBool("proxy", false)) tab->askedToSignIn = true;
     AuthenticationRequest request;
     request.identifier = identifier;
     request.tab = tab->id;
@@ -157,6 +162,7 @@ void BrowserWindow::AuthenticationRequested(const BMessage& message)
         BMessageRunner::StartSending(BMessenger(this), &late, kKeyStoreWait, 1);
     }
     fAuthentications.push_back(std::move(request));
+    PutAwaySheets();
     ShowAuthenticationPrompt();
 }
 
@@ -267,13 +273,27 @@ std::string BrowserWindow::SignInPage(int64 tab) const
     return std::to_string(reinterpret_cast<uintptr_t>(this)) + "." + std::to_string(tab);
 }
 
+bool BrowserWindow::WaitsBehind(const AuthenticationRequest& request)
+{
+    // Only a page that comes from that very server, as the address field says
+    // too, and has nothing yet; and only in the same session.
+    const auto* front = FindTabByID(fSelected);
+    const auto* asking = FindTabByID(request.tab);
+    return front && asking && front != asking && !request.proxy && !request.origin.empty()
+        && front->loading && front->progress <= 0.11f && !front->askedToSignIn
+        && RequestOrigin(front->url) == request.origin && fAddress && DisplayURL(front->url) == fAddress->Text()
+        && Unrecorded(front) == Unrecorded(asking) && front->container == asking->container;
+}
+
 void BrowserWindow::PutAwaySheets()
 {
     const auto behind = [this](const auto& requests, uint64 shown) {
         return std::any_of(requests.begin(), requests.end(),
             [&](const auto& request) { return request.identifier == shown && request.tab != fSelected; });
     };
-    if (fAuthenticationPrompt.IsValid() && behind(fAuthentications, fAuthenticationShown)) {
+    if (fAuthenticationPrompt.IsValid() && behind(fAuthentications, fAuthenticationShown)
+        && std::none_of(fAuthentications.begin(), fAuthentications.end(),
+            [&](const auto& request) { return request.identifier == fAuthenticationShown && WaitsBehind(request); })) {
         fAuthenticationPrompt.SendMessage(kAuthenticationPutAway);
         fAuthenticationPrompt = BMessenger();
         fAuthenticationShown = 0;
@@ -291,7 +311,19 @@ void BrowserWindow::ShowAuthenticationPrompt()
     fAuthenticationShown = 0;
     auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
         [&](const AuthenticationRequest& request) { return request.tab == fSelected && !request.lookingUp && !request.waiting; });
-    if (found == fAuthentications.end()) return;
+    const bool borrowed = found == fAuthentications.end();
+    if (borrowed) {
+        found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
+            [&](const AuthenticationRequest& request) { return !request.lookingUp && WaitsBehind(request); });
+        if (found == fAuthentications.end()) return;
+        if (const bigtime_t left = FindTabByID(fSelected)->waitsSince + kOwnQuestionWait - system_time(); left > 0) {
+            if (!std::exchange(fAuthenticationLook, true)) {
+                BMessage look(kAuthenticationBehind);
+                BMessageRunner::StartSending(BMessenger(this), &look, left + 1000, 1);
+            }
+            return;
+        }
+    }
     AuthenticationPrompt::Fields fields;
     fields.identifier = found->identifier;
     fields.host = DisplayHost(*found);
@@ -319,6 +351,7 @@ void BrowserWindow::ShowAuthenticationPrompt()
     const BRect frame = Frame(), size = prompt->Frame();
     prompt->MoveTo(frame.left + (frame.Width() - size.Width()) / 2, frame.top + (frame.Height() - size.Height()) / 3);
     fAuthenticationShown = found->identifier;
+    fAuthenticationBorrowed = borrowed;
     fAuthenticationPrompt = BMessenger(prompt);
     prompt->Show();
 }
@@ -329,6 +362,8 @@ void BrowserWindow::AuthenticationAnswered(const BMessage& message)
     if (identifier == fAuthenticationShown) {
         fAuthenticationShown = 0;
         fAuthenticationPrompt = BMessenger();
+        // The page in front has a connection soon, and asks itself.
+        if (auto* tab = FindTabByID(fSelected); tab && std::exchange(fAuthenticationBorrowed, false)) tab->waitsSince = system_time();
     }
     auto found = std::find_if(fAuthentications.begin(), fAuthentications.end(),
         [&](const AuthenticationRequest& request) { return request.identifier == identifier; });
