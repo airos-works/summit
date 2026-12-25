@@ -207189,7 +207189,7 @@ index 5e7b52b44030885ad32837caabb908dd942fa7ad..5db9d8aae0c7bd13ab09c096a999d156
      static std::error_code parseRuleList(const WTF::String&, WebCore::ContentExtensions::CSSSelectorsAllowed);
  
 diff --git a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
-index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc9899b617 100644
+index 7041da0725473afb0f2d30179e9c4df399961872..a926f3591b156642e95f130b98d3738dfe458de4 100644
 --- a/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 +++ b/Source/WebKit/UIProcess/API/APIContentRuleListStore.cpp
 @@ -34,6 +34,11 @@
@@ -207204,25 +207204,29 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
  #include "WebCompiledContentRuleList.h"
  #include <WebCore/ContentExtensionCompiler.h>
  #include <WebCore/ContentExtensionError.h>
-@@ -42,6 +47,9 @@
+@@ -42,14 +47,21 @@
  #include <WebCore/QualifiedName.h>
  #include <WebCore/SharedBuffer.h>
  #include <WebCore/SharedMemory.h>
 +#if USE(SUMMIT)
++#include <array>
++#include <bit>
 +#include <pal/crypto/CryptoDigest.h>
 +#endif
  #include <string>
  #include <wtf/CompletionHandler.h>
  #include <wtf/CrossThreadCopier.h>
-@@ -50,6 +58,7 @@
+ #include <wtf/FileHandle.h>
+ #include <wtf/FileSystem.h>
  #include <wtf/HashMap.h>
++#include <wtf/HexNumber.h>
  #include <wtf/NeverDestroyed.h>
  #include <wtf/RunLoop.h>
 +#include <wtf/Scope.h>
  #include <wtf/StdLibExtras.h>
  #include <wtf/WeakRandom.h>
  #include <wtf/WorkQueue.h>
-@@ -57,6 +66,13 @@
+@@ -57,6 +69,13 @@
  #include <wtf/persistence/PersistentEncoder.h>
  #include <wtf/text/MakeString.h>
  
@@ -207236,7 +207240,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
  namespace API {
  using namespace WebKit::NetworkCache;
  using namespace FileSystem;
-@@ -258,6 +274,12 @@ static std::optional<ContentRuleListMetaData> decodeContentRuleListMetaData(cons
+@@ -258,6 +277,12 @@ static std::optional<ContentRuleListMetaData> decodeContentRuleListMetaData(cons
  struct MappedData {
      ContentRuleListMetaData metaData;
      WebKit::NetworkCache::Data data;
@@ -207249,7 +207253,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
  };
  
  static bool validateContentRuleListActionsMatchingEverything(const WTF::String& path, const WebKit::NetworkCache::Data& fileData, const ContentRuleListMetaData& metaData)
-@@ -295,6 +317,24 @@ static std::optional<MappedData> openAndMapContentRuleList(const WTF::String& pa
+@@ -295,6 +320,24 @@ static std::optional<MappedData> openAndMapContentRuleList(const WTF::String& pa
      return {{ WTF::move(*metaData), { WTF::move(fileData) }}};
  }
  
@@ -207274,7 +207278,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
  static bool writeDataToFile(const WebKit::NetworkCache::Data& fileData, FileHandle& fileHandle)
  {
      bool success = true;
-@@ -337,7 +377,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -337,7 +380,7 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
              writeToFile(sourceJSON.is8Bit());
              m_sourceWritten += sizeof(bool);
              if (sourceJSON.is8Bit()) {
@@ -207283,7 +207287,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
                  m_sourceWritten += sourceJSON.length();
              } else {
                  writeToFile(WebKit::NetworkCache::Data(asBytes(sourceJSON.span16())));
-@@ -431,6 +471,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -431,6 +474,14 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -207298,7 +207302,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
      std::array<uint8_t, currentVersionFileHeaderSize> invalidHeader;
      invalidHeader.fill(0xFF);
  
-@@ -462,6 +510,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -462,6 +513,8 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
      }
  
@@ -207307,7 +207311,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
      if (!FileSystem::makeSafeToUseMemoryMapForPath(finalFilePath.impl())) {
          RELEASE_LOG_ERROR(ContentRuleLists, "Content Rule List compiling failed: makeSafeToUseMemoryMapForPath failed.");
          return makeUnexpected(ContentRuleListStore::Error::CompileFailed);
-@@ -476,16 +526,37 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
+@@ -476,16 +529,37 @@ static std::expected<MappedData, std::error_code> compiledToFile(WTF::String&& j
      return {{ WTF::move(metaData), WTF::move(mappedData) }};
  }
  
@@ -207345,7 +207349,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
      const size_t urlFiltersOffset = actionsOffset + data.metaData.actionsSize;
      const size_t topURLFiltersOffset = urlFiltersOffset + data.metaData.urlFiltersBytecodeSize;
      const size_t frameURLFiltersOffset = topURLFiltersOffset + data.metaData.topURLFiltersBytecodeSize;
-@@ -502,12 +573,118 @@ static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, Mappe
+@@ -502,12 +576,118 @@ static Ref<API::ContentRuleList> createExtension(WTF::String&& identifier, Mappe
          frameURLFiltersOffset,
          data.metaData.frameURLFiltersBytecodeSize
      );
@@ -207464,7 +207468,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
  static WTF::String getContentRuleListSourceFromMappedFile(const MappedData& mappedData)
  {
      ASSERT(!RunLoop::isMain());
-@@ -580,7 +757,15 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+@@ -580,7 +760,15 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
          bool actionsMatchingEverythingValid = validateContentRuleListActionsMatchingEverything(identifier, contentRuleList->data,  contentRuleList->metaData);
  
          if (versionMismatch || fileSizeMismatch || !actionsMatchingEverythingValid) {
@@ -207481,7 +207485,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
                  RunLoop::mainSingleton().dispatch([protectedThis = WTF::move(protectedThis), filePath = WTF::move(filePath).isolatedCopy(), sourceFromOldVersion = WTF::move(sourceFromOldVersion).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), cssSelectorsAllowed, completionHandler = WTF::move(completionHandler)] mutable {
                      protectedThis->compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(sourceFromOldVersion), cssSelectorsAllowed, WTF::move(completionHandler));
                  });
-@@ -593,12 +778,63 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
+@@ -593,12 +781,110 @@ void ContentRuleListStore::lookupContentRuleListFile(WTF::String&& filePath, WTF
              return;
          }
  
@@ -207494,7 +207498,50 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
  }
  
 +#if USE(SUMMIT)
-+static WTF::String compiledPartDigest(const MappedData& list)
++// XXH64 (seed 0). It finds damage, as a cryptographic digest would, in a tenth of the time or less: without SHA
++// instructions 76 MB took 0.6 s at every start, while the first page waited (summit#1072). It is no protection from
++// somebody who can write to the profile, but neither was the digest: it is kept beside the list.
++static uint64_t checksumOfList(std::span<const uint8_t> data)
++{
++    constexpr uint64_t prime1 = 0x9E3779B185EBCA87, prime2 = 0xC2B2AE3D27D4EB4F, prime3 = 0x165667B19E3779F9, prime4 = 0x85EBCA77C2B2AE63, prime5 = 0x27D4EB2F165667C5;
++    auto round = [](uint64_t lane, uint64_t word) {
++        return std::rotl(lane + word * prime2, 31) * prime1;
++    };
++    const uint64_t length = data.size();
++    uint64_t hash = prime5;
++    if (data.size() >= 32) {
++        std::array<uint64_t, 4> lanes { prime1 + prime2, prime2, 0, 0 - prime1 };
++        for (; data.size() >= 32; data = data.subspan(32)) {
++            std::array<uint64_t, 4> words;
++            memcpySpan(asMutableByteSpan(words), data.first(32));
++            for (size_t i = 0; i < 4; ++i)
++                lanes[i] = round(lanes[i], words[i]);
++        }
++        hash = std::rotl(lanes[0], 1) + std::rotl(lanes[1], 7) + std::rotl(lanes[2], 12) + std::rotl(lanes[3], 18);
++        for (auto lane : lanes)
++            hash = (hash ^ round(0, lane)) * prime1 + prime4;
++    }
++    hash += length;
++    for (; data.size() >= 8; data = data.subspan(8)) {
++        uint64_t word;
++        memcpySpan(asMutableByteSpan(word), data.first(8));
++        hash = std::rotl(hash ^ round(0, word), 27) * prime1 + prime4;
++    }
++    if (data.size() >= 4) {
++        uint32_t word;
++        memcpySpan(asMutableByteSpan(word), data.first(4));
++        hash = std::rotl(hash ^ (word * prime1), 23) * prime2 + prime3;
++        data = data.subspan(4);
++    }
++    for (auto byte : data)
++        hash = std::rotl(hash ^ (byte * prime5), 11) * prime1;
++    hash = (hash ^ (hash >> 33)) * prime2;
++    hash = (hash ^ (hash >> 29)) * prime3;
++    return hash ^ (hash >> 32);
++}
++
++// asBefore: the SHA-256 that lists kept before the checksum have.
++static WTF::String compiledPartDigest(const MappedData& list, bool asBefore = false)
 +{
 +    auto& metaData = list.metaData;
 +    auto file = list.data.span();
@@ -207505,10 +207552,14 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
 +    }
 +    if (metaData.version != ContentRuleListStore::CurrentContentRuleListFileVersion || metaData.fileSize() != file.size())
 +        return { };
-+    auto digest = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
 +    // The source is only read to compile the list again.
-+    digest->addBytes(file.first(headerSize(metaData.version)));
-+    digest->addBytes(file.subspan(headerSize(metaData.version) + metaData.sourceSize));
++    auto header = file.first(headerSize(metaData.version));
++    auto compiled = file.subspan(headerSize(metaData.version) + metaData.sourceSize);
++    if (!asBefore)
++        return makeString(hex(checksumOfList(header), 16), hex(checksumOfList(compiled), 16));
++    auto digest = PAL::Crypto::CryptoDigest::create(PAL::Crypto::CryptoDigest::Algorithm::SHA_256);
++    digest->addBytes(header);
++    digest->addBytes(compiled);
 +    return digest->toHexString();
 +}
 +
@@ -207526,7 +207577,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
 +    static NeverDestroyed<Ref<WorkQueue>> queue(WorkQueue::create("Summit kept content rule lists"_s, WorkQueue::QOS::UserInitiated));
 +    queue.get()->dispatch([filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), digest = WTF::move(digest).isolatedCopy(), completionHandler = WTF::move(completionHandler)]() mutable {
 +        auto list = openAndMapContentRuleList(filePath);
-+        if (list && (digest.isEmpty() || compiledPartDigest(*list) != digest || !validateContentRuleListActionsMatchingEverything(identifier, list->data, list->metaData)))
++        if (list && (digest.isEmpty() || compiledPartDigest(*list, digest.length() == 64) != digest || !validateContentRuleListActionsMatchingEverything(identifier, list->data, list->metaData)))
 +            list = std::nullopt;
 +        RunLoop::mainSingleton().dispatch([filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), list = WTF::move(list), completionHandler = WTF::move(completionHandler)]() mutable {
 +            if (!list)
@@ -207547,7 +207598,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
  void ContentRuleListStore::getAvailableContentRuleListIdentifiers(CompletionHandler<void(WTF::Vector<WTF::String>&&)> completionHandler)
  {
      ASSERT(RunLoop::isMain());
-@@ -622,17 +858,113 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
+@@ -622,17 +908,113 @@ void ContentRuleListStore::compileContentRuleList(WTF::String&& identifier, WTF:
      compileContentRuleListFile(WTF::move(filePath), WTF::move(identifier), WTF::move(json), WebCore::ContentExtensions::CSSSelectorsAllowed::Yes, WTF::move(completionHandler));
  }
  
@@ -207661,7 +207712,7 @@ index 7041da0725473afb0f2d30179e9c4df399961872..dab14ae5d3cf9bbb19c0e1738e7a60fc
      }
  
      m_workQueue->dispatch([protectedThis = Ref { *this }, filePath = WTF::move(filePath).isolatedCopy(), identifier = WTF::move(identifier).isolatedCopy(), json = WTF::move(json).isolatedCopy(), parsedRules = crossThreadCopy(WTF::move(parsedRules).value()), storePath = m_storePath.isolatedCopy(), completionHandler = WTF::move(completionHandler), cssSelectorsAllowed] () mutable {
-@@ -657,9 +989,8 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
+@@ -657,9 +1039,8 @@ void ContentRuleListStore::compileContentRuleListFile(WTF::String&& filePath, WT
              return;
          }
  
