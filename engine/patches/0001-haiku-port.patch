@@ -2078,6 +2078,25 @@ index 047d6a94369e498098bf6547ff29498fb4606e22..4544ed845044e28264486cc0c2fbf1e3
      return fmod(x, y);
  }
  
+diff --git a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp b/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
+index 61090e7ad6e29a7157ac6898c48f7a22a2440179..b4b0fce4919edba91db242d95da372294f0dff9a 100644
+--- a/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
++++ b/Source/JavaScriptCore/runtime/TemporalCalendar.cpp
+@@ -232,6 +232,14 @@ TemporalCore::CalendarFieldsIn readCalendarFieldsFromObject(JSGlobalObject* glob
+                 throwRangeError(globalObject, scope, "year must be finite"_s);
+                 return fields;
+             }
++#if USE(SUMMIT)
++            // An ISO month-day uses the year only to regulate February 29.
++            // Preserve the Gregorian leap-year cycle before narrowing to int32.
++            if constexpr (type == FieldSetType::MonthDay) {
++                if (calendarId == iso8601CalendarID())
++                    y = std::fmod(y, 400);
++            }
++#endif
+             fields.year = clampTo<int32_t>(y);
+         }
+     }
 diff --git a/Source/JavaScriptCore/runtime/VMTraps.cpp b/Source/JavaScriptCore/runtime/VMTraps.cpp
 index 03d1091919def2aa0bfd5a9fe20e21481d41b3e9..0b9e7ab42ff1e130e91c44159c9a5529bfd5ba4b 100644
 --- a/Source/JavaScriptCore/runtime/VMTraps.cpp
