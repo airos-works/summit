@@ -783,6 +783,7 @@ static constexpr jint permissionLoopback = 1 << 3;
 static constexpr jint permissionCamera = 1 << 4;
 static constexpr jint permissionMicrophone = 1 << 5;
 static constexpr jint permissionClipboard = 1 << 6;
+static constexpr jint permissionProtectedMedia = 1 << 7;
 
 // What a permission request asks for, or 0 for the kinds that WPEView does not pass to the app yet.
 static jint permissionResources(WebKitPermissionRequest* request)
@@ -805,6 +806,10 @@ static jint permissionResources(WebKitPermissionRequest* request)
             return (webkit_user_media_permission_is_for_video_device(media) ? permissionCamera : 0)
                 | (webkit_user_media_permission_is_for_audio_device(media) ? permissionMicrophone : 0);
     }
+    if (WEBKIT_IS_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)
+        && !g_strcmp0(webkit_media_key_system_permission_get_name(WEBKIT_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)),
+            "com.widevine.alpha"))
+        return permissionProtectedMedia;
     return 0;
 }
 
@@ -2094,6 +2099,13 @@ gboolean JNIWebKitWebViewCache::onPermissionRequest(
 {
     if (webkit_web_view_is_controlled_by_automation(webView))
         return FALSE;
+    // Clear Key has no secrets and tells a site nothing about the device: no question.
+    if (WEBKIT_IS_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)
+        && !g_strcmp0(webkit_media_key_system_permission_get_name(WEBKIT_MEDIA_KEY_SYSTEM_PERMISSION_REQUEST(request)),
+            "org.w3.clearkey")) {
+        webkit_permission_request_allow(request);
+        return TRUE;
+    }
     jint resources = permissionResources(request);
     if (!resources)
         return FALSE;

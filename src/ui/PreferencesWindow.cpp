@@ -1061,6 +1061,7 @@ void PreferencesWindow::ShowSitePermissions(const std::vector<SiteEntry>& entrie
             : entry.permission == "storage-access" ? "Cross-site cookies"
             : entry.permission == "local-network" ? "Local network devices"
             : entry.permission == "loopback-network" ? "Programs on this computer"
+            : entry.permission == "protected-media" ? "Protected video and audio"
             : entry.permission.starts_with("open-links:") ? ("Opens " + entry.permission.substr(11) + ": links in their application").c_str()
             : entry.permission.c_str()), kPermissionColumn);
         std::string setting = entry.allowed ? "Allowed" : entry.permission == "sound" ? "Muted" : "Blocked";

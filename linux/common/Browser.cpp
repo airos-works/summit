@@ -2148,7 +2148,8 @@ std::string PermissionLabel(const std::string& permission)
 {
     static const std::pair<const char*, const char*> names[] = { { "geolocation", "Location" }, { "notifications", "Notifications" },
         { "camera", "Camera" }, { "microphone", "Microphone" }, { "popups", "Pop-up windows" }, { "autoplay", "Media that play by themselves" }, { "storage-access", "Cross-site cookies" },
-        { "local-network", "Local network" }, { "loopback-network", "Apps on this computer" } };
+        { "local-network", "Local network" }, { "loopback-network", "Apps on this computer" },
+        { "protected-media", "Protected video and audio" } };
     for (const auto& [name, label] : names) {
         if (permission == name)
             return label;

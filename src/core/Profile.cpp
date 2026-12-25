@@ -1405,7 +1405,7 @@ const WebApp* Profile::FindWebApp(const std::string& id) const
 const std::vector<std::string>& SitePermissionNames()
 {
     static const std::vector<std::string> names = {"notifications", "geolocation", "camera", "microphone", "popups", "autoplay",
-        "storage-access", "local-network", "loopback-network"};
+        "storage-access", "local-network", "loopback-network", "protected-media"};
     return names;
 }
 

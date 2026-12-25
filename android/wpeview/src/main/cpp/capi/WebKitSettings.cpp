@@ -69,6 +69,7 @@ public:
             JNI::NativeMethod<void(jlong, jboolean)>("nativeSetZoomTextOnly", nativeSetZoomTextOnly),
             JNI::NativeMethod<jint(jlong)>("nativeGetMinimumFontSize", nativeGetMinimumFontSize),
             JNI::NativeMethod<void(jlong, jint)>("nativeSetMinimumFontSize", nativeSetMinimumFontSize),
+            JNI::NativeMethod<void(jlong, jboolean)>("nativeSetEncryptedMediaEnabled", nativeSetEncryptedMediaEnabled),
             JNI::NativeMethod<jboolean(jlong, jstring, jboolean)>("nativeSetFeatureEnabled", nativeSetFeatureEnabled));
     }
 
@@ -177,6 +178,12 @@ private:
     {
         webkit_settings_set_minimum_font_size(
             JNI::from_jlong<WebKitSettings>(settingsPtr), static_cast<guint32>(pixels > 0 ? pixels : 0));
+    }
+
+    // Summit: protected media, off in Tor tabs.
+    static void nativeSetEncryptedMediaEnabled(JNIEnv*, jobject, jlong settingsPtr, jboolean enabled)
+    {
+        webkit_settings_set_enable_encrypted_media(JNI::from_jlong<WebKitSettings>(settingsPtr), enabled);
     }
 
     // Summit: turns one of WebKit's features (its glib identifier, as webkit_feature_get_identifier gives it) on or

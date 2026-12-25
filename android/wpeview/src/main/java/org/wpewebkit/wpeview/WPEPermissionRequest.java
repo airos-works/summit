@@ -88,6 +88,12 @@ public abstract class WPEPermissionRequest {
      */
     public static final String RESOURCE_CLIPBOARD = "org.wpewebkit.resource.CLIPBOARD";
 
+    /**
+     * Playing protected (Widevine) media, for the page and the frames it lets ask. Android sets up a certificate for
+     * the site at Google's server the first time. It stays until the site's data is cleared.
+     */
+    public static final String RESOURCE_PROTECTED_MEDIA = "org.wpewebkit.resource.PROTECTED_MEDIA";
+
     // Only WPEView makes requests.
     WPEPermissionRequest() {}
 

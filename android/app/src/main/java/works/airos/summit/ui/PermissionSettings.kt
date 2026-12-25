@@ -41,6 +41,7 @@ private val permissionWords = mapOf(
   "display" to "see your screen",
   "storage-access" to "use its cookies and data on this site",
   "clipboard" to "read the clipboard",
+  "protected-media" to "play protected video and audio",
 )
 
 /**
@@ -69,6 +70,8 @@ fun PermissionPromptDialog(browser: Browser, prompt: Browser.PermissionPrompt) {
     text = {
       Column {
         if (torWarning != null) Text(torWarning, modifier = Modifier.padding(bottom = 8.dp))
+        if ("protected-media" in kinds) Text("Android sets up a Widevine certificate for this site with Google. The site can " +
+          "recognize this browser by it until you clear the site's data.", modifier = Modifier.padding(bottom = 8.dp))
         val chosen = duration
         if (chosen != null) {
           Box {
@@ -97,6 +100,7 @@ private val permissionNames = linkedMapOf(
   "camera" to "Camera", "microphone" to "Microphone", "geolocation" to "Location", "notifications" to "Notifications",
   "popups" to "Pop-ups", "autoplay" to "Autoplay", "storage-access" to "Cookies on other sites",
   "local-network" to "Local network", "loopback-network" to "This device's servers",
+  "protected-media" to "Protected video and audio",
 )
 
 private fun sitePermissionEntries(): List<SitePermissionEntry> {

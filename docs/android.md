@@ -67,6 +67,8 @@ bionic lacks (`shm_open`).
 
 ## Building
 
+Protected video has [its own page](android-widevine.md).
+
 Everything large lives under `SUMMIT_ANDROID_ROOT` (default
 `/data3/airos/summit-android`): cerbero, its toolchain and dependency
 prefixes, and the engine build directories. The Android SDK and NDK are set

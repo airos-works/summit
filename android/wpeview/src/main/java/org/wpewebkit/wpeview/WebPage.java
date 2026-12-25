@@ -1677,6 +1677,8 @@ public final class WebPage {
             names.add(WPEPermissionRequest.RESOURCE_MICROPHONE);
         if ((resources & WebKitWebView.PERMISSION_CLIPBOARD) != 0)
             names.add(WPEPermissionRequest.RESOURCE_CLIPBOARD);
+        if ((resources & WebKitWebView.PERMISSION_PROTECTED_MEDIA) != 0)
+            names.add(WPEPermissionRequest.RESOURCE_PROTECTED_MEDIA);
         return names.toArray(new String[0]);
     }
 

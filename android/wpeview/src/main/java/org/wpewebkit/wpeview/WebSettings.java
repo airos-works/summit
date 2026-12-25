@@ -303,6 +303,12 @@ public class WebSettings {
         return settings != null && settings.setFeatureEnabled(identifier, enabled);
     }
 
+    /** Summit: enable the encrypted media API for this page. Off by default. */
+    public void setEncryptedMediaEnabled(boolean enabled) {
+        if (settings != null)
+            settings.setEncryptedMediaEnabled(enabled);
+    }
+
     public boolean getPersonalizedLearningEnabled() { return personalizedLearningEnabled; }
     /**
      * Whether the input method may learn from what the user types in the page's fields, such as new words for its

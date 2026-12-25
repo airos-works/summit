@@ -96,6 +96,9 @@ public final class WebKitSettings {
         return nativeSetFeatureEnabled(mNativePtr, identifier, enabled);
     }
 
+    public void setEncryptedMediaEnabled(boolean enabled) { nativeSetEncryptedMediaEnabled(mNativePtr, enabled); }
+    private native void nativeSetEncryptedMediaEnabled(long nativePtr, boolean enabled);
+
     private native boolean nativeSetFeatureEnabled(long nativePtr, String identifier, boolean enabled);
     private native long nativeInit();
     private native void nativeDestroy(long nativePtr);

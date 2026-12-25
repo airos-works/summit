@@ -67,6 +67,7 @@ public final class WebKitWebView {
     public static final int PERMISSION_CAMERA = 1 << 4;
     public static final int PERMISSION_MICROPHONE = 1 << 5;
     public static final int PERMISSION_CLIPBOARD = 1 << 6;
+    public static final int PERMISSION_PROTECTED_MEDIA = 1 << 7;
 
     // Mirrors WebKitPermissionState.
     public static final int PERMISSION_STATE_GRANTED = 0;

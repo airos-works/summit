@@ -1401,6 +1401,8 @@ int main()
     CHECK(profile.SetSitePermission("notifications", "https://github.com", true));
     CHECK(!profile.SetSitePermission("notifications", "https://github.com", true));
     CHECK(profile.SetSitePermission("geolocation", "https://maps.example:8443", false));
+    CHECK(profile.SetSitePermission("protected-media", "https://video.example", true));
+    CHECK(profile.SetSitePermission("protected-media", "https://video.example", std::nullopt));
     CHECK(!profile.SetSitePermission("unknown-permission", "https://github.com", true));
     CHECK(profile.SetSitePermission("camera", "https://github.com", true));
     CHECK(profile.SetSitePermission("microphone", "https://github.com", false));

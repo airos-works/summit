@@ -2018,6 +2018,7 @@ class Browser private constructor(private val appContext: Context) {
     if (!tab.tor) page.settings.setWebRTCIPPolicy(SummitCore.webRTCPolicy(tab.private))
     // Global Privacy Control (#325): Settings, always in private and Tor tabs (core NetworkSettings: gpc || private).
     page.settings.globalPrivacyControl = if (tab.private || tab.tor || SummitCore.flag("globalPrivacyControl")) 1 else 0
+    page.settings.setEncryptedMediaEnabled(!tab.tor)
     if (tab.tor) applyTorPageSettings(tab, page)
     // Settings › Secure connections first (#480): WebKit's HTTPS-First, which the engine turns on for every page.
     page.settings.setFeatureEnabled("HTTPSByDefault", SummitCore.flag("httpsFirst"))
@@ -2342,7 +2343,10 @@ class Browser private constructor(private val appContext: Context) {
     if (tab.tor) go(offer, tab) else newTorTab(offer, after = tab)
   }
 
-  /** What Tor tabs turn off: WebRTC and WebTransport, which could connect outside tor. */
+  /**
+   * What Tor tabs turn off: WebRTC and WebTransport, which could connect outside tor. Protected media is off there too
+   * (applySettings): Android would set it up outside tor.
+   */
   private fun applyTorPageSettings(tab: Tab, page: WebPage) {
     page.settings.setFeatureEnabled("PeerConnection", false)
     page.settings.setFeatureEnabled("WebTransport", false)
@@ -2685,10 +2689,11 @@ class Browser private constructor(private val appContext: Context) {
         WPEPermissionRequest.RESOURCE_CAMERA -> "camera"
         WPEPermissionRequest.RESOURCE_MICROPHONE -> "microphone"
         WPEPermissionRequest.RESOURCE_CLIPBOARD -> "clipboard"
+        WPEPermissionRequest.RESOURCE_PROTECTED_MEDIA -> "protected-media"
         else -> it
       }
     }
-    if (tab.tor && permissions.any { it == "local-network" || it == "loopback-network" }) {
+    if (tab.tor && permissions.any { it == "local-network" || it == "loopback-network" || it == "protected-media" }) {
       request.deny()
       return
     }
@@ -2704,6 +2709,11 @@ class Browser private constructor(private val appContext: Context) {
   fun answerPermission(prompt: PermissionPrompt, allow: Boolean, duration: Permissions.Duration?) {
     if (prompt !== permissionPrompt) return
     permissionPrompts.removeAt(0)
+    // A player asks for audio and video apart, and again for each quality: one answer serves them all.
+    val same = permissionPrompts.filter { it.tab === prompt.tab && it.origin == prompt.origin &&
+      it.permissions == prompt.permissions && it.permissions == listOf("protected-media") }
+    permissionPrompts.removeAll(same)
+    same.forEach { if (allow) it.request.grant() else it.request.deny() }
     fun save(answer: Boolean) = Permissions.get(this).remember(prompt.tab, prompt.origin, prompt.permissions, answer, duration)
     if (!allow) {
       save(false)

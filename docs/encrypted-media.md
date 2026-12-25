@@ -1,5 +1,8 @@
 # Encrypted Media Extensions
 
+On Android Summit also offers the system's Widevine: see
+[Protected video on Android](android-widevine.md).
+
 Summit implements `navigator.requestMediaKeySystemAccess()`, `MediaKeys`,
 `MediaKeySession`, encrypted initialization-data events, key status changes,
 and `waitingforkey` through WebKit's Encrypted Media Extensions API.
