@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
+import org.wpewebkit.wpe.WPERuntime
 import org.wpewebkit.wpeview.WPEDownload
 import org.wpewebkit.wpeview.WPENotification
 import org.wpewebkit.wpeview.WPEPermissionRequest
@@ -84,6 +85,8 @@ class Browser private constructor(private val appContext: Context) {
     /** How soon after a change of the tabs the session is saved (Firefox saves it every 15 s). */
     private const val SESSION_SAVE_DELAY_MS = 3000L
     /** How long the page must have stopped scrolling before a selection's handles come back. */
+    /** Tabs that wait to load (#1301) look this often whether a web process has ended meanwhile. */
+    private const val WAITING_TABS_MS = 500L
     private const val TEXT_SELECTION_SETTLE_MS = 150L
     /** Browser.reloadForLayout: true once the page is on its way to replace itself. */
     private const val RELOAD_FOR_LAYOUT = """(() => {
@@ -1534,8 +1537,27 @@ class Browser private constructor(private val appContext: Context) {
     state: ByteArray? = null): Tab {
     val tab = newTab(url, private = private, select = select, openerCommand = openerCommand, extensionWindow = extensionWindow,
       focusWindow = focusWindow, state = state)
-    if (selected !== tab && tab.page == null && url.isNotEmpty()) createPage(tab)
+    if (selected !== tab && tab.page == null && url.isNotEmpty()) {
+      if (url.startsWith("http") && openerCommand.isEmpty() && !tab.isolated && (loadsLater.isNotEmpty() || !mayLoadMore())) {
+        // Extensions see its placeholder, which keeps its number when it becomes the page.
+        loadsLater += tab
+        scheduleBudgetCheck()
+      } else createPage(tab)
+    }
     return tab
+  }
+
+  /** Tabs opened in the background that load once other pages are gone (#1301). */
+  private val loadsLater = LinkedHashSet<Tab>()
+
+  private fun mayLoadMore() = mayLoadInBackground(tabs.count { it.live }, maxLivePages, WPERuntime.getInstance().freeWebProcesses)
+
+  /** A tab that the person opens always gets a web process: another page goes for it. */
+  private fun makeRoomFor(tab: Tab) {
+    val free = WPERuntime.getInstance().freeWebProcesses
+    val released = pagesInTheWay(tabs.filter { it.live && it !== preview }, tab, free, SystemClock.uptimeMillis()).firstOrNull(::discard) ?: return
+    Log.i(TAG, "$free web processes left: tab ${released.id} went for tab ${tab.id}")
+    scheduleTabSync()
   }
 
   // ---------------------------------------------------------------- pages
@@ -1548,6 +1570,7 @@ class Browser private constructor(private val appContext: Context) {
     scheduleBudgetCheck()
     val v = view ?: return
     memorySaver.shown(tab, loading = !tab.live)
+    if (!tab.live) makeRoomFor(tab)
     val page = tab.page ?: createPage(tab).also { memorySaver.schedule() }
     if (v.page !== page) v.setPage(page)
     giveCover(page)
@@ -1562,6 +1585,7 @@ class Browser private constructor(private val appContext: Context) {
   private fun createPage(tab: Tab): WebPage {
     // An extension's own page (its popup or options in a tab) gets that
     // extension's configuration in the tab's own session.
+    loadsLater -= tab
     val openerCommand = tab.openerCommand
     tab.openerCommand = ""
     tab.hasPage = openerCommand.isNotEmpty()
@@ -1953,6 +1977,7 @@ class Browser private constructor(private val appContext: Context) {
         // A stopped page (its warning shows) reports the start of its load, but never the end. One whose web process
         // ended reports 0 after that, and nothing loads: the button said Stop.
         tab.loading = newProgress in 0..99 && tab.safetyWarning == null && !tab.crashed
+        if (!tab.loading && loadsLater.isNotEmpty()) scheduleBudgetCheck()
       }
 
       override fun onReceivedTitle(page: WebPage, title: String) {
@@ -2481,8 +2506,16 @@ class Browser private constructor(private val appContext: Context) {
   private val budgetCheck = object : Runnable {
     override fun run() {
       val next = enforcePageBudget(tabs.filter { it.live }, selected, maxLivePages, SystemClock.uptimeMillis(),
-        onChanged = {}) { if (inUse(it)) false else { memorySaver.unload(it, patience = 3_000); true } }
-      if (next != null) handler.postAtTime(this, next)
+        onChanged = {}, discard = { if (inUse(it)) false else { memorySaver.unload(it, patience = 3_000); true } },
+        othersWait = loadsLater.isNotEmpty())
+      // One at a time: its page asks for the next check. In the background, Android wants pages gone, not new ones.
+      val waiting = loadsLater.firstOrNull()
+      if (waiting != null && host != null) {
+        if (mayLoadMore()) {
+          createPage(waiting)
+          scheduleTabSync()
+        } else handler.postDelayed(this, WAITING_TABS_MS)
+      } else if (next != null) handler.postAtTime(this, next)
     }
   }
 
@@ -2523,6 +2556,8 @@ class Browser private constructor(private val appContext: Context) {
    * the change.
    */
   fun discard(tab: Tab): Boolean {
+    // Unloaded before it loaded: it loads when it is shown.
+    loadsLater -= tab
     if (!tab.live || tab.playingAudio || systemMedia.holds(tab) || inUse(tab) || (preview != null && tab === selected)) return false
     if (view?.page === tab.page) view?.setPage(null)
     destroyPage(tab, keepState = true)
@@ -2541,7 +2576,10 @@ class Browser private constructor(private val appContext: Context) {
     pictureInPicture.pageGone(tab)
     if (savedDetails.pending?.tab === tab) savedDetails.dismiss()
     pictures.invalidate(tab, keepPicture = keepState)
-    if (!keepState) tab.placeholder?.let { tab.placeholder = null; it.destroy() }
+    if (!keepState) {
+      loadsLater -= tab
+      tab.placeholder?.let { tab.placeholder = null; it.destroy() }
+    }
     val page = tab.page ?: return
     works.airos.summit.core.SignIns.cancel(page.engineHandle)
     permissionPrompts.removeAll { it.tab === tab }

@@ -130,6 +130,9 @@ public final class WPERuntime {
     protected final AuxiliaryProcessesContainer auxiliaryProcesses =
         new AuxiliaryProcessesContainer(connection -> getApplicationContext().unbindService(connection));
 
+    // Summit: how many more web processes can start. Each needs a service of its own, and those are numbered (#1301).
+    public int getFreeWebProcesses() { return auxiliaryProcesses.getFreeSlots(WPEProcessType.WebProcess); }
+
     // How many network processes ended. WebKit answers what it had asked one that ended as if it were done.
     private volatile int networkProcessEnds;
     public int getNetworkProcessEnds() { return networkProcessEnds; }

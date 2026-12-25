@@ -1233,6 +1233,24 @@ go (#1135). After five minutes
 in the background, Summit discards that one too, so an idle Summit holds no
 page processes.
 
+**Many tabs at once** (#1301). A new page stays for 30 seconds, whatever the
+limit. Each page needs one of the 40 services that run web processes
+(`MAX_AUX_PROCESSES`), and extensions' workers need some too. So
+`TabMemory.kt` sets a ceiling of eight pages over the limit:
+
+- Tabs that an extension opens in the background above it wait
+  (`Browser.loadsLater`). They load one after the other as pages go, which
+  happens ten seconds after their start once they have loaded. Meanwhile
+  extensions see them as unloaded tabs. An unloaded tab has another
+  identifier for extensions, as before.
+- When the person opens many tabs, the longest unused pages above the ceiling
+  go before their 30 seconds are over. They are asked for a changed form first.
+- With six services left or fewer, one more page goes for each tab that is
+  opened in front, without being asked.
+
+The engine takes 256 requests from extensions at a time. More `tabs.create()`
+calls in the same moment fail with "Too many browser requests are pending".
+
 When the web process of the shown page ends unexpectedly, the tab says "This
 page stopped". WebKit then reports the progress 0, which is not a load: the
 button offers Reload, not Stop. The notice goes with Reload and as soon as

@@ -40,6 +40,59 @@ class TabMemoryTest {
     assertEquals(listOf(4L, 5L), live.map { it.id })
   }
 
+  @Test fun aBurstOfTabsNeverTakesTheLastProcesses() {
+    // 450 tabs at once, with 40 processes, of which extensions have 6.
+    var live = 1
+    var most = 0
+    repeat(450) {
+      if (mayLoadInBackground(live, 4, 40 - 6 - live)) live++ else live-- // a page went
+      most = maxOf(most, live)
+    }
+    assertEquals(12, most)
+    // Many extensions: background tabs still load, up to the usual limit, and leave the last ones alone.
+    assertFalse(mayLoadInBackground(4, 4, 8))
+    assertTrue(mayLoadInBackground(3, 4, 7))
+    assertFalse(mayLoadInBackground(0, 4, 6))
+  }
+
+  @Test fun farOverTheLimitNewPagesGoToo() {
+    val live = tabs(14)
+    live[1].formKeptUntil = 100_000
+    enforcePageBudget(live, live.last(), 3, 1500, {}, live::remove)
+    // Three over the limit and the burst: the longest unused ones, without the one with a changed form.
+    assertEquals(listOf(1L) + (4L..13L), live.map { it.id })
+  }
+
+  @Test fun loadedTabsMakeRoomForWaitingOnes() {
+    fun fresh() = tabs(6).onEach { it.lastShown = 0; it.hasPage = true }
+    val live = fresh()
+    enforcePageBudget(live, live.last(), 2, 9_000, {}, othersWait = true, discard = live::remove)
+    assertEquals(6, live.size)
+    live[2].loading = true
+    live[3].hasPage = false
+    val selected = live.last().apply { lastShown = 1 }
+    enforcePageBudget(live, selected, 2, 10_600, {}, othersWait = true, discard = live::remove)
+    assertEquals(listOf(2L, 3L, 5L), live.map { it.id })
+    // A page that the person has seen keeps its time, as do all when no tab waits.
+    val seen = fresh().onEach { it.lastShown = 1 }
+    enforcePageBudget(seen, seen.last(), 2, 10_600, {}, othersWait = true, discard = seen::remove)
+    assertEquals(6, seen.size)
+    val calm = fresh()
+    enforcePageBudget(calm, calm.last(), 2, 10_600, {}, discard = calm::remove)
+    assertEquals(6, calm.size)
+  }
+
+  @Test fun anotherPageGoesForTheTabThePersonOpens() {
+    val live = tabs(6)
+    val opened = Tab(9, false, "")
+    assertEquals(emptyList<Tab>(), pagesInTheWay(live, opened, 7, 1000))
+    live[0].playingAudio = true
+    live[1].formKeptUntil = 5000
+    live[2].autoDiscardable = false
+    live[4].lastShown = 0
+    assertEquals(listOf(4L, 3L, 5L, 2L), pagesInTheWay(live, opened, 6, 1000).map { it.id })
+  }
+
   @Test fun protectedPagesCountAndFailedDiscardsDoNot() {
     val live = tabs(6)
     val selected = live[2]
@@ -47,7 +100,7 @@ class TabMemoryTest {
     live[1].autoDiscardable = false
     live.last().lastShown = 0 // newly opened in the background
     var publications = 0
-    assertNull(enforcePageBudget(live, selected, 2, 40000, { publications++ }) { it.id != 5L && live.remove(it) })
+    assertNull(enforcePageBudget(live, selected, 2, 40000, { publications++ }, { it.id != 5L && live.remove(it) }))
     assertEquals(1, publications)
     assertEquals(listOf(0L, 1L, 2L, 5L), live.map { it.id })
     live[0].playingAudio = false
@@ -60,7 +113,7 @@ class TabMemoryTest {
   @Test fun aChangedFormStaysAndAnotherPageGoes() {
     val live = tabs(4)
     val asked = mutableListOf<Long>()
-    fun check(now: Long) = enforcePageBudget(live, live.last(), 3, now, {}) { asked += it.id; it.askedToUnload = true; true }
+    fun check(now: Long) = enforcePageBudget(live, live.last(), 3, now, {}, { asked += it.id; it.askedToUnload = true; true })
     assertNull(check(40000))
     // While the oldest page is asked, no other has to go.
     assertNull(check(40001))
