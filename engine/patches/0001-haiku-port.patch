@@ -155,6 +155,75 @@ index c21ae77a7acbea662d8dd1414a618136cc053a14..1fdb52dd6899706fc320eae6174572d1
      auto result = m_file.write(data);
      RELEASE_ASSERT(result && *result == data.size());
  }
+diff --git a/Source/JavaScriptCore/bytecode/ModuleAnalysisSummit.h b/Source/JavaScriptCore/bytecode/ModuleAnalysisSummit.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..31eb949ae7fd41f442ebe5eb1ec47ae0bbe0b52c
+--- /dev/null
++++ b/Source/JavaScriptCore/bytecode/ModuleAnalysisSummit.h
+@@ -0,0 +1,63 @@
++/*
++ * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#if USE(SUMMIT)
++
++#include <JavaScriptCore/Identifier.h>
++#include <JavaScriptCore/ParserModes.h>
++#include <wtf/FastMalloc.h>
++#include <wtf/Vector.h>
++
++namespace JSC {
++
++// What a module imports and exports. JSModuleLoader::makeModule() needs it
++// before the module is linked, and gets it by parsing the whole source. It
++// depends on the source only, so it stays with the module's compiled code
++// (UnlinkedModuleProgramCodeBlock), in the code cache and on disk
++// (CachedTypes.cpp), and that parse is skipped when the code is there
++// (summit#1053). The numbers are the enumerations of AbstractModuleRecord
++// and ScriptFetchParameters.
++struct ModuleAnalysisSummit {
++    WTF_DEPRECATED_MAKE_STRUCT_FAST_ALLOCATED(ModuleAnalysisSummit);
++
++    struct Request {
++        Identifier specifier;
++        uint8_t phase { 0 };
++        bool hasAttributes { false };
++        uint8_t attributesType { 0 };
++    };
++    struct Import {
++        uint8_t type { 0 };
++        uint8_t phase { 0 };
++        uint8_t moduleRequestType { 0 };
++        Identifier moduleRequest;
++        Identifier importName;
++        Identifier localName;
++    };
++    struct Export {
++        uint8_t type { 0 };
++        uint8_t moduleRequestType { 0 };
++        Identifier exportName;
++        Identifier moduleName;
++        Identifier importName;
++        Identifier localName;
++    };
++    struct StarExport {
++        Identifier moduleName;
++        uint8_t moduleRequestType { 0 };
++    };
++
++    CodeFeatures features { NoFeatures };
++    bool hasTLA { false };
++    Vector<Request> requests;
++    Vector<Import> imports;
++    Vector<Export> exports;
++    Vector<StarExport> starExports;
++};
++
++} // namespace JSC
++
++#endif // USE(SUMMIT)
 diff --git a/Source/JavaScriptCore/bytecode/Repatch.cpp b/Source/JavaScriptCore/bytecode/Repatch.cpp
 index 03db6a15df61f3877670b0cf8054fa56ca5a132f..9ceb601187ede4ebeecff44822f4c640ea065bba 100644
 --- a/Source/JavaScriptCore/bytecode/Repatch.cpp
@@ -167,6 +236,40 @@ index 03db6a15df61f3877670b0cf8054fa56ca5a132f..9ceb601187ede4ebeecff44822f4c640
  #include "DFGOperations.h"
  #include "DFGSpeculativeJIT.h"
  #include "DOMJITGetterSetter.h"
+diff --git a/Source/JavaScriptCore/bytecode/UnlinkedModuleProgramCodeBlock.h b/Source/JavaScriptCore/bytecode/UnlinkedModuleProgramCodeBlock.h
+index f372161bff4d9c621f52f0709ab26c49822a4f04..e527fb7d3f9655ff8bfb470fc095b516f538c229 100644
+--- a/Source/JavaScriptCore/bytecode/UnlinkedModuleProgramCodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/UnlinkedModuleProgramCodeBlock.h
+@@ -25,6 +25,7 @@
+ 
+ #pragma once
+ 
++#include "ModuleAnalysisSummit.h"
+ #include <JavaScriptCore/UnlinkedGlobalCodeBlock.h>
+ 
+ namespace JSC {
+@@ -87,6 +88,11 @@ public:
+     void setVariableDeclarations(const VariableEnvironment& environment) { m_varDeclarations = environment; }
+     const VariableEnvironment& variableDeclarations() const LIFETIME_BOUND { return m_varDeclarations; }
+ 
++#if USE(SUMMIT)
++    const ModuleAnalysisSummit* moduleAnalysisSummit() const LIFETIME_BOUND { return m_moduleAnalysisSummit.get(); }
++    void setModuleAnalysisSummit(std::unique_ptr<ModuleAnalysisSummit>&& analysis) { m_moduleAnalysisSummit = WTF::move(analysis); }
++#endif
++
+ private:
+     friend CachedModuleCodeBlock;
+ 
+@@ -99,6 +105,9 @@ private:
+ 
+     VariableEnvironment m_varDeclarations;
+     int m_moduleEnvironmentSymbolTableConstantRegisterOffset { 0 };
++#if USE(SUMMIT)
++    std::unique_ptr<ModuleAnalysisSummit> m_moduleAnalysisSummit;
++#endif
+ 
+ public:
+     inline static Structure* createStructure(VM&, JSGlobalObject*, JSValue);
 diff --git a/Source/JavaScriptCore/dfg/DFGOperations.cpp b/Source/JavaScriptCore/dfg/DFGOperations.cpp
 index e79d456a533696531ad1cdb38efffafdee5422e1..7c751929d090caaa7ac55df8d179cb47debe339e 100644
 --- a/Source/JavaScriptCore/dfg/DFGOperations.cpp
@@ -738,7 +841,7 @@ index 1660d172fd157b679a8495cc5f2d3765333759cc..e73d8c1ea7dd70b39fd953a1b1ea2073
      static void* nullBasePointer();
  
 diff --git a/Source/JavaScriptCore/runtime/CachedTypes.cpp b/Source/JavaScriptCore/runtime/CachedTypes.cpp
-index 3d57d2805276062ecdeaf30f882c518593336abe..a88a6b0fe84461968dec1efc9a08fc0fc409b14b 100644
+index 3d57d2805276062ecdeaf30f882c518593336abe..1837a1436464cf9b664bac385709d919bf175aad 100644
 --- a/Source/JavaScriptCore/runtime/CachedTypes.cpp
 +++ b/Source/JavaScriptCore/runtime/CachedTypes.cpp
 @@ -44,6 +44,7 @@
@@ -802,11 +905,253 @@ index 3d57d2805276062ecdeaf30f882c518593336abe..a88a6b0fe84461968dec1efc9a08fc0f
      HashMap<const void*, ptrdiff_t> m_ptrToOffsetMap;
      LeafExecutableMap m_leafExecutables;
  };
+@@ -2125,6 +2152,153 @@ private:
+     CachedVariableEnvironment m_lexicalDeclarations;
+ };
+ 
++#if USE(SUMMIT)
++class CachedModuleRequestSummit : public CachedObject<ModuleAnalysisSummit::Request> {
++public:
++    void encode(Encoder& encoder, const ModuleAnalysisSummit::Request& request)
++    {
++        m_specifier.encode(encoder, request.specifier);
++        m_phase = request.phase;
++        m_hasAttributes = request.hasAttributes;
++        m_attributesType = request.attributesType;
++    }
++
++    void decode(Decoder& decoder, ModuleAnalysisSummit::Request& request) const
++    {
++        m_specifier.decode(decoder, request.specifier);
++        request.phase = m_phase;
++        request.hasAttributes = m_hasAttributes;
++        request.attributesType = m_attributesType;
++    }
++
++private:
++    CachedIdentifier m_specifier;
++    uint8_t m_phase;
++    bool m_hasAttributes;
++    uint8_t m_attributesType;
++};
++
++class CachedModuleImportSummit : public CachedObject<ModuleAnalysisSummit::Import> {
++public:
++    void encode(Encoder& encoder, const ModuleAnalysisSummit::Import& entry)
++    {
++        m_moduleRequest.encode(encoder, entry.moduleRequest);
++        m_importName.encode(encoder, entry.importName);
++        m_localName.encode(encoder, entry.localName);
++        m_type = entry.type;
++        m_phase = entry.phase;
++        m_moduleRequestType = entry.moduleRequestType;
++    }
++
++    void decode(Decoder& decoder, ModuleAnalysisSummit::Import& entry) const
++    {
++        m_moduleRequest.decode(decoder, entry.moduleRequest);
++        m_importName.decode(decoder, entry.importName);
++        m_localName.decode(decoder, entry.localName);
++        entry.type = m_type;
++        entry.phase = m_phase;
++        entry.moduleRequestType = m_moduleRequestType;
++    }
++
++private:
++    CachedIdentifier m_moduleRequest;
++    CachedIdentifier m_importName;
++    CachedIdentifier m_localName;
++    uint8_t m_type;
++    uint8_t m_phase;
++    uint8_t m_moduleRequestType;
++};
++
++class CachedModuleExportSummit : public CachedObject<ModuleAnalysisSummit::Export> {
++public:
++    void encode(Encoder& encoder, const ModuleAnalysisSummit::Export& entry)
++    {
++        m_exportName.encode(encoder, entry.exportName);
++        m_moduleName.encode(encoder, entry.moduleName);
++        m_importName.encode(encoder, entry.importName);
++        m_localName.encode(encoder, entry.localName);
++        m_type = entry.type;
++        m_moduleRequestType = entry.moduleRequestType;
++    }
++
++    void decode(Decoder& decoder, ModuleAnalysisSummit::Export& entry) const
++    {
++        m_exportName.decode(decoder, entry.exportName);
++        m_moduleName.decode(decoder, entry.moduleName);
++        m_importName.decode(decoder, entry.importName);
++        m_localName.decode(decoder, entry.localName);
++        entry.type = m_type;
++        entry.moduleRequestType = m_moduleRequestType;
++    }
++
++private:
++    CachedIdentifier m_exportName;
++    CachedIdentifier m_moduleName;
++    CachedIdentifier m_importName;
++    CachedIdentifier m_localName;
++    uint8_t m_type;
++    uint8_t m_moduleRequestType;
++};
++
++class CachedModuleStarExportSummit : public CachedObject<ModuleAnalysisSummit::StarExport> {
++public:
++    void encode(Encoder& encoder, const ModuleAnalysisSummit::StarExport& entry)
++    {
++        m_moduleName.encode(encoder, entry.moduleName);
++        m_moduleRequestType = entry.moduleRequestType;
++    }
++
++    void decode(Decoder& decoder, ModuleAnalysisSummit::StarExport& entry) const
++    {
++        m_moduleName.decode(decoder, entry.moduleName);
++        entry.moduleRequestType = m_moduleRequestType;
++    }
++
++private:
++    CachedIdentifier m_moduleName;
++    uint8_t m_moduleRequestType;
++};
++
++class CachedModuleAnalysisSummit : public CachedObject<ModuleAnalysisSummit> {
++public:
++    void encode(Encoder& encoder, const ModuleAnalysisSummit* analysis)
++    {
++        m_exists = analysis;
++        if (!analysis)
++            return;
++        m_features = analysis->features;
++        m_hasTLA = analysis->hasTLA;
++        m_requests.encode(encoder, analysis->requests);
++        m_imports.encode(encoder, analysis->imports);
++        m_exports.encode(encoder, analysis->exports);
++        m_starExports.encode(encoder, analysis->starExports);
++    }
++
++    std::unique_ptr<ModuleAnalysisSummit> decode(Decoder& decoder) const
++    {
++        if (!m_exists)
++            return nullptr;
++        auto analysis = makeUnique<ModuleAnalysisSummit>();
++        analysis->features = m_features;
++        analysis->hasTLA = m_hasTLA;
++        m_requests.decode(decoder, analysis->requests);
++        m_imports.decode(decoder, analysis->imports);
++        m_exports.decode(decoder, analysis->exports);
++        m_starExports.decode(decoder, analysis->starExports);
++        return analysis;
++    }
++
++private:
++    bool m_exists;
++    bool m_hasTLA;
++    CodeFeatures m_features;
++    CachedVector<CachedModuleRequestSummit> m_requests;
++    CachedVector<CachedModuleImportSummit> m_imports;
++    CachedVector<CachedModuleExportSummit> m_exports;
++    CachedVector<CachedModuleStarExportSummit> m_starExports;
++};
++#endif
++
+ class CachedModuleCodeBlock : public CachedGlobalCodeBlock<UnlinkedModuleProgramCodeBlock> {
+     using Base = CachedGlobalCodeBlock<UnlinkedModuleProgramCodeBlock>;
+ 
+@@ -2134,6 +2308,9 @@ public:
+         Base::encode(encoder, codeBlock);
+         m_varDeclarations.encode(encoder, codeBlock.m_varDeclarations);
+         m_moduleEnvironmentSymbolTableConstantRegisterOffset = codeBlock.m_moduleEnvironmentSymbolTableConstantRegisterOffset;
++#if USE(SUMMIT)
++        m_moduleAnalysisSummit.encode(encoder, codeBlock.m_moduleAnalysisSummit.get());
++#endif
+     }
+ 
+     UnlinkedModuleProgramCodeBlock* decode(Decoder& decoder) const
+@@ -2143,12 +2320,18 @@ public:
+         Base::decode(decoder, *codeBlock);
+         m_varDeclarations.decode(decoder, codeBlock->m_varDeclarations);
+         codeBlock->m_moduleEnvironmentSymbolTableConstantRegisterOffset = m_moduleEnvironmentSymbolTableConstantRegisterOffset;
++#if USE(SUMMIT)
++        codeBlock->m_moduleAnalysisSummit = m_moduleAnalysisSummit.decode(decoder);
++#endif
+         return codeBlock;
+     }
+ 
+ private:
+     CachedVariableEnvironment m_varDeclarations;
+     int m_moduleEnvironmentSymbolTableConstantRegisterOffset;
++#if USE(SUMMIT)
++    CachedModuleAnalysisSummit m_moduleAnalysisSummit;
++#endif
+ };
+ 
+ class CachedEvalCodeBlock : public CachedGlobalCodeBlock<UnlinkedEvalCodeBlock> {
+diff --git a/Source/JavaScriptCore/runtime/CodeCache.cpp b/Source/JavaScriptCore/runtime/CodeCache.cpp
+index 3877e527a2e9f0fd34eca2f926626a4ed6aedafb..4f3aa2db3df617fd9b5132b4871d1cd535f66618 100644
+--- a/Source/JavaScriptCore/runtime/CodeCache.cpp
++++ b/Source/JavaScriptCore/runtime/CodeCache.cpp
+@@ -29,6 +29,9 @@
+ #include "BytecodeGenerator.h"
+ #include "DirectEvalExecutable.h"
+ #include "IndirectEvalExecutable.h"
++#if USE(SUMMIT)
++#include "JSModuleRecord.h"
++#endif
+ #include "ModuleProgramExecutable.h"
+ #include "ProgramExecutable.h"
+ #include "VariableEnvironmentInlines.h"
+@@ -172,6 +175,13 @@ UnlinkedCodeBlockType* CodeCache::getUnlinkedGlobalCodeBlock(VM& vm, ExecutableT
+     unlinkedCodeBlock = generateUnlinkedCodeBlock<UnlinkedCodeBlockType, ExecutableType>(vm, executable, source, scriptMode, codeGenerationMode, error, evalContextType);
+ 
+     if (unlinkedCodeBlock && Options::useCodeCache()) {
++#if USE(SUMMIT)
++        // Before the code is encoded for the disk below.
++        if constexpr (std::is_same_v<UnlinkedCodeBlockType, UnlinkedModuleProgramCodeBlock>) {
++            if (m_moduleRecordBeingCompiledSummit)
++                unlinkedCodeBlock->setModuleAnalysisSummit(m_moduleRecordBeingCompiledSummit->analysisSummit());
++        }
++#endif
+         m_sourceCode.addCache(key, SourceCodeValue(vm, unlinkedCodeBlock, m_sourceCode.age()));
+ 
+         key.source().provider().cacheBytecode([&] {
+@@ -197,6 +207,20 @@ UnlinkedModuleProgramCodeBlock* CodeCache::getUnlinkedModuleProgramCodeBlock(VM&
+     return getUnlinkedGlobalCodeBlock<UnlinkedModuleProgramCodeBlock>(vm, executable, source, JSParserScriptMode::Module, codeGenerationMode, error, EvalContextType::None);
+ }
+ 
++#if USE(SUMMIT)
++UnlinkedModuleProgramCodeBlock* CodeCache::findModuleProgramCodeBlockSummit(VM& vm, const SourceCode& source, OptionSet<CodeGenerationMode> codeGenerationMode)
++{
++    if (!Options::useCodeCache())
++        return nullptr;
++    // The key getUnlinkedGlobalCodeBlock() makes for a ModuleProgramExecutable.
++    SourceCodeKey key(
++        source, String(), SourceCodeType::ModuleType, StrictModeLexicallyScopedFeature, JSParserScriptMode::Module,
++        DerivedContextType::None, EvalContextType::None, false, codeGenerationMode,
++        std::nullopt);
++    return m_sourceCode.findCacheAndUpdateAge<UnlinkedModuleProgramCodeBlock>(vm, key);
++}
++#endif
++
+ UnlinkedFunctionExecutable* CodeCache::getUnlinkedGlobalFunctionExecutable(VM& vm, const Identifier& name, const SourceCode& source, LexicallyScopedFeatures lexicallyScopedFeatures, OptionSet<CodeGenerationMode> codeGenerationMode, std::optional<int> functionConstructorParametersEndPosition, ParserError& error)
+ {
+     bool isArrowFunctionContext = false;
 diff --git a/Source/JavaScriptCore/runtime/CodeCache.h b/Source/JavaScriptCore/runtime/CodeCache.h
-index 154ffa4f8708a24cb88966f541ce9c17f79ae991..c475ab39916b0fd805f37d560b913a300207a7eb 100644
+index 154ffa4f8708a24cb88966f541ce9c17f79ae991..3df8665674c53d7d317e842d70c2ee56633b9eac 100644
 --- a/Source/JavaScriptCore/runtime/CodeCache.h
 +++ b/Source/JavaScriptCore/runtime/CodeCache.h
-@@ -100,8 +100,20 @@ public:
+@@ -48,6 +48,9 @@ class EvalExecutable;
+ class IndirectEvalExecutable;
+ class Identifier;
+ class DirectEvalExecutable;
++#if USE(SUMMIT)
++class JSModuleRecord;
++#endif
+ class ModuleProgramExecutable;
+ class ParserError;
+ class ProgramExecutable;
+@@ -100,8 +103,20 @@ public:
          prune();
  
          iterator findResult = m_map.find(key);
@@ -828,6 +1173,30 @@ index 154ffa4f8708a24cb88966f541ce9c17f79ae991..c475ab39916b0fd805f37d560b913a30
  
          int64_t age = m_age - findResult->value.age;
          if (age > m_capacity) {
+@@ -230,6 +245,13 @@ public:
+ 
+     void updateCache(const UnlinkedFunctionExecutable*, const SourceCode&, CodeSpecializationKind, const UnlinkedFunctionCodeBlock*);
+ 
++#if USE(SUMMIT)
++    // A module's compiled code if it is here or on disk, without compiling it.
++    UnlinkedModuleProgramCodeBlock* findModuleProgramCodeBlockSummit(VM&, const SourceCode&, OptionSet<CodeGenerationMode>);
++    // The record whose module is being compiled: its lists go with the code.
++    void setModuleRecordBeingCompiledSummit(const JSModuleRecord* record) { m_moduleRecordBeingCompiledSummit = record; }
++#endif
++
+     void clear()
+     {
+         write();
+@@ -242,6 +264,9 @@ private:
+     UnlinkedCodeBlockType* getUnlinkedGlobalCodeBlock(VM&, ExecutableType*, const SourceCode&, JSParserScriptMode, OptionSet<CodeGenerationMode>, ParserError&, EvalContextType);
+ 
+     CodeCacheMap m_sourceCode;
++#if USE(SUMMIT)
++    const JSModuleRecord* m_moduleRecordBeingCompiledSummit { nullptr };
++#endif
+ };
+ 
+ template <typename T> struct CacheTypes { };
 diff --git a/Source/JavaScriptCore/runtime/Exception.cpp b/Source/JavaScriptCore/runtime/Exception.cpp
 index 03a4fef8a5946d35ed87e64d6e94d2c9d9f48fca..248e9745fad814fd6f791c17a40bc10f88874ebd 100644
 --- a/Source/JavaScriptCore/runtime/Exception.cpp
@@ -1003,157 +1372,184 @@ index a847a7b7121d315eefe8337c32d5d18b91ca0291..45f1cd7fcdb26666d40009b495bd69c6
      void unlock(intptr_t unlockCount);
  
 diff --git a/Source/JavaScriptCore/runtime/JSModuleLoader.cpp b/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
-index 110bc9475774567e602661f469fe79ec072a89e4..856d0c987c2f38283cbc56624180715dbace525b 100644
+index 110bc9475774567e602661f469fe79ec072a89e4..a9defcc72551ec712e0c97a759880faba1e85815 100644
 --- a/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
 +++ b/Source/JavaScriptCore/runtime/JSModuleLoader.cpp
-@@ -50,6 +50,12 @@
+@@ -50,6 +50,11 @@
  #include "TopExceptionScope.h"
  #include "VMTrapsInlines.h"
  #include <wtf/text/MakeString.h>
 +#if USE(SUMMIT)
++#include "CodeCache.h"
 +#include <cstdlib>
 +#include <cstring>
-+#include <wtf/MainThread.h>
-+#include <wtf/NeverDestroyed.h>
 +#endif
  
  namespace JSC {
  
-@@ -1104,6 +1110,105 @@ JSValue JSModuleLoader::ModuleReferrer::toJSValue() const
+@@ -1104,6 +1109,33 @@ JSValue JSModuleLoader::ModuleReferrer::toJSValue() const
      return std::get<JSGlobalObject*>(*this);
  }
  
 +#if USE(SUMMIT)
 +// A module's record (what it imports and exports) comes from parsing its
-+// whole source, again for every document that imports it. Extensions' content
-+// scripts import the same large module into every frame of every page:
-+// 1Password's 449 KB inline/injected.js cost each frame 5 ms of parsing on a
-+// laptop before any of it ran. The analysis depends only on the source text,
-+// so the main thread keeps the last few large modules' results and builds the
-+// record from them when the same text comes again. Workers (their own VMs
-+// and identifier tables) always parse. SUMMIT_MODULE_ANALYSIS_CACHE=0 turns
++// whole source, again for every document that imports it: 5 ms per frame on a
++// laptop for the 449 KB module 1Password imports into every page, and a third
++// of a second on a phone for the modules of a GitHub page, whose compiled code
++// was read from disk (summit#1053). So the lists are kept with the compiled
++// code, and the code cache's key (the whole source text in memory, its hash
++// and length on disk) decides for both. SUMMIT_MODULE_ANALYSIS_CACHE=0 turns
 +// it off.
-+namespace {
-+
-+struct ModuleAnalysisHaiku {
-+    VM* vm { nullptr };
-+    String source;
-+    unsigned hash { 0 };
-+    CodeFeatures features { NoFeatures };
-+    bool hasTLA { false };
-+    Vector<AbstractModuleRecord::ModuleRequest> requestedModules;
-+    Vector<AbstractModuleRecord::ImportEntry> importEntries;
-+    Vector<AbstractModuleRecord::ExportEntry> exportEntries;
-+    Vector<AbstractModuleRecord::StarExportEntry> starExportEntries;
-+};
-+
-+constexpr unsigned moduleAnalysisMinimumLengthHaiku = 64 * 1024;
-+constexpr size_t moduleAnalysisEntriesHaiku = 6;
-+
-+bool moduleAnalysisCacheEnabledHaiku(VM&, const SourceCode& sourceCode)
++static JSModuleRecord* cachedModuleRecordSummit(JSGlobalObject* globalObject, const Identifier& moduleKey, const SourceCode& sourceCode)
 +{
 +    static const bool enabled = [] {
 +        const char* value = getenv("SUMMIT_MODULE_ANALYSIS_CACHE");
 +        return !value || strcmp(value, "0");
 +    }();
-+    return enabled && isMainThread() && sourceCode.length() >= moduleAnalysisMinimumLengthHaiku
-+        && sourceCode.provider()->sourceType() == SourceProviderSourceType::Module;
-+}
-+
-+Vector<ModuleAnalysisHaiku>& moduleAnalysesHaiku()
-+{
-+    ASSERT(isMainThread());
-+    static NeverDestroyed<Vector<ModuleAnalysisHaiku>> analyses;
-+    return analyses.get();
-+}
-+
-+JSModuleRecord* cachedModuleRecordHaiku(JSGlobalObject* globalObject, const Identifier& moduleKey, const SourceCode& sourceCode)
-+{
++    if (!enabled || sourceCode.provider()->sourceType() != SourceProviderSourceType::Module)
++        return nullptr;
 +    VM& vm = globalObject->vm();
-+    auto view = sourceCode.view();
-+    unsigned hash = sourceCode.provider()->hash();
-+    auto& analyses = moduleAnalysesHaiku();
-+    for (size_t i = 0; i < analyses.size(); ++i) {
-+        auto& analysis = analyses[i];
-+        if (analysis.vm != &vm || analysis.hash != hash || analysis.source.length() != view.length() || StringView(analysis.source) != view)
-+            continue;
-+        auto* record = JSModuleRecord::create(globalObject, vm, globalObject->moduleRecordStructure(), moduleKey, sourceCode, analysis.features);
-+        for (auto& request : analysis.requestedModules)
-+            record->appendRequestedModule(request.m_specifier, RefPtr { request.m_attributes }, request.m_phase);
-+        for (auto& entry : analysis.importEntries)
-+            record->addImportEntry(entry);
-+        for (auto& entry : analysis.exportEntries)
-+            record->addExportEntry(entry);
-+        for (auto& entry : analysis.starExportEntries)
-+            record->addStarExportEntry(Identifier::fromUid(vm, entry.first.get()), entry.second);
-+        record->setHasTLA(analysis.hasTLA);
-+        // Most recently used first.
-+        if (i) {
-+            auto used = WTF::move(analyses[i]);
-+            analyses.removeAt(i);
-+            analyses.insert(0, WTF::move(used));
-+        }
-+        return record;
-+    }
-+    return nullptr;
++    auto* codeBlock = vm.codeCache()->findModuleProgramCodeBlockSummit(vm, sourceCode, globalObject->defaultCodeGenerationMode());
++    if (!codeBlock || !codeBlock->moduleAnalysisSummit())
++        return nullptr;
++    auto* record = JSModuleRecord::createFromAnalysisSummit(globalObject, moduleKey, sourceCode, *codeBlock->moduleAnalysisSummit());
++    ensureStillAliveHere(codeBlock);
++    return record;
 +}
-+
-+void rememberModuleRecordHaiku(VM& vm, const SourceCode& sourceCode, CodeFeatures features, JSModuleRecord& record)
-+{
-+    ModuleAnalysisHaiku analysis;
-+    analysis.vm = &vm;
-+    analysis.source = sourceCode.view().toString();
-+    analysis.hash = sourceCode.provider()->hash();
-+    analysis.features = features;
-+    analysis.hasTLA = record.hasTLA();
-+    analysis.requestedModules = record.requestedModules();
-+    for (auto& entry : record.importEntries())
-+        analysis.importEntries.append(entry.value);
-+    for (auto& entry : record.exportEntries())
-+        analysis.exportEntries.append(entry.value);
-+    for (auto& entry : record.starExportEntries())
-+        analysis.starExportEntries.append(entry);
-+    auto& analyses = moduleAnalysesHaiku();
-+    if (analyses.size() >= moduleAnalysisEntriesHaiku)
-+        analyses.removeLast();
-+    analyses.insert(0, WTF::move(analysis));
-+}
-+
-+} // namespace
 +#endif
 +
  JSPromise* JSModuleLoader::makeModule(JSGlobalObject* globalObject, const Identifier& moduleKey, JSValue moduleData)
  {
      VM& vm = globalObject->vm();
-@@ -1151,6 +1256,17 @@ JSPromise* JSModuleLoader::makeModule(JSGlobalObject* globalObject, const Identi
+@@ -1151,6 +1183,15 @@ JSPromise* JSModuleLoader::makeModule(JSGlobalObject* globalObject, const Identi
          break;
      }
  
 +#if USE(SUMMIT)
-+    bool cacheAnalysis = moduleAnalysisCacheEnabledHaiku(vm, sourceCode);
-+    if (cacheAnalysis) {
-+        if (auto* moduleRecord = cachedModuleRecordHaiku(globalObject, moduleKey, sourceCode)) {
-+            RETURN_IF_EXCEPTION(scope, nullptr);
-+            promise->fulfill(vm, moduleRecord);
-+            RELEASE_AND_RETURN(scope, promise);
-+        }
++    auto* cachedModuleRecord = cachedModuleRecordSummit(globalObject, moduleKey, sourceCode);
++    RETURN_IF_EXCEPTION(scope, nullptr);
++    if (cachedModuleRecord) {
++        promise->fulfill(vm, cachedModuleRecord);
++        RELEASE_AND_RETURN(scope, promise);
 +    }
 +#endif
 +
      ParserError error;
      std::unique_ptr<ModuleProgramNode> moduleProgramNode = parseRootNode<ModuleProgramNode>(
          vm, sourceCode, ImplementationVisibility::Public, JSParserBuiltinMode::NotBuiltin,
-@@ -1174,6 +1290,10 @@ JSPromise* JSModuleLoader::makeModule(JSGlobalObject* globalObject, const Identi
+@@ -1174,7 +1215,6 @@ JSPromise* JSModuleLoader::makeModule(JSGlobalObject* globalObject, const Identi
          promise->reject(vm, errorInstance);
          RELEASE_AND_RETURN(scope, promise);
      }
-+#if USE(SUMMIT)
-+    if (cacheAnalysis)
-+        rememberModuleRecordHaiku(vm, sourceCode, moduleProgramNode->features(), *result.value());
-+#endif
- 
+-
      promise->fulfill(vm, result.value());
      RELEASE_AND_RETURN(scope, promise);
+ }
+diff --git a/Source/JavaScriptCore/runtime/JSModuleRecord.cpp b/Source/JavaScriptCore/runtime/JSModuleRecord.cpp
+index a2a04e1879ab6ffd45396a00272231d6ed2dc953..4cec77a8cc9acb6ca9e9f7bba9e0587d9507f05f 100644
+--- a/Source/JavaScriptCore/runtime/JSModuleRecord.cpp
++++ b/Source/JavaScriptCore/runtime/JSModuleRecord.cpp
+@@ -27,6 +27,9 @@
+ #include "JSModuleRecord.h"
+ 
+ #include "BuiltinNames.h"
++#if USE(SUMMIT)
++#include "CodeCache.h"
++#endif
+ #include "Interpreter.h"
+ #include "JSAsyncFunction.h"
+ #include "JSAsyncGeneratorFunction.h"
+@@ -167,11 +170,62 @@ ModuleProgramExecutable* JSModuleRecord::getOrMakeExecutable(JSGlobalObject* glo
+     if (SourceProfiler::isActive()) [[unlikely]]
+         SourceProfiler::profile(SourceProfiler::Type::Module, globalObject, sourceCode());
+ 
++#if USE(SUMMIT)
++    vm.codeCache()->setModuleRecordBeingCompiledSummit(this);
+     executable = ModuleProgramExecutable::tryCreate(globalObject, sourceCode());
++    vm.codeCache()->setModuleRecordBeingCompiledSummit(nullptr);
++#else
++    executable = ModuleProgramExecutable::tryCreate(globalObject, sourceCode());
++#endif
+     RETURN_IF_EXCEPTION(scope, nullptr);
+     m_moduleProgramExecutable.set(vm, this, executable);
+ 
+     RELEASE_AND_RETURN(scope, executable);
+ }
+ 
++#if USE(SUMMIT)
++std::unique_ptr<ModuleAnalysisSummit> JSModuleRecord::analysisSummit() const
++{
++    auto analysis = makeUnique<ModuleAnalysisSummit>();
++    analysis->features = m_features;
++    analysis->hasTLA = hasTLA();
++    analysis->requests = requestedModules().map([](auto& request) {
++        return ModuleAnalysisSummit::Request { request.m_specifier, std::to_underlying(request.m_phase), !!request.m_attributes, request.m_attributes ? std::to_underlying(request.m_attributes->type()) : uint8_t { 0 } };
++    });
++    analysis->imports.reserveInitialCapacity(importEntries().size());
++    for (auto& pair : importEntries()) {
++        auto& entry = pair.value;
++        analysis->imports.append({ static_cast<uint8_t>(entry.type), std::to_underlying(entry.phase), std::to_underlying(entry.moduleRequestType), entry.moduleRequest, entry.importName, entry.localName });
++    }
++    analysis->exports.reserveInitialCapacity(exportEntries().size());
++    for (auto& pair : exportEntries()) {
++        auto& entry = pair.value;
++        analysis->exports.append({ static_cast<uint8_t>(entry.type), std::to_underlying(entry.moduleRequestType), entry.exportName, entry.moduleName, entry.importName, entry.localName });
++    }
++    for (auto& entry : starExportEntries())
++        analysis->starExports.append({ Identifier::fromUid(vm(), entry.first.get()), std::to_underlying(entry.second) });
++    return analysis;
++}
++
++JSModuleRecord* JSModuleRecord::createFromAnalysisSummit(JSGlobalObject* globalObject, const Identifier& moduleKey, const SourceCode& sourceCode, const ModuleAnalysisSummit& analysis)
++{
++    VM& vm = globalObject->vm();
++    auto* record = create(globalObject, vm, globalObject->moduleRecordStructure(), moduleKey, sourceCode, analysis.features);
++    for (auto& request : analysis.requests) {
++        RefPtr<ScriptFetchParameters> attributes;
++        if (request.hasAttributes)
++            attributes = ScriptFetchParameters::create(static_cast<ScriptFetchParameters::Type>(request.attributesType));
++        record->appendRequestedModule(request.specifier, WTF::move(attributes), static_cast<ModulePhase>(request.phase));
++    }
++    for (auto& entry : analysis.imports)
++        record->addImportEntry({ static_cast<ImportEntryType>(entry.type), static_cast<ModulePhase>(entry.phase), static_cast<ScriptFetchParameters::Type>(entry.moduleRequestType), entry.moduleRequest, entry.importName, entry.localName });
++    for (auto& entry : analysis.exports)
++        record->addExportEntry({ static_cast<ExportEntry::Type>(entry.type), static_cast<ScriptFetchParameters::Type>(entry.moduleRequestType), entry.exportName, entry.moduleName, entry.importName, entry.localName });
++    for (auto& entry : analysis.starExports)
++        record->addStarExportEntry(entry.moduleName, static_cast<ScriptFetchParameters::Type>(entry.moduleRequestType));
++    record->setHasTLA(analysis.hasTLA);
++    return record;
++}
++#endif
++
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/runtime/JSModuleRecord.h b/Source/JavaScriptCore/runtime/JSModuleRecord.h
+index 8a12f5531f74932cd65762917456a0711f956dcb..323993b5d7ed77adf661e3498bee647c4ee028c2 100644
+--- a/Source/JavaScriptCore/runtime/JSModuleRecord.h
++++ b/Source/JavaScriptCore/runtime/JSModuleRecord.h
+@@ -33,6 +33,9 @@
+ namespace JSC {
+ 
+ class ModuleProgramExecutable;
++#if USE(SUMMIT)
++struct ModuleAnalysisSummit;
++#endif
+ 
+ // Based on the Source Text Module Record
+ // http://www.ecma-international.org/ecma-262/6.0/#sec-source-text-module-records
+@@ -69,6 +72,13 @@ public:
+ 
+     ModuleProgramExecutable* getOrMakeExecutable(JSGlobalObject*);
+ 
++#if USE(SUMMIT)
++    // The lists the ModuleAnalyzer filled this record with, and a record
++    // filled with them again (summit#1053).
++    std::unique_ptr<ModuleAnalysisSummit> analysisSummit() const;
++    static JSModuleRecord* createFromAnalysisSummit(JSGlobalObject*, const Identifier& moduleKey, const SourceCode&, const ModuleAnalysisSummit&);
++#endif
++
+ private:
+     JSModuleRecord(VM&, Structure*, const Identifier&, const SourceCode&, CodeFeatures);
+ 
 diff --git a/Source/JavaScriptCore/runtime/JSONObject.cpp b/Source/JavaScriptCore/runtime/JSONObject.cpp
 index 2fecc6b1029aa0e1b53dc9b3dc181028394dbf83..4fe3656be2d0468025c1f08d44f0a0c0057337cc 100644
 --- a/Source/JavaScriptCore/runtime/JSONObject.cpp
