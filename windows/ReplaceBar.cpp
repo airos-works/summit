@@ -429,7 +429,7 @@ void Window::showReplace(bool on)
         const bool had = IsChild(replacing->hwnd(), GetFocus());
         replacing = nullptr;
         layout();
-        if (had && tab() && tab()->child) SetFocus(tab()->keys());
+        if (had && tab() && tab()->child) tab()->focus();
     }
     invalidate();
 }

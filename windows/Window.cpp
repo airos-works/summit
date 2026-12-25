@@ -184,8 +184,8 @@ bool Window::create(const WindowSession* session)
     select(session ? std::min(session->selected, tabs.size() - 1) : 0);
     ShowWindow(hwnd, session && session->maximized && !compact ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     UpdateWindow(hwnd);
-    if (!tab()->page) focusAddress();
-    else SetFocus(tab()->keys());
+    if (!tab()->page || tab()->failed) focusAddress();
+    else tab()->focus();
     return true;
 }
 
@@ -324,8 +324,8 @@ void Window::select(size_t index)
     // that page's address then.
     editing = false;
     chrome();
-    if (!selected->page) focusAddress();
-    else SetFocus(selected->keys());
+    if (!selected->page || selected->failed) focusAddress();
+    else selected->focus();
     invalidate();
     // A page that loaded behind is looked at for its language now.
     if (app.translation && !selected->loading) app.translation->loaded(*selected);
@@ -369,7 +369,7 @@ void Window::navigate(std::string url)
     palette->leaveSite();
     app.typedWatch.Closed(tab()->id);
     tab()->navigate(std::move(url));
-    if (tab()->child) SetFocus(tab()->keys());
+    if (tab()->child) tab()->focus();
     chrome();
     if (!privateMode) app.schedule();
 }
@@ -391,7 +391,7 @@ void Window::focusAddress()
 {
     // An app's window has no field.
     if (!webApp.empty()) {
-        if (tab() && tab()->child) SetFocus(tab()->keys());
+        if (tab() && tab()->child) tab()->focus();
         return;
     }
     if (fullscreen) toggleFullscreen();
@@ -440,7 +440,8 @@ void Window::leaveAddress()
     palette->leaveSite();
     editing = false;
     chrome();
-    SetFocus(tab() && tab()->child ? tab()->keys() : hwnd);
+    if (tab() && tab()->child) tab()->focus();
+    else SetFocus(hwnd);
 }
 
 void Window::showFind(bool on)
@@ -459,7 +460,7 @@ void Window::showFind(bool on)
         SendMessageW(find, EM_SETSEL, 0, -1);
     } else if (tab()->page) {
         WKPageHideFindUI(tab()->page);
-        SetFocus(tab()->keys());
+        tab()->focus();
     }
     invalidate();
 }
@@ -539,7 +540,7 @@ void Window::toggleFullscreen()
         const auto& r = monitor.rcMonitor;
         SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) & ~WS_OVERLAPPEDWINDOW);
         SetWindowPos(hwnd, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED);
-        if (tab()->child) SetFocus(tab()->keys());
+        if (tab()->child) tab()->focus();
     } else {
         SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_OVERLAPPEDWINDOW);
         SetWindowPlacement(hwnd, &placement);
@@ -574,7 +575,7 @@ void Window::command(unsigned id)
         case CloseDuplicateTabs: case UnloadOtherTabs: case NextTab: case PreviousTab: case OpenInSmallWindow: return;
         case TabToNewWindow: id = OpenInMainWindow; break;
         case FocusStrip:
-            if (tab()->child) SetFocus(tab()->keys());
+            if (tab()->child) tab()->focus();
             else focusAddress();
             return;
         }
@@ -597,7 +598,12 @@ void Window::command(unsigned id)
         if (tor && app.tor && app.tor->state().phase == "failed" && (!page || tab()->failed)) {
             app.startTor();
             if (tab()->failed) navigate(tab()->record.url);
-        } else tab()->reload(id == RefreshFromOrigin);
+        } else {
+            // Failed: the field has the keyboard in the page's place.
+            const bool instead = tab()->failed && GetFocus() == address && windowText(address) == addressShown;
+            tab()->reload(id == RefreshFromOrigin);
+            if (instead && tab()->child && !tab()->failed) tab()->focus();
+        }
         break;
     case Home: navigate(profile.homeURL); break;
     case Star:
@@ -811,7 +817,16 @@ void Window::command(unsigned id)
         if (pageCommand(id)) break;
         if (id >= NoticeButton && id - NoticeButton < noticeButtons.size()) {
             const auto chosen = noticeButtons[id - NoticeButton].second;
-            if (httpCommand(chosen) || warningCommand(chosen) || certificateCommand(chosen) || app.safeCommand(chosen)) break;
+            const bool instead = tab()->failed;
+            if (httpCommand(chosen) || warningCommand(chosen) || certificateCommand(chosen) || app.safeCommand(chosen)) {
+                // The page came in place of the question, and its button went.
+                if (instead && !closing && tab() && !tab()->failed) {
+                    focusKey = leftKey = 0;
+                    if (tab()->child) tab()->focus();
+                    else focusAddress();
+                }
+                break;
+            }
             if (!tor && app.scriptNotice()) app.scriptCommand(*this, chosen);
             else if (app.captures && app.captures->notice(*tab())) app.captures->command(*tab(), chosen);
             else if (app.translation && app.translation->notice(*tab())) app.translation->command(*tab(), chosen);
@@ -962,11 +977,11 @@ bool Window::handle(MSG& msg)
         case VK_F5: id = shift ? RefreshFromOrigin : Reload; break;
         case VK_F6:
             // Around the window: address field, tabs, page.
-            if (msg.hwnd == address) id = shift && tab()->child ? 0 : FocusStrip;
-            else if (msg.hwnd == hwnd && focusInStrip && !shift && tab()->child) id = 0;
+            if (msg.hwnd == address) id = shift && tab()->child && !tab()->failed ? 0 : FocusStrip;
+            else if (msg.hwnd == hwnd && focusInStrip && !shift && tab()->child && !tab()->failed) id = 0;
             else id = shift && msg.hwnd != hwnd ? FocusStrip : AddressBar;
             if (!id) {
-                SetFocus(tab()->keys());
+                tab()->focus();
                 return true;
             }
             break;
@@ -984,7 +999,13 @@ bool Window::handle(MSG& msg)
                     if (button.enabled) { focusChrome(false, button.id); return true; }
             }
             if (msg.hwnd == address && palette->enterSite()) return true;
-            if (msg.hwnd == address && tab()->child) { SetFocus(tab()->keys()); return true; }
+            if (msg.hwnd == address && tab()->failed) {
+                // The buttons of the question that is shown, or the tabs.
+                const bool asks = std::ranges::any_of(buttons, [](const auto& button) { return button.id == NoticeButton && button.enabled; });
+                focusChrome(!asks, asks ? int64_t(NoticeButton) : tab()->id);
+                return true;
+            }
+            if (msg.hwnd == address && tab()->child) { tab()->focus(); return true; }
             break;
         case VK_DOWN: case VK_UP: case VK_NEXT: case VK_PRIOR:
             if (msg.hwnd == address && palette->move(key)) return true;
@@ -1221,7 +1242,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             SetFocus(control);
             return 0;
         }
-        if (tab()) SetFocus(tab()->child && !tab()->failed && !editing ? tab()->child : address);
+        if (!tab()) return 0;
+        if (tab()->child && !tab()->failed && !editing) SetFocus(tab()->child);
+        else if (webApp.empty()) SetFocus(address);
         return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {

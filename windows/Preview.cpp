@@ -37,7 +37,7 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
         if (LOWORD(w)) SendMessageW(window->hwnd, WM_NCACTIVATE, TRUE, 0);
         return 0;
     case WM_SETFOCUS:
-        if (window->preview.tab && window->preview.tab->child) SetFocus(window->preview.tab->child);
+        if (window->preview.tab && window->preview.tab->child && !window->preview.tab->failed) SetFocus(window->preview.tab->child);
         return 0;
     case WM_CTLCOLORBTN:
         SetDCBrushColor(HDC(w), window->colors().bar);
@@ -113,7 +113,7 @@ bool Window::previewLink(Tab& source, const std::string& link)
     preview.tab->navigate(url);
     ShowWindow(preview.shade, SW_SHOWNA);
     ShowWindow(preview.frame, SW_SHOW);
-    if (preview.tab->child) SetFocus(preview.tab->child);
+    SetFocus(preview.tab->child && !preview.tab->failed ? preview.tab->child : preview.frame);
     return true;
 }
 
@@ -186,7 +186,7 @@ void Window::closePreview()
     }
     if (!closing) {
         SetActiveWindow(hwnd);
-        if (tab() && tab()->child) SetFocus(tab()->keys());
+        if (tab() && tab()->child) tab()->focus();
     }
 }
 
@@ -220,7 +220,7 @@ bool Window::previewKey(const MSG& msg)
         for (int i = 0; i < 3; ++i) if (GetFocus() == preview.buttons[i]) at = i;
         at += shift ? -1 : 1;
         if (at == -2) at = 2;
-        SetFocus(at < 0 || at > 2 ? preview.tab->child : preview.buttons[at]);
+        SetFocus(at < 0 || at > 2 ? preview.tab->failed ? preview.frame : preview.tab->child : preview.buttons[at]);
     } else if (!inPage && msg.wParam == VK_RETURN) SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
     else return false;
     return true;

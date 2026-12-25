@@ -659,7 +659,7 @@ bool Window::chromeKey(unsigned key, bool shift)
         return true;
     case VK_ESCAPE:
         focusKey = 0;
-        if (tab()->child) SetFocus(tab()->keys());
+        if (tab()->child) tab()->focus();
         else focusAddress();
         invalidate();
         return true;

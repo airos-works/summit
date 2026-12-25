@@ -224,7 +224,7 @@ void PageCaptures::start(Tab& tab, Kind kind)
     case Kind::Area:
         job->picking = true;
         say(job, capture::kAreaHint, { { "Cancel", "cancel" } });
-        SetFocus(tab.keys());
+        tab.focus();
         evaluate(job, capture::kAreaStartScript, [this, job](const std::string&) { pollArea(job); });
         break;
     }

@@ -517,7 +517,20 @@ void Tab::uncover()
     if (std::exchange(covered, false) && child) SetWindowRgn(child, nullptr, TRUE);
 }
 
-HWND Tab::keys() const { return popped ? window.hwnd : child; }
+// Not to the page while something is shown in its place: nobody sees it.
+HWND Tab::keys() const
+{
+    if (failed && !popped && window.webApp.empty()) return window.address;
+    return popped || failed ? window.hwnd : child;
+}
+
+void Tab::focus() const
+{
+    const auto to = window.preview.tab.get() == this && failed ? window.preview.frame : keys();
+    SetFocus(to);
+    // What is typed takes the address's place, as in a new tab.
+    if (to == window.address) SendMessageW(to, EM_SETSEL, 0, -1);
+}
 
 void Tab::show(bool on)
 {
@@ -906,6 +919,7 @@ void Tab::showFailure()
         window.hideSearchButton();
     }
     record.title = utf8(errorTitle);
+    if (const auto now = GetFocus(); child && now && (now == child || IsChild(child, now))) focus();
     show(false);
     window.noticeChanged(*this);
     if (window.tab() == this) window.announce(failureText());

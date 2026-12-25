@@ -222,6 +222,8 @@ struct Tab {
     bool popped = false;
     // The window that has the keyboard when the tab has it.
     HWND keys() const;
+    // Gives it to that window.
+    void focus() const;
     bool covered = false; // Nothing drawn yet: the window shows its own background.
     void uncover();
     // Counts the pages it has shown: an answer for an earlier one is dropped.

@@ -241,6 +241,8 @@ void Window::layout()
             buttons.push_back({ NoticeButton + unsigned(i), area, nullptr, label.c_str() });
             end = area.left - px(6);
         }
+        // The arrow keys go from left to right.
+        std::reverse(buttons.end() - std::ptrdiff_t(noticeButtons.size()), buttons.end());
         ReleaseDC(hwnd, dc);
     } else if (noticed) button(DismissNotice, width - px(42), noticeRect.top + px(2), L"\uE711", L"Close this notice");
     if (!IsRectEmpty(&toastRect)) {

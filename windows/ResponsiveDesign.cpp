@@ -206,7 +206,7 @@ bool ResponsiveBar::key(MSG& msg)
         if (list && ComboBox_GetDroppedState(msg.hwnd)) return false;
         // Back to the page; the mode stays.
         if (key == VK_ESCAPE) {
-            if (auto* tab = self->fWindow.tab(); tab && tab->child) SetFocus(tab->keys());
+            if (auto* tab = self->fWindow.tab(); tab && tab->child) tab->focus();
             return true;
         }
         if (key == VK_RETURN) {
@@ -336,7 +336,7 @@ void Window::setResponsive(Tab& tab, desktop::ResponsiveState state)
     }
     const bool had = responsive && IsChild(responsive->hwnd(), GetFocus());
     layout();
-    if (had && !responsive && tab.child) SetFocus(tab.keys());
+    if (had && !responsive && tab.child) tab.focus();
     invalidate();
     if (!other || !tab.page) return;
     // As in Safari, the page loads again with the agent it now has.

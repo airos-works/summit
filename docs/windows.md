@@ -231,6 +231,8 @@ the strip is `src/core/TabStrip`.
 * **Keyboard**: F6 goes from the address field to the tabs and the page. In the tabs, the arrow keys move, Enter
   shows a tab, Space shows it and stays, Delete closes, Shift+F10 opens the menu, Left and Right collapse and expand a
   group in the sidebar. Ctrl+Shift+PgUp and PgDn move the current tab.
+  While a warning or an error is shown in place of a page, the address field has the keyboard, Tab goes to the buttons
+  above it, and the arrow keys move between them.
 
 Pins, groups, back lists and the last use of each tab are saved with the session. Private and Tor windows save
 nothing. Site icons are fetched by the page itself (so a site can keep an icon on another host from it) and kept in

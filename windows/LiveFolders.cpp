@@ -601,7 +601,7 @@ bool LiveList::key(const MSG& msg)
         }
         [[fallthrough]];
     case VK_ESCAPE:
-        if (window.tab() && window.tab()->child) SetFocus(window.tab()->keys());
+        if (window.tab() && window.tab()->child) window.tab()->focus();
         else window.focusAddress();
         return true;
     }

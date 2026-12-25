@@ -84,7 +84,7 @@ void Window::setModes(bool compactOn, bool focusOn)
     hideSearchButton();
     scrolled.Show();
     layout();
-    if (on && tab()->child && !barsHeld()) SetFocus(tab()->keys());
+    if (on && tab()->child && !barsHeld()) tab()->focus();
     if (on) showToast((focusOn && !focusBefore ? L"Focus Mode: the page alone. " : L"Compact Mode: more room for pages. ")
         + std::wstring(L"The toolbar comes back at the window’s top edge and with Ctrl+L. ") + shortcutFor(focusOn && !focusBefore ? "focus-mode" : "compact-mode") + L" ends it.");
     else hideToast();
