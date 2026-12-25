@@ -868,7 +868,7 @@ PreferencesWindow::PreferencesWindow(BMessenger owner, const PreferencesState& s
     AddSection("links", protocols);
     AddSection("developer", developer);
     fSections->ItemAt(0)->SetMarked(true);
-    fSearch = new SettingsSearch();
+    fSearch = new SettingsSearch(state.profile);
     pages->AddChild(fSearch);
     AddShortcut('F', B_COMMAND_KEY, new BMessage(kSettingsSearchFocus));
     BLayoutBuilder::Group<>(this, B_VERTICAL, 0)
@@ -1887,8 +1887,9 @@ void PreferencesWindow::SearchMessage(BMessage* message)
     }
     case kSettingsSearchChosen: {
         const std::string id = message->GetString("id", "");
+        const std::string command = message->GetString("command", "");
         const auto* setting = settings::Find(id);
-        if (!setting) {
+        if (!setting && command.empty()) {
             // From the list itself.
             if (id.empty()) fSearch->ChooseCurrent();
             break;
@@ -1896,18 +1897,26 @@ void PreferencesWindow::SearchMessage(BMessage* message)
         if (const auto* before = settings::Find(fRevealing); before)
             if (const int32 index = sectionIndex(settings::SectionOn(*before, settings::kAirOS)); index >= 0)
                 HighlightInPanel(fSectionContents[index], nullptr);
-        const auto section = settings::SectionOn(*setting, settings::kAirOS);
+        const std::string_view section = setting ? settings::SectionOn(*setting, settings::kAirOS) : "shortcuts";
         if (sectionIndex(section) < 0) break;
         BMessage show(kShowPreferences);
         show.AddString("tab", std::string(section).c_str());
         PostMessage(&show);
         // The window takes the section's size first.
         fRevealing = id;
+        fRevealingCommand = command;
         BMessage reveal(kSettingsSearchReveal);
         fRevealRunner = std::make_unique<BMessageRunner>(BMessenger(this), &reveal, 150000, 1);
         break;
     }
     case kSettingsSearchReveal: case kSettingsSearchSeen: {
+#if SUMMIT_MODERN_WEBKIT
+        if (!fRevealingCommand.empty()) {
+            if (fShortcuts) fShortcuts->ShowCommand(fRevealingCommand);
+            fRevealingCommand.clear();
+            break;
+        }
+#endif
         const auto* setting = settings::Find(fRevealing);
         const int32 index = setting ? sectionIndex(settings::SectionOn(*setting, settings::kAirOS)) : -1;
         if (index < 0) break;

@@ -7,6 +7,7 @@
 #include "LossAlert.h"
 #include "Messages.h"
 #include "MousePreferences.h"
+#include "ScrollingPanel.h"
 #include "SharedProfile.h"
 #include "ShortcutKeys.h"
 #include "core/Commands.h"
@@ -167,6 +168,7 @@ void ShortcutsPreferences::Refresh()
         if (row->id == selected) select = row;
     };
     for (const auto* command : shortcuts::Editable()) {
+        if (!HasShortcutRow(command->id)) continue;
         const std::string keys = shortcuts::ShortcutFor(settings, command->id);
         const std::string label = keys.empty() ? "None" : ShortcutKeysLabel(keys);
         const std::string text = std::string(command->label) + (shortcuts::Customized(settings, command->id) ? " (changed)" : "");
@@ -181,8 +183,28 @@ void ShortcutsPreferences::Refresh()
         add(new ShortcutRow(binding.extension + "\n" + binding.command, true), label, keys,
             binding.conflict.empty() ? "Extension" : binding.conflict);
     }
-    if (select) fList->AddToSelection(select);
+    if (select) {
+        fList->AddToSelection(select);
+        fList->ScrollTo(select);
+    }
     Render();
+}
+
+void ShortcutsPreferences::ShowCommand(const std::string& id)
+{
+    // An older search on the page could hide it.
+    if (*fSearch->Text()) fSearch->SetText("");
+    Refresh();
+    for (int32 i = 0; auto* row = fList->RowAt(i); ++i) {
+        const auto* command = dynamic_cast<ShortcutRow*>(row);
+        if (!command || command->extension || command->id != id) continue;
+        fList->DeselectAll();
+        fList->SetFocusRow(row, true);
+        fList->ScrollTo(row);
+        fList->MakeFocus(true);
+        ShowInPanel(fList);
+        return;
+    }
 }
 
 void ShortcutsPreferences::Render()

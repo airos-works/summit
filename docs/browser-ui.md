@@ -551,7 +551,7 @@ keys choose, Return or a click goes to the setting, which gets the focus and,
 for two seconds, a frame around it; Escape goes back to the section.
 `src/ui/SettingsSearch.{h,cpp}` finds a setting's view by its id.
 
-On GNOME and KDE the commands that match follow under "Commands", with their
+On GNOME, KDE and air/OS the commands that match follow under "Commands", with their
 keys (#1275). Choosing one goes to its row in Preferences › Shortcuts, where
 the keys can be changed; it does not run the command. Commands without a row
 there are left out. `settings::SearchCommands` finds them, for every front end.

@@ -27,6 +27,8 @@ public:
     // would otherwise run the window's shortcuts).
     bool Capturing() const { return fCapturing; }
     void Capture(const BMessage& keyDown);
+    // Selects a command's row and shows it, for Preferences' search (#1275).
+    void ShowCommand(const std::string& id);
 
 private:
     void Refresh();

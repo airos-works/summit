@@ -160,7 +160,8 @@ private:
     void FitSection(int32 index);
     // Search in Preferences (#727), SettingsSearch.h.
     class SettingsSearch* fSearch = nullptr;
-    std::string fRevealing;
+    // The setting or the command it goes to.
+    std::string fRevealing, fRevealingCommand;
     std::unique_ptr<BMessageRunner> fRevealRunner;
     void SearchMessage(BMessage*);
     void ShowSearchEngines();

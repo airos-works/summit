@@ -10,6 +10,7 @@
 #include "FeatureMessages.h"
 #include "FeedService.h"
 #include "Messages.h"
+#include "PageTweaksPanel.h"
 #include "PageTranslation.h"
 #include "ResponsiveDesign.h"
 #include "SharedProfile.h"
@@ -62,7 +63,7 @@ constexpr Binding kBindings[] = {
     {"copy-clean-link", kCopyCleanLink}, {"copy-address", kCopyAddress}, {"copy-markdown", kCopyMarkdown},
     {"copy-highlight-link", kCopyLinkWithHighlight}, {"start-speaking", kStartSpeaking}, {"share", kSharePage},
     {"install-app", kInstallWebApp}, {"vertical-tabs", kToggleVerticalTabs}, {"bookmarks-bar", kToggleBookmarksBar},
-    {"compact-mode", kToggleCompactMode}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
+    {"compact-mode", kToggleCompactMode}, {"page-tweaks", kTogglePageTweaks}, {"focus-mode", kToggleFocusMode}, {"task-manager", kShowTaskManager},
     {"mute-site", kToggleSiteMute}, {"next-tab", kNextTab}, {"previous-tab", kPreviousTab},
     {"next-space", kSwitchSpace, true, "next"}, {"previous-space", kSwitchSpace, true, "previous"},
     {"merge-windows", kMergeWindows}, {"rename-tab", kRenameTab}, {"tab-icon", kChangeTabIcon}, {"tidy-tabs", kTidyTabs},
@@ -172,6 +173,11 @@ std::string ShortcutKeysLabel(const std::string& text)
     if (keys->control) label += ExtensionShortcuts::ControlKeyName() + "+";
     if (keys->option) label += ExtensionShortcuts::OptionKeyName() + "+";
     return label + ExtensionShortcuts::CommandKeyName() + "+" + keys->key;
+}
+
+bool HasShortcutRow(std::string_view command)
+{
+    return FindBinding(command);
 }
 
 bool ShortcutKeysForMenu(const std::string& text)
