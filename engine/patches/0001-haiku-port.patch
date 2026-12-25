@@ -396,10 +396,22 @@ index 0f3ccc5ecb612f71de0a377d8a15bc4800134cae..b3674ce571a927d396c0176e73006f9e
          RegisterID* emitLoadNewTargetFromArrowFunctionLexicalEnvironment();
  
 diff --git a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
-index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d22563183f 100644
+index e03a5048b56d27e03d404721f0d5ad218ff8d19a..febeb1249f3affac68a28d6f3c3a49c4d86bcc4e 100644
 --- a/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
 +++ b/Source/JavaScriptCore/bytecompiler/NodesCodegen.cpp
-@@ -5638,7 +5638,11 @@ void FunctionNode::emitBytecode(BytecodeGenerator& generator, RegisterID*)
+@@ -2871,6 +2871,11 @@ RefPtr<RegisterID> DeleteResolveNode::emitBytecode(BytecodeGenerator& generator,
+ RefPtr<RegisterID> DeleteBracketNode::emitBytecode(BytecodeGenerator& generator, RegisterID* dst)
+ {
+     RefPtr<RegisterID> finalDest = generator.finalDestination(dst);
++#if USE(SUMMIT)
++    // GetThisBinding precedes evaluation of the computed super property.
++    if (m_base->isSuperNode())
++        generator.ensureThis();
++#endif
+     RefPtr<RegisterID> r0 = generator.emitNode(m_base);
+ 
+     if (m_base->isOptionalChainBase())
+@@ -5638,7 +5643,11 @@ void FunctionNode::emitBytecode(BytecodeGenerator& generator, RegisterID*)
          if (!returnNode) {
              RegisterID* r0 = nullptr;
              if (generator.isConstructor() && generator.constructorKind() != ConstructorKind::Naked)
@@ -411,7 +423,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
              else
                  r0 = generator.emitLoad(nullptr, jsUndefined());
              generator.emitProfileType(r0, ProfileTypeBytecodeFunctionReturnStatement); // Do not emit expression info for this profile because it's not in the user's source code.
-@@ -5953,6 +5957,43 @@ static void assignDefaultValueIfUndefined(BytecodeGenerator& generator, Register
+@@ -5953,6 +5962,43 @@ static void assignDefaultValueIfUndefined(BytecodeGenerator& generator, Register
      generator.emitLabel(isNotUndefined.get());
  }
  
@@ -455,7 +467,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
  void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs) const
  {
      if (!generator.vm().isSafeToRecurse()) [[unlikely]] {
-@@ -5998,6 +6039,9 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+@@ -5998,6 +6044,9 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
              const auto& target = this->m_targetPatterns[i];
  
              std::optional<BaseAndPropertyName> targetBaseAndPropertyName;
@@ -465,7 +477,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
              if (target.pattern && target.pattern->isAssignmentElementNode())
                  targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator);
  
-@@ -6033,6 +6077,10 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+@@ -6033,6 +6082,10 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
  
                      if (targetBaseAndPropertyName)
                          static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), value.get());
@@ -476,7 +488,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
                      else
                          target.pattern->bindValue(generator, value.get());
                  }
-@@ -6074,6 +6122,10 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+@@ -6074,6 +6127,10 @@ void ArrayPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
                  generator.emitLabel(iterationDone.get());
                  if (targetBaseAndPropertyName)
                      static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), array.get());
@@ -487,7 +499,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
                  else
                      target.pattern->bindValue(generator, array.get());
                  break;
-@@ -6227,7 +6279,14 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+@@ -6227,7 +6284,14 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
                      temp = generator.newTemporary();
  
                  std::optional<BaseAndPropertyName> targetBaseAndPropertyName;
@@ -502,7 +514,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
                      if (target.pattern->isAssignmentElementNode())
                          targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator);
                      std::optional<uint32_t> optionalIndex = parseIndex(PropertyName(target.propertyName));
-@@ -6252,6 +6311,10 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+@@ -6252,6 +6316,10 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
                      }
                      if (m_containsRestElement)
                          indexInArguments++;
@@ -513,7 +525,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
                      if (target.pattern->isAssignmentElementNode())
                          targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator);
                      generator.emitGetByVal(temp.get(), rhs, propertyName.get());
-@@ -6265,12 +6328,21 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+@@ -6265,12 +6333,21 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
                      finishDirectBindingAssignment();
                  } else if (targetBaseAndPropertyName)
                      static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), temp.get());
@@ -535,7 +547,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
                  std::optional<BaseAndPropertyName> targetBaseAndPropertyName;
                  if (target.pattern->isAssignmentElementNode())
                      targetBaseAndPropertyName = static_cast<AssignmentElementNode*>(target.pattern)->emitNodesForDestructuring(generator, restElementBase.get(), restElementPropertyName.get());
-@@ -6288,6 +6360,10 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
+@@ -6288,6 +6365,10 @@ void ObjectPatternNode::bindValue(BytecodeGenerator& generator, RegisterID* rhs)
  
                  if (targetBaseAndPropertyName)
                      static_cast<AssignmentElementNode*>(target.pattern)->bindValueWithEmittedNodes(generator, targetBaseAndPropertyName.value(), newObject.get());
@@ -546,7 +558,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
                  else
                      target.pattern->bindValue(generator, newObject.get());
              }
-@@ -6344,7 +6420,16 @@ void BindingNode::finishDirectBindingAssignment(BytecodeGenerator& generator) co
+@@ -6344,7 +6425,16 @@ void BindingNode::finishDirectBindingAssignment(BytecodeGenerator& generator) co
          generator.liftTDZCheckIfPossible(var);
  }
  
@@ -563,7 +575,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
  {
      Variable var = generator.variable(m_boundProperty);
      bool isReadOnly = var.isReadOnly() && m_bindingContext != AssignmentContext::ConstDeclarationStatement && !isUsingOrAwaitUsingAssignmentContext(m_bindingContext);
-@@ -6365,7 +6450,11 @@ void BindingNode::bindValue(BytecodeGenerator& generator, RegisterID* value) con
+@@ -6365,7 +6455,11 @@ void BindingNode::bindValue(BytecodeGenerator& generator, RegisterID* value) con
      }
      if (generator.ecmaMode().isStrict())
          generator.emitExpressionInfo(divotEnd(), divotStart(), divotEnd());
@@ -575,7 +587,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
      generator.emitExpressionInfo(divotEnd(), divotStart(), divotEnd());
      if (m_bindingContext == AssignmentContext::AssignmentExpression)
          generator.emitTDZCheckIfNecessary(var, nullptr, scope.get());
-@@ -6481,7 +6570,16 @@ void AssignmentElementNode::collectBoundIdentifiers(Vector<UniquedStringImpl*, 8
+@@ -6481,7 +6575,16 @@ void AssignmentElementNode::collectBoundIdentifiers(Vector<UniquedStringImpl*, 8
  {
  }
  
@@ -592,7 +604,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..d0085bd0cf7b58d96ba173862b69e5d2
  {
      if (m_assignmentTarget->isResolveNode()) {
          ResolveNode* lhs = static_cast<ResolveNode*>(m_assignmentTarget);
-@@ -6500,7 +6598,11 @@ void AssignmentElementNode::bindValue(BytecodeGenerator& generator, RegisterID*
+@@ -6500,7 +6603,11 @@ void AssignmentElementNode::bindValue(BytecodeGenerator& generator, RegisterID*
          }
          if (generator.ecmaMode().isStrict())
              generator.emitExpressionInfo(divotEnd(), divotStart(), divotEnd());
