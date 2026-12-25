@@ -163,6 +163,14 @@ protected:
         if (laidOut)
             laidOut();
     }
+    // Qt scrolls to the selected tab while the bar is too short for its rows,
+    // and back when it has grown, without laying them out again (#1238).
+    void resizeEvent(QResizeEvent* event) override
+    {
+        QTabBar::resizeEvent(event);
+        if (laidOut)
+            laidOut();
+    }
     // Keep QTabBar's scrolling, keyboard navigation, drag and close buttons.
     // West stacks the tabs, but each label should read horizontally.
     void initStyleOption(QStyleOptionTab* option, int index) const override
