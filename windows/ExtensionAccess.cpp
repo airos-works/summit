@@ -52,6 +52,9 @@ void ExtensionAccess::ask(const json& fields)
         if (const auto known = fPrograms.find(extension); known != fPrograms.end())
             if (const auto file = known->second.find(permissions[1]); file != known->second.end() && file->second == permissions[2]) return answer(request, true);
 
+    // Not a question for something it cannot have.
+    if (!program && withoutWithheld(permissions).size() != permissions.size()) return answer(request, false);
+
     const auto name = extensionLine(ExtensionField(fields, "extension_name"));
     std::wstring title, text, accept;
     if (program) {
@@ -140,5 +143,23 @@ void ExtensionAccess::takeBack(const std::string& extension, const Item& item, s
     const auto changes = json { { item.kind == Item::Kind::Site ? "revoke" : "revokePermissions", json::array({ item.value }) } };
     fCall({ { "op", "setHostAccess" }, { "extension", extension }, { "changes", changes.dump() } },
         [done = std::move(done)](const json& reply) { done(ExtensionReplySucceeded(reply)); });
+}
+
+ExtensionPermissionState extensionPermissionState(const std::string& name)
+{
+    static const std::set<std::string> works {
+        "activeTab", "alarms", "bookmarks", "clipboardRead", "clipboardWrite", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
+        "declarativeNetRequestWithHostAccess", "fontSettings", "history", "idle", "menus", "nativeMessaging", "notifications", "offscreen", "privacy", "scripting", "search",
+        "storage", "tabs", "unlimitedStorage", "userScripts", "webNavigation", "webRequest", "webRequestAuthProvider", "webRequestBlocking"
+    };
+    static const std::set<std::string> withheld { "debugger", "desktopCapture", "geolocation", "proxy", "tabCapture" };
+    if (works.contains(name) || name.starts_with("data_collection:")) return ExtensionPermissionState::Works;
+    return withheld.contains(name) ? ExtensionPermissionState::Withheld : ExtensionPermissionState::Missing;
+}
+
+std::vector<std::string> withoutWithheld(std::vector<std::string> permissions)
+{
+    std::erase_if(permissions, [](const auto& name) { return extensionPermissionState(name) == ExtensionPermissionState::Withheld; });
+    return permissions;
 }
 }

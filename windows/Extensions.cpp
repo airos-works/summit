@@ -89,6 +89,7 @@ std::wstring permissionLabel(const std::string& permission)
         { "declarativeNetRequestFeedback", "See which requests matched the extension's rules" },
         { "declarativeNetRequestWithHostAccess", "Block or change requests to permitted sites" },
         { "offscreen", "Run a page in the background" },
+        { "sidePanel", "A panel beside the page" },
         { "unlimitedStorage", "Store data beyond the normal extension quota" },
         { "webNavigation", "Observe page navigation" },
         { "webRequestBlocking", "Block or modify requests to permitted sites" }
@@ -106,10 +107,10 @@ std::wstring access(const InstalledExtension& entry)
     else result += L"Local package without a verified store signature";
     result += L"\r\n\r\nPermissions\r\n";
     if (entry.permissions.empty()) result += L"No additional permissions\r\n";
-    for (const auto& permission : entry.permissions) {
-        result += permissionLabel(permission);
-        result += L"\r\n";
-    }
+    std::wstring missing;
+    for (const auto& permission : entry.permissions)
+        (extensionPermissionState(permission) == ExtensionPermissionState::Works ? result : missing) += permissionLabel(permission) + L"\r\n";
+    if (!missing.empty()) result += L"\r\nNot in Summit for Windows yet; what needs it will not work\r\n" + missing;
     result += L"\r\nSites it can read and change\r\n";
     if (entry.origins.empty()) result += L"No permanent site access requested\r\n";
     std::set<std::wstring> sites;
@@ -134,6 +135,11 @@ bool confirm(HWND owner, const ExtensionArchiveReview& review, const InstalledEx
         }
         prompt.details = summary + L"\r\n" + prompt.details;
     }
+    if (!review.unrecognized.empty()) {
+        prompt.details += L"\r\nUnknown to Summit; what needs it will not work\r\n";
+        for (const auto& permission : review.unrecognized) prompt.details += line(permission) + L"\r\n";
+    }
+    if (review.asksForFiles) prompt.details += L"\r\nIt also asks for the files of this computer. It does not get them.\r\n";
     if (review.restrictedCSP) prompt.details += L"\r\nSummit restricted this package's remote code policy.";
     return DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(reviewID), owner,
         [](HWND dialog, UINT msg, WPARAM w, LPARAM l) -> INT_PTR {
@@ -355,6 +361,7 @@ struct WinExtensions::Impl {
             [this, entry, done](const json& prepared) {
                 try {
                     auto snapshot = RestoreExtensionArchive(prepared, root, entry);
+                    snapshot.entry.permissions = withoutWithheld(std::move(snapshot.entry.permissions));
                     call(snapshot.LoadRequest("startup"), [this, entry, done](const json& reply) {
                         if (!ExtensionReplySucceeded(reply)) return done(ExtensionReplyError(reply));
                         ran(entry.identifier, true);
@@ -507,7 +514,8 @@ struct WinExtensions::Impl {
     void apply(ExtensionArchiveReview review, std::optional<ExtensionUpdateGrants> grants)
     {
         auto load = review.LoadRequest(grants ? "extensionUpdate" : "approved", grants ? &*grants : nullptr);
-        if (!grants) load["permissions"] = ExtensionStartupPermissions(review.entry.permissions); // without userScripts (#446)
+        // Without userScripts too, which has a switch of its own (#446).
+        load["permissions"] = withoutWithheld(grants ? grants->permissions : ExtensionStartupPermissions(review.entry.permissions));
         call(std::move(load), [this, entry = review.entry](const json& reply) {
             if (!ExtensionReplySucceeded(reply)) {
                 if (updating) return recover(*updating, ExtensionReplyError(reply));
@@ -549,15 +557,6 @@ struct WinExtensions::Impl {
                 entries, updating ? &*updating : nullptr);
             if (!storeIdentity.empty() && review.entry.identifier != storeIdentity)
                 throw std::runtime_error("The store sent a package of another extension.");
-            for (const auto& permission : review.entry.permissions) {
-                static const std::set<std::string> supported {
-                    "activeTab", "alarms", "bookmarks", "clipboardRead", "clipboardWrite", "contextMenus", "cookies", "declarativeNetRequest", "declarativeNetRequestFeedback",
-                    "declarativeNetRequestWithHostAccess", "fontSettings", "history", "idle", "menus", "nativeMessaging", "notifications", "offscreen", "privacy", "scripting", "search", "storage",
-                    "tabs", "unlimitedStorage", "userScripts", "webNavigation", "webRequest", "webRequestAuthProvider", "webRequestBlocking"
-                };
-                if (!supported.contains(permission) && !permission.starts_with("data_collection:"))
-                    throw std::runtime_error("This extension needs something that Summit for Windows does not have yet (" + permission + "). It was not installed.");
-            }
         } catch (const std::exception& problem) {
             discard(prepared);
             return fail(problem.what());

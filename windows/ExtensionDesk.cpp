@@ -1,11 +1,14 @@
 #include "ExtensionDesk.h"
 #include "ExtensionAccess.h"
 #include "core/ExtensionArchiveInstall.h"
-#include <set>
+#include <algorithm>
+#include <dwrite.h>
+#include <wrl/client.h>
 #include <wtsapi32.h>
 
 namespace summit::win {
 using json = nlohmann::json;
+using Microsoft::WRL::ComPtr;
 namespace {
 ExtensionDesk* desk = nullptr;
 
@@ -100,20 +103,44 @@ void ExtensionDesk::tick(HWND, UINT, UINT_PTR, DWORD)
     desk->fCall({ { "op", "userActivity" } }, {});
 }
 
+// Families as the engine knows them, by DirectWrite: the identifier is the
+// English name, which pages can always use, the shown name the one in the
+// user's language. Each once, in the order of the shown names.
 std::string ExtensionDesk::fonts()
 {
-    std::set<std::wstring> names;
-    LOGFONTW any {};
-    any.lfCharSet = DEFAULT_CHARSET;
-    const auto screen = GetDC(nullptr);
-    EnumFontFamiliesExW(screen, &any, [](const LOGFONTW* font, const TEXTMETRICW*, DWORD, LPARAM to) {
-        // "@": the same font for vertical text.
-        if (*font->lfFaceName && *font->lfFaceName != L'@') reinterpret_cast<std::set<std::wstring>*>(to)->insert(font->lfFaceName);
-        return 1;
-    }, reinterpret_cast<LPARAM>(&names), 0);
-    ReleaseDC(nullptr, screen);
+    ComPtr<IDWriteFactory> factory;
+    ComPtr<IDWriteFontCollection> fonts;
     auto list = json::array();
-    for (const auto& name : names) list.push_back({ { "fontId", utf8(name) }, { "displayName", utf8(name) } });
-    return list.dump();
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(factory.GetAddressOf())))
+        || FAILED(factory->GetSystemFontCollection(&fonts))) return list.dump(-1, ' ', false, json::error_handler_t::replace);
+    wchar_t language[LOCALE_NAME_MAX_LENGTH] {};
+    GetUserDefaultLocaleName(language, LOCALE_NAME_MAX_LENGTH);
+    auto name = [](IDWriteLocalizedStrings* names, const wchar_t* locale) {
+        UINT32 index = 0, length = 0;
+        BOOL found = FALSE;
+        if (FAILED(names->FindLocaleName(locale, &index, &found)) || !found) index = 0;
+        if (FAILED(names->GetStringLength(index, &length))) return std::wstring();
+        std::wstring text(length + 1, L'\0');
+        if (FAILED(names->GetString(index, text.data(), length + 1))) return std::wstring();
+        text.resize(length);
+        return text;
+    };
+    std::map<std::wstring, std::wstring> shown; // by identifier
+    for (UINT32 i = 0, count = fonts->GetFontFamilyCount(); i < count; ++i) {
+        ComPtr<IDWriteFontFamily> family;
+        ComPtr<IDWriteLocalizedStrings> names;
+        if (FAILED(fonts->GetFontFamily(i, &family)) || FAILED(family->GetFamilyNames(&names)) || !names->GetCount()) continue;
+        const auto id = name(names.Get(), L"en-us");
+        UINT32 index = 0;
+        BOOL own = FALSE;
+        const bool translated = SUCCEEDED(names->FindLocaleName(language, &index, &own)) && own;
+        if (!id.empty()) shown.emplace(id, translated ? name(names.Get(), language) : id);
+    }
+    std::vector<std::pair<std::wstring, std::wstring>> sorted(shown.begin(), shown.end());
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE, a.second.c_str(), -1, b.second.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+    });
+    for (const auto& [id, label] : sorted) list.push_back({ { "fontId", utf8(id) }, { "displayName", utf8(label) } });
+    return list.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 }

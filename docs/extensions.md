@@ -603,7 +603,11 @@ and the [reading light test](windows.md#testing-extensions).
   `fontSettings`, `history`, `idle`, `nativeMessaging`, `notifications`, `offscreen`,
   `privacy`, `scripting`, `search`, `storage`, `tabs`, `unlimitedStorage`,
   `userScripts`, `webNavigation`, `webRequest`, `webRequestAuthProvider` and
-  `webRequestBlocking`. It also displays Firefox data collection
+  `webRequestBlocking`. An extension that asks for others is installed too: the
+  review and **Package and access** name what Summit for Windows does not have
+  yet, and calls that need it are answered with an error. `debugger`, `proxy`,
+  `geolocation`, `tabCapture` and `desktopCapture` are not given to it at all
+  (`extensionPermissionState()`), nor are local files. It also displays Firefox data collection
   declarations. It rejects other required permissions before installation.
   Permission approval alone doesn't implement every method in a namespace.
 * The offer on a store's page is `core/StoreOffer` in a script world of its

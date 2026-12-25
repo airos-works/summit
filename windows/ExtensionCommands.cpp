@@ -23,7 +23,7 @@ enum : int {
     OpenTab = 1, CloseTabs, ActivateTab, NavigateTab, ReloadTab, GoBack, GoForward, OpenWindow, CloseWindow,
     FocusWindow, SetWindowState, MoveTab, SetZoom, SetPinned, SetWindowFrame, History, BookmarksCommand, Search,
     BrowsingData, Sessions, DiscardTab, SetReader, DetectLanguage, Sidebar, DownloadsUI, DevTools, TabGroups, Favicon,
-    Management, Tabs, ExtensionUI
+    Management, Tabs, ExtensionUI, Namespace
 };
 
 // A field is a list of values.
@@ -353,11 +353,14 @@ void ExtensionCommands::data(int command, const json& fields)
             showPreferences("shortcuts", "shortcuts-extensions");
             return respond(id, "B_OK", {}, {}, "null");
         }
-        if (method == "fontSettings.getFontList") return respond(id, "B_OK", {}, {}, ExtensionDesk::fonts());
         if (method.starts_with("omnibox.")) return respond(id, "B_OK", {}, {}, "null");
-        [[fallthrough]];
-    default: return respond(id, "B_NOT_SUPPORTED", {}, "This command is unavailable on Windows.");
+        break;
+    case Sidebar: return respond(id, "B_NOT_SUPPORTED", {}, "This browser has no side panel for extensions.");
+    case Namespace:
+        if (ExtensionField(fields, "namespace") == "fontSettings" && method == "getFontList") return respond(id, "B_OK", {}, {}, ExtensionDesk::fonts());
+        break;
     }
+    respond(id, "B_NOT_SUPPORTED", {}, "This command is unavailable on Windows.");
 }
 
 void ExtensionCommands::historyVisited(const std::string& url)

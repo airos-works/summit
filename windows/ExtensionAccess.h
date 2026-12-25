@@ -50,4 +50,10 @@ private:
 std::wstring extensionLine(const std::string&);
 std::wstring extensionSite(const std::string& pattern);
 std::wstring extensionPermission(const std::string& name);
+// Whether Summit for Windows has what a permission stands for. Missing: the
+// extension runs, and what it asks for with it is answered with an error.
+// Withheld: it is not given, as the engine would do it without asking anybody.
+enum class ExtensionPermissionState { Works, Missing, Withheld };
+ExtensionPermissionState extensionPermissionState(const std::string& name);
+std::vector<std::string> withoutWithheld(std::vector<std::string> permissions);
 }

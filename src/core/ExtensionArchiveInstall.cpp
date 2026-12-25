@@ -129,17 +129,20 @@ ExtensionArchiveReview ReviewExtensionArchive(const json& prepared, const std::f
         throw std::runtime_error("This package has no verified Chrome Web Store or Mozilla signature. "
             "Only use Developer mode for local packages you trust.");
 
-    // The engine omits unrecognized permission names. Do not present
-    // an incomplete permission review.
+    // The engine omits unrecognized permission names. The review names them:
+    // the extension runs without what they stand for, as in other browsers.
     entry.permissions = values(prepared, "permission");
     for (const auto& permission : values(manifest, "permissions")) {
         if (!sitePattern(permission)
             && std::find(entry.permissions.begin(), entry.permissions.end(), permission) == entry.permissions.end())
-            throw std::runtime_error("Unrecognized required permission: " + permission);
+            result.unrecognized.push_back(permission);
     }
     for (auto& origin : values(prepared, "origin")) {
-        if (origin.rfind("file:", 0) == 0)
-            throw std::runtime_error("This extension requests local file access, which is unavailable.");
+        // Never given; the review says so.
+        if (origin.rfind("file:", 0) == 0) {
+            result.asksForFiles = true;
+            continue;
+        }
         entry.origins.push_back(std::move(origin));
     }
     result.restrictedCSP = ExtensionField(prepared, "csp_restricted") == "1";

@@ -15,6 +15,10 @@ struct ExtensionArchiveReview {
     InstalledExtension entry;
     std::string token;
     bool restrictedCSP = false;
+    // Permissions the engine does not know, and access to local files, which
+    // it does not get.
+    std::vector<std::string> unrecognized;
+    bool asksForFiles = false;
     // Returned by the engine for a particular, retained snapshot. Neither
     // this token nor any runtime grants are stored in the package catalog.
     nlohmann::json LoadRequest(const char* purpose, const ExtensionUpdateGrants* update = nullptr) const;
