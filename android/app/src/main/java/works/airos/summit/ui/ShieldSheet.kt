@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -90,8 +89,8 @@ fun ShieldSheet(browser: Browser, tab: Tab, onDismiss: () -> Unit, onSettings: (
     }
   }
 
-  ActionSheet(onDismiss) {
-    Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
+  BottomSheet(onDismiss) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
       Text(site.ifEmpty { "This page" }, style = MaterialTheme.typography.titleMedium)
       Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Shields for this site", modifier = Modifier.weight(1f).padding(end = 12.dp))

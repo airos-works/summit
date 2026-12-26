@@ -106,12 +106,13 @@ internal fun MainMenu(
     }
     return
   }
-  BackHandler(enabled = page != MenuPage.Main) { page = MenuPage.Main }
   fun run(action: () -> Unit): () -> Unit = {
     onDismiss()
     action()
   }
   MenuSheet(onDismiss, top) {
+    // Inside: a sheet has a window and a back gesture of its own.
+    BackHandler(enabled = page != MenuPage.Main) { page = MenuPage.Main }
     if (page == MenuPage.Media) {
       MediaControls(browser, tab, onBack = { page = MenuPage.Main }, onDismiss = onDismiss)
       return@MenuSheet
@@ -290,35 +291,28 @@ private fun cardColor(): Color {
 private fun MenuSheet(onDismiss: () -> Unit, top: Boolean, content: @Composable ColumnScope.() -> Unit) {
   val scheme = MaterialTheme.colorScheme
   val sheetColor = if (scheme.surface.luminance() < 0.5f) scheme.surfaceContainerLow else scheme.surfaceContainer
+  val cards: @Composable (Modifier) -> Unit = { modifier ->
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+  }
+  if (!top) {
+    BottomSheet(onDismiss, sheetColor) { cards(Modifier) }
+    return
+  }
   Box(
     Modifier.fillMaxSize().background(scheme.scrim.copy(alpha = 0.32f))
       .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-      .statusBarsPadding().then(if (top) Modifier.navigationBarsPadding() else Modifier)
-      .padding(top = if (top) 56.dp else 24.dp),
-    contentAlignment = if (top) Alignment.TopEnd else Alignment.BottomCenter,
+      .statusBarsPadding().navigationBarsPadding().padding(top = 56.dp),
+    contentAlignment = Alignment.TopEnd,
   ) {
     Surface(
-      shape = if (top) RoundedCornerShape(20.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+      shape = RoundedCornerShape(20.dp),
       color = sheetColor,
       tonalElevation = 3.dp,
-      shadowElevation = if (top) 8.dp else 0.dp,
-      modifier = Modifier.widthIn(max = if (top) 380.dp else 560.dp).fillMaxWidth().panelEntrance()
-        .then(if (top) Modifier.padding(end = 8.dp, bottom = 8.dp) else Modifier)
+      shadowElevation = 8.dp,
+      modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth().panelEntrance().padding(end = 8.dp, bottom = 8.dp)
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
-    ) {
-      Column(
-        Modifier.then(if (top) Modifier else Modifier.navigationBarsPadding()).verticalScroll(rememberScrollState())
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (!top) {
-          Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(width = 32.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(scheme.onSurfaceVariant.copy(alpha = 0.4f)))
-          }
-        }
-        content()
-      }
-    }
+    ) { cards(Modifier.padding(top = 10.dp)) }
   }
 }
 

@@ -4,7 +4,6 @@ import android.content.Intent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -1406,22 +1405,6 @@ private fun TabStrip(browser: Browser) {
             TabMenuItems(browser, tab, dismiss = { menu = false }, onOpen = { browser.select(tab) })
           }
         }
-      }
-    }
-  }
-}
-
-@Composable
-fun ActionSheet(onDismiss: () -> Unit, contentModifier: Modifier = Modifier, content: @Composable () -> Unit) {
-  Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f)).clickable(onClick = onDismiss),
-    contentAlignment = Alignment.BottomCenter) {
-    AnimatedVisibility(visible = true) {
-      Surface(
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        tonalElevation = 3.dp,
-        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().clickable(enabled = false) {},
-      ) {
-        Column(Modifier.navigationBarsPadding().then(contentModifier).padding(vertical = 8.dp)) { content() }
       }
     }
   }

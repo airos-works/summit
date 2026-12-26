@@ -1,25 +1,36 @@
 package works.airos.summit.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +62,35 @@ internal fun Modifier.panelEntrance(destination: Any = Unit): Modifier {
   return graphicsLayer {
     alpha = progress.value
     translationY = (1f - progress.value) * 12.dp.toPx()
+  }
+}
+
+/** No movement, for "Reduce motion". */
+private object NoMotion : MotionScheme {
+  override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
+  override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = snap()
+  override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = snap()
+  override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = snap()
+  override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = snap()
+  override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = snap()
+}
+
+/**
+ * Material's sheet from the bottom edge: it can be dragged down, and Android shows its closing while the back gesture goes
+ * on. A strip of the page stays above a long one, to tap on and to see that it is a sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BottomSheet(onDismiss: () -> Unit, color: Color = BottomSheetDefaults.ContainerColor, content: @Composable ColumnScope.() -> Unit) {
+  val still = remember { SummitCore.flag("reduceMotion") }
+  MaterialTheme(motionScheme = if (still) NoMotion else MaterialTheme.motionScheme) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+      sheetMaxWidth = 560.dp, containerColor = color, dragHandle = {
+        // Material's own takes 48 dp, and the menu's last item would be out of sight.
+        Box(Modifier.padding(vertical = 10.dp).size(width = 32.dp, height = 4.dp)
+          .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f), RoundedCornerShape(2.dp)))
+      },
+      modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(top = 24.dp), content = content)
   }
 }
 
