@@ -211,8 +211,12 @@ the strip is `src/core/TabStrip`.
   its sidebar a gradient of up to three colors, with an angle, a strength and a grain; the dialog shows it in light and
   in dark. A rule for links can name a space, a live folder can belong to one, and the MCP server's `tabs` says each
   tab's `space`, whether it is `in_strip`, and the window's `spaces`.
-* **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
-  icons only.
+* Horizontal tabs share the title bar (#1267). Drag a free part of the strip to move the
+  window or double-click it to maximize or restore. On Windows 11, hover over Maximize
+  for Snap layouts. [Caption.ps1](../tests/windows/Caption.ps1) checks the three buttons
+  via UI Automation in a restored window.
+* **Vertical tabs** keeps a separate title bar and puts the tabs in a sidebar. Drag its edge
+  to change the width, or below the smallest width for icons only.
 * **The address field in the sidebar** (#1036, `windows/AddressInside.cpp`; Settings → Tabs, **Show the address field in
   the sidebar**, off at first, `addressInSidebar` in the profile): with vertical tabs that show their titles, the sidebar
   begins with Back, Forward, Reload and the Summit menu, and the address field below them. The page has the window's

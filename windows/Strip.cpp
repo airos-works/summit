@@ -52,6 +52,8 @@ void Window::setVertical(bool on)
         window->stripScroll = 0;
         window->revealSelected = true;
         window->showBars();
+        if (!window->compact && !window->fullscreen)
+            SetWindowPos(window->hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         window->layout();
         window->invalidate();
     }
@@ -624,7 +626,7 @@ bool Window::stripMouse(UINT msg, POINT point)
     }
     const auto* item = stripHit(point);
     if (!item) {
-        // The empty part: a double click opens a tab, a right click its menu.
+        // In the sidebar a double click opens a tab. The caption handles its own clicks.
         const bool empty = PtInRect(&stripRect, point) || (PtInRect(&sideRect, point) && !hit(point))
             || (!vertical() && point.y < stripRect.bottom && point.y >= 0 && !hit(point) && !fullscreen);
         if (!empty) return false;

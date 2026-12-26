@@ -872,6 +872,9 @@ void Window::command(unsigned id)
                 + wide(SUMMIT_COMMIT).substr(0, 12) + L"\n\nsummitbrowser.works", L"About Summit", MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONINFORMATION,
                 L"Check for &updates", L"Close") == IDOK) command(CheckUpdates);
         break;
+    case MinimizeFrame: PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0); break;
+    case ZoomFrame: PostMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0); break;
+    case CloseFrame:
     case Exit: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
     case StopCapture:
         if (tab()) tab()->stopCapture();
@@ -1153,6 +1156,70 @@ LRESULT CALLBACK Window::proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l)
 LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
 {
     switch (msg) {
+    case WM_NCCALCSIZE:
+        if (tabsInCaption()) {
+            // Both forms start with the proposed window RECT. Keep the
+            // system borders, including the part beyond the work area when
+            // maximized, and reclaim just the title for the strip.
+            auto& rect = *reinterpret_cast<RECT*>(l);
+            const auto frame = rect;
+            DefWindowProcW(hwnd, msg, w, l);
+            rect.top = frame.top + (IsZoomed(hwnd) ? rect.left - frame.left : 0);
+            return 0;
+        }
+        break;
+    case WM_NCHITTEST:
+        if (tabsInCaption()) {
+            POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
+            ScreenToClient(hwnd, &point);
+            RECT client {};
+            GetClientRect(hwnd, &client);
+            if (!PtInRect(&client, point)) break;
+            if (!IsZoomed(hwnd) && point.y < px(4)) {
+                if (point.x < px(8)) return HTTOPLEFT;
+                if (point.x >= client.right - px(8)) return HTTOPRIGHT;
+                return HTTOP;
+            }
+            if (point.y < stripRect.bottom) {
+                auto button = hit(point);
+                // Windows 11 uses HTMAXBUTTON for the Snap layouts flyout.
+                if (button == ZoomFrame) return HTMAXBUTTON;
+                if (button == CloseFrame) return HTCLOSE;
+                if (button == MinimizeFrame) return HTMINBUTTON;
+                if (!button && !stripHit(point)) return HTCAPTION;
+            }
+            return HTCLIENT;
+        }
+        break;
+    case WM_NCRBUTTONUP:
+        if (tabsInCaption() && w == HTCAPTION) {
+            stripMenu({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
+            return 0;
+        }
+        break;
+    case WM_NCMOUSEMOVE:
+    case WM_NCMOUSELEAVE:
+        if (tabsInCaption()) {
+            unsigned over = msg == WM_NCMOUSELEAVE ? 0 : w == HTMAXBUTTON ? ZoomFrame : w == HTMINBUTTON ? MinimizeFrame : w == HTCLOSE ? CloseFrame : 0;
+            if (over != hover) {
+                hover = over;
+                invalidateBars();
+            }
+            if (over) {
+                TRACKMOUSEEVENT track { sizeof(track), TME_LEAVE | TME_NONCLIENT, hwnd };
+                TrackMouseEvent(&track);
+            }
+        }
+        break;
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDBLCLK:
+        if (tabsInCaption() && (w == HTMAXBUTTON || w == HTMINBUTTON || w == HTCLOSE)) {
+            captionPressed = true;
+            heldButton = w == HTMAXBUTTON ? ZoomFrame : w == HTMINBUTTON ? MinimizeFrame : CloseFrame;
+            SetCapture(hwnd);
+            return 0;
+        }
+        break;
     case WM_CREATE:
         dpi = GetDpiForWindow(hwnd);
         controls();
@@ -1312,6 +1379,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (std::exchange(focusKey, 0)) invalidate();
         break;
     case WM_CAPTURECHANGED:
+        if (captionPressed) {
+            captionPressed = false;
+            heldButton = 0;
+            invalidateBars();
+        }
         if (reinterpret_cast<HWND>(l) != hwnd && (drag.key || drag.resizing)) endDrag(false);
         if (reinterpret_cast<HWND>(l) != hwnd) endSplitter();
         if (reinterpret_cast<HWND>(l) != hwnd) endBarDrag();
@@ -1400,6 +1472,11 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         command(GET_XBUTTON_WPARAM(w) == XBUTTON1 ? Back : Forward);
         return TRUE;
     case WM_MOUSEMOVE: {
+        if (captionPressed) {
+            hover = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) }) == heldButton ? heldButton : 0;
+            invalidateBars();
+            return 0;
+        }
         if (splitMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (barMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) {
@@ -1441,6 +1518,12 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case WM_RBUTTONUP: {
         POINT point { GET_X_LPARAM(l), GET_Y_LPARAM(l) };
         KillTimer(hwnd, holdTimer);
+        if (msg == WM_LBUTTONUP && captionPressed) {
+            const auto pressed = heldButton;
+            ReleaseCapture();
+            if (hit(point) == pressed) command(pressed);
+            return 0;
+        }
         if (msg == WM_LBUTTONUP && splitMouse(msg, point)) return 0;
         if (barMouse(msg, point)) return 0;
         if (stripMouse(msg, point)) return 0;
@@ -1461,6 +1544,9 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         // The list of pages was shown for this press.
         invalidateBars();
         if (const auto held = std::exchange(heldButton, 0); msg == WM_LBUTTONUP && (id == Back || id == Forward) && held != id) return 0;
+        // Caption commands require a press on the same button. A client
+        // drag ending over Close must never close the window.
+        if (id == CloseFrame || id == ZoomFrame || id == MinimizeFrame) return 0;
         if (msg == WM_LBUTTONUP && id) command(commandOf(id));
         else if (id == ReaderView) {
             ClientToScreen(hwnd, &point);

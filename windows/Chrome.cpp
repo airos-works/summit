@@ -150,6 +150,10 @@ void Window::layout()
     // The address field and its buttons, and where the tabs begin below them.
     const int head = inside && column ? layoutInside(button) : sideRect.top;
     if (inside && !column) addressRect = { -px(230), 0, -px(10), px(36) }, addressEnd = addressRect.right - px(12);
+    // Leave a draggable gap even if the tabs overflow. Keep all three
+    // caption buttons in the same UI Automation tree as the other buttons.
+    const int captionWidth = px(46);
+    const int endOfTabs = tabsInCaption() ? width - 3 * captionWidth - px(20) : width;
     // Tor windows show tor's state beside the tabs (#609).
     if (side && column) {
         const bool narrow = app.profile.verticalTabsCollapsed;
@@ -183,13 +187,13 @@ void Window::layout()
         if (liveList) liveList->place({});
         layoutStrip();
     } else {
-        stripRect = { px(9), top + px(5), std::max(px(60), width - px(88) - (tor ? px(120) : 0)), top + px(38) };
+        stripRect = { px(9), top + px(5), std::max(px(60), endOfTabs - px(88) - (tor ? px(120) : 0)), top + px(38) };
         layoutStrip();
         button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), top + px(4), L"\uE710", tipFor(L"New tab", "new-tab"));
-        button(TabList, width - px(40), top + px(4), L"\uE70D", L"All tabs");
+        button(TabList, endOfTabs - px(40), top + px(4), L"\uE70D", L"All tabs");
     }
     if (tor && !inside) {
-        RECT area { width - px(162), top + px(8), width - px(46), top + px(32) };
+        RECT area { endOfTabs - px(162), top + px(8), endOfTabs - px(46), top + px(32) };
         // Without the tab row it is left of the toolbar's last buttons.
         if (side) area = { width - px(205), top + px(13), width - px(89), top + px(37) };
         buttons.push_back({ TorMenu, area, L"", L"Tor connection" });
@@ -255,6 +259,16 @@ void Window::layout()
         button(FindPrev, width - px(112), barsTop + row + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
         button(FindNext, width - px(78), barsTop + row + px(52), L"\uE70D", L"Next match (Enter)");
         button(EndFind, width - px(44), barsTop + row + px(52), L"\uE711", L"Close find (Esc)");
+    }
+    if (tabsInCaption()) {
+        auto caption = [&](unsigned id, int fromRight, const wchar_t* glyph, const wchar_t* name) {
+            int x = width - fromRight * captionWidth;
+            buttons.push_back({ id, { x, top, x + captionWidth, top + px(38) }, glyph, name });
+        };
+        caption(MinimizeFrame, 3, L"\uE921", L"Minimize");
+        if (IsZoomed(hwnd)) caption(ZoomFrame, 2, L"\uE923", L"Restore");
+        else caption(ZoomFrame, 2, L"\uE922", L"Maximize");
+        caption(CloseFrame, 1, L"\uE8BB", L"Close window");
     }
     if (noticed && tab() && tab()->captureKinds())
         button(StopCapture, width - px(42), noticeRect.top + px(2), L"\uE71A", L"Stop");
@@ -805,6 +819,16 @@ void Window::paint(HDC target, RECT dirty)
                 const bool main = b.id == NoticeButton && noticeButtons.size() > 1;
                 fill(b.rect, main ? hover == b.id ? mix(accent, ink, 20) : accent : mix(strip, ink, hover == b.id ? 22 : 12), 5);
                 text(b.rect, smallFont, main ? inkOn(accent) : ink, b.help);
+                continue;
+            }
+            if (b.id == MinimizeFrame || b.id == ZoomFrame || b.id == CloseFrame) {
+                auto foreground = ink;
+                if (hover == b.id) {
+                    fill(b.rect, highContrast ? GetSysColor(COLOR_HIGHLIGHT) : b.id == CloseFrame ? RGB(196, 43, 28) : over);
+                    if (highContrast) foreground = GetSysColor(COLOR_HIGHLIGHTTEXT);
+                    else if (b.id == CloseFrame) foreground = RGB(255, 255, 255);
+                }
+                text(b.rect, tinyIcons, foreground, glyph);
                 continue;
             }
             if (b.id == SiteInfo) {

@@ -103,6 +103,7 @@ enum Command : unsigned {
     CheckUpdates, Inspect, About, Exit, DefaultBrowser, RefreshFromOrigin,
     AddressField, FindField, TabList, CloudSync, SavedSignIns, OwnConnections, ExtensionMenu, ManageExtensions,
     DismissNotice, StopCapture, ForgetCapture, TorWindow, TorMenu, TorNewCircuits, TorEndSession,
+    MinimizeFrame, ZoomFrame, CloseFrame,
     // Tabs (Tabs.cpp, Strip.cpp; #743).
     UndoTabs = 180, RedoTabs, ScrollTop, ScrollBottom, CopyAddress, CopyCleanLink, CopyMarkdown, EmailPage, Preferences, AddEngine,
     SplitView = 220, NextPane, PreviousPane, ReaderView, ReaderAlways, PopVideo, MediaMenu, TranslateMenu, TranslatePage, TranslateText, RenameTab, TabIcon, TidyTabs, MuteSite, MergeWindows, TabToNewWindow, JumpToSelection, FindSelection,
@@ -1046,6 +1047,8 @@ struct Window {
 
     // Strip.cpp
     bool vertical() const;
+    bool tabsInCaption() const { return !fullscreen && !compact && !vertical(); }
+    bool captionPressed = false;
     std::wstring groupText(const TabStrip::Group&) const;
     int sideWidth() const;
     void layoutStrip();
