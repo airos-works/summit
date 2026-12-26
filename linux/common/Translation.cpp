@@ -12,6 +12,7 @@
 #include "core/PageLanguage.h"
 #include "core/Profile.h"
 #include "core/ExtensionPrivacy.h"
+#include "core/ScriptTask.h"
 #include "core/TranslationModels.h"
 
 #include <curl/curl.h>
@@ -437,18 +438,19 @@ void Translation::script(Tab& tab, const char* action, const std::string& expres
         return;
     state.request = ++fNextRequest;
     state.action = action;
-    const auto source = (library ? DocumentScript() + "\n" : std::string()) + "JSON.stringify(" + expression + ")";
+    // It changes the page's text: in a task of its own.
+    const auto source = summit::ScriptInOwnTask(library ? DocumentScript() : std::string(), "JSON.stringify(" + expression + ")");
     struct Context {
         std::weak_ptr<bool> alive;
         Translation* translation;
         uint64_t tab, generation, request;
     };
     auto* context = new Context { fAlive, this, tab.id(), state.generation, state.request };
-    webkit_web_view_evaluate_javascript(tab.view(), source.c_str(), source.size(), HeldWorld(kWorld), nullptr, nullptr,
+    webkit_web_view_call_async_javascript_function(tab.view(), source.c_str(), source.size(), nullptr, HeldWorld(kWorld), nullptr, nullptr,
         [](GObject* object, GAsyncResult* result, gpointer data) {
             std::unique_ptr<Context> context(static_cast<Context*>(data));
             g_autoptr(GError) error = nullptr;
-            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+            g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, &error);
             auto alive = context->alive.lock();
             if (!alive || !*alive)
                 return;

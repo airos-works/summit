@@ -1,4 +1,5 @@
 #include "core/Profile.h"
+#include "core/ScriptTask.h"
 #include "core/TranslationModels.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -139,5 +140,12 @@ int main(int argc, char** argv)
     check(TranslationRuleText({Rule::Kind::Always, "de"}) == "Always translate German"
         && TranslationRuleText({Rule::Kind::NeverSite, "example.com"}) == "Never translate pages of example.com", "a rule's text");
     check(RemoveTranslationRule(preferences, {Rule::Kind::Never, "de"}) && !RemoveTranslationRule(preferences, {Rule::Kind::Never, "de"}), "a rule removed");
+
+    // The page's script: its statements and its expression run once the
+    // message has come, not in the call that brings them.
+    const auto script = ScriptInOwnTask("prepare(); // a comment", "answer()");
+    const auto task = script.find("onmessage = () => {"), end = script.find("postMessage(");
+    check(script.starts_with("return await ") && task < script.find("prepare();") && script.find("prepare();") < script.find("\ndone(answer()")
+        && script.find("failed(error)") < end && end != std::string::npos, "a script in a task of its own");
     std::cout << checks << " translation model checks passed\n";
 }

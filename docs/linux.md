@@ -2187,6 +2187,8 @@ Pages are translated on the computer (#334), with air/OS's translator
   (`DecideTranslation`: never for the site, never or always for the language,
   whether to offer at all). *Translate Page…* (GNOME menu, KDE Tools) asks
   whatever the rules say, or says why it cannot.
+- Every call of `document.js` runs in a task of its own, which a message
+  brings about (`src/core/ScriptTask.h`); its value comes back as a promise.
 - **Translation rules** and **Language packs** (#952, Preferences › Browsing ›
   Translation; `linux/gnome/LanguagePreferences.cpp`,
   `linux/kde/LanguagePreferences.cpp`): the rules in a list, to add and to
