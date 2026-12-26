@@ -320,6 +320,7 @@ public:
         // As the browser's own clearing: also from the profile's backup copies.
         auto removal = Browser::historyRemoval(0);
         removal(fBrowser.profile());
+        fBrowser.clearOwnHistories(0, INT64_MAX);
         fBrowser.clearTabLists();
         fBrowser.dropTabChanges();
         fBrowser.sinceLastVisit().forgetAll();
@@ -3917,11 +3918,14 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
                                 : summit::ExtensionHistoryCommand(store, "deleteAll", "{}");
         for (auto& [kind, info] : answer.historyEvents)
             call({ { "op", "historyChanged" }, { "event", kind }, { "json", info } });
+        // The containers' own too, which no extension sees (deleteAll had them).
+        if (since > 0)
+            fBrowser.clearOwnHistories(static_cast<int64_t>(since / 1000), INT64_MAX);
     }
     if (downloads)
         fBrowser.downloads().clear();
     if (formData)
-        fBrowser.autoFill().formHistory().Clear(static_cast<int64_t>(since / 1000));
+        fBrowser.clearFormHistory(static_cast<int64_t>(since / 1000));
     // Since Last Visit's pages are the sites' data, as their cookies are.
     if (types & WEBKIT_WEBSITE_DATA_COOKIES)
         fBrowser.sinceLastVisit().forgetSiteData(hosts, filtered ? 0 : static_cast<int64_t>(since / 1000), hosts.empty() ? excluded : std::vector<std::string>());

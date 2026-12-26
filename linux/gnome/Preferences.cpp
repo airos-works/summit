@@ -2,6 +2,7 @@
 // protections (#483), saved site permissions (#485), the proxy (#484),
 // update checks (#481) and Clear History and Website Data.
 #include "Preferences.h"
+#include "Announce.h"
 #include "ConfirmLoss.h"
 #include "EntryProblem.h"
 
@@ -1196,14 +1197,14 @@ void AddAutoFillGroup(AdwPreferencesPage* page)
         &Profile::shiftContextMenu);
     auto* clear = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(clear), "Form history");
-    const auto count = Browser::shared().autoFill().formHistory().Count();
+    const auto count = Browser::shared().formHistoryCount();
     adw_action_row_set_subtitle(ADW_ACTION_ROW(clear), (std::to_string(count) + (count == 1 ? " value" : " values")).c_str());
     auto* clearButton = gtk_button_new_with_label("Clear");
     gtk_widget_set_valign(clearButton, GTK_ALIGN_CENTER);
     gtk_widget_set_sensitive(clearButton, count > 0);
     g_signal_connect(clearButton, "clicked", G_CALLBACK(+[](GtkButton* button, AdwActionRow* row) {
         ConfirmLoss(GTK_WIDGET(button), "Clear form history?", "Summit forgets everything you typed into forms.", "_Clear", [button, row] {
-            Browser::shared().autoFill().formHistory().Clear(0);
+            Browser::shared().clearFormHistory();
             adw_action_row_set_subtitle(row, "0 values");
             gtk_widget_set_sensitive(GTK_WIDGET(button), FALSE);
         });
@@ -1939,6 +1940,8 @@ void AddUpdateCheckRow(AdwPreferencesGroup* group)
         &Profile::askAfterCrash);
 }
 
+using ClearHistoryChoices = decltype(Browser::shared().clearHistoryChoices());
+
 void ShowClearDataDialog(GtkWidget* parent)
 {
     auto* dialog = adw_alert_dialog_new("Clear History and Website Data",
@@ -1971,6 +1974,22 @@ void ShowClearDataDialog(GtkWidget* parent)
         gtk_box_append(GTK_BOX(box), synced);
         gtk_accessible_update_relation(GTK_ACCESSIBLE(history), GTK_ACCESSIBLE_RELATION_DESCRIBED_BY, synced, nullptr, -1);
     }
+    // With containers that have their own (#1318).
+    if (const auto which = Browser::shared().clearHistoryChoices(); !which.empty()) {
+        std::vector<const char*> names;
+        for (const auto& [container, name] : which)
+            names.push_back(name.c_str());
+        names.push_back(nullptr);
+        auto* of = gtk_drop_down_new_from_strings(names.data());
+        gtk_widget_set_margin_start(of, 24);
+        NameField(of, "Which history");
+        gtk_box_append(GTK_BOX(box), of);
+        g_object_bind_property(history, "active", of, "sensitive", G_BINDING_SYNC_CREATE);
+        g_object_set_data(G_OBJECT(dialog), "summit-history-of", of);
+        // As they are listed: one can be gone by the time of the answer.
+        g_object_set_data_full(G_OBJECT(of), "summit-containers", new auto(which),
+            [](gpointer which) { delete static_cast<ClearHistoryChoices*>(which); });
+    }
     auto* cookies = check("Cookies and website data (signs you out)", true);
     auto* usedBefore = check(summit::desktop::kClearUsedBeforeLabel, false);
     gtk_widget_set_margin_start(usedBefore, 24);
@@ -2001,6 +2020,11 @@ void ShowClearDataDialog(GtkWidget* parent)
         };
         Browser::ClearChoices choices;
         choices.history = active("summit-history");
+        if (auto* of = static_cast<GtkDropDown*>(g_object_get_data(G_OBJECT(dialog), "summit-history-of"))) {
+            const auto& which = *static_cast<ClearHistoryChoices*>(g_object_get_data(G_OBJECT(of), "summit-containers"));
+            if (const guint selected = gtk_drop_down_get_selected(of); selected < which.size())
+                choices.historyOf = which[selected].first;
+        }
         choices.cookies = active("summit-cookies");
         choices.cache = active("summit-cache");
         choices.usedBefore = active("summit-used-before");

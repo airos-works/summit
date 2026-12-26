@@ -254,7 +254,7 @@ void AutoFill::handle(Tab& tab, const std::string& text, JSCValue* value, WebKit
         // text field, and for an address field no saved address has
         // anything for. Private windows offer them too; they only never add.
         if (offer.entries.empty() && !historyName.empty() && profile.formHistory) {
-            offer.entries = autofill::HistoryEntries(fForms->Values(historyName, autofill::HostOf(origin)));
+            offer.entries = autofill::HistoryEntries(fBrowser.formHistoryOf(tab).Values(historyName, autofill::HostOf(origin)));
             offer.kind = "history";
         }
         if (offer.entries.empty()) {
@@ -295,7 +295,7 @@ void AutoFill::handle(Tab& tab, const std::string& text, JSCValue* value, WebKit
                 break;
         }
         if (!values.empty())
-            fForms->Remember(autofill::HostOf(origin), values, std::time(nullptr));
+            fBrowser.formHistoryOf(tab).Remember(autofill::HostOf(origin), values, std::time(nullptr));
     }
     if (!summit::AutoFillInForce(profile, false))
         return;

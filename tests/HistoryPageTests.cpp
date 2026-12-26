@@ -111,8 +111,8 @@ int main()
         && all.containers == std::vector<uint32_t> { 2, 0, 2, 0 } && all.sources.size() == 3 && !all.container, "one list, each with where it is from");
     const auto listed = RenderHistoryDocument(all, now, {});
     Check(listed.find("<select id=\"source\"") != std::string::npos && listed.find("<option value=\"0\">Shared history") != std::string::npos
-        && listed.find("aria-label=\"Work &quot;&lt;&amp;\"") != std::string::npos && listed.find("style=\"background:#ff9f00\"") != std::string::npos
-        && listed.find("url(x)") == std::string::npos, "the choice and the dots");
+        && listed.find("<span class=\"name\">Work &quot;&lt;&amp;</span>") != std::string::npos && listed.find("style=\"background:#ff9f00\"") != std::string::npos
+        && listed.find("url(x)") == std::string::npos, "the choice, and each row's container by name and color");
     query = ParseHistoryPageQuery("0 2\nboth");
     Check(query && query->container == 2u && query->filter == "both", "ask for one");
     auto one = SelectHistoryOf(sources, *query);

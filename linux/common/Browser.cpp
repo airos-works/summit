@@ -12,6 +12,7 @@
 #include "PagePinch.h"
 #include "PlayerPicture.h"
 #include "DesktopProxy.h"
+#include "core/ContainerHistory.h"
 #include "core/HttpSignIn.h"
 #include "ScriptCache.h"
 #include "Secrets.h"
@@ -2591,6 +2592,7 @@ std::string Browser::open(WPEDisplay* display)
     webkit_web_context_set_preferred_languages(fContext, systemLanguages().data());
 
     loadContainers();
+    openContainerHistories();
     resolveContainerRules();
     fTabCards = std::make_unique<TabCards>(*this);
     fDownloads = std::make_unique<Downloads>(*this);
@@ -3972,13 +3974,15 @@ void Browser::quit()
     clearOnQuit();
     // No window is left to say it in. (Ending runs this twice: said once.)
     static bool said = false;
-    if (const auto reason = fWriter.Flush(); !reason.empty() && !std::exchange(said, true)) {
+    auto reason = fWriter.Flush();
+    if (auto own = fContainerHistories ? fContainerHistories->Flush() : std::string(); reason.empty())
+        reason = std::move(own);
+    if (!reason.empty() && !std::exchange(said, true)) {
         desktopNotification("Summit could not save your last changes", reason, "OK", [] { });
         if (g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr))
             g_dbus_connection_flush_sync(bus, nullptr, nullptr);
     }
-    if (fAutoFill)
-        fAutoFill->formHistory().Flush();
+    flushFormHistory();
     if (fDownloads)
         fDownloads->quit();
     // A file on a slow drive: an export is not cut short.
@@ -9124,13 +9128,14 @@ void Browser::configurePage(Tab& tab)
                 summit::PageRecord page;
                 page.url = uri;
                 page.title = tab->fTitle;
-                if (browser.fProfile.Visit(page, NowSeconds())) {
+                if (browser.changeHistory(*tab, [&](summit::Profile& records) { return records.Visit(page, NowSeconds()); })) {
                     browser.updateFamiliarHosts();
                     if (page.title.empty() || page.title == uri)
                         tab->fAwaitingHistoryTitle = uri;
-                    browser.saveSoon();
                 }
-                browser.fExtensions->historyVisited(uri);
+                // Extensions know the profile's history only.
+                if (!browser.hasOwnHistory(tab->fContainer))
+                    browser.fExtensions->historyVisited(uri);
             }
             if (showed)
                 tab->window().titlePin(*tab);
@@ -9178,13 +9183,13 @@ void Browser::configurePage(Tab& tab)
             && !tab->fTitle.empty() && tab->fTitle != tab->fUrl && tab->fTitle.size() <= 65536) {
             tab->fAwaitingHistoryTitle.clear();
             const auto stored = summit::WithoutUserInfo(tab->fUrl);
-            for (auto& page : Browser::shared().fProfile.history) {
-                if (page.url != stored)
-                    continue;
-                if (page.title.empty() || page.title == page.url)
-                    page.title = tab->fTitle;
-                break;
-            }
+            Browser::shared().changeHistory(*tab, [&](summit::Profile& records) {
+                auto page = std::find_if(records.history.begin(), records.history.end(), [&](const auto& page) { return page.url == stored; });
+                if (page == records.history.end() || (!page->title.empty() && page->title != page->url))
+                    return false;
+                page->title = tab->fTitle;
+                return true;
+            });
         }
         Browser::shared().typedTitled(*tab);
         if (!tab->fLoading)
@@ -9957,12 +9962,23 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
     // A time range clears cookies and data by site (#1007): what the history
     // says of the sites, before it goes.
     const bool bySite = choices.cookies && since > 0;
-    auto uses = bySite ? summit::forgetting::UsesOf(fProfile.history) : summit::forgetting::SiteUses();
+    summit::forgetting::SiteUses uses;
+    for (const auto& source : bySite ? historySources() : std::vector<summit::HistorySource>()) {
+        for (const auto& [site, use] : summit::forgetting::UsesOf(*source.history)) {
+            auto& all = uses[site];
+            if (use.unknown)
+                all.At(0);
+            for (const auto time : { use.first, use.last })
+                if (time > 0)
+                    all.At(time);
+        }
+    }
     // Noted first, with a fixed end: what comes later stays when the next
     // start has to do it again.
     if (!left) {
         summit::quitclearing::Pending::Clearing what;
-        for (const auto& [chosen, kind] : { std::pair { choices.history, "history" }, { choices.cookies, "cookies" }, { choices.cache, "cache" },
+        // One container's is cleared at once, not again after a crash.
+        for (const auto& [chosen, kind] : { std::pair { choices.history && !choices.historyOf, "history" }, { choices.cookies, "cookies" }, { choices.cache, "cache" },
                  { choices.downloads, "downloads" }, { choices.usedBefore, "used-before" } })
             if (chosen)
                 what.kinds.insert(kind);
@@ -9978,12 +9994,17 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
             uses[site].At(left->what.until);
     }
     const int64_t until = left->what.until;
+    const bool sharedHistory = choices.history && !choices.historyOf.value_or(0);
     if (choices.history) {
+        clearFormHistory(since, choices.historyOf);
+        if (choices.historyOf != 0u)
+            clearOwnHistories(since, until, choices.historyOf);
+    }
+    if (sharedHistory) {
         auto removal = historyRemoval(since, until);
         removal(fProfile);
         clearTabLists();
         dropTabChanges();
-        fAutoFill->formHistory().Clear(since);
         fSinceLastVisit->forgetSince(since);
         // What was learned of the sites' own dark versions went with it (#739).
         fPageTools->sitesChanged();
@@ -10012,7 +10033,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         }
     };
     auto pending = std::make_shared<Pending>();
-    pending->done = [this, since, bounces = choices.history || choices.cookies, done = std::move(done), left = std::move(left)](const std::string& error) mutable {
+    pending->done = [this, since, bounces = sharedHistory || choices.cookies, done = std::move(done), left = std::move(left)](const std::string& error) mutable {
         auto finish = [done = std::move(done), left = std::move(left), error]() mutable {
             left.reset();
             if (done)
@@ -10587,6 +10608,8 @@ void Browser::forgetSite(const std::string& site, std::shared_ptr<Clearing> left
     fPageTools->sitesChanged();
     dropTabChanges();
     fAutoFill->formHistory().ForgetSites({ site });
+    fContainerHistories->ForgetSite(site);
+    fContainerHistories->Flush();
     fSinceLastVisit->forgetSite(site);
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
     summit::ContentBlockerService::Shared().ForgetSite(site);
@@ -10618,12 +10641,13 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
         removal = historyRemoval(0);
         removal(fProfile);
         clearTabLists();
+        clearOwnHistories(0, INT64_MAX);
         fSinceLastVisit->forgetAll();
         fProtections->forgetStatisticsSince(0);
     }
     if (work.Has("forms")) {
-        fAutoFill->formHistory().Clear(0);
-        fAutoFill->formHistory().Flush(); // before the note of it goes
+        clearFormHistory();
+        flushFormHistory(); // before the note of it goes
     }
     if (work.Has("downloads"))
         fDownloads->clear(true);

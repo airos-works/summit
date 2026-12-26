@@ -441,7 +441,7 @@ void RegisterBrowserTools(mcp::Server& server, Browser& browser)
                     certificates.push_back(certificate.host);
                 return Json { { "homeURL", profile.homeURL }, { "searchEngine", profile.searchEngine }, { "restoreSession", profile.restoreSession },
                     { "interfaceStyle", profile.interfaceStyle }, { "verticalTabs", profile.verticalTabs }, { "showBookmarksBar", profile.showBookmarksBar },
-                    { "bookmarks", profile.bookmarks.Count() }, { "history", profile.history.size() }, { "siteZoom", profile.siteZoom },
+                    { "bookmarks", profile.bookmarks.Count() }, { "history", profile.history.size() }, { "containersWithOwnHistory", b->historySources().size() - 1 }, { "siteZoom", profile.siteZoom },
                     { "sitePermissions", sites }, { "protocolHandlers", handlers }, { "trustedCertificates", certificates },
                     { "privacy", { { "preventCrossSiteTracking", profile.preventCrossSiteTracking },
                                      { "crossSiteCookieSites", profile.crossSiteCookieSites },

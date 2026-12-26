@@ -33,13 +33,14 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
 {
     constexpr size_t kRows = 8;
     const auto& profile = fBrowser->fProfile;
+    const auto& records = fBrowser->historyOf(fSelected);
     const auto now = std::time(nullptr);
     if (fSiteSearch.Active())
-        return { {}, summit::SuggestPages(profile.history, profile.bookmarks.Pages(), fSiteSearch.Host() + " " + text, now, kRows) };
-    auto matches = summit::MatchAddress(profile.history, profile.bookmarks.Pages(), text, now, kRows, complete);
+        return { {}, summit::SuggestPages(records.history, profile.bookmarks.Pages(), fSiteSearch.Host() + " " + text, now, kRows) };
+    auto matches = summit::MatchAddress(records.history, profile.bookmarks.Pages(), text, now, kRows, complete);
     const auto typed = summit::Trim(text);
     if (!fPrivate && !fTor && !(fSelected && fSelected->offTheRecord()))
-        summit::AddTypedRedirects(matches, profile.typedRedirects, text, kRows, complete);
+        summit::AddTypedRedirects(matches, records.typedRedirects, text, kRows, complete);
     if (profile.bookmarks.ResolveKeyword(typed))
         return matches;
     summit::AddEmailSite(matches, typed, kRows);
@@ -67,8 +68,8 @@ void Window::askSearchSuggestions(const std::string& typed, summit::AddressMatch
     if (fPrivate || fTor || fSiteSearch.Active() || (fSelected && fSelected->unrecorded()) || !summit::OwnConnectionAllowed("search-suggestions"))
         return;
     const auto engine = searchEngine();
-    const auto step = fSearchSuggestions.Typed(typed, engine, Milliseconds(), [&profile](std::string_view word) {
-        return profile.bookmarks.ResolveKeyword(word).has_value() || summit::StartsLocalName(profile.history, word)
+    const auto step = fSearchSuggestions.Typed(typed, engine, Milliseconds(), [&profile, &records = fBrowser->historyOf(fSelected)](std::string_view word) {
+        return profile.bookmarks.ResolveKeyword(word).has_value() || summit::StartsLocalName(records.history, word)
             || summit::StartsLocalName(profile.bookmarks.Pages(), word);
     });
     if (!step.request) {
@@ -136,18 +137,16 @@ void Browser::typedCommitted(Tab& tab)
         fTypedRedirects.Closed(static_cast<int64_t>(tab.id()));
         return;
     }
-    if (auto led = fTypedRedirects.Committed(static_cast<int64_t>(tab.id()), url, {}, Milliseconds());
-        led && fProfile.RememberTypedRedirect(std::move(*led), std::time(nullptr)))
-        saveSoon();
+    if (auto led = fTypedRedirects.Committed(static_cast<int64_t>(tab.id()), url, {}, Milliseconds()))
+        changeHistory(tab, [&](summit::Profile& records) { return records.RememberTypedRedirect(std::move(*led), std::time(nullptr)); });
 }
 
 void Browser::typedTitled(Tab& tab)
 {
     if (tab.unrecorded())
         return;
-    if (auto led = fTypedRedirects.Titled(static_cast<int64_t>(tab.id()), tab.fUrl, tab.fTitle, Milliseconds());
-        led && fProfile.RememberTypedRedirect(std::move(*led), std::time(nullptr)))
-        saveSoon();
+    if (auto led = fTypedRedirects.Titled(static_cast<int64_t>(tab.id()), tab.fUrl, tab.fTitle, Milliseconds()))
+        changeHistory(tab, [&](summit::Profile& records) { return records.RememberTypedRedirect(std::move(*led), std::time(nullptr)); });
 }
 
 // ---------------------------------------------------------------- one site

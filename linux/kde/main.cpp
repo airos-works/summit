@@ -552,7 +552,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     privacyLayout->addWidget(summit::kde::ownConnectionsGroup(privacyPage));
     pages->add("sites", QStringLiteral("Site Permissions"), "preferences-web-browser-cookies", sitePermissionsPage(pages));
     // Containers (#634, #635, ContainerPreferences.cpp).
-    pages->add("containers", QStringLiteral("Containers"), "view-group", containersPage(pages));
+    pages->addScrolled("containers", QStringLiteral("Containers"), "view-group")->addWidget(containersPage(pages), 1);
     pages->addScrolled("network", QStringLiteral("Network"), "preferences-system-network")->addWidget(networkPage(pages));
     pages->add("sync", QStringLiteral("Sync"), "folder-sync", syncPage(pages));
     // Keyboard shortcuts (#642, Shortcuts.cpp).

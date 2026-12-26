@@ -22,7 +22,8 @@ std::vector<sync::SyncedTab> Browser::tabsForSync() const
         if (!Ordinary(window.get()))
             continue;
         for (const auto& tab : window->tabs())
-            if (!tab->unrecorded() && !tab->isTor())
+            // A container's own history stays here, and so do its open tabs.
+            if (!tab->unrecorded() && !tab->isTor() && !hasOwnHistory(tab->container()))
                 tabs.push_back({ tab->url(), tab->title(), tab->lastUsed() });
     }
     return tabs;

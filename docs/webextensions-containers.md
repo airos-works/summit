@@ -172,7 +172,8 @@ domain matches none, and `set` refuses one (Firefox would keep such a cookie
 in a jar of its own that no page reads; Summit has no such jar, and the
 shared one would hand it to the site). A container is
 the profile's in everything else: history, bookmarks, permissions,
-certificate exceptions and downloads are shared, as in Firefox.
+certificate exceptions and downloads are shared, as in Firefox. On GNOME and
+KDE a container can have a history of its own (#1318, [linux.md](linux.md)).
 
 Multi-Account Containers logs "menus.create(): identifier is already used"
 now and then: it recomputes its page menu on `tabs.onActivated` and on the

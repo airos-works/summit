@@ -88,7 +88,7 @@
 #include <string>
 #include <vector>
 
-namespace summit { struct ImportedBookmarks; }
+namespace summit { struct ImportedBookmarks; struct HistorySource; class ContainerHistories; class FormHistory; }
 
 namespace summit::desktop {
 
@@ -1883,6 +1883,36 @@ public:
     // container's cleared (then done).
     void containerDataSizes(std::function<void(std::map<uint32_t, uint64_t>)> done);
     void clearContainerData(uint32_t id, std::function<void()> done);
+    // A history of a container's own (#1318, ContainerHistory.cpp). The one that
+    // a tab's pages are looked up in, the profile's or its container's (its
+    // history and typedRedirects), and the only way to change it: change is not
+    // called for a tab that records nothing.
+    const summit::Profile& historyOf(const Tab*) const;
+    bool changeHistory(const Tab&, const std::function<bool(summit::Profile&)>& change);
+    summit::FormHistory& formHistoryOf(const Tab&);
+    // The values typed into forms, the containers' own too.
+    size_t formHistoryCount() const;
+    // Those last used since then, of the profile (container 0), of one container, or all.
+    void clearFormHistory(int64_t since = 0, std::optional<uint32_t> container = std::nullopt);
+    void flushFormHistory();
+    bool hasOwnHistory(uint32_t container) const;
+    // The profile's first, then the containers' own.
+    std::vector<summit::HistorySource> historySources() const;
+    // On, empty at first; and off, its pages added to the profile's or deleted.
+    // Why not, or nothing.
+    std::string giveOwnHistory(uint32_t container);
+    std::string endOwnHistory(uint32_t container, bool merge);
+    // What Preferences says of it, on or off; and before it ends, which it does
+    // without a question when it is empty (then this is).
+    std::string ownHistoryText(uint32_t container) const;
+    std::string endOwnHistoryText(uint32_t container) const;
+    // What deleting the container takes.
+    std::string deleteContainerText(uint32_t container) const;
+    // Clear History's choices (ClearChoices::historyOf), all of them first; none
+    // while there is only the profile's.
+    std::vector<std::pair<std::optional<uint32_t>, std::string>> clearHistoryChoices() const;
+    // Their pages. container: only that one's; else all of them, not the profile's.
+    void clearOwnHistories(int64_t since, int64_t until, std::optional<uint32_t> container = std::nullopt);
     // Safe Mode (#628, --safe-mode, SafeModeRequested()): one new window, the
     // last session kept (not overwritten) until restored, no extensions
     // loaded until turned back on. The interface asks once, at its first
@@ -1996,6 +2026,8 @@ public:
         bool history = true, cookies = true, cache = true, downloads = false;
         // For a time range: the data of sites used before it too (#1007).
         bool usedBefore = false;
+        // Only this container's own history, or the profile's (0); none: all.
+        std::optional<uint32_t> historyOf { };
     };
     // left: one an earlier run did not finish, done again (clearLeftOver).
     void clearBrowsingData(int64_t since, const ClearChoices&, std::function<void(const std::string& error)> done, std::shared_ptr<Clearing> left = { });
@@ -2834,6 +2866,8 @@ private:
         return tab.fContainer && !tab.fPrivate ? fAllowedContainerCertificates[tab.fContainer] : fAllowedCertificates[certificateSlot(tab)];
     }
     std::vector<Container> fContainers;
+    std::unique_ptr<summit::ContainerHistories> fContainerHistories;
+    void openContainerHistories();
     std::map<uint32_t, WebKitNetworkSession*> fContainerSessions;
     void loadContainers();
     // Tor windows (#556): the session, its pages' settings, tor's settings

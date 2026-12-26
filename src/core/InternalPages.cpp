@@ -127,8 +127,8 @@ public:
         if (from) {
             const auto& color = from->color;
             const bool hex = color.size() == 7 && color[0] == '#' && color.find_first_not_of("0123456789abcdefABCDEF", 1) == color.npos;
-            fBody += "<span class=\"dot\" role=\"img\" aria-label=\"" + EscapeHTML(from->name) + "\" title=\"" + EscapeHTML(from->name)
-                + "\" style=\"background:" + (hex ? color : "currentColor") + "\"></span>";
+            fBody += "<span class=\"from\"><span class=\"dot\" style=\"background:" + (hex ? color : "currentColor") + "\"></span><span class=\"name\">"
+                + EscapeHTML(from->name) + "</span></span>";
         }
         if (!trailing.empty()) fBody += "<span class=\"time\">" + EscapeHTML(trailing) + "</span>";
         fBody += link ? "</a>\n" : "</div>\n";
@@ -361,7 +361,8 @@ button:enabled:hover,button:focus-visible{background:#eef5ed;border-color:#7ba48
 button:disabled{opacity:.5}
 select{font:inherit;color:inherit;background:white;border:1px solid #d5e0d6;border-radius:8px;padding:7px 9px;max-width:100%}
 select:focus{outline:2px solid #9cc3ac;border-color:#9cc3ac}
-.dot{flex:none;width:9px;height:9px;border-radius:50%}
+.from{flex:none;display:flex;align-items:center;gap:6px;max-width:130px;color:#526d60;font-size:12px}
+.dot{flex:none;width:9px;height:9px;border-radius:50%}.name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:560px){main{padding:22px 14px}button{padding:6px 9px}nav span{font-size:12px}}
 </style>
 <main><header><h1>History</h1>)";

@@ -86,6 +86,9 @@ that the original vault is present before accepting the new session.
 | Saved website passwords | Optional. Includes Summit's saved website logins. A conflict between different passwords for the same account asks which to keep. Only the account label is displayed. |
 | Eligible Summit passkeys | Optional. Enable before registering a new Summit software passkey. A successful, verified upload marks it backed up. |
 
+A container with a history of its own (GNOME and KDE, [linux.md](linux.md)) stays
+on its device: its pages, what is typed into its forms and its open tabs.
+
 Local paths, cookies, active sessions, permission grants,
 certificate exceptions, proxies and their passwords, VPN credentials,
 payment cards, extension data and developer access stay local. A setting

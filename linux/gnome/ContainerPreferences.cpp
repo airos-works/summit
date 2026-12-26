@@ -169,7 +169,7 @@ void ConfirmDelete(GtkButton* button, gpointer)
     if (!container)
         return;
     ConfirmLoss(GTK_WIDGET(button), "Delete the container “" + container->name + "”?",
-        "Its tabs close, and its cookies and website data are deleted.", "_Delete", [button, id] {
+        Browser::shared().deleteContainerText(id), "_Delete", [button, id] {
         std::string error;
         const bool removed = Browser::shared().removeContainer(id, &error);
         if (auto* page = PageOf(GTK_WIDGET(button))) {
@@ -178,6 +178,59 @@ void ConfirmDelete(GtkButton* button, gpointer)
             FillLater(page, true);
         }
     });
+}
+
+// As it is, in place: the keyboard stays at the switch.
+void ShowOwnHistory(GtkWidget* row)
+{
+    auto& browser = Browser::shared();
+    const uint32_t id = ContainerOf(row);
+    adw_switch_row_set_active(ADW_SWITCH_ROW(row), browser.hasOwnHistory(id));
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), browser.ownHistoryText(id).c_str());
+    if (auto* remove = g_object_get_data(G_OBJECT(row), "summit-delete-row"))
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(remove), browser.deleteContainerText(id).c_str());
+}
+
+void EndOwnHistory(GtkWidget* row, bool merge)
+{
+    const auto error = Browser::shared().endOwnHistory(ContainerOf(row), merge);
+    if (auto* page = PageOf(row))
+        Tell(page->widget, "Summit could not turn off the container's history", error);
+    ShowOwnHistory(row);
+}
+
+// Own History (#1318). Switching it off asks what becomes of its pages.
+void OwnHistoryChanged(AdwSwitchRow* row, GParamSpec*, gpointer)
+{
+    auto* page = PageOf(GTK_WIDGET(row));
+    const uint32_t id = ContainerOf(row);
+    auto& browser = Browser::shared();
+    const auto* container = browser.findContainer(id);
+    const bool on = adw_switch_row_get_active(row);
+    if (!page || page->filling || !container || on == browser.hasOwnHistory(id))
+        return;
+    if (on) {
+        Tell(page->widget, "Summit could not turn on the container's history", browser.giveOwnHistory(id));
+        ShowOwnHistory(GTK_WIDGET(row));
+        return;
+    }
+    const auto text = browser.endOwnHistoryText(id);
+    if (text.empty()) {
+        EndOwnHistory(GTK_WIDGET(row), false);
+        return;
+    }
+    auto* dialog = adw_alert_dialog_new(("Turn off own history for “" + container->name + "”?").c_str(), text.c_str());
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete", "merge", "_Add to Shared History", nullptr);
+    adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "delete", ADW_RESPONSE_DESTRUCTIVE);
+    adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+    g_signal_connect_object(dialog, "response", G_CALLBACK(+[](AdwAlertDialog*, const char* response, GtkWidget* row) {
+        if (g_strcmp0(response, "cancel"))
+            EndOwnHistory(row, !g_strcmp0(response, "merge"));
+        else
+            ShowOwnHistory(row); // on again
+    }), row, G_CONNECT_DEFAULT);
+    adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(row));
 }
 
 void ShowNewContainer(GtkButton* button, gpointer)
@@ -319,6 +372,16 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
         adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), add);
     }
 
+    GtkWidget* history = nullptr;
+    if (!temporary) {
+        history = tag(adw_switch_row_new());
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(history), "Own history");
+        adw_action_row_set_subtitle(ADW_ACTION_ROW(history), browser.ownHistoryText(container.id).c_str());
+        adw_switch_row_set_active(ADW_SWITCH_ROW(history), browser.hasOwnHistory(container.id));
+        g_signal_connect(history, "notify::active", G_CALLBACK(OwnHistoryChanged), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), history);
+    }
+
     auto* data = tag(adw_action_row_new());
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data), "Website data");
     auto* clear = tag(gtk_button_new_with_mnemonic("C_lear"));
@@ -348,7 +411,9 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
 
     auto* remove = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(remove), "Delete this container");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(remove), "Its tabs close, and its cookies and website data are deleted.");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(remove), browser.deleteContainerText(container.id).c_str());
+    if (history)
+        g_object_set_data(G_OBJECT(history), "summit-delete-row", remove);
     auto* deleteButton = tag(gtk_button_new_with_mnemonic("_Delete…"));
     gtk_widget_add_css_class(deleteButton, "destructive-action");
     gtk_widget_set_valign(deleteButton, GTK_ALIGN_CENTER);

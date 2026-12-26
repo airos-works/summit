@@ -132,7 +132,7 @@ void Pages::installHistoryScript(WebKitWebView* view)
                     for (const auto& tab : window->tabs()) {
                         if (!tab->view() || webkit_web_view_get_user_content_manager(tab->view()) != manager
                             || !Shows(*tab, kHistoryPage)) continue;
-                        const auto page = SelectHistoryPage(self->fBrowser.profile().history, *query, [](const std::string& text) {
+                        const auto page = SelectHistoryOf(self->fBrowser.historySources(), *query, [](const std::string& text) {
                             g_autofree char* folded = g_utf8_strdown(text.c_str(), text.size());
                             return std::string(folded);
                         });
@@ -152,7 +152,7 @@ std::optional<std::string> Pages::page(const std::string& url)
 {
     auto& profile = fBrowser.profile();
     if (url == summit::kHistoryPage)
-        return summit::RenderHistoryPage(profile.history, std::time(nullptr), NoIcon);
+        return summit::RenderHistoryDocument(summit::SelectHistoryOf(fBrowser.historySources()), std::time(nullptr), NoIcon);
     if (url == summit::kBookmarksPage)
         return summit::RenderBookmarksPage(profile.bookmarks, NoIcon, summit::BookmarkPageToken(fToken));
     if (auto query = BookmarkQuery(url))

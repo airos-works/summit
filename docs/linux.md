@@ -733,13 +733,32 @@ certificate exceptions and bounce tracking protection.
   - **Preferences › Containers** makes, renames, recolours and deletes
     containers, edits their sites, shows and clears each one's website data,
     with no extension installed.
+  - **Own history** (#1318, Preferences › Containers, off at first). The pages
+    visited in the container's tabs, their suggestions in the address field,
+    where typed addresses led and what is typed into forms are then the
+    container's alone, and the shared ones don't show there. Spaces that use
+    the same container share them. It begins empty. Turning it off asks
+    whether its pages go to the shared history or are deleted. The History page
+    then has a choice (all, the shared one, or one container's), and the
+    containers' pages have its name and a dot of its color. Clear History clears all of
+    them unless one is chosen; clearing on quit and Forget This Site always
+    cover all, and deleting the container deletes its history.
+    Closed tabs, bookmarks, zoom, permissions and downloads stay shared. It is
+    not synced, and neither are the open tabs of such a container. Extensions
+    with the history permission see the shared history only; one that clears
+    the history clears all. Hardened mode for unfamiliar sites counts visits in
+    the shared history only. The files are `own.json` and `form-history.json`
+    in the container's data folder, and `containers/own-history.json` notes
+    which containers have one (`src/core/ContainerHistory.h`,
+    `linux/common/ContainerHistory.cpp`). An older version of Summit leaves
+    them alone and writes the pages it visits there to the shared history.
   - **Private and Tor windows** have no containers, and their menus don't
     offer them.
   - **Shared on purpose, as in Firefox.** Saved passwords, bookmarks,
-    history, Preferences, per-site shields and permissions, certificate
-    exceptions and the extensions are the profile's and serve every
-    container. A container separates sites' data; it doesn't hide one
-    container's browsing from another's history or from extensions. It is
+    history (unless the container has its own), Preferences, per-site shields
+    and permissions, certificate exceptions and the extensions are the
+    profile's and serve every container. A container separates sites' data; it
+    doesn't hide its open tabs from the others or from extensions. It is
     not a separate profile (that's `--profile`, below) and not a private
     window.
   - **In the code.** `Browser::session(isPrivate, tor, container)` makes a

@@ -12,6 +12,7 @@
 #include "core/ContainerRules.h"
 #include "core/Profile.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -89,6 +90,8 @@ struct ContainersPage {
     QLineEdit* name = nullptr;
     QComboBox* colors = nullptr;
     QComboBox* icons = nullptr;
+    QCheckBox* history = nullptr;
+    QLabel* historyHint = nullptr;
     QPushButton* save = nullptr;
     QPushButton* remove = nullptr;
     QPushButton* clear = nullptr;
@@ -177,9 +180,11 @@ struct ContainersPage {
         for (QWidget* control : std::initializer_list<QWidget*> { save, remove, clear, name, colors, icons })
             control->setEnabled(container != nullptr);
         // A temporary container's rule would not last.
-        for (QWidget* control : std::initializer_list<QWidget*> { sites, site, addSite, removeSite })
+        for (QWidget* control : std::initializer_list<QWidget*> { sites, site, addSite, removeSite, history })
             control->setEnabled(container && !temporary);
         sites->clear();
+        history->setChecked(container && browser.hasOwnHistory(container->id));
+        historyHint->setText(container && !temporary ? qt(browser.ownHistoryText(container->id)) : QString());
         if (!container) {
             name->clear();
             data->clear();
@@ -247,6 +252,13 @@ QWidget* containersPage(QWidget* parent)
     for (const char* icon : kIconLabels)
         page->icons->addItem(QString::fromLatin1(icon));
     editor->addRow(QStringLiteral("Icon:"), page->icons);
+    page->history = new QCheckBox(QStringLiteral("Own history"), widget);
+    editor->addRow(QStringLiteral("History:"), page->history);
+    page->historyHint = new QLabel(widget);
+    page->historyHint->setTextFormat(Qt::PlainText);
+    page->historyHint->setWordWrap(true);
+    page->historyHint->setAlignment(Qt::AlignLeading | Qt::AlignTop);
+    editor->addRow(QString(), page->historyHint);
     layout->addLayout(editor);
 
     auto* buttons = new QHBoxLayout;
@@ -333,7 +345,7 @@ QWidget* containersPage(QWidget* parent)
         if (!container)
             return;
         if (!ConfirmLoss(page->widget, QStringLiteral("Delete Container"),
-            QStringLiteral("Delete the container “%1”? Its tabs close, and its cookies and website data are deleted.").arg(qt(container->name)),
+            QStringLiteral("Delete the container “%1”? %2").arg(qt(container->name), qt(Browser::shared().deleteContainerText(id))),
             QStringLiteral("Delete Container")))
             return;
         std::string error;
@@ -341,6 +353,41 @@ QWidget* containersPage(QWidget* parent)
             QMessageBox::warning(page->widget, QStringLiteral("Containers"), QStringLiteral("Summit could not delete the container: %1").arg(qt(error)));
         page->fill();
         page->measure();
+    });
+    // Own history (#1318). Switching it off asks what becomes of its pages.
+    QObject::connect(page->history, &QCheckBox::clicked, widget, [page](bool on) {
+        auto& browser = Browser::shared();
+        const uint32_t id = page->selected();
+        const auto* container = browser.findContainer(id);
+        if (!container)
+            return;
+        std::string error;
+        if (on)
+            error = browser.giveOwnHistory(id);
+        else {
+            bool merge = false;
+            if (const auto text = browser.endOwnHistoryText(id); !text.empty()) {
+                QMessageBox box(QMessageBox::Question, QStringLiteral("Turn Off Own History"),
+                    QStringLiteral("Turn off own history for “%1”?").arg(qt(container->name)), QMessageBox::NoButton, page->widget);
+                box.setInformativeText(qt(text));
+                box.setTextFormat(Qt::PlainText);
+                auto* add = box.addButton(QStringLiteral("Add to Shared History"), QMessageBox::AcceptRole);
+                auto* drop = box.addButton(QStringLiteral("Delete"), QMessageBox::DestructiveRole);
+                auto* cancel = box.addButton(QMessageBox::Cancel);
+                box.setDefaultButton(cancel);
+                box.setEscapeButton(cancel);
+                box.exec();
+                merge = box.clickedButton() == add;
+                if (!merge && box.clickedButton() != drop) {
+                    page->showSelected();
+                    return;
+                }
+            }
+            error = browser.endOwnHistory(id, merge);
+        }
+        if (!error.empty())
+            QMessageBox::warning(page->widget, QStringLiteral("Containers"), QStringLiteral("Summit could not change the container's history: %1").arg(qt(error)));
+        page->showSelected();
     });
     QObject::connect(page->clear, &QPushButton::clicked, widget, [page] {
         const uint32_t id = page->selected();

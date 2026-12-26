@@ -43,9 +43,11 @@
 #include <QListWidget>
 #include <QHBoxLayout>
 #include <QStyle>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScreen>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -1284,14 +1286,14 @@ QGroupBox* autoFillGroup(QWidget* parent)
     fill();
     layout->addWidget(list);
     auto* buttons = new QHBoxLayout;
-    const auto count = Browser::shared().autoFill().formHistory().Count();
+    const auto count = Browser::shared().formHistoryCount();
     auto* clear = new QPushButton(QStringLiteral("Clear Form History (%1)").arg(count), group);
     clear->setEnabled(count > 0);
     QObject::connect(clear, &QPushButton::clicked, group, [clear, group] {
         if (!ConfirmLoss(group, QStringLiteral("Clear Form History"),
                 QStringLiteral("Clear everything Summit remembers of what you typed into forms?"), QStringLiteral("Clear Form History")))
             return;
-        Browser::shared().autoFill().formHistory().Clear(0);
+        Browser::shared().clearFormHistory();
         clear->setText(QStringLiteral("Clear Form History (0)"));
         clear->setEnabled(false);
     });
@@ -1722,7 +1724,17 @@ QCheckBox* crashReportBox(QWidget* parent)
 
 void showClearDataDialog(QWidget* parent)
 {
-    auto* dialog = new QDialog(parent);
+    // Return in a list chooses there, and pressed Cancel too: it is for the
+    // button that has the focus, at first Cancel.
+    struct ClearDialog final : QDialog {
+        using QDialog::QDialog;
+        void keyPressEvent(QKeyEvent* event) override
+        {
+            if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter)
+                QDialog::keyPressEvent(event);
+        }
+    };
+    auto* dialog = new ClearDialog(parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QStringLiteral("Clear History and Website Data"));
     auto* layout = new QVBoxLayout(dialog);
@@ -1743,10 +1755,25 @@ void showClearDataDialog(QWidget* parent)
     };
     auto* history = check("History and form values", true);
     addFormsSyncedHint(layout, history);
+    const int indent = dialog->style()->pixelMetric(QStyle::PM_IndicatorWidth) + dialog->style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing);
+    // With containers that have their own (#1318).
+    QComboBox* historyOf = nullptr;
+    const auto which = Browser::shared().clearHistoryChoices();
+    if (!which.empty()) {
+        historyOf = new QComboBox(dialog);
+        historyOf->setAccessibleName(QStringLiteral("Which history"));
+        for (const auto& [container, name] : which)
+            historyOf->addItem(qt(name));
+        auto* below = new QHBoxLayout;
+        below->addSpacing(indent);
+        below->addWidget(historyOf);
+        layout->addLayout(below);
+        QObject::connect(history, &QCheckBox::toggled, historyOf, &QWidget::setEnabled);
+    }
     auto* cookies = check("Cookies and website data (signs you out)", true);
     auto* usedBefore = new QCheckBox(QString::fromUtf8(summit::desktop::kClearUsedBeforeLabel), dialog);
     auto* below = new QHBoxLayout;
-    below->addSpacing(dialog->style()->pixelMetric(QStyle::PM_IndicatorWidth) + dialog->style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing));
+    below->addSpacing(indent);
     below->addWidget(usedBefore);
     layout->addLayout(below);
     // Only a time range spares them.
@@ -1762,11 +1789,14 @@ void showClearDataDialog(QWidget* parent)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
     auto* clear = buttons->addButton(QStringLiteral("Clear"), QDialogButtonBox::DestructiveRole);
     buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+    buttons->button(QDialogButtonBox::Cancel)->setFocus();
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     QObject::connect(clear, &QPushButton::clicked, dialog, [=] {
         Browser::ClearChoices choices;
         choices.history = history->isChecked();
+        if (historyOf && historyOf->currentIndex() >= 0)
+            choices.historyOf = which[static_cast<size_t>(historyOf->currentIndex())].first;
         choices.cookies = cookies->isChecked();
         choices.cache = cache->isChecked();
         choices.usedBefore = usedBefore->isChecked();
@@ -1780,6 +1810,9 @@ void showClearDataDialog(QWidget* parent)
         });
         dialog->accept();
     });
+    // Qt gives a new window two thirds of the screen at most, which cut the
+    // text off with a large font.
+    dialog->resize(dialog->sizeHint().boundedTo(dialog->screen()->availableGeometry().size()));
     dialog->open();
 }
 
