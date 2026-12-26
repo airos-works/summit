@@ -7,6 +7,7 @@
 
 #include <QComboBox>
 #include <QDeadlineTimer>
+#include <QHash>
 #include <QMainWindow>
 #include <QPointer>
 
@@ -619,12 +620,14 @@ private:
     // Copy Link with Highlight (#644): the selection's link, to the clipboard.
     void copyLinkWithHighlight();
     QAction* commandAction(std::string_view id) const;
+    QHash<QString, QAction*> menuActions() const;
     // Small windows, and what gestures and mouse buttons run (#716, #717,
     // BrowserWindowLinks.cpp).
     void installLinkCommands();
     void updateSmallWindow();
     void runCommandById(const std::string& id);
     std::map<std::string, QAction*, std::less<>> m_commands; // those no menu has
+    const QHash<QString, QAction*>* m_menuActions = nullptr; // menuActions(), while many commands are looked up
     QAction* m_mainWindow = nullptr;
     QAction* m_keepAbove = nullptr; // X11 only (#841)
     QAction* m_smallWindow = nullptr;

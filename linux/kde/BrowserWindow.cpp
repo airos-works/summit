@@ -2841,6 +2841,8 @@ void BrowserWindow::buildMenus()
                 .arg(webkit_get_micro_version())
                 .arg(QString::fromLatin1(qVersion())));
     }, "help-about");
+    const auto actions = menuActions();
+    const QScopedValueRollback known(m_menuActions, &actions);
     for (const auto id : summit::desktop::PageKeyCommands())
         if (auto* action = shortcutAction(id); action && !action->property("summitPageKey").isValid())
             pageMayUse(id, action);
@@ -4353,15 +4355,26 @@ QAction* BrowserWindow::commandAction(std::string_view id) const
     for (const auto& [command, text] : texts)
         if (command == id) wanted = text;
     if (!wanted) return nullptr;
-    const QString text = QString::fromUtf8(wanted);
-    auto plain = [](QString label) {
+    const auto actions = m_menuActions ? *m_menuActions : menuActions();
+    const auto found = actions.constFind(QString::fromUtf8(wanted));
+    return found == actions.cend() ? nullptr : *found;
+}
+
+// The menus' actions by their texts, without "&" and "…"; the first of each.
+QHash<QString, QAction*> BrowserWindow::menuActions() const
+{
+    QHash<QString, QAction*> actions;
+    for (auto* action : menuBar()->findChildren<QAction*>()) {
+        if (action->menu())
+            continue;
+        QString label = action->text();
         label.remove(QLatin1Char('&'));
-        if (label.endsWith(QChar(0x2026))) label.chop(1);
-        return label;
-    };
-    for (auto* action : menuBar()->findChildren<QAction*>())
-        if (!action->menu() && plain(action->text()) == text) return action;
-    return nullptr;
+        if (label.endsWith(QChar(0x2026)))
+            label.chop(1);
+        if (!actions.contains(label))
+            actions.insert(label, action);
+    }
+    return actions;
 }
 
 void BrowserWindow::runCommand(const std::string& id, const std::string& typed)

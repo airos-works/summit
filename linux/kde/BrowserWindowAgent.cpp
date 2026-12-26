@@ -15,10 +15,12 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QToolBar>
 #include <QVariant>
 
 #include <algorithm>
+#include <set>
 #include <string>
 
 using summit::desktop::Browser;
@@ -144,6 +146,9 @@ void BrowserWindow::shortcutsChanged()
 
 void BrowserWindow::applyShortcuts()
 {
+    // Looked up once, not for every command and action.
+    const auto actions = menuActions();
+    const QScopedValueRollback known(m_menuActions, &actions);
     if (m_defaultShortcuts.empty()) {
         // The menus' keys are the defaults; the registry's where they
         // differ (Copy Address is Ctrl+Shift+C here). Once per process.
@@ -171,10 +176,12 @@ void BrowserWindow::applyShortcuts()
     const auto& settings = browser().profile().shortcuts;
     QList<QKeySequence> taken;
     std::vector<QAction*> customized;
+    std::set<const QAction*> commands;
     for (const auto& [id, defaults] : m_defaultShortcuts) {
         auto* action = shortcutAction(id);
         if (!action)
             continue;
+        commands.insert(action);
         if (!shortcuts::Customized(settings, id)) {
             action->setShortcuts(defaults);
             continue;
@@ -196,9 +203,8 @@ void BrowserWindow::applyShortcuts()
         if (!action->property("summitKeys").isValid())
             action->setProperty("summitKeys", QVariant::fromValue(action->shortcuts()));
         auto keys = action->property("summitKeys").value<QList<QKeySequence>>();
-        for (const auto& [id, defaults] : m_defaultShortcuts)
-            if (shortcutAction(id) == action)
-                keys = action->shortcuts();
+        if (commands.contains(action))
+            keys = action->shortcuts();
         for (const auto& sequence : taken)
             keys.removeAll(sequence);
         if (keys != action->shortcuts())
