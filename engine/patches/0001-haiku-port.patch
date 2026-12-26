@@ -177890,7 +177890,7 @@ index 0000000000000000000000000000000000000000..946467899244c474c799b24fb0d97651
 +
 +#endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkSession.cpp b/Source/WebKit/NetworkProcess/NetworkSession.cpp
-index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..99dfd375cf3cf3d752e57bc3ed157dae2df42257 100644
+index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..464967fd036903d99761d8ae0f7bfac6d1bf5704 100644
 --- a/Source/WebKit/NetworkProcess/NetworkSession.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkSession.cpp
 @@ -86,6 +86,10 @@
@@ -178030,7 +178030,35 @@ index 2fa35eaa9aa4006df9e84e3173942e1ee34d9994..99dfd375cf3cf3d752e57bc3ed157dae
  void NetworkSession::unregisterNetworkDataTask(NetworkDataTask& task)
  {
      m_dataTaskSet.remove(task);
-@@ -1228,6 +1306,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
+@@ -1110,6 +1188,14 @@ void NetworkSession::recordHTTPSConnectionTiming(const NetworkLoadMetrics& metri
+     if (metrics.secureConnectionStart == reusedTLSConnectionSentinel)
+         return;
+ 
++#if USE(SUMMIT)
++    // libcurl's metrics have no start of the TLS handshake for a connection that
++    // was used before. Counted from zero, the time would be the machine's uptime,
++    // and a host without https would never get its http load.
++    if (!metrics.secureConnectionStart)
++        return;
++#endif
++
+     Seconds connectionEstablishmentTime = metrics.connectEnd - metrics.secureConnectionStart;
+     if (connectionEstablishmentTime.seconds() <= 0.0)
+         return;
+@@ -1121,6 +1207,12 @@ void NetworkSession::recordHTTPSConnectionTiming(const NetworkLoadMetrics& metri
+ 
+     auto newMovingAverage = connectionTimesMovingAverage(recentTiming.recentConnectionTimings);
+     newMovingAverage = std::max(minumumConnectionTimeout, newMovingAverage * computedTimeoutScalingFactor);
++#if USE(SUMMIT)
++    // This is how long a host that doesn't answer over https keeps its page from
++    // going to http. One odd time must not hold every such page back.
++    constexpr double maximumConnectionTimeout { 5 };
++    newMovingAverage = std::min(maximumConnectionTimeout, newMovingAverage);
++#endif
+     if (newMovingAverage != recentTiming.currentMovingAverage) {
+         recentTiming.currentMovingAverage = newMovingAverage;
+         RELEASE_LOG(Network, "NetworkSession::recordHTTPSConnectionTiming: Updating moving average: %lf", newMovingAverage);
+@@ -1228,6 +1320,9 @@ void NetworkSession::setInspectionForServiceWorkersAllowed(bool inspectable)
  void NetworkSession::setPersistedDomains(HashSet<WebCore::RegistrableDomain>&& domains)
  {
      m_persistedDomains = WTF::move(domains);
