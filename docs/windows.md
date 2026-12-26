@@ -684,6 +684,10 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
 
 * **General** has what a start opens (the windows and tabs of last time, the same with no page loaded until its tab is
   selected, or one new window), pages to open at every start, and Summit in Windows' list of startup apps (#728).
+* **Browsing → Check spelling while typing** uses the Windows spelling service on this
+  computer. **Spelling language** lists the installed dictionaries. Right-click an
+  underlined word to replace it, ignore it for this session or add it to the Windows
+  dictionary. Password fields are excluded. [Test fields](../tests/windows/spelling.html) (#943).
 * **Ask before** (#729): closing a window or a group with several tabs, and quitting while files download. Cancel is the
   default answer; nothing is asked when Windows shuts down. Reopen closed tab brings back a window closed while
   another stayed open, and a group that was closed whole. A tab comes back pinned, in its folder of pins and in its

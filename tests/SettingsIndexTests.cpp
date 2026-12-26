@@ -77,6 +77,8 @@ int main(int argc, char** argv)
             std::cout << found.score << " " << found.setting->id << " \"" << found.setting->label << "\"\n";
         return 0;
     }
+    Expect(Lists("typos", si::kWindows, "spell-checking"), "Windows spelling switch");
+    Expect(Lists("dictionary", si::kWindows, "spelling-language"), "Windows spelling languages");
     constexpr si::Platform kPlatforms[] = {si::kAirOS, si::kGNOME, si::kKDE, si::kWindows};
     std::set<std::string_view> ids;
     for (const auto& setting : si::All()) {

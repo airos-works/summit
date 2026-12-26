@@ -1,3 +1,4 @@
+#include "WindowsSpelling.h"
 #include "PageTools.h"
 #include "OffTheRecord.h"
 #include "ExtensionAccess.h"
@@ -533,6 +534,21 @@ PreferencePage browsing(Application& app)
         { L"Open", [&app, ids](int item) { app.webApps->open(ids[size_t(item)]); }, true },
         { L"Remove", [&app, ids](int item) { app.webApps->remove(ids[size_t(item)]); }, true } }));
     rows.back().empty = L"No site is installed as an app";
+    rows.push_back(heading(L"Spelling"));
+    rows.push_back(toggle(app, "spell-checking", L"Check spelling while typing", profile.spellChecking,
+        L"Windows checks words on this computer.", &Application::applyPreferences));
+    auto languages = spellingLanguages();
+    std::vector<std::wstring> spellingLabels { L"Windows default" };
+    int selected = 0;
+    for (const auto& language : languages) {
+        if (language.id == profile.spellingLanguage) selected = int(spellingLabels.size());
+        spellingLabels.push_back(language.name);
+    }
+    rows.push_back(choice("spelling-language", L"Spelling language", std::move(spellingLabels), selected, [&app, languages](int index) {
+        app.profile.spellingLanguage = index ? languages[size_t(index - 1)].id : "";
+        app.applyPreferences();
+        app.schedule();
+    }, languages.empty() ? L"Install a spelling language in Windows Settings." : L""));
     rows.push_back(heading(L"Energy and memory"));
     rows.push_back(names(app, "energy-saver", L"Energy Saver", profile.energySaver, { { "off", L"Off" }, { "battery", L"On battery" }, { "always", L"Always" } },
         L"Animations run at 30 frames a second, background work waits longer, and unused tabs are unloaded. On battery: also while Windows’ battery saver is on.", &Application::updateEnergySaver));
@@ -1254,6 +1270,7 @@ void Application::applyPageTools() { tools->changed(); }
 
 void Application::applyPreferences()
 {
+    setSpelling(profile.spellChecking, profile.spellingLanguage);
     if (!privatePreferences) {
         privatePreferences = adopt(WKPreferencesCreateCopy(preferences.get()));
         // Windows may keep a copy of a shared file on disk (#816).

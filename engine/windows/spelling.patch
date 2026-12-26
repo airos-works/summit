@@ -1,0 +1,229 @@
+--- a/Source/WebKit/UIProcess/TextChecker.cpp
++++ b/Source/WebKit/UIProcess/TextChecker.cpp
+@@ -30,6 +30,11 @@
+ 
+ #if !PLATFORM(COCOA) && !PLATFORM(GTK) && !PLATFORM(WPE) && !PLATFORM(HAIKU)
+ #include "TextCheckerState.h"
++#if PLATFORM(WIN) && USE(SUMMIT)
++#include "WebProcessPool.h"
++#include <spellcheck.h>
++#include <wrl/client.h>
++#endif
+ #include <WebCore/NotImplemented.h>
+ 
+ namespace WebKit {
+@@ -46,6 +51,26 @@
+     return checkerState();
+ }
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++// Created on Summit's UI thread. Windows uses UTF-16 offsets, like WebCore.
++static Microsoft::WRL::ComPtr<ISpellChecker>& windowsChecker()
++{
++    static NeverDestroyed<Microsoft::WRL::ComPtr<ISpellChecker>> checker;
++    return checker.get();
++}
++
++extern "C" __declspec(dllexport) void WKSummitSetSpellChecker(ISpellChecker* checker)
++{
++    if (windowsChecker().Get() == checker)
++        return;
++    // Clear old markers before changing dictionaries.
++    TextChecker::setContinuousSpellCheckingEnabled(false);
++    windowsChecker() = checker;
++    if (checker)
++        TextChecker::setContinuousSpellCheckingEnabled(true);
++}
++#endif
++
+ void TextChecker::setTestingMode(bool)
+ {
+ }
+@@ -58,14 +83,27 @@
+ 
+ bool TextChecker::isContinuousSpellCheckingAllowed()
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    return !!windowsChecker();
++#else
+     notImplemented();
+     return false;
++#endif
+ }
+ 
+-bool TextChecker::setContinuousSpellCheckingEnabled(bool)
++bool TextChecker::setContinuousSpellCheckingEnabled(bool enabled)
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    enabled = enabled && isContinuousSpellCheckingAllowed();
++    if (checkerState().contains(TextCheckerState::ContinuousSpellCheckingEnabled) == enabled)
++        return false;
++    checkerState().set(TextCheckerState::ContinuousSpellCheckingEnabled, enabled);
++    WebProcessPool::notifyProcessPoolsTextCheckerStateChanged();
++    return true;
++#else
+     notImplemented();
+     return false;
++#endif
+ }
+ 
+ void TextChecker::setGrammarCheckingEnabled(bool)
+@@ -94,9 +132,27 @@
+     notImplemented();
+ }
+ 
+-void TextChecker::checkSpellingOfString(SpellDocumentTag, StringView, int32_t&, int32_t&)
++void TextChecker::checkSpellingOfString(SpellDocumentTag, StringView text, int32_t& location, int32_t& length)
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    location = -1;
++    length = 0;
++    auto checker = windowsChecker();
++    if (!checker || text.isEmpty() || text.length() > 32768)
++        return;
++    Microsoft::WRL::ComPtr<IEnumSpellingError> errors;
++    if (FAILED(checker->Check(text.toString().wideCharacters().span().data(), &errors)) || !errors)
++        return;
++    Microsoft::WRL::ComPtr<ISpellingError> error;
++    ULONG first, count;
++    if (errors->Next(&error) == S_OK && error && SUCCEEDED(error->get_StartIndex(&first)) && SUCCEEDED(error->get_Length(&count))
++        && first < text.length() && count && count <= text.length() - first) {
++        location = first;
++        length = count;
++    }
++#else
+     notImplemented();
++#endif
+ }
+ 
+ void TextChecker::checkGrammarOfString(SpellDocumentTag, StringView, Vector<WebCore::GrammarDetail>&, int32_t&, int32_t&)
+@@ -125,19 +181,43 @@
+     notImplemented();
+ }
+ 
+-void TextChecker::getGuessesForWord(SpellDocumentTag, const String&, const String&, int32_t, Vector<String>&, bool)
++void TextChecker::getGuessesForWord(SpellDocumentTag, const String& word, const String&, int32_t, Vector<String>& guesses, bool)
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    auto checker = windowsChecker();
++    Microsoft::WRL::ComPtr<IEnumString> suggestions;
++    if (!checker || word.isEmpty() || word.length() > 256 || FAILED(checker->Suggest(word.wideCharacters().span().data(), &suggestions)) || !suggestions)
++        return;
++    for (unsigned i = 0; i < 8; ++i) {
++        LPOLESTR suggestion = nullptr;
++        if (suggestions->Next(1, &suggestion, nullptr) != S_OK)
++            break;
++        guesses.append(String(suggestion));
++        CoTaskMemFree(suggestion);
++    }
++#else
+     notImplemented();
++#endif
+ }
+ 
+-void TextChecker::learnWord(SpellDocumentTag, const String&)
++void TextChecker::learnWord(SpellDocumentTag, const String& word)
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    if (auto checker = windowsChecker(); checker && !word.isEmpty() && word.length() <= 256)
++        checker->Add(word.wideCharacters().span().data());
++#else
+     notImplemented();
++#endif
+ }
+ 
+-void TextChecker::ignoreWord(SpellDocumentTag, const String&)
++void TextChecker::ignoreWord(SpellDocumentTag, const String& word)
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    if (auto checker = windowsChecker(); checker && !word.isEmpty() && word.length() <= 256)
++        checker->Ignore(word.wideCharacters().span().data());
++#else
+     notImplemented();
++#endif
+ }
+ 
+ void TextChecker::requestCheckingOfString(Ref<TextCheckerCompletion>&&, int32_t)
+--- a/Source/WebCore/editing/Editor.cpp
++++ b/Source/WebCore/editing/Editor.cpp
+@@ -3059,6 +3059,17 @@
+     CheckedPtr client = this->client();
+     if (!client)
+         return { };
++#if PLATFORM(WIN) && USE(SUMMIT)
++    if (!unifiedTextCheckerEnabled()) {
++        String word = plainText(range);
++        int location = -1;
++        int length = 0;
++        textChecker()->checkSpellingOfString(word, &location, &length);
++        if (!location && length && static_cast<unsigned>(length) == word.length())
++            return { guessesForMisspelledWord(word), true, false };
++        return { };
++    }
++#endif
+     return TextCheckingHelper(*client, range).guessesForMisspelledWordOrUngrammaticalPhrase(isGrammarCheckingEnabled());
+ }
+ 
+@@ -3291,6 +3302,11 @@
+         element = node->parentElement();
+     if (!element)
+         return false;
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // Even spellcheck=true must not send a password to a spelling provider.
++    if (RefPtr input = dynamicDowncast<HTMLInputElement>(element->isInUserAgentShadowTree() ? element->shadowHost() : element.get()); input && input->isSecureField())
++        return false;
++#endif
+     if (element->isInUserAgentShadowTree()) {
+         if (RefPtr textControl = enclosingTextFormControl(firstPositionInOrBeforeNode(element.get())))
+             return textControl->isSpellCheckingEnabled();
+--- a/Source/WebCore/page/ContextMenuController.cpp
++++ b/Source/WebCore/page/ContextMenuController.cpp
+@@ -1018,6 +1018,27 @@
+ TextCheckingGuesses ContextMenuController::guessesForSpellingAndGrammarItems(LocalFrame& frame)
+ {
+     Ref editor = frame.editor();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // Right-click on Windows leaves the caret elsewhere. Keep the actual
++    // clicked range for replacement, Ignore and Add, just as for touch.
++    if (!editor->isContinuousSpellCheckingEnabled())
++        return { };
++    if (!frame.selection().isRange()) {
++        // The menu hit test hides the editor inside an input or textarea.
++        // Only use the inner target for spelling, never for the page menu.
++        auto hit = frame.eventHandler().hitTestResultAtPoint(m_context.hitTestResult().roundedPointInInnerNodeFrame(), { HitTestRequest::Type::ReadOnly, HitTestRequest::Type::Active });
++        if (!editor->isSpellCheckingEnabledFor(hit.targetNode()))
++            return { };
++        for (auto&& range : wordRangesForContextualClick(hit)) {
++            auto guesses = editor->guessesForMisspelledOrUngrammatical(range);
++            if (guesses.misspelled) {
++                m_spellingAndGrammarTarget.emplace(createLiveRange(range), plainText(range));
++                return guesses;
++            }
++        }
++        return { };
++    }
++#endif
+     auto guesses = editor->guessesForMisspelledOrUngrammatical();
+ 
+     if (guesses.misspelled || guesses.ungrammatical || !frame.selection().isCaret())
+@@ -1131,7 +1152,11 @@
+     ContextMenuItem IgnoreSpellingItem(ContextMenuItemType::Action, ContextMenuItemTagIgnoreSpelling,
+         contextMenuItemTagIgnoreSpelling());
+     ContextMenuItem LearnSpellingItem(ContextMenuItemType::Action, ContextMenuItemTagLearnSpelling,
++#if PLATFORM(WIN) && USE(SUMMIT)
++        "Add to Dictionary"_s);
++#else
+         contextMenuItemTagLearnSpelling());
++#endif
+     ContextMenuItem IgnoreGrammarItem(ContextMenuItemType::Action, ContextMenuItemTagIgnoreGrammar,
+         contextMenuItemTagIgnoreGrammar());
+     ContextMenuItem CutItem(ContextMenuItemType::Action, ContextMenuItemTagCut, contextMenuItemTagCut());
+@@ -1512,7 +1537,7 @@
+ #endif
+ #endif
+ 
+-#if !PLATFORM(GTK) && !PLATFORM(WPE)
++#if !PLATFORM(GTK) && !PLATFORM(WPE) && !(PLATFORM(WIN) && USE(SUMMIT))
+ #if !ENABLE(WRITING_TOOLS)
+             appendItem(*separatorItem(), m_contextMenu.get());
+ #endif

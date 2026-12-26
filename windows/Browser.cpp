@@ -1,3 +1,4 @@
+#include "WindowsSpelling.h"
 #include "Browser.h"
 #include "OffTheRecord.h"
 #include "DialogLook.h"
@@ -373,6 +374,7 @@ void Application::setSyncTimer(UINT interval)
 
 Application::~Application()
 {
+    setSpelling(false, {});
     mcp.reset();
     endSystemMedia();
     endWebNotifications();
