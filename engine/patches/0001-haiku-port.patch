@@ -81251,7 +81251,7 @@ index 04616d885b50598555af4c8d42fca48488b8a51d..0e9398b70cfc60f2a30d2062af95151e
  
  #endif // ENABLE(VIDEO) && USE(GSTREAMER_GL)
 diff --git a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
-index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..7a11bc660b328237af05d30e3be37865ea299fc4 100644
+index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..5543250f2853eaa60fefb3afbf12b17bf69ad36b 100644
 --- a/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 +++ b/Source/WebCore/platform/graphics/gstreamer/GStreamerCommon.cpp
 @@ -84,6 +84,9 @@
@@ -81331,7 +81331,21 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..7a11bc660b328237af05d30e3be37865
          // Disable the pipewire device provider, usually the pulseaudio and v4l2 device providers would
          // be preferred anyway and pipewiresink is currently prone to deadlocks:
          // https://gitlab.freedesktop.org/pipewire/pipewire/-/issues/5171
-@@ -2222,6 +2262,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
+@@ -1786,7 +1826,13 @@ PlatformVideoColorSpace videoColorSpaceFromInfo(const GstVideoInfo& info)
+ GstVideoColorimetry colorimetryFromColorSpace(const PlatformVideoColorSpace& colorSpace)
+ {
+     ensureGStreamerInitialized();
++#if USE(SUMMIT)
++    // RTP can specify only part of the colour space. Zero is UNKNOWN
++    // for each GStreamer component, including ones we cannot map (#1028).
++    GstVideoColorimetry result { };
++#else
+     GstVideoColorimetry result;
++#endif
+     if (colorSpace.matrix) {
+         switch (*colorSpace.matrix) {
+         case PlatformVideoMatrixCoefficients::Rgb:
+@@ -2222,6 +2268,11 @@ GRefPtr<GstCaps> buildDMABufCaps()
  #if USE(GSTREAMER_GL)
  static std::optional<GRefPtr<GstContext>> requestGLContext(ASCIILiteral contextType)
  {
@@ -81343,7 +81357,7 @@ index 5ca8dad7ec7f412787c9af9533cfa5ace651e269..7a11bc660b328237af05d30e3be37865
      auto& sharedDisplay = PlatformDisplay::sharedDisplay();
      auto* gstGLDisplay = sharedDisplay.gstGLDisplay();
      auto* gstGLContext = sharedDisplay.gstGLContext();
-@@ -2299,7 +2344,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
+@@ -2299,7 +2350,13 @@ GRefPtr<GstElement> createVideoConvertScaleElement(const String& name)
      // Enable multi-threading in the converter.
      g_object_set(videoConvert, "n-threads", 0U, nullptr);
  
