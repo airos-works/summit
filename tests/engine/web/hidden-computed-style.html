@@ -1,0 +1,32 @@
+<!doctype html>
+<title>Computed style after hiding a visible subtree</title>
+<style id="rules">#target { opacity: .5 }</style>
+<style>.green { color: green }</style>
+<div id="root"><div><span id="target">Content</span></div></div>
+<script>
+try {
+    const style = getComputedStyle(target);
+    function expect(property, value) {
+        if (style[property] !== value)
+            throw new Error(property + " was " + style[property] + ", expected " + value);
+    }
+    expect("opacity", "0.5");
+    root.style.display = "none";
+    expect("opacity", "0.5");
+    rules.sheet.deleteRule(0);
+    expect("opacity", "1");
+    rules.sheet.insertRule("#target { opacity: .25 }");
+    expect("opacity", "0.25");
+    rules.sheet.cssRules[0].style.opacity = ".75";
+    expect("opacity", "0.75");
+    rules.textContent = "#target { opacity: .4 }";
+    expect("opacity", "0.4");
+    rules.sheet.disabled = true;
+    expect("opacity", "1");
+    root.className = "green";
+    expect("color", "rgb(0, 128, 0)");
+    root.style.display = "";
+    expect("color", "rgb(0, 128, 0)");
+    document.title = "PASS";
+} catch (error) { document.title = "FAIL " + error.message; }
+</script>

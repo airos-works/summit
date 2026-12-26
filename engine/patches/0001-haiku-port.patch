@@ -43559,7 +43559,7 @@ index fbdcf22bb187bf378cbd279b18fb784bdabceb0f..eac6826c0930209f9e1efc1c2274fc29
  #if ENABLE(VIDEO)
          if (eventType == EventType::Change) {
 diff --git a/Source/WebCore/dom/Element.cpp b/Source/WebCore/dom/Element.cpp
-index cc9c78beeb71655e813c358b36c9efad6d150dda..825399f5537396dc84b09d9334a9286d4906b5fb 100644
+index cc9c78beeb71655e813c358b36c9efad6d150dda..8d504ede058bf585568bcda2f0dd6896616c7f7c 100644
 --- a/Source/WebCore/dom/Element.cpp
 +++ b/Source/WebCore/dom/Element.cpp
 @@ -24,6 +24,11 @@
@@ -43860,6 +43860,22 @@ index cc9c78beeb71655e813c358b36c9efad6d150dda..825399f5537396dc84b09d9334a9286d
          auto& value = ancestor->attributeWithoutSynchronization(HTMLNames::writingsuggestionsAttr);
          if (value.isNull())
              continue;
+@@ -6312,8 +6482,15 @@ void Element::detachAllAttrNodesFromElement()
+ 
+ void Element::resetComputedStyle()
+ {
++#if USE(SUMMIT)
++    // A display:none root keeps its own style separately. A script may
++    // still have populated the computed style cache below it.
++    if (!hasRareData() || (!elementRareData()->computedStyle() && !hasDisplayNone()))
++        return;
++#else
+     if (!hasRareData() || !elementRareData()->computedStyle())
+         return;
++#endif
+ 
+     elementRareData()->setComputedStyle(nullptr);
+     for (Ref descendant : composedTreeDescendants(*this)) {
 diff --git a/Source/WebCore/dom/Element.h b/Source/WebCore/dom/Element.h
 index 5b0aa9451cac4b23f85a94ff1db343474a7b7c25..34efb268040b2aa7482854a0d5fce4ebdd4deb6a 100644
 --- a/Source/WebCore/dom/Element.h
