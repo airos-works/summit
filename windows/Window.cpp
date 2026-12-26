@@ -827,6 +827,7 @@ void Window::command(unsigned id)
     case ClearHistory:
         if (const auto chosen = askWhatToClear(hwnd)) {
             const bool saved = app.forgetHistory(chosen->since);
+            app.forgetForms(chosen->since);
             app.bookmarkPages->reload(kPrivacyReportPage);
             if (chosen->downloads) app.downloads->clear();
             app.tools->changed();
@@ -1510,6 +1511,8 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             // Windows does not wait for the engine: the rest of what is to be
             // cleared goes at the next start.
             if (app.profile.clearOnQuit.contains("history")) app.forgetHistory();
+            if (app.profile.clearFormsOnQuit) app.forgetForms();
+            else if (app.sync) app.sync->forms().Flush();
             if (app.profile.clearOnQuit.contains("downloads")) app.downloads->clearForQuit();
             app.writer.Flush();
         }

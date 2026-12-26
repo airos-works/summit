@@ -1070,7 +1070,7 @@ PreferencePage data(Application& app)
 {
     PreferencePage page { "data", L"History and data", L"\uE81C" };
     auto& rows = page.rows;
-    rows.push_back(action("clear-history", L"Clear history", L"The pages you visited and recently closed tabs, of the last hour up to everything, and the downloads list. Bookmarks and files stay.", { { L"Clear history…", [&app](int) { ordinary(app)->command(ClearHistory); } } }));
+    rows.push_back(action("clear-history", L"Clear history", L"The pages you visited, recently closed tabs and what you typed into forms, of the last hour up to everything, and the downloads list. Bookmarks and files stay.", { { L"Clear history…", [&app](int) { ordinary(app)->command(ClearHistory); } } }));
     rows.push_back(action("clear-cache", L"Clear the cache", L"Files kept from sites to show them faster.", { { L"Clear cache", [&app](int) { app.clearSiteData(false); } } }));
     rows.push_back(action("clear-site-data", L"Clear cookies and site data", L"Signs you out of every site and deletes what sites keep here, offline pages too.", { { L"Clear…", [&app](int) {
         if (askQuestion(owner(), L"Clear cookies and site data", L"This signs you out of every site and deletes what sites keep on this computer. It cannot be undone.", L"Clear")) app.clearSiteData(true);
@@ -1125,6 +1125,22 @@ PreferencePage data(Application& app)
         rows.push_back(std::move(row));
     };
     quits("quit-history", L"History", "history", L"The pages you visited and recently closed tabs. The tabs that were open still come back when Summit restores them.");
+    {
+        // Their own choice, off at first (#1321).
+        auto detail = std::wstring(L"What you typed into forms.");
+        if (const auto synced = formsSyncedText(); !synced.empty()) detail += L" " + synced;
+        Row row;
+        row.kind = Kind::Toggle;
+        row.id = "quit-forms";
+        row.title = L"Form values";
+        row.detail = detail;
+        row.on = app.profile.clearFormsOnQuit;
+        row.toggle = [&app](bool on) {
+            app.profile.clearFormsOnQuit = on;
+            app.save();
+        };
+        rows.push_back(std::move(row));
+    }
     quits("quit-downloads", L"Downloads list", "downloads", L"The downloaded files stay.");
     quits("quit-cache", L"The cache", "cache", L"Files kept from sites to show them faster.");
     quits("quit-cookies", L"Cookies and site data", "cookies", L"Signs you out of every site. When Summit could not quit, all of this is cleared at its next start.");

@@ -7,6 +7,7 @@
 #include <ws2tcpip.h>
 #include "Browser.h"
 #include "Certificates.h"
+#include "Clearing.h"
 #include "DialogLook.h"
 #include "Downloads.h"
 #include "MainThread.h"
@@ -15,6 +16,7 @@
 #include "Preferences.h"
 #include "Script.h"
 #include "SinceLastVisit.h"
+#include "Sync.h"
 #include "core/Address.h"
 #include "core/Connection.h"
 #include "core/ContentBlockerService.h"
@@ -576,6 +578,10 @@ void Application::forgetSiteRecords(const std::string& site)
     applyTracking();
     applyPageTools();
     ContentBlockerService::Shared().ForgetSite(site);
+    if (sync) {
+        sync->forms().ForgetSites({ site });
+        sync->forms().Flush();
+    }
     if (sinceLastVisit) sinceLastVisit->forgetSite(site);
     if (privacyReport) privacyReport->forgetSite(site);
     std::vector<uint64_t> gone;
@@ -604,8 +610,9 @@ void Window::showSiteInfo()
     const auto& folders = app.profile.liveFolders;
     const bool live = std::ranges::any_of(folders, [&](const auto& folder) { return RegistrableDomain(summit::live::PageURL(folder)) == site; });
     const auto title = L"Forget " + wide(DisplayText(site, 200)) + L"?";
-    const auto text = std::wstring(L"Its cookies, stored data and cache, its pages in History, its downloads in the list")
-        + (live ? L", its live folders" : L"") + L" and its permissions and protection choices are removed. Saved passwords stay.";
+    const auto text = std::wstring(L"Its cookies, stored data and cache, its pages in History, what you typed into its forms, its downloads in the list")
+        + (live ? L", its live folders" : L"") + L" and its permissions and protection choices are removed. Saved passwords stay."
+        + (formsSyncedText().empty() ? L"" : L" " + formsSyncedText());
     const TASKDIALOG_BUTTON button { IDYES, L"Forget" };
     TASKDIALOGCONFIG config { sizeof(config) };
     config.hwndParent = hwnd;

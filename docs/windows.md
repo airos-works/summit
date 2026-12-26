@@ -407,8 +407,8 @@ The icon opens the site's panel (`windows/SitePanel.cpp`):
   of the blocker, cross-site cookies, cookie notices, Only HTTPS, media that play by themselves, Reader view, and staying signed in
   when Summit clears data as it quits. The site's pages load again with a change, except a page that answers a form;
 * the answers the site was given to its questions (camera, location and so on), which can be removed one by one;
-* **Forget this site…**: after a question, its cookies, stored data and cache, its history, its finished downloads in the
-  list and all its choices are removed. Its saved passwords stay.
+* **Forget this site…**: after a question, its cookies, stored data and cache, its history, what you typed into its
+  forms, its finished downloads in the list and all its choices are removed. Its saved passwords stay.
 
 Private and Tor windows show the connection and the count only. The choices that the other desktops have and Windows
 does not follow yet are not in the panel: fingerprinting protection, scripts, hardened mode, tracking
@@ -807,7 +807,9 @@ what is new, and choosing a field of a form offers the saved entries. Private an
   lists show the last four digits only. If Windows cannot open the file any more, **Saved cards** offers a new list and
   keeps the old file as `cards-old-1.bin`.
 * What you type into other fields is remembered unless **Remember what you type into forms** is off. **Clear form history**
-  forgets all of it, and Shift+Delete on one value forgets that one.
+  forgets all of it, and Shift+Delete on one value forgets that one. **Clear history** forgets the values last used in the
+  chosen time, and **Forget this site** those last used on the site. **When Summit quits, clear** has them as a choice of
+  their own, off at first. While they are synced, each of these says that they go from the other devices too (#1321).
 
 ### The list under a field
 

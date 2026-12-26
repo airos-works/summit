@@ -19,4 +19,7 @@ struct ClearQuestion {
     bool downloads;
 };
 std::optional<ClearQuestion> askWhatToClear(HWND owner);
+// Beside a choice that clears form values (#1321): that sync deletes them on
+// the other devices too, or nothing.
+std::wstring formsSyncedText();
 }

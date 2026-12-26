@@ -1255,6 +1255,7 @@ struct Application {
     // History, recently closed tabs and what goes with them, all or since a
     // time (seconds since 1970); false when that is not saved.
     bool forgetHistory(int64_t since = 0);
+    void forgetForms(int64_t since = 0);
     // Back and Forward of the open tabs lead to no cleared page (#915). Call it
     // before the session is saved. site: only lists that lead to it.
     void clearTabLists(const std::string& site = {});

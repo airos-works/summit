@@ -22,6 +22,7 @@
 #include "ReplaceBar.h"
 #include "ResponsiveDesign.h"
 #include "PageCaptures.h"
+#include "Sync.h"
 #include "ui/RemoteControlIcon.h"
 #include "core/UserAgent.h"
 #include "core/Zoom.h"
@@ -933,7 +934,7 @@ void Window::menu(unsigned kind)
         add(menu, UndoClose, L"Reopen closed tab\tCtrl+Shift+T", !privateMode && !profile.closedSessions.empty());
         cleanedMenu(menu);
         if (!privateMode) add(menu, OtherDevicesTabs, L"Tabs from other de&vices");
-        add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty() || !profile.recentlyCleaned.empty() || !app.downloads->items().empty());
+        add(menu, ClearHistory, L"Clear history…\tCtrl+Shift+Del", !profile.history.empty() || !profile.closedSessions.empty() || !profile.recentlyCleaned.empty() || (app.sync && app.sync->forms().Count()) || !app.downloads->items().empty());
         separator(menu);
         pages(menu, profile.history, 30);
     };

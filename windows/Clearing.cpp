@@ -6,6 +6,7 @@
 #include "MainThread.h"
 #include "Palette.h"
 #include "SinceLastVisit.h"
+#include "Sync.h"
 #include "TabCards.h"
 #include <WebKit/WKBackForwardListItemRef.h>
 #include <WebKit/WKBackForwardListRef.h>
@@ -48,6 +49,16 @@ bool removeSiteData(bool siteData, bool caches, const std::set<std::string>& kep
     return true;
 }
 
+std::wstring formsSyncedText()
+{
+    const auto& sync = Application::shared->sync;
+    const auto status = sync ? sync->service().GetStatus() : sync::Status {};
+    if (!status.connected) return {};
+    // What is synced is not known until it is unlocked.
+    if (status.locked) return L"If form values are synced, they are deleted on your other devices too.";
+    return status.categories & sync::Forms ? L"Form values are synced: they are deleted on your other devices too." : L"";
+}
+
 std::optional<ClearQuestion> askWhatToClear(HWND owner)
 {
     // As on the other platforms (ClearRanges in linux/common).
@@ -65,8 +76,10 @@ std::optional<ClearQuestion> askWhatToClear(HWND owner)
     config.cButtons = 1;
     config.nDefaultButton = IDCANCEL;
     config.pszWindowTitle = L"Summit";
-    config.pszMainInstruction = L"Clear history";
-    config.pszContent = L"The pages you visited and the tabs you closed in this time are forgotten. Bookmarks, site data and downloaded files stay.";
+    config.pszMainInstruction = L"Clear history and form values";
+    std::wstring text = L"The pages you visited, the tabs you closed and what you typed into forms in this time are forgotten. Bookmarks, site data and downloaded files stay.";
+    if (const auto synced = formsSyncedText(); !synced.empty()) text += L"\n\n" + synced;
+    config.pszContent = text.c_str();
     config.pRadioButtons = choices.data();
     config.cRadioButtons = UINT(choices.size());
     config.nDefaultRadioButton = firstRange;
@@ -143,6 +156,14 @@ bool Application::forgetHistory(int64_t since)
     return error.empty();
 }
 
+// What was typed into forms, last used from since on (#1321). Written at once.
+void Application::forgetForms(int64_t since)
+{
+    if (!sync) return;
+    sync->forms().Clear(since);
+    sync->forms().Flush();
+}
+
 void Application::clearLeftOver()
 {
     quitNote = std::make_unique<quitclearing::Note>(path.parent_path() / L"clear-on-quit.json");
@@ -154,6 +175,7 @@ void Application::clearLeftOver()
         forgetHistory();
         picturesLeftOver = true; // made after the first window
     }
+    if (left->Has("forms")) forgetForms();
     if (left->Has("downloads")) downloads->clear();
     clearing = true;
     ++leftOverClears;
@@ -239,6 +261,7 @@ void Application::clearAtQuit(std::function<void()> done)
     if (work.choices.empty()) return done();
     // What a start has left over is still under way: the next one has it.
     const bool whole = !clearing && (!work.Has("history") || forgetHistory());
+    if (work.Has("forms")) forgetForms();
     if (work.Has("downloads")) downloads->clearForQuit();
     // Once: when the engine is done, or after two seconds without it.
     static std::function<void()> finish;
