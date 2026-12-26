@@ -207,12 +207,12 @@ internal fun GroupCard(browser: Browser, group: TabGroup, tab: Tab, aspect: Floa
   }.then(if (lifted) Modifier.shadow(8.dp, shape).background(colors.surfaceContainerHigh) else Modifier)
     .semantics(mergeDescendants = true) { selected = current }.clickable(onClickLabel = "Open group", onClick = onOpen)
     .tabReorder(reorder, tab, back = "Move group back", forward = "Move group forward") { menu = true }) {
-    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(Modifier.padding(end = 8.dp).size(14.dp).background(color, CircleShape))
       Text(groupName(group), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
         color = if (current) colors.primary else colors.onSurface, modifier = Modifier.weight(1f))
       Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) { Icon(SummitIcons.More, "Group options", Modifier.size(19.dp)) }
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) { Icon(SummitIcons.More, "Group options", Modifier.size(19.dp)) }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { GroupMenuItems(browser, group) { menu = false } }
       }
     }

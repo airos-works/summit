@@ -288,7 +288,7 @@ private fun SinceLastVisitChoices(title: String, key: String, choices: List<Pair
   var value by remember { mutableStateOf(SummitCore.setting(key)) }
   Column(Modifier.selectableGroup()) {
     for ((id, label) in choices) {
-      Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).selectable(selected = value == id, enabled = active, role = Role.RadioButton) {
+      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(selected = value == id, enabled = active, role = Role.RadioButton) {
         if (value != id && SummitCore.setSetting(key, id)) {
           value = id
           SummitCore.save()

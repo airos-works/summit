@@ -115,7 +115,7 @@ private fun FloatingPicture(browser: Browser) {
 
 @Composable
 private fun RoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-  IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+  IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
     Box(Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.6f), androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
       Icon(icon, label, Modifier.size(18.dp), tint = Color.White)
     }

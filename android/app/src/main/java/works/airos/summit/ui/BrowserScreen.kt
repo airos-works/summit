@@ -1120,7 +1120,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
     }
     if (!focused && tab != null && tab.readerAvailable) {
       // Reader view (#639), as the desktops' book button.
-      IconButton(onClick = { browser.reader.toggle(tab) }, modifier = Modifier.size(32.dp)) {
+      IconButton(onClick = { browser.reader.toggle(tab) }, modifier = Modifier.size(44.dp)) {
         Icon(SummitIcons.Article, if (tab.readerActive) "Leave Reader view" else "Reader view", modifier = Modifier.size(18.dp),
           tint = if (tab.readerActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
       }
@@ -1132,7 +1132,7 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
         value = TextFieldValue("")
         input.text = ""
         input.selected = null
-      }, modifier = Modifier.size(28.dp)) {
+      }, modifier = Modifier.size(44.dp)) {
         Icon(SummitIcons.Close, "Clear", modifier = Modifier.size(16.dp))
       }
     }
@@ -1341,7 +1341,7 @@ private fun TabStrip(browser: Browser) {
   val tabs = browser.windowTabs.filter { it.private == (selected?.private == true) }
   val scroll = rememberScrollState()
   val density = LocalDensity.current
-  BoxWithConstraints(Modifier.fillMaxWidth().height(36.dp)) {
+  BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp)) {
     // The tabs share the width, between 120 and 220 dp each, as desktop
     // browsers' do; past that the strip scrolls, keeping the selected tab in view.
     val tabWidth = ((maxWidth - 12.dp) / tabs.size.coerceAtLeast(1)).coerceIn(120.dp, 220.dp)
@@ -1379,7 +1379,7 @@ private fun TabStrip(browser: Browser) {
           Row(
             Modifier.width(tabWidth)
               .offset { IntOffset(if (lifted) reorder.offset.x.roundToInt() else 0, 0) }
-              .padding(horizontal = 2.dp).height(30.dp)
+              .padding(horizontal = 2.dp).height(40.dp)
               .then(if (lifted) Modifier.shadow(6.dp, RoundedCornerShape(8.dp)) else Modifier)
               .clip(RoundedCornerShape(8.dp))
               .background(tabColor(tab, current))
@@ -1397,7 +1397,7 @@ private fun TabStrip(browser: Browser) {
               modifier = Modifier.weight(1f))
             CaptureMark(tab, Modifier.size(14.dp))
             if (tab.playingAudio) Icon(SummitIcons.Audio, "Playing audio", Modifier.size(14.dp))
-            IconButton(onClick = { browser.close(tab) }, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = { browser.close(tab) }, modifier = Modifier.size(40.dp)) {
               Icon(SummitIcons.Close, "Close tab", Modifier.size(14.dp))
             }
           }

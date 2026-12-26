@@ -278,7 +278,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
       .tabReorder(reorder, tab, back = "Move tab back", forward = "Move tab forward") { menu = true },
   ) {
     val icon = tab.icon
-    Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
       val glyph = Modifier.padding(end = 6.dp).size(18.dp)
       when {
         tab.tor -> Icon(SummitIcons.Onion, "Tor", glyph, tint = colors.primary)
@@ -292,7 +292,7 @@ private fun TabCard(browser: Browser, tab: Tab, current: Boolean, aspect: Float,
       Text(tab.displayTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
         color = if (current) colors.primary else colors.onSurface, modifier = Modifier.weight(1f))
       Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
           Icon(SummitIcons.More, if (tab.pinned) "Pinned tab options" else "Tab options", Modifier.size(19.dp))
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
