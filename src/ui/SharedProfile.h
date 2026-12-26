@@ -170,6 +170,9 @@ public:
     uint32 PulseSync();
 
     FormHistory& Forms() const { return *fForms; }
+    // Beside a choice that clears them (#1321): that sync deletes them on the
+    // other devices too. Empty when it does not.
+    std::string FormsSyncedText() const;
     // Since Last Visit's remembered pages (hashes of their text, one file
     // a page) in since-last-visit/ beside the profile. Cleared with
     // history, a site's history and Forget This Site, and as site data with

@@ -183,9 +183,11 @@ Safari's "Other forms", Chrome's and Firefox's remembered entries.
   (on by default; off stops both remembering and offering), how many values
   are remembered, and Clear Form History…. Clear History… (History menu, or
   Preferences › History and Data with a time range) also clears the form
-  history (of that range), and so does Clear Cookies and Site Data… (of the
-  range; removing chosen sites in the Site data list forgets the values last
-  used on them). An extension's `browsingData.remove` with `formData`
+  history (of that range), and Forget This Site the values last used on the
+  site. Clearing cookies and site data leaves them, all of them or those of
+  chosen sites (#1321). When Summit quits they are a choice of their own. While
+  form history is synced, each of these says that the values are deleted on the
+  other devices too. An extension's `browsingData.remove` with `formData`
   clears it too.
 
 ### How it works

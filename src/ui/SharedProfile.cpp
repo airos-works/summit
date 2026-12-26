@@ -465,6 +465,15 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
     Announce(kHistoryChanged | kHistoryCleared, sender, std::string(), &details);
 }
 
+std::string SharedProfile::FormsSyncedText() const
+{
+    const auto status = fSync ? fSync->GetStatus() : sync::Status();
+    if (!status.connected) return {};
+    // What is synced is not known until it is unlocked.
+    if (status.locked) return "If form values are synced, they are deleted on your other devices too.";
+    return status.categories & sync::Forms ? "Form values are synced: they are deleted on your other devices too." : "";
+}
+
 void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger& sender)
 {
     fForms->ForgetSites({ site });

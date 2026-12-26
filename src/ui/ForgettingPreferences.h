@@ -8,13 +8,14 @@ class BButton;
 class BCheckBox;
 class BColumnListView;
 class BMenuField;
+class BStringView;
 class BTextControl;
 
 namespace summit {
 
 // Preferences › History and Data › Forgetting (#328): what is cleared when
 // Summit quits ("clear_on_quit": "history", "cache", "cookies",
-// "downloads"), forgetting sites when their tabs close
+// "downloads"; and "clear_forms_on_quit"), forgetting sites when their tabs close
 // ("forget_sites_on_close") and the sites kept signed in, which neither
 // removes (kSitePermissionChange "forget-on-close" 0 to keep, -1 default),
 // and when private and Tor windows lock ("lock_private_windows", minutes
@@ -32,6 +33,8 @@ private:
     void Keep(const std::string& site, bool keep);
     BMessenger fOwner;
     BCheckBox* fHistory = nullptr;
+    BCheckBox* fForms = nullptr;
+    BStringView* fFormsSynced = nullptr;
     BCheckBox* fCache = nullptr;
     BCheckBox* fCookies = nullptr;
     BCheckBox* fDownloads = nullptr;

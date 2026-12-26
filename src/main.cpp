@@ -2129,12 +2129,9 @@ public:
             const char* site = nullptr;
             for (int32 i = 0; message->FindString("site", i, &site) == B_OK; ++i) sites.push_back(site);
             const int64 since = message->GetInt64("since", 0);
-            // Form history is site data too (#149): the chosen sites' values,
-            // or those typed in the time range.
+            // What was typed into forms stays: it goes with the history (#1321).
             if (message->what == summit::kClearSiteDataRequest) {
-                if (!sites.empty()) fShared->Forms().ForgetSites(sites);
-                else fShared->Forms().Clear(since);
-                // So are Since Last Visit's pages: a page's scripts see its marks.
+                // Since Last Visit's pages are site data: a page's scripts see its marks.
                 fShared->SinceLastVisit().ForgetSiteData(sites, sites.empty() ? since * 1000 : 0);
                 // And the record of sites that only passed the user on
                 // (without chosen sites: once the engine has answered).
@@ -4570,7 +4567,7 @@ private:
     static bool ApplyNetworkPreferences(const BMessage& message, summit::Profile& profile)
     {
         auto before = profile.network;
-        auto beforeQuit = profile.clearOnQuit;
+        const auto beforeQuit = std::pair(profile.clearOnQuit, profile.clearFormsOnQuit);
         auto beforeContainers = profile.containerProxies;
         bool flag = false;
         if (message.FindBool("global_privacy_control", &flag) == B_OK) profile.network.gpc = flag;
@@ -4615,11 +4612,12 @@ private:
             profile.network.dns.customURL = summit::Trim(text);
         if (message.GetBool("has_clear_on_quit", false)) {
             profile.clearOnQuit.clear();
+            profile.clearFormsOnQuit = message.GetBool("clear_forms_on_quit", profile.clearFormsOnQuit);
             for (int32 i = 0; message.FindString("clear_on_quit", i, &text) == B_OK; ++i)
                 if (!std::strcmp(text, "history") || !std::strcmp(text, "cache") || !std::strcmp(text, "cookies") || !std::strcmp(text, "downloads"))
                     profile.clearOnQuit.insert(text);
         }
-        return !(before == profile.network) || beforeQuit != profile.clearOnQuit || beforeContainers != profile.containerProxies;
+        return !(before == profile.network) || beforeQuit != std::pair(profile.clearOnQuit, profile.clearFormsOnQuit) || beforeContainers != profile.containerProxies;
     }
     void ExtensionProxyChanged(const BMessage& message)
     {
@@ -5174,9 +5172,10 @@ private:
     // False when the engine has nothing to clear.
     bool ClearNow(const summit::quitclearing::Work& work, const std::vector<std::string>& sites)
     {
-        if (work.Has("history")) {
+        if (work.Has("history")) fShared->ClearHistory(BMessenger());
+        if (work.Has("forms")) {
             fShared->Forms().Clear(0);
-            fShared->ClearHistory(BMessenger());
+            fShared->Forms().Flush(); // before the note of it goes
         }
         if (work.Has("downloads")) summit::DownloadList::Default().ClearFinished(false);
         const uint32 types = summit::forgetting::QuitDataTypes(work.choices);
@@ -6182,6 +6181,7 @@ private:
     {
         if (!fPreferences.IsValid()) return;
         BMessage state(summit::kPreferencesState);
+        if (!serverOnly) state.AddString("forms_synced", fShared->FormsSyncedText().c_str());
         if (!serverOnly) fShared->Read([&](const summit::Profile& profile) {
             state.AddString("home_url", profile.homeURL.c_str());
             state.AddBool("vertical_tabs", profile.verticalTabs);
@@ -6293,6 +6293,7 @@ private:
             state.AddBool("lock_private_on_saver", profile.lockPrivateWindowsOnScreenSaver);
             state.AddInt32("close_private_windows", profile.closePrivateWindowsMinutes);
             for (const auto& choice : profile.clearOnQuit) state.AddString("clear_on_quit", choice.c_str());
+            state.AddBool("clear_forms_on_quit", profile.clearFormsOnQuit);
             for (const auto& [site, entry] : profile.siteShields)
                 if (entry.keepSignedIn) state.AddString("kept_site", site.c_str());
 #if SUMMIT_MODERN_WEBKIT

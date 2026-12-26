@@ -476,7 +476,8 @@ void BrowserWindow::AskToForgetSite(const std::string& site)
     });
     const std::string text = "Forget " + whole + "?\n\nIts cookies, stored data and cache, its pages in History, the values typed into its forms"
         + (folders ? ", its live folders" : "") + " and its permissions and protection choices are removed."
-        + (paused ? " Paused downloads from it are cancelled." : "") + " Saved passwords stay.";
+        + (paused ? " Paused downloads from it are cancelled." : "") + " Saved passwords stay."
+        + (fShared->FormsSyncedText().empty() ? std::string() : " " + fShared->FormsSyncedText());
     auto* alert = LossAlert("Forget this site", text.c_str(), "Forget");
     BMessage* reply = new BMessage(kForgetSiteConfirmed);
     reply->AddString("site", site.c_str());

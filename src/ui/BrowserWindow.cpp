@@ -10264,10 +10264,10 @@ void BrowserWindow::MessageReceived(BMessage* message)
             }
             break;
         case kClearHistory: {
-            auto* alert = LossAlert("Clear history", "Remove every page from your history, what you typed in forms and "
-                "the privacy statistics?\n\n"
-                "Bookmarks and open tabs are kept.",
-                "Clear history");
+            std::string text = "Remove every page from your history, what you typed in forms and the privacy statistics?\n\n"
+                "Bookmarks and open tabs are kept.";
+            if (const auto synced = fShared->FormsSyncedText(); !synced.empty()) text += "\n\n" + synced;
+            auto* alert = LossAlert("Clear history", text.c_str(), "Clear history");
             alert->Go(new BInvoker(new BMessage(kClearHistoryReply), this));
             break;
         }

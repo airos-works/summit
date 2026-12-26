@@ -191,6 +191,7 @@ private:
     BTextControl* fHome;
     // What the Home page field last told the browser, until that answers with it.
     std::optional<std::string> fHomeSent;
+    std::string fFormsSynced; // SharedProfile::FormsSyncedText()
     bool fHomeAsked = false;    // Use Current Page, until the text changes
     BStringView* fHint;
     BMenuField* fSearchEngine;

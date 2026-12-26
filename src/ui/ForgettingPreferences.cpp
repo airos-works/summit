@@ -34,7 +34,8 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         view->SetHighUIColor(B_PANEL_TEXT_COLOR, B_DARKEN_2_TINT);
         return view;
     };
-    fHistory = new BCheckBox("quit-history", "History and form values", new BMessage(kQuitChanged));
+    fHistory = new BCheckBox("quit-history", "History", new BMessage(kQuitChanged));
+    fForms = new BCheckBox("quit-forms", "Form values", new BMessage(kQuitChanged));
     fCache = new BCheckBox("quit-cache", "Cache", new BMessage(kQuitChanged));
     fCookies = new BCheckBox("quit-cookies", "Cookies and site data", new BMessage(kQuitChanged));
     fDownloads = new BCheckBox("quit-downloads", "Downloads list", new BMessage(kQuitChanged));
@@ -77,11 +78,13 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
         .Add(new BStringView("quit-title", "When Summit quits, clear:"))
         .AddGroup(B_HORIZONTAL, 12).SetInsets(12, 0, 0, 0)
             .Add(fHistory)
+            .Add(fForms)
             .Add(fCache)
             .Add(fCookies)
             .Add(fDownloads)
             .AddGlue()
         .End()
+        .Add(fFormsSynced = hint("quit-forms-synced", ""))
         .Add(hint("quit-hint", "Sites in the list below keep their cookies. What cannot be cleared in time is cleared at "
             "the next start."))
         .AddStrut(4)
@@ -107,7 +110,7 @@ ForgettingPreferences::ForgettingPreferences(BMessenger owner)
 void ForgettingPreferences::AttachedToWindow()
 {
     BGroupView::AttachedToWindow();
-    for (BControl* control : { static_cast<BControl*>(fHistory), static_cast<BControl*>(fCache), static_cast<BControl*>(fCookies),
+    for (BControl* control : { static_cast<BControl*>(fHistory), static_cast<BControl*>(fForms), static_cast<BControl*>(fCache), static_cast<BControl*>(fCookies),
              static_cast<BControl*>(fDownloads), static_cast<BControl*>(fOnClose), static_cast<BControl*>(fKeepInput),
              static_cast<BControl*>(fKeepAdd), static_cast<BControl*>(fKeepRemove), static_cast<BControl*>(fLockOnSaver) })
         control->SetTarget(this);
@@ -120,6 +123,7 @@ void ForgettingPreferences::SendQuit()
 {
     BMessage changed(kPreferencesChanged);
     changed.AddBool("has_clear_on_quit", true);
+    changed.AddBool("clear_forms_on_quit", fForms->Value() == B_CONTROL_ON);
     if (fHistory->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "history");
     if (fCache->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "cache");
     if (fCookies->Value() == B_CONTROL_ON) changed.AddString("clear_on_quit", "cookies");
@@ -204,6 +208,12 @@ void ForgettingPreferences::ShowState(const BMessage& state)
         downloads |= name == "downloads";
     }
     fHistory->SetValue(history);
+    fForms->SetValue(state.GetBool("clear_forms_on_quit", false) ? B_CONTROL_ON : B_CONTROL_OFF);
+    const std::string synced = state.GetString("forms_synced", "");
+    fFormsSynced->SetText(synced.c_str());
+    if (fFormsSynced->IsHidden(fFormsSynced) != synced.empty()) {
+        if (synced.empty()) fFormsSynced->Hide(); else fFormsSynced->Show();
+    }
     fCache->SetValue(cache);
     fCookies->SetValue(cookies);
     fDownloads->SetValue(downloads);

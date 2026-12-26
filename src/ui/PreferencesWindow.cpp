@@ -1481,11 +1481,12 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             // The menu marks its own choice; nothing to do until a Clear.
             break;
         case clearHistory: {
-            const std::string text = ClearSince() ? "Clear your history of " + ClearRangeText() + "?\n\nThe pages you visited "
+            std::string text = ClearSince() ? "Clear your history of " + ClearRangeText() + "?\n\nThe pages you visited "
                 "then are forgotten, what you typed in forms then and the privacy statistics of those days. Bookmarks and open "
                 "tabs are kept." : std::string("Clear your history?\n\nEvery page you have visited is forgotten, with the icons "
                 "of sites you have not bookmarked, what you typed in forms and the privacy statistics. Bookmarks and open tabs "
                 "are kept.");
+            if (!fFormsSynced.empty()) text += "\n\n" + fFormsSynced;
             auto* alert = LossAlert("Clear history", text.c_str(),
                 "Clear history");
             alert->Go(new BInvoker(new BMessage(clearHistoryConfirmed), this));
@@ -1509,9 +1510,9 @@ void PreferencesWindow::MessageReceived(BMessage* message)
         }
         case clearSiteData: {
             const std::string text = ClearSince() ? "Clear the cookies and site data of " + ClearRangeText() + "?\n\nCookies "
-                "set then are deleted, the data of the sites you visited then, and what you typed in forms then. You may be signed "
+                "set then are deleted, and the data of the sites you visited then. You may be signed "
                 "out of them. Extensions keep their own data." : std::string("Clear cookies and site data?\n\nYou will be signed "
-                "out of websites, and the data they keep on this computer is deleted, with what you typed in forms. Extensions "
+                "out of websites, and the data they keep on this computer is deleted. Extensions "
                 "keep their own data.");
             auto* alert = LossAlert("Clear cookies and site data", text.c_str(),
                 "Clear");
@@ -1686,6 +1687,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
             if (fLinkPrivacy) fLinkPrivacy->ShowState(*message);
             if (fNetwork) fNetwork->ShowState(*message);
             if (fForgetting) fForgetting->ShowState(*message);
+            if (const char* synced = nullptr; message->FindString("forms_synced", &synced) == B_OK) fFormsSynced = synced;
             if (bool show = true; fShowPrivacyStats && message->FindBool("show_privacy_stats", &show) == B_OK)
                 fShowPrivacyStats->SetValue(show ? B_CONTROL_ON : B_CONTROL_OFF);
             if (fCookieSites && message->GetBool("has_cross_site_cookie_sites", false)) {

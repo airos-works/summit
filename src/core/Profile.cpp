@@ -1140,6 +1140,10 @@ Profile Profile::FromJSON(const json& j, std::string& error)
             for (const auto& item : *clear)
                 if (item.is_string() && (item == "history" || item == "cache" || item == "cookies" || item == "downloads"))
                     profile.clearOnQuit.insert(item.get<std::string>());
+#ifdef __HAIKU__
+        // There the history took them along until they had a choice of their own.
+        if (!j.contains("clearFormsOnQuit")) profile.clearFormsOnQuit = profile.clearOnQuit.contains("history");
+#endif
         // #325, #327, #329, #338.
         if (auto network = j.find("network"); network != j.end() && network->is_object())
             profile.network = network::FromJSON(*network);

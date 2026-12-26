@@ -935,6 +935,14 @@ void BrowserWindow::RefreshMobileList()
 
 // The preferences a phone needs, as Safari's Settings: the search engine,
 // the home page, privacy switches and clearing; the rest in All Settings.
+void BrowserWindow::AskMobileClearHistory()
+{
+    std::string text = "Remove every page from your history, what you typed in forms and the privacy statistics?\n\n"
+        "Bookmarks and open tabs are kept.";
+    if (const auto synced = fShared->FormsSyncedText(); !synced.empty()) text += "\n\n" + synced;
+    auto* alert = LossAlert("Clear history", text.c_str(), "Clear history");
+    alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
+}
 void BrowserWindow::RefreshMobileSettings()
 {
     auto& ui = fMobileUI;
@@ -1341,9 +1349,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
             return true;
         case kMobileEdit:
             if (ui.listSection == kHistorySection && !ui.table->IsEditing()) {
-                auto* alert = LossAlert("Clear history", "Remove every page from your history?\n\nBookmarks and open tabs are kept.",
-                    "Clear history");
-                alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
+                AskMobileClearHistory();
                 return true;
             }
             ui.table->SetEditing(!ui.table->IsEditing());
@@ -1428,9 +1434,7 @@ bool BrowserWindow::MobileMessage(BMessage& message)
                 // Typing an address on a phone belongs in All Settings.
                 be_app->PostMessage(kShowPreferences);
             } else if (key == "clear_history") {
-                auto* alert = LossAlert("Clear history", "Remove every page from your history, and what you typed in forms?\n\n"
-                    "Bookmarks and open tabs are kept.", "Clear history");
-                alert->Go(new BInvoker(new BMessage(kMobileClearHistory), this));
+                AskMobileClearHistory();
             } else if (key == "clear_data") {
                 auto* alert = LossAlert("Clear cookies and data", "Remove cookies, caches and the data websites keep?\n\n"
                     "Sites you are signed in to will sign you out.", "Clear");

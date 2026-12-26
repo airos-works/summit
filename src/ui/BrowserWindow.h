@@ -2758,6 +2758,7 @@ private:
     void RefreshMobileTabs();
     void RefreshMobileList();
     void RefreshMobileSettings();
+    void AskMobileClearHistory();
     void ShowMobilePanel(int32 panel);
     void ShowMobileActions();
     void OpenMobileEditor(int32 mode, int64 id, int32 returnTo);
