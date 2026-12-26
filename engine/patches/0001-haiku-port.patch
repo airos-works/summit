@@ -364502,7 +364502,7 @@ index ce3676ca33d1246ce7c8dde9c75d9b4e500a259b..47f359f4a4cad9edea5f465452fc7fcc
 +#endif
  }
 diff --git a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
-index 5c9748ce3e39a5686262445a796af8ea08935cf4..b012e563415684dbc511d16d38d822e715ae1735 100644
+index 5c9748ce3e39a5686262445a796af8ea08935cf4..c99249ac6fcc35fcbfc28020dde28e63f0854c58 100644
 --- a/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/EventDispatcher.cpp
 @@ -27,24 +27,41 @@
@@ -364997,7 +364997,7 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..b012e563415684dbc511d16d38d822e7
  }
  #endif
  
-@@ -357,8 +711,35 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
+@@ -357,8 +711,40 @@ void EventDispatcher::dispatchWheelEvent(PageIdentifier pageID, const WebWheelEv
  
      bool handled = false;
      if (webPage && webPage->mainFrame()) {
@@ -365019,11 +365019,16 @@ index 5c9748ce3e39a5686262445a796af8ea08935cf4..b012e563415684dbc511d16d38d822e7
 +            Locker burstLocker { s_wheelBurstsLock };
 +            auto it = wheelBurstsHaiku().find(pageID);
 +            if (it != wheelBurstsHaiku().end()) {
-+                bool cancelled = handling.contains(EventHandling::DefaultPrevented);
-+                it->value.scrollsFreely = !cancelled;
 +                it->value.awaitingAnswer = false;
-+                if (cancelled)
-+                    it->value.pageCancels = true;
++                // The end of a trackpad's gesture has no distance and no
++                // listener sees it, so it is no answer: the next swipe would
++                // scroll a page that cancels them all.
++                if (!wheelEvent.delta().isZero()) {
++                    bool cancelled = handling.contains(EventHandling::DefaultPrevented);
++                    it->value.scrollsFreely = !cancelled;
++                    if (cancelled)
++                        it->value.pageCancels = true;
++                }
 +            }
 +        }
 +#else
