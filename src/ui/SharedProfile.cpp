@@ -398,6 +398,19 @@ static std::vector<std::string> RemovedURLs(const std::set<std::string>& before,
     return removed;
 }
 
+// With fMutex held. Save() and the backup scrub can both run before
+// the windows receive kHistoryCleared. Forget their cached lists now.
+static void ClearTabHistory(WindowSession& window)
+{
+    for (auto& tab : window.tabs) tab.sessionState.clear();
+}
+
+void SharedProfile::ClearSavedTabHistory()
+{
+    for (auto& window : fSavedWindows) ClearTabHistory(window);
+    for (auto& [key, window] : fSessions) ClearTabHistory(window);
+}
+
 void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions)
 {
     // The privacy statistics (#342) say which sites were visited: they go
@@ -412,6 +425,7 @@ void SharedProfile::ClearHistory(const BMessenger& sender, bool notifyExtensions
             keep.insert(key);
             keep.insert(key.rfind("www.", 0) == 0 ? key.substr(4) : "www." + key);
         }
+        ClearSavedTabHistory();
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
@@ -448,6 +462,7 @@ void SharedProfile::ForgetHistorySince(int64_t since, const BMessenger& sender)
         const auto before = HistoryURLs(fProfile);
         fProfile.ForgetVisitsSince(since);
         removed = RemovedURLs(before, fProfile);
+        ClearSavedTabHistory();
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
@@ -484,6 +499,7 @@ void SharedProfile::ForgetSiteHistory(const std::string& site, const BMessenger&
         const auto before = HistoryURLs(fProfile);
         fProfile.ForgetSiteHistory(site);
         removed = RemovedURLs(before, fProfile);
+        ClearSavedTabHistory();
         ++fRevision;
         fUnsavedOtherChanges = true;
     }
@@ -537,7 +553,10 @@ void SharedProfile::ScrubCopies(const std::function<void(Profile&)>& removal)
     // Of a profile file that could not be read these are the good copies.
     if (!fWritable) return;
     std::lock_guard saving(fSaveMutex);
-    Profile::ScrubBackups(fPath, removal);
+    Profile::ScrubBackups(fPath, [&](Profile& profile) {
+        removal(profile);
+        for (auto& window : profile.windows) ClearTabHistory(window);
+    });
 }
 
 // Back/forward lists of that time have the pages where they were then.
@@ -603,6 +622,7 @@ void SharedProfile::ForgetHistoryOf(const std::function<bool(const std::string& 
             auto closedPages = fProfile.ForgetClosedPages([&](const PageRecord& page, int64_t) { return selected(page.url); });
             if (removed.empty() && !closedPages) return;
         }
+        ClearSavedTabHistory();
         ++fRevision;
         fUnsavedOtherChanges = true;
     }

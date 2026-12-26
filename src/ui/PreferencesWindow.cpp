@@ -1486,6 +1486,7 @@ void PreferencesWindow::MessageReceived(BMessage* message)
                 "tabs are kept." : std::string("Clear your history?\n\nEvery page you have visited is forgotten, with the icons "
                 "of sites you have not bookmarked, what you typed in forms and the privacy statistics. Bookmarks and open tabs "
                 "are kept.");
+            text += " Back and Forward lists in open tabs are cleared.";
             if (!fFormsSynced.empty()) text += "\n\n" + fFormsSynced;
             auto* alert = LossAlert("Clear history", text.c_str(),
                 "Clear history");

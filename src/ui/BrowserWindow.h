@@ -1104,6 +1104,9 @@ private:
     // #627: reads a loaded tab's back/forward list into its sessionState;
     // loads a deferred tab, from its saved list when it has one.
     void UpdateSessionState(Tab&);
+    // Clear History (#915): Back and Forward of the open tabs lead nowhere,
+    // here and in the saved session.
+    void ForgetWaysBack();
     void LoadDeferredTab(Tab&);
     bool HoldPage(Tab&);
     void ShowUnloadedPage(Tab&);

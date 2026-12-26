@@ -21,8 +21,8 @@ static std::string Blob(size_t size, unsigned seed)
 int main()
 {
     using namespace summit;
-    const auto directory = std::filesystem::temp_directory_path() / ("summit-session-state-" + std::to_string(getpid()));
-    std::filesystem::create_directories(directory);
+    const std::filesystem::path directory = summit::MakeTestFolder("summit-session-state");
+    if (directory.empty()) return 1;
     const auto path = directory / "profile.json";
     std::string error;
     {
@@ -55,6 +55,12 @@ int main()
         CHECK(error.empty());
         CHECK(loaded.windows.size() == 1 && loaded.windows[0].tabs.size() == 2);
         CHECK(loaded.windows[0].tabs[0].sessionState == first.sessionState);
+        // Clear History (#915): the pages stay, without the way back.
+        auto cleared = loaded;
+        cleared.ClearHistory();
+        CHECK(cleared.windows.size() == loaded.windows.size());
+        CHECK(cleared.windows[0].tabs[0].url == loaded.windows[0].tabs[0].url);
+        CHECK(cleared.windows[0].tabs[0].sessionState.empty());
         CHECK(loaded.windows[0].tabs[1].sessionState.empty());
         CHECK(loaded.closedSessions.size() == 3);
         CHECK(loaded.closedSessions[0].tabs[0].sessionState == closed.sessionState);

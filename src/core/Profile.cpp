@@ -3268,6 +3268,10 @@ void Profile::ClearHistory()
     typedRedirects.clear();
     darkPageSites.Clear();
     ForgetSentTabs([](const auto&) { return true; });
+    // Where Back and Forward of the saved windows' tabs lead is history too
+    // (#915). An open window saves its tabs' lists again, emptied.
+    for (auto& window : windows)
+        for (auto& tab : window.tabs) std::string().swap(tab.sessionState);
 }
 
 bool Profile::OpenedOverHttps(std::string_view url) const

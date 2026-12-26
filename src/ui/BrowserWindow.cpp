@@ -3248,6 +3248,24 @@ void BrowserWindow::UpdateSessionState(Tab& tab)
 #endif
 }
 
+void BrowserWindow::ForgetWaysBack()
+{
+    // Private windows and off-the-record visits are in no history: their
+    // lists go when they close.
+    if (fPrivate) return;
+    for (auto& tab : fTabs) {
+        if (Unrecorded(tab)) continue;
+        // A sleeping tab will load its current address. A busy view may
+        // time out when asked for a new list, so discard the old one first.
+        tab.sessionState.clear();
+        if (!tab.deferredURL.empty() || !tab.view) continue;
+        tab.view->ClearBackForwardList();
+        UpdateSessionState(tab);
+    }
+    RefreshChrome();
+    SaveSession();
+}
+
 void BrowserWindow::LoadDeferredTab(Tab& tab)
 {
     RemoveUnloadedPage(tab);
@@ -6583,6 +6601,7 @@ void BrowserWindow::ProfileChanged(const BMessage& message)
         // Recently closed tabs are history too.
         fClosedTabs.clear();
 #if SUMMIT_MODERN_WEBKIT
+        ForgetWaysBack();
         ClearTabChanges();
         ForgetTabPictures();
         ReportHeldContainers();
@@ -10315,7 +10334,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case kClearHistory: {
             std::string text = "Remove every page from your history, what you typed in forms and the privacy statistics?\n\n"
-                "Bookmarks and open tabs are kept.";
+                "Bookmarks and open tabs are kept. Back and Forward lists in open tabs are cleared.";
             if (const auto synced = fShared->FormsSyncedText(); !synced.empty()) text += "\n\n" + synced;
             auto* alert = LossAlert("Clear history", text.c_str(), "Clear history");
             alert->Go(new BInvoker(new BMessage(kClearHistoryReply), this));

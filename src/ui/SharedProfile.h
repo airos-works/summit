@@ -345,6 +345,7 @@ private:
     void RemoveHistoryPages() const;
     void MovePageFiles() const;
     void MoveSessionPages();
+    void ClearSavedTabHistory();
     void Announce(uint32 changes, const BMessenger& sender, const std::string& iconURL = std::string(),
         const BMessage* details = nullptr);
     mutable std::mutex fMutex;
