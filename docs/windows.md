@@ -1546,6 +1546,28 @@ bars are `SUMMIT_OVERLAY_SCROLLBARS=0`, as in the runs on air/OS. Where Summit o
 
 ## Reproducing the Windows tests
 
+### Window and dialog checks (#1277)
+
+On Windows, serve the [dialog test page](../tests/windows/dialogs.html) with
+`python -m http.server 18980 --bind 127.0.0.1 --directory tests/windows`.
+In a separate PowerShell session, set `$env:SUMMIT_TEST_MOCK_CAPTURE = '1'`
+and start a fresh Summit test process. Open
+`http://127.0.0.1:18980/dialogs.html`. WebKit supplies test devices so the page
+can reach the real permission question on a PC without a camera.
+
+On Windows 10, check the following in light, dark and high contrast.
+
+* At 100%, check the tab strip, toolbar icons, vertical tabs (Ctrl+Alt+V),
+  main menu (Alt+F), Settings (Ctrl+,), Alert and Prompt.
+* At 100% and 150%, choose **Camera and microphone**. Check that the whole
+  question, checkbox and both buttons are legible and the initial focus
+  is on **Don’t allow**. Dismiss without remembering the answer.
+
+These checks passed on Windows 10 build 19044 with High Contrast Black
+for the contrast run. The capture check covers the question only.
+
+### Build and installation tests
+
 On the Linux builder, run `tests/windows/engine-cache.sh` to check that
 a cache hit skips the queue and a missing output or changed configuration
 requires the shared build lock. The test uses a temporary Ninja project.
