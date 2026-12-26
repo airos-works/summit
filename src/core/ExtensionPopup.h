@@ -63,16 +63,27 @@ const measure = () => {
     const style = getComputedStyle(body), outer = getComputedStyle(root), box = body.getBoundingClientRect();
     const sum = (style, names) => names.reduce((all, name) => all + (parseFloat(style[name]) || 0), 0);
     const height = Math.ceil(box.height + sum(style, ['marginTop', 'marginBottom']));
-    const own = box.width + sum(style, ['marginLeft', 'marginRight'])
-        + sum(outer, ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']);
+    const around = sum(outer, ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']);
+    const own = box.width + sum(style, ['marginLeft', 'marginRight']) + around;
     // scrollWidth is never less than the popup's width. Where the page names its own
     // width it counts only when something sticks out, so the popup can become narrower.
-    const named = [root, body].some(element => element.computedStyleMap().get('width')?.unit === 'px');
+    const widthOf = element => element.computedStyleMap().get('width'), named = [root, body].some(element => widthOf(element)?.unit === 'px');
+    // A body that is as wide as its content, as in a flex root: how wide it would be with room for all of it.
+    let fitted = 0;
+    if (!named && !widthOf(body)?.unit && !root.scrollLeft && /flex|grid|inline|table/.test(outer.display + ' ' + style.display)) {
+        const sheet = new CSSStyleSheet(), sheets = [...document.adoptedStyleSheets], room = )" + std::to_string(kMaxWidth) + R"(;
+        sheet.replaceSync(`:root { width: ${room}px !important; box-sizing: border-box !important; }`);
+        document.adoptedStyleSheets = [...sheets, sheet];
+        const width = body.getBoundingClientRect().width + sum(style, ['marginLeft', 'marginRight']) + around;
+        document.adoptedStyleSheets = sheets;
+        if (width < room - 1)
+            fitted = width;
+    }
     const inside = named && style.overflowX === 'visible' ? body.scrollWidth + sum(style, ['marginLeft', 'marginRight']) : 0;
-    const wide = named && root.scrollWidth <= root.clientWidth ? inside : root.scrollWidth;
+    const known = named || fitted > 0, wide = known && root.scrollWidth <= root.clientWidth ? Math.max(inside, fitted) : root.scrollWidth;
     // A scroll bar goes when the popup is high enough: a page without a width of its own gets its room back.
     const beside = innerWidth - root.clientWidth, bar = height <= limit ? beside : 0;
-    return JSON.stringify([Math.ceil(Math.max(wide, own)) + (named ? 0 : bar), height, root.clientWidth + bar, beside, innerHeight - root.clientHeight]);
+    return JSON.stringify([Math.ceil(Math.max(wide, own)) + (known ? 0 : bar), height, root.clientWidth + bar, beside, innerHeight - root.clientHeight]);
 };
 // The first answer doesn't wait: some pages choose their height by the popup's, once, as they start.
 // It only makes the popup larger; whether it gets smaller is for the page at rest.
