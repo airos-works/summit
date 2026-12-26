@@ -46292,6 +46292,39 @@ index 949ba583a02cafd37be03268636615a9e729c45e..0533c2770f9fdff9c339217db92523dd
      [NewObject] Promise<ArrayBuffer> arrayBuffer();
      [NewObject] Promise<Uint8Array> bytes();
  };
+diff --git a/Source/WebCore/fileapi/File.cpp b/Source/WebCore/fileapi/File.cpp
+index d273a219269f345c76987611194cf639ec2d576f..7857c63f4c160574e08be519c6d12384a07e0b1a 100644
+--- a/Source/WebCore/fileapi/File.cpp
++++ b/Source/WebCore/fileapi/File.cpp
+@@ -27,6 +27,9 @@
+ #include "File.h"
+ 
+ #include "BlobPart.h"
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++#include "BlobRegistry.h"
++#endif
+ #include "BlobURL.h"
+ #include "ExceptionOr.h"
+ #include "MIMETypeRegistry.h"
+@@ -162,6 +165,18 @@ int64_t File::lastModified() const
+     // The i/o should be performed on a background thread,
+     // and the result should be cached along with an asynchronous monitor for changes to the file.
+     auto modificationTime = FileSystem::fileModificationTime(m_path.impl());
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    // A sandboxed document may only have a blob for the chosen file.
++    // Ask for the timestamp captured when that blob was registered.
++    if (!modificationTime && !m_path.isEmpty()) {
++        std::optional<int64_t> registeredTime;
++        callOnMainThreadAndWait([blobURL = url(), &registeredTime] {
++            registeredTime = blobRegistry()->fileBlobModificationTime(blobURL);
++        });
++        if (registeredTime)
++            return timeClip(*registeredTime);
++    }
++#endif
+     if (modificationTime)
+         result = modificationTime->secondsSinceEpoch().millisecondsAs<int64_t>();
+     else
 diff --git a/Source/WebCore/history/BackForwardCache.cpp b/Source/WebCore/history/BackForwardCache.cpp
 index 7147e73695ef937d1ca07f17bd83165f138d9e4d..8f82bd669303991efb1b8821fd55126b7dc0ab83 100644
 --- a/Source/WebCore/history/BackForwardCache.cpp
@@ -140028,6 +140061,20 @@ index 4f9560c3b8473c6304bf4c110608189b30a155e4..0f56d629c5dd849652bf9eeea75bdc64
  CaptureSourceOrError MockRealtimeVideoSource::create(String&& deviceID, AtomString&& name, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier)
  {
  #ifndef NDEBUG
+diff --git a/Source/WebCore/platform/network/BlobRegistry.h b/Source/WebCore/platform/network/BlobRegistry.h
+index eb9b8aeb5f9cb78c7c46996d86f211802788809f..aa42129b1493c3cc536b0ab0d6646ad66d48de07 100644
+--- a/Source/WebCore/platform/network/BlobRegistry.h
++++ b/Source/WebCore/platform/network/BlobRegistry.h
+@@ -81,6 +81,9 @@ public:
+ 
+     virtual BlobRegistryImpl* blobRegistryImpl() { return nullptr; }
+ 
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    virtual std::optional<int64_t> fileBlobModificationTime(const URL&) { return std::nullopt; }
++#endif
+ protected:
+     virtual ~BlobRegistry();
+ };
 diff --git a/Source/WebCore/platform/network/Cookie.cpp b/Source/WebCore/platform/network/Cookie.cpp
 index bdc42211a45a7b35e712e9a15a758d0f1278dd1e..b3ca0b9eef76ff99b900e88716e183bcdcb04590 100644
 --- a/Source/WebCore/platform/network/Cookie.cpp
@@ -174045,10 +174092,10 @@ index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..dcd7867a9d356d4c052cb81dad952352
  }
  
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d3624e986 100644
+index 5991e1079177cde6c2a15e9a770e9c155a976d7b..873767abf2d93388dc678a1f6e9d3e7cc683ddd6 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.cpp
-@@ -26,9 +26,25 @@
+@@ -26,9 +26,29 @@
  #include "config.h"
  #include "NetworkConnectionToWebProcess.h"
  
@@ -174060,6 +174107,10 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
 +#include "WidevineProvisioningSummit.h"
 +#endif
 +
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++#include <WebCore/BlobData.h>
++#include <WebCore/BlobURL.h>
++#endif
  #include "BlobDataFileReferenceWithSandboxExtension.h"
  #include "LogInitialization.h"
  #include "Logging.h"
@@ -174074,7 +174125,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  #include "NetworkBroadcastChannelRegistry.h"
  #include "NetworkBroadcastChannelRegistryMessages.h"
  #include "NetworkCache.h"
-@@ -42,6 +58,15 @@
+@@ -42,6 +62,15 @@
  #include "NetworkProcessConnectionParameters.h"
  #include "NetworkProcessMessages.h"
  #include "NetworkProcessProxyMessages.h"
@@ -174090,7 +174141,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  #include "NetworkRTCMonitorMessages.h"
  #include "NetworkRTCProviderMessages.h"
  #include "NetworkResourceLoadParameters.h"
-@@ -78,6 +103,12 @@
+@@ -78,6 +107,12 @@
  #include "WebSharedWorkerServerConnectionMessages.h"
  #include "WebSharedWorkerServerToContextConnection.h"
  #include "WebSharedWorkerServerToContextConnectionMessages.h"
@@ -174103,7 +174154,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  #include "WebsiteDataStoreParameters.h"
  #include <WebCore/BlobURL.h>
  #include <WebCore/CacheValidation.h>
-@@ -89,6 +120,7 @@
+@@ -89,6 +124,7 @@
  #include <WebCore/DeprecatedGlobalSettings.h>
  #include <WebCore/DocumentStorageAccess.h>
  #include <WebCore/HTTPCookieAcceptPolicy.h>
@@ -174111,7 +174162,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  #include <WebCore/LogInitialization.h>
  #include <WebCore/LoginStatus.h>
  #include <WebCore/Quirks.h>
-@@ -97,6 +129,11 @@
+@@ -97,6 +133,11 @@
  #include <WebCore/ResourceLoadStatistics.h>
  #include <WebCore/ResourceRequest.h>
  #include <WebCore/SameSiteInfo.h>
@@ -174123,7 +174174,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  #include <WebCore/SecurityOriginData.h>
  #include <WebCore/SecurityPolicy.h>
  #include <WebCore/SerializedScriptValue.h>
-@@ -104,7 +141,9 @@
+@@ -104,7 +145,9 @@
  #include <WebCore/WebTransportHeaderValidation.h>
  #include <optional>
  #include <wtf/Borrow.h>
@@ -174133,7 +174184,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  #include <wtf/LogInitialization.h>
  
  #if PLATFORM(COCOA)
-@@ -182,6 +221,9 @@ NetworkConnectionToWebProcess::NetworkConnectionToWebProcess(WebCore::ProcessIde
+@@ -182,6 +225,9 @@ NetworkConnectionToWebProcess::NetworkConnectionToWebProcess(WebCore::ProcessIde
      , m_sharedPreferencesForWebProcess(parameters.sharedPreferencesForWebProcess)
      , m_hostedDomains(WTF::move(parameters.hostedDomains))
      , m_crossOriginIsolation(parameters.crossOriginIsolation)
@@ -174143,7 +174194,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  #if PLATFORM(COCOA)
      , m_webProcessAuditToken(parameters.webProcessAuditToken.transform([](auto& token) { return token.auditToken(); }))
  #endif
-@@ -341,6 +383,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
+@@ -341,6 +387,10 @@ bool NetworkConnectionToWebProcess::dispatchMessage(IPC::Connection& connection,
          MESSAGE_CHECK_WITH_RETURN_VALUE(AtomicObjectIdentifier<WebSocketIdentifierType>::isValidIdentifier(decoder.destinationID()), false);
          if (RefPtr channel = m_networkSocketChannels.get(AtomicObjectIdentifier<WebSocketIdentifierType>(decoder.destinationID())))
              channel->didReceiveMessage(connection, decoder);
@@ -174154,7 +174205,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
          return true;
      }
  
-@@ -511,6 +557,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
+@@ -511,6 +561,10 @@ void NetworkConnectionToWebProcess::didClose(IPC::Connection& connection)
      m_isClosed = true;
  
      closeAllEntangledMessagePorts();
@@ -174165,7 +174216,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  
      // Stop the ServiceWorker context connection before unregistering clients so unloading clients
      // do not target the closing connection, then recreate it only if other processes still need it.
-@@ -583,7 +633,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
+@@ -583,7 +637,7 @@ void NetworkConnectionToWebProcess::queryLocalNetworkAccessPermission(std::optio
      protect(NetworkProcess::singleton().parentProcessConnection())->sendWithAsyncReply(Messages::NetworkProcessProxy::QueryLocalNetworkAccessPermission(sessionID(), webPageProxyID, origin, addressSpace), WTF::move(completion));
  }
  
@@ -174174,7 +174225,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  {
      auto clientOrigin = WTF::move(untrustedClientOrigin).unsafeExtractWithoutValidation(IPC::UnvalidatedReason::NeedsReview);
  
-@@ -600,10 +650,142 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
+@@ -600,9 +654,141 @@ void NetworkConnectionToWebProcess::createSocketChannel(const ResourceRequest& r
      }
  
      ASSERT(!m_networkSocketChannels.contains(identifier));
@@ -174249,8 +174300,8 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
 +#endif
          m_networkSocketChannels.add(identifier, channel.releaseNonNull());
 +    }
- }
- 
++}
++
 +void NetworkConnectionToWebProcess::streamFilterWriteHaiku(uint64_t filterIdentifier, IPC::SharedBufferReference&& data)
 +{
 +    RefPtr loader = NetworkProcess::singleton().streamFilterLoaderHaiku(m_webProcessIdentifier, filterIdentifier);
@@ -174312,13 +174363,12 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
 +        return;
 +    }
 +    SummitBytecodeCache::write(m_sessionID, site, name, replacing, WTF::move(data));
-+}
+ }
 +#endif
-+
+ 
  void NetworkConnectionToWebProcess::removeSocketChannel(WebSocketIdentifier identifier)
  {
-     ASSERT(m_networkSocketChannels.contains(identifier));
-@@ -664,6 +846,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
+@@ -664,6 +850,12 @@ void NetworkConnectionToWebProcess::scheduleResourceLoad(NetworkResourceLoadPara
          RELEASE_LOG_ERROR(Loading, "scheduleResourceLoad: dropping load from process %" PRIu64 " for pageID not in allow-list", m_webProcessIdentifier.toUInt64());
          return;
      }
@@ -174331,7 +174381,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  
      CONNECTION_RELEASE_LOG(Loading, "scheduleResourceLoad: (parentPID=%d, pageProxyID=%" PRIu64 ", webPageID=%" PRIu64 ", frameID=%" PRIu64 ", resourceID=%" PRIu64 ", existingLoaderToResume=%" PRIu64 ")", loadParameters.parentPID, loadParameters.webPageProxyID.toUInt64(), loadParameters.webPageID.toUInt64(), loadParameters.webFrameID.toUInt64(), loadParameters.identifier ? loadParameters.identifier->toUInt64() : 0, existingLoaderToResume ? existingLoaderToResume->toUInt64() : 0);
  
-@@ -946,6 +1134,16 @@ void NetworkConnectionToWebProcess::browsingContextRemoved(WebPageProxyIdentifie
+@@ -946,6 +1138,16 @@ void NetworkConnectionToWebProcess::browsingContextRemoved(WebPageProxyIdentifie
  
  void NetworkConnectionToWebProcess::recordLocalNetworkAccessFrame(FrameIdentifier frameID, LocalNetworkAccessFrameRecord&& record)
  {
@@ -174348,7 +174398,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
      m_localNetworkAccessFrameRecords.set(frameID, WTF::move(record));
  }
  
-@@ -958,10 +1156,359 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
+@@ -958,10 +1160,359 @@ auto NetworkConnectionToWebProcess::localNetworkAccessFrameRecord(FrameIdentifie
      return m_localNetworkAccessFrameRecords.getOptional(*parentFrameID);
  }
  
@@ -174561,8 +174611,10 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
 +    prefetchDNSForHeldRequestSummit(url, firstPartyForCookies);
 +}
 +
-+void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
-+{
+ void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
+ {
+-    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
+-        WebCore::prefetchDNS(hostname);
 +    prefetchDNSSummit(hostname, { });
 +}
 +
@@ -174677,11 +174729,9 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
 +
 +bool NetworkConnectionToWebProcess::mayPrefetchDNSSummit(const String& hostname)
 +#else
- void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
++void NetworkConnectionToWebProcess::prefetchDNS(const String& hostname)
 +#endif
- {
--    if (CheckedPtr networkSession = this->networkSession(); networkSession && networkSession->canPrefetchDNS())
--        WebCore::prefetchDNS(hostname);
++{
 +#if PLATFORM(HAIKU) && USE(SUMMIT)
 +    // Prefetching looks names up as the profile's session does: only its
 +    // pages prefetch. A Tor session's names go only to tor (#330); a private
@@ -174710,7 +174760,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  }
  
  void NetworkConnectionToWebProcess::sendH2Ping(URL&& url, WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, std::optional<NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections, CompletionHandler<void(std::expected<Seconds, ResourceError>&&)>&& completionHandler)
-@@ -1009,7 +1556,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
+@@ -1009,7 +1560,7 @@ void NetworkConnectionToWebProcess::preconnectTo(PreconnectRequest&& preconnectR
      }
  #endif
  
@@ -174719,7 +174769,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
      CheckedPtr session = networkSession();
      if (session && session->allowsServerPreconnect()) {
          NetworkLoadParameters parameters;
-@@ -1354,8 +1901,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
+@@ -1354,8 +1905,19 @@ void NetworkConnectionToWebProcess::setRawCookie(const URL& firstParty, const UR
  {
      auto access = validateCookieAccess("setRawCookie"_s, firstParty, url, nullptr, std::nullopt);
      MESSAGE_CHECK(access != CookieAccess::Terminate);
@@ -174741,7 +174791,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
      if (access != CookieAccess::Allow)
          return;
  
-@@ -1538,7 +2096,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
+@@ -1538,7 +2100,13 @@ bool NetworkConnectionToWebProcess::isFilePathAllowed(const String& inputPath)
          path = parentPath;
          parentPath = FileSystem::parentPath(path.impl());
      }
@@ -174755,7 +174805,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  }
  
  static bool shouldCheckBlobFileAccess()
-@@ -1572,6 +2136,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
+@@ -1572,6 +2140,12 @@ void NetworkConnectionToWebProcess::registerInternalFileBlobURL(const URL& url,
  #endif
  
      m_blobURLs.add({ url, std::nullopt });
@@ -174768,7 +174818,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
      session->blobRegistry().registerInternalFileBlobURL(url, BlobDataFileReferenceWithSandboxExtension::create(path, replacementPath, SandboxExtension::create(WTF::move(extensionHandle))), contentType);
  }
  
-@@ -1615,7 +2185,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
+@@ -1615,7 +2189,15 @@ void NetworkConnectionToWebProcess::registerInternalBlobURLOptionallyFileBacked(
  
      RefPtr<BlobDataFileReference> file;
      if (!blobFileAccessEnforcementEnabled() || !shouldCheckBlobFileAccess() || isFilePathAllowed(fileBackedPath))
@@ -174784,7 +174834,44 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
      else if (!session->blobRegistry().blobDataFromURL(srcURL)) {
          CONNECTION_RELEASE_LOG_ERROR(Loading, "registerInternalBlobURLOptionallyFileBacked: refusing to back a blob with a file path this process is not allowed, and srcURL is not registered");
          return;
-@@ -1781,6 +2359,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
+@@ -1724,11 +2306,36 @@ void NetworkConnectionToWebProcess::blobType(const URL& url, CompletionHandler<v
+     completionHandler(session ? session->blobRegistry().blobType(url) : String { emptyString() });
+ }
+ 
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++void NetworkConnectionToWebProcess::blobSize(const URL& url, CompletionHandler<void(uint64_t, std::optional<int64_t>)>&& completionHandler)
++{
++    CheckedPtr session = networkSession();
++    if (!session)
++        return completionHandler(0, std::nullopt);
++
++    // Only the registering connection may obtain a file's timestamp.
++    // Use the blob's own snapshot, never a path supplied by the caller.
++    std::optional<int64_t> modificationTime;
++    auto& registry = session->blobRegistry();
++    if (BlobURL::isInternalURL(url) && m_blobURLs.contains({ url, std::nullopt })) {
++        if (RefPtr data = registry.blobDataFromURL(url); data && data->items().size() == 1) {
++            WTF::switchOn(data->items().first(),
++                [](const DataSegment&) { },
++                [&](BlobDataFileReference& file) {
++                    if (auto time = file.expectedModificationTime())
++                        modificationTime = time->secondsSinceEpoch().millisecondsAs<int64_t>();
++                });
++        }
++    }
++    completionHandler(registry.blobSize(url), modificationTime);
++}
++#else
+ void NetworkConnectionToWebProcess::blobSize(const URL& url, CompletionHandler<void(uint64_t)>&& completionHandler)
+ {
+     CheckedPtr session = networkSession();
+     completionHandler(session ? session->blobRegistry().blobSize(url) : 0);
+ }
++#endif
+ 
+ void NetworkConnectionToWebProcess::writeBlobsToTemporaryFilesForIndexedDB(const Vector<String>& blobURLs, CompletionHandler<void(Vector<String>&&)>&& completionHandler)
+ {
+@@ -1781,6 +2388,40 @@ void NetworkConnectionToWebProcess::allowAccessToFile(const String& path)
      m_allowedFilePaths.add(FileSystem::lexicallyNormal(path.impl()));
  }
  
@@ -174825,7 +174912,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  void NetworkConnectionToWebProcess::setCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  {
      m_captureExtraNetworkLoadMetricsEnabled = enabled;
-@@ -2530,6 +3142,31 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
+@@ -2530,6 +3171,31 @@ void NetworkConnectionToWebProcess::initializeWebTransportSession(WebTransportSe
      m_networkTransportSessions.set(identifier, session.releaseNonNull());
  }
  
@@ -174858,7 +174945,7 @@ index 5991e1079177cde6c2a15e9a770e9c155a976d7b..31db75e571fcd70f2ffe5a1a273edd3d
  {
      m_networkTransportSessions.remove(identifier);
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
-index 86dfeddd555338b7979b9b22096a8d4f836f598a..192f2392e2ce69feb6248e242a82f12dd3642780 100644
+index 86dfeddd555338b7979b9b22096a8d4f836f598a..2494bc7d6016011076430e796c16a5454e3789d4 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.h
 @@ -25,6 +25,7 @@
@@ -175005,7 +175092,19 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..192f2392e2ce69feb6248e242a82f12d
      void sendH2Ping(URL&&, WebPageProxyIdentifier, WebCore::PageIdentifier, WebCore::FrameIdentifier, std::optional<NavigatingToAppBoundDomain>, OptionSet<WebCore::AdvancedPrivacyProtections>, CompletionHandler<void(std::expected<WTF::Seconds, WebCore::ResourceError>&&)>&&);
      void preconnectTo(PreconnectRequest&&);
      void isResourceLoadFinished(WebCore::ResourceLoaderIdentifier, CompletionHandler<void(bool)>&&);
-@@ -416,7 +493,25 @@ private:
+@@ -403,7 +480,11 @@ private:
+     void registerInternalBlobURLOptionallyFileBacked(URL&&, URL&& srcURL, const String& fileBackedPath, String&& contentType);
+     void registerInternalBlobURLForSlice(const URL&, const URL& srcURL, int64_t start, int64_t end, const String& contentType);
+     void blobType(const URL&, CompletionHandler<void(String&&)>&&);
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    void blobSize(const URL&, CompletionHandler<void(uint64_t, std::optional<int64_t>)>&&);
++#else
+     void blobSize(const URL&, CompletionHandler<void(uint64_t)>&&);
++#endif
+     void unregisterBlobURL(const URL&, IPC::Untrusted<std::optional<WebCore::SecurityOriginData>>&& topOrigin);
+     void writeBlobsToTemporaryFilesForIndexedDB(const Vector<String>& blobURLs, CompletionHandler<void(Vector<String>&&)>&&);
+     void registerBlobPathForTesting(const String& path, CompletionHandler<void()>&&);
+@@ -416,7 +497,25 @@ private:
  
      void setCaptureExtraNetworkLoadMetricsEnabled(bool);
  
@@ -175032,7 +175131,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..192f2392e2ce69feb6248e242a82f12d
      void queryLocalNetworkAccessPermission(std::optional<WebPageProxyIdentifier>, IPC::Untrusted<WebCore::ClientOrigin>&&, WebCore::IPAddressSpace, CompletionHandler<void(std::optional<WebCore::PermissionState>)>&&);
      void countWebSocketChannelsForTesting(CompletionHandler<void(uint32_t)>&&);
  
-@@ -600,11 +695,22 @@ private:
+@@ -600,11 +699,22 @@ private:
      const PAL::SessionID m_sessionID;
  
      HashMap<WebCore::WebSocketIdentifier, Ref<NetworkSocketChannel>> m_networkSocketChannels;
@@ -175055,7 +175154,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..192f2392e2ce69feb6248e242a82f12d
  
      HashMap<WebCore::ResourceLoaderIdentifier, std::unique_ptr<WebCore::NetworkLoadInformation>> m_networkLoadInformationByID;
      HashSet<WebCore::DeferredFetchIdentifier> m_deferredFetchQuotaReservations;
-@@ -660,6 +766,13 @@ private:
+@@ -660,6 +770,13 @@ private:
      const std::optional<audit_token_t> m_webProcessAuditToken;
  #endif
      HashSet<String> m_allowedFilePaths;
@@ -175070,7 +175169,7 @@ index 86dfeddd555338b7979b9b22096a8d4f836f598a..192f2392e2ce69feb6248e242a82f12d
      const Ref<IPCTester> m_ipcTester;
  #endif
 diff --git a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
-index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..46c0045aec2eb95c6e754a90499f53eb4bf168c1 100644
+index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..790cfaf57baf2a9e2c798932411ffb5feda36c1a 100644
 --- a/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 +++ b/Source/WebKit/NetworkProcess/NetworkConnectionToWebProcess.messages.in
 @@ -42,6 +42,9 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
@@ -175083,7 +175182,20 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..46c0045aec2eb95c6e754a90499f53eb
      SendH2Ping(URL url, WebKit::WebPageProxyIdentifier webPageProxyID, WebCore::PageIdentifier webPageID, WebCore::FrameIdentifier webFrameID, enum:bool std::optional<WebKit::NavigatingToAppBoundDomain> isNavigatingToAppBoundDomain, OptionSet<WebCore::AdvancedPrivacyProtections> advancedPrivacyProtections) -> (std::expected<Seconds, WebCore::ResourceError> result)
      PreconnectTo(struct WebKit::PreconnectRequest request);
      IsResourceLoadFinished(WebCore::ResourceLoaderIdentifier resourceLoadIdentifier) -> (bool isFinished)
-@@ -90,7 +93,10 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -81,7 +84,12 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+     RegisterInternalBlobURLForSlice(URL url, URL srcURL, int64_t start, int64_t end, String contentType)
+     UnregisterBlobURL(URL url, IPC::Untrusted<std::optional<WebCore::SecurityOriginData>> topOrigin)
+     BlobType(URL url) -> (String result) Synchronous
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    BlobSize(URL url) -> (uint64_t resultSize, std::optional<int64_t> modificationTime) Synchronous
++#endif
++#if !(USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU)))
+     BlobSize(URL url) -> (uint64_t resultSize) Synchronous
++#endif
+     WriteBlobsToTemporaryFilesForIndexedDB(Vector<String> blobURLs) -> (Vector<String> fileNames)
+     RegisterBlobURLHandle(URL url, IPC::Untrusted<std::optional<WebCore::SecurityOriginData>> topOrigin);
+     UnregisterBlobURLHandle(URL url, IPC::Untrusted<std::optional<WebCore::SecurityOriginData>> topOrigin);
+@@ -90,7 +98,10 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
  
      SetCaptureExtraNetworkLoadMetricsEnabled(bool enabled)
  
@@ -175095,7 +175207,7 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..46c0045aec2eb95c6e754a90499f53eb
  
      CountWebSocketChannelsForTesting() -> (uint32_t count)
  
-@@ -181,6 +187,14 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -181,6 +192,14 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
      ProfileScriptSources(Vector<WebKit::ProfiledScriptSource> sources)
  #endif
  
@@ -175110,7 +175222,7 @@ index 5f1ecad7f184d40bb18a091c75652ddcf1aba0ae..46c0045aec2eb95c6e754a90499f53eb
  #if ENABLE(IPC_TESTING_API)
      TakeInvalidMessageStringForTesting() -> (String error) Synchronous
      [EnabledBy=AllowTestOnlyIPC] AddSyntheticParkedLoaderForTesting(WebKit::NetworkResourceLoadIdentifier identifier, WebCore::ProcessIdentifier destination) -> (bool added) Synchronous
-@@ -192,4 +206,15 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
+@@ -192,4 +211,15 @@ messages -> NetworkConnectionToWebProcess WantsDispatchMessage {
      [EnabledBy=AllowTestOnlyIPC] ProfiledScriptSourcesForTesting() -> (String recordsJSON) Synchronous
  #endif
  #endif
@@ -351622,6 +351734,47 @@ index 23d7607afabe58ed6cf2f6d4c62b775f3a0dfd16..47e23a0d10cc9310fb97db6c1b22f62d
  
 -#endif // ENABLE(WK_WEB_EXTENSIONS)
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && !USE(SUMMIT_EXTENSIONS)
+diff --git a/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.cpp b/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.cpp
+index 30028ad0f7bf69f7982131269039ca501f45c73c..e00bb2b3357ab41c7931bc3a87993af573d8e0be 100644
+--- a/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.cpp
++++ b/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.cpp
+@@ -98,10 +98,22 @@ String BlobRegistryProxy::blobType(const URL& url)
+     return result;
+ }
+ 
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++std::optional<int64_t> BlobRegistryProxy::fileBlobModificationTime(const URL& url)
++{
++    auto sendResult = protect(WebProcess::singleton().ensureNetworkProcessConnection().connection())->sendSync(Messages::NetworkConnectionToWebProcess::BlobSize(url), 0);
++    return std::get<1>(sendResult.takeReplyOr(0, std::nullopt));
++}
++
++#endif
+ unsigned long long BlobRegistryProxy::blobSize(const URL& url)
+ {
+     auto sendResult = protect(WebProcess::singleton().ensureNetworkProcessConnection().connection())->sendSync(Messages::NetworkConnectionToWebProcess::BlobSize(url), 0);
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    auto [resultSize, modificationTime] = sendResult.takeReplyOr(0, std::nullopt);
++#else
+     auto [resultSize] = sendResult.takeReplyOr(0);
++#endif
+     return resultSize;
+ }
+ 
+diff --git a/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.h b/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.h
+index f07f154abe29f8b7e6721383562c4a5572d6d699..94556299a66c9fa52ef2d31b1ef990ddf363dce4 100644
+--- a/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.h
++++ b/Source/WebKit/WebProcess/FileAPI/BlobRegistryProxy.h
+@@ -40,6 +40,9 @@ public:
+     void unregisterBlobURL(const URL&, const std::optional<WebCore::SecurityOriginData>& topOrigin) final;
+     void registerInternalBlobURLForSlice(const URL&, const URL& srcURL, long long start, long long end, const String& contentType) final;
+     String blobType(const URL&) final;
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    std::optional<int64_t> fileBlobModificationTime(const URL&) final;
++#endif
+     unsigned long long blobSize(const URL&) final;
+     void writeBlobsToTemporaryFilesForIndexedDB(const Vector<String>& blobURLs, CompletionHandler<void(Vector<String>&& filePaths)>&&) final;
+     void registerBlobURLHandle(const URL&, const std::optional<WebCore::SecurityOriginData>& topOrigin) final;
 diff --git a/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.cpp b/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.cpp
 index 7ac006504fe7bdcfde49ed8d95519f63aef27df2..c4e21291a29f8ce1a962217f293bf2edbbbcfef7 100644
 --- a/Source/WebKit/WebProcess/FullScreen/WebFullScreenManager.cpp
