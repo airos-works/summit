@@ -81,7 +81,7 @@ void addLookRows(QWidget* parent, QFormLayout* form)
         QStringLiteral("It comes back when you scroll up or point at the window's top edge."),
         [](Profile& profile) -> bool& { return profile.hideToolbarWhileScrolling; });
     addRow(parent, form, QStringLiteral("Dark pages"),
-        QStringLiteral("With dark colours, sites without a dark version of their own are shown dark. Exceptions: View › This Site › Dark Page on This Site."),
+        QStringLiteral("With dark colors, sites without a dark version of their own are shown dark. Exceptions: View › This Site › Dark Page on This Site."),
         [](Profile& profile) -> bool& { return profile.darkPages.enabled; });
 }
 

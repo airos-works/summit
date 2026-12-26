@@ -83,7 +83,7 @@ public:
         , m_dark(dark)
     {
         setMinimumSize(190, 5 * row() + 16);
-        setAccessibleName(dark ? QStringLiteral("Preview in dark colours") : QStringLiteral("Preview in light colours"));
+        setAccessibleName(dark ? QStringLiteral("Preview in dark colors") : QStringLiteral("Preview in light colors"));
     }
     // Whether it is weaker than chosen.
     bool show(const SpaceTheme& theme)
@@ -212,7 +212,7 @@ void TabSidebar::paintEvent(QPaintEvent*)
 // they are, with what comes of it in light and dark colours.
 void BrowserWindow::editSpaceTheme(const std::string& id)
 {
-    static const QString kOrdinals[] = { QStringLiteral("First colour"), QStringLiteral("Second colour"), QStringLiteral("Third colour") };
+    static const QString kOrdinals[] = { QStringLiteral("First color"), QStringLiteral("Second color"), QStringLiteral("Third color") };
     const auto entry = summit::ResolveSpace(Browser::shared().spaces(), id);
     SpaceTheme theme;
     if (entry.space.theme)
@@ -258,10 +258,10 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
         row->addWidget(removes[i]);
         list->addLayout(row);
     }
-    auto* add = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("&Add Colour"), colors);
+    auto* add = new QPushButton(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("&Add Color"), colors);
     add->setAutoDefault(false);
     list->addWidget(add, 0, Qt::AlignLeft);
-    form->addRow(QStringLiteral("Colours:"), colors);
+    form->addRow(QStringLiteral("Colors:"), colors);
     auto* angle = new QSpinBox(&dialog);
     angle->setRange(0, 359);
     angle->setSingleStep(15);
@@ -314,8 +314,8 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
         angle->setEnabled(theme.colors.size() > 1);
         const bool less = light->show(theme), lessDark = dark->show(theme);
         note->setText(less && lessDark ? QStringLiteral("Shown weaker than chosen, so that text stays readable.")
-                : less ? QStringLiteral("Shown weaker than chosen in light colours, so that text stays readable.")
-                : lessDark ? QStringLiteral("Shown weaker than chosen in dark colours, so that text stays readable.") : QString());
+                : less ? QStringLiteral("Shown weaker than chosen in light colors, so that text stays readable.")
+                : lessDark ? QStringLiteral("Shown weaker than chosen in dark colors, so that text stays readable.") : QString());
     };
     for (size_t i = 0; i < summit::kMaxThemeColors; ++i) {
         connect(buttons[i], &QPushButton::clicked, &dialog, [&, i] {
@@ -352,7 +352,7 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
     if (entry.space.theme) {
         auto* none = choices->addButton(QStringLiteral("No &Theme"), QDialogButtonBox::ResetRole);
         none->setAutoDefault(false);
-        none->setToolTip(QStringLiteral("The space keeps the nearest colour"));
+        none->setToolTip(QStringLiteral("The space keeps the nearest color"));
         connect(none, &QPushButton::clicked, &dialog, [&] {
             theme.colors.clear();
             dialog.accept();

@@ -136,7 +136,6 @@ void ConfirmUser(QWidget* anchor, const std::string& what, std::function<void(bo
     layout->addLayout(row);
     auto* status = new QLabel(dialog);
     status->setWordWrap(true);
-    status->setEnabled(false);
     layout->addWidget(status);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, dialog);
     buttons->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
@@ -421,7 +420,6 @@ QWidget* protectionPreferences(QWidget* parent)
     auto* lockHint = new QLabel(QStringLiteral("Locked windows are hidden and their media paused until unlocked; "
         "File › Lock Private Windows locks them at once."), group);
     lockHint->setWordWrap(true);
-    lockHint->setEnabled(false);
     form->addRow(QString(), lockHint);
     return group;
 }

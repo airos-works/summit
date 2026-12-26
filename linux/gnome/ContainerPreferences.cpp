@@ -191,7 +191,7 @@ void ShowNewContainer(GtkButton* button, gpointer)
     gtk_box_append(GTK_BOX(box), name);
     auto* color = gtk_drop_down_new_from_strings(kColorLabels);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(color), 0);
-    gtk_widget_set_tooltip_text(color, "Colour");
+    gtk_widget_set_tooltip_text(color, "Color");
     gtk_box_append(GTK_BOX(box), color);
     auto* icon = gtk_drop_down_new_from_strings(kIconLabels);
     gtk_drop_down_set_selected(GTK_DROP_DOWN(icon), IndexOf(kIcons, "circle", 0));
@@ -263,7 +263,7 @@ GtkWidget* ContainerRow(Page* page, const Browser::Container& container)
     adw_expander_row_add_row(ADW_EXPANDER_ROW(expander), name);
 
     auto* color = tag(adw_combo_row_new());
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(color), "Colour");
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(color), "Color");
     auto* colors = gtk_string_list_new(kColorLabels);
     adw_combo_row_set_model(ADW_COMBO_ROW(color), G_LIST_MODEL(colors));
     g_object_unref(colors);

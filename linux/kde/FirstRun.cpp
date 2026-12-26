@@ -41,12 +41,10 @@ QString qt(const std::string& text)
     return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
 }
 
-QLabel* Text(QWidget* parent, const std::string& text, bool dim = false)
+QLabel* Text(QWidget* parent, const std::string& text)
 {
     auto* label = new QLabel(qt(text), parent);
     label->setWordWrap(true);
-    if (dim)
-        label->setEnabled(false);
     return label;
 }
 
@@ -134,7 +132,7 @@ private:
         group->addButton(button);
         layout->addWidget(button);
         if (!blurb.empty()) {
-            auto* text = Text(page, blurb, true);
+            auto* text = Text(page, blurb);
             text->setContentsMargins(24, 0, 0, 4);
             layout->addWidget(text);
         }
@@ -154,7 +152,7 @@ private:
             "choose the connections, the search engine, the protection level, importing, passwords and the default browser. You can "
             "change everything later in Settings, or with Help › Run Setup Again."
             : "Keep Current Settings leaves everything as it is. Customise shows your current choices for the connections, the "
-            "search engine, the protection level, passwords and the default browser, to change them.", true));
+            "search engine, the protection level, passwords and the default browser, to change them."));
         welcomeLayout->addStretch();
         addPage(welcome);
 
@@ -222,7 +220,7 @@ private:
         importRow->addWidget(import);
         importRow->addStretch();
         restLayout->addLayout(importRow);
-        restLayout->addWidget(Text(rest, "Bookmarks, history, open tabs, passwords and cookies, from a browser on this computer; or a bookmarks file.", true));
+        restLayout->addWidget(Text(rest, "Bookmarks, history, open tabs, passwords and cookies, from a browser on this computer; or a bookmarks file."));
         restLayout->addSpacing(12);
         auto* passwords = new QButtonGroup(rest);
         m_passwords.emplace_back("summit", radio(passwords, restLayout, rest, "Summit saves passwords (encrypted, on this computer)", {},

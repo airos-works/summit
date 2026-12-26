@@ -1210,7 +1210,7 @@ void McpService::registerTools()
             }));
         } });
 
-    fServer->Add({ "containers", "The containers (#528, Firefox's contextualIdentities): id, name, colour and icon. "
+    fServer->Add({ "containers", "The containers (#528, Firefox's contextualIdentities): id, name, color and icon. "
                                  "open_tab's container opens a tab in one; tabs gives each tab's (0 for none).",
         Schema(), [&browser](const Json&) {
             return ToolResult::Data(Sync([&browser] {

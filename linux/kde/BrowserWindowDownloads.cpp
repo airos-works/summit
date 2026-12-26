@@ -491,7 +491,6 @@ void BrowserWindow::fillDownloads()
         empty->setSizeHint(QSize(0, 48));
         auto* label = new QLabel(QStringLiteral("No downloads"));
         label->setAlignment(Qt::AlignCenter);
-        label->setEnabled(false);
         list->setItemWidget(empty, label);
         return;
     }

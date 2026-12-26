@@ -1889,7 +1889,7 @@ Accessibility and Preferences › Appearance): **Caret Browsing** (F7), **Zoom
 Text Only**, **Reduce Motion** and **Increase Contrast** (pages'
 `prefers-reduced-motion` and `prefers-contrast` media queries, through the
 display's WPE settings; at start only an aid that is on is set, so off leaves
-the desktop's own choice), **Override Page Colours** (light text on black: a
+the desktop's own choice), **Override Page Colors** (light text on black: a
 user style sheet in every frame of every page, open ones included) and the
 **smallest text size**. They are the profile's (`Browser::setAid`) and apply
 to every window at once. Test: `kit/ui/steps/aids.txt`.
@@ -2370,7 +2370,7 @@ the Linux tools, 52 of them:
   characters it lacks go as an input method gives them, and scroll deltas are
   in page pixels (the engine scales a touchpad's by 2.5).
 - `page_protections`, `content_blocker`, `downloads`, `extensions`.
-- `containers` (id, name, colour, icon); `open_tab` takes `container` and
+- `containers` (id, name, color, icon); `open_tab` takes `container` and
   `tabs` reports each tab's (0 for none, #528).
 - `site_shield`: a shield panel choice for a tab's site (`content-blocker`,
   `shields`, `fingerprinting`, `javascript`, `https-only`, `hardened`,

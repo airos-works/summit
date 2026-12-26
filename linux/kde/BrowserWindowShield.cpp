@@ -208,7 +208,6 @@ void BrowserWindow::showShieldPanel()
     layout->addWidget(compatibleRow);
     auto* compatibleNote = label(QStringLiteral("Cookie and fingerprinting protection and the site's user agent and font choices are off too."));
     compatibleNote->setToolTip(compatibilityChanges);
-    compatibleNote->setEnabled(false);
     compatibleNote->setVisible(compatibility);
     connect(reset, &QPushButton::clicked, compatible, [compatible] { compatible->setChecked(false); });
 
@@ -318,11 +317,10 @@ void BrowserWindow::showShieldPanel()
         // Back to the default where that is what was asked for.
         change("https-only", on ? (everywhere ? -1 : 1) : (everywhere ? 0 : -1));
     });
-    auto* httpsState = label(tab->secure() ? QStringLiteral("This page came over a secure connection (HTTPS).")
+    label(tab->secure() ? QStringLiteral("This page came over a secure connection (HTTPS).")
             : continued ? tab->isTor() ? QStringLiteral("Not secure: http allowed for this site until the Tor windows close.") : tab->isPrivate() ? QStringLiteral("Not secure: http allowed for this site until the private windows close.") : QStringLiteral("Not secure: http allowed for this site until Summit quits.")
             : tab->url().rfind("https://", 0) == 0 ? QStringLiteral("This page's certificate is not one Summit trusts.")
                                                     : QStringLiteral("Not secure: this page came over http."));
-    httpsState->setEnabled(false);
 
     // Hardened mode protects the computer, not privacy: shields down leave it.
     const auto policy = browser().hardeningFor(*tab);
@@ -431,8 +429,7 @@ void BrowserWindow::showShieldPanel()
                     browser().forgetSite(site);
             });
     });
-    auto* note = label(QStringLiteral("Changes apply as the page loads again."));
-    note->setEnabled(false);
+    label(QStringLiteral("Changes apply as the page loads again."));
     show();
 }
 

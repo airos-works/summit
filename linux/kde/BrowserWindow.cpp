@@ -2577,7 +2577,7 @@ void BrowserWindow::buildMenus()
         auto* aids = view->addMenu(QStringLiteral("Accessibilit&y"));
         using Aid = summit::desktop::Browser::Aid;
         const std::pair<const char*, Aid> entries[] = { { "&Caret Browsing", Aid::CaretBrowsing }, { "&Zoom Text Only", Aid::ZoomTextOnly },
-            { "&Reduce Motion", Aid::ReduceMotion }, { "Increase &Contrast", Aid::IncreaseContrast }, { "&Override Page Colours", Aid::OverrideColors } };
+            { "&Reduce Motion", Aid::ReduceMotion }, { "Increase &Contrast", Aid::IncreaseContrast }, { "&Override Page Colors", Aid::OverrideColors } };
         for (const auto& [label, aid] : entries) {
             const Aid which = aid;
             auto* action = aids->addAction(QString::fromUtf8(label), this, [which] { browser().setAid(which, !browser().aid(which)); });
@@ -5859,7 +5859,6 @@ void BrowserWindow::showPasskeyPrompt(const summit::desktop::PasskeyPromptFields
     }
     m_passkeyNote = new QLabel(qt(fields.note), dialog);
     m_passkeyNote->setWordWrap(true);
-    m_passkeyNote->setEnabled(false);
     m_passkeyNote->setVisible(!fields.note.empty());
     layout->addWidget(m_passkeyNote);
     auto* buttons = new QDialogButtonBox(dialog);

@@ -249,7 +249,6 @@ void BrowserWindow::showTweaksPanel()
     layout->addLayout(buttons);
     if (!saved) {
         auto* note = new QLabel(QStringLiteral("Tweaks are not changed from private windows."), panel);
-        note->setEnabled(false);
         layout->addWidget(note);
     }
     refreshTweaksPanel();
@@ -366,7 +365,6 @@ QWidget* BrowserWindow::newMediaCard(const MediaCard& card)
     title->setFont(bold);
     auto* artist = new QLabel(frame);
     artist->setObjectName(QStringLiteral("artist"));
-    artist->setEnabled(false);
     for (auto* label : { title, artist }) {
         label->setMinimumWidth(10);
         label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);

@@ -64,7 +64,6 @@ public:
         layout->addWidget(m_list, 1);
         auto* bar = new QHBoxLayout;
         m_summary = new QLabel(QStringLiteral("Measuring…"), this);
-        m_summary->setEnabled(false);
         bar->addWidget(m_summary, 1);
         m_reload = new QPushButton(QStringLiteral("&Reload"), this);
         m_unload = new QPushButton(QStringLiteral("&Unload"), this);

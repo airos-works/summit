@@ -1417,7 +1417,7 @@ bool Window::updateGroup(int64_t id, std::optional<std::string> title, std::opti
     // Collapsing is not a change to undo.
     std::optional<StripChange> change;
     if ((title && *title != found->title) || (color && IsTabGroupColor(*color) && *color != found->color))
-        change.emplace(*this, title && *title != found->title ? "Name Group" : "Change Group Colour");
+        change.emplace(*this, title && *title != found->title ? "Name Group" : "Change Group Color");
     if (title)
         found->title = *title;
     if (color && IsTabGroupColor(*color))

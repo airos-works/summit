@@ -294,7 +294,7 @@ void BrowserWindow::fillSpaceMenu(QMenu* menu, const std::string& id)
     const auto& spaces = browser().spaces();
     const auto& entry = summit::ResolveSpace(spaces, id);
     connect(menu->addAction(QStringLiteral("Rename…")), &QAction::triggered, this, [this, id] { editSpace(id, false); });
-    auto* colors = menu->addMenu(QStringLiteral("Colour"));
+    auto* colors = menu->addMenu(QStringLiteral("Color"));
     auto* colorGroup = new QActionGroup(colors);
     auto color = [&](const QString& label, const std::string& name) {
         auto* action = colors->addAction(label, this, [id, name] { browser().setSpaceColor(id, name); });

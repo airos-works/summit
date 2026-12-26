@@ -230,7 +230,7 @@ QWidget* containersPage(QWidget* parent)
 
     page->list = new QTreeWidget(widget);
     page->list->setColumnCount(4);
-    page->list->setHeaderLabels({ QStringLiteral("Container"), QStringLiteral("Colour"), QStringLiteral("Sites"), QStringLiteral("Website data") });
+    page->list->setHeaderLabels({ QStringLiteral("Container"), QStringLiteral("Color"), QStringLiteral("Sites"), QStringLiteral("Website data") });
     page->list->setRootIsDecorated(false);
     page->list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     page->list->setMinimumHeight(110);
@@ -242,7 +242,7 @@ QWidget* containersPage(QWidget* parent)
     page->colors = new QComboBox(widget);
     for (size_t i = 0; i < std::size(kColors); ++i)
         page->colors->addItem(Swatch(kColors[i], false), QString::fromLatin1(kColorLabels[i]));
-    editor->addRow(QStringLiteral("Colour:"), page->colors);
+    editor->addRow(QStringLiteral("Color:"), page->colors);
     page->icons = new QComboBox(widget);
     for (const char* icon : kIconLabels)
         page->icons->addItem(QString::fromLatin1(icon));
@@ -283,7 +283,6 @@ QWidget* containersPage(QWidget* parent)
     layout->addWidget(siteProblem);
     auto* sitesHint = new QLabel(QStringLiteral("A site listed here (with its subdomains) always opens in this container, also from links in other containers."), widget);
     sitesHint->setWordWrap(true);
-    sitesHint->setEnabled(false);
     layout->addWidget(sitesHint);
     page->waiting = new QLabel(widget);
     page->waiting->setTextFormat(Qt::PlainText);

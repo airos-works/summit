@@ -243,7 +243,7 @@ GtkWidget* BrowserWindow::buildMainMenu()
         Add(aids, "Zoom Text Only", "win.aid-zoom-text-only");
         Add(aids, "Reduce Motion", "win.aid-reduce-motion");
         Add(aids, "Increase Contrast", "win.aid-increase-contrast");
-        Add(aids, "Override Page Colours", "win.aid-override-colors");
+        Add(aids, "Override Page Colors", "win.aid-override-colors");
     }
     {
         auto* tools = Submenu(page, "More Tools");

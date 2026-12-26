@@ -405,7 +405,7 @@ void BrowserWindow::fillSpaceMenu(GMenu* menu, const std::string& id)
     auto* none = g_menu_new();
     AppendItem(none, "None", "win.space-color", id + ":");
     AppendSection(colors, none);
-    AppendSubmenu(section, "Colour", colors);
+    AppendSubmenu(section, "Color", colors);
     AppendItem(section, "Theme…", "win.space-theme", id);
     // One menu shows at a time: the choices' marks are this space's.
     g_simple_action_set_state(action("space-color"), g_variant_new_string(entry.space.theme ? "" : (id + ":" + entry.space.color).c_str()));

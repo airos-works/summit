@@ -194,7 +194,7 @@ int main(int argc, char** argv)
     const FrontEnd frontEnds[] = {
         {1, {std::regex(R"re(adwpreferencesrowsettitle\(ADWPREFERENCESROW\(\w+\), "([^"]+)")re"),
                 std::regex(R"re(\b(?:Add\w*(?:Switch|Row)|\w+Row)\((?:ADWPREFERENCESGROUP\()?[A-Za-z]\w*\)?, "([^"]+)")re")}, {
-                "Name", "Colour", "Icon", "Website data", "Delete this container", "No containers", "Rules",
+                "Name", "Color", "Icon", "Website data", "Delete this container", "No containers", "Rules",
                 "Address of another list", "Add from a File…", "Also links from one site to another",
                 "The first rule that applies decides", "No site has a saved answer", "No certificate accepted",
                 "No website is installed as an app", "No address is saved", "Expiry month (0: none)", "Expiry year (0: none)",
@@ -203,7 +203,7 @@ int main(int argc, char** argv)
             }},
         {2, {std::regex(R"re(new Q(?:CheckBox|PushButton|RadioButton)\(QStringLiteral\("([^"]+)")re"),
                 std::regex(R"re((?:addRow|Toggle)\(QStringLiteral\("([^"]+)")re"), std::regex(R"re(flagBox\(\w+, "([^"]+)")re")}, {
-                "Save", "Clear Website Data", "Delete…", "Remove", "Name:", "Colour:", "Icon:",
+                "Save", "Clear Website Data", "Delete…", "Remove", "Name:", "Color:", "Icon:",
                 "Also links from one site to another", "Test a link:", "Links to:", "Address:", "Open in:", "Container:",
                 "Space:", "Profile:", "Install…", "Help", "Edit My Filters…", "Copy Client Configuration", "Stop Tracking",
                 "Open", "Remove Card", "Remove All", "Check with Proton", "Status:", "tor:", "Name on card:", "Card number:",

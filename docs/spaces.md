@@ -30,7 +30,7 @@ Front ends: air/OS, GNOME and KDE (#685), Windows (#1033).
 - **A sideways swipe** (two fingers on a touchpad, a tilted wheel) over the
   sidebar goes to the next or previous space, one space per swipe.
 - **The space menu**: Rename… (name and icon: an emoji or a letter or two),
-  Colour ▸ (the nine tab group colours, or none), Theme… (below),
+  Color ▸ (the nine tab group colors, or none), Theme… (below),
   Container for New Tabs ▸
   (no container or one of the containers), Move Space Left / Right, and
   Delete Space. The last space cannot be deleted; a deleted space's tabs go

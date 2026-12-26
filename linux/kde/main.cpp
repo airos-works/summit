@@ -465,8 +465,8 @@ void showPreferences(QWidget* parent, const std::string& page)
     QObject::connect(bar, &QCheckBox::toggled, dialog, [](bool on) { Browser::shared().setBookmarksBarShown(on); });
     appearanceForm->addRow(bar);
     // Website colours (#643), as air/OS's Preferences › Appearance: off by default.
-    auto* websiteColors = new QCheckBox(QStringLiteral("Use website colours for the toolbar and the selected tab"), appearance);
-    websiteColors->setToolTip(QStringLiteral("The page's theme colour, else its background. Not in private windows."));
+    auto* websiteColors = new QCheckBox(QStringLiteral("Use website colors for the toolbar and the selected tab"), appearance);
+    websiteColors->setToolTip(QStringLiteral("The page's theme color, else its background. Not in private windows."));
     websiteColors->setChecked(profile.useWebsiteColors);
     QObject::connect(websiteColors, &QCheckBox::toggled, dialog, [](bool on) {
         Browser::shared().profile().useWebsiteColors = on;
@@ -483,7 +483,7 @@ void showPreferences(QWidget* parent, const std::string& page)
     for (const auto& [title, aid] : { std::pair { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },
              std::pair { "Ask sites to reduce motion and animation", Aid::ReduceMotion },
              std::pair { "Ask sites for more contrast", Aid::IncreaseContrast },
-             std::pair { "Override the colours pages choose (light text on black)", Aid::OverrideColors },
+             std::pair { "Override the colors pages choose (light text on black)", Aid::OverrideColors },
              std::pair { "Zoom text only", Aid::ZoomTextOnly } }) {
         auto* box = new QCheckBox(QString::fromUtf8(title), accessibility);
         box->setChecked(Browser::shared().aid(aid));

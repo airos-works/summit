@@ -856,8 +856,8 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(appearance), barRow);
     // Website colours (#643), as air/OS's Preferences › Appearance: off by default.
     auto* websiteColors = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(websiteColors), "Use website colours for the toolbar and the selected tab");
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(websiteColors), "The page's theme colour, else its background. Not in private windows.");
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(websiteColors), "Use website colors for the toolbar and the selected tab");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(websiteColors), "The page's theme color, else its background. Not in private windows.");
     adw_switch_row_set_active(ADW_SWITCH_ROW(websiteColors), profile.useWebsiteColors);
     g_signal_connect(websiteColors, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
         Browser::shared().profile().useWebsiteColors = adw_switch_row_get_active(row);
@@ -877,7 +877,7 @@ void ShowPreferences(GtkApplication* application, const std::string& page)
     for (const auto& entry : { AidRow { "Move through pages with a text cursor (caret browsing, F7)", Aid::CaretBrowsing },
              AidRow { "Ask sites to reduce motion and animation", Aid::ReduceMotion },
              AidRow { "Ask sites for more contrast", Aid::IncreaseContrast },
-             AidRow { "Override the colours pages choose (light text on black)", Aid::OverrideColors },
+             AidRow { "Override the colors pages choose (light text on black)", Aid::OverrideColors },
              AidRow { "Zoom text only", Aid::ZoomTextOnly } }) {
         auto* row = adw_switch_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), entry.title);

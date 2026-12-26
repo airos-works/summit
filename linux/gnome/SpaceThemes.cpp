@@ -228,8 +228,8 @@ bool SetColumnTheme(GtkWidget* column, const std::optional<SpaceTheme>& theme, s
 }
 
 namespace {
-constexpr const char* kOrdinals[] = { "First Colour", "Second Colour", "Third Colour" };
-constexpr const char* kRemoves[] = { "Remove First Colour", "Remove Second Colour", "Remove Third Colour" };
+constexpr const char* kOrdinals[] = { "First Color", "Second Color", "Third Color" };
+constexpr const char* kRemoves[] = { "Remove First Color", "Remove Second Color", "Remove Third Color" };
 
 struct Editor {
     uint64_t window;
@@ -264,8 +264,8 @@ void Show(Editor& editor)
     gtk_widget_set_sensitive(editor.angle, editor.theme.colors.size() > 1);
     const bool light = SetColumnTheme(editor.light, editor.theme, false), dark = SetColumnTheme(editor.dark, editor.theme, true);
     gtk_label_set_text(GTK_LABEL(editor.note), light && dark ? "Shown weaker than chosen, so that text stays readable."
-            : light ? "Shown weaker than chosen in light colours, so that text stays readable."
-            : dark  ? "Shown weaker than chosen in dark colours, so that text stays readable." : "");
+            : light ? "Shown weaker than chosen in light colors, so that text stays readable."
+            : dark  ? "Shown weaker than chosen in dark colors, so that text stays readable." : "");
     editor.filling = false;
 }
 
@@ -353,10 +353,10 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
     gtk_widget_set_size_request(editor->note, -1, 32);
     adw_preferences_group_add(group, editor->note);
 
-    group = addGroup("Colours");
+    group = addGroup("Colors");
     editor->add = gtk_button_new_from_icon_name("list-add-symbolic");
     gtk_widget_add_css_class(editor->add, "flat");
-    gtk_widget_set_tooltip_text(editor->add, "Add Colour");
+    gtk_widget_set_tooltip_text(editor->add, "Add Color");
     g_signal_connect(editor->add, "clicked", G_CALLBACK(+[](GtkButton*, Editor* editor) {
         // Not one that is there already.
         for (const char* name : { "pink", "yellow", "cyan", "blue" }) {
@@ -478,7 +478,7 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
     if (entry.space.theme) {
         group = addGroup(nullptr);
         auto* none = gtk_button_new_with_mnemonic("_No Theme");
-        gtk_widget_set_tooltip_text(none, "The space keeps the nearest colour");
+        gtk_widget_set_tooltip_text(none, "The space keeps the nearest color");
         gtk_widget_add_css_class(none, "pill");
         gtk_widget_set_halign(none, GTK_ALIGN_CENTER);
         g_signal_connect_object(none, "clicked", G_CALLBACK(+[](AdwDialog* dialog) {
