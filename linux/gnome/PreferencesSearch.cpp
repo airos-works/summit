@@ -75,6 +75,12 @@ void Highlight(GtkWidget* widget)
     }, g_object_ref(widget), g_object_unref);
 }
 
+void ScrollTo(GtkWidget* row)
+{
+    if (auto* viewport = gtk_widget_get_ancestor(row, GTK_TYPE_VIEWPORT))
+        gtk_viewport_scroll_to(GTK_VIEWPORT(viewport), row, nullptr);
+}
+
 // A setting, or a command's row in Shortcuts.
 struct Goal {
     AdwDialog* dialog;
@@ -112,8 +118,18 @@ void GoTo(AdwDialog* dialog, const settings::Setting* setting, const summit::com
             gtk_widget_child_focus(match.widget, GTK_DIR_TAB_FORWARD);
         gtk_window_set_focus_visible(GTK_WINDOW(gtk_widget_get_root(match.widget)), TRUE);
         // All of it: a group's first control can be at its top.
-        if (auto* viewport = gtk_widget_get_ancestor(match.widget, GTK_TYPE_VIEWPORT))
-            gtk_viewport_scroll_to(GTK_VIEWPORT(viewport), match.widget, nullptr);
+        ScrollTo(match.widget);
+        // A group that opens gives the row its place only at the end.
+        if (auto* revealer = gtk_widget_get_ancestor(match.widget, GTK_TYPE_REVEALER); revealer && !gtk_revealer_get_child_revealed(GTK_REVEALER(revealer)))
+            g_signal_connect_object(revealer, "notify::child-revealed", G_CALLBACK(+[](GtkWidget* row, GParamSpec*, GtkWidget* revealer) {
+                g_signal_handlers_disconnect_by_data(revealer, row);
+                // Once it is laid out.
+                g_idle_add_full(G_PRIORITY_LOW, [](gpointer row) -> gboolean {
+                    if (gtk_widget_get_mapped(GTK_WIDGET(row)))
+                        ScrollTo(GTK_WIDGET(row));
+                    return G_SOURCE_REMOVE;
+                }, g_object_ref(row), g_object_unref);
+            }), match.widget, G_CONNECT_SWAPPED);
         Highlight(match.widget);
         return G_SOURCE_REMOVE;
     }, new Goal { ADW_DIALOG(g_object_ref(dialog)), setting, command }, [](gpointer data) {
