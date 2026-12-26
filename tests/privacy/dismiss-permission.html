@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Dismiss permission</title>
+<!-- #1278. Serve from localhost or HTTPS in a test profile.
+     Dismiss with Esc or Back, then repeat with the window close button or
+     an outside tap. Also close the requesting tab while a prompt is up.
+     After each dismissal reload or reopen. Expect another prompt and no
+     saved block. Use a fresh origin for explicit Allow or Block controls. -->
+<style>body, button { font: 20px sans-serif; } button { padding: 1em; }</style>
+<button id="mic">Microphone</button>
+<button id="notify">Notifications</button>
+<p id="status"></p>
+<button id="child">Open a tab that closes during the question</button>
+<script>
+document.getElementById("child").onclick = () => window.open("?close");
+if (location.search === "?close") {
+    document.getElementById("child").hidden = true;
+    document.addEventListener("click", () => setTimeout(() => window.close(), 4000), {once: true});
+}
+const result = document.getElementById("status");
+function report(text) {
+    document.title = result.textContent = text;
+}
+document.getElementById("mic").onclick = async () => {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+        stream.getTracks().forEach(track => track.stop());
+        report("Microphone allowed");
+    } catch (error) {
+        report("Microphone " + error.name);
+    }
+};
+document.getElementById("notify").onclick = async () => {
+    try {
+        const reply = await Notification.requestPermission();
+        report(reply + " / " + Notification.permission);
+    } catch (error) {
+        report(error.name);
+    }
+};
+result.textContent = isSecureContext ? "Ready" : "Use localhost or HTTPS";
+</script>
