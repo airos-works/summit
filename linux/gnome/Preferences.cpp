@@ -476,6 +476,19 @@ void AddProtectionPreferences(AdwPreferencesPage* privacy)
             Browser::shared().saveSoon();
         }), const_cast<char*>(kind));
         adw_expander_row_add_row(ADW_EXPANDER_ROW(quit), row);
+        if (strcmp(kind, "history"))
+            continue;
+        // Their own choice, off at first (#1321).
+        auto* forms = adw_switch_row_new();
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(forms), "Form values");
+        if (const char* synced = Browser::shared().formsSyncedText())
+            adw_action_row_set_subtitle(ADW_ACTION_ROW(forms), synced);
+        adw_switch_row_set_active(ADW_SWITCH_ROW(forms), profile.clearFormsOnQuit);
+        g_signal_connect(forms, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+            Browser::shared().profile().clearFormsOnQuit = adw_switch_row_get_active(row);
+            Browser::shared().saveSoon();
+        }), nullptr);
+        adw_expander_row_add_row(ADW_EXPANDER_ROW(quit), forms);
     }
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(data), quit);
     AddSiteDataRows(ADW_PREFERENCES_GROUP(data));
@@ -1948,7 +1961,16 @@ void ShowClearDataDialog(GtkWidget* parent)
         gtk_box_append(GTK_BOX(box), button);
         return button;
     };
-    auto* history = check("Browsing history", true);
+    auto* history = check("History and form values", true);
+    if (const char* text = Browser::shared().formsSyncedText()) {
+        auto* synced = gtk_label_new(text);
+        gtk_label_set_wrap(GTK_LABEL(synced), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(synced), 0);
+        gtk_widget_set_margin_start(synced, 24);
+        gtk_widget_add_css_class(synced, "caption");
+        gtk_box_append(GTK_BOX(box), synced);
+        gtk_accessible_update_relation(GTK_ACCESSIBLE(history), GTK_ACCESSIBLE_RELATION_DESCRIBED_BY, synced, nullptr, -1);
+    }
     auto* cookies = check("Cookies and website data (signs you out)", true);
     auto* usedBefore = check(summit::desktop::kClearUsedBeforeLabel, false);
     gtk_widget_set_margin_start(usedBefore, 24);

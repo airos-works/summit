@@ -171,6 +171,20 @@ void ConfirmUser(QWidget* anchor, const std::string& what, std::function<void(bo
     });
 }
 
+// Below a choice that clears form values, while they are synced (#1321).
+void addFormsSyncedHint(QVBoxLayout* layout, QCheckBox* choice)
+{
+    const char* text = Browser::shared().formsSyncedText();
+    if (!text)
+        return;
+    auto* style = choice->style();
+    auto* hint = new QLabel(QString::fromUtf8(text), choice->parentWidget());
+    hint->setWordWrap(true);
+    hint->setContentsMargins(style->pixelMetric(QStyle::PM_IndicatorWidth) + style->pixelMetric(QStyle::PM_CheckBoxLabelSpacing), 0, 0, 0);
+    layout->addWidget(hint);
+    choice->setAccessibleDescription(hint->text());
+}
+
 } // namespace
 
 QWidget* protectionPreferences(QWidget* parent)
@@ -362,6 +376,17 @@ QWidget* protectionPreferences(QWidget* parent)
             Browser::shared().saveSoon();
         });
         quitLayout->addWidget(box);
+        if (strcmp(kind, "history"))
+            continue;
+        // Their own choice, off at first (#1321).
+        auto* forms = new QCheckBox(QStringLiteral("Form values"), quit);
+        forms->setChecked(profile.clearFormsOnQuit);
+        QObject::connect(forms, &QCheckBox::toggled, quit, [](bool on) {
+            Browser::shared().profile().clearFormsOnQuit = on;
+            Browser::shared().saveSoon();
+        });
+        quitLayout->addWidget(forms);
+        addFormsSyncedHint(quitLayout, forms);
     }
     form->addRow(QStringLiteral("When Summit quits, clear:"), quit);
     addSiteDataRows(form);
@@ -1718,7 +1743,8 @@ void showClearDataDialog(QWidget* parent)
         layout->addWidget(box);
         return box;
     };
-    auto* history = check("Browsing history", true);
+    auto* history = check("History and form values", true);
+    addFormsSyncedHint(layout, history);
     auto* cookies = check("Cookies and website data (signs you out)", true);
     auto* usedBefore = new QCheckBox(QString::fromUtf8(summit::desktop::kClearUsedBeforeLabel), dialog);
     auto* below = new QHBoxLayout;

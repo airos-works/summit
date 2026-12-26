@@ -788,6 +788,9 @@ struct Profile {
     // "history", "cache", "cookies" (and site data), "downloads". Sites kept
     // (SiteShields::keepSignedIn) keep their cookies and data.
     std::set<std::string> clearOnQuit;
+    // And what was typed into forms (#1321). Not one of clearOnQuit's names: a
+    // version that doesn't know it would drop it there, and keeps it here.
+    bool clearFormsOnQuit = false;
     // Preferences › Network (#329, #338) and the network side of Privacy
     // (#325 GPC, #327 partitioning).
     network::NetworkChoices network;

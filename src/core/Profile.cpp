@@ -1127,7 +1127,8 @@ Profile Profile::FromJSON(const json& j, std::string& error)
         for (auto [key, field] : { std::pair { "removeTrackingParameters", &profile.removeTrackingParameters },
                  std::pair { "skipTrackingRedirects", &profile.skipTrackingRedirects }, std::pair { "skipAMP", &profile.skipAMP },
                  std::pair { "forgetBounceTrackers", &profile.forgetBounceTrackers },
-                 std::pair { "forgetSitesOnClose", &profile.forgetSitesOnClose } })
+                 std::pair { "forgetSitesOnClose", &profile.forgetSitesOnClose },
+                 std::pair { "clearFormsOnQuit", &profile.clearFormsOnQuit } })
             if (auto value = j.find(key); value != j.end() && value->is_boolean()) *field = value->get<bool>();
         if (auto lock = j.find("lockPrivateWindows"); lock != j.end() && lock->is_number_integer())
             profile.lockPrivateWindowsMinutes = std::clamp(lock->get<int>(), 0, 24 * 60);
@@ -2586,7 +2587,7 @@ std::string Profile::Serialize(uint64_t count) const
             {"lockPrivateWindows", lockPrivateWindowsMinutes},
             {"lockPrivateWindowsOnScreenSaver", lockPrivateWindowsOnScreenSaver},
             {"closePrivateWindows", closePrivateWindowsMinutes},
-            {"clearOnQuit", clearOnQuit}, {"network", network::ToJSON(network)},
+            {"clearOnQuit", clearOnQuit}, {"clearFormsOnQuit", clearFormsOnQuit}, {"network", network::ToJSON(network)},
             {"containerProxies", [&] {
                 json proxies = json::object();
                 for (const auto& [identifier, proxy] : containerProxies)

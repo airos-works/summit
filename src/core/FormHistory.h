@@ -62,6 +62,8 @@ public:
     // its subdomains).
     size_t ForgetSites(const std::vector<std::string>& sites);
     size_t Count() const;
+    // Writes what is waiting now: before a quit, which does not end this.
+    void Flush() { Save(); }
 
     // A failed read is never interpreted as the user clearing every form.
     // Applying a merge fails if a newer local edit arrived in the meantime.

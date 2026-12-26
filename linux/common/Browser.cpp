@@ -3977,6 +3977,8 @@ void Browser::quit()
         if (g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr))
             g_dbus_connection_flush_sync(bus, nullptr, nullptr);
     }
+    if (fAutoFill)
+        fAutoFill->formHistory().Flush();
     if (fDownloads)
         fDownloads->quit();
     // A file on a slow drive: an export is not cut short.
@@ -9978,6 +9980,7 @@ void Browser::clearBrowsingData(int64_t since, const ClearChoices& choices, std:
         removal(fProfile);
         clearTabLists();
         dropTabChanges();
+        fAutoFill->formHistory().Clear(since);
         fSinceLastVisit->forgetSince(since);
         // What was learned of the sites' own dark versions went with it (#739).
         fPageTools->sitesChanged();
@@ -10526,8 +10529,20 @@ std::string Browser::forgetSiteText(const std::string& site) const
     const bool live = std::any_of(folders.begin(), folders.end(), [&](const auto& folder) {
         return summit::RegistrableDomain(summit::live::PageURL(folder)) == site;
     });
-    return std::string("Its cookies, sign-ins, stored data and cache, its pages in History, its downloads in the list")
-        + (live ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay.";
+    return std::string("Its cookies, sign-ins, stored data and cache, its pages in History, what you typed into its forms, its downloads in the list")
+        + (live ? ", its live folders" : "") + " and its permissions and protection choices are removed. Saved passwords stay."
+        + (formsSyncedText() ? std::string(" ") + formsSyncedText() : std::string());
+}
+
+const char* Browser::formsSyncedText() const
+{
+    const auto status = fSync ? fSync->GetStatus() : summit::sync::Status();
+    if (!status.connected)
+        return nullptr;
+    // What is synced is not known until it is unlocked.
+    if (status.locked)
+        return "If form values are synced, they are deleted on your other devices too.";
+    return status.categories & summit::sync::Forms ? "Form values are synced: they are deleted on your other devices too." : nullptr;
 }
 
 void Browser::forgetSite(const std::string& site, std::shared_ptr<Clearing> left)
@@ -10568,6 +10583,7 @@ void Browser::forgetSite(const std::string& site, std::shared_ptr<Clearing> left
     clearTabLists(site);
     fPageTools->sitesChanged();
     dropTabChanges();
+    fAutoFill->formHistory().ForgetSites({ site });
     fSinceLastVisit->forgetSite(site);
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
     summit::ContentBlockerService::Shared().ForgetSite(site);
@@ -10601,6 +10617,10 @@ void Browser::clearChosen(const summit::quitclearing::Work& work, std::function<
         clearTabLists();
         fSinceLastVisit->forgetAll();
         fProtections->forgetStatisticsSince(0);
+    }
+    if (work.Has("forms")) {
+        fAutoFill->formHistory().Clear(0);
+        fAutoFill->formHistory().Flush(); // before the note of it goes
     }
     if (work.Has("downloads"))
         fDownloads->clear(true);

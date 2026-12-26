@@ -31,6 +31,23 @@ int main()
         note.End();
         CHECK(std::filesystem::is_empty(folder));
     }
+    {
+        // Form values are a choice of their own (#1321): history leaves them.
+        profile.clearOnQuit = { "history" };
+        CHECK(!summit::quitclearing::WorkOf(profile).Has("forms"));
+        profile.clearOnQuit.clear();
+        profile.clearFormsOnQuit = true;
+        {
+            Note note(file);
+            CHECK(!note.Begin(profile) && std::filesystem::exists(file));
+        }
+        profile.clearFormsOnQuit = false;
+        Note note(file);
+        const auto left = note.Begin(profile);
+        CHECK(left && left->choices == std::set<std::string> { "forms" });
+        note.Cleared(profile);
+        CHECK(std::filesystem::is_empty(folder));
+    }
     profile.clearOnQuit = { "history", "cookies" };
     profile.siteShields["mail.example"].keepSignedIn = true;
     profile.siteShields["other.example"].keepSignedIn = false;

@@ -1843,6 +1843,7 @@ int main()
         profile.siteShields["gone.example"].forgetOnClose = true;
         profile.removeTrackingParameters = false;
         profile.clearOnQuit = { "cookies", "history" };
+        profile.clearFormsOnQuit = true;
         profile.network.proxy = { .mode = "manual", .socks = "127.0.0.1:9050", .bypass = "localhost" };
         profile.network.dns.mode = "provider";
         profile.containerProxies[7] = { .mode = "manual", .http = "p.example:3128", .bypass = "" };
@@ -1858,7 +1859,7 @@ int main()
         std::error_code ignored;
         std::filesystem::remove(path, ignored);
         CHECK(error.empty() && copy.siteShields.at("kept.example").keepSignedIn && copy.siteShields.at("gone.example").forgetOnClose
-            && !copy.removeTrackingParameters && copy.clearOnQuit == profile.clearOnQuit && copy.network == profile.network
+            && !copy.removeTrackingParameters && copy.clearOnQuit == profile.clearOnQuit && copy.clearFormsOnQuit && copy.network == profile.network
             && copy.containerProxies == profile.containerProxies && copy.privateProxy == profile.privateProxy);
     }
     // What a page's shield panel lists (#319): counts by kind, requests by site.

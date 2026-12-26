@@ -2155,8 +2155,13 @@ history, `form-history.json` in the profile, `core/FormHistory`). A form
 sent with a new address asks "Save this address for AutoFill?"; private
 windows fill but never save, and their forms add nothing to the history.
 Preferences › Passwords and AutoFill turns each part on or off, lists the saved
-addresses (each removable) and clears the form history. The helpers shared
-with air/OS are in `src/core/AutoFill` (#552 moves air/OS onto them).
+addresses (each removable) and clears the form history. Clear History and Website Data ("History and form
+values", all or a time range) and Forget This Site clear it too (#1321), here
+and, while form history is synced, on the other devices; both say so then.
+Quitting clears it only with "Form values" under "When Summit quits, clear". A time range takes the values last used in it, also those first typed
+before it began. Clearing only cookies leaves them. An extension clears them with
+`browsingData`'s `formData`, not with its `history`. The helpers shared with
+air/OS are in `src/core/AutoFill` (#552 moves air/OS onto them).
 Payment cards (15 December 2026), as air/OS's: a form sent on a secure
 page (https, the computer itself, or a file; `SUMMIT_AUTOFILL_INSECURE_CARDS=1`
 for tests) with a new card number asks "Save the card Visa •••• 4242 for

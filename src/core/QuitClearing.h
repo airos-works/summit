@@ -42,7 +42,7 @@ inline std::optional<nlohmann::json> ReadNote(const std::filesystem::path& path)
 }
 
 struct Work {
-    std::set<std::string> choices;  // Profile::clearOnQuit's
+    std::set<std::string> choices;  // Profile::clearOnQuit's, and "forms" (clearFormsOnQuit)
     std::set<std::string> kept;     // sites that stay signed in keep their cookies and data
     bool Has(const char* choice) const { return choices.contains(choice); }
     bool operator==(const Work&) const = default;
@@ -51,6 +51,7 @@ struct Work {
 inline Work WorkOf(const Profile& profile)
 {
     Work work { profile.clearOnQuit, {} };
+    if (profile.clearFormsOnQuit) work.choices.insert("forms");
     if (!work.choices.empty())
         for (const auto& [site, shields] : profile.siteShields)
             if (shields.keepSignedIn) work.kept.insert(site);

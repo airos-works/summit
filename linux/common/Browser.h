@@ -1967,6 +1967,9 @@ public:
     const std::string& networkPaused() const { return fNetworkPaused; }
     void continueWithoutVpn();
     AutoFill& autoFill() { return *fAutoFill; }
+    // Beside a choice that clears form values (#1321): that sync deletes them on
+    // the other devices too, or nullptr.
+    const char* formsSyncedText() const;
     // Fraudulent and malicious website warnings (#150, #483).
     SafeBrowsing& safeBrowsing() { return *fSafeBrowsing; }
     // The Privacy Report's page (#342, #483).

@@ -3,6 +3,7 @@
 // engine, the same catalog, the same answers to browser commands, with
 // several windows instead of one.
 #include "common/Extensions.h"
+#include "AutoFill.h"
 #include "OtherPrograms.h"
 #include "RecentFiles.h"
 #include "ScriptCache.h"
@@ -3774,11 +3775,12 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         { "cacheStorage", WEBKIT_WEBSITE_DATA_DOM_CACHE },
     };
     if (method == "settings") {
-        // Summit for Linux keeps no form history and no passwords.
+        // Form data is the form history (#149); passwords are removed in
+        // Preferences only.
         json removable = json::object(), none = json::object();
         for (const char* type : { "appcache", "cache", "cacheStorage", "cookies", "downloads", "fileSystems", "formData", "history",
                  "indexedDB", "localStorage", "passwords", "pluginData", "serviceWorkers", "webSQL" }) {
-            removable[type] = strcmp(type, "passwords") && strcmp(type, "formData") && strcmp(type, "pluginData")
+            removable[type] = strcmp(type, "passwords") && strcmp(type, "pluginData")
                 && strcmp(type, "fileSystems") && strcmp(type, "webSQL");
             none[type] = false;
         }
@@ -3790,7 +3792,7 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
         return;
     }
     unsigned types = 0;
-    bool history = false, downloads = false;
+    bool history = false, downloads = false, formData = false;
     for (auto& type : arguments.value("types", json::array())) {
         std::string name = type.is_string() ? type.get<std::string>() : std::string();
         if (name == "passwords") {
@@ -3801,6 +3803,7 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
             types |= found->second;
         history |= name == "history";
         downloads |= name == "downloads";
+        formData |= name == "formData";
     }
     std::vector<std::string> hosts, excluded;
     for (auto& host : arguments.value("hosts", json::array()))
@@ -3808,7 +3811,8 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
     for (auto& host : arguments.value("excludeHosts", json::array()))
         if (host.is_string()) excluded.push_back(host);
     bool filtered = !hosts.empty() || !excluded.empty();
-    if (filtered && (history || downloads)) {
+    // Form history is kept by field, not by site.
+    if (filtered && (history || downloads || formData)) {
         respond("B_BAD_VALUE", "null", "Origin filters only apply to cookies, caches and site storage.");
         return;
     }
@@ -3823,6 +3827,8 @@ void Extensions::browsingDataCommand(const json& fields, Respond respond)
     }
     if (downloads)
         fBrowser.downloads().clear();
+    if (formData)
+        fBrowser.autoFill().formHistory().Clear(static_cast<int64_t>(since / 1000));
     // Since Last Visit's pages are the sites' data, as their cookies are.
     if (types & WEBKIT_WEBSITE_DATA_COOKIES)
         fBrowser.sinceLastVisit().forgetSiteData(hosts, filtered ? 0 : static_cast<int64_t>(since / 1000), hosts.empty() ? excluded : std::vector<std::string>());

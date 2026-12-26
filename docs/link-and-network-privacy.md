@@ -147,8 +147,10 @@ Node.js is installed) and `tests/PageLinksTests.cpp`.
   it opens a window, a page or an extension, and waits at most ten seconds for the
   engine. Sites that a normal quit had still to forget are in
   `forget-at-start.json`. This is air/OS's;
-  on Linux *Browsing history* leaves the form values, which have a Clear of
-  their own and may sync.
+  on GNOME and KDE *Browsing history* leaves the form values, and *Form values*
+  is a choice of its own (#1321, `clearFormsOnQuit` in the profile), off at
+  first: with *Addresses and form history* synced they go from the other devices
+  too, and nobody is asked at a quit. The row says so while they are synced, and "if" they are while sync is locked.
 - **Forget sites when their last tab closes, except:** the list of sites kept
   signed in (also set from a site's shield panel). A site's cookies, storage
   and cache are removed 30 seconds after its last tab closed; a tab of it
