@@ -129,7 +129,7 @@ void BrowserWindow::ShowSearchSuggestions(const std::vector<std::string>& search
         row.url = matches.pages[i].url;
         rows.push_back(std::move(row));
     }
-    fSuggestions->Append(fAddress->ConvertToScreen(fAddress->Bounds()), std::move(rows));
+    fSuggestions->InsertSearches(fAddress->ConvertToScreen(fAddress->Bounds()), std::move(rows), fLateSearchPlace);
 }
 
 void BrowserWindow::ShowPageAddress(const std::string& url)

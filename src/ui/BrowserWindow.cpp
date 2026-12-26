@@ -126,6 +126,7 @@
 #include "CertificateInfoWindow.h"
 #include "ReaderMode.h"
 #include "core/Bangs.h"
+#include "core/Commands.h"
 #include "PageScripts.h"
 #include "PageTranslation.h"
 #include "FeedService.h"
@@ -4695,7 +4696,8 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         keyword = profile.bookmarks.ResolveKeyword(typed);
         if (keyword && !keyword->error.empty()) return AddressMatches{};
         openTabFirst = profile.openTabFirst;
-        auto found = MatchAddress(profile.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
+        const std::vector<PageRecord> empty;
+        auto found = MatchAddress(fPrivate || fTor ? empty : profile.history, profile.bookmarks.Pages(), typed, std::time(nullptr), 8, complete && !keyword);
         // Where typed addresses led (#722).
         if (!keyword && recorded) AddTypedRedirects(found, profile.typedRedirects, typed, 8, complete);
         return found;
@@ -4714,115 +4716,124 @@ void BrowserWindow::ShowSuggestions(const std::string& typed, bool complete)
         textView->Insert(typed.size(), fAutofill.text.c_str() + typed.size(), fAutofill.text.size() - typed.size());
         textView->Select(typed.size(), fAutofill.text.size());
     }
-    std::vector<SuggestionRow> rows;
-    // The first row is what Enter does with the text as it stands.
-    const auto address = ResolveAddress(typed, BookmarkKeywordOwns());
-    SuggestionRow search;
-    search.kind = SuggestionRow::Kind::Search;
-    search.title = Trim(typed);
     const auto provider = SuggestionSearchEngine(fTor, Unrecorded(ActiveTab()));
-    search.detail = std::string("Search with ") + provider.name;
-    search.url = provider.URL(typed);
-    search.fill = typed;
-    if (keyword) {
+    AddressListParts parts;
+    parts.typed = typed;
+    parts.provider = provider;
+    parts.matches = matches;
+    parts.limit = AddressSuggestions::kMaximumRows;
+    if (keyword)
+        parts.keyword = Suggestion { keyword->url, keyword->title, Suggestion::Kind::Bookmark };
+    else {
+        parts.address = ResolveAddress(typed, BookmarkKeywordOwns());
+        for (const auto& bang : bangs::Suggest(typed, 8))
+            if (bang.fill != Trim(typed))
+                parts.bangs.push_back({ bang.fill, "!" + bang.trigger, Suggestion::Kind::Search, 0, 0, bang.name + " · " + bang.host });
+        if (!fTor) parts.engines = SearchChoices(typed, Unrecorded(ActiveTab()));
+#if SUMMIT_MODERN_WEBKIT
+        if (parts.address.bang.empty()) parts.commands = CommandRows(typed);
+#endif
+    }
+    const auto ordered = AddressRows(std::move(parts));
+    std::vector<SuggestionRow> rows;
+    using What = AddressRow::What;
+    for (const auto& entry : ordered) {
+        const auto& page = entry.item;
         SuggestionRow row;
-        row.kind = SuggestionRow::Kind::Bookmark;
-        row.title = keyword->title.empty() ? ShortAddress(keyword->url) : keyword->title;
-        row.detail = "Bookmark shortcut · " + ShortAddress(keyword->url);
-        // Keep the shortcut text so selection/click also submits its POST data.
-        row.url = typed;
         row.fill = typed;
+        switch (entry.what) {
+        case What::Go:
+            row.kind = SuggestionRow::Kind::Visit;
+            row.title = "Go to " + ShortAddress(page.url);
+            row.detail = page.title;
+            row.url = page.url;
+            if (!fAutofill.Empty()) row.fill = fAutofill.text;
+            break;
+        case What::Keyword:
+            row.kind = SuggestionRow::Kind::Bookmark;
+            row.title = page.title.empty() ? ShortAddress(page.url) : page.title;
+            row.detail = "Bookmark shortcut · " + ShortAddress(page.url);
+            row.url = typed; // Keep the shortcut so a click submits its POST data.
+            break;
+        case What::Bang:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = page.title;
+            row.detail = "Bang · " + ShortAddress(page.url);
+            row.url = typed;
+            break;
+        case What::BangHint:
+        case What::Suggested:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = page.title;
+            row.detail = page.label;
+            row.url = row.fill = page.url;
+            break;
+        case What::Search:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = page.title;
+            row.detail = "Search with " + entry.engine.name;
+            row.url = entry.engine.URL(page.title);
+            break;
+        case What::Page:
+            row.kind = page.kind == Suggestion::Kind::Bookmark ? SuggestionRow::Kind::Bookmark : SuggestionRow::Kind::History;
+            row.title = page.title.empty() ? ShortAddress(page.url) : page.title;
+            row.detail = ShortAddress(page.url);
+            row.url = page.url;
+            row.fill = DisplayURL(page.url);
+            if (page.tabID) {
+                row.tabID = page.tabID;
+                row.title = "Switch to " + page.label + " · " + row.title;
+                row.url.clear(); // Selection uses the tab ID. Never preconnect.
+            }
+            if (page.kind == Suggestion::Kind::Site) {
+                row.kind = SuggestionRow::Kind::Site;
+                row.detail = "Visit";
+            }
+            row.icon = fFavicons->Icon(page.url);
+#if SUMMIT_MODERN_WEBKIT
+            // An unloaded tab faded (#632).
+            if (const auto* tab = page.tabID ? FindTabByID(page.tabID) : nullptr) row.icon = TabListIcon(*tab);
+#endif
+            if (entry.enter && page.tabID) {
+                row.fill = fAddressShown;
+                row.preferred = true;
+            }
+            break;
+        case What::Command:
+            if (page.kind == Suggestion::Kind::Calculator) {
+                row.kind = SuggestionRow::Kind::Calculator;
+                row.title = page.title;
+                row.detail = "Enter copies " + page.url;
+                row.url = page.url;
+            } else if (page.kind == Suggestion::Kind::QuickCreate) {
+                row.kind = SuggestionRow::Kind::Visit;
+                row.title = page.title;
+                row.detail = ShortAddress(page.url);
+                row.url = row.fill = page.url;
+            } else {
+                const auto* command = commands::Find(page.command);
+                row.kind = SuggestionRow::Kind::Command;
+                row.title = page.title;
+                row.detail = command && (commands::IsSettings(*command) || commands::IsSetting(*command)) ? "Settings" : "";
+                row.command = page.command;
+                row.shortcut = page.label;
+            }
+            break;
+        case What::Engine:
+            row.kind = SuggestionRow::Kind::Search;
+            row.title = "Search with " + entry.engine.name;
+            row.detail = typed;
+            row.engineID = entry.engine.id;
+            break;
+        case What::SiteSearch:
+            continue; // Tab is a hint on the first row on air/OS.
+        }
         rows.push_back(std::move(row));
-    } else if (!address.bang.empty()) {
-        // A !bang (#624): where it goes, without a search engine.
-        SuggestionRow bang;
-        bang.kind = SuggestionRow::Kind::Search;
-        bang.title = address.bang;
-        bang.detail = address.search ? "Search with " + provider.name + " · " + address.terms
-            : "Bang · " + ShortAddress(address.url);
-        bang.url = typed;
-        bang.fill = typed;
-        rows.push_back(std::move(bang));
-    } else if (!fAutofill.Empty()) {
-        SuggestionRow visit;
-        visit.kind = SuggestionRow::Kind::Visit;
-        visit.title = ShortAddress(fAutofill.url);
-        visit.detail = "Visit";
-        visit.url = fAutofill.url;
-        visit.fill = fAutofill.text;
-        rows.push_back(std::move(visit));
-    } else if (address.error.empty() && !address.search) {
-        SuggestionRow visit;
-        visit.kind = SuggestionRow::Kind::Visit;
-        visit.title = ShortAddress(address.url);
-        visit.detail = "Visit";
-        visit.url = address.url;
-        visit.fill = typed;
-        rows.push_back(std::move(visit));
-    } else if (address.search) {
-        rows.push_back(search);
     }
-    const std::string first = rows.empty() ? std::string() : rows.front().url;
 #if SUMMIT_MODERN_WEBKIT
-    // What Tab does (#721).
-    const auto hint = keyword ? std::string() : SiteSearchHint(fAddressShown);
-    if (!hint.empty() && !rows.empty()) rows.front().shortcut = hint;
-#endif
-    // A bang being typed ("!g"): the shortest that match, with their sites.
-    if (!keyword)
-        for (const auto& match : bangs::Suggest(typed, 8)) {
-            if (match.fill == Trim(typed)) continue;
-            SuggestionRow row;
-            row.kind = SuggestionRow::Kind::Search;
-            row.title = "!" + match.trigger;
-            row.detail = match.name + " · " + match.host;
-            row.url = row.fill = match.fill;
-            rows.push_back(std::move(row));
-        }
-    for (const auto& page : matches.pages) {
-        if ((!page.tabID && page.url == first) || rows.size() >= 8) continue;
-        SuggestionRow row;
-        row.kind = page.kind == Suggestion::Kind::Bookmark ? SuggestionRow::Kind::Bookmark : SuggestionRow::Kind::History;
-        row.title = page.title.empty() ? ShortAddress(page.url) : page.title;
-        row.detail = ShortAddress(page.url);
-        row.url = page.url;
-        row.fill = DisplayURL(page.url);
-        if (page.tabID) {
-            row.tabID = page.tabID;
-            row.title = "Switch to " + page.label + " · " + row.title;
-            row.url.clear(); // Selection uses the tab ID. Never preconnect.
-        }
-        if (page.kind == Suggestion::Kind::Site) {
-            row.kind = SuggestionRow::Kind::Site;
-            row.detail = "Visit";
-        }
-        row.icon = fFavicons->Icon(page.url);
-#if SUMMIT_MODERN_WEBKIT
-        // An unloaded tab faded (#632).
-        if (const auto* tab = page.tabID ? FindTabByID(page.tabID) : nullptr) row.icon = TabListIcon(*tab);
-#endif
-        // Return goes to this tab (#722): it comes before the address itself.
-        if (page.preferred && page.tabID) {
-            row.fill = fAddressShown;
-            row.preferred = true;
-            rows.insert(rows.begin(), std::move(row));
-        } else rows.push_back(std::move(row));
-    }
-    if (!keyword && !fTor && address.search) {
-        for (const auto& engine : SearchChoices(typed, Unrecorded(ActiveTab()))) {
-            SuggestionRow row;
-            row.kind = SuggestionRow::Kind::Search;
-            row.title = "Search with " + engine.name;
-            row.detail = row.fill = typed;
-            row.engineID = engine.id;
-            rows.push_back(std::move(row));
-        }
-    }
-    // A search stays one key away when the text reads as an address.
-    if (!address.search && search.url != first && !Trim(typed).empty()) rows.push_back(search);
-#if SUMMIT_MODERN_WEBKIT
-    // Commands, Preferences sections, quick create and the calculator (#631).
-    if (!keyword && address.bang.empty()) AddCommandRows(typed, rows);
+    fLateSearchPlace = LateSearchPlace(ordered, -1);
+    if (!keyword && !rows.empty() && rows.front().shortcut.empty())
+        rows.front().shortcut = SiteSearchHint(fAddressShown);
 #endif
     // Completing a page can warm its connection. Leave search providers
     // alone until the user has chosen one.

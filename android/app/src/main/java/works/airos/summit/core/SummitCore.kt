@@ -60,7 +60,7 @@ object SummitCore {
   @JvmStatic external fun searchOnce(id: String, text: String, privateMode: Boolean): String
   @JvmStatic external fun stepRecentTab(order: LongArray, eligible: LongArray, current: Long, reverse: Boolean): Long
   @JvmStatic external fun matchAddress(typed: String, limit: Int, complete: Boolean, tabs: String, privateMode: Boolean,
-    tor: Boolean): String
+    tor: Boolean, supported: String, page: Boolean, site: Boolean): String
   @JvmStatic external fun visit(url: String, title: String): Long
   @JvmStatic external fun setVisitTitle(url: String, time: Long, title: String)
   @JvmStatic external fun history(limit: Int): String
@@ -200,9 +200,9 @@ object SummitCore {
     val search: Boolean = false)
   /** A !bang being typed ("!g" offers "!gh"): [fill] is the text with it in place. */
   data class Bang(val trigger: String, val name: String, val host: String, val fill: String)
-  /** [go] is what Enter does with a !bang in the text: the site's name, and what it searches or opens. */
+  /** [go] names the address or search shown for Enter. A preferred page or command takes its place. */
   data class Matches(val fillText: String, val fillUrl: String, val pages: List<Page>, val engines: List<Choice>,
-    val engine: String, val go: Pair<String, String>?, val bangs: List<Bang>)
+    val engine: String, val go: Pair<String, String>?, val bangs: List<Bang>, val late: Int)
   data class Choice(val id: String, val name: String)
   /** A bookmark (url) or a folder (children, url empty). */
   data class BookmarkItem(val id: Long, val title: String, val url: String, val children: List<BookmarkItem> = emptyList()) {
@@ -224,18 +224,22 @@ object SummitCore {
   }
 
   fun match(typed: String, limit: Int = 8, complete: Boolean = true, tabs: String = "[]",
-    privateMode: Boolean = false, tor: Boolean = false): Matches {
-    val o = JSONObject(matchAddress(typed, limit, complete, tabs, privateMode, tor))
+    privateMode: Boolean = false, tor: Boolean = false, supported: String = "{}", page: Boolean = false, site: Boolean = false): Matches {
+    val o = JSONObject(matchAddress(typed, limit, complete, tabs, privateMode, tor, supported, page, site))
     val fill = o.getJSONObject("fill")
     val engine = o.optString("engine")
     val go = o.optJSONObject("bang")?.let {
       it.getString("name") to (it.getString("terms").takeIf(String::isNotEmpty)?.let { terms -> "Search $engine · $terms" }
         ?: ("Bang · " + it.getString("address")))
+    } ?: when {
+      o.has("go") -> "Go to " + o.getString("go") to ""
+      o.has("search") -> typed to "Search " + o.getString("search")
+      else -> null
     }
     val bangs = o.getJSONArray("bangs")
     return Matches(fill.optString("text"), fill.optString("url"), pages(o.getJSONArray("pages")), choices(o.getJSONArray("engines")),
       engine, go, (0 until bangs.length()).map { bangs.getJSONObject(it) }.map {
-        Bang(it.getString("trigger"), it.getString("name"), it.getString("host"), it.getString("fill")) })
+        Bang(it.getString("trigger"), it.getString("name"), it.getString("host"), it.getString("fill")) }, o.optInt("late", o.getJSONArray("pages").length()))
   }
 
   fun historyPages(limit: Int = 400): List<Page> = pages(JSONArray(history(limit)))
@@ -285,6 +289,7 @@ object SummitCore {
   private fun pages(array: JSONArray): List<Page> = (0 until array.length()).map {
     val p = array.getJSONObject(it)
     Page(p.optString("url"), p.optString("title"), p.optLong("visited"), p.optBoolean("bookmark"),
-      p.optLong("tabID"), p.optString("label"), preferred = p.optBoolean("preferred"), site = p.optBoolean("site"))
+      p.optLong("tabID"), p.optString("label"), command = p.optString("command"), preferred = p.optBoolean("preferred"),
+      site = p.optBoolean("site"), search = p.optBoolean("search"))
   }
 }

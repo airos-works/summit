@@ -1,12 +1,11 @@
 package works.airos.summit.browser
 
 import android.content.Context
-import org.json.JSONArray
+import org.json.JSONObject
 import works.airos.summit.core.SummitCore
 
 /** AddressJni.cpp. */
 internal object AddressNative {
-  @JvmStatic external fun commands(typed: String, supported: String, page: Boolean, privateTab: Boolean, tor: Boolean): String
   @JvmStatic external fun commandPicked(typed: String, id: String)
   @JvmStatic external fun wordAddress(text: String): String
   // Where typed sites lead (#722).
@@ -71,17 +70,9 @@ class AddressCommands(private val browser: Browser, private val context: Context
   )
   // On a phone these open tabs, not windows.
   private val names = mapOf("new-private-window" to "New Private Tab")
-  private val supported = JSONArray(actions.keys + onScreen).toString()
-
-  /** The rows for typed text; the one Enter runs is [SummitCore.Page.preferred]. */
-  fun rows(typed: String, tab: Tab): List<SummitCore.Page> {
-    val page = tab.live && (tab.url.startsWith("https://") || tab.url.startsWith("http://"))
-    val list = JSONArray(AddressNative.commands(typed, supported, page, tab.private, tab.tor))
-    return (0 until list.length()).map { list.getJSONObject(it) }.map {
-      val id = it.getString("id")
-      SummitCore.Page(it.getString("url"), names[id] ?: it.getString("title"), command = id, preferred = it.getBoolean("preferred"))
-    }
-  }
+  internal val supported = JSONObject().apply {
+    for (id in actions.keys + onScreen) put(id, names[id] ?: true)
+  }.toString()
 
   fun run(tab: Tab, row: SummitCore.Page, typed: String) {
     if (row.command == "=") return copy(row.url)

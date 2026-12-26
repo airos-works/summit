@@ -31,6 +31,7 @@
 #include "core/PageLanguage.h"
 #include "core/TranslationModels.h"
 #include "core/AddressField.h"
+#include "core/Commands.h"
 #include "core/MemorySaver.h"
 #include "core/Profile.h"
 #include "core/ReaderScripts.h"
@@ -575,24 +576,44 @@ SUMMIT_JNI(jlong, stepRecentTab)(JNIEnv* env, jclass, jlongArray order, jlongArr
     return summit::StepRecentTab(ids(order), ids(eligible), current, reverse);
 }
 
-// Type-ahead: {"fill": {"text", "url"}, "pages": [{"url", "title", "bookmark"}], "engines", "engine": the name of the one
-// Enter searches with, "bang": {"name", "terms", "address"} or null, "bangs": [{"trigger", "name", "host", "fill"}]}.
+// Keep the address, pages and commands in one snapshot. Android shows
+// alternative engines in a single strip and bang completions as buttons.
 SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit, jboolean complete,
-    jstring tabList, jboolean privateMode, jboolean tor)
+    jstring tabList, jboolean privateMode, jboolean tor, jstring supported, jboolean page, jboolean site)
 {
+    using What = summit::AddressRow::What;
+    using Kind = summit::Suggestion::Kind;
     std::lock_guard lock(gLock);
-    std::string text = ToString(env, typed);
-    auto matches = summit::MatchAddress(gProfile.history, gProfile.bookmarks.Pages(), text, Now(),
+    summit::AddressListParts parts;
+    const auto text = ToString(env, typed);
+    parts.typed = text;
+    parts.provider = summit::SuggestionSearchEngine(tor, privateMode);
+    const std::vector<summit::PageRecord> empty;
+    auto& matches = parts.matches;
+    matches = summit::MatchAddress(privateMode || tor ? empty : gProfile.history, gProfile.bookmarks.Pages(), text, Now(),
         static_cast<size_t>(limit), complete);
-    json engines = json::array(), bang = nullptr, bangs = json::array();
-    if (!gProfile.bookmarks.ResolveKeyword(text)) {
-        // A !bang (#624): where Enter goes, and the bangs being typed.
-        if (const auto address = ResolveTyped(text, privateMode && !tor); !address.bang.empty())
-            bang = {{"name", address.bang}, {"terms", address.search ? address.terms : ""},
-                {"address", address.search ? "" : summit::ShortAddress(address.url)}};
+    std::string resultBangTerms;
+    json engines = json::array(), bangs = json::array(), pages = json::array();
+    if (auto keyword = gProfile.bookmarks.ResolveKeyword(text); keyword && !site) {
+        parts.keyword = summit::Suggestion { keyword->url, keyword->title, Kind::Bookmark };
+        matches.fill = {};
+    } else if (!site) {
+        parts.address = ResolveTyped(text, privateMode && !tor);
+        if (!parts.address.bang.empty() && parts.address.search) resultBangTerms = parts.address.terms;
         for (const auto& match : summit::bangs::Suggest(text, 8))
             if (match.fill != text)
                 bangs.push_back({{"trigger", match.trigger}, {"name", match.name}, {"host", match.host}, {"fill", match.fill}});
+        const auto ids = json::parse(ToString(env, supported), nullptr, false);
+        if (parts.address.bang.empty() && ids.is_object()) {
+            static const summit::commands::Picks none;
+            parts.commands = summit::commands::Suggest(text, { bool(page), bool(privateMode), bool(tor) },
+                privateMode || tor ? none : gProfile.commandPicks, std::time(nullptr), 3,
+                [&](std::string_view id) { return ids.contains(std::string(id)); });
+            for (auto& command : parts.commands) {
+                const auto name = ids.find(command.command);
+                if (name != ids.end() && name->is_string()) command.title = name->get<std::string>();
+            }
+        }
         std::vector<summit::OpenTab> tabs;
         const auto list = json::parse(ToString(env, tabList), nullptr, false);
         if (list.is_array()) for (const auto& tab : list) {
@@ -604,17 +625,52 @@ SUMMIT_JNI(jstring, matchAddress)(JNIEnv* env, jclass, jstring typed, jint limit
         summit::AddEmailSite(matches, text, limit);
         summit::AddOpenTabs(matches, tabs, text, limit);
         if (gProfile.openTabFirst) summit::PreferOpenTab(matches, tabs, text, limit);
-        if (!tor) for (const auto& engine : summit::SearchChoices(text, privateMode))
-            engines.push_back({{"id", engine.id}, {"name", engine.name}});
+        if (!tor) parts.engines = summit::SearchChoices(text, privateMode);
     }
-    json pages = json::array();
-    for (const auto& page : matches.pages)
-        pages.push_back({{"url", page.url}, {"title", page.title},
-            {"bookmark", page.kind == summit::Suggestion::Kind::Bookmark},
-            {"site", page.kind == summit::Suggestion::Kind::Site}, {"preferred", page.preferred},
-            {"tabID", page.tabID}, {"label", page.label}, {"short", summit::ShortAddress(page.url)}});
-    json result = {{"fill", {{"text", matches.fill.text}, {"url", matches.fill.url}}}, {"pages", pages}, {"engines", engines},
-        {"engine", summit::SuggestionSearchEngine(tor, privateMode).name}, {"bang", bang}, {"bangs", bangs}};
+    json result = {{"fill", {{"text", matches.fill.text}, {"url", matches.fill.url}}},
+        {"engine", parts.provider.name}, {"bangs", bangs}};
+    const auto addPage = [&](const summit::Suggestion& item, bool enter) {
+        pages.push_back({{"url", item.url}, {"title", item.title}, {"bookmark", item.kind == Kind::Bookmark},
+            {"site", item.kind == Kind::Site}, {"preferred", enter}, {"tabID", item.tabID}, {"label", item.label},
+            {"command", item.kind == Kind::Calculator ? "=" : item.command}});
+    };
+    if (site) {
+        for (const auto& item : matches.pages) addPage(item, false);
+        result["late"] = pages.size();
+    } else {
+        const auto rows = summit::AddressRows(std::move(parts));
+        const auto late = summit::LateSearchPlace(rows, -1);
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (i == late) result["late"] = pages.size();
+            const auto& row = rows[i];
+            const auto& item = row.item;
+            switch (row.what) {
+            case What::Keyword:
+            case What::Go:
+                result["go"] = summit::ShortAddress(item.url);
+                break;
+            case What::Bang:
+                result["bang"] = {{"name", item.title}, {"terms", resultBangTerms}, {"address", summit::ShortAddress(item.url)}};
+                break;
+            case What::Search:
+                if (row.enter) result["search"] = row.engine.name;
+                else pages.push_back({{"url", row.engine.URL(item.title)}, {"title", item.title},
+                    {"label", "Search " + row.engine.name}, {"search", true}});
+                break;
+            case What::Command:
+            case What::Page:
+                addPage(item, row.enter);
+                break;
+            case What::Engine:
+                engines.push_back({{"id", row.engine.id}, {"name", row.engine.name}});
+                break;
+            default:
+                break;
+            }
+        }
+    }
+    result["pages"] = std::move(pages);
+    result["engines"] = std::move(engines);
     return ToJava(env, result.dump());
 }
 

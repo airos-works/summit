@@ -1163,30 +1163,35 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
       }.toString()
     }
   }
-  val matches = remember(typed, tabs, tab?.id, input.site) {
+  val page = tab != null && tab.live && (tab.url.startsWith("https://") || tab.url.startsWith("http://"))
+  val matches = remember(typed, tabs, tab?.id, input.site, page) {
     if (typed.isBlank()) null
-    else SummitCore.match(input.site?.let { it.second + " " + typed } ?: typed, 8, false, tabs, tab?.private == true, tab?.tor == true)
+    else SummitCore.match(input.site?.let { it.second + " " + typed } ?: typed, 8, false, tabs, tab?.private == true, tab?.tor == true,
+      browser.commands.supported, page, input.site != null)
   }
-  val commands = remember(typed, tab?.id) { if (tab == null || typed.isBlank()) emptyList() else browser.commands.rows(typed, tab) }
-    .takeIf { input.site == null }.orEmpty()
   // Tab's work on a keyboard: search the site whose name is typed (#721).
   val hint = remember(typed, matches, input.site) {
     input.hintFor = ""
     if (matches == null || input.site != null || tab?.tor == true) return@remember ""
     // The desktops complete a visited site's address in the field; here it is only in the list.
-    val visited = matches.pages.firstOrNull { it.tabID == 0L }?.let { android.net.Uri.parse(it.url).host }?.removePrefix("www.")?.removePrefix("m.")
+    val visited = matches.pages.firstOrNull { it.tabID == 0L && !it.search && it.command.isEmpty() }?.let { android.net.Uri.parse(it.url).host }?.removePrefix("www.")?.removePrefix("m.")
       ?.takeIf { typed.length > 2 && it.startsWith(typed, ignoreCase = true) }
     listOfNotNull(typed, visited).firstNotNullOfOrNull { name ->
       JSONArray(AddressNative.siteSearchHint(name, tab?.private == true)).getString(0).ifEmpty { null }?.also { input.hintFor = name }
     }.orEmpty()
   }
-  // The search engine's (#825): at the end, so that nothing moves when they come.
+  // Insert late searches after pages unless a selected row would move.
   val suggestions = browser.searchSuggestions
   LaunchedEffect(typed, tab?.id, input.site) { suggestions.typed(tab, typed, input.site != null) }
   DisposableEffect(suggestions) { onDispose { suggestions.stop() } }
-  // The row Enter runs is first; commands that only match come after the pages.
-  val own = (matches?.pages.orEmpty() + commands).sortedBy { !it.preferred }
-  val pages = own + suggestions.rows.filter { row -> suggestions.rowsFor == typed && own.none { it.url == row.url } }
+  val own = matches?.pages.orEmpty()
+  val late = matches?.late ?: own.size
+  val insertAt = if (input.selected?.let { own.indexOf(it) >= late } == true) own.size else late
+  val pages = own.toMutableList().apply {
+    if (suggestions.rowsFor == typed) addAll(insertAt, suggestions.rows.filter { row ->
+      !row.title.equals(typed, ignoreCase = true) && own.none { it.url == row.url }
+    })
+  }
   // Keep the selected identity until the next edit, even if a matching tab closes.
   SideEffect {
     input.rows = pages
@@ -1196,8 +1201,7 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
       pages.firstOrNull { it.preferred }?.let { page -> item { PageSuggestion(browser, tab, input, page, typed) } }
       if (typed.isNotBlank()) {
-        item {
-          // A !bang (#624) says where it goes.
+        if (pages.none { it.preferred }) item {
           SuggestionRow(SummitIcons.Search, matches?.go?.first?.takeIf { input.site == null } ?: typed,
             input.site?.first ?: matches?.go?.second ?: "Search or go") {
             submitAddress(browser, tab, input, typed)
@@ -1210,6 +1214,9 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
         items(matches?.bangs.orEmpty().takeIf { input.site == null }.orEmpty(), key = { "!" + it.trigger }) { bang ->
           SuggestionRow(SummitIcons.Search, "!" + bang.trigger, bang.name + " · " + bang.host) { input.completion = bang.fill + " " }
         }
+      }
+      items(pages.filter { !it.preferred }, key = { if (it.tabID != 0L) it.tabID else it.command + " " + it.search + " " + it.url }) { page ->
+        PageSuggestion(browser, tab, input, page, typed)
       }
       if (tab != null && input.site == null && !matches?.engines.isNullOrEmpty()) {
         item {
@@ -1229,9 +1236,7 @@ private fun Suggestions(browser: Browser, tab: Tab?, input: AddressInput) {
           }
         }
       }
-      items(pages.filter { !it.preferred }, key = { if (it.tabID != 0L) it.tabID else it.command + " " + it.url }) { page ->
-        PageSuggestion(browser, tab, input, page, typed)
-      }
+
     }
   }
 }

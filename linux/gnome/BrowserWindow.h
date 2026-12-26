@@ -693,6 +693,7 @@ private:
     bool fSettingAddress = false;
     bool fFullscreenPage = false;
     std::string fTypedAddress;
+    int fLateSearchPlace = 0;
     GtkWidget* fTabActions = nullptr;
     GtkWidget* fBookmarkActions = nullptr;
     GtkWidget* fMenuActions = nullptr;

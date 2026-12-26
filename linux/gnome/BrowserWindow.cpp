@@ -20,7 +20,7 @@
 #include "WebViewWidget.h"
 #include "core/Address.h"
 #include "core/CrashReport.h"
-#include "core/Bangs.h"
+#include "common/AddressList.h"
 #include "core/Commands.h"
 #include "core/Shortcuts.h"
 #include "core/SettingsIndex.h"
@@ -1620,7 +1620,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
         g_idle_add_once([](gpointer data) {
             auto* fill = static_cast<Fill*>(data);
             auto* self = fill->self;
-            if (self->fTypedAddress.size() <= fill->text.size() && fill->text.compare(0, self->fTypedAddress.size(), self->fTypedAddress) == 0
+            if (self->fEditingAddress && self->addressHasFocus() && self->fTypedAddress.size() <= fill->text.size() && fill->text.compare(0, self->fTypedAddress.size(), self->fTypedAddress) == 0
                 && static_cast<long>(g_utf8_strlen(self->fTypedAddress.c_str(), -1)) == fill->typed) {
                 self->fSettingAddress = true;
                 gtk_editable_set_text(GTK_EDITABLE(self->fAddress), fill->text.c_str());
@@ -4245,13 +4245,16 @@ void BrowserWindow::activateAddress()
 {
     std::string text = gtk_editable_get_text(GTK_EDITABLE(fAddress));
     auto* row = gtk_list_box_get_selected_row(GTK_LIST_BOX(fSuggestionList));
-    // The first row is what Enter does: the calculator's result, or a
-    // command chosen for this text before (#631).
-    if (!row && gtk_widget_get_visible(fSuggestions))
-        if (auto* first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fSuggestionList), 0);
-            first && (g_object_get_data(G_OBJECT(first), "summit-result") || g_object_get_data(G_OBJECT(first), "summit-command")
-                || g_object_get_data(G_OBJECT(first), "summit-preferred")))
+    if (!row && gtk_widget_get_visible(fSuggestions)) {
+        auto* first = gtk_list_box_get_row_at_index(GTK_LIST_BOX(fSuggestionList), 0);
+        const auto* typed = first ? static_cast<const char*>(g_object_get_data(G_OBJECT(first), "summit-enter")) : nullptr;
+        const auto* fill = first ? static_cast<const char*>(g_object_get_data(G_OBJECT(first), "summit-completion")) : nullptr;
+        // Enter can beat the idle callback that inserts the completion.
+        if (typed && (text == typed || (fill && text == fill)))
             row = first;
+        else if (fill && (text == fTypedAddress || text == fill))
+            text = static_cast<const char*>(g_object_get_data(G_OBJECT(first), "summit-url"));
+    }
     if (row && gtk_widget_get_visible(fSuggestions)) {
         if (auto* result = static_cast<const char*>(g_object_get_data(G_OBJECT(row), "summit-result"))) {
             gdk_clipboard_set_text(gtk_widget_get_clipboard(fWindow), result);
@@ -4328,80 +4331,29 @@ std::string BrowserWindow::updateSuggestions(bool complete)
         if (summit::Trim(text).empty())
             return {};
     }
-    auto& profile = browser().profile();
     auto matches = fModel->addressMatches(text, complete);
     if (addressHasFocus())
         fModel->askSearchSuggestions(text, matches);
-    // The search for the text first, as other browsers do.
-    auto addRow = [list](const std::string& title, const std::string& detail, const std::string& url, const char* icon, int position = -1) {
-        return AddSuggestionRow(list, title, detail, url, icon, position);
-    };
-    std::string trimmed = summit::Trim(text);
-    // One site is searched (#721): that search and the site's pages.
-    const bool site = fModel->siteSearch().Active();
-    const auto provider = fModel->searchEngine();
-    const bool keyword = !site && profile.bookmarks.ResolveKeyword(trimmed).has_value();
-    // A !bang (#624): where it goes, first; and bangs being typed.
-    if (const auto resolved = keyword || site ? summit::Address{} : fModel->resolve(trimmed); !resolved.bang.empty())
-        addRow(resolved.bang, resolved.search ? "Search " + provider.name + " · " + resolved.terms
-            : "Bang · " + summit::ShortAddress(resolved.url), trimmed, "system-search-symbolic");
-    addRow(trimmed, site ? fModel->siteSearch().Label() : std::string("Search ") + provider.name,
-        site ? fModel->siteSearch().URL(trimmed) : provider.URL(trimmed), "system-search-symbolic");
-    // What Tab does with the text, completed as the field will have it.
-    const std::string whole = matches.fill.Empty() ? trimmed : matches.fill.text;
-    if (const auto hint = fModel->siteSearchHint(whole); !hint.empty())
-        g_object_set_data_full(G_OBJECT(addRow(hint, "Tab", whole, "system-search-symbolic")), "summit-site", g_strdup(whole.c_str()), g_free);
-    if (!keyword && !site)
-        for (const auto& bang : summit::bangs::Suggest(trimmed, 8))
-            if (bang.fill != trimmed)
-                addRow("!" + bang.trigger, bang.name + " · " + bang.host, bang.fill, "system-search-symbolic");
-    for (const auto& engine : site ? std::vector<summit::SearchEngine>() : fModel->searchChoices(trimmed)) {
-        auto* row = addRow("Search with " + engine.name, trimmed, trimmed, "system-search-symbolic");
-        g_object_set_data_full(G_OBJECT(row), "summit-engine", g_strdup(engine.id.c_str()), g_free);
-    }
-    // The open tab Return goes to is the first row (#722).
-    int preferred = 0;
-    for (auto& page : matches.pages) {
-        if (page.tabID) {
-            auto* row = addRow("Switch to " + page.label + " · " + page.title, summit::ShortAddress(page.url), page.url, "tab-new-symbolic",
-                page.preferred ? 0 : -1);
-            g_object_set_data(G_OBJECT(row), "summit-tab", GSIZE_TO_POINTER(page.tabID));
-            if (page.preferred) {
-                g_object_set_data(G_OBJECT(row), "summit-preferred", GINT_TO_POINTER(1));
-                preferred = 1;
-            }
-            continue;
-        }
-        if (page.kind == summit::Suggestion::Kind::Search) {
-            addRow(page.title, page.label, page.url, "system-search-symbolic");
-            continue;
-        }
-        addRow(page.title.empty() ? summit::ShortAddress(page.url) : page.title, summit::ShortAddress(page.url), page.url,
-            page.kind == summit::Suggestion::Kind::Bookmark ? "starred-symbolic"
-                : page.kind == summit::Suggestion::Kind::Site ? "web-browser-symbolic" : "document-open-recent-symbolic");
-    }
-    // The command palette (#631): the calculator's result first, a command
-    // chosen for this text before first too, the others after the search.
-    if (!keyword && !site && !trimmed.starts_with("!")) {
-        int at = 1 + preferred, calculated = 0;
-        for (const auto& found : fModel->commandRows(trimmed, [this](std::string_view id) { return hasCommand(id); },
-                 [this](std::string_view id) { return commandShortcut(id); })) {
-            if (found.kind == summit::Suggestion::Kind::Calculator) {
-                auto* row = addRow(found.title, "Enter copies " + found.url, trimmed, "accessories-calculator-symbolic", 0);
-                g_object_set_data_full(G_OBJECT(row), "summit-result", g_strdup(found.url.c_str()), g_free);
-                calculated = 1;
-                ++at;
-            } else if (found.kind == summit::Suggestion::Kind::QuickCreate) {
-                addRow(found.title, summit::ShortAddress(found.url), found.url, "document-new-symbolic", at++);
-            } else {
-                const auto* command = summit::commands::Find(found.command);
-                auto* row = addRow(found.title, command && summit::commands::OpensPreferences(*command) ? "Preferences" : found.label, trimmed,
-                    command && summit::commands::OpensPreferences(*command) ? "preferences-system-symbolic" : "system-run-symbolic",
-                    found.preferred ? calculated : at);
-                ++at;
-                g_object_set_data_full(G_OBJECT(row), "summit-command", g_strdup(found.command.c_str()), g_free);
-            }
-        }
+    auto options = desktop::MakeAddressList(*fModel, browser().profile(), text, std::move(matches),
+        [this](std::string_view id) { return hasCommand(id); },
+        [this](std::string_view id) { return commandShortcut(id); });
+    fLateSearchPlace = static_cast<int>(options.lateSearchPlace);
+    for (const auto& choice : options.choices) {
+        auto* row = G_OBJECT(AddSuggestionRow(list, choice.title, choice.detail, choice.target, choice.gnomeIcon, -1));
+        auto set = [row](const char* key, const std::string& value) {
+            if (!value.empty())
+                g_object_set_data_full(row, key, g_strdup(value.c_str()), g_free);
+        };
+        set("summit-site", choice.site);
+        set("summit-engine", choice.engine);
+        set("summit-result", choice.calculation);
+        set("summit-command", choice.command);
+        if (choice.tabID)
+            g_object_set_data(row, "summit-tab", GSIZE_TO_POINTER(choice.tabID));
+        if (choice.enter)
+            set("summit-enter", text);
+        if (&choice == &options.choices.front())
+            set("summit-completion", options.completion);
     }
     // Under a field in the sidebar they go on over the page.
     gtk_widget_set_size_request(fSuggestions, std::max(gtk_widget_get_width(fAddress), fAddressAside ? kSideSuggestions : 0), -1);
@@ -4410,7 +4362,7 @@ std::string BrowserWindow::updateSuggestions(bool complete)
     // Shown already, it keeps the height of a longer list until it is placed again.
     if (gtk_widget_get_mapped(fSuggestions))
         gtk_popover_present(GTK_POPOVER(fSuggestions));
-    return std::move(matches.fill.text);
+    return std::move(options.completion);
 }
 
 std::string BrowserWindow::commandAction(std::string_view id) const
@@ -4572,8 +4524,15 @@ void BrowserWindow::searchSuggestionsArrived(const std::vector<summit::Suggestio
 {
     if (!addressHasFocus() || !gtk_widget_get_visible(fSuggestions))
         return;
+    auto* list = GTK_LIST_BOX(fSuggestionList);
+    auto* selected = gtk_list_box_get_selected_row(list);
+    bool append = selected && gtk_list_box_row_get_index(selected) >= fLateSearchPlace;
+    for (auto* child = gtk_widget_get_first_child(fSuggestionList); child && !append; child = gtk_widget_get_next_sibling(child)) {
+        if (GTK_IS_LIST_BOX_ROW(child) && gtk_widget_get_state_flags(child) & GTK_STATE_FLAG_PRELIGHT)
+            append = gtk_list_box_row_get_index(GTK_LIST_BOX_ROW(child)) >= fLateSearchPlace;
+    }
     for (const auto& row : rows)
-        AddSuggestionRow(GTK_LIST_BOX(fSuggestionList), row.title, row.label, row.url, "system-search-symbolic", -1);
+        AddSuggestionRow(list, row.title, row.label, row.url, "system-search-symbolic", append ? -1 : fLateSearchPlace++);
     gtk_popover_present(GTK_POPOVER(fSuggestions));
 }
 

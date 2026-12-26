@@ -382,9 +382,9 @@ std::string BrowserWindow::CommandShortcut(std::string_view id) const
     return text + ExtensionShortcuts::CommandKeyName() + "+" + KeyText(key);
 }
 
-void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<SuggestionRow>& rows)
+std::vector<Suggestion> BrowserWindow::CommandRows(const std::string& typed)
 {
-    if (fPopup || !fWebApp.empty()) return;
+    if (fPopup || !fWebApp.empty()) return {};
     const auto* tab = ActiveTab();
     const commands::Where where{tab && tab->view && (tab->url.starts_with("http://") || tab->url.starts_with("https://")
         || tab->url.starts_with("file:")), fPrivate, fTor};
@@ -402,40 +402,9 @@ void BrowserWindow::AddCommandRows(const std::string& typed, std::vector<Suggest
     };
     auto shortcut = [this](std::string_view id) { return CommandShortcut(id); };
     const int64_t now = std::time(nullptr);
-    auto found = fShared->Read([&](const Profile& profile) {
+    return fShared->Read([&](const Profile& profile) {
         return commands::Suggest(typed, where, profile.commandPicks, now, 5, supported, shortcut);
     });
-    size_t at = rows.empty() ? 0 : 1;
-    for (auto& found : found) {
-        SuggestionRow row;
-        row.fill = typed;
-        if (found.kind == Suggestion::Kind::Calculator) {
-            row.kind = SuggestionRow::Kind::Calculator;
-            row.title = found.title;
-            row.detail = "Enter copies " + found.url;
-            row.url = found.url;
-            rows.insert(rows.begin(), std::move(row));
-            ++at;
-            continue;
-        }
-        if (found.kind == Suggestion::Kind::QuickCreate) {
-            row.kind = SuggestionRow::Kind::Visit;
-            row.title = found.title;
-            row.detail = ShortAddress(found.url);
-            row.url = row.fill = found.url;
-        } else {
-            const auto* command = commands::Find(found.command);
-            row.kind = SuggestionRow::Kind::Command;
-            row.title = found.title;
-            row.detail = command && (commands::IsSettings(*command) || commands::IsSetting(*command)) ? "Settings" : "";
-            row.command = found.command;
-            row.shortcut = found.label;
-        }
-        // Chosen for this text before: first (after a result), Enter's.
-        const bool calculated = !rows.empty() && rows.front().kind == SuggestionRow::Kind::Calculator;
-        rows.insert(rows.begin() + (found.preferred ? (calculated ? 1 : 0) : std::min(at, rows.size())), std::move(row));
-        ++at;
-    }
 }
 
 bool HasCommand(std::string_view id)

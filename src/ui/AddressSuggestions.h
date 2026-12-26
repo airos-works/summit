@@ -65,9 +65,9 @@ public:
     // Rows that came late for the same text: the row under the pointer and
     // the selected one stay where they are (#722, core/AddressField.h).
     void Update(BRect fieldScreenFrame, std::vector<SuggestionRow> rows);
-    // More rows at the end; all others, the selected one and the one under
-    // the pointer stay as they are (#825).
-    void Append(BRect fieldScreenFrame, std::vector<SuggestionRow> rows);
+    static constexpr int32 kMaximumRows = 9;
+    // Keep the selected and hovered rows in place when a search replies.
+    void InsertSearches(BRect fieldScreenFrame, std::vector<SuggestionRow> rows, size_t place);
     void Hide();
     bool IsShowing() const { return fShowing; }
     // The selected row, -1 for none.

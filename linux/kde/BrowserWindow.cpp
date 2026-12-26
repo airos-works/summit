@@ -16,7 +16,7 @@
 #include "WebViewWidget.h"
 #include "core/BookmarkQueries.h"
 #include "core/Address.h"
-#include "core/Bangs.h"
+#include "common/AddressList.h"
 #include "core/Commands.h"
 #include "core/Shortcuts.h"
 #include "core/SettingsIndex.h"
@@ -4118,109 +4118,63 @@ std::string BrowserWindow::updateSuggestions(const QString& text, bool complete)
         hideSuggestions();
         return {};
     }
-    auto addItem = [this](const QString& title, const QString& detail, const QString& url, const char* icon, int row = -1) {
-        auto* item = new QListWidgetItem(QIcon::fromTheme(QString::fromLatin1(icon)),
-            detail.isEmpty() ? title : title + QStringLiteral("  —  ") + detail);
-        item->setData(Qt::UserRole, url);
-        if (row < 0) m_suggestions->addItem(item);
-        else m_suggestions->insertItem(row, item);
-        return item;
-    };
-    // One site is searched (#721): that search and the site's pages.
-    const bool site = m_model->siteSearch().Active();
-    const auto provider = m_model->searchEngine();
-    auto& profile = browser().profile();
     const auto query = trimmed.toStdString();
-    const bool keyword = !site && profile.bookmarks.ResolveKeyword(query).has_value();
     auto matches = m_model->addressMatches(query, complete && trimmed == text);
     m_model->askSearchSuggestions(query, matches);
-    // A !bang (#624): where it goes, first; and bangs being typed.
-    if (const auto resolved = keyword || site ? summit::Address{} : m_model->resolve(query); !resolved.bang.empty())
-        addItem(qt(resolved.bang), qt(resolved.search ? "Search " + provider.name + " · " + resolved.terms
-            : "Bang · " + summit::ShortAddress(resolved.url)), trimmed, "edit-find");
-    addItem(trimmed, site ? qt(m_model->siteSearch().Label()) : QStringLiteral("Search %1").arg(qt(provider.name)),
-        qt(site ? m_model->siteSearch().URL(query) : provider.URL(query)), "edit-find");
-    // What Tab does with the text, completed as the field will have it.
-    const std::string whole = matches.fill.Empty() ? query : matches.fill.text;
-    if (const auto hint = m_model->siteSearchHint(whole); !hint.empty())
-        addItem(qt(hint), QStringLiteral("Tab"), qt(whole), "edit-find")->setData(Qt::UserRole + 6, qt(whole));
-    if (!keyword && !site)
-        for (const auto& bang : summit::bangs::Suggest(query, 8))
-            if (bang.fill != query)
-                addItem(qt("!" + bang.trigger), qt(bang.name + " · " + bang.host), qt(bang.fill), "edit-find");
-    for (const auto& engine : site ? std::vector<summit::SearchEngine>() : m_model->searchChoices(query)) {
-        auto* item = addItem(QStringLiteral("Search with ") + qt(engine.name), trimmed, trimmed, "edit-find");
-        item->setData(Qt::UserRole + 2, qt(engine.id));
-    }
-    // The open tab Return goes to is the first row (#722).
-    int preferred = 0;
-    for (auto& page : matches.pages) {
-        if (page.tabID) {
-            auto* item = addItem(qt("Switch to " + page.label + " · " + page.title), qt(summit::ShortAddress(page.url)), qt(page.url), "tab-new",
-                page.preferred ? 0 : -1);
-            if (page.preferred) {
-                item->setData(Qt::UserRole + 5, true);
-                preferred = 1;
-            }
-            item->setData(Qt::UserRole + 1, QVariant::fromValue<qulonglong>(page.tabID));
-            continue;
+    auto has = [this](std::string_view id) {
+        if (id.starts_with("settings:")) return true;
+        if (id.starts_with("setting:")) {
+            const auto* setting = summit::settings::Find(id.substr(8));
+            return setting && (setting->platforms & summit::settings::kKDE);
         }
-        if (page.kind == summit::Suggestion::Kind::Search) {
-            addItem(qt(page.title), qt(page.label), qt(page.url), "edit-find");
-            continue;
-        }
-        addItem(qt(page.title.empty() ? summit::ShortAddress(page.url) : page.title), qt(summit::ShortAddress(page.url)), qt(page.url),
-            page.kind == summit::Suggestion::Kind::Bookmark ? "bookmarks" : page.kind == summit::Suggestion::Kind::Site ? "internet-web-browser" : "view-history");
-    }
-    // The command palette (#631): the calculator's result first, a command
-    // chosen for this text before first too, the others after the search.
-    if (!keyword && !site && !query.starts_with("!")) {
-        int at = 1 + preferred, calculated = 0;
-        auto has = [this](std::string_view id) {
-            if (id.starts_with("settings:")) return true;
-            if (id.starts_with("setting:")) {
-                const auto* setting = summit::settings::Find(id.substr(8));
-                return setting && (setting->platforms & summit::settings::kKDE);
-            }
-            auto* action = commandAction(id);
-            return action && action->isEnabled() && action->isVisible();
-        };
-        auto keys = [this](std::string_view id) {
-            auto* action = commandAction(id);
-            return action ? action->shortcut().toString(QKeySequence::NativeText).toStdString() : std::string();
-        };
-        for (const auto& found : m_model->commandRows(query, has, keys)) {
-            if (found.kind == summit::Suggestion::Kind::Calculator) {
-                auto* item = addItem(qt(found.title), qt("Enter copies " + found.url), trimmed, "accessories-calculator", 0);
-                item->setData(Qt::UserRole + 4, qt(found.url));
-                calculated = 1;
-                ++at;
-            } else if (found.kind == summit::Suggestion::Kind::QuickCreate) {
-                addItem(qt(found.title), qt(summit::ShortAddress(found.url)), qt(found.url), "document-new", at++);
-            } else {
-                const auto* command = summit::commands::Find(found.command);
-                const bool settings = command && summit::commands::OpensPreferences(*command);
-                auto* item = addItem(qt(found.title), settings ? QStringLiteral("Configure Summit") : qt(found.label), trimmed,
-                    settings ? "configure" : "system-run", found.preferred ? calculated : at);
-                ++at;
-                item->setData(Qt::UserRole + 3, qt(found.command));
-            }
-        }
+        auto* action = commandAction(id);
+        return action && action->isEnabled() && action->isVisible();
+    };
+    auto keys = [this](std::string_view id) {
+        auto* action = commandAction(id);
+        return action ? action->shortcut().toString(QKeySequence::NativeText).toStdString() : std::string();
+    };
+    auto options = desktop::MakeAddressList(*m_model, browser().profile(), query, std::move(matches), has, keys);
+    m_lateSearchPlace = static_cast<int>(options.lateSearchPlace);
+    for (const auto& choice : options.choices) {
+        QString label = qt(choice.title);
+        if (!choice.detail.empty())
+            label += QStringLiteral("  —  ") + qt(choice.detail);
+        auto* item = new QListWidgetItem(QIcon::fromTheme(QString::fromLatin1(choice.kdeIcon)), label, m_suggestions);
+        item->setData(Qt::UserRole, qt(choice.target));
+        if (choice.tabID)
+            item->setData(Qt::UserRole + 1, QVariant::fromValue<qulonglong>(choice.tabID));
+        if (!choice.engine.empty())
+            item->setData(Qt::UserRole + 2, qt(choice.engine));
+        if (!choice.command.empty())
+            item->setData(Qt::UserRole + 3, qt(choice.command));
+        if (!choice.calculation.empty())
+            item->setData(Qt::UserRole + 4, qt(choice.calculation));
+        if (choice.enter)
+            item->setData(Qt::UserRole + 5, options.completion.empty() ? text : qt(options.completion));
+        else if (&choice == &options.choices.front() && !options.completion.empty())
+            item->setData(Qt::UserRole + 7, qt(options.completion));
+        if (!choice.site.empty())
+            item->setData(Qt::UserRole + 6, qt(choice.site));
     }
     m_suggestions->setCurrentRow(-1);
     placeSuggestions();
     if (!m_suggestions->isVisible())
         m_suggestions->show();
-    return std::move(matches.fill.text);
+    return std::move(options.completion);
 }
 
 void BrowserWindow::searchSuggestionsArrived(const std::vector<summit::Suggestion>& rows)
 {
     if (!m_suggestions->isVisible())
         return;
+    auto* underPointer = m_suggestions->itemAt(m_suggestions->viewport()->mapFromGlobal(QCursor::pos()));
+    if (m_suggestions->currentRow() >= m_lateSearchPlace || (underPointer && m_suggestions->row(underPointer) >= m_lateSearchPlace))
+        m_lateSearchPlace = m_suggestions->count();
     for (const auto& row : rows) {
-        auto* item = new QListWidgetItem(QIcon::fromTheme(QStringLiteral("edit-find")), qt(row.title + "  —  " + row.label), m_suggestions);
+        auto* item = new QListWidgetItem(QIcon::fromTheme(QStringLiteral("edit-find")), qt(row.title + "  —  " + row.label));
         item->setData(Qt::UserRole, qt(row.url));
+        m_suggestions->insertItem(m_lateSearchPlace++, item);
     }
     placeSuggestions();
 }
@@ -4275,14 +4229,16 @@ void BrowserWindow::activateAddress()
         acceptSuggestion();
         return;
     }
-    // The first row is what Enter does: the calculator's result, or a
-    // command chosen for this text before (#631).
-    if (auto* first = m_suggestions->isVisible() ? m_suggestions->item(0) : nullptr;
-        first && (!first->data(Qt::UserRole + 3).toString().isEmpty() || !first->data(Qt::UserRole + 4).toString().isEmpty()
-            || first->data(Qt::UserRole + 5).toBool())) {
-        m_suggestions->setCurrentRow(0);
-        acceptSuggestion();
-        return;
+    QString text = m_address->text();
+    if (auto* first = m_suggestions->isVisible() ? m_suggestions->item(0) : nullptr) {
+        if (first->data(Qt::UserRole + 5).isValid() && first->data(Qt::UserRole + 5).toString() == text) {
+            m_suggestions->setCurrentRow(0);
+            acceptSuggestion();
+            return;
+        }
+        // A completion can hide the scheme and www. Keep its actual URL.
+        if (first->data(Qt::UserRole + 7).isValid() && first->data(Qt::UserRole + 7).toString() == text)
+            text = first->data(Qt::UserRole).toString();
     }
     hideSuggestions();
     m_editingAddress = false;
@@ -4290,7 +4246,7 @@ void BrowserWindow::activateAddress()
         m_model->goSiteSearch(m_address->text().toStdString());
         showSiteSearch();
     } else
-        m_model->goTyped(m_address->text().toStdString());
+        m_model->goTyped(text.toStdString());
     if (auto* tab = selectedTab(); tab && pageWidget(*tab))
         pageWidget(*tab)->setFocus();
 }

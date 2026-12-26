@@ -796,6 +796,7 @@ private:
     bool m_pageFocused = false; // the first page was given the keyboard
     bool m_settingAddress = false;
     QString m_typed;
+    int m_lateSearchPlace = 0;
     summit::desktop::PermissionPrompt* m_prompt = nullptr;
     QPointer<QMessageBox> m_promptBox;
     // The passkey prompt, its request and what it shows.

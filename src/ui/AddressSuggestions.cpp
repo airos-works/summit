@@ -13,7 +13,6 @@
 
 namespace summit {
 namespace {
-constexpr int32 kMaximumRows = 9;
 
 rgb_color Mix(rgb_color a, rgb_color b, float amount)
 {
@@ -305,12 +304,14 @@ void AddressSuggestions::Show(BRect field, std::vector<SuggestionRow> rows)
     Place(field, std::move(rows));
 }
 
-void AddressSuggestions::Append(BRect field, std::vector<SuggestionRow> rows)
+void AddressSuggestions::InsertSearches(BRect field, std::vector<SuggestionRow> rows, size_t place)
 {
     if (!fShowing || rows.empty() || !fWindow || !fWindow->Lock()) return;
     const int32 selected = fSelected, hovered = fWindow->View()->Hovered();
     auto all = fRows;
-    all.insert(all.end(), std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
+    const auto held = std::max(selected, hovered);
+    if (place > all.size() || (held >= 0 && size_t(held) >= place)) place = all.size();
+    all.insert(all.begin() + place, std::make_move_iterator(rows.begin()), std::make_move_iterator(rows.end()));
     Place(field, std::move(all));
     if (selected >= 0) Select(selected);
     if (hovered >= 0) fWindow->View()->SetHovered(hovered);

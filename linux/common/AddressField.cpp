@@ -2,10 +2,12 @@
 // core/AddressField.h), searching one site from it, and a page's own search
 // engine (#721, core/SiteSearch.h). Shared by GNOME and KDE.
 #include "common/Browser.h"
+#include "common/AddressList.h"
+#include "core/Bangs.h"
+#include "core/Commands.h"
 #include "common/SiteRequest.h"
 #include "WorldScripts.h"
 
-#include "core/AddressField.h"
 #include "core/OwnConnections.h"
 #include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
@@ -35,11 +37,14 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
     const auto& profile = fBrowser->fProfile;
     const auto& records = fBrowser->historyOf(fSelected);
     const auto now = std::time(nullptr);
+    const bool recorded = !fPrivate && !fTor && !(fSelected && fSelected->offTheRecord());
+    const std::vector<PageRecord> empty;
+    const auto& history = recorded ? records.history : empty;
     if (fSiteSearch.Active())
-        return { {}, summit::SuggestPages(records.history, profile.bookmarks.Pages(), fSiteSearch.Host() + " " + text, now, kRows) };
-    auto matches = summit::MatchAddress(records.history, profile.bookmarks.Pages(), text, now, kRows, complete);
+        return { {}, summit::SuggestPages(history, profile.bookmarks.Pages(), fSiteSearch.Host() + " " + text, now, kRows) };
+    auto matches = summit::MatchAddress(history, profile.bookmarks.Pages(), text, now, kRows, complete);
     const auto typed = summit::Trim(text);
-    if (!fPrivate && !fTor && !(fSelected && fSelected->offTheRecord()))
+    if (recorded)
         summit::AddTypedRedirects(matches, records.typedRedirects, text, kRows, complete);
     if (profile.bookmarks.ResolveKeyword(typed))
         return matches;
@@ -55,6 +60,102 @@ summit::AddressMatches Window::addressMatches(const std::string& text, bool comp
     if (profile.openTabFirst)
         summit::PreferOpenTab(matches, tabs, typed, kRows);
     return matches;
+}
+
+AddressList MakeAddressList(Window& window, const Profile& profile, const std::string& text, AddressMatches matches,
+    const std::function<bool(std::string_view)>& supported, const std::function<std::string(std::string_view)>& shortcut)
+{
+    using What = AddressRow::What;
+    using Kind = Suggestion::Kind;
+    AddressList result;
+    const auto typed = Trim(text);
+    auto add = [&](std::string title, std::string detail, std::string target,
+                   const char* gnome = "system-search-symbolic", const char* kde = "edit-find") -> AddressChoice& {
+        return result.choices.emplace_back(std::move(title), std::move(detail), std::move(target), gnome, kde);
+    };
+    std::vector<AddressRow> rows;
+    if (window.siteSearch().Active()) {
+        // In site mode only the search of that site and its pages are offered.
+        add(typed, window.siteSearch().Label(), window.siteSearch().URL(typed));
+        for (auto& page : matches.pages)
+            rows.push_back({ What::Page, std::move(page) });
+    } else {
+        AddressListParts parts;
+        parts.typed = typed;
+        parts.provider = window.searchEngine();
+        if (auto keyword = profile.bookmarks.ResolveKeyword(typed)) {
+            parts.keyword = Suggestion { keyword->url, keyword->title, Kind::Bookmark };
+            matches.fill = {};
+        } else {
+            parts.address = window.resolve(typed);
+            if (!typed.starts_with("!"))
+                parts.commands = window.commandRows(typed, supported, shortcut);
+            for (const auto& bang : bangs::Suggest(typed, 8))
+                if (bang.fill != typed)
+                    parts.bangs.push_back({ bang.fill, "!" + bang.trigger, Kind::Search, 0, 0, bang.name + " · " + bang.host });
+            parts.engines = window.searchChoices(typed);
+        }
+        result.completion = matches.fill.text;
+        parts.siteSearch = window.siteSearchHint(result.completion.empty() ? typed : result.completion);
+        parts.matches = std::move(matches);
+        rows = AddressRows(std::move(parts));
+        result.lateSearchPlace = LateSearchPlace(rows, -1);
+    }
+    for (const auto& row : rows) {
+        const auto& item = row.item;
+        switch (row.what) {
+        case What::Go:
+        case What::Keyword:
+            add("Go to " + ShortAddress(item.url), item.title, row.what == What::Keyword ? typed : item.url,
+                "go-next-symbolic", "go-next");
+            break;
+        case What::Search:
+            add(item.title, "Search " + row.engine.name, row.engine.URL(item.title));
+            break;
+        case What::Bang:
+            add(item.title, "Bang · " + ShortAddress(item.url), typed);
+            break;
+        case What::BangHint:
+        case What::Suggested:
+            add(item.title, item.label, item.url);
+            break;
+        case What::Page:
+            if (item.tabID)
+                add("Switch to " + item.label + " · " + item.title, ShortAddress(item.url), item.url, "tab-new-symbolic", "tab-new").tabID = item.tabID;
+            else {
+                const auto address = ShortAddress(item.url);
+                add(item.title.empty() ? address : item.title, item.title.empty() ? "" : address, item.url,
+                    item.kind == Kind::Bookmark ? "starred-symbolic" : item.kind == Kind::Site ? "web-browser-symbolic" : "document-open-recent-symbolic",
+                    item.kind == Kind::Bookmark ? "bookmarks" : item.kind == Kind::Site ? "internet-web-browser" : "view-history");
+            }
+            break;
+        case What::Command:
+            if (item.kind == Kind::Calculator)
+                add(item.title, "Enter copies " + item.url, typed, "accessories-calculator-symbolic", "accessories-calculator").calculation = item.url;
+            else if (item.kind == Kind::QuickCreate)
+                add(item.title, ShortAddress(item.url), item.url, "document-new-symbolic", "document-new");
+            else {
+                const auto* command = commands::Find(item.command);
+                bool settings = command && commands::OpensPreferences(*command);
+                add(item.title, settings ? "Preferences" : item.label, typed,
+                    settings ? "preferences-system-symbolic" : "system-run-symbolic", settings ? "configure" : "system-run").command = item.command;
+            }
+            break;
+        case What::SiteSearch: {
+            const auto& whole = result.completion.empty() ? typed : result.completion;
+            add(item.title, "Tab", whole).site = whole;
+            break;
+        }
+        case What::Engine:
+            add("Search with " + row.engine.name, typed, typed).engine = row.engine.id;
+            break;
+        }
+        // Normal navigation still goes through goTyped, including typed
+        // redirects, HTTPS upgrades and Tor. Only these rows override it.
+        auto& choice = result.choices.back();
+        choice.enter = row.enter && (choice.tabID || !choice.command.empty() || !choice.calculation.empty());
+    }
+    return result;
 }
 
 void Window::askSearchSuggestions(const std::string& typed, summit::AddressMatches& matches)

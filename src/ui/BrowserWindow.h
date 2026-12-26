@@ -1350,7 +1350,7 @@ private:
     // the calculator's row goes first in rows, the commands' after the first
     // row (first when chosen for this text before); running one runs its
     // menu item, so it does what the menu does.
-    void AddCommandRows(const std::string& typed, std::vector<SuggestionRow>& rows);
+    std::vector<Suggestion> CommandRows(const std::string& typed);
     bool RunCommand(const std::string& id, const std::string& typed);
     // The command itself, as from its menu item.
     bool PerformCommand(const std::string& id);
@@ -1422,6 +1422,7 @@ private:
     SearchSuggestions fSearchSuggestions;
     SearchEngine fSuggestEngine;
     AddressMatches fOwnMatches;
+    size_t fLateSearchPlace = 0;
 #endif
     // What was typed in the field, and what the field shows for it (the
     // typed text and its completion).

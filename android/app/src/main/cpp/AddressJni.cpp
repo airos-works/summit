@@ -71,25 +71,6 @@ bool BookmarkKeyword(std::string_view word)
 
 #define ADDRESS_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_browser_AddressNative_##name
 
-// [{"id", "title", "url", "preferred"}]: id is a command's, "=" for the
-// calculator's result (url) or "" for a page to open (url). supported is a
-// JSON list of ids.
-ADDRESS_JNI(jstring, commands)(JNIEnv* env, jclass, jstring typed, jstring supported, jboolean page, jboolean privateTab, jboolean tor)
-{
-    const auto list = json::parse(ToString(env, supported), nullptr, false);
-    const auto ids = list.is_array() ? list.get<std::vector<std::string>>() : std::vector<std::string>();
-    json rows = json::array();
-    std::lock_guard lock(gLock);
-    // What was chosen before is not used in a private tab, as history is not.
-    static const summit::commands::Picks none;
-    for (const auto& row : summit::commands::Suggest(ToString(env, typed), { static_cast<bool>(page), static_cast<bool>(privateTab), static_cast<bool>(tor) },
-             privateTab || tor ? none : gProfile.commandPicks, std::time(nullptr), 3,
-             [&](std::string_view id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }))
-        rows.push_back({ { "id", row.kind == summit::Suggestion::Kind::Calculator ? "=" : row.command }, { "title", row.title }, { "url", row.url },
-            { "preferred", row.preferred } });
-    return ToJava(env, rows);
-}
-
 ADDRESS_JNI(void, commandPicked)(JNIEnv* env, jclass, jstring typed, jstring id)
 {
     std::lock_guard lock(gLock);
