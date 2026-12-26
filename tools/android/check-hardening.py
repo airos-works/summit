@@ -34,7 +34,7 @@ SYSTEM = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libEG
 
 # A text only Summit's last patch of the plugin has (cerbero-recipes/
 # gst-plugins-bad-1.0). The engine must not ship with an older one (#811, #836).
-PATCHED_PLUGIN = ("libgstandroidmedia.so", b"gst_gl_display_egl_set_foreign")
+PATCHED_PLUGIN = ("libgstandroidmedia.so", (b"gst_gl_display_egl_set_foreign", b"color-standard"))
 
 
 def check_manifest(apk, play_bundle=None):
@@ -106,8 +106,10 @@ def check_library(path, arm64, shipped):
     # Summit would not start, or lose what the library is for.
     for name in sorted(needed - shipped - SYSTEM - OFFERED):
         yield f"needs {name}, which is neither in the APK nor offered by Android"
-    if path.name == PATCHED_PLUGIN[0] and PATCHED_PLUGIN[1] not in path.read_bytes():
-        yield "built without Summit's GStreamer patches"
+    if path.name == PATCHED_PLUGIN[0]:
+        data = path.read_bytes()
+        if not all(marker in data for marker in PATCHED_PLUGIN[1]):
+            yield "built without Summit's GStreamer patches"
     if "GNU_RELRO" not in info or "BIND_NOW" not in info:
         yield "missing full RELRO"
     if not re.search(r"GNU_STACK\s+.*\sRW\s", info):

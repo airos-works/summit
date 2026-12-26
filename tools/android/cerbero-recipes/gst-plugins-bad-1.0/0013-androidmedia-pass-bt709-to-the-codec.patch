@@ -1,0 +1,124 @@
+From 739e6e48b6ef0c136f6d2acaecda71fc570cca74 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Sun, 27 Dec 2026 07:43:30 +1100
+Subject: [PATCH] androidmedia: pass explicit limited BT.709 to MediaCodec
+
+Pass the standard to MediaCodec before the Surface turns YUV into RGB. The Goldfish emulator still uses the SD matrix on its Surface, so use its YUV output for these frames (#1028).
+---
+ sys/androidmedia/gstamcvideo-color.h | 28 ++++++++++++++++++++++++++++
+ sys/androidmedia/gstamcvideodec.c    | 15 +++++++++++++++
+ sys/androidmedia/gstamcvideoenc.c    |  5 +++++
+ 3 files changed, 48 insertions(+)
+ create mode 100644 sys/androidmedia/gstamcvideo-color.h
+
+diff --git a/sys/androidmedia/gstamcvideo-color.h b/sys/androidmedia/gstamcvideo-color.h
+new file mode 100644
+index 0000000..3d03c7c
+--- /dev/null
++++ b/sys/androidmedia/gstamcvideo-color.h
+@@ -0,0 +1,28 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#pragma once
++
++/* MediaCodec chooses a default from the dimensions. For a Surface the
++ * driver converts YUV to RGB before the next element sees it, so a tag
++ * on the output alone is too late (Summit #1028). Leave untagged streams
++ * and other colour systems to the codec. */
++static inline gboolean
++gst_amc_video_is_bt709 (GstVideoCodecState * state)
++{
++  return state && state->caps &&
++      gst_structure_has_field (gst_caps_get_structure (state->caps, 0),
++      "colorimetry") &&
++      state->info.colorimetry.matrix == GST_VIDEO_COLOR_MATRIX_BT709 &&
++      state->info.colorimetry.range == GST_VIDEO_COLOR_RANGE_16_235 &&
++      state->info.colorimetry.transfer == GST_VIDEO_TRANSFER_BT709 &&
++      state->info.colorimetry.primaries == GST_VIDEO_COLOR_PRIMARIES_BT709;
++}
++
++static inline void
++gst_amc_video_set_bt709 (GstAmcFormat * format)
++{
++  /* MediaFormat.COLOR_STANDARD_BT709, COLOR_RANGE_LIMITED and
++   * COLOR_TRANSFER_SDR_VIDEO. */
++  gst_amc_format_set_int (format, "color-standard", 1, NULL);
++  gst_amc_format_set_int (format, "color-range", 2, NULL);
++  gst_amc_format_set_int (format, "color-transfer", 3, NULL);
++}
+diff --git a/sys/androidmedia/gstamcvideodec.c b/sys/androidmedia/gstamcvideodec.c
+index ce5d2db..6d9374d 100644
+--- a/sys/androidmedia/gstamcvideodec.c
++++ b/sys/androidmedia/gstamcvideodec.c
+@@ -57,6 +57,7 @@
+ 
+ #include "gstamcvideodec.h"
+ #include "gstamc-constants.h"
++#include "gstamcvideo-color.h"
+ 
+ GST_DEBUG_CATEGORY_STATIC (gst_amc_video_dec_debug_category);
+ #define GST_CAT_DEFAULT gst_amc_video_dec_debug_category
+@@ -2078,6 +2079,8 @@ gst_amc_video_dec_configure (GstVideoDecoder * decoder,
+    */
+   is_format_change |= self->color_format_info.width != state->info.width;
+   is_format_change |= self->color_format_info.height != state->info.height;
++  is_format_change |= gst_amc_video_is_bt709 (self->input_state) !=
++      gst_amc_video_is_bt709 (state);
+   if (state->codec_data) {
+     GstMapInfo cminfo;
+ 
+@@ -2159,6 +2162,9 @@ gst_amc_video_dec_configure (GstVideoDecoder * decoder,
+     return FALSE;
+   }
+ 
++  if (gst_amc_video_is_bt709 (state))
++    gst_amc_video_set_bt709 (format);
++
+   /* FIXME: This buffer needs to be valid until the codec is stopped again */
+   if (self->codec_data) {
+     gst_amc_format_set_buffer (format, "csd-0", self->codec_data,
+@@ -2211,6 +2217,15 @@ gst_amc_video_dec_configure (GstVideoDecoder * decoder,
+ 
+       gst_caps_unref (gl_memory_caps);
+ 
++      /* Goldfish renders its Surface with the SD matrix even with an
++       * explicit HD standard. Let GStreamer convert its YUV output. */
++      if (!klass->codec_info->gl_output_only &&
++          g_str_has_prefix (klass->codec_info->name, "c2.goldfish.") &&
++          gst_amc_video_is_bt709 (state)) {
++        downstream_supports_gl = FALSE;
++        self->downstream_supports_gl = FALSE;
++      }
++
+       /* If video/x-raw(memory:GLMemory),format=RGBA is supported,
+        * update the video decoder output state accordingly and negotiate */
+       if (downstream_supports_gl) {
+diff --git a/sys/androidmedia/gstamcvideoenc.c b/sys/androidmedia/gstamcvideoenc.c
+index 4f97dc5..0ae71e7 100644
+--- a/sys/androidmedia/gstamcvideoenc.c
++++ b/sys/androidmedia/gstamcvideoenc.c
+@@ -44,6 +44,7 @@
+ #include "gstamcutils.h"
+ #include "gstamcvideoenc.h"
+ #include "gstamc-constants.h"
++#include "gstamcvideo-color.h"
+ 
+ GST_DEBUG_CATEGORY_STATIC (gst_amc_video_enc_debug_category);
+ #define GST_CAT_DEFAULT gst_amc_video_enc_debug_category
+@@ -275,6 +276,8 @@ create_amc_format (GstAmcVideoEnc * encoder, GstVideoCodecState * input_state,
+   if (color_format == -1)
+     goto video_format_failed_to_convert;
+ 
++  if (gst_amc_video_is_bt709 (input_state))
++    gst_amc_video_set_bt709 (format);
+   gst_amc_format_set_int (format, "bitrate", encoder->bitrate, &err);
+   if (err)
+     GST_ELEMENT_WARNING_FROM_ERROR (encoder, err);
+@@ -1494,6 +1497,8 @@ gst_amc_video_enc_set_format (GstVideoEncoder * encoder,
+    */
+   is_format_change |= self->color_format_info.width != state->info.width;
+   is_format_change |= self->color_format_info.height != state->info.height;
++  is_format_change |= gst_amc_video_is_bt709 (self->input_state) !=
++      gst_amc_video_is_bt709 (state);
+   needs_disable = self->started;
+ 
+   /* If the component is not started and a real format change happens

@@ -137733,8 +137733,67 @@ index 545f3a94edb43b896ccf03d3d9e786ba14fa312d..49384bacf46e0061c228c813ec19866c
  
      Ref<webrtc::PeerConnectionFactoryInterface> createPeerConnectionFactory(webrtc::Thread* networkThread, webrtc::Thread* signalingThread);
      virtual std::unique_ptr<webrtc::VideoDecoderFactory> createDecoderFactory();
+diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoDecoderFactory.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoDecoderFactory.cpp
+index a16c6c583e16bbb047770d25bc8b267704ce85fd..bd0c36e842bf21c956ccc4b2520bbaff7f621132 100644
+--- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoDecoderFactory.cpp
++++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoDecoderFactory.cpp
+@@ -23,6 +23,10 @@
+ #if USE(LIBWEBRTC) && USE(GSTREAMER)
+ #include "GStreamerVideoDecoderFactory.h"
+ 
++#if USE(SUMMIT)
++#include "GStreamerCommon.h"
++#include "LibWebRTCVideoFrameUtilities.h"
++#endif
+ #include "GStreamerRegistryScanner.h"
+ #include "GStreamerVideoCommon.h"
+ #include "GStreamerVideoFrameLibWebRTC.h"
+@@ -61,6 +65,9 @@ public:
+ 
+         DEC_DEBUG("Size changed to %dx%d", newSize.width(), newSize.height());
+         m_size = WTF::move(newSize);
++#if USE(SUMMIT)
++        m_colorSpace = std::nullopt;
++#endif
+         m_caps = adoptGRef(gst_caps_new_simple(mediaType(), "width", G_TYPE_INT, m_size.width(), "height", G_TYPE_INT, m_size.height(), nullptr));
+         return true;
+     }
+@@ -118,6 +125,23 @@ private:
+             return WEBRTC_VIDEO_CODEC_UNINITIALIZED;
+         }
+ 
++#if USE(SUMMIT)
++        // The actual decoder runs downstream. Give it the RTP colour space
++        // before it turns YUV into RGB, including after a size change (#1028).
++        if (inputImage._frameType == webrtc::VideoFrameType::kVideoFrameKey || inputImage.ColorSpace()) {
++            auto colorSpace = colorSpaceFromLibWebRTCColorSpace(inputImage.ColorSpace());
++            if (colorSpace != m_colorSpace) {
++                m_colorSpace = colorSpace;
++                m_caps = adoptGRef(gst_caps_make_writable(m_caps.leakRef()));
++                if (colorSpace && colorSpace->isValid()) {
++                    auto colorimetry = colorimetryFromColorSpace(*colorSpace);
++                    GUniquePtr<char> name(gst_video_colorimetry_to_string(&colorimetry));
++                    gst_caps_set_simple(m_caps.get(), "colorimetry", G_TYPE_STRING, name.get(), nullptr);
++                } else
++                    gst_structure_remove_field(gst_caps_get_structure(m_caps.get(), 0), "colorimetry");
++            }
++        }
++#endif
+         auto encodedData = inputImage.GetEncodedData();
+         if (!encodedData) {
+             DEC_ERROR("Encoded image has no data buffer");
+@@ -142,6 +166,9 @@ private:
+     int32_t Release() final { return WEBRTC_VIDEO_CODEC_OK; }
+ 
+     ASCIICString m_id;
++#if USE(SUMMIT)
++    std::optional<PlatformVideoColorSpace> m_colorSpace;
++#endif
+     bool m_needsKeyframe { true };
+     IntSize m_size;
+     webrtc::DecodedImageCallback* m_imageReadyCb { nullptr };
 diff --git a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
-index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..8ffe4f19984301362cbfb2708d0e6e9003a91188 100644
+index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..7763b007f50b0d524c39fec147d369c798888f82 100644
 --- a/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
 +++ b/Source/WebCore/platform/mediastream/libwebrtc/gstreamer/GStreamerVideoEncoderFactory.cpp
 @@ -37,11 +37,18 @@
@@ -137756,10 +137815,50 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..8ffe4f19984301362cbfb2708d0e6e90
  #include <wtf/Lock.h>
  #include <wtf/StdMap.h>
  #include <wtf/TZoneMallocInlines.h>
-@@ -283,11 +290,51 @@ private:
-     HashMap<int64_t, uint32_t> m_rtpTimestamps;
- };
+@@ -128,8 +135,15 @@ public:
+         encodedImage.SetFrameType(frame.isKeyFrame ? webrtc::VideoFrameType::kVideoFrameKey : webrtc::VideoFrameType::kVideoFrameDelta);
+         encodedImage.SetPresentationTimestamp(webrtc::Timestamp::Millis(frame.timestamp));
  
++#if USE(SUMMIT)
++        if (auto metadata = m_rtpTimestamps.takeOptional(frame.timestamp)) [[likely]] {
++            encodedImage.SetRtpTimestamp(metadata->timestamp);
++            encodedImage.SetColorSpace(metadata->colorSpace);
++        }
++#else
+         if (auto rtpTimestamp = m_rtpTimestamps.takeOptional(frame.timestamp)) [[likely]]
+             encodedImage.SetRtpTimestamp(*rtpTimestamp);
++#endif
+ 
+         if (m_codecInfo.codecType == webrtc::kVideoCodecVP8)
+             m_codecInfo.codecSpecific.VP8.temporalIdx = frame.temporalIndex.value_or(0);
+@@ -236,7 +250,12 @@ public:
+             }
+         }
+ 
++#if USE(SUMMIT)
++        // The encoder can return an earlier picture. Keep its colour with its timestamp (#1028).
++        m_rtpTimestamps.add(frame.render_time_ms(), FrameMetadata { frame.rtp_timestamp(), frame.color_space() });
++#else
+         m_rtpTimestamps.add(frame.render_time_ms(), frame.rtp_timestamp());
++#endif
+ 
+         auto sample = convertLibWebRTCVideoFrameToGStreamerSample(frame);
+         if (!sample)
+@@ -280,14 +299,62 @@ private:
+     webrtc::EncodedImageCallback* m_encodedImageCallback;
+     IntSize m_size;
+     std::optional<double> m_frameRate;
++#if USE(SUMMIT)
++    struct FrameMetadata {
++        uint32_t timestamp;
++        std::optional<webrtc::ColorSpace> colorSpace;
++    };
++    HashMap<int64_t, FrameMetadata> m_rtpTimestamps;
++#else
+     HashMap<int64_t, uint32_t> m_rtpTimestamps;
++#endif
++};
++
 +#if USE(SUMMIT)
 +// The GStreamer encoders themselves, one stream each, for the simulcast
 +// adapter below.
@@ -137770,9 +137869,9 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..8ffe4f19984301362cbfb2708d0e6e90
 +    {
 +        return makeUnique<LibWebRTCGStreamerVideoEncoder>(fromStdString(format.name), format);
 +    }
-+};
+ };
 +#endif
-+
+ 
  std::unique_ptr<webrtc::VideoEncoder> GStreamerVideoEncoderFactory::Create(const webrtc::Environment& environment, const webrtc::SdpVideoFormat& format)
  {
      // FIXME: vp9enc doesn't support simulcast nor SVC. These shortcomings trigger webrtc/vp9.html
@@ -137808,7 +137907,7 @@ index 273e6f4331b67f6610441f5dcb1c338db99c5cb8..8ffe4f19984301362cbfb2708d0e6e90
      if (format == webrtc::SdpVideoFormat::VP9Profile0()) {
          GST_INFO("Using VP9 P0 encoder from LibWebRTC.");
          return webrtc::CreateVp9Encoder(environment, { webrtc::VP9Profile::kProfile0 });
-@@ -330,10 +377,21 @@ std::vector<webrtc::SdpVideoFormat> GStreamerVideoEncoderFactory::GetSupportedFo
+@@ -330,10 +397,21 @@ std::vector<webrtc::SdpVideoFormat> GStreamerVideoEncoderFactory::GetSupportedFo
              supportedFormats.push_back(WTF::move(format));
      }
  
