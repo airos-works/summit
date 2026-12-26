@@ -4403,6 +4403,7 @@ void Browser::loadIn(Tab& tab, const std::string& url, const std::string& entere
         }
     }
     tab.fAddress.AppLoads(target);
+    tab.fStoppedEarly = false;
     webkit_web_view_load_uri(tab.fView, target.c_str());
     // As the engine writes it, unless it holds the address back for now.
     uri = webkit_web_view_get_uri(tab.fView);
@@ -6170,6 +6171,7 @@ void Browser::reload(Tab& tab, bool bypassCache, summit::LoadStart start)
             navigate(tab, address);
         return;
     }
+    tab.fStoppedEarly = false;
     if (bypassCache)
         webkit_web_view_reload_bypass_cache(tab.fView);
     else
@@ -6187,7 +6189,9 @@ void Browser::stop(Tab& tab)
     // and would do so under the other site's address.
     const std::string kept = tab.fOpenedByPage ? std::string() : tab.fAddress.UnshownAddress();
     tab.fStoppedUnshown = !kept.empty();
+    tab.fStoppedEarly = !tab.fLoading;
     webkit_web_view_stop_loading(tab.fView);
+    heldEnded(tab);
     if (tab.fStoppedUnshown && takeAddress(tab, kept)) {
         changed(tab, AddressChanged);
         saveSoon();
@@ -10193,8 +10197,12 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
     auto* frame = webkit_navigation_action_get_target_frame_info(action);
     const char* target = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-    if (!target || (frame && !webkit_frame_info_is_main_frame(frame)) || (!g_str_has_prefix(target, "https://") && !g_str_has_prefix(target, "http://")))
+    if (!target || (frame && !webkit_frame_info_is_main_frame(frame)))
         return false;
+    if (!g_str_has_prefix(target, "https://") && !g_str_has_prefix(target, "http://")) {
+        dropHeld(tab.fId); // in place of a page that waits
+        return false;
+    }
     // A site whose blocker is off, with its subdomains as in the engine.
     if (!fHoldForClearing && !rules && !tab.unrecorded()) {
         const auto off = fProfile.BlockerSitesOff();
@@ -10208,6 +10216,14 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     // One page a tab: the navigation this one replaces is over.
     dropHeld(tab.fId);
     fHeld.push_back({ tab.fId, view, WEBKIT_POLICY_DECISION(g_object_ref(decision)), decide, tab.fPrivate, lists, rules, NowMs() });
+    // The engine says that a load started only after this decision. The window
+    // shows it from now on, with Stop. Not a page that was stopped before the
+    // engine asked for it: that one never loads.
+    if (!std::exchange(tab.fStoppedEarly, false) && !tab.fLoading) {
+        tab.fLoading = true;
+        tab.fProgress = 0;
+        changed(tab, LoadingChanged);
+    }
     if (!fListsWaitSince) {
         fListsWaitSince = NowMs();
         // The tracker hosts are looked for from now on too, and what waits for
@@ -10252,6 +10268,16 @@ void Browser::dropHeld(uint64_t tab)
     }
 }
 
+// A page that waited does not load after all: it was stopped, or its address
+// went elsewhere.
+void Browser::heldEnded(Tab& tab)
+{
+    if (!tab.fLoading || !tab.fView || webkit_web_view_is_loading(tab.fView))
+        return;
+    tab.fLoading = false;
+    changed(tab, LoadingChanged);
+}
+
 // The pages that wait for nothing any more, each by itself: one in a Tor window
 // does not wait for an extension.
 bool Browser::releaseHeld()
@@ -10286,6 +10312,8 @@ bool Browser::releaseHeld()
             webkit_policy_decision_ignore(held.decision);
         else if (!held.decide(held.view, held.decision, WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION, tab))
             webkit_policy_decision_use(held.decision);
+        else if (Tab* still = findTab(held.tab); still && still->fView == held.view)
+            heldEnded(*still);
         g_object_unref(held.decision);
     }
     return more;
