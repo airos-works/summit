@@ -111,9 +111,15 @@ void Tab::configureDialogs(WKPageUIClientV13& ui)
     ui.runBeforeUnloadConfirmPanel = [](WKPageRef, WKStringRef, WKFrameRef,
         WKPageRunBeforeUnloadConfirmPanelResultListenerRef listener, const void* info) {
         auto parent = owner(info);
+        auto& app = static_cast<const Tab*>(info)->window.app;
+        const auto id = static_cast<const Tab*>(info)->id;
         auto ok = parent && showMessage(parent, L"Leave this page? Unsaved changes may be lost.",
             L"Summit", MB_OKCANCEL | MB_ICONWARNING, L"&Leave", L"&Stay") == IDOK;
         WKPageRunBeforeUnloadConfirmPanelResultListenerCall(listener, ok);
+        // The engine says nothing of an address that was asked for and is not
+        // opened: the field and the loading mark are the shown page's again.
+        // The tab may have gone while the question was open.
+        if (auto* const tab = ok ? nullptr : app.findTab(id); tab && !tab->asked.empty() && !tab->provisional) tab->stopped();
     };
     ui.runOpenPanel = [](WKPageRef, WKFrameRef frame, WKOpenPanelParametersRef parameters,
         WKOpenPanelResultListenerRef listener, const void* info) {
