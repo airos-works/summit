@@ -57,6 +57,26 @@ static GTlsClientConnection* handshake(unsigned port, GTlsClientConnection* sour
     return G_TLS_CLIENT_CONNECTION(tls);
 }
 
+// Cookie domains are case insensitive. Normalizing the attribute must not
+// let a site set a cookie for the whole public suffix (#1171).
+static void cookieDomainCase(void)
+{
+    g_autoptr(GUri) origin = g_uri_parse("https://one.example.co.uk/", SOUP_HTTP_URI_FLAGS, NULL);
+    g_autoptr(GUri) sibling = g_uri_parse("https://two.example.co.uk/", SOUP_HTTP_URI_FLAGS, NULL);
+    g_autoptr(GUri) unrelated = g_uri_parse("https://other.co.uk/", SOUP_HTTP_URI_FLAGS, NULL);
+    const char* domains[] = { "Example.co.uk", ".Example.CO.UK" };
+    for (unsigned i = 0; i < G_N_ELEMENTS(domains); ++i) {
+        g_autoptr(SoupCookieJar) jar = soup_cookie_jar_new();
+        g_autofree char* cookie = g_strdup_printf("shared=yes; Domain=%s; Path=/; Secure", domains[i]);
+        soup_cookie_jar_set_cookie_with_first_party(jar, origin, origin, cookie);
+        soup_cookie_jar_set_cookie_with_first_party(jar, origin, origin, "bad=yes; Domain=Co.uk; Path=/; Secure");
+        g_autofree char* values = soup_cookie_jar_get_cookies(jar, sibling, TRUE);
+        g_assert_cmpstr(values, ==, "shared=yes");
+        g_assert_null(soup_cookie_jar_get_cookies(jar, unrelated, TRUE));
+    }
+    g_print("mixed case cookie domains and public suffix rejection OK\n");
+}
+
 static void cookies(void)
 {
     g_autoptr(GUri) uri = g_uri_parse("https://httpbin.org/cookies/set?x=1", SOUP_HTTP_URI_FLAGS, NULL);
@@ -245,6 +265,7 @@ int main(void)
     g_assert_no_error(error);
     g_tls_backend_set_default_database(g_tls_backend_get_default(), db);
 
+    cookieDomainCase();
     cookies();
     cookieDates();
     http2(g_main_context_default());
