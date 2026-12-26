@@ -116,8 +116,10 @@ std::wstring tryAgainWith(const wchar_t* words)
 RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int top, int bottom, int width)
 {
     const int side = std::min(px(22), width / 10), room = std::max(1, std::min(width - 2 * side, px(640)));
+    // Off the record (#902) or a form that is not sent again (#912): no danger.
+    const bool question = shown.warning && (shown.warning->offTheRecord || shown.warning->form), danger = shown.warning && !question;
     // A warning (#901) is red, unless the person chose the colours of Windows.
-    const bool red = shown.warning && !shown.warning->offTheRecord && !highContrast;
+    const bool red = danger && !highContrast;
     auto color = given;
     if (red) {
         color.ink = color.soft = color.accent = RGB(255, 255, 255);
@@ -126,7 +128,7 @@ RECT Window::paintFailure(HDC buffer, const Colors& given, const Tab& shown, int
     const auto detail = shown.errorDetail.empty() ? std::wstring() : L"(" + shown.errorDetail + L")";
     const struct { HFONT face; COLORREF ink; const std::wstring text; int after; } parts[] {
         { largeFont, color.ink, shown.errorTitle, px(14) }, { font, color.soft, shown.error, px(10) }, { smallFont, color.soft, detail, px(10) },
-        { smallFont, color.accent, shown.warning && shown.warning->offTheRecord ? std::wstring() : shown.warning ? std::wstring(L"Checked against lists kept on this computer (Settings → Privacy)")
+        { smallFont, color.accent, question ? std::wstring() : danger ? std::wstring(L"Checked against lists kept on this computer (Settings → Privacy)")
             : tryAgainWith(L"to try again"), 0 } };
     constexpr UINT format = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
     auto each = [&](int y, bool paint) {
