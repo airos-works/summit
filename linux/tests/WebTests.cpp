@@ -31,6 +31,37 @@ bool EnableFeature(WebKitWebView* view, const std::string& identifier)
     return enabled;
 }
 
+struct CapturePrompts {
+    bool allowCamera = false;
+    unsigned audio = 0;
+    unsigned video = 0;
+    unsigned unexpected = 0;
+
+    static gboolean Handle(WebKitWebView* view, WebKitPermissionRequest* request, CapturePrompts* prompts)
+    {
+        if (!WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request))
+            return FALSE;
+        auto* media = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
+        const char* uri = webkit_web_view_get_uri(view);
+        bool audio = webkit_user_media_permission_is_for_audio_device(media);
+        bool video = webkit_user_media_permission_is_for_video_device(media);
+        if (!uri || !g_str_has_prefix(uri, "blob:http://127.0.0.1:") || audio == video) {
+            ++prompts->unexpected;
+            webkit_permission_request_deny(request);
+            return TRUE;
+        }
+        if (audio)
+            ++prompts->audio;
+        else
+            ++prompts->video;
+        if (video == prompts->allowCamera)
+            webkit_permission_request_allow(request);
+        else
+            webkit_permission_request_deny(request);
+        return TRUE;
+    }
+};
+
 struct Page {
     WebKitWebView* view;
     bool loaded = false;
@@ -257,7 +288,7 @@ struct Page {
         return result;
     }
 
-    std::string RunHTTP(const fs::path& path)
+    std::string RunHTTP(const fs::path& path, const char* fragment = "")
     {
         g_autofree char* source = nullptr;
         g_autoptr(GError) error = nullptr;
@@ -299,7 +330,7 @@ struct Page {
         GSList* addresses = soup_server_get_uris(server);
         g_autofree char* uri = g_uri_to_string(static_cast<GUri*>(addresses->data));
         g_slist_free_full(addresses, [](gpointer data) { g_uri_unref(static_cast<GUri*>(data)); });
-        Load(uri);
+        Load((std::string(uri) + fragment).c_str());
         auto result = CheckTitle();
         soup_server_disconnect(server);
         return result;
@@ -357,6 +388,8 @@ int main(int argc, char** argv)
         }
     };
     collect(directory);
+    if (g_getenv("SUMMIT_WEB_TEST_MEDIA") && fs::is_directory(directory / "media"))
+        collect(directory / "media");
     const auto features = directory / "features";
     if (fs::is_directory(features)) {
         for (const auto& entry : fs::directory_iterator(features)) {
@@ -414,7 +447,26 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "FAIL %s timed out\n", path->c_str());
             std::exit(1);
         }, &path);
-        const auto result = page.Run(path);
+        std::string result;
+        if (path.filename() == "blob-media.http.html") {
+            auto* settings = webkit_web_view_get_settings(view);
+            webkit_settings_set_enable_webrtc(settings, TRUE);
+            webkit_settings_set_enable_media_stream(settings, TRUE);
+            webkit_settings_set_enable_mock_capture_devices(settings, TRUE);
+            for (bool allowCamera : { false, true }) {
+                CapturePrompts prompts { allowCamera };
+                auto id = g_signal_connect(view, "permission-request", G_CALLBACK(CapturePrompts::Handle), &prompts);
+                result = page.RunHTTP(path, allowCamera ? "#video" : "#audio");
+                g_signal_handler_disconnect(view, id);
+                if (!result.empty())
+                    break;
+                if (prompts.audio != 1 || prompts.video != 1 || prompts.unexpected) {
+                    result = "Expected one camera and one microphone prompt on the blob page only";
+                    break;
+                }
+            }
+        } else
+            result = page.Run(path);
         g_source_remove(timer);
         g_signal_handlers_disconnect_by_data(view, &page);
         wpe_view_unmap(platformView);

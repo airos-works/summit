@@ -7,6 +7,10 @@ then runs the cases in an offline Docker container with a headless WPE display
 at 640 × 480. The tests use the installed engine, so rebuild it after changing
 the engine patch.
 
+Set `SUMMIT_WEB_TEST_MEDIA_IMAGE` to an image with the GStreamer base, good
+and bad runtime plugins to include the tests in `media/`. The build image
+only has the development packages. Capture tests use WebKit's mock devices.
+
 The runner opens a fresh view for each case in this directory.
 
 * An HTML page sets its title to `PASS` when it finishes. Set the title to

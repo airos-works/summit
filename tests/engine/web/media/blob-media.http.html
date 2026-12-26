@@ -1,0 +1,46 @@
+<!doctype html>
+<title>Capture on a top-level blob page</title>
+<body>
+<script>
+async function capture(allowed) {
+    try {
+        const denied = allowed === "video" ? "audio" : "video";
+        for (let attempt = 0; attempt < 2; ++attempt) {
+            try {
+                await navigator.mediaDevices.getUserMedia({[denied]: true});
+                throw new Error(denied + " permission was refused but a stream was returned");
+            } catch (error) {
+                if (error.name !== "NotAllowedError")
+                    throw error;
+            }
+            const stream = await navigator.mediaDevices.getUserMedia({[allowed]: true});
+            const live = stream.getTracks().some(track => track.kind === allowed && track.readyState === "live");
+            stream.getTracks().forEach(track => track.stop());
+            if (!live)
+                throw new Error("Missing mock " + allowed);
+        }
+        document.title = "PASS";
+    } catch (error) {
+        document.title = "FAIL " + error;
+    }
+}
+const frame = document.createElement("iframe");
+frame.sandbox = "allow-scripts";
+frame.allow = "microphone *";
+frame.srcdoc = `<script>
+    navigator.mediaDevices.getUserMedia({audio: true}).then(
+        () => parent.postMessage("granted", "*"),
+        error => parent.postMessage(error.name, "*"));
+<\/script>`;
+addEventListener("message", event => {
+    if (event.source !== frame.contentWindow)
+        return;
+    if (event.origin !== "null" || event.data !== "NotAllowedError") {
+        document.title = "FAIL opaque request " + event.origin + " " + event.data;
+        return;
+    }
+    const page = "<!doctype html><title>Requesting capture</title><script>(" + capture + ")(" + JSON.stringify(location.hash.slice(1)) + ")<\/script>";
+    location.href = URL.createObjectURL(new Blob([page], {type: "text/html"}));
+});
+document.body.append(frame);
+</script>
