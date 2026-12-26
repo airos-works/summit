@@ -379,6 +379,11 @@ hardware where the machine can:
   Test: `SUMMIT_TEST_CONTEXT_LOSS_AFTER_FRAMES=N`, with
   `SUMMIT_TEST_CONTEXT_LOSS_MODE=refuse-once` to let the first new context fail,
   or `after-paint` for a loss after the Nth frame is painted, before it is shown.
+- **The windows after a lost graphics device** (#899, `linux/gnome/GraphicsLoss.cpp`):
+  GTK's Vulkan renderer only writes a warning then, and its windows stand still
+  for good. Summit has GTK draw them with OpenGL from then on; an open menu
+  closes. Tried with a simulated loss and software rendering only. Lost OpenGL
+  contexts of the windows are not noticed, on neither desktop.
 - **Painting without a GPU**: OpenGL then runs on the CPU as well. Skia paints
   the pages itself; only compositing goes through OpenGL. Each web process
   has one GL context fewer and compiles fewer shaders (#753).

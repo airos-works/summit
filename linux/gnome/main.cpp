@@ -9,6 +9,7 @@
 #include "../common/Extensions.h"
 #include "../common/RecentFiles.h"
 #include "BrowserWindow.h"
+#include "GraphicsLoss.h"
 #include "KeepAbove.h"
 #include "PictureInPictureWindow.h"
 #include "Preferences.h"
@@ -1009,6 +1010,7 @@ int main(int argc, char** argv)
     // A crash of NVIDIA's driver while GTK starts (#755).
     summit::desktop::GuardStart(argc, argv);
     summit::desktop::AllowManyFiles();
+    summit::gnome::WatchGraphicsLoss();
     // Everything Summit and its engine's processes make (the profile,
     // cookies, caches, downloads) is the user's alone (#431).
     umask(0077);
