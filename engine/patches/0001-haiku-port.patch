@@ -9072,6 +9072,89 @@ index 2937c45683dde863d5608345f399b32a83f6f960..90a7927b7fbe428501086d1ba3ed36ed
      || OS(NETBSD)              \
      || OS(QNX)                 \
      || OS(WINDOWS)
+diff --git a/Source/WTF/wtf/MemoryFootprint.h b/Source/WTF/wtf/MemoryFootprint.h
+index f3b51db4e59181f5733689cc288f3309fcf26c4e..e1963f358df6c2351d5e15a713ffa1756afd6c26 100644
+--- a/Source/WTF/wtf/MemoryFootprint.h
++++ b/Source/WTF/wtf/MemoryFootprint.h
+@@ -36,6 +36,10 @@ namespace WTF {
+ 
+ WTF_EXPORT_PRIVATE size_t memoryFootprint();
+ 
++#if USE(SUMMIT)
++WTF_EXPORT_PRIVATE void setHasVisiblePageForMemoryPressure(bool);
++#endif
++
+ #if OS(DARWIN)
+ WTF_EXPORT_PRIVATE size_t memoryFootprint(mach_port_t);
+ #endif
+diff --git a/Source/WTF/wtf/MemoryPressureHandler.cpp b/Source/WTF/wtf/MemoryPressureHandler.cpp
+index 347f3cd9b86ce21c8fcf351d920e5a6438ed1d51..d100295639a840b23cb938b6e0da78d6e682ce3c 100644
+--- a/Source/WTF/wtf/MemoryPressureHandler.cpp
++++ b/Source/WTF/wtf/MemoryPressureHandler.cpp
+@@ -36,6 +36,11 @@
+ #include <wtf/NeverDestroyed.h>
+ #include <wtf/RAMSize.h>
+ 
++#if USE(SUMMIT)
++#include "SummitFootprintPolicy.h"
++#include <wtf/MonotonicTime.h>
++#endif
++
+ #if PLATFORM(COCOA)
+ #include <wtf/darwin/DispatchExtras.h>
+ #endif
+@@ -56,6 +61,15 @@ static const Seconds s_pollInterval = 30_s;
+ 
+ static std::atomic<bool> s_hasCreatedMemoryPressureHandler;
+ 
++#if USE(SUMMIT)
++static std::atomic<bool> s_hasVisiblePage;
++
++void setHasVisiblePageForMemoryPressure(bool visible)
++{
++    s_hasVisiblePage.store(visible, std::memory_order_relaxed);
++}
++#endif
++
+ MemoryPressureHandler& MemoryPressureHandler::singleton()
+ {
+     static NeverDestroyed<MemoryPressureHandler> memoryPressureHandler;
+@@ -152,13 +166,18 @@ std::optional<size_t> MemoryPressureHandler::thresholdForMemoryKill()
+ 
+ size_t MemoryPressureHandler::thresholdForPolicy(MemoryUsagePolicy policy)
+ {
++    auto base = m_configuration.baseThreshold;
++#if USE(SUMMIT) && CPU(ADDRESS64) && !OS(ANDROID)
++    if (!m_configuration.killThresholdFraction)
++        base = SummitFootprintPolicy::base(base, ramSize(), s_hasVisiblePage.load(std::memory_order_relaxed));
++#endif
+     switch (policy) {
+     case MemoryUsagePolicy::Unrestricted:
+         return 0;
+     case MemoryUsagePolicy::Conservative:
+-        return m_configuration.baseThreshold * m_configuration.conservativeThresholdFraction;
++        return base * m_configuration.conservativeThresholdFraction;
+     case MemoryUsagePolicy::Strict:
+-        return m_configuration.baseThreshold * m_configuration.strictThresholdFraction;
++        return base * m_configuration.strictThresholdFraction;
+     default:
+         ASSERT_NOT_REACHED();
+         return 0;
+@@ -244,6 +263,14 @@ void MemoryPressureHandler::measurementTimerFired()
+ 
+     setMemoryUsagePolicyBasedOnFootprint(footprint);
+ 
++#if USE(SUMMIT)
++    // One timer on the main run loop of the process singleton. Repeated
++    // polls of the same large page need not discard freshly compiled code.
++    static SummitFootprintPolicy policy;
++    if (!policy.shouldRelease(footprint, static_cast<unsigned>(m_memoryUsagePolicy), MonotonicTime::now().secondsSinceEpoch().value()))
++        return;
++#endif
++
+     switch (m_memoryUsagePolicy) {
+     case MemoryUsagePolicy::Unrestricted:
+         break;
 diff --git a/Source/WTF/wtf/PlatformEnable.h b/Source/WTF/wtf/PlatformEnable.h
 index 069544cd242b48b78aad68561d4ba56b40942dac..f9d8c44a6ca204eba651c3c4ab5ed22822846a92 100644
 --- a/Source/WTF/wtf/PlatformEnable.h
@@ -9449,6 +9532,55 @@ index 2d6e60525e222e08713b43cceccce2d50ab734d3..8c36fe68f622f1c69d1e9bb2911e1d82
  #elif USE(GENERIC_EVENT_LOOP)
      void scheduleWithLock(TimerBase::ScheduledTask&) WTF_REQUIRES_LOCK(m_loopLock);
      void unscheduleWithLock(TimerBase::ScheduledTask&) WTF_REQUIRES_LOCK(m_loopLock);
+diff --git a/Source/WTF/wtf/SummitFootprintPolicy.h b/Source/WTF/wtf/SummitFootprintPolicy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f67bfdb2de9fab9fed04f82c0b1de2f1d8a596cf
+--- /dev/null
++++ b/Source/WTF/wtf/SummitFootprintPolicy.h
+@@ -0,0 +1,43 @@
++// Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++
++namespace WTF {
++
++struct SummitFootprintPolicy {
++    static constexpr uint64_t gibibyte = 1ULL << 30;
++
++    static constexpr uint64_t base(uint64_t configured, uint64_t ram, bool visibleDesktop)
++    {
++        // Don't raise a lower limit on a small machine or a custom budget.
++        if (!visibleDesktop || configured != 3 * gibibyte)
++            return configured;
++        return std::clamp(ram / 4, 3 * gibibyte, 16 * gibibyte);
++    }
++
++    // Only the periodic footprint check uses this. An actual pressure
++    // notification or a process over its kill threshold always gets relief.
++    bool shouldRelease(uint64_t footprint, unsigned severity, double nowSeconds)
++    {
++        if (!severity) {
++            lastSeverity = 0;
++            return false;
++        }
++        if (lastSeverity >= severity && nowSeconds - lastTime < 600
++            && (footprint <= lastSize || footprint - lastSize < lastSize / 10 + !!(lastSize % 10)))
++            return false;
++        lastTime = nowSeconds;
++        lastSize = footprint;
++        lastSeverity = severity;
++        return true;
++    }
++
++private:
++    uint64_t lastSize { 0 };
++    double lastTime { 0 };
++    unsigned lastSeverity { 0 };
++};
++
++} // namespace WTF
 diff --git a/Source/WTF/wtf/SystemTracing.h b/Source/WTF/wtf/SystemTracing.h
 index 0ce10d86ee9e763d8d3b906aea74bfbee27ca452..3c0b6cadceba93cb0a5eba7f5bcad69f174c242b 100644
 --- a/Source/WTF/wtf/SystemTracing.h
@@ -58897,6 +59029,53 @@ index 794ed4090c5f4d97b1fb8c098965b1735e19b20c..11f4b7620164b955c7cc2a98dc41039f
      EventTimingInteractionID interactionID;
  };
  
+diff --git a/Source/WebCore/page/PerformanceMonitor.cpp b/Source/WebCore/page/PerformanceMonitor.cpp
+index fb54d621145bc1b73dc34fc64cade939c2382cb5..5a65492d3129d6bed3c438bca035a189af8a9c66 100644
+--- a/Source/WebCore/page/PerformanceMonitor.cpp
++++ b/Source/WebCore/page/PerformanceMonitor.cpp
+@@ -27,6 +27,9 @@
+ #include "PerformanceMonitor.h"
+ 
+ #include "Page.h"
++#if USE(SUMMIT) && CPU(ADDRESS64) && !OS(ANDROID)
++#include <wtf/MemoryFootprint.h>
++#endif
+ #include <wtf/MemoryPressureHandler.h>
+ #include <wtf/TZoneMallocInlines.h>
+ 
+@@ -72,6 +75,9 @@ void PerformanceMonitor::processMayBecomeInactiveTimerFired()
+ 
+ void PerformanceMonitor::updateProcessStateForMemoryPressure()
+ {
++#if USE(SUMMIT) && CPU(ADDRESS64) && !OS(ANDROID)
++    bool hasVisiblePage = false;
++#endif
+     bool hasAudiblePages = false;
+     bool hasCapturingPages = false;
+     bool mayBecomeInactive = true;
+@@ -79,6 +85,10 @@ void PerformanceMonitor::updateProcessStateForMemoryPressure()
+     Page::forEachPage([&] (Page& page) {
+         if (!page.performanceMonitor())
+             return;
++#if USE(SUMMIT) && CPU(ADDRESS64) && !OS(ANDROID)
++        if (page.isVisible())
++            hasVisiblePage = true;
++#endif
+         if (!page.performanceMonitor()->m_processMayBecomeInactive)
+             mayBecomeInactive = false;
+         if (page.activityState() & ActivityState::IsAudible)
+@@ -87,6 +97,11 @@ void PerformanceMonitor::updateProcessStateForMemoryPressure()
+             hasCapturingPages = true;
+     });
+ 
++#if USE(SUMMIT) && CPU(ADDRESS64) && !OS(ANDROID)
++    // An audible or recently hidden page still counts as active for the
++    // kill threshold, but only visible pages get a larger cache budget.
++    WTF::setHasVisiblePageForMemoryPressure(hasVisiblePage);
++#endif
+     bool isActiveProcess = !mayBecomeInactive || hasAudiblePages || hasCapturingPages;
+     MemoryPressureHandler::singleton().setProcessState(isActiveProcess ? WebsamProcessState::Active : WebsamProcessState::Inactive);
+ }
 diff --git a/Source/WebCore/page/PerformanceObserver.cpp b/Source/WebCore/page/PerformanceObserver.cpp
 index 5ebcd43dd74908240e92ed63273a3e0787dc4c89..8ef19759ec137f8b6f8b374268944ea56d404ddd 100644
 --- a/Source/WebCore/page/PerformanceObserver.cpp

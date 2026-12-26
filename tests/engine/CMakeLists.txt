@@ -136,6 +136,10 @@ function(engine_fixture name script)
     set_tests_properties(engine_fixture_${name} PROPERTIES FIXTURES_SETUP ${name})
 endfunction()
 
+add_executable(engine_footprint_tests ${SUMMIT}/tests/EngineFootprintPolicy.cpp)
+target_include_directories(engine_footprint_tests PRIVATE ${WTF})
+add_test(NAME engine_footprint COMMAND engine_footprint_tests)
+
 engine_fixture(dash bench/dash-fixture.py --generate-only --directory ${FIXTURES}/dash)
 engine_fixture(eme bench/eme-fixture.py --schemes --packager ${ENGINE_SOURCES}/packager
     --source ${FIXTURES}/dash --directory ${FIXTURES}/eme)
