@@ -124,7 +124,7 @@ if (SUMMIT_GNOME)
     gnome/BrowserWindowLinks.cpp gnome/LinkPreferences.cpp gnome/MousePreferences.cpp
     gnome/BrowserWindowReplace.cpp
     gnome/LiveFolders.cpp
-    gnome/BrowserWindowPageTools.cpp gnome/PagePreferences.cpp gnome/SlidePane.cpp
+    gnome/BrowserWindowPageTools.cpp gnome/PagePreferences.cpp gnome/SlidePane.cpp gnome/AddressEntry.cpp
     gnome/BrowserWindowGroups.cpp)
     target_compile_definitions(summit-gnome PRIVATE SUMMIT_VERSION="${SUMMIT_VERSION}")
     target_compile_options(summit-gnome PRIVATE -Wall -Wno-unused-parameter -Wno-missing-field-initializers)

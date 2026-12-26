@@ -1523,8 +1523,11 @@ of the page shown now (`NextAddressFieldStep`).
 
 The field leaves out a user name and password (`DisplayAddress`) and shows an
 international host in punycode, also while an entered address waits. A field
-too narrow for the address shows it from its start; when not even the host
-fits, it shows the host's end, which names the site (`AddressHostEnd`).
+too narrow for the address shows it from its start. When not even the host
+fits, it draws the host alone, and cuts that in front only at a dot ("…example.net")
+or in the middle of the site's own name ("notpa…al.com"), so that it doesn't
+read as another site's (#1332, `AddressForRoom`). With the focus, and for
+screen readers, the whole address is there.
 
 ## The address field's memory and site search
 

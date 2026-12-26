@@ -4,6 +4,7 @@
 #include "KeepAbove.h"
 #include "Announce.h"
 #include "Closer.h"
+#include "AddressEntry.h"
 #include "SlidePane.h"
 #include "ui/RemoteControlIcon.h"
 #include "Preferences.h"
@@ -840,7 +841,7 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     fToolbarEnd = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), fNavigation);
     adw_header_bar_pack_start(ADW_HEADER_BAR(header), buildShieldButton());
-    fAddress = gtk_entry_new();
+    fAddress = NewAddressEntry();
     gtk_widget_add_css_class(fAddress, "summit-address");
     auto* pasteMenu = g_menu_new();
     g_menu_append(pasteMenu, "Paste and Go", "win.paste-and-go");
@@ -1914,18 +1915,6 @@ void BrowserWindow::build(AdwApplication* application, bool isPrivate, bool tor)
     g_signal_connect(fWindow, "realize", G_CALLBACK(+[](GtkWidget* widget, BrowserWindow* self) {
         if (GdkSurface* surface = gtk_native_get_surface(GTK_NATIVE(widget)))
             g_signal_connect(surface, "notify::state", G_CALLBACK(+[](GObject*, GParamSpec*, BrowserWindow* self) { self->reportWindowState(); }), self);
-        // The field got another width: with the window, or as something beside
-        // the address shows or goes.
-        if (GdkFrameClock* clock = gtk_widget_get_frame_clock(widget))
-            g_signal_connect(clock, "after-paint", G_CALLBACK(+[](GdkFrameClock*, BrowserWindow* self) {
-                auto* text = gtk_editable_get_delegate(GTK_EDITABLE(self->fAddress));
-                const int width = text ? gtk_widget_get_width(GTK_WIDGET(text)) : 0;
-                if (std::exchange(self->fAddressWidth, width) == width || self->fEditingAddress || self->addressHasFocus())
-                    return;
-                self->fSettingAddress = true;
-                self->showAddressHost();
-                self->fSettingAddress = false;
-            }), self);
     }), this);
     g_signal_connect(fWindow, "close-request", G_CALLBACK(+[](GtkWindow*, BrowserWindow* self) -> gboolean {
         if (self->fModel && browser().askBeforeClosing(*self->fModel, [self] { self->requestClose(); }))
@@ -4036,7 +4025,7 @@ void BrowserWindow::updateAddress(bool force)
     if (step == summit::AddressFieldStep::ShowSelected)
         selectAddressFrom(0);
     else
-        showAddressHost();
+        gtk_editable_set_position(GTK_EDITABLE(fAddress), 0);
     fSettingAddress = false;
     fTypedAddress = url;
 }
@@ -4064,15 +4053,6 @@ void BrowserWindow::selectAddressFrom(int start)
         if (self->addressHasFocus() && self->fSelectedAddress == gtk_editable_get_text(field) && !gtk_editable_get_selection_bounds(field, nullptr, nullptr))
             gtk_editable_select_region(field, self->fSelectedAddressFrom, -1);
     }, this);
-}
-
-// From its start; when the host does not fit, up to the host's end.
-void BrowserWindow::showAddressHost()
-{
-    const std::string text = gtk_editable_get_text(GTK_EDITABLE(fAddress));
-    gtk_editable_set_position(GTK_EDITABLE(fAddress), 0);
-    if (const size_t end = summit::AddressHostEnd(text))
-        gtk_editable_set_position(GTK_EDITABLE(fAddress), int(g_utf8_strlen(text.c_str(), gssize(end))));
 }
 
 void BrowserWindow::updatePasswords()

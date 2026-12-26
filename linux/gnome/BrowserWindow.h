@@ -366,12 +366,10 @@ private:
     void updateTranslation();
     void showTranslateMenu();
     void updateAddress(bool force = false);
-    void showAddressHost();
     void selectAddressFrom(int start);
     guint fSelectAddressAgain = 0;
     std::string fSelectedAddress;
     int fSelectedAddressFrom = 0;
-    int fAddressWidth = 0;
     // The address field's key button (#487): the saved accounts of the page's
     // login form, and their menu.
     void updatePasswords();

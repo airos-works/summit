@@ -657,12 +657,13 @@ public:
     bool Pasted() const { return fPasteFilter->fPasted; }
 
     // While it is not edited, the field dims all but the site's registrable
-    // domain and keeps that in view: a long host loses its start instead
-    // (#434). Editing shows the text plainly.
+    // domain (#434), and where the host has no room it draws a shorter one
+    // (DrawShort()). Editing shows the text plainly.
     void SetText(const char* text) override
     {
         BTextControl::SetText(text);
         Emphasize();
+        ShowStart();
         // The page's address, or a tab's: Undo goes back to it.
         if (auto* window = dynamic_cast<BrowserWindow*>(Window()); window && !TextView()->IsFocus()) window->AddressSet(text ? text : "");
     }
@@ -696,26 +697,65 @@ public:
         const auto [start, end] = AddressSiteSpan(text);
         if (start >= end) return;
         const rgb_color strong = FieldTextColor();
-        const rgb_color back = fMobile ? BMobileKit::CurrentSkin().fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR);
-        auto mix = [](uint8 a, uint8 b) { return static_cast<uint8>((a * 55 + b * 45) / 100); };
-        const rgb_color dim = make_color(mix(strong.red, back.red), mix(strong.green, back.green), mix(strong.blue, back.blue));
+        const rgb_color dim = Dimmed(strong);
         BFont font;
         view->GetFontAndColor(0, &font);
         view->SetFontAndColor(0, view->TextLength(), &font, B_FONT_ALL, &dim);
         view->SetFontAndColor(static_cast<int32>(start), static_cast<int32>(end), &font, B_FONT_ALL, &strong);
         fEmphasized = true;
-        fSiteEnd = static_cast<int32>(end);
-        ShowSite();
     }
-    // The end of a host name says whose site it is: where the field is too
-    // narrow, the start is out of sight. A layout (a button appears, the
-    // window is resized) puts the text back to its start, so each ends here.
-    void ShowSite()
+    // Another text, or another width: a button appeared, the window or the
+    // sidebar was resized.
+    void ShowStart()
     {
         BTextView* view = TextView();
-        if (!fEmphasized || view->IsFocus() || fSiteEnd > view->TextLength()) return;
-        const float right = view->PointAt(fSiteEnd).x + 1, width = view->Bounds().Width();
-        view->ScrollTo(std::max(0.0f, right - width), view->Bounds().top);
+        if (view->IsFocus()) return;
+        view->ScrollTo(0, view->Bounds().top);
+        Invalidate();
+    }
+    // Over the text view, whose text stays the whole address: what is left of
+    // it where there is no room for the host (#1332), the site strong.
+    void DrawShort()
+    {
+        BTextView* view = TextView();
+        if (view->IsFocus()) return;
+        const std::string text = view->Text() ? view->Text() : "";
+        BFont font;
+        view->GetFontAndColor(0, &font);
+        const float room = view->Bounds().Width();
+        const auto shown = AddressForRoom(text, [&](std::string_view part) {
+            return font.StringWidth(part.data(), int32(part.size())) <= room;
+        });
+        if (shown == text) return;
+        // All of it, when its own name had to be cut.
+        const auto [first, last] = AddressSiteSpan(text);
+        size_t start = first < last ? shown.find(text.substr(first, last - first)) : std::string::npos, end = start + (last - first);
+        if (start == std::string::npos) start = 0, end = shown.size();
+        const BRect frame = view->Frame();
+        font_height height;
+        font.GetHeight(&height);
+        PushState();
+        ClipToRect(frame);
+        SetHighColor(view->ViewColor());
+        SetLowColor(view->ViewColor());
+        FillRect(frame);
+        SetFont(&font);
+        SetDrawingMode(B_OP_OVER);
+        MovePenTo(frame.left, frame.top + view->PointAt(0).y - view->Bounds().top + ceilf(height.ascent));
+        const rgb_color strong = FieldTextColor(), dim = Dimmed(strong);
+        SetHighColor(dim);
+        DrawString(shown.data(), int32(start));
+        SetHighColor(strong);
+        DrawString(shown.data() + start, int32(end - start));
+        SetHighColor(dim);
+        DrawString(shown.data() + end, int32(shown.size() - end));
+        PopState();
+    }
+    rgb_color Dimmed(rgb_color strong) const
+    {
+        const rgb_color back = fMobile ? BMobileKit::CurrentSkin().fieldBackground : ui_color(B_DOCUMENT_BACKGROUND_COLOR);
+        auto mix = [](uint8 a, uint8 b) { return static_cast<uint8>((a * 55 + b * 45) / 100); };
+        return make_color(mix(strong.red, back.red), mix(strong.green, back.green), mix(strong.blue, back.blue));
     }
 
 #if SUMMIT_MODERN_WEBKIT
@@ -1025,6 +1065,7 @@ public:
     }
     void DrawAfterChildren(BRect) override
     {
+        DrawShort();
         if (fMobile || !HasButton(fRemoteControl)) return;
         // The native text view paints an opaque background. Tint the field
         // lightly, leaving the robot, security controls and focus border clear.
@@ -1066,7 +1107,7 @@ public:
             TextView()->MoveTo(text.LeftTop());
             TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
             TextView()->SetTextRect(TextView()->Bounds());
-            ShowSite();
+            ShowStart();
             return;
         } else fFullTextFrame = TextView()->Frame();
         const float width = Scaled(28);
@@ -1122,8 +1163,7 @@ public:
         TextView()->MoveTo(text.LeftTop());
         TextView()->ResizeTo(std::max(1.0f, text.Width()), text.Height());
         TextView()->SetTextRect(TextView()->Bounds());
-        ShowSite();
-        ShowSite();
+        ShowStart();
     }
     // At most half of what is left for the text.
     void PlaceSiteSearch(BRect& text)
@@ -1169,7 +1209,6 @@ private:
     BRect fFullTextFrame;
     bool fMobile = false;
     bool fEmphasized = false, fWasFocused = false;
-    int32 fSiteEnd = 0;     // of the emphasised part
     bool fReaderShown = false, fReaderActive = false, fReaderEnabled = false;
     bool fShieldShown = false, fShieldDown = false;
     size_t fShieldCount = 0;

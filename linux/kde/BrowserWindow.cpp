@@ -684,40 +684,49 @@ public:
         robot->move(11 + before, (height() - robot->height()) / 2);
     }
 
-    // From its start; when the host does not fit, up to the host's end.
-    void showHost()
-    {
-        setCursorPosition(0);
-        const std::string address = text().toStdString();
-        const auto host = QString::fromStdString(address.substr(0, summit::AddressHostEnd(address)));
-        if (fontMetrics().horizontalAdvance(host) < width() / 2)
-            return;
-        // QLineEdit scrolls as it paints, and only as far as it must: from
-        // the start to the host's end. A resize that still waits is
-        // delivered by grab(): resizeEvent comes back here.
-        if (showing)
-            return;
-        showing = true;
-        grab();
-        showing = false;
-        setCursorPosition(int(host.size()));
-    }
-
 private:
-    bool showing = false;
+    // What is left of the address where the field is too narrow for its host
+    // (#1332). text(), which screen readers have too, stays the whole address.
+    // False: the field paints as ever.
+    bool paintShort()
+    {
+        QStyleOptionFrame panel;
+        initStyleOption(&panel);
+        QRect room = style()->subElementRect(QStyle::SE_LineEditContents, &panel, this).marginsRemoved(textMargins()).adjusted(2, 0, -2, 0);
+        // Between the actions' icons, as far from them as QLineEdit's text.
+        for (const auto* icon : findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) {
+            if (!icon->isVisible())
+                continue;
+            const int taken = icon->width() + style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, this) / 4;
+            if (icon->geometry().center().x() < width() / 2)
+                room.setLeft(room.left() + taken);
+            else
+                room.setRight(room.right() - taken);
+        }
+        const std::string address = text().toStdString();
+        const auto shown = summit::AddressForRoom(address, [&](std::string_view part) {
+            return fontMetrics().horizontalAdvance(QString::fromUtf8(part.data(), qsizetype(part.size()))) <= room.width();
+        });
+        if (shown == address)
+            return false;
+        QPainter painter(this);
+        style()->drawPrimitive(QStyle::PE_PanelLineEdit, &panel, &painter, this);
+        painter.setPen(palette().color(QPalette::Text));
+        painter.drawText(room, int(QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft)) | Qt::AlignVCenter | Qt::TextSingleLine, QString::fromStdString(shown));
+        return true;
+    }
 
 protected:
     void resizeEvent(QResizeEvent* event) override
     {
         QLineEdit::resizeEvent(event);
-        if (!hasFocus() && event->oldSize().width() != width())
-            showHost();
         placeRobot();
     }
 
     void paintEvent(QPaintEvent* event) override
     {
-        QLineEdit::paintEvent(event);
+        if (hasFocus() || !paintShort())
+            QLineEdit::paintEvent(event);
         if (robot->isHidden() || robot->parentWidget() != this)
             return;
         // Leave the theme's field colour and focus ring in place.
@@ -3482,7 +3491,7 @@ void BrowserWindow::updateAddress(bool force)
     if (step == summit::AddressFieldStep::ShowSelected)
         m_address->selectAll();
     else
-        static_cast<AddressField*>(m_address)->showHost();
+        m_address->setCursorPosition(0);
     m_settingAddress = false;
     m_typed = url;
 }
@@ -3499,8 +3508,6 @@ void BrowserWindow::updateInsecure()
         return;
     m_insecure->setVisible(show);
     static_cast<AddressField*>(m_address)->placeRobot();
-    if (!m_editingAddress && !m_address->hasFocus())
-        static_cast<AddressField*>(m_address)->showHost();
 }
 
 void BrowserWindow::updatePasswords()
@@ -3512,9 +3519,6 @@ void BrowserWindow::updatePasswords()
     if (show == m_passwords->isVisible())
         return;
     m_passwords->setVisible(show);
-    // The key takes room from the address.
-    if (!m_editingAddress && !m_address->hasFocus())
-        static_cast<AddressField*>(m_address)->showHost();
 }
 
 // The accounts saved for the page's focused login form: the one picked fills
