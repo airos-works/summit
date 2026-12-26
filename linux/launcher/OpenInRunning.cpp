@@ -42,6 +42,17 @@ GVariant* PlatformData()
     return g_variant_builder_end(&builder);
 }
 
+// The connection that has the name on the bus, or nothing.
+std::string OwnerOf(GDBusConnection* bus, const std::string& name)
+{
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "GetNameOwner", g_variant_new("(s)", name.c_str()), G_VARIANT_TYPE("(s)"), G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr);
+    const char* owner = nullptr;
+    if (reply)
+        g_variant_get(reply, "(&s)", &owner);
+    return owner ? owner : "";
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -113,12 +124,21 @@ int main(int argc, char** argv)
         arguments = g_variant_new("(sav@a{sv})", window ? window : "open-app", &parameters, PlatformData());
     } else
         arguments = g_variant_new("(@a{sv})", PlatformData());
+    g_autoptr(GVariant) message = g_variant_ref_sink(arguments);
 
     // Never started by D-Bus here: the launcher does that.
-    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, name.c_str(), path.c_str(), "org.freedesktop.Application", method,
-        arguments, nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr, &error);
+    const std::string owner = OwnerOf(bus, name);
+    if (owner.empty())
+        return kNotHandedOver;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, owner.c_str(), path.c_str(), "org.freedesktop.Application", method,
+        message, nullptr, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, nullptr, &error);
     if (reply)
         return 0;
+    // One that was quitting has left without an answer (#1317); the bus gives
+    // the same error for that as for one that takes too long. The interface
+    // starts then, or hands it to a Summit that was started meanwhile.
+    if (OwnerOf(bus, name) != owner)
+        return kNotHandedOver;
     // A Summit too busy to answer has the message all the same: starting
     // the interface would send it a second time.
     if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY)) {
