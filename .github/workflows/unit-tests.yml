@@ -88,6 +88,7 @@ jobs:
         run: |
           git init -q .cache/WebKit
           git -C .cache/WebKit apply --whitespace=nowarn --include='*/haiku/DownloadFilenameHaiku.h' --include='*/haiku/API/DownloadFilename.h' \
+            --include='Source/WebKit/UIProcess/Launcher/haiku/HaikuProcess.h' \
             --include='Source/WebCore/Modules/speech/haiku/*' "$PWD/engine/patches/0001-haiku-port.patch"
       - uses: cross-platform-actions/action@30cde56b87a128507bebea9531205087890ee360 # v1.8.0
         with:
