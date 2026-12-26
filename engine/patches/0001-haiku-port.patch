@@ -275081,10 +275081,10 @@ index 0000000000000000000000000000000000000000..da91c7f98994de2fbf4165245959239b
 +#endif // ENABLE(WK_WEB_EXTENSIONS) && USE(SUMMIT_EXTENSIONS)
 diff --git a/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.cpp b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..65414e677470b790c347662089ed3831dcc9a07d
+index 0000000000000000000000000000000000000000..42431bb8fd37fafbfb17ceae63ef67ea0b128373
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/wpe/ExtensionActionPopupWPE.cpp
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,274 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -275306,6 +275306,16 @@ index 0000000000000000000000000000000000000000..65414e677470b790c347662089ed3831
 +        return;
 +    if (userTriggered == UserTriggered::Yes)
 +        userGesturePerformed(*target);
++#if !OS(ANDROID)
++    // Chrome's openPanelOnActionClick: the action opens or closes the side
++    // panel in the tab's window instead of its popup or onClicked.
++    if (sidePanelOpensOnActionClickHaiku()) {
++        closeNativeActionPopup();
++        auto arguments = makeString("{\"tabId\":"_s, toWebAPI(target->identifier()), '}');
++        sidebarActionHaiku("sidePanel.toggle"_s, arguments, [](std::expected<String, WebExtensionError>&&) { });
++        return;
++    }
++#endif
 +    if (!action->presentsPopup()) {
 +        fireActionClickedEventIfNeeded(target.get());
 +        return;
