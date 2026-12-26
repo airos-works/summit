@@ -38,6 +38,7 @@
 #include "core/LinkPrivacy.h"
 #include "core/ExtensionPrivacy.h"
 #include "core/ProfileWriter.h"
+#include "core/PageAddress.h"
 #include "core/Protocol.h"
 #include "core/ReadingList.h"
 #include "core/ReleaseSignature.h"
@@ -1462,6 +1463,36 @@ SUMMIT_JNI(jstring, exitTimeZone)(JNIEnv* env, jclass, jstring country, jdouble 
 SUMMIT_JNI(jboolean, riskyToOpen)(JNIEnv* env, jclass, jstring name)
 {
     return summit::RiskyToOpen(ToString(env, name));
+}
+
+SUMMIT_JNI(jstring, displayAddress)(JNIEnv* env, jclass, jstring url)
+{
+    return ToJava(env, summit::DisplayAddress(ToString(env, url)));
+}
+
+// The unfocused Android field already omits the scheme and path. Keep the
+// port if it fits, then use the same host boundaries as the desktop (#1332).
+SUMMIT_JNI(jstring, hostForRoom)(JNIEnv* env, jclass, jstring authority, jobject measure)
+{
+    const auto type = env->GetObjectClass(measure);
+    const auto test = env->GetMethodID(type, "test", "(Ljava/lang/Object;)Z");
+    env->DeleteLocalRef(type);
+    if (!test) return nullptr;
+    const auto fits = [&](std::string_view text) {
+        auto candidate = ToJava(env, std::string(text));
+        const bool result = env->CallBooleanMethod(measure, test, candidate);
+        env->DeleteLocalRef(candidate);
+        return env->ExceptionCheck() || result;
+    };
+    const auto name = ToString(env, authority);
+    // Leave unbounded non-host text to Compose's middle ellipsis.
+    if (name.size() > 1024 || fits(name)) return env->ExceptionCheck() ? nullptr : authority;
+    constexpr std::string_view prefix = "https://";
+    const auto end = summit::AddressHostEnd(std::string(prefix) + name);
+    if (end <= prefix.size()) return authority;
+    const auto host = std::string_view(name).substr(0, end - prefix.size());
+    const auto shown = summit::HostForRoom(host, fits);
+    return env->ExceptionCheck() ? nullptr : ToJava(env, shown);
 }
 
 SUMMIT_JNI(jstring, shortAddress)(JNIEnv* env, jclass, jstring url)

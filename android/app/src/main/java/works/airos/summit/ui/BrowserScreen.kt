@@ -38,6 +38,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -1088,23 +1089,20 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
       if (!focused) {
         // The site, as Safari and air/OS Mobile show it; the whole address while editing.
         // An extension's page has no site: its title, as Firefox for Android shows it.
-        Text(
-          when {
-            browser.privateLocked && tab?.private == true -> "Private tab"
-            // Written out in a tab that a page opened: that page can write into it before another one arrives.
-            blank && tab?.openerId != 0L && tab != null -> "about:blank"
-            blank -> "Search or enter address"
-            SummitCore.isExtensionPageURL(url) -> tab?.title.orEmpty().ifEmpty { "Extension" }
-            else -> SummitCore.shortAddress(url).substringBefore('/')
-          },
-          maxLines = 1,
-          // The end of a long host name says whose site it is, as in Chrome.
-          overflow = if (blank || SummitCore.isExtensionPageURL(url)) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+        val field = Modifier.fillMaxWidth().combinedClickable(onClick = { requester.requestFocus() },
+          onLongClick = { pasteMenu = true })
+        val label = when {
+          browser.privateLocked && tab?.private == true -> "Private tab"
+          // A page that opened this tab can write into it before the next page arrives.
+          blank && tab?.openerId != 0L && tab != null -> "about:blank"
+          blank -> "Search or enter address"
+          SummitCore.isExtensionPageURL(url) -> tab?.title.orEmpty().ifEmpty { "Extension" }
+          else -> null
+        }
+        if (label != null) Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
           color = if (blank) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-          style = MaterialTheme.typography.bodyLarge,
-          modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { requester.requestFocus() },
-            onLongClick = { pasteMenu = true }),
-        )
+          style = MaterialTheme.typography.bodyLarge, modifier = field)
+        else SiteAddress(url, field)
         DropdownMenu(expanded = pasteMenu, onDismissRequest = { pasteMenu = false }) {
           DropdownMenuItem(text = { Text("Paste and Go") }, onClick = { pasteAndGo() })
         }
@@ -1136,6 +1134,23 @@ private fun AddressField(browser: Browser, tab: Tab?, input: AddressInput, modif
         Icon(SummitIcons.Close, "Clear", modifier = Modifier.size(16.dp))
       }
     }
+  }
+}
+
+/** Keep a clipped site name from reading as another host (#1332). */
+@Composable
+private fun SiteAddress(url: String, modifier: Modifier) {
+  val style = MaterialTheme.typography.bodyLarge
+  val measure = rememberTextMeasurer()
+  val address = remember(url) { SummitCore.displayAddress(url) }
+  val authority = remember(url) { SummitCore.shortAddress(url).substringBefore('/').substringBefore('?').substringBefore('#') }
+  BoxWithConstraints(modifier.clearAndSetSemantics { contentDescription = address }) {
+    val width = constraints.maxWidth
+    val shown = remember(authority, width, style, measure) {
+      SummitCore.hostForRoom(authority) { measure.measure(it, style, softWrap = false, maxLines = 1).size.width <= width }
+    }
+    Text(shown, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+      color = MaterialTheme.colorScheme.onSurface, style = style)
   }
 }
 

@@ -140,6 +140,8 @@ object SummitCore {
   @JvmStatic external fun downloadAndroidUpdate(name: String, sha256: String, path: String): Boolean
   @JvmStatic external fun mobileUserAgent(): String
   @JvmStatic external fun shortAddress(url: String): String
+  @JvmStatic external fun displayAddress(url: String): String
+  @JvmStatic external fun hostForRoom(authority: String, fits: java.util.function.Predicate<String>): String
   @JvmStatic external fun riskyToOpen(name: String): Boolean
   /** Settings › Proxy (#484): {"mode": "system" | "none" | "manual", "http", "https", "socks", "bypass"}. */
   @JvmStatic external fun proxySettings(): String
