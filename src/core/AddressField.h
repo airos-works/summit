@@ -39,6 +39,7 @@
 // Preferences › General, below the search engine: a checkbox "Return goes to
 // an open tab first" for Profile::openTabFirst (off by default, synced). Its
 // line in SettingsIndex.cpp comes with the row.
+#include "Address.h"
 #include "Suggest.h"
 #include <map>
 #include <optional>
@@ -119,4 +120,52 @@ bool PreferOpenTab(AddressMatches&, const std::vector<OpenTab>&, std::string_vie
 // order around them.
 std::vector<Suggestion> HoldRows(const std::vector<Suggestion>& shown, std::vector<Suggestion> next,
     const std::vector<size_t>& held, size_t limit);
+
+// The rows under the field, in the order of all front ends (#1330):
+//  1. what Enter does with the text as it stands, and if that is an address the
+//  field has completed, the search for what was typed; 2. pages: open tabs,
+//  bookmarks, history, in the order of `matches`; 3. the search engine's
+//  suggestions; 4. commands and settings, before the pages if a word of the
+//  name begins with what was typed (three letters or more) and no page's
+//  address or title does; 5. the search one key away: of the site, with the
+//  chosen engine when Enter opens a typed address, and with the others.
+// Nothing is there twice. The first row and Enter are one: with no row chosen,
+// Enter does rows.front(), if it has enter set, as long as the text is the one the rows were made
+// for. Rows that arrive later go in at LateSearchPlace.
+struct AddressRow {
+    enum class What { Go, Search, Keyword, Bang, BangHint, Page, Suggested, Command, SiteSearch, Engine };
+    What what;
+    // Go: url, and the title of a page that is known. Keyword: likewise.
+    // Page, Suggested, Command (the calculator and quick create too),
+    // BangHint: the row that was given. Else the text searched for, in title.
+    Suggestion item;
+    // Search, Suggested and Engine: with it. The first Search can be another
+    // engine's, by its word; then the title is what is searched for.
+    SearchEngine engine = {};
+    // Enter does this while no row is chosen: the first row, or none (text
+    // that Enter only answers with a message).
+    bool enter = false;
+};
+
+struct AddressListParts {
+    std::string typed; // without the completion
+    AddressMatches matches; // as above; the search engine's rows may be among them
+    std::vector<Suggestion> commands; // commands::Suggest
+    // What the front end does with the typed text on Enter, if there is no
+    // completion. With an error there is no first row for it.
+    Address address;
+    std::optional<Suggestion> keyword; // a bookmark's keyword: its address and title
+    std::vector<Suggestion> bangs; // !bangs being typed
+    std::string siteSearch; // what Tab does (SiteSearchMode::Hint), or empty
+    SearchEngine provider;
+    std::vector<SearchEngine> engines; // SearchChoices
+    // Pages leave room for the rest, but at least four are shown.
+    size_t limit = 12;
+};
+
+std::vector<AddressRow> AddressRows(AddressListParts);
+// Where the search engine's suggestions go when they arrive after the rows are
+// shown. held: the last row that must not move (chosen, under the pointer), or
+// -1. If they would move it they go to the end.
+size_t LateSearchPlace(const std::vector<AddressRow>&, int held);
 }

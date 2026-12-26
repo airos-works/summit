@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Browser.h"
+#include "core/AddressField.h"
 #include "core/SearchSuggest.h"
 #include "core/SiteSearch.h"
 
@@ -19,8 +20,13 @@ struct PaletteRow {
     std::string engine, command, result;
     // Tab's search of one site: what it is entered with.
     std::string site;
-    // Enter does this without choosing it first.
+    // Enter does this without choosing it first (AddressRow::enter).
     bool first = false;
+    // The first row, "Go to": what Enter makes of the text, or the completed address.
+    bool typed = false;
+    std::string address;
+    // What it is in the shared order (core/AddressField.h).
+    AddressRow::What what = AddressRow::What::Page;
     bool page() const { return kind == Kind::Page || kind == Kind::Bookmark || kind == Kind::Site || kind == Kind::Create; }
 };
 
@@ -66,9 +72,10 @@ private:
     static LRESULT CALLBACK fieldProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
     bool enterSite(const std::string& typed);
     void build(bool complete);
+    PaletteRow row(const AddressRow&) const;
     void show();
     void place();
-    void addToList(const PaletteRow&);
+    void addToList(const PaletteRow&, int at = -1);
     void suggestSearches(AddressMatches&);
     void stopSearches();
     bool askSearches(UINT_PTR timer);
@@ -87,7 +94,6 @@ private:
     POINT pointer { -1, -1 };
     SearchSuggestions searches;
     SearchEngine askedEngine;
-    std::vector<Suggestion> ownMatches;
     uint64_t question = 0;
     std::shared_ptr<Palette*> alive = std::make_shared<Palette*>(this);
 };

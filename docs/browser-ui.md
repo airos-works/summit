@@ -90,6 +90,24 @@ working like Firefox's address bar:
   the ends returns to what you typed), Enter or a click opens the row, Escape
   closes the list and a second Escape puts the page's address back. The list
   closes when the field loses the focus, the window moves or is deactivated.
+- **The order of the list (#1330)**, on Windows; the others follow. `AddressRows` in
+  `src/core/AddressField.h` makes it for every front end:
+  1. What Enter does with the text as it stands: "Go to …" for an address or the
+     completed site, a search with the engine's name, an open tab, a result, or a
+     command chosen for this text before. If the field completed an address,
+     Enter goes there, the search for what was typed is right below, and such a
+     command is further down.
+  2. Pages: open tabs, bookmarks and history, as many as leave room for the
+     rest, and at least four.
+  3. The search engine's suggestions, if they are on. They arrive late and go
+     in here, or at the end if the chosen row would move.
+  4. Commands and settings. They come before the pages if a word of the name
+     begins with what was typed, that is three letters or more, and no page's
+     address or title begins with it ("new tab").
+  5. The search one key away when Enter opens a typed address, then the other
+     engines.
+
+  Nothing is there twice.
 - **Ctrl+Enter and Alt+Enter** (#824; on Android with a keyboard;
   on air/OS they are the Control and the Command key, which a keymap can swap,
   and a click on a row with the Command key opens a new tab too).

@@ -1,5 +1,7 @@
 // The address field's command palette (#631): calculator, fuzzy scorer,
 // learning, quick create and the rows the front ends show.
+#include <cctype>
+#include <algorithm>
 #include "core/Calculator.h"
 #include "core/Commands.h"
 #include "core/SettingsIndex.h"
@@ -332,8 +334,17 @@ int main(int argc, char** argv)
             Expect(command, std::string(setting.id) + " can be run");
             if (!command || command->label != setting.label) continue; // Among the commands, by another name.
             bool found = false;
-            for (const auto& row : commands::Suggest(setting.label, {}, {}, 0, 5, has))
-                found |= row.command == "setting:" + std::string(setting.id);
+            const auto same = [](std::string_view a, std::string_view b) {
+                return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+            };
+            size_t named = 0;
+            // By itself, or as the command of the same name (#1330).
+            const auto rows = commands::Suggest(setting.label, {}, {}, 0, 5, has);
+            for (const auto& row : rows) {
+                found |= row.command == "setting:" + std::string(setting.id) || (same(row.title, setting.label) && (setting.platforms & platform));
+                named += same(row.title, setting.label);
+            }
+            Expect(named <= 1, "once in the list: " + std::string(setting.label));
             Expect(found == bool(setting.platforms & platform), "the address field and \"" + std::string(setting.label) + "\" on platform "
                 + std::to_string(platform));
         }

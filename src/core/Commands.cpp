@@ -403,6 +403,10 @@ std::vector<Suggestion> Suggest(std::string_view typedText, const Where& where, 
         for (auto& row : settings) found.push_back(std::move(row));
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+    // A page of Preferences and a setting on it can have one name ("Site
+    // permissions"): once, the better match (#1330).
+    for (size_t i = 0; i < found.size(); ++i)
+        found.erase(std::remove_if(found.begin() + i + 1, found.end(), [name = Lower(found[i].title)](const auto& row) { return Lower(row.title) == name; }), found.end());
     if (found.size() > limit) found.resize(limit);
     // Chosen for this text at least once lately (a weight of one: one pick
     // within the half-life): the front ends put it first, where Enter runs it.

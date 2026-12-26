@@ -110,7 +110,7 @@ void Palette::typed()
         // The caret stays where the typing is.
         SendMessageW(window.address, EM_SETSEL, value.size() + rest.size(), value.size());
         window.filling = false;
-    } else fill = {};
+    } else if (!fill.Empty()) build(false);
     auto typedHint = wide(site.Active() ? std::string() : site.Hint(utf8(windowText(window.address)), window.unrecorded(),
         [this](std::string_view word) { return window.app.profile.bookmarks.ResolveKeyword(word).has_value(); }));
     if (typedHint != hint) {
@@ -136,30 +136,21 @@ void Palette::build(bool complete)
     static const std::vector<PageRecord> none;
     // Private and Tor windows do not show where ordinary ones have been.
     const auto& history = window.privateMode ? none : profile.history;
-    auto page = [&](const Suggestion& item) {
-        PaletteRow row;
-        row.kind = item.kind == Suggestion::Kind::Bookmark ? PaletteRow::Kind::Bookmark
-            : item.kind == Suggestion::Kind::Site ? PaletteRow::Kind::Site : PaletteRow::Kind::Page;
-        const auto address = wide(DisplayText(ShortAddress(item.url), 300));
-        row.title = item.title.empty() ? address : wide(DisplayText(item.title, 200));
-        if (address != row.title) row.detail = address;
-        row.text = item.url;
-        rows.push_back(std::move(row));
-    };
     if (site.Active()) {
-        PaletteRow row;
-        row.title = wide(DisplayText(trimmed, 200));
-        row.detail = wide(site.Label());
-        row.text = text;
-        rows.push_back(std::move(row));
-        for (const auto& item : SuggestPages(history, profile.bookmarks.Pages(), site.Host() + " " + trimmed, now, kPages)) page(item);
+        PaletteRow search;
+        search.title = wide(DisplayText(trimmed, 200));
+        search.detail = wide(site.Label());
+        search.text = text;
+        rows.push_back(std::move(search));
+        for (const auto& item : SuggestPages(history, profile.bookmarks.Pages(), site.Host() + " " + trimmed, now, kPages))
+            rows.push_back(row({ AddressRow::What::Page, item }));
         show();
         return;
     }
-    auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete);
-    if (!window.unrecorded()) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete);
+    const auto keyword = profile.bookmarks.ResolveKeyword(trimmed);
+    auto matches = MatchAddress(history, profile.bookmarks.Pages(), text, now, kPages, complete && !keyword);
+    if (!window.unrecorded() && !keyword) AddTypedRedirects(matches, profile.typedRedirects, text, kPages, complete);
     const auto provider = SuggestionSearchEngine(window.tor, window.unrecorded());
-    const bool keyword = profile.bookmarks.ResolveKeyword(trimmed).has_value();
     if (!keyword) {
         AddEmailSite(matches, trimmed, kPages);
         const auto tabs = openTabs(window);
@@ -169,113 +160,130 @@ void Palette::build(bool complete)
     fill = matches.fill;
     suggestSearches(matches);
 
-    std::vector<Suggestion> commands;
+    AddressListParts parts;
+    parts.typed = trimmed;
+    parts.matches = std::move(matches);
     if (!keyword && !trimmed.starts_with("!"))
-        commands = commands::Suggest(trimmed, { window.webPage(), window.privateMode, window.tor }, profile.commandPicks, now, 5,
+        parts.commands = commands::Suggest(trimmed, { window.webPage(), window.privateMode, window.tor }, profile.commandPicks, now, 5,
             [this](std::string_view id) { return window.available(id); },
             [](std::string_view id) { return utf8(shortcutFor(id)); });
-    auto command = [&](const Suggestion& item) {
-        PaletteRow row;
-        const auto* known = commands::Find(item.command);
-        const bool settings = known && commands::OpensPreferences(*known);
-        row.kind = settings ? PaletteRow::Kind::Settings : PaletteRow::Kind::Command;
-        row.title = wide(item.title);
-        row.detail = settings ? L"Settings" : L"";
-        row.shortcut = wide(item.label);
-        row.text = text;
-        row.command = item.command;
-        row.first = item.preferred;
-        rows.push_back(std::move(row));
-    };
-
-    // First what Enter does without choosing: the result of a sum, a command
-    // chosen for this text before, or the open tab. The order is the one of
-    // the GNOME and KDE lists (updateSuggestions).
-    for (const auto& item : commands)
-        if (item.kind == Suggestion::Kind::Calculator) {
-            PaletteRow row;
-            row.kind = PaletteRow::Kind::Calculator;
-            row.title = wide(item.title);
-            row.detail = wide("Enter copies " + item.url);
-            row.text = text;
-            row.result = item.url;
-            row.first = true;
-            rows.push_back(std::move(row));
-        }
-    auto tabRow = [&](const Suggestion& item) {
-        PaletteRow row;
-        row.kind = PaletteRow::Kind::Tab;
-        row.title = wide(DisplayText(item.title.empty() ? ShortAddress(item.url) : item.title, 200));
-        row.detail = wide("Switch to " + item.label);
-        row.text = item.url;
-        row.tab = item.tabID;
-        row.first = item.preferred;
-        rows.push_back(std::move(row));
-    };
-    for (const auto& item : commands) if (item.preferred) command(item);
-    for (const auto& item : matches.pages) if (item.tabID && item.preferred) tabRow(item);
-    // A !bang (#624): where it goes; then the search for the text.
-    if (const auto resolved = keyword ? Address {} : window.resolve(trimmed); !resolved.bang.empty()) {
-        PaletteRow row;
-        row.kind = PaletteRow::Kind::Bang;
-        row.title = wide(resolved.bang);
-        row.detail = wide(resolved.search ? "Search " + provider.name + " · " + resolved.terms : "Bang · " + ShortAddress(resolved.url));
-        row.text = trimmed;
-        rows.push_back(std::move(row));
-    }
-    PaletteRow search;
-    search.title = wide(DisplayText(trimmed, 200));
-    search.detail = wide("Search " + provider.name);
-    search.text = text;
-    search.engine = provider.id;
-    rows.push_back(std::move(search));
-    for (const auto& item : commands) {
-        if (item.kind == Suggestion::Kind::QuickCreate) {
-            PaletteRow row;
-            row.kind = PaletteRow::Kind::Create;
-            row.title = wide(item.title);
-            row.detail = wide(ShortAddress(item.url));
-            row.text = item.url;
-            rows.push_back(std::move(row));
-        } else if (item.kind == Suggestion::Kind::Command && !item.preferred) command(item);
+    if (keyword) parts.keyword = Suggestion { keyword->url, keyword->title, Suggestion::Kind::Bookmark };
+    else {
+        // As in go().
+        if (const auto path = wide(trimmed); fs::path(path).is_absolute()) parts.address.url = fileURL(path);
+        else if (const auto onion = summit::tor::OnionAddress(trimmed)) parts.address.url = *onion;
+        if (parts.address.url.empty()) parts.address = window.resolve(trimmed);
+        for (const auto& bang : bangs::Suggest(trimmed, 8))
+            if (bang.fill != trimmed) parts.bangs.push_back({ bang.fill, "!" + bang.trigger, Suggestion::Kind::Search, 0, 0, bang.name + " · " + bang.host });
+        if (!window.tor) parts.engines = SearchChoices(trimmed, window.unrecorded());
     }
     // What Tab does with the text, completed as the field will have it.
-    const auto whole = fill.Empty() ? trimmed : fill.text;
-    if (const auto offer = site.Hint(whole, window.unrecorded(), [&](std::string_view word) { return profile.bookmarks.ResolveKeyword(word).has_value(); });
-        !offer.empty()) {
-        PaletteRow row;
-        row.title = wide(offer);
-        row.shortcut = L"Tab";
-        row.text = whole;
-        row.site = whole;
-        rows.push_back(std::move(row));
-    }
-    if (!keyword)
-        for (const auto& bang : bangs::Suggest(trimmed, 8)) {
-            if (bang.fill == trimmed) continue;
-            PaletteRow row;
-            row.kind = PaletteRow::Kind::Bang;
-            row.title = wide("!" + bang.trigger);
-            row.detail = wide(bang.name + " · " + bang.host);
-            row.text = bang.fill;
-            rows.push_back(std::move(row));
-        }
-    // Once with another engine.
-    if (!window.tor && !keyword)
-        for (const auto& engine : SearchChoices(trimmed, window.unrecorded())) {
-            PaletteRow row;
-            row.title = wide("Search with " + engine.name);
-            row.detail = wide(DisplayText(trimmed, 200));
-            row.text = text;
-            row.engine = engine.id;
-            rows.push_back(std::move(row));
-        }
-    for (const auto& item : matches.pages) {
-        if (item.kind == Suggestion::Kind::Search) rows.push_back(searchRow(item));
-        else if (!item.tabID) page(item);
-        else if (!item.preferred) tabRow(item);
-    }
+    parts.siteSearch = site.Hint(fill.Empty() ? trimmed : fill.text, window.unrecorded(), [&](std::string_view word) { return profile.bookmarks.ResolveKeyword(word).has_value(); });
+    parts.provider = provider;
+    parts.limit = kVisibleRows;
+    for (const auto& item : AddressRows(std::move(parts))) rows.push_back(row(item));
     show();
+}
+
+PaletteRow Palette::row(const AddressRow& from) const
+{
+    using What = AddressRow::What;
+    using Kind = PaletteRow::Kind;
+    const auto& item = from.item;
+    const auto trimmed = Trim(text);
+    const auto address = wide(DisplayText(ShortAddress(item.url), 300));
+    PaletteRow row;
+    row.what = from.what;
+    row.first = from.enter;
+    row.text = text;
+    switch (from.what) {
+    case What::Go:
+        row.kind = item.kind == Suggestion::Kind::Bookmark ? Kind::Bookmark : Kind::Site;
+        row.title = L"Go to " + address;
+        if (!item.title.empty()) row.detail = wide(DisplayText(item.title, 200));
+        row.text = fill.Empty() ? trimmed : fill.text;
+        row.typed = true;
+        row.address = item.url;
+        break;
+    case What::Keyword:
+        row.kind = Kind::Bookmark;
+        row.title = item.title.empty() ? address : wide(DisplayText(item.title, 200));
+        row.detail = L"Bookmark keyword · " + address;
+        row.text = trimmed;
+        row.typed = true;
+        row.address = item.url;
+        break;
+    case What::Bang:
+        row.kind = Kind::Bang;
+        row.title = wide(item.title);
+        if (const auto to = window.resolve(trimmed); to.search) row.detail = wide("Search " + from.engine.name + " · " + to.terms);
+        else row.detail = L"Bang · " + address;
+        row.text = trimmed;
+        row.typed = true;
+        break;
+    case What::BangHint:
+        row.kind = Kind::Bang;
+        row.title = wide(item.title);
+        row.detail = wide(item.label);
+        row.text = item.url;
+        break;
+    case What::Search:
+        row.title = wide(DisplayText(item.title, 200));
+        row.detail = wide("Search " + from.engine.name);
+        if (from.enter) {
+            row.text = trimmed;
+            row.typed = true;
+        } else row.engine = from.engine.id;
+        break;
+    case What::Engine:
+        // Once with another engine.
+        row.title = wide("Search with " + from.engine.name);
+        row.detail = wide(DisplayText(trimmed, 200));
+        row.engine = from.engine.id;
+        break;
+    case What::SiteSearch:
+        row.title = wide(item.title);
+        row.shortcut = L"Tab";
+        row.text = row.site = fill.Empty() ? trimmed : fill.text;
+        break;
+    case What::Suggested:
+        row = searchRow(item);
+        row.what = from.what;
+        break;
+    case What::Command:
+        row.title = wide(item.title);
+        if (item.kind == Suggestion::Kind::Calculator) {
+            row.kind = Kind::Calculator;
+            row.detail = wide("Enter copies " + item.url);
+            row.result = item.url;
+        } else if (item.kind == Suggestion::Kind::QuickCreate) {
+            row.kind = Kind::Create;
+            row.detail = address;
+            row.text = item.url;
+        } else {
+            const auto* known = commands::Find(item.command);
+            const bool settings = known && commands::OpensPreferences(*known);
+            row.kind = settings ? Kind::Settings : Kind::Command;
+            row.detail = settings ? L"Settings" : L"";
+            row.shortcut = wide(item.label);
+            row.command = item.command;
+        }
+        break;
+    case What::Page:
+        if (item.tabID) {
+            row.kind = Kind::Tab;
+            row.title = wide(DisplayText(item.title.empty() ? ShortAddress(item.url) : item.title, 200));
+            row.detail = wide("Switch to " + item.label);
+            row.tab = item.tabID;
+        } else {
+            row.kind = item.kind == Suggestion::Kind::Bookmark ? Kind::Bookmark : item.kind == Suggestion::Kind::Site ? Kind::Site : Kind::Page;
+            row.title = item.title.empty() ? address : wide(DisplayText(item.title, 200));
+            if (address != row.title) row.detail = address;
+        }
+        row.text = item.url;
+        break;
+    }
+    return row;
 }
 
 void Palette::show()
@@ -293,12 +301,12 @@ void Palette::show()
 }
 
 // The strings are what a screen reader says.
-void Palette::addToList(const PaletteRow& row)
+void Palette::addToList(const PaletteRow& row, int at)
 {
     auto name = row.title;
     if (!row.detail.empty()) name += L", " + row.detail;
     if (!row.shortcut.empty()) name += L", " + row.shortcut;
-    SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+    SendMessageW(list, LB_INSERTSTRING, WPARAM(at), reinterpret_cast<LPARAM>(name.c_str()));
 }
 
 void Palette::place()
@@ -380,7 +388,8 @@ void Palette::accept(Where where, bool word)
         open(url, where, false);
         return;
     }
-    if (visible() && !rows.empty() && rows.front().first && now == text) {
+    // The first row, as long as the field holds what it was made for.
+    if (visible() && !rows.empty() && rows.front().first && now == (fill.Empty() ? text : fill.text)) {
         choose(0, where);
         return;
     }
@@ -403,6 +412,12 @@ void Palette::choose(int index, Where where)
         window.editing = false;
         window.leaveAddress();
         window.showToast(L"Copied " + wide(row.result) + L".");
+        return;
+    }
+    if (row.typed) {
+        // The completion's own address: with the scheme it was visited with.
+        if (!fill.Empty() && !row.address.empty()) open(row.address, where, true);
+        else go(row.text, where);
         return;
     }
     if (!row.site.empty()) {
@@ -566,7 +581,7 @@ void Palette::draw(const DRAWITEMSTRUCT& item)
         if (chosen) painter.fill({ inside.left, inside.top + window.px(8), inside.left + window.px(3), inside.bottom - window.px(8) }, color.accent, window.px(1));
     }
     const int side = window.px(16);
-    HBITMAP picture = row.page() || row.tab ? siteIcon(row.text, side, window.unrecorded()) : nullptr;
+    HBITMAP picture = row.page() || row.tab || !row.address.empty() ? siteIcon(row.address.empty() ? row.text : row.address, side, window.unrecorded()) : nullptr;
     if (picture) painter.icon(picture, side, window.px(14), (height - side) / 2);
     else painter.text({ window.px(8), 0, window.px(36), height }, window.icons, chosen ? color.accent : color.soft, glyph(row.kind));
     int right = width - window.px(14);

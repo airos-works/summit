@@ -60,7 +60,6 @@ void Palette::suggestSearches(AddressMatches& matches)
         AddSearchSuggestions(matches, step.searches, askedEngine);
         return;
     }
-    ownMatches = matches.pages;
     question = step.request;
     SetTimer(list, kAskTimer, UINT(step.wait), nullptr);
 }
@@ -91,29 +90,34 @@ bool Palette::askSearches(UINT_PTR timer)
     return true;
 }
 
-// The new rows come at the end: the rows above, the chosen one and what
-// Enter does stay as they are.
+// The new rows come behind the pages: what Enter does, the chosen row and the
+// one under the pointer stay where they are (LateSearchPlace).
 void Palette::searchesArrived(uint64_t request, int status, const std::string& body, int64_t retryAfter)
 {
     std::vector<std::string> found;
     if (!searches.Answered(request, status, body, retryAfter, milliseconds(), found) || !visible()) return;
-    AddressMatches matches { {}, std::move(ownMatches) };
-    const auto own = matches.pages.size();
+    AddressMatches matches;
+    std::vector<AddressRow> shown;
+    for (const auto& row : rows) shown.push_back({ row.what, {} });
     AddSearchSuggestions(matches, found, askedEngine);
-    const auto before = rows.size();
-    for (size_t i = own; i < matches.pages.size(); ++i) rows.push_back(searchRow(matches.pages[i]));
-    if (rows.size() == before) return;
+    if (matches.pages.empty()) return;
+    const auto place = LateSearchPlace(shown, std::max(selected, hovered));
     const auto top = SendMessageW(list, LB_GETTOPINDEX, 0, 0);
     SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-    for (size_t i = before; i < rows.size(); ++i) addToList(rows[i]);
+    for (size_t i = 0; i < matches.pages.size(); ++i) {
+        auto row = searchRow(matches.pages[i]);
+        addToList(row, int(place + i));
+        rows.insert(rows.begin() + place + i, std::move(row));
+    }
     SendMessageW(list, LB_SETTOPINDEX, WPARAM(top), 0);
     SendMessageW(list, WM_SETREDRAW, TRUE, 0);
-    place();
+    this->place();
 }
 
 PaletteRow Palette::searchRow(const Suggestion& item) const
 {
     PaletteRow row;
+    row.what = AddressRow::What::Suggested;
     row.title = wide(DisplayText(item.title, 200));
     row.detail = wide(item.label);
     row.text = item.title;
