@@ -91,6 +91,24 @@ std::string Escaped(const std::string& label)
     return text;
 }
 
+// The × of a loaded pin: while its row is selected or has the pointer on it.
+// Its place stays free, so that the title keeps its length.
+void ShowClose(GtkWidget* row)
+{
+    auto* motion = GTK_EVENT_CONTROLLER_MOTION(Part(row, "motion"));
+    const bool on = g_object_get_data(G_OBJECT(row), "summit-shown") || gtk_event_controller_motion_contains_pointer(motion);
+    auto* close = Part(row, "close");
+    gtk_widget_set_opacity(close, on ? 1 : 0);
+    gtk_widget_set_can_target(close, on);
+    gtk_widget_set_focusable(close, on);
+}
+
+void MarkRow(GtkWidget* row, bool shown)
+{
+    g_object_set_data(G_OBJECT(row), "summit-shown", GINT_TO_POINTER(shown));
+    ShowClose(row);
+}
+
 void Style()
 {
     static bool styled = false;
@@ -283,12 +301,17 @@ void BrowserWindow::markFavorite(GtkWidget* tile, const Window::PinRow& row)
     Class(tile, "summit-selected", row.folder ? fModel->folderHasSelected(row.id) : tab && tab->pinned() && tab->pinID() == row.id);
 }
 
-void BrowserWindow::markFavorites()
+void BrowserWindow::markPins()
 {
-    if (fPinItems)
-        for (const auto& row : fFavorites)
-            if (const auto found = fPinWidgets.find(row.id); found != fPinWidgets.end())
-                markFavorite(found->second, row);
+    if (!fPinItems)
+        return;
+    for (const auto& row : fFavorites)
+        if (const auto found = fPinWidgets.find(row.id); found != fPinWidgets.end())
+            markFavorite(found->second, row);
+    const auto* tab = selectedTab();
+    for (const auto& row : fPinRows)
+        if (const auto found = fPinWidgets.find(row.id); found != fPinWidgets.end())
+            MarkRow(found->second, tab && !row.folder && fModel->tabOfPin(row.id) == tab);
 }
 
 void BrowserWindow::pinIconChanged(const std::string& url)
@@ -373,7 +396,7 @@ GtkWidget* BrowserWindow::pinWidget(const std::string& id, bool tile)
         gtk_widget_set_valign(unread, GTK_ALIGN_CENTER);
         gtk_widget_add_css_class(close, "flat");
         gtk_widget_add_css_class(close, "circular");
-        gtk_widget_set_tooltip_text(close, "Close Tab");
+        gtk_widget_set_tooltip_text(close, "Close Tab, Keep Pin");
         part("arrow", arrow);
         part("title", title);
         part("close", close);
@@ -382,6 +405,10 @@ GtkWidget* BrowserWindow::pinWidget(const std::string& id, bool tile)
         g_signal_connect(close, "clicked", G_CALLBACK(+[](GtkWidget* button, BrowserWindow* self) {
             self->closePin(PinOf(gtk_widget_get_parent(button)));
         }), this);
+        auto* motion = gtk_event_controller_motion_new();
+        g_object_set_data(G_OBJECT(widget), "motion", motion);
+        g_signal_connect_swapped(motion, "notify::contains-pointer", G_CALLBACK(ShowClose), widget);
+        gtk_widget_add_controller(widget, motion);
     }
     g_signal_connect(indicator, "clicked", G_CALLBACK(+[](GtkWidget*, GtkWidget* widget) {
         auto* self = static_cast<BrowserWindow*>(g_object_get_data(G_OBJECT(widget), "summit-window"));
@@ -586,6 +613,7 @@ void BrowserWindow::fillPin(GtkWidget* widget)
     gtk_widget_set_visible(label, !narrow);
     Class(label, "dim-label", asleep);
     gtk_widget_set_visible(Part(widget, "close"), !narrow && tab && !tab->unloaded());
+    MarkRow(widget, shown);
     if (auto* item = gtk_widget_get_parent(widget)) {
         gtk_accessible_update_property(GTK_ACCESSIBLE(item), GTK_ACCESSIBLE_PROPERTY_LABEL, says.c_str(), -1);
         gtk_accessible_update_property(GTK_ACCESSIBLE(item), GTK_ACCESSIBLE_PROPERTY_LEVEL, row->depth + 1, -1);

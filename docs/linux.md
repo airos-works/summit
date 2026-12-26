@@ -1782,7 +1782,8 @@ Return opens a pin.
   that `summit::PinDropAt` gives, a closed folder opens after a moment, and the
   sidebar scrolls while the pointer is held at its end.
 - A pin whose page is loaded has the tabs' preview card; the others have a
-  tooltip.
+  tooltip. Its row has a × while it is selected or has the pointer on it, which
+  closes the tab and keeps the pin.
 - Import from Another Browser can read another browser's sidebar from its file
   (#1039). `linux/common/SidebarFile.{h,cpp}` reads it in a thread, applies
   `src/core/SidebarImport` and keeps what Undo needs; the two `ImportWindow.cpp`

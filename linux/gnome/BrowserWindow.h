@@ -258,7 +258,7 @@ private:
     GtkWidget* pinWidgetOf(const summit::desktop::Tab&) const;
     bool isPinOfPage(gpointer item, AdwTabPage*) const;
     void markFavorite(GtkWidget* tile, const PinRow&);
-    void markFavorites();
+    void markPins();
     void openPin(GtkWidget*);
     void closePin(const std::string& id);
     void showPinMenu(GtkWidget*, double x, double y);

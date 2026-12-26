@@ -180,6 +180,9 @@ protected:
         left += 22;
         int right = row.right() - 4;
         const auto button = [&](Part part, const QIcon& icon) {
+            right -= kButton;
+            if (part == Part::Close && !closable(*item))
+                return;
             const QRect box = place(buttonRect(row, *item, part));
             if (item == m_hover && part == m_part) {
                 QColor over = text;
@@ -191,7 +194,6 @@ protected:
                 painter->restore();
             }
             icon.paint(painter, box.adjusted(3, 3, -3, -3));
-            right -= kButton;
         };
         if (item->open)
             button(Part::Close, close);
@@ -278,7 +280,9 @@ protected:
     }
     bool viewportEvent(QEvent* event) override
     {
-        if (event->type() == QEvent::Leave)
+        if (event->type() == QEvent::Enter)
+            hover(static_cast<QEnterEvent*>(event)->position().toPoint());
+        else if (event->type() == QEvent::Leave)
             hover({ -1, -1 });
         return QTreeWidget::viewportEvent(event);
     }
@@ -340,6 +344,9 @@ protected:
 
 private:
     enum class Part { Row, Sign, Close };
+    // The × of a loaded pin: while its row is selected or has the pointer on
+    // it. Its place stays free, so that the title keeps its length.
+    bool closable(const PinItem& item) const { return item.open && (item.shown || &item == m_hover); }
     QRect buttonRect(const QRect& row, const PinItem& item, Part part) const
     {
         const int places = part == Part::Sign && item.open ? 2 : 1;
@@ -352,7 +359,7 @@ private:
             return Part::Row;
         const QRect place = visualItemRect(item), row(0, place.top(), viewport()->width(), place.height());
         for (const Part part : { Part::Close, Part::Sign })
-            if ((part == Part::Close ? item->open : !item->sign.isNull())
+            if ((part == Part::Close ? closable(*item) : !item->sign.isNull())
                 && QStyle::visualRect(layoutDirection(), row, buttonRect(row, *item, part)).contains(point))
                 return part;
         return Part::Row;
@@ -362,7 +369,7 @@ private:
         m_hover = at(point);
         m_part = partAt(point);
         const auto* item = static_cast<const PinItem*>(m_hover);
-        viewport()->setToolTip(!item ? QString() : m_part == Part::Close ? QStringLiteral("Close Tab")
+        viewport()->setToolTip(!item ? QString() : m_part == Part::Close ? QStringLiteral("Close Tab, Keep Pin")
                 : m_part == Part::Sign ? item->signSays : item->toolTip(0));
         viewport()->update();
     }
@@ -374,6 +381,11 @@ private:
 public:
     QIcon close;
     void forget() { m_hover = nullptr; } // before its rows are made again
+    void hoverAgain() // after that
+    {
+        if (viewport()->underMouse())
+            hover(viewport()->mapFromGlobal(QCursor::pos()));
+    }
 };
 
 struct BrowserWindow::PinWidgets final {
@@ -528,6 +540,7 @@ void BrowserWindow::pinsChanged()
         fillPin(row);
     m_pins->filling = false;
     layoutPinnedTiles();
+    tree->hoverAgain();
 }
 
 // A pin's tab looks different.
