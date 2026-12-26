@@ -308025,10 +308025,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b020000bfe394
+index 0000000000000000000000000000000000000000..fe73ded07c4d48bdb66000d7e5f2a2e90987598c
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4824 @@
+@@ -0,0 +1,4878 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -311311,8 +311311,22 @@ index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b0200
 +        m_page->dragCancelled();
 +}
 +
++void WebView::clearPendingDrop()
++{
++    m_waitingForDropReply = false;
++    m_deferredDrags.clear();
++    m_filesNotTaken.clear();
++    m_dropSource = { };
++    m_dropSession = 0;
++    m_dropFiles.clear();
++    m_dragFiles.clear();
++    m_dragData.clear();
++}
++
 +void WebView::didPerformDragOperation(bool handled)
 +{
++    if (!m_waitingForDropReply)
++        return;
 +    if (m_dropSession && m_dropSource.IsValid()) {
 +        BMessage reply(viewNativeDragReplyHaiku);
 +        reply.AddUInt64("session", m_dropSession);
@@ -311322,17 +311336,31 @@ index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b0200
 +        m_dropSource.SendMessage(&reply, static_cast<BHandler*>(nullptr), 0);
 +    }
 +    // The files are those of the drop as this process got it, never names from the page (summit#1069).
-+    if (auto files = std::exchange(m_dropFiles, { }); !handled && !files.isEmpty() && protect(m_page->preferences())->leaveDroppedFilesToHostSummit()) {
-+        BMessage message(B_WEBKIT_FILES_NOT_TAKEN);
-+        for (auto& file : files)
-+            message.AddString("path", makeUTF8CString(file).legacyCStringPointer());
-+        sendToHostHaiku(m_state, message);
-+    }
++    if (!handled && !m_dropFiles.isEmpty() && protect(m_page->preferences())->leaveDroppedFilesToHostSummit())
++        m_filesNotTaken.append(WTF::move(m_dropFiles));
++    m_dropFiles.clear();
 +    m_dropSource = { };
 +    m_dropSession = 0;
 +    m_dragFiles.clear();
 +    m_dragData.clear();
 +    m_page->resetCurrentDragInformation();
++    m_waitingForDropReply = false;
++    // A replacement document must never receive files from an older drag.
++    if (m_dropNavigationGeneration != m_state->navigationGeneration || m_state->closed)
++        m_deferredDrags.clear();
++    while (!m_waitingForDropReply && !m_deferredDrags.isEmpty())
++        handleMessage(*m_deferredDrags.takeFirst());
++
++    // Opening a file selects another tab. Let this page receive the other
++    // drops made on it before telling the host which files it declined.
++    if (m_waitingForDropReply)
++        return;
++    for (auto& files : std::exchange(m_filesNotTaken, { })) {
++        BMessage message(B_WEBKIT_FILES_NOT_TAKEN);
++        for (auto& file : files)
++            message.AddString("path", makeUTF8CString(file).legacyCStringPointer());
++        sendToHostHaiku(m_state, message);
++    }
 +}
 +#endif
 +
@@ -312034,6 +312062,24 @@ index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b0200
 +        const char* phase = nullptr;
 +        if (message.FindString("phase", &phase) != B_OK || !phase)
 +            break;
++        if (!m_page->hasRunningProcess() || !m_page->mainFrame())
++            break;
++        if (m_waitingForDropReply) {
++            // Keep the final two moves. Entering a different element
++            // fires dragenter and the next move fires dragover, where
++            // pages commonly accept the drop.
++            if (!strcmp(phase, "updated") && m_deferredDrags.size() >= 2) {
++                auto previous = m_deferredDrags.end();
++                --previous;
++                if (!strcmp((*previous)->GetString("phase", ""), "updated")) {
++                    --previous;
++                    if (!strcmp((*previous)->GetString("phase", ""), "updated"))
++                        m_deferredDrags.remove(previous);
++                }
++            }
++            m_deferredDrags.append(std::make_unique<BMessage>(message));
++            break;
++        }
 +        BPoint local = message.FindPoint("local"), screen = message.FindPoint("screen");
 +        if (!strcmp(phase, "entered") || !strcmp(phase, "drop")) {
 +            m_dragFiles.clear();
@@ -312084,6 +312130,8 @@ index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b0200
 +            m_dropSession = message.GetUInt64("session", 0);
 +            m_dropScreenPoint = screen;
 +            m_dropFiles = m_dragFiles;
++            m_dropNavigationGeneration = m_state->navigationGeneration;
++            m_waitingForDropReply = true;
 +#if USE(SUMMIT) && OS(HAIKU)
 +            // The page can read a file that the network process does not see (summit#997).
 +            // These come from the drag of another program, never from the page.
@@ -312335,6 +312383,9 @@ index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b0200
 +
 +void WebView::processDidExit()
 +{
++#if ENABLE(DRAG_SUPPORT)
++    clearPendingDrop();
++#endif
 +#if ENABLE(WEBUSB)
 +    ++m_state->usbGeneration;
 +    if (m_page && m_state->context)
@@ -312746,6 +312797,9 @@ index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b0200
 +
 +void WebView::processWillSwap()
 +{
++#if ENABLE(DRAG_SUPPORT)
++    clearPendingDrop();
++#endif
 +#if ENABLE(FULLSCREEN_API)
 +    closeFullScreenManager();
 +#endif
@@ -313985,10 +314039,10 @@ index 0000000000000000000000000000000000000000..9f910990a21d3d38145e956659e00157
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewPrivate.h b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4b94357c6cf700902418e80b7a6b77be911b2a57
+index 0000000000000000000000000000000000000000..c246f029be732026da804060bd183a78532ce056
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewPrivate.h
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,293 @@
 +/*
 +   Copyright (C) 2014 Haiku, inc.
 +
@@ -314017,6 +314071,7 @@ index 0000000000000000000000000000000000000000..4b94357c6cf700902418e80b7a6b77be
 +#include "WebKitView.h"
 +#include "WebViewStateHaiku.h"
 +#include <wtf/CompletionHandler.h>
++#include <wtf/Deque.h>
 +#include <WebCore/PasteboardCustomData.h>
 +
 +namespace API { class PageConfiguration; }
@@ -314251,6 +314306,13 @@ index 0000000000000000000000000000000000000000..4b94357c6cf700902418e80b7a6b77be
 +#if USE(COORDINATED_GRAPHICS)
 +    RefPtr<AcceleratedBackingStore> m_acceleratedBackingStore;
 +#endif
++    // Later drags must not overwrite the files, source or session still
++    // awaiting the web process's reply (#1329).
++    bool m_waitingForDropReply { false };
++    uint64_t m_dropNavigationGeneration { 0 };
++    Deque<std::unique_ptr<BMessage>> m_deferredDrags;
++    Vector<Vector<String>> m_filesNotTaken;
++    void clearPendingDrop();
 +};
 +
 +// The page of the focused view in the active window, if any (gamepad
