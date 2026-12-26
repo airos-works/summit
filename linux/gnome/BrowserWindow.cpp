@@ -3382,10 +3382,19 @@ void BrowserWindow::updateTranslation()
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(fTranslate), button.active);
     g_signal_handlers_unblock_matched(fTranslate, G_SIGNAL_MATCH_DATA, 0, 0, nullptr, nullptr, this);
     const auto notice = tab ? browser().translation().notice(*tab) : std::nullopt;
-    while (auto* child = gtk_widget_get_first_child(fNoticeButtons))
-        gtk_box_remove(GTK_BOX(fNoticeButtons), child);
-    if (notice) {
+    // A translated page says every second whether it has new text. Buttons
+    // that stay the same stay in place: a new one would lose the click that is
+    // under way, and the keyboard's focus.
+    const auto buttons = notice ? notice->buttons : decltype(notice->buttons) {};
+    const bool same = buttons == fNoticeShown;
+    if (!same) {
+        fNoticeShown = buttons;
+        while (auto* child = gtk_widget_get_first_child(fNoticeButtons))
+            gtk_box_remove(GTK_BOX(fNoticeButtons), child);
+    }
+    if (notice)
         gtk_label_set_text(GTK_LABEL(fNoticeLabel), notice->text.c_str());
+    if (notice && !same) {
         bool first = true;
         for (const auto& [label, command] : notice->buttons) {
             auto* button = gtk_button_new_with_label(label.c_str());

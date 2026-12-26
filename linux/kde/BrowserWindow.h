@@ -860,6 +860,7 @@ private:
     QFrame* m_translationBar = nullptr;
     QLabel* m_translationText = nullptr;
     QHBoxLayout* m_translationButtons = nullptr;
+    std::vector<std::pair<std::string, std::string>> m_translationShown; // its buttons: label, command
     // actionNotice's bar (Safe Mode, website rules), until a button or Close.
     QFrame* m_actionNotice = nullptr;
     QLabel* m_actionNoticeText = nullptr;

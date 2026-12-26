@@ -629,6 +629,7 @@ private:
     GtkWidget* fNotice = nullptr; // GtkActionBar: the translation's line over the page
     GtkWidget* fNoticeLabel = nullptr;
     GtkWidget* fNoticeButtons = nullptr; // GtkBox
+    std::vector<std::pair<std::string, std::string>> fNoticeShown; // its buttons: label, command
     // actionNotice's bar (Safe Mode, website rules): its buttons' actions.
     GtkWidget* fActionNotice = nullptr; // GtkActionBar
     GtkWidget* fActionNoticeLabel = nullptr;

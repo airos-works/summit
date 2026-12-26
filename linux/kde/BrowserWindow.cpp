@@ -3215,12 +3215,21 @@ void BrowserWindow::updateTranslation()
     // The keyboard goes back to the page with the button that had it.
     const auto* focused = QApplication::focusWidget();
     const bool hadFocus = focused && m_translationBar->isAncestorOf(focused);
-    while (auto* item = m_translationButtons->takeAt(0)) {
-        delete item->widget();
-        delete item;
+    // A translated page says every second whether it has new text. Buttons
+    // that stay the same stay in place: a new one would lose the click that is
+    // under way, and the keyboard's focus.
+    const auto buttons = notice ? notice->buttons : decltype(notice->buttons) {};
+    const bool same = buttons == m_translationShown;
+    if (!same) {
+        m_translationShown = buttons;
+        while (auto* item = m_translationButtons->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
     }
-    if (notice) {
+    if (notice)
         m_translationText->setText(QString::fromStdString(notice->text));
+    if (notice && !same) {
         for (const auto& [label, command] : notice->buttons) {
             auto* button = new QPushButton(QString::fromStdString(label), m_translationBar);
             if (command == "translate")
@@ -3234,7 +3243,7 @@ void BrowserWindow::updateTranslation()
         }
     }
     m_translationBar->setVisible(notice.has_value());
-    if (hadFocus)
+    if (hadFocus && !same)
         focusPage();
 }
 
