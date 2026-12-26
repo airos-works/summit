@@ -10,7 +10,11 @@ when given, from a wpe-android-cerbero checkout (the Android APK's GLib,
 libsoup, GStreamer, OpenSSL...). For each library it asks OSV.dev which known
 vulnerabilities affect the pinned upstream tag (the "GIT" ecosystem, which
 OSV fills from CVE records with git ranges and from OSS-Fuzz) and finds the
-newest upstream release with `git ls-remote --tags`.
+newest upstream release with `git ls-remote --tags`. Debian's source package
+tracker supplies additional review candidates, not proof that a Debian
+package and Summit include the same patches. A pin with no history in either
+source fails the watch until a review with matching pins, file hashes and a
+"coverage" evidence URL is recorded in library-reviews.json.
 
 library-reviews.json records reviewed reports for precise source pins and
 file hashes. Keep the original OSV response in the JSON artifact and link
@@ -202,22 +206,41 @@ def collect(airos_ci, cerbero):
     return sorted(libraries.values(), key=lambda item: (item["name"], version_key(item["version"])))
 
 
-def osv(repo, tag):
-    if not repo or not tag:
-        return None
+UPSTREAM = {
+    **{name: f"https://gitlab.gnome.org/GNOME/{name}"
+       for name in ("glib", "glib-networking", "libxml2", "libxslt", "libsoup")},
+    "gstreamer-1.0": "https://gitlab.freedesktop.org/gstreamer/gstreamer",
+    "ffmpeg": "https://git.ffmpeg.org/ffmpeg.git",
+    "dav1d": "https://code.videolan.org/videolan/dav1d",
+}
+DEBIAN = {
+    "glib": "glib2.0", "libsoup": "libsoup3", "gstreamer-1.0": "gstreamer1.0",
+    "libjxl": "jpeg-xl", "libpng": "libpng1.6", "sqlite": "sqlite3", "openjpeg": "openjpeg2",
+}
+TRACKER = "https://security-tracker.debian.org/tracker/"
+
+
+def osv(repo, tag=None):
+    query = {"package": {"name": repo, "ecosystem": "GIT"}}
+    if tag:
+        query["version"] = tag
     request = urllib.request.Request("https://api.osv.dev/v1/query", method="POST",
-                                     data=json.dumps({"package": {"name": repo, "ecosystem": "GIT"}, "version": tag}).encode(),
+                                     data=json.dumps(query).encode(),
                                      headers={"Content-Type": "application/json"})
     vulns = []
     try:
         while True:
             with urllib.request.urlopen(request, timeout=60) as response:
                 answer = json.load(response)
+            if not tag:
+                # A package-only query is evidence of historical coverage.
+                # Never attach its reports to the pinned release.
+                return {"history": bool(answer.get("vulns"))}
             vulns += answer.get("vulns", [])
             token = answer.get("next_page_token")
             if not token:
                 break
-            request.data = json.dumps({"package": {"name": repo, "ecosystem": "GIT"}, "version": tag, "page_token": token}).encode()
+            request.data = json.dumps(dict(query, page_token=token)).encode()
     except Exception as error:  # noqa: BLE001: reported, the run goes on
         return {"error": str(error)}
     return {"vulns": [{"id": vuln["id"], "modified": vuln.get("modified"), "content": content_of(vuln),
@@ -258,10 +281,110 @@ def newest(repo, tag):
     return max(candidates, key=version_key) if candidates else None
 
 
+def upstream_version(text):
+    # Strip epochs, repackaging suffixes and distribution revisions. An
+    # unknown format must not be used to dismiss a possible match.
+    match = re.match(r"^(?:[0-9]+:)?([0-9]+(?:[.][0-9]+)*)", text)
+    return version_key(match.group(1)) if match else ()
+
+
+def debian_candidates(records, version):
+    """Prefer a distribution carrying the same upstream series as the pin.
+    Keep same-version fixes for review since they can be Debian patches.
+    """
+    pin = upstream_version(version)
+    for identifier, record in records.items():
+        if not identifier.startswith("CVE-"):
+            continue
+        releases = record.get("releases", {})
+        matching = {suite: entry for suite, entry in releases.items()
+                    if any(upstream_version(v)[:2] == pin[:2] for v in entry.get("repositories", {}).values())}
+        candidates = matching or ({"sid": releases["sid"]} if "sid" in releases else releases)
+        evidence = {}
+        for suite, release in candidates.items():
+            fixed = release.get("fixed_version")
+            if release.get("status") == "resolved":
+                upstream = upstream_version(fixed or "")
+                if fixed == "0" or (upstream and pin and upstream < pin):
+                    continue
+            evidence[suite] = f"fixed in {fixed}" if fixed else release.get("status", "unknown")
+        if not evidence:
+            continue
+        state = ", ".join(f"{key} {value}" for key, value in sorted(evidence.items()))
+        description = record.get("description", "")
+        summary = f"Debian ({state}), verify against the upstream pin. " + description[:120]
+        content = json.dumps([description, evidence], sort_keys=True)
+        yield {"id": identifier, "aliases": [], "source": "Debian", "summary": summary,
+               "content": hashlib.sha256(content.encode()).hexdigest()}
+
+
+def check_sources(item, tracker, tracker_error=None):
+    name = item["name"]
+    packages = [DEBIAN.get(name, name)]
+    if name == "libsoup":
+        packages.append("libsoup")  # The source package changed name in unstable.
+    candidates = {}
+    for package in packages:
+        for entry in debian_candidates(tracker.get(package, {}), item["version"]):
+            candidates.setdefault(entry["id"], entry)
+    history = any(tracker.get(package) for package in packages)
+    item["debian"] = {"packages": packages, "history": history, "vulns": list(candidates.values())}
+    errors = [tracker_error] if tracker_error else []
+    repos = dict.fromkeys(repo for repo in (item.get("repo"), UPSTREAM.get(name)) if repo)
+    tags = [item["tag"]] if item.get("tag") else []
+    if name == "icu":
+        tags.extend(tag_for(t, item["version"]) for t in ("release-{v-}", "release-{v}"))
+    reports = {}
+    checked = []
+    for repo in repos:
+        for tag in dict.fromkeys(tags):
+            result = osv(repo, tag)
+            checked.append({"repo": repo, "tag": tag, **result})
+            if "error" in result:
+                errors.append(f"OSV {repo} {tag}: {result['error']}")
+            for report in result.get("vulns", []):
+                reports[report["id"]] = report
+    covered = bool(history or reports)
+    if not covered:
+        for repo in repos:
+            result = osv(repo)
+            checked.append({"repo": repo, **result})
+            if "error" in result:
+                errors.append(f"OSV {repo}: {result['error']}")
+            if result.get("history"):
+                covered = True
+                break
+    item["osv"] = {"queries": checked, "vulns": list(reports.values())}
+    item["covered"] = covered
+    item["errors"] = errors
+
+
+def reports_for(item):
+    reports = (item.get("osv") or {}).get("vulns", [])
+    known = {key for report in reports for key in [report["id"], *report.get("aliases", [])]}
+    return reports + [v for v in item.get("debian", {}).get("vulns", []) if v["id"] not in known]
+
+
+def incomplete(item):
+    return (bool(item.get("errors")) or "vulns" not in (item.get("osv") or {})
+            or (item.get("covered") is False and not item.get("coverage_review")))
+
+
 def apply_reviews(libraries):
     reviews = json.loads((Path(ROOT) / "tools/security/library-reviews.json").read_text())
+    # A patch mentioning a CVE is a lead for a reviewer, not proof that
+    # every build includes the fix. Suppress only with exact evidence below.
+    patches = {}
+    for patch in (Path(ROOT) / "tools/android/cerbero-recipes").glob("*/*.patch"):
+        for cve in set(re.findall(r"CVE-[0-9]{4}-[0-9]+", patch.read_text(errors="replace"), re.I)):
+            patches.setdefault(cve.upper(), []).append(str(patch.relative_to(ROOT)))
     for item in libraries:
+        for report in reports_for(item):
+            matches = {p for key in [report["id"], *report.get("aliases", [])] for p in patches.get(key, [])}
+            if matches:
+                report["patches"] = sorted(matches)
         item.pop("reviewed", None)
+        item.pop("coverage_review", None)
         review = reviews.get(item["name"])
         if not review or item["tag"] != review["tag"] or not all(item["pins"]):
             continue
@@ -276,9 +399,11 @@ def apply_reviews(libraries):
         # Open-ended OSV ranges can outlive a verified upstream resolution.
         # A later correction or reopening must always come back for review.
         matched = {}
-        for report in (item.get("osv") or {}).get("vulns", []):
-            evidence = review["reports"].get(report["id"])
-            if evidence and ((report.get("modified") and report["modified"] == evidence["modified"])
+        if review.get("coverage") and item.get("covered") is False:
+            item["coverage_review"] = review["coverage"]
+        for report in reports_for(item):
+            evidence = review.get("reports", {}).get(report["id"])
+            if evidence and ((report.get("modified") and report["modified"] == evidence.get("modified"))
                              or (report.get("content") and report["content"] == evidence.get("content"))):
                 matched[report["id"]] = evidence["url"]
         if matched:
@@ -286,24 +411,31 @@ def apply_reviews(libraries):
 
 
 def outstanding(item):
-    return [v for v in (item.get("osv") or {}).get("vulns", []) if v["id"] not in item.get("reviewed", {})]
+    return [v for v in reports_for(item) if v["id"] not in item.get("reviewed", {})]
 
 
 def report(libraries):
-    lines = ["| Library | Pinned | Newest upstream | Known vulnerabilities | Where |", "|---|---|---|---|---|"]
+    lines = ["| Library | Pinned | Newest upstream | Reports for review | Where |", "|---|---|---|---|---|"]
     for item in libraries:
         found = item.get("osv") or {}
         if "osv" not in item:
             vulns = "not checked (offline)"
         elif "error" in found:
             vulns = "OSV error"
+        elif item.get("covered") is False:
+            vulns = "**not covered**"
+            if item.get("coverage_review"):
+                vulns += f" ([review]({item['coverage_review']}))"
         elif pending := outstanding(item):
-            vulns = f"**{len(pending)}**: " + ", ".join(vuln["id"] for vuln in pending[:6]) + (
-                " …" if len(pending) > 6 else "")
+            debian = sum(v.get("source") == "Debian" for v in pending)
+            vulns = f"**{len(pending) - debian} OSV, {debian} Debian candidates** "
+            vulns += ", ".join(vuln["id"] for vuln in pending[:6]) + (" …" if len(pending) > 6 else "")
         elif item.get("reviewed"):
             vulns = "no outstanding reports"
         else:
-            vulns = "none known" if item.get("repo") else "not checked (no upstream repository)"
+            vulns = "no matching reports"
+        if item.get("errors"):
+            vulns += "<br>**incomplete check**"
         if item.get("reviewed"):
             vulns += "<br>Reviewed " + ", ".join(f"[{key}]({url})" for key, url in item["reviewed"].items())
         latest = item.get("newest") or "?"
@@ -333,7 +465,9 @@ def sync_issues(repo, libraries, table):
         issue = by_title.get(title)
         sections = []
         for item in versions:
-            vulns = outstanding(item)
+            # A distribution fix is a review candidate in the summary and
+            # artifact. Only OSV tag matches open a known-vulnerability issue.
+            vulns = [v for v in outstanding(item) if v.get("source") != "Debian"]
             if not vulns:
                 continue
             sections.append(
@@ -342,10 +476,12 @@ def sync_issues(repo, libraries, table):
                 f"Newest upstream release: {item.get('newest') or 'unknown'}.\n\n"
                 + "\n".join(f"- [{vuln['id']}](https://osv.dev/vulnerability/{vuln['id']})"
                             + (f" ({', '.join(vuln['aliases'][:3])})" if vuln["aliases"] else "")
-                            + (f": {vuln['summary']}" if vuln["summary"] else "") for vuln in vulns[:60])
+                            + (f": {vuln['summary']}" if vuln["summary"] else "")
+                            + (" — check " + ", ".join(vuln["patches"]) if vuln.get("patches") else "")
+                            for vuln in vulns[:60])
                 + ("\n- …" if len(vulns) > 60 else ""))
         if not sections:
-            if issue and issue["state"] == "OPEN" and all("vulns" in (v.get("osv") or {}) for v in versions):
+            if issue and issue["state"] == "OPEN" and not any(incomplete(v) for v in versions):
                 gh("issue", "close", str(issue["number"]), "-R", repo, "-c",
                    f"No outstanding OSV reports for the checked {name} pins. "
                    "The bundled libraries summary links any reviewed reports.")
@@ -358,8 +494,9 @@ def sync_issues(repo, libraries, table):
             if issue["state"] != "OPEN":
                 gh("issue", "reopen", str(issue["number"]), "-R", repo)
             gh("issue", "edit", str(issue["number"]), "-R", repo, "--body-file", "-", input_text=body)
-    summary = ("The libraries Summit bundles, their pinned versions, the vulnerabilities OSV.dev knows for the pinned upstream tag "
-               "and the newest upstream release (bold: newer than the pin). Updated nightly by tools/security/library-watch.py "
+    summary = ("The libraries Summit bundles, their pinned versions, OSV matches and Debian source package candidates for review, "
+               "and the newest upstream release (bold: newer than the pin). See libraries.json in the workflow "
+               "artifact for Debian fix versions and possible patch matches. Updated nightly by tools/security/library-watch.py "
                "(#460); one issue per library with known vulnerabilities carries the label `bundled-library`.\n\n" + table)
     issue = by_title.get(SUMMARY_TITLE)
     if not issue:
@@ -379,8 +516,16 @@ def main():
     options = parser.parse_args()
     libraries = collect(options.airos_ci, options.cerbero)
     if not options.offline:
+        tracker, error = {}, None
+        try:
+            with urllib.request.urlopen(TRACKER + "data/json", timeout=120) as response:
+                tracker = json.load(response)
+            if not isinstance(tracker, dict) or not tracker:
+                raise ValueError("empty or invalid tracker")
+        except (OSError, ValueError) as exc:
+            tracker, error = {}, f"Debian tracker: {exc}"
         for item in libraries:
-            item["osv"] = osv(item["repo"], item["tag"])
+            check_sources(item, tracker, error)
             item["newest"] = newest(item["repo"], item["tag"])
         apply_reviews(libraries)
     table = report(libraries)
@@ -389,6 +534,11 @@ def main():
         json.dump(libraries, open(options.json, "w"), indent=1)
     if options.issues:
         sync_issues(options.issues, libraries, table)
+    if not options.offline:
+        for item in libraries:
+            for error in item["errors"]:
+                print(f"{item['name']}: {error}", file=sys.stderr)
+        return int(any(incomplete(item) for item in libraries))
 
 
 if __name__ == "__main__":

@@ -40,6 +40,7 @@ jobs:
           python3 tools/security/library-watch.py --airos-ci airos-ci --cerbero "$RUNNER_TEMP/cerbero" \
             --json "$RUNNER_TEMP/libraries.json" --issues "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
         with:
           name: bundled-libraries
           path: ${{ runner.temp }}/libraries.json

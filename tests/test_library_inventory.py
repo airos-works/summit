@@ -108,6 +108,82 @@ class LibraryInventoryTests(unittest.TestCase):
             watch.apply_reviews([item])
             self.assertEqual(watch.outstanding(item), item["osv"]["vulns"])
 
+    def test_mirrors_and_debian_records(self):
+        item = {"name": "libsoup", "version": "3.6.6", "tag": "3.6.6", "repo": "mirror", "where": []}
+        report = {"id": "GHSA-example", "aliases": ["CVE-2026-1234"]}
+        tracker = {
+            "libsoup3": {
+                "CVE-2026-1234": {"releases": {"stable": {"status": "open"}}},
+                "CVE-2026-1235": {"releases": {"stable": {"status": "resolved", "fixed_version": "1:3.6.5-3"}}},
+                "CVE-2026-1236": {"releases": {"stable": {"status": "resolved", "fixed_version": "3.6.6-2"}}},
+            },
+            "libsoup": {"CVE-2026-1237": {"releases": {"sid": {"status": "open"}}}},
+        }
+        with mock.patch.object(watch, "osv", return_value={"vulns": [report]}) as query:
+            watch.check_sources(item, tracker)
+        self.assertEqual(query.call_args_list, [mock.call("mirror", "3.6.6"),
+                                               mock.call("https://gitlab.gnome.org/GNOME/libsoup", "3.6.6")])
+        self.assertEqual([r["id"] for r in watch.outstanding(item)],
+                         ["GHSA-example", "CVE-2026-1236", "CVE-2026-1237"])
+        self.assertIn("2 Debian candidates", watch.report([item]))
+        self.assertFalse(watch.incomplete(item))
+
+    def test_history_never_attaches_an_old_report_to_a_pin(self):
+        item = {"name": "icu", "repo": "mirror", "version": "78.3", "tag": "release-78.3", "where": []}
+        with mock.patch.object(watch, "osv", side_effect=[{"vulns": []}, {"vulns": []}, {"history": True}]) as query:
+            watch.check_sources(item, {})
+        self.assertEqual(query.call_args_list, [mock.call("mirror", "release-78.3"),
+                                               mock.call("mirror", "release-78-3"), mock.call("mirror")])
+        self.assertFalse(watch.incomplete(item))
+        self.assertFalse(watch.outstanding(item))
+        with mock.patch.object(watch, "osv", return_value={"error": "unavailable"}):
+            watch.check_sources(item, {"icu": {"CVE-2026-1234": {"releases": {}}}})
+        self.assertTrue(watch.incomplete(item))
+        self.assertIn("incomplete check", watch.report([item]))
+
+    def test_missing_coverage_fails_the_watch_until_reviewed(self):
+        item = {"name": "example", "version": "1", "tag": "v1", "repo": "mirror", "where": [], "pins": ["pin"]}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(watch, "ROOT", directory), \
+                mock.patch.object(watch, "collect", return_value=[item]), mock.patch.object(watch, "newest", return_value=None), \
+                mock.patch.object(watch, "osv", side_effect=lambda repo, tag=None: {"vulns": []} if tag else {"history": False}), \
+                mock.patch.object(watch.urllib.request, "urlopen") as fetch, \
+                mock.patch.object(sys, "argv", ["watch", "--airos-ci", "."]), mock.patch("builtins.print"):
+            fetch.return_value.__enter__.return_value.read.return_value = b'{"another": {}}'
+            reviews = Path(directory) / "tools/security/library-reviews.json"
+            reviews.parent.mkdir(parents=True)
+            reviews.write_text("{}")
+            self.assertEqual(watch.main(), 1)
+            self.assertIn("not covered", watch.report([item]))
+            reviews.write_text(json.dumps({"example": {"tag": "v1", "pins": ["pin"], "files": {},
+                                                       "coverage": "https://example.org/review"}}))
+            self.assertEqual(watch.main(), 0)
+            self.assertIn("[review]", watch.report([item]))
+            item["pins"] = ["new"]
+            self.assertEqual(watch.main(), 1)
+
+    def test_patch_mentions_are_only_hints_until_reviewed(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(watch, "ROOT", directory):
+            path = "tools/android/cerbero-recipes/example/0001-fix.patch"
+            patch = Path(directory) / path
+            patch.parent.mkdir(parents=True)
+            patch.write_bytes(b"Fix CVE-2026-1234")
+            file = Path(directory) / "tools/security/library-reviews.json"
+            file.parent.mkdir()
+            file.write_text("{}")
+            report = {"id": "CVE-2026-1234", "content": "reviewed", "source": "Debian"}
+            item = {"name": "example", "tag": "v1", "pins": ["pin"], "osv": {"vulns": []},
+                    "debian": {"vulns": [report]}}
+            watch.apply_reviews([item])
+            self.assertEqual(watch.outstanding(item)[0]["patches"], [path])
+            file.write_text(json.dumps({"example": {"tag": "v1", "pins": ["pin"],
+                "files": {path: hashlib.sha256(patch.read_bytes()).hexdigest()},
+                "reports": {report["id"]: {"url": "https://example.org/fix", "content": "reviewed"}}}}))
+            watch.apply_reviews([item])
+            self.assertFalse(watch.outstanding(item))
+            patch.write_bytes(b"changed")
+            watch.apply_reviews([item])
+            self.assertEqual(watch.outstanding(item), [report])
+
     def test_one_issue_per_library_and_no_partial_closure(self):
         title = "Bundled library example: known vulnerabilities"
 
