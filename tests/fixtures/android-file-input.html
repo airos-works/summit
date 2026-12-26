@@ -1,0 +1,25 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Camera and file input</title>
+<style>
+body {padding: 20px; font: 18px sans-serif; color: #173d53; background: #eff6fc}
+a {display: block; padding-block: 2em}
+input {display: block; margin: 8px 0 16px; font-size: 18px}
+</style>
+<h2>Camera and file input</h2>
+<a href="android-file-input.html">Open this page in another tab</a>
+<label>Photo <input type=file accept="image/*" capture=environment></label>
+<label>Video <input type=file accept="video/*" capture=user></label>
+<label>Choose <input type=file accept="image/*,video/*"></label>
+<label>Document <input type=file accept="application/pdf"></label>
+<output></output>
+<script>
+for (const input of document.querySelectorAll("input")) {
+    for (const name of ["change", "cancel"]) {
+        input.addEventListener(name, () => {
+            const file = input.files[0];
+            document.querySelector("output").value += name + (file ? " " + file.name + " " + file.size : "") + "\n";
+        });
+    }
+}
+</script>

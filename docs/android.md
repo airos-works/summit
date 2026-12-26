@@ -156,6 +156,21 @@ of `gst-plugins-bad-1.0` (#811), so `build-deps.sh` and `check-hardening.py`
 stop a build whose MediaCodec plugin lacks it. They look for a text that only
 this patch has; when a later patch becomes necessary, change it in both.
 
+### Android page and media checks
+
+Run `ANDROID_SERIAL=emulator-5554 tools/android/test-page-input.py` on a
+disposable emulator with Summit installed, the screen unlocked and pull to
+reload enabled. It uses adb reverse and opens local pages. Use `--test pull`
+for the nine gesture cases or `--test call` for the loopback calls. The
+latter sends a canvas, checks the negotiated codec and frame counts with
+`getStats()`, and samples the decoded colour at six sizes per call (#811,
+#1028). No camera permission or signalling service is needed.
+
+For manual camera checks, serve `tests/fixtures/android-file-input.html`.
+Check direct photo and video capture, mixed media choices, a PDF field,
+permission refusal, cancellation, reuse and cleanup on closing the tab.
+The page reports each change or cancellation and the received file size.
+
 ### Buttons of Summit's own pages
 
 `ANDROID_SERIAL=emulator-5554 tools/android/test-own-pages.py APK` presses
@@ -414,6 +429,11 @@ profile format matches the compiler's.
   actions, then Manage Extensions) and Settings, and for Close Tab and Quit.
   Phones get it as a sheet from the bottom; wide windows get a panel under
   the toolbar's ⋮, next to its Share button.
+  Long pressing a link opens a draggable Material sheet with its text,
+  address and grouped actions. Panels follow the back gesture and keep
+  their state if it is cancelled. The header arrow goes back. At 840 dp
+  and above Settings keeps its list beside the detail pane, with separate
+  controls to close Settings and go back from the detail (#1050).
   **Find on Page** has a bar at the bottom, for the page it was opened on:
   another tab or the next page closes it and takes the highlights away.
   Escape closes it too, and Ctrl+F selects its text again (#1328).
@@ -2065,6 +2085,11 @@ Done:
       ahead of openh264 and libvpx) and decoders. androidmedia is patched
       (`tools/android/cerbero-recipes/gst-plugins-bad-1.0`): it looked an
       encoder's level up by its profile and gave no output caps.
+      Calls carry their colour space through the encoder and the received
+      RTP frame into the decoder caps (#1028). For explicit limited BT.709,
+      patch 0013 sets the standard on MediaCodec before Surface conversion.
+      The emulator's Goldfish Surface still uses the SD matrix. When that
+      decoder offers YUV buffers, GStreamer converts them instead.
       Its decoders get an even size: MediaCodec refuses others, and a VP9
       call that changed to 322 x 181 went blank for good (#836).
       A decoder without a GL display from WebKit, as in `decodeAudioData()`,
@@ -2629,6 +2654,14 @@ Measured on 30 November 2026:
   (47 latched a second). `SUMMIT_COMPOSITOR_TRACE=1` logs each composition
   (why, how long after the last frame was shown, paint and flush times),
   `SUMMIT_TRACE_FRAMES=1` when SurfaceFlinger latched each frame.
+  To measure a compositor animation (#1331), serve
+  `tests/fixtures/android-animation.html` and compare with `#animate` added.
+  Wait for startup jobs to finish. Animation frames with no pending page
+  work skip the two page callbacks unless the inspector or FPS counter is
+  active. The web process also skips performance reports below 1/16 of a
+  frame budget. The compositor still submits the paint and flushes the
+  native fence for the consumer. Frame completion and buffer release still
+  cross processes to pace the animation and protect buffers in use.
   A frame's "shown" message now goes to the web process from
   SurfaceFlinger's callback thread (the sender each frame's buffer carries,
   `summit-frame-done`), not after a hop to the UI main loop: 1 ms after the
