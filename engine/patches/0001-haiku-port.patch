@@ -290697,7 +290697,7 @@ index cb440dcb247303a30f6c3c29a46b5629b9318e34..fc8d136635b1cb52acb4ff90b00eb42b
          }
      }
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
-index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a13036dbee743 100644
+index 6f4a40bade22ad33c98253da38e0711e9641f4a1..89246074864edb024ff4d39191954ea650f4fac3 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
 @@ -25,6 +25,13 @@
@@ -291114,7 +291114,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
      auto enhancedSecurity = defaultEnhancedSecurity(*this, lockdownMode, protect(m_defaultPageGroup->preferences()));
      if (shouldPrewarmEnhancedSecurityProcessForSharedProcess(lockdownMode, enhancedSecurity))
          enhancedSecurity = EnhancedSecurity::EnabledPolicy;
-@@ -1712,6 +1951,10 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
+@@ -1712,10 +1951,17 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
      auto page = process->createWebPage(pageClient, WTF::move(pageConfiguration));
      Ref pagePreference = page->preferences();
  
@@ -291124,8 +291124,15 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
 +
      if (!m_remoteWorkerPreferences) {
          m_remoteWorkerPreferences = page->preferencesStore();
++#if !USE(SUMMIT)
++        // With Summit each session sends its own settings to its workers, above. These are the workers of every pool.
          for (Ref workerProcess : remoteWorkerProcesses())
-@@ -1743,6 +1986,186 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
+             workerProcess->updateRemoteWorkerPreferencesStore(*m_remoteWorkerPreferences);
++#endif
+     }
+     m_userContentControllerForRemoteWorkers = userContentController.ptr();
+ 
+@@ -1743,6 +1989,186 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
      return page;
  }
  
@@ -291312,7 +291319,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
  void WebProcessPool::updateRemoteWorkerUserAgent(const String& userAgent)
  {
      if (m_remoteWorkerUserAgent == userAgent)
-@@ -1810,7 +2233,14 @@ bool WebProcessPool::hasPagesUsingWebsiteDataStore(WebsiteDataStore& dataStore)
+@@ -1810,7 +2236,14 @@ bool WebProcessPool::hasPagesUsingWebsiteDataStore(WebsiteDataStore& dataStore)
  
  Ref<DownloadProxy> WebProcessPool::download(WebsiteDataStore& dataStore, WebPageProxy* initiatingPage, const ResourceRequest& request, const std::optional<FrameInfoData>& frameInfo, const String& suggestedFilename)
  {
@@ -291327,7 +291334,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
      dataStore.download(downloadProxy, suggestedFilename);
      return downloadProxy;
  }
-@@ -2547,7 +2977,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
+@@ -2547,7 +2980,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
      if (unsigned limit = m_configuration->prewarmedProcessCountLimitForTesting())
          return limit;
  
@@ -291343,7 +291350,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
  }
  
  void WebProcessPool::processForNavigation(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& sourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, LoadedWebArchive loadedWebArchive, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler)
-@@ -2702,6 +3140,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
+@@ -2702,6 +3143,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
      });
  }
  
@@ -291445,7 +291452,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
  std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebProcessPool::processForNavigationInternal(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& pageSourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite)
  {
      const Ref dataStore = WTF::move(dataStoreMoveIn);
-@@ -2796,7 +3329,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2796,7 +3332,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
      }
  
      bool isProcessInUseBySingleFrame = !siteIsolationEnabled || (sourceProcess->frameProcessCount() == 1 && frame.frameProcess().frameCount() <= 1);
@@ -291466,7 +291473,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
          tryPrewarmWithDomainInformation(sourceProcess, targetSite.domain());
          return { WTF::move(sourceProcess), nullptr, "Process has not yet committed any provisional loads"_s };
      }
-@@ -2922,6 +3468,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2922,6 +3471,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          return { WTF::move(sourceProcess), nullptr, "Navigation within the same non-HTTP(s) protocol"_s };
  
      bool sourceURLIsInvalid = !sourceURL.isValid() || sourceURL.isEmpty();
@@ -291484,7 +291491,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a1303
      if (!siteIsolationEnabled && (sourceURLIsInvalid || !targetURL.isValid() || targetSite.domain().matches(sourceURL)))
          return { WTF::move(sourceProcess), nullptr, "Navigation is same-site"_s };
  
-@@ -2968,6 +3525,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2968,6 +3528,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          }
      }
  
