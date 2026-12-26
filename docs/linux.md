@@ -1862,7 +1862,7 @@ checked are in [browser-ui.md](browser-ui.md) "Compact Mode and Focus Mode".
 Added 18 December 2026. As air/OS's ([first-run.md](first-run.md)): over
 the first window of a new profile, GNOME an `AdwDialog` with an
 `AdwNavigationView`, KDE a `QWizard`. Welcome (Use Recommended Settings,
-or Customise…), Summit's own connections, search engine, protection level,
+or Customize…), Summit's own connections, search engine, protection level,
 and importing, passwords and the default browser. The first time it cannot
 be closed; if its window goes, the next window shows it. Run Setup
 Again… (GNOME: More Tools, KDE: Help) shows it again with the profile's current
@@ -1875,13 +1875,13 @@ list, link-rule and update checks that waited.
 Checked 18 December 2026 in the test container, new profiles without the MCP
 server: the setup came over the first window on both shells and could not be
 closed; Use Recommended Settings changed exactly one thing in
-`profile.json`, `setupDone` false to true (GNOME and KDE). Customise on
+`profile.json`, `setupDone` false to true (GNOME and KDE). Customize on
 GNOME (two connections off, Bing, Strict, Bitwarden) saved
 `services.off` ["feeds", "translation-models"], `searchEngine` bing,
 `contentBlocking` aggressive, `savePasswords` false and opened Bitwarden's
 store page. Run Setup Again showed Keep Current Settings. KDE's wizard pages
 scroll (a wizard is as tall as its tallest page, and under cage the window
-kept its first size, cutting off the buttons); Customise on KDE (19
+kept its first size, cutting off the buttons); Customize on KDE (19
 December: Summit updates and Feeds off, Bing, Strict, do not save passwords)
 saved `services.off` ["feeds", "updates"], `searchEngine` bing,
 `contentBlocking` aggressive and `savePasswords` false.

@@ -220,7 +220,7 @@ void OwnHistoryChanged(AdwSwitchRow* row, GParamSpec*, gpointer)
         return;
     }
     auto* dialog = adw_alert_dialog_new(("Turn off own history for “" + container->name + "”?").c_str(), text.c_str());
-    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete", "merge", "_Add to Shared History", nullptr);
+    adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", "_Cancel", "delete", "_Delete History", "merge", "_Add to Shared History", nullptr);
     adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "delete", ADW_RESPONSE_DESTRUCTIVE);
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
     adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");

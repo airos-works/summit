@@ -1,7 +1,7 @@
 // Summit for KDE: first-run setup (#647, core/FirstRun.h,
 // docs/first-run.md), as air/OS's FirstRunWindow: a QWizard over the first
 // window of a new profile (and Run Setup Again): welcome (Use
-// Recommended Settings, or Customise), Summit's own connections, the search
+// Recommended Settings, or Customize), Summit's own connections, the search
 // engine, the protection level, and importing, passwords and the default
 // browser. Browser::finishFirstRun applies it.
 #include "BrowserWindow.h"
@@ -71,10 +71,10 @@ public:
         connect(this, &QWizard::customButtonClicked, this, [this](int) { finish(true); });
         connect(this, &QWizard::currentIdChanged, this, [this](int id) {
             button(QWizard::CustomButton1)->setVisible(id == 0);
-            setButtonText(QWizard::NextButton, id == 0 ? QStringLiteral("Customise…") : QStringLiteral("Next"));
+            setButtonText(QWizard::NextButton, id == 0 ? QStringLiteral("Customize…") : QStringLiteral("Next"));
         });
         connect(this, &QWizard::accepted, this, [this] { finish(false); });
-        setButtonText(QWizard::NextButton, QStringLiteral("Customise…"));
+        setButtonText(QWizard::NextButton, QStringLiteral("Customize…"));
         resize(600, 520);
     }
 
@@ -148,10 +148,10 @@ private:
         welcomeLayout->addWidget(Text(welcome, "Summit is set up to protect your privacy: it blocks trackers and ads from other sites, "
             "adds noise to fingerprinting and searches with DuckDuckGo. It makes a few connections of its own (updates, filter lists, "
             "safety lists); none is made before you choose here."));
-        welcomeLayout->addWidget(Text(welcome, m_first ? "Use Recommended Settings keeps exactly these defaults. Customise lets you "
+        welcomeLayout->addWidget(Text(welcome, m_first ? "Use Recommended Settings keeps exactly these defaults. Customize lets you "
             "choose the connections, the search engine, the protection level, importing, passwords and the default browser. You can "
             "change everything later in Settings, or with Help › Run Setup Again."
-            : "Keep Current Settings leaves everything as it is. Customise shows your current choices for the connections, the "
+            : "Keep Current Settings leaves everything as it is. Customize shows your current choices for the connections, the "
             "search engine, the protection level, passwords and the default browser, to change them."));
         welcomeLayout->addStretch();
         addPage(welcome);

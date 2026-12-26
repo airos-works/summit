@@ -1,7 +1,7 @@
 // Summit for GNOME: first-run setup (#647, core/FirstRun.h,
 // docs/first-run.md), as air/OS's FirstRunWindow: a dialog over the first
 // window of a new profile (and Run Setup Again), an AdwNavigationView
-// of pages: welcome (Use Recommended Settings, or Customise), Summit's own
+// of pages: welcome (Use Recommended Settings, or Customize), Summit's own
 // connections, the search engine, the protection level, and importing,
 // passwords and the default browser. Browser::finishFirstRun applies it.
 #include "BrowserWindow.h"
@@ -184,26 +184,26 @@ void ShowFirstRun(GtkWindow* parent, summit::desktop::Window* window, bool first
     gtk_box_append(GTK_BOX(welcome), Text("Summit is set up to protect your privacy: it blocks trackers and ads from other sites, adds "
         "noise to fingerprinting and searches with DuckDuckGo. It makes a few connections of its own (updates, filter lists, safety "
         "lists); none is made before you choose here."));
-    gtk_box_append(GTK_BOX(welcome), Text(first ? "Use Recommended Settings keeps exactly these defaults. Customise lets you choose "
+    gtk_box_append(GTK_BOX(welcome), Text(first ? "Use Recommended Settings keeps exactly these defaults. Customize lets you choose "
         "the connections, the search engine, the protection level, importing, passwords and the default browser. You can change "
         "everything later in Preferences, or with Run Setup Again in the menu under Help."
-        : "Keep Current Settings leaves everything as it is. Customise shows your current choices for the connections, the "
+        : "Keep Current Settings leaves everything as it is. Customize shows your current choices for the connections, the "
         "search engine, the protection level, passwords and the default browser, to change them.", true));
     auto* spacer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_set_vexpand(spacer, TRUE);
     gtk_box_append(GTK_BOX(welcome), spacer);
     auto* buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_halign(buttons, GTK_ALIGN_END);
-    auto* customise = gtk_button_new_with_label("Customise…");
+    auto* customize = gtk_button_new_with_label("Customize…");
     // Again: the profile's current choices on every page, kept as they are.
     auto* recommended = gtk_button_new_with_label(first ? "Use Recommended Settings" : "Keep Current Settings");
     gtk_widget_add_css_class(recommended, "suggested-action");
-    g_signal_connect(customise, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
+    g_signal_connect(customize, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) {
         auto* setup = static_cast<Setup*>(data);
         adw_navigation_view_push(setup->navigation, setup->pages.front());
     }), setup);
     g_signal_connect(recommended, "clicked", G_CALLBACK(+[](GtkButton*, gpointer data) { Finish(static_cast<Setup*>(data), true); }), setup);
-    gtk_box_append(GTK_BOX(buttons), customise);
+    gtk_box_append(GTK_BOX(buttons), customize);
     gtk_box_append(GTK_BOX(buttons), recommended);
     gtk_box_append(GTK_BOX(welcome), buttons);
     auto* welcomeToolbar = adw_toolbar_view_new();

@@ -1,6 +1,6 @@
 #pragma once
 // First-run setup (#647, core/FirstRun.h, docs/first-run.md): a sheet over
-// a browser window. Use Recommended Settings, or Customise in four steps
+// a browser window. Use Recommended Settings, or Customize in four steps
 // (Summit's own connections, search engine, protection, then importing,
 // passwords and the default browser). The choices go to the application
 // as kFirstRunDone; nothing is changed before that.

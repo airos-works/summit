@@ -16,7 +16,7 @@
 
 namespace summit {
 namespace {
-constexpr uint32 kRecommended = 'frrc', kCustomise = 'frcu', kNext = 'frnx', kBackStep = 'frbk', kMasterToggled = 'frms',
+constexpr uint32 kRecommended = 'frrc', kCustomize = 'frcu', kNext = 'frnx', kBackStep = 'frbk', kMasterToggled = 'frms',
     kImport = 'frim';
 
 BStringView* MakeTitle(const char* text)
@@ -65,10 +65,10 @@ FirstRunWindow::FirstRunWindow(BWindow* parent, BMessenger application, BMesseng
                               "(updates, filter lists, safety lists); none is made before you choose here."
                             : "Review Summit's own connections, the search engine, the protection level, passwords and the "
                               "default browser. Your current settings are chosen on every page."))
-        .Add(MakeText(first ? "Use recommended settings keeps exactly these defaults. Customise lets you choose the connections, "
+        .Add(MakeText(first ? "Use recommended settings keeps exactly these defaults. Customize lets you choose the connections, "
                               "the search engine, the protection level, importing, passwords and the default browser. You can "
                               "change everything later in Settings, or with File › Run setup again."
-                            : "Keep current settings changes nothing. Customise goes through the pages.", true))
+                            : "Keep current settings changes nothing. Customize goes through the pages.", true))
         .AddGlue();
     fCards->AddView(welcome);
 
@@ -153,7 +153,7 @@ FirstRunWindow::FirstRunWindow(BWindow* parent, BMessenger application, BMesseng
     fCards->AddView(rest);
 
     fBack = new BButton("first-run-back", "Back", new BMessage(kBackStep));
-    fSecondary = new BButton("first-run-customise", "Customise…", new BMessage(kCustomise));
+    fSecondary = new BButton("first-run-customize", "Customize…", new BMessage(kCustomize));
     fPrimary = new BButton("first-run-recommended", "Use recommended settings", new BMessage(kRecommended));
     fStep = new BStringView("first-run-step", "");
     BLayoutBuilder::Group<>(this, B_VERTICAL, 12)
@@ -186,8 +186,8 @@ void FirstRunWindow::ShowPage(int32 page)
     if (page == 0) {
         if (!fBack->IsHidden(fBack)) fBack->Hide();
         if (fSecondary->IsHidden(fSecondary)) fSecondary->Show();
-        fSecondary->SetLabel("Customise…");
-        fSecondary->SetMessage(new BMessage(kCustomise));
+        fSecondary->SetLabel("Customize…");
+        fSecondary->SetMessage(new BMessage(kCustomize));
         fPrimary->SetLabel(fFirst ? "Use recommended settings" : "Keep current settings");
         fPrimary->SetMessage(new BMessage(kRecommended));
         fStep->SetText("");
@@ -250,7 +250,7 @@ void FirstRunWindow::MessageReceived(BMessage* message)
 {
     switch (message->what) {
     case kRecommended: Finish(true); return;
-    case kCustomise: ShowPage(1); return;
+    case kCustomize: ShowPage(1); return;
     case kBackStep: ShowPage(std::max<int32>(0, fPage - 1)); return;
     case kNext:
         if (fPage + 1 < fCards->CountItems()) ShowPage(fPage + 1);

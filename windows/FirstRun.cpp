@@ -48,7 +48,7 @@ public:
     bool importing = false;
 
 private:
-    enum { Title = 10, Intro, More, Customise, Lead, Master, Details, Import, Default, Step, BackButton, Connection = 100, Engine = 200, EngineText = 300, Level = 400, LevelText = 450, Manager = 500 };
+    enum { Title = 10, Intro, More, Customize, Lead, Master, Details, Import, Default, Step, BackButton, Connection = 100, Engine = 200, EngineText = 300, Level = 400, LevelText = 450, Manager = 500 };
     enum Page { Welcome, Connections, Search, Protection, Rest, Pages };
 
     HWND on(Page page, HWND control)
@@ -76,9 +76,9 @@ private:
                 + std::wstring(kFingerprintingProtection ? L", adds noise to fingerprinting" : L"") + L" and searches with DuckDuckGo. "
                 L"It makes a few connections of its own (updates, filter lists, safety lists)" + std::wstring(first ? L"; none is made before you choose here." : L"."), SS_NOPREFIX, Intro));
             on(Welcome, add(L"STATIC", first
-                ? L"Use recommended settings keeps exactly these defaults. Customise lets you choose the connections, the search engine, the protection level, importing, passwords and the default browser. "
+                ? L"Use recommended settings keeps exactly these defaults. Customize lets you choose the connections, the search engine, the protection level, importing, passwords and the default browser. "
                   L"You can change everything later in Settings, or with Run setup again there."
-                : L"Keep current settings leaves everything as it is. Customise shows your current choices for the connections, the search engine, the protection level, passwords and the default browser, to change them.", SS_NOPREFIX, More));
+                : L"Keep current settings leaves everything as it is. Customize shows your current choices for the connections, the search engine, the protection level, passwords and the default browser, to change them.", SS_NOPREFIX, More));
         }
         lead(Connections, L"Summit’s own connections", L"Requests Summit makes by itself, not for a page you open.");
         Button_SetCheck(on(Connections, add(L"BUTTON", L"&Let Summit make its own connections", WS_TABSTOP | BS_AUTOCHECKBOX, Master)), choices.ownConnections);
@@ -105,7 +105,7 @@ private:
             Button_SetCheck(on(Rest, add(L"BUTTON", already ? L"Summit is the default browser" : L"&Make Summit the default browser (opens Windows’ settings)",
                 WS_TABSTOP | WS_GROUP | BS_AUTOCHECKBOX | (already ? WS_DISABLED : 0), Default)), already);
             add(L"STATIC", L"", SS_NOPREFIX, Step);
-            add(L"BUTTON", L"&Customise…", WS_TABSTOP, Customise);
+            add(L"BUTTON", L"&Customize…", WS_TABSTOP, Customize);
             add(L"BUTTON", L"&Back", WS_TABSTOP, BackButton);
         }
         add(L"BUTTON", L"", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
@@ -131,7 +131,7 @@ private:
         const bool welcome = now == Welcome;
         SetWindowTextW(item(IDOK), welcome ? kind == Kind::First ? L"&Use recommended settings" : L"&Keep current settings" : kind == Kind::Connections ? L"&Save" : now == Rest ? L"&Done" : L"&Next");
         if (kind != Kind::Connections) {
-            ShowWindow(item(Customise), welcome ? SW_SHOWNA : SW_HIDE);
+            ShowWindow(item(Customize), welcome ? SW_SHOWNA : SW_HIDE);
             ShowWindow(item(BackButton), welcome ? SW_HIDE : SW_SHOWNA);
             SetWindowTextW(item(Step), welcome ? L"" : (L"Step " + std::to_wstring(now) + L" of " + std::to_wstring(Pages - 1)).c_str());
         }
@@ -196,7 +196,7 @@ private:
         if (kind != Kind::First) put(IDCANCEL);
         put(IDOK);
         put(BackButton);
-        put(Customise);
+        put(Customize);
         if (item(Step)) place(Step, margin, bottom + px(6), std::max(0, right - margin), px(20));
     }
 
@@ -210,7 +210,7 @@ private:
         }
         if (code != BN_CLICKED) return;
         if (id == Master) switched();
-        else if (id == Customise) enter(Connections);
+        else if (id == Customize) enter(Connections);
         else if (id == BackButton) enter(Page(page - 1));
         else if (id == IDOK) {
             if (page == Welcome) keep = true;

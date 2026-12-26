@@ -372,7 +372,7 @@ QWidget* containersPage(QWidget* parent)
                 box.setInformativeText(qt(text));
                 box.setTextFormat(Qt::PlainText);
                 auto* add = box.addButton(QStringLiteral("Add to Shared History"), QMessageBox::AcceptRole);
-                auto* drop = box.addButton(QStringLiteral("Delete"), QMessageBox::DestructiveRole);
+                auto* drop = box.addButton(QStringLiteral("Delete History"), QMessageBox::DestructiveRole);
                 auto* cancel = box.addButton(QMessageBox::Cancel);
                 box.setDefaultButton(cancel);
                 box.setEscapeButton(cancel);

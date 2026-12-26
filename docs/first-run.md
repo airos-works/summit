@@ -10,7 +10,7 @@ finished, Summit makes none of them.
 - **Welcome.** What the defaults are (trackers and ads from other sites
   blocked, fingerprinting noise (not on Windows yet, #949), DuckDuckGo search, a few connections of
   Summit's own, none made yet) and two buttons: **Use Recommended Settings**
-  keeps exactly today's defaults and closes the sheet; **Customise…** goes
+  keeps exactly today's defaults and closes the sheet; **Customize…** goes
   through four pages with **Back** and **Next**, and **Done** on the last.
 - **Summit's own connections.** "Summit may make its own connections" (the
   master switch) and one checkbox per switchable connection (updates,
@@ -72,8 +72,8 @@ Settings**.
 - Linux ([linux.md](linux.md) "First-run setup"): GNOME an `AdwDialog`
   with an `AdwNavigationView`, KDE a `QWizard`, applied by
   `Browser::finishFirstRun` (`linux/common/Setup.cpp`). Checked: on both,
-  Use Recommended Settings changes only `setupDone`; GNOME's Customise
+  Use Recommended Settings changes only `setupDone`; GNOME's Customize
   pages.
 - Tests: `tests/FirstRunTests.cpp` (new and older profiles, Use Recommended
-  Settings changes only `setupDone` in the saved JSON, customised choices
+  Settings changes only `setupDone` in the saved JSON, customized choices
   land and survive a reload, the hold, the skip reasons).
