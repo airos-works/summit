@@ -84,7 +84,14 @@ def check_manifest(apk, play_bundle=None):
                     yield f"Play bundle contains a side-load installer declaration in {name}"
 
 
+def ffmpeg_library(name):
+    # Keep the inventory in library-watch.py in step with packaged code (#1339).
+    return re.fullmatch(r"lib(?:gstlibav|avcodec|avdevice|avfilter|avformat|avutil|postproc|swresample|swscale)(?:[-.]\d+)*\.so", name)
+
+
 def check_library(path, arm64, shipped):
+    if ffmpeg_library(path.name):
+        yield "unexpected FFmpeg library, check the Android dependency inventory"
     info = subprocess.check_output(["readelf", "-Wldn", path], text=True)
     if path.name == ENGINE and "[libZ.so]" not in info:
         yield "engine does not use the bundled zlib"

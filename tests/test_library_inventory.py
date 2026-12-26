@@ -45,6 +45,24 @@ class LibraryInventoryTests(unittest.TestCase):
             self.assertEqual(result.stdout.count("not checked (offline)"), len(items))
             self.assertNotIn("none known", result.stdout)
 
+    def test_android_ffmpeg_recipe_is_not_a_build_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "forks").mkdir()
+            (root / "forks/forks.json").write_text('{"components":[{"name":"ffmpeg"}]}')
+            (root / "forks/forks.lock.json").write_text('{"ffmpeg":{"base":"n6.1.6"}}')
+            (root / "recipes").mkdir()
+            (root / "recipes/ffmpeg.recipe").write_text("version = '7.1'\n")
+            versions = [row["tag"] for row in watch.collect(root, root) if row["name"] == "ffmpeg"]
+            self.assertNotIn("n7.1", versions)
+            self.assertIn("n6.1.6", versions)
+            self.assertIn("n" + json.loads((WATCH.parents[2] / "engine/ffmpeg-headers.lock.json").read_text())["version"], versions)
+        for dependency in ("ffmpeg", "gst-libav-1.0", "gst-android-1.0"):
+            self.assertTrue(watch.android_ffmpeg("summit_cerbero build " + dependency, "", []))
+        self.assertTrue(watch.android_ffmpeg("", 'GST_PLUGINS = ["libav"]', []))
+        self.assertTrue(watch.android_ffmpeg("", "", ["deps = ['ffmpeg']"]))
+        self.assertFalse(watch.android_ffmpeg("summit_cerbero build libavif", "", []))
+
     def test_openssl4_pin_covers_tarball_and_patches(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

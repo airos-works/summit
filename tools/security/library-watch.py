@@ -115,6 +115,14 @@ def openssl4_pin(airos_ci, script):
         return None
 
 
+def android_ffmpeg(build, staging, recipes):
+    # Cerbero also has recipes for other clients. Its Android meta-package
+    # pulls in gst-libav, but Summit selects its own GStreamer plugins (#1339).
+    dependency = re.compile(r"\b(?:ffmpeg|gst-libav-1\.0|gst-android-1\.0)\b")
+    return bool(dependency.search(build) or re.search(r"""["']libav["']""", staging)
+                or any(dependency.search(recipe) for recipe in recipes))
+
+
 def collect(airos_ci, cerbero):
     """[{name, version, tag, repo, where}]"""
     libraries = {}
@@ -192,8 +200,12 @@ def collect(airos_ci, cerbero):
         with open(os.path.join(android, "build-deps.sh")) as build, \
                 open(os.path.join(android, "cerbero-recipes/gst-plugins-bad-1.0.recipe")) as gst:
             disabled = any(line.lstrip().startswith("self.disable_plugin('openjpeg',") for line in gst)
-            if "openjpeg" not in build.read() and disabled:
+            inputs = build.read()
+            if "openjpeg" not in inputs and disabled:
                 skip.add("openjpeg.recipe")
+        if not android_ffmpeg(inputs, (Path(android) / "stage-engine.py").read_text(),
+                              (Path(path).read_text() for path in recipes)):
+            skip.add("ffmpeg.recipe")
         recipes += [path for path in glob.glob(os.path.join(cerbero, "recipes/*.recipe")) if os.path.basename(path) not in skip]
     for path in recipes:
         name = os.path.basename(path)[: -len(".recipe")]

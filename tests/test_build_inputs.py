@@ -1,6 +1,7 @@
 """Offline checks for the sources shared by Summit release jobs (#482)."""
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -28,6 +29,14 @@ class BuildInputs(unittest.TestCase):
                 self.assertNotIn("github.com/airos-works/airos-ci.git", source)
                 if path.stem in ("android", "linux", "windows", "library-watch"):
                     self.assertRegex(source, r"repository: airos-works/airos-ci\s+ref: " + revision + r"\b")
+
+    def test_android_ffmpeg_packaging(self):
+        check = runpy.run_path(ANDROID / "check-hardening.py")["ffmpeg_library"]
+        for name in ("libgstlibav.so", "libavcodec.so", "libavformat-61.so", "libavutil.so"):
+            self.assertTrue(check(name), name)
+        self.assertFalse(check("libavif.so"))
+        self.assertFalse(check("libgstandroidmedia.so"))
+        self.assertNotIn("libav", runpy.run_path(ANDROID / "stage-engine.py")["GST_PLUGINS"])
 
     def test_cerbero_revision(self):
         self.assertRegex((ANDROID / "build-deps.sh").read_text(), r"(?m)^CERBERO_REV=" + SHA + "$")

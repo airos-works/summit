@@ -68,7 +68,7 @@ GST_PLUGINS = [
     # hardware codecs, GL and audio output
     "androidmedia", "opengl", "opensles",
     # software fallbacks
-    "dav1d", "vpx", "opus", "vorbis", "libav",
+    "dav1d", "vpx", "opus", "vorbis",
     "opusparse",  # Media Source takes Opus only with its parser (#1146).
     # MediaRecorder (#807): uritranscodebin, encodebin2, and AAC for mp4
     "transcode", "encoding", "voaacenc",
