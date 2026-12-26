@@ -408,6 +408,9 @@ profile format matches the compiler's.
   actions, then Manage Extensions) and Settings, and for Close Tab and Quit.
   Phones get it as a sheet from the bottom; wide windows get a panel under
   the toolbar's ⋮, next to its Share button.
+  **Find on Page** has a bar at the bottom, for the page it was opened on:
+  another tab or the next page closes it and takes the highlights away.
+  Escape closes it too, and Ctrl+F selects its text again (#1328).
   Windows 600 dp and wider (tablets, unfolded foldables, desktop mode) get one
   toolbar with a row of tabs under it by default. **Settings › Tabs and appearance ›
   Vertical tabs** puts the tabs beside the page at these widths, laid out as

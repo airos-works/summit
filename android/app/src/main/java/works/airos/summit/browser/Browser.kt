@@ -1018,6 +1018,7 @@ class Browser private constructor(private val appContext: Context) {
       tab.lastUsed = now
       tab.selectionOrder = ++selectionOrder
       savedDetails.dismiss()
+      endFind()
       selected = tab
       showingPrivate = tab.private
       sessionChanged(tab)
@@ -1741,6 +1742,7 @@ class Browser private constructor(private val appContext: Context) {
         offTheRecord.navigationStarted(tab, url)
         tab.awaitingResponse = url.startsWith("https://")
         if (tab === visibleTab) savedDetails.pageStarted()
+        if (tab === selected) endFind()
         works.airos.summit.core.SignIns.cancel(page.engineHandle)
         if (pickingElement === tab) pickingElement = null
         if (tab === selected) showToolbars()
@@ -2616,7 +2618,10 @@ class Browser private constructor(private val appContext: Context) {
 
   var pickingElement by mutableStateOf<Tab?>(null)
 
-  /** The find bar: null when closed, else the matches of [findText] ("" until typed). */
+  /**
+   * The find bar: null when closed, else how many matches the page has. It is of the page it was opened on: another tab
+   * or the next page closes it, as in Chrome.
+   */
   var findMatches by mutableStateOf<Int?>(null)
     private set
   var findMore by mutableStateOf(false)
@@ -2625,7 +2630,13 @@ class Browser private constructor(private val appContext: Context) {
   var findIndex by mutableStateOf(-1)
     private set
 
+  /** Counts the times the bar was asked for: while it is open, its text is selected again. */
+  var findRequests by mutableStateOf(0)
+    private set
+
   fun startFind() {
+    findRequests++
+    if (findMatches != null) return
     findMatches = 0
     findMore = false
     findIndex = -1
@@ -2651,6 +2662,7 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   fun endFind() {
+    if (findMatches == null) return
     selected?.page?.clearMatches()
     findMatches = null
   }

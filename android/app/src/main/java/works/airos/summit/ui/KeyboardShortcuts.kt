@@ -42,7 +42,7 @@ object KeyboardShortcuts {
     add(Shortcut("Go to the address", KeyEvent.KEYCODE_F6, 0) { b -> focusAddress(b) })
     add(Shortcut("Find on page", KeyEvent.KEYCODE_F, CTRL, pageFirst = true) { b ->
       b.showPageRequests++
-      if (b.findMatches == null) b.startFind()
+      b.startFind()
     })
     add(Shortcut("Find next", KeyEvent.KEYCODE_G, CTRL, pageFirst = true) { b -> if (b.findMatches != null) b.findNext(true) })
     add(Shortcut("Find previous", KeyEvent.KEYCODE_G, CTRL or SHIFT, pageFirst = true) { b -> if (b.findMatches != null) b.findNext(false) })

@@ -1568,17 +1568,22 @@ private fun ExtensionMenuItems(items: List<works.airos.summit.extensions.Extensi
 /** Find on Page: the text, how many matches, previous/next and Done (in place of the bottom bar). */
 @Composable
 private fun FindBar(browser: Browser) {
-  var text by remember { mutableStateOf("") }
+  var value by remember { mutableStateOf(TextFieldValue("")) }
+  val text = value.text
   val requester = remember { FocusRequester() }
-  LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
+  LaunchedEffect(browser.findRequests) {
+    value = value.copy(selection = TextRange(0, value.text.length))
+    runCatching { requester.requestFocus() }
+  }
   Column {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       BasicTextField(
-        value = text,
+        value = value,
         onValueChange = {
-          text = it
-          browser.find(it)
+          val changed = it.text != value.text
+          value = it
+          if (changed) browser.find(it.text)
         },
         singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -1587,7 +1592,13 @@ private fun FindBar(browser: Browser) {
         keyboardActions = KeyboardActions(onSearch = { browser.findNext(true) }),
         modifier = Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
           .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 14.dp, vertical = 9.dp)
-          .focusRequester(requester),
+          .focusRequester(requester).onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            if (key.action != android.view.KeyEvent.ACTION_DOWN || key.keyCode != android.view.KeyEvent.KEYCODE_ESCAPE) return@onPreviewKeyEvent false
+            browser.endFind()
+            browser.focusPage()
+            true
+          },
       )
       val matches = browser.findMatches ?: 0
       Text(
