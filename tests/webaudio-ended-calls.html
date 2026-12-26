@@ -1,0 +1,93 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Web Audio after repeated calls</title>
+<!-- #1225. Serve on localhost. Watch the web process's thread count after
+     each call. It should settle without having to close the audio context. -->
+<style>button, pre { font: 18px sans-serif } button { width: 90%; padding: 14px }</style>
+<button id="start">11 loopback calls</button>
+<pre id="results"></pre>
+<script>
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const button = document.getElementById('start');
+const results = document.getElementById('results');
+function report(text) {
+    results.textContent = text + '\n' + results.textContent;
+    document.title = text;
+}
+
+async function call(context) {
+    const tone = context.createOscillator();
+    const send = context.createMediaStreamDestination();
+    const sender = new RTCPeerConnection();
+    const receiver = new RTCPeerConnection();
+    let input, remote;
+    try {
+        tone.connect(send);
+        tone.start();
+        const incoming = new Promise(resolve => receiver.ontrack = event => resolve(event.streams[0]));
+        for (const [from, to] of [[sender, receiver], [receiver, sender]]) {
+            from.onicecandidate = event => {
+                if (event.candidate)
+                    to.addIceCandidate(event.candidate).catch(error => report(error.name));
+            };
+        }
+        sender.addTrack(send.stream.getAudioTracks()[0], send.stream);
+        await sender.setLocalDescription(await sender.createOffer());
+        await receiver.setRemoteDescription(sender.localDescription);
+        await receiver.setLocalDescription(await receiver.createAnswer());
+        await sender.setRemoteDescription(receiver.localDescription);
+        remote = await Promise.race([incoming, wait(6000)]);
+        if (!remote) throw Error('No remote stream');
+
+        input = context.createMediaStreamSource(remote);
+        const analyser = context.createAnalyser();
+        const mute = context.createGain();
+        mute.gain.value = 0;
+        input.connect(analyser).connect(mute).connect(context.destination);
+        const data = new Float32Array(analyser.fftSize);
+        for (let i = 0; i < 50; ++i) {
+            await wait(100);
+            analyser.getFloatTimeDomainData(data);
+            if (data.some(sample => Math.abs(sample) > 0.001)) {
+                analyser.disconnect();
+                mute.disconnect();
+                return;
+            }
+        }
+        throw Error('No sound, connection ' + sender.connectionState);
+    } finally {
+        tone.stop();
+        for (const track of send.stream.getTracks()) track.stop();
+        if (remote) for (const track of remote.getTracks()) track.stop();
+        sender.close();
+        receiver.close();
+        input?.disconnect();
+        tone.disconnect();
+    }
+}
+
+button.onclick = async () => {
+    button.disabled = true;
+    results.textContent = '';
+    const context = new AudioContext();
+    try {
+        await context.resume();
+        report('Context ' + context.state);
+        for (let i = 1; i <= 11; ++i) {
+            await call(context);
+            await wait(850);
+            report('Call ' + i + ' ended with sound');
+            await wait(850);
+        }
+        report('All calls ended, context ' + context.state);
+        await wait(10000);
+    } catch (error) {
+        report(String(error));
+    } finally {
+        await context.close();
+        report('Context closed');
+        button.disabled = false;
+    }
+};
+</script>
