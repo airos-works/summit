@@ -308025,10 +308025,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..2387f56915d2b141a3adadf33209051123a039fa
+index 0000000000000000000000000000000000000000..ca71832de7fd070ba4750d819b4eab8fd8c3e6c4
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4882 @@
+@@ -0,0 +1,4887 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -308721,7 +308721,12 @@ index 0000000000000000000000000000000000000000..2387f56915d2b141a3adadf332090511
 +                return equalIgnoringASCIICase(rejected.host, failed.host());
 +            });
 +        };
-+        if (URL failed { load.errorURL.impl() }; provisional && state->context && failed.protocolIs("https"_s)
++        // An address that was https already is not an upgrade either: its page
++        // says what went wrong (#1017). The navigation has the address as it
++        // was asked for or redirected to, before the upgrade.
++        bool upgraded = request && (request->wasSchemeOptimisticallyUpgraded()
++            || (request->url().protocolIs("http"_s) && equalIgnoringASCIICase(request->url().host(), URL { load.errorURL.impl() }.host())));
++        if (URL failed { load.errorURL.impl() }; provisional && upgraded && state->context && failed.protocolIs("https"_s)
 +            && error.errorRecoveryMethod() == ResourceError::ErrorRecoveryMethod::HTTPFallback && !isLocalNetworkHostHaiku(failed)
 +            && !askedAboutCertificate(failed)) {
 +            auto host = failed.host().toString();
