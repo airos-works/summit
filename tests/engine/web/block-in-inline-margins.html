@@ -1,0 +1,35 @@
+<!doctype html>
+<title>Collapsing margins after a partial inline layout</title>
+<style>ul:empty { border-top: 3px solid } .large { font-size: 26px } .edge { border-top: 2px solid } p { margin: 0 }</style>
+<div id="container"><span><div><span id="target"><ul></ul></span></div></span><span>three</span></div><p>after</p>
+<script>
+function positions() {
+    return [container.lastElementChild.offsetTop, container.nextElementSibling.offsetTop, container.offsetHeight].join();
+}
+function check(change, mustMove) {
+    let previous = positions();
+    for (const name of [change, ""]) {
+        target.className = name;
+        const partial = positions();
+        container.style.display = "none";
+        void container.offsetHeight;
+        container.style.display = "";
+        const full = positions();
+        if (partial !== full || (mustMove && full === previous))
+            throw new Error("Before " + previous + ", partial " + partial + ", full " + full);
+        previous = full;
+    }
+}
+try {
+    check("large", true);
+    // A trailing inline with no text can still affect the next paragraph.
+    const tail = container.lastElementChild;
+    tail.textContent = "";
+    tail.style.marginLeft = "1px";
+    check("edge", false);
+    container.prepend("one");
+    tail.style.cssText = "padding-right: 1px";
+    check("edge", false);
+    document.title = "PASS";
+} catch (error) { document.title = "FAIL " + error.message; }
+</script>

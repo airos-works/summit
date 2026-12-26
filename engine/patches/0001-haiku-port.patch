@@ -160999,7 +160999,7 @@ index 4c58569315249e8fcf9e1bbff6ba11aceb7f9e3b..731e0ebc8bea6ef4ebc7b647d541a237
          // A flex-basis used as the main size, where `auto` means the width property rather than the width this box would otherwise take.
          std::tie(minContentLogicalWidth, maxContentLogicalWidth) = logicalWidthContributionsForSize(styleToUse->logicalWidth(), minContentLogicalWidth, maxContentLogicalWidth);
 diff --git a/Source/WebCore/rendering/RenderBlockFlow.cpp b/Source/WebCore/rendering/RenderBlockFlow.cpp
-index e897f800d153b7481234afd5b7898744e6ad12b8..5ffa13efc247a5e8a11f6819f4d062d06d48f2ce 100644
+index e897f800d153b7481234afd5b7898744e6ad12b8..74ca6e68ca97a623a30a36c841e0c4ba99fc359e 100644
 --- a/Source/WebCore/rendering/RenderBlockFlow.cpp
 +++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
 @@ -76,6 +76,7 @@
@@ -161257,7 +161257,31 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..5ffa13efc247a5e8a11f6819f4d062d0
  
      if (paginated) {
          if (CheckedPtr fragmentedFlow = enclosingFragmentedFlow())
-@@ -4377,6 +4586,58 @@ std::pair<float, float> RenderBlockFlow::inlineContentTopAndBottomIncludingInkOv
+@@ -4295,7 +4504,23 @@ bool RenderBlockFlow::layoutSimpleBlockContentInInline(MarginInfo& marginInfo)
+                 marginBoxLogicalTop -= std::max(marginInfo.positiveMargin(), marginValues.positiveMarginBefore()) - std::max(marginInfo.negativeMargin(), marginValues.negativeMarginBefore());
+             }
+ 
++#if USE(SUMMIT)
++            // A descendant's margins may collapse through a block of unchanged
++            // height. Only line layout knows whether later inline content (even
++            // an empty span with padding) consumes the trailing margin.
++            auto hasMargins = [&] {
++                auto margins = marginValuesForChild(*blockRenderer);
++                return margins.positiveMarginBefore() || margins.negativeMarginBefore()
++                    || margins.positiveMarginAfter() || margins.negativeMarginAfter();
++            };
++            if (hasMargins())
++                return false;
++#endif
+             marginInfo = layoutBlockChildFromInlineLayout(*blockRenderer, marginBoxLogicalTop, marginInfo).marginInfo;
++#if USE(SUMMIT)
++            if (hasMargins())
++                return false;
++#endif
+             auto shouldFallbackToNormalInlineLayout = [&] {
+                 if (logicalHeight != blockRenderer->logicalHeight())
+                     return true;
+@@ -4377,6 +4602,58 @@ std::pair<float, float> RenderBlockFlow::inlineContentTopAndBottomIncludingInkOv
  
  RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForLayout(RelayoutChildren relayoutChildren)
  {
@@ -161316,7 +161340,7 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..5ffa13efc247a5e8a11f6819f4d062d0
      auto contentNeedsNormalChildLayoutOnly = std::optional<bool> { };
      auto hasInFlowBlockLevelElement = false;
      auto hasDirtyInFlowBlockLevelElement = false;
-@@ -4389,7 +4650,78 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
+@@ -4389,7 +4666,78 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
          auto isInFlowBlockLevelElement = box && box->isBlockLevelBox() && box->isInFlow();
          hasInFlowBlockLevelElement |= isInFlowBlockLevelElement;
          hasDirtyInFlowBlockLevelElement |= (isInFlowBlockLevelElement && box->needsLayout());
@@ -161396,7 +161420,7 @@ index e897f800d153b7481234afd5b7898744e6ad12b8..5ffa13efc247a5e8a11f6819f4d062d0
          auto childNeedsIntrinsicWidthComputation = !renderer.isExcludedFromNormalLayout() && relayoutChildren == RelayoutChildren::Yes && box && box->shouldInvalidateContentWidths();
  
          if (childNeedsLayout)
-@@ -4447,6 +4779,10 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
+@@ -4447,6 +4795,10 @@ RenderBlockFlow::InlineContentStatus RenderBlockFlow::markInlineContentDirtyForL
              cache->onTextRunsChanged(renderer);
  #endif
      }
