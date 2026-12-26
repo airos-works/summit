@@ -38050,7 +38050,7 @@ index 0000000000000000000000000000000000000000..3056f91b58ac84de315485744d2cce2b
 +
 +#endif
 diff --git a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
-index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1ba3de53ad 100644
+index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..302d2d7f390cf5d28121f6e5b60cc65c5841f51d 100644
 --- a/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 +++ b/Source/WebCore/contentextensions/ContentExtensionsBackend.cpp
 @@ -49,8 +49,22 @@
@@ -38142,20 +38142,50 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
  
          // We need to handle IgnoreFollowingRules...
          for (size_t i = 0; i < vector.size(); i++) {
-@@ -167,6 +192,12 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
+@@ -167,10 +192,41 @@ auto ContentExtensionsBackend::actionsFromContentRuleList(const ContentExtension
      return actionsStruct;
  }
  
+-auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& resourceLoadInfo, NOESCAPE const RuleListFilter& ruleListFilter) const -> Vector<ActionsFromContentRuleList>
 +#if USE(SUMMIT) && OS(ANDROID)
 +#define SUMMIT_TRACE_LOG(format, ...) __android_log_print(ANDROID_LOG_INFO, "SummitBlk", format, __VA_ARGS__)
 +#elif USE(SUMMIT)
 +#define SUMMIT_TRACE_LOG(format, ...) fprintf(stderr, format "\n", __VA_ARGS__)
 +#endif
 +
- auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& resourceLoadInfo, NOESCAPE const RuleListFilter& ruleListFilter) const -> Vector<ActionsFromContentRuleList>
++auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& requestedLoadInfo, NOESCAPE const RuleListFilter& ruleListFilter) const -> Vector<ActionsFromContentRuleList>
  {
  #if CONTENT_EXTENSIONS_PERFORMANCE_REPORTING
-@@ -182,13 +213,59 @@ auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& re
+     MonotonicTime addedTimeStart = MonotonicTime::now();
++#endif
++#if USE(SUMMIT)
++    // Rules compare the address without user name and password, and the host without a dot at its end: it is the same
++    // host. (Upper case, a percent-encoded host and a default port are gone when an address has been parsed.)
++    auto endsWithDot = [](const URL& url) {
++        return url.host().length() > 1 && url.host().endsWith('.');
++    };
++    auto isPlain = [&](const URL& url) {
++        return !url.hasCredentials() && !endsWithDot(url);
++    };
++    std::optional<ResourceLoadInfo> plainLoadInfo;
++    if (!isPlain(requestedLoadInfo.resourceURL) || !isPlain(requestedLoadInfo.mainDocumentURL) || !isPlain(requestedLoadInfo.frameURL)) [[unlikely]] {
++        plainLoadInfo = requestedLoadInfo;
++        for (auto* url : { &plainLoadInfo->resourceURL, &plainLoadInfo->mainDocumentURL, &plainLoadInfo->frameURL }) {
++            url->removeCredentials();
++            while (endsWithDot(*url)) {
++                auto host = url->host().left(url->host().length() - 1).toString();
++                if (!url->setHost(host))
++                    break;
++            }
++        }
++    }
++    const auto& resourceLoadInfo = plainLoadInfo ? *plainLoadInfo : requestedLoadInfo;
++#else
++    const auto& resourceLoadInfo = requestedLoadInfo;
+ #endif
+     if (m_contentExtensions.isEmpty()
+         || !resourceLoadInfo.resourceURL.isValid()
+@@ -182,13 +238,59 @@ auto ContentExtensionsBackend::actionsForResourceLoad(const ResourceLoadInfo& re
  
      ASSERT(!(resourceLoadInfo.getResourceFlags() & ActionConditionMask));
      const ResourceFlags flags = resourceLoadInfo.getResourceFlags() | ActionConditionMask;
@@ -38215,7 +38245,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
  
  #if CONTENT_EXTENSIONS_PERFORMANCE_REPORTING
      MonotonicTime addedTimeEnd = MonotonicTime::now();
-@@ -238,13 +315,75 @@ std::optional<String> customTrackerBlockingMessageForConsole(const ContentRuleLi
+@@ -238,13 +340,75 @@ std::optional<String> customTrackerBlockingMessageForConsole(const ContentRuleLi
  #endif
  }
  
@@ -38293,7 +38323,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
      String requestId = WTF::UUID::createVersion4Weak().toString();
      double frameId;
      double parentFrameId;
-@@ -269,16 +408,168 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -269,16 +433,168 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          frameURL = url;
  
      ResourceLoadInfo resourceLoadInfo { url, mainDocumentURL, frameURL, resourceType, mainFrameContext, requestMethod };
@@ -38462,7 +38492,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
              WTF::switchOn(action.data(), [&](const BlockLoadAction&) {
                  if (results.summary.redirected)
                      return;
-@@ -309,7 +600,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -309,7 +625,12 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }, [&] (const ModifyHeadersAction& action) {
                  if (initiatingDocumentLoader.allowsActiveContentRuleListActionsForURL(contentRuleListIdentifier, url)) {
                      result.modifiedHeaders = true;
@@ -38475,7 +38505,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
                  }
              }, [&] (const RedirectAction& redirectAction) {
                  auto extensionBaseURL = m_contentExtensions.get(contentRuleListIdentifier)->extensionBaseURL();
-@@ -358,6 +654,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -358,6 +679,18 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
          }
  
          if (!actionsFromContentRuleList.sawIgnorePreviousRules) {
@@ -38494,7 +38524,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
              if (RefPtr styleSheetContents = globalDisplayNoneStyleSheet(contentRuleListIdentifier)) {
                  if (resourceType.containsAny({ ResourceType::TopDocument, ResourceType::ChildDocument }))
                      initiatingDocumentLoader.addPendingContentExtensionSheet(contentRuleListIdentifier, *styleSheetContents);
-@@ -366,9 +674,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
+@@ -366,9 +699,33 @@ ContentRuleListResults ContentExtensionsBackend::processContentRuleListsForLoad(
              }
          }
  
@@ -38528,7 +38558,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
      if (currentDocument) {
          if (results.summary.madeHTTPS) {
              ASSERT(url.protocolIs("http"_s) || url.protocolIs("ws"_s));
-@@ -480,6 +812,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
+@@ -480,6 +837,11 @@ void applyResultsToRequestIfCrossOriginRedirect(ContentRuleListResults&& results
  
  void applyResultsToRequest(ContentRuleListResults&& results, Page* page, ResourceRequest& request, const URL& redirectURL)
  {
@@ -38540,7 +38570,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
      if (results.summary.blockedCookies)
          request.setAllowCookies(false);
  
-@@ -488,11 +825,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -488,11 +850,24 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          request.upgradeInsecureRequest();
      }
  
@@ -38567,7 +38597,7 @@ index bb3f0aab2f68379ed9284b53e39d9c1039a6389a..c0a5c6999ba5d83030164a2ee7b85d1b
  
      if (redirectURL.isEmpty()) {
          for (auto& pair : results.summary.redirectActions)
-@@ -504,7 +854,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
+@@ -504,7 +879,11 @@ void applyResultsToRequest(ContentRuleListResults&& results, Page* page, Resourc
          results.results.removeAllMatching([](const auto& pair) {
              return !pair.second.shouldNotifyApplication();
          });
@@ -266517,10 +266547,10 @@ index 0000000000000000000000000000000000000000..760405acc242fa75609bcba391bfdc1c
 +#endif
 diff --git a/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..1877137bb436bbce154919f46a8a5a88bb6d1202
+index 0000000000000000000000000000000000000000..8fdf41341bff89384812b9d33b63648d1dfd9ad6
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/Extensions/haiku/WebExtensionDeclarativeNetRequestRulesHaiku.cpp
-@@ -0,0 +1,726 @@
+@@ -0,0 +1,729 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +#include "config.h"
 +#include "WebExtensionDeclarativeNetRequestRulesHaiku.h"
@@ -266694,6 +266724,9 @@ index 0000000000000000000000000000000000000000..1877137bb436bbce154919f46a8a5a88
 +    Ref output = JSON::Array::create();
 +    for (auto& value : *array) {
 +        String domain = value->asString();
++        // Hosts are compared without a dot at their end.
++        while (domain.length() > 1 && domain.endsWith('.'))
++            domain = domain.left(domain.length() - 1);
 +        if (domain.isEmpty() || !domain.containsOnlyASCII() || domain.length() > 253)
 +            return makeUnexpected(makeString(key, " must contain ASCII domain names."_s));
 +        StringBuilder pattern;
