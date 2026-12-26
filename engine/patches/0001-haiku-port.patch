@@ -41419,14 +41419,53 @@ index 9437418692bc5d58f2662dc49b70d05d74ff5fc0..dbd1af012ffd706c97ae986ce8b84434
                  builder.append('(');
                  serializeIdentifier(builder, selector->argument());
 diff --git a/Source/WebCore/css/CSSStyleSheet.cpp b/Source/WebCore/css/CSSStyleSheet.cpp
-index f0d71c98a13d05f797bf11c5ff83b9fbcfd6a8dd..d1c8d06ed8f98db68826993be79f7e96874069ed 100644
+index f0d71c98a13d05f797bf11c5ff83b9fbcfd6a8dd..eaa8a1b1c876e2027af6af2398bda31ee1640b30 100644
 --- a/Source/WebCore/css/CSSStyleSheet.cpp
 +++ b/Source/WebCore/css/CSSStyleSheet.cpp
-@@ -242,13 +242,16 @@ void CSSStyleSheet::didMutateRuleFromCSSStyleDeclaration()
+@@ -53,6 +53,13 @@
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT)
++namespace Style {
++void summitNoteInsertedRuleHaiku(Document&, StyleRuleBase&);
++bool summitTargetsInsertedRulesHaiku();
++}
++#endif
++
+ NODELETE static Style::Scope& styleScopeFor(ContainerNode& treeScope)
+ {
+     ASSERT(is<Document>(treeScope) || is<ShadowRoot>(treeScope));
+@@ -242,13 +249,53 @@ void CSSStyleSheet::didMutateRuleFromCSSStyleDeclaration()
  }
  
  // FIXME: counter-style: we might need something similar for counter-style (rdar://103018993).
 -void CSSStyleSheet::didMutateRules(RuleMutationType mutationType, ContentsClonedForMutation contentsClonedForMutation, StyleRuleKeyframes* insertedKeyframesRule, const String& modifiedKeyframesRuleName)
++#if USE(SUMMIT)
++// The rule that insertRule() just inserted, when it holds only style rules: such rules need
++// no other registration in the style resolver (Scope::tryUpdateForSimpleStyleRuleInsertion()).
++static RefPtr<StyleRuleBase>& insertedSimpleRuleHaiku()
++{
++    ASSERT(isMainThread());
++    static NeverDestroyed<RefPtr<StyleRuleBase>> rule;
++    return rule;
++}
++
++static bool holdsOnlyStyleRulesHaiku(const StyleRuleBase& rule)
++{
++    auto allChildrenDo = [](auto& children) {
++        return std::ranges::all_of(children, [](auto& child) {
++            return holdsOnlyStyleRulesHaiku(child);
++        });
++    };
++    if (auto* mediaRule = dynamicDowncast<StyleRuleMedia>(rule))
++        return allChildrenDo(mediaRule->childRules());
++    if (auto* supportsRule = dynamicDowncast<StyleRuleSupports>(rule))
++        return allChildrenDo(supportsRule->childRules());
++    return is<StyleRule>(rule) && !is<StyleRuleWithNesting>(rule);
++}
++#endif
++
 +void CSSStyleSheet::didMutateRules(RuleMutationType mutationType, ContentsClonedForMutation contentsClonedForMutation, StyleRuleKeyframes* insertedKeyframesRule, StyleRule* insertedStyleRule, const String& modifiedKeyframesRuleName)
  {
      ASSERT(m_contents->isMutable());
@@ -41435,31 +41474,51 @@ index f0d71c98a13d05f797bf11c5ff83b9fbcfd6a8dd..d1c8d06ed8f98db68826993be79f7e96
  
      forEachStyleScope([&](Style::Scope& scope) {
 +        if (mutationType == RuleInsertion && insertedStyleRule && contentsClonedForMutation == ContentsClonedForMutation::No
-+            && scope.tryUpdateForSimpleStyleRuleInsertion(*this))
++            && scope.tryUpdateForSimpleStyleRuleInsertion(*this)) {
++#if USE(SUMMIT)
++            Style::summitNoteInsertedRuleHaiku(scope.document(), *insertedStyleRule);
++#endif
 +            return;
++        }
++#if USE(SUMMIT)
++        if (RefPtr rule = insertedSimpleRuleHaiku(); rule && mutationType == RuleInsertion && !insertedStyleRule
++            && contentsClonedForMutation == ContentsClonedForMutation::No && Style::summitTargetsInsertedRulesHaiku()
++            && scope.tryUpdateForSimpleStyleRuleInsertion(*this)) {
++            Style::summitNoteInsertedRuleHaiku(scope.document(), *rule);
++            return;
++        }
++#endif
          if ((mutationType == RuleInsertion || mutationType == RuleReplace) && contentsClonedForMutation == ContentsClonedForMutation::No && !scope.activeStyleSheetsContains(rootStyleSheet())) {
              if (insertedKeyframesRule) {
                  if (RefPtr resolver = scope.resolverIfExists())
-@@ -404,6 +407,9 @@ ExceptionOr<unsigned> CSSStyleSheet::insertRule(const String& ruleString, unsign
+@@ -404,6 +451,14 @@ ExceptionOr<unsigned> CSSStyleSheet::insertRule(const String& ruleString, unsign
      if (m_wasConstructedByJS && rule->isImportRule())
          return Exception { ExceptionCode::SyntaxError, "Cannot inserted an @import rule in a constructed CSSStyleSheet object"_s };
  
 +    auto* insertedStyleRule = dynamicDowncast<StyleRule>(*rule);
 +    if (insertedStyleRule && is<StyleRuleWithNesting>(*insertedStyleRule))
 +        insertedStyleRule = nullptr;
++#if USE(SUMMIT)
++    RefPtr<StyleRuleBase> simpleRule = holdsOnlyStyleRulesHaiku(*rule) ? rule : nullptr;
++    // Outlives the mutation scope, whose destructor calls didMutateRules().
++    SetForScope insertedSimpleRule { insertedSimpleRuleHaiku(), RefPtr<StyleRuleBase> { } };
++#endif
      RuleMutationScope mutationScope(this, RuleInsertion, dynamicDowncast<StyleRuleKeyframes>(*rule), index);
  
      bool isNamespace = rule->isNamespaceRule();
-@@ -414,6 +420,8 @@ ExceptionOr<unsigned> CSSStyleSheet::insertRule(const String& ruleString, unsign
+@@ -414,6 +469,11 @@ ExceptionOr<unsigned> CSSStyleSheet::insertRule(const String& ruleString, unsign
          return Exception { ExceptionCode::HierarchyRequestError };
      }
  
 +    mutationScope.setInsertedStyleRule(insertedStyleRule);
++#if USE(SUMMIT)
++    insertedSimpleRuleHaiku() = WTF::move(simpleRule);
++#endif
 +
      if (!m_childRuleCSSOMWrappers.isEmpty())
          m_childRuleCSSOMWrappers.insert(index, RefPtr<CSSRule>());
  
-@@ -691,10 +699,15 @@ CSSStyleSheet::RuleMutationScope::RuleMutationScope(CSSRule* rule)
+@@ -691,10 +751,15 @@ CSSStyleSheet::RuleMutationScope::RuleMutationScope(CSSRule* rule)
      }
  }
  
@@ -166510,7 +166569,7 @@ index a3d55b8e48d0e28a1bf5e01b04feb32019d3e985..44e98c4e9e32e759c07f5eadf4302b7d
      ScopeRuleSets& ruleSets() LIFETIME_BOUND { return m_ruleSets; }
      const ScopeRuleSets& ruleSets() const LIFETIME_BOUND { return m_ruleSets; }
 diff --git a/Source/WebCore/style/StyleScope.cpp b/Source/WebCore/style/StyleScope.cpp
-index 2c84b786645872b0c3eea750a60e08d585e6c385..21d40af4a1c2bf2a8c428a2642324b7fa10a0fbe 100644
+index 2c84b786645872b0c3eea750a60e08d585e6c385..69f9f929a010001ffa7b94577bc6c6de24d55a87 100644
 --- a/Source/WebCore/style/StyleScope.cpp
 +++ b/Source/WebCore/style/StyleScope.cpp
 @@ -70,9 +70,20 @@
@@ -166561,30 +166620,93 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..21d40af4a1c2bf2a8c428a2642324b7f
  #if ENABLE(XSLT)
  // FIXME: <https://webkit.org/b/178830> Remove XSLT relaed code from Style::Scope.
  Vector<Ref<ProcessingInstruction>> Scope::collectXSLTransforms()
-@@ -593,6 +624,8 @@ void Scope::updateActiveStyleSheets(UpdateType updateType)
+@@ -560,11 +591,53 @@ static void filterEnabledNonemptyCSSStyleSheets(Vector<Ref<CSSStyleSheet>>& resu
+     }
+ }
+ 
++#if USE(SUMMIT)
++// Rules that scripts inserted with CSSStyleSheet.insertRule() since the last update. Scripts that make a
++// page's styles insert them one by one while the page runs, and each batch restyled every element.
++// SUMMIT_INSERT_RULE_RESTYLE=all does that again; =verify also restyles everything afterwards and reports differences.
++static const char* summitInsertRuleModeHaiku()
++{
++    static const char* mode = [] {
++        const char* value = getenv("SUMMIT_INSERT_RULE_RESTYLE");
++        return value ? value : "";
++    }();
++    return mode;
++}
++
++bool summitTargetsInsertedRulesHaiku()
++{
++    return strcmp(summitInsertRuleModeHaiku(), "all");
++}
++
++static WeakHashMap<Document, Vector<Ref<StyleRuleBase>>, WeakPtrImplWithEventTargetData>& summitInsertedRulesHaiku()
++{
++    static NeverDestroyed<WeakHashMap<Document, Vector<Ref<StyleRuleBase>>, WeakPtrImplWithEventTargetData>> rules;
++    return rules;
++}
++
++void summitNoteInsertedRuleHaiku(Document& document, StyleRuleBase& rule)
++{
++    if (summitTargetsInsertedRulesHaiku())
++        summitInsertedRulesHaiku().ensure(document, [] { return Vector<Ref<StyleRuleBase>> { }; }).iterator->value.append(rule);
++}
++#endif
++
+ void Scope::updateActiveStyleSheets(UpdateType updateType)
+ {
+     RELEASE_ASSERT(!m_isUpdatingStyleResolver);
+     ASSERT(!m_pendingUpdate);
+ 
++#if USE(SUMMIT)
++    Vector<Ref<StyleRuleBase>> insertedRules;
++    if (!m_shadowRoot) {
++        auto& table = summitInsertedRulesHaiku();
++        if (auto iterator = table.find(m_document); iterator != table.end()) {
++            insertedRules = std::exchange(iterator->value, { });
++            table.remove(m_document);
++        }
++    }
++#endif
++
+     if (!m_document->canEverRender())
+         return;
+ 
+@@ -593,6 +666,16 @@ void Scope::updateActiveStyleSheets(UpdateType updateType)
      auto styleSheetChange = StyleSheetChange { ResolverUpdateType::Reconstruct };
      if (updateType == UpdateType::ActiveSet)
          styleSheetChange = analyzeStyleSheetChange(activeCSSStyleSheets);
 +    else if (updateType == UpdateType::SimpleRuleInsertion && m_resolver)
 +        styleSheetChange.resolverUpdateType = ResolverUpdateType::PreserveMutatingRules;
++#if USE(SUMMIT)
++    if (styleSheetChange.resolverUpdateType == ResolverUpdateType::PreserveMutatingRules && !insertedRules.isEmpty()) {
++        Ref contents = StyleSheetContents::create();
++        for (auto& rule : insertedRules)
++            contents->parserAppendRule(rule.copyRef());
++        styleSheetChange.addedSheets.append(WTF::move(contents));
++    }
++#endif
  
      updateResolver(activeCSSStyleSheets, styleSheetChange.resolverUpdateType);
  
-@@ -620,14 +653,30 @@ void Scope::invalidateStyleAfterStyleSheetChange(const StyleSheetChange& styleSh
+@@ -620,14 +703,33 @@ void Scope::invalidateStyleAfterStyleSheetChange(const StyleSheetChange& styleSh
  
      // If we are already parsing the body and so may have significant amount of elements, put some effort into trying to avoid style recalcs.
      bool invalidateAll = !m_document->bodyOrFrameset() || m_document->hasNodesWithMissingStyle();
 +#if USE(SUMMIT)
 +    // Elements left without style are invalidated alone (StyleTreeResolver.cpp).
 +    if (invalidateAll && m_document->bodyOrFrameset()
-+        && (styleSheetChange.resolverUpdateType == ResolverUpdateType::Reset || styleSheetChange.resolverUpdateType == ResolverUpdateType::Additive)
++        && (styleSheetChange.resolverUpdateType == ResolverUpdateType::Reset || styleSheetChange.resolverUpdateType == ResolverUpdateType::Additive
++            || (styleSheetChange.resolverUpdateType == ResolverUpdateType::PreserveMutatingRules && !styleSheetChange.addedSheets.isEmpty()))
 +        && summitInvalidateElementsWithMissingStyleHaiku(document()))
 +        invalidateAll = false;
 +#endif
  
 -    if (styleSheetChange.resolverUpdateType == ResolverUpdateType::Reconstruct || invalidateAll) {
 +    if (styleSheetChange.resolverUpdateType == ResolverUpdateType::Reconstruct
-+        || styleSheetChange.resolverUpdateType == ResolverUpdateType::PreserveMutatingRules || invalidateAll) {
++        || (styleSheetChange.resolverUpdateType == ResolverUpdateType::PreserveMutatingRules && styleSheetChange.addedSheets.isEmpty()) || invalidateAll) {
          Invalidator::invalidateAllStyle(*this);
          return;
      }
@@ -166598,11 +166720,13 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..21d40af4a1c2bf2a8c428a2642324b7f
 +    }();
 +    if (verify && summitSheetsAvoidFullInvalidationHaiku(styleSheetChange.addedSheets))
 +        summitVerifyStyleInvalidationHaiku(document());
++    if (styleSheetChange.resolverUpdateType == ResolverUpdateType::PreserveMutatingRules && !strcmp(summitInsertRuleModeHaiku(), "verify"))
++        summitVerifyStyleInvalidationHaiku(document());
 +#endif
  }
  
  void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets, ResolverUpdateType updateType)
-@@ -643,6 +692,15 @@ void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets
+@@ -643,6 +745,15 @@ void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets
      SetForScope isUpdatingStyleResolver { m_isUpdatingStyleResolver, true };
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
  
@@ -166618,7 +166742,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..21d40af4a1c2bf2a8c428a2642324b7f
      if (updateType == ResolverUpdateType::Reset) {
          customPropertyRegistry().clearRegisteredFromStylesheets();
          counterStyleRegistry().clearAuthorCounterStyles();
-@@ -760,7 +818,7 @@ void Scope::scheduleUpdate(UpdateType update)
+@@ -760,7 +871,7 @@ void Scope::scheduleUpdate(UpdateType update)
  
  void Scope::didChangeActiveStyleSheetCandidates()
  {
@@ -166627,7 +166751,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..21d40af4a1c2bf2a8c428a2642324b7f
  }
  
  void Scope::didChangeStyleSheetContents()
-@@ -768,6 +826,24 @@ void Scope::didChangeStyleSheetContents()
+@@ -768,6 +879,24 @@ void Scope::didChangeStyleSheetContents()
      scheduleUpdate(UpdateType::ContentsOrInterpretation);
  }
  
@@ -166890,10 +167014,18 @@ index d5954f2c38a336d286dc59c40e4a8356743eaa58..c4719f0db609677d8c96558034a59fcf
  
      const SingleThreadWeakRef<Resolver> m_styleResolver;
 diff --git a/Source/WebCore/style/StyleTreeResolver.cpp b/Source/WebCore/style/StyleTreeResolver.cpp
-index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..d9bc3da10ed20a435de1f4311152aa1353314946 100644
+index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..15c8582a7722ae770f8adee71e95e0e9f948a36d 100644
 --- a/Source/WebCore/style/StyleTreeResolver.cpp
 +++ b/Source/WebCore/style/StyleTreeResolver.cpp
-@@ -76,6 +76,7 @@
+@@ -34,6 +34,7 @@
+ #include "CSSSerializationContext.h"
+ #include "ComposedTreeAncestorIterator.h"
+ #include "ComposedTreeIterator.h"
++#include "ContainerNodeInlines.h"
+ #include "Document.h"
+ #include "DocumentPage.h"
+ #include "DocumentQuirks.h"
+@@ -76,6 +77,7 @@
  #include "StylePositionTryFallbackTactic.h"
  #include "StyleResolver.h"
  #include "StyleTreeResolverInlines.h"
@@ -166901,7 +167033,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..d9bc3da10ed20a435de1f4311152aa13
  #include "SVGElement.h"
  #include "Text.h"
  #include "TypedElementDescendantIteratorInlines.h"
-@@ -84,6 +85,164 @@
+@@ -84,6 +86,164 @@
  #include "WebAnimationUtilities.h"
  #include <ranges>
  
@@ -167066,7 +167198,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..d9bc3da10ed20a435de1f4311152aa13
  namespace WebCore::Style {
  
  DEFINE_ALLOCATOR_WITH_HEAP_IDENTIFIER(TreeResolverScope);
-@@ -368,6 +527,9 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
+@@ -368,6 +528,9 @@ auto TreeResolver::resolveElement(Element& element, const Style::ComputedStyle*
  {
      if (m_didSeePendingStylesheet && !element.renderOrDisplayContentsStyle() && !m_document->isIgnoringPendingStylesheets()) {
          m_document->setHasNodesWithMissingStyle();
@@ -167076,7 +167208,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..d9bc3da10ed20a435de1f4311152aa13
          return { };
      }
  
-@@ -1014,6 +1176,10 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
+@@ -1014,6 +1177,10 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
  
          auto animationImpact = styleable.applyKeyframeEffects(*animatedStyle, animatedProperties, previousLastStyleChangeEventStyle.get(), resolutionContext);
  
@@ -167087,7 +167219,7 @@ index fc7c180e78eb4c67b3f69fbf919859013e00b3d8..d9bc3da10ed20a435de1f4311152aa13
          if (*resolvedStyle.style == *animatedStyle && animationImpact.isEmpty() && previousLastStyleChangeEventStyle)
              return { WTF::move(resolvedStyle.style), animationImpact };
  
-@@ -1090,7 +1256,8 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
+@@ -1090,7 +1257,8 @@ ElementUpdate TreeResolver::createAnimatedElementUpdate(ResolvedStyle&& resolved
  
      styleable.setHasDisplayAffectedByAnimations(animationsAffectedDisplay);
  
