@@ -77,9 +77,10 @@ QWidget* sitePermissionsPage(QWidget* parent);
 // Starting (#728), the questions before closing (#729), the defaults for
 // every site (#730) and Memory Saver (#735): StartPreferences.cpp.
 void addStartRows(QFormLayout*, QWidget* parent);
-// The wheel scrolls a page of controls, and changes none it goes over that
-// was not clicked or tabbed to.
-void keepFromWheel(QWidget* page);
+// The wheel scrolls pages and dialogs with controls, and changes none it goes
+// over that was not clicked or tabbed to (#695, #1325). For all of Summit, also
+// for controls that a page makes later.
+void keepControlsFromWheel();
 QGroupBox* closingGroup(QWidget* parent);
 QGroupBox* downloadsGroup(QWidget* parent); // (#954)
 // Links and Mouse (#715, #717; LinkPreferences.cpp, MousePreferences.cpp).

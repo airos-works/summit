@@ -586,9 +586,6 @@ void showPreferences(QWidget* parent, const std::string& page)
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     dialogLayout->addWidget(buttons);
-    // The wheel scrolls the page: over a list or a number it changed that
-    // setting instead, unseen (#695). In a focused one it still does.
-    keepFromWheel(dialog);
     // Wide enough for the pages that scroll only up and down, where the screen is.
     for (auto* page : { layout, lookLayout, tabsLayout, browsingLayout, privacyLayout, autofillLayout, developerLayout }) {
         auto* scroll = qobject_cast<QScrollArea*>(page->parentWidget()->parentWidget()->parentWidget());
@@ -846,6 +843,7 @@ int main(int argc, char** argv)
     auto* colors = new ColorWatch;
     colors->changed = followColors;
     app.installEventFilter(colors);
+    summit::kde::keepControlsFromWheel();
     // Picture in Picture's window.
     Browser::shared().pictureInPicture().viewFactory = summit::kde::CreatePictureInPictureWindow;
     Browser::shared().fontFamilies = summit::kde::FontFamilies;

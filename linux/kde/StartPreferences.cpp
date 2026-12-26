@@ -9,7 +9,9 @@
 #include "core/EntryProblems.h"
 #include "core/MemorySaver.h"
 
+#include <QAbstractScrollArea>
 #include <QAbstractSpinBox>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QEvent>
@@ -22,6 +24,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSlider>
 
 using summit::desktop::Browser;
 using summit::desktop::StartChoice;
@@ -48,6 +51,18 @@ void FillMutedSites(QListWidget* list)
         list->addItem(QString::fromStdString(site));
 }
 
+// Whether the wheel over this control changes it where it could scroll.
+bool InTheWay(QObject* object)
+{
+    if (!qobject_cast<QComboBox*>(object) && !qobject_cast<QAbstractSpinBox*>(object) && !qobject_cast<QSlider*>(object))
+        return false;
+    auto* control = static_cast<QWidget*>(object);
+    for (auto* parent = control->isWindow() ? nullptr : control->parentWidget(); parent; parent = parent->isWindow() ? nullptr : parent->parentWidget())
+        if (qobject_cast<QAbstractScrollArea*>(parent))
+            return true;
+    return false;
+}
+
 class WheelGuard final : public QObject {
 public:
     using QObject::QObject;
@@ -55,26 +70,23 @@ public:
 protected:
     bool eventFilter(QObject* object, QEvent* event) override
     {
-        if (event->type() != QEvent::Wheel || static_cast<QWidget*>(object)->hasFocus())
-            return false;
-        event->ignore(); // the scroll area's
-        return true;
+        if (event->type() == QEvent::Polish && InTheWay(object)) {
+            // The wheel gave it the focus as well.
+            if (auto* control = static_cast<QWidget*>(object); control->focusPolicy() == Qt::WheelFocus)
+                control->setFocusPolicy(Qt::StrongFocus);
+        } else if (event->type() == QEvent::Wheel && InTheWay(object) && !static_cast<QWidget*>(object)->hasFocus()) {
+            event->ignore(); // the scroll area's
+            return true;
+        }
+        return false;
     }
 };
 
 } // namespace
 
-void keepFromWheel(QWidget* page)
+void keepControlsFromWheel()
 {
-    auto* guard = new WheelGuard(page);
-    auto keep = [guard](QWidget* control) {
-        control->setFocusPolicy(Qt::StrongFocus);
-        control->installEventFilter(guard);
-    };
-    for (auto* control : page->findChildren<QComboBox*>())
-        keep(control);
-    for (auto* control : page->findChildren<QAbstractSpinBox*>())
-        keep(control);
+    qApp->installEventFilter(new WheelGuard(qApp));
 }
 
 void addStartRows(QFormLayout* form, QWidget* parent)

@@ -1465,7 +1465,10 @@ side: General, Appearance, Tabs, Browsing, Privacy, Passwords and AutoFill,
 Site Permissions, Containers, Network, Sync, Shortcuts and Developer
 (`linux/gnome/PreferencesDialog.cpp`, `linux/kde/SettingsPages.h`;
 `desktop::preferencesPage` gives the page of a section of core's). In a
-narrow window GNOME shows the list and the page in turn. This page writes
+narrow window GNOME shows the list and the page in turn. The mouse wheel
+scrolls a page or dialog and changes no list, number or slider that it passes
+over (#1325): on KDE only the one with the focus (`keepControlsFromWheel`), on
+GNOME none. This page writes
 Preferences › Network for both; KDE's own texts say Settings › Configure
 Summit › Network (`Browser::nameSettings`).
 

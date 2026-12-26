@@ -409,12 +409,23 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
         adw_preferences_group_add(group, row);
     }
 
+    // The wheel scrolls the page: over a number or a slider it changed that
+    // instead (#1325). As in libadwaita's own rows.
+    auto keepFromWheel = [](GtkWidget* control) {
+        g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(control);
+        for (guint i = 0; i < g_list_model_get_n_items(controllers); ++i) {
+            g_autoptr(GtkEventController) controller = GTK_EVENT_CONTROLLER(g_list_model_get_item(controllers, i));
+            if (GTK_IS_EVENT_CONTROLLER_SCROLL(controller))
+                gtk_event_controller_set_propagation_phase(controller, GTK_PHASE_NONE);
+        }
+    };
     group = addGroup("Look");
     // (Not an AdwSpinRow: a screen reader is not told of one.)
     auto* turn = adw_action_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(turn), "Angle");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(turn), "0° up, 90° right, 180° down");
     editor->angle = gtk_spin_button_new_with_range(0, 359, 15);
+    keepFromWheel(editor->angle);
     gtk_widget_set_valign(editor->angle, GTK_ALIGN_CENTER);
     gtk_spin_button_set_wrap(GTK_SPIN_BUTTON(editor->angle), TRUE);
     gtk_editable_set_width_chars(GTK_EDITABLE(editor->angle), 5);
@@ -443,6 +454,7 @@ void BrowserWindow::editSpaceTheme(const std::string& id)
         auto* row = adw_action_row_new();
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title);
         auto* scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 5);
+        keepFromWheel(scale);
         gtk_scale_set_draw_value(GTK_SCALE(scale), TRUE);
         gtk_scale_set_value_pos(GTK_SCALE(scale), GTK_POS_LEFT);
         gtk_scale_set_digits(GTK_SCALE(scale), 0);

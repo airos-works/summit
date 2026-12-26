@@ -67,7 +67,6 @@ void ShowGestures(QWidget* parent)
             [button](const std::string& id) { mouse::SetButton(Browser::shared().profile().mouse, button, id); }, buttons);
     column->addWidget(buttons);
     scroll->setWidget(page);
-    keepFromWheel(page);
     scroll->setMinimumWidth(page->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width());
     layout->addWidget(scroll);
     auto* close = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
