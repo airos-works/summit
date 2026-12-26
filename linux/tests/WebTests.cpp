@@ -288,6 +288,51 @@ struct Page {
         return result;
     }
 
+    std::string RunDownloadTest(const char* source)
+    {
+        struct State {
+            const char* source;
+            std::string cookies;
+            bool received = false;
+        } state { source, {} };
+        g_autoptr(SoupServer) server = soup_server_new(nullptr, nullptr);
+        soup_server_add_handler(server, nullptr, [](SoupServer*, SoupServerMessage* message,
+            const char* path, GHashTable*, gpointer data) {
+            auto& state = *static_cast<State*>(data);
+            if (g_str_equal(path, "/file")) {
+                const char* cookies = soup_message_headers_get_one(soup_server_message_get_request_headers(message), "Cookie");
+                state.cookies = cookies ? cookies : "";
+                state.received = true;
+                soup_server_message_set_status(message, SOUP_STATUS_NO_CONTENT, nullptr);
+                return;
+            }
+            soup_server_message_set_status(message, SOUP_STATUS_OK, nullptr);
+            soup_server_message_set_response(message, "text/html", SOUP_MEMORY_COPY, state.source, std::strlen(state.source));
+        }, &state, nullptr);
+        g_autoptr(GError) error = nullptr;
+        if (!soup_server_listen_local(server, 0, SOUP_SERVER_LISTEN_IPV4_ONLY, &error))
+            return error->message;
+        GSList* addresses = soup_server_get_uris(server);
+        auto port = std::to_string(g_uri_get_port(static_cast<GUri*>(addresses->data)));
+        g_slist_free_full(addresses, [](gpointer data) { g_uri_unref(static_cast<GUri*>(data)); });
+        auto target = "http://127.0.0.1:" + port + "/";
+        auto other = "http://localhost:" + port + "/";
+        std::string result;
+        for (bool sameSite : { true, false }) {
+            Load(sameSite ? target.c_str() : other.c_str());
+            state.received = false;
+            g_autoptr(WebKitDownload) download = webkit_web_view_download_uri(view, (target + "file").c_str());
+            while (!state.received)
+                g_main_context_iteration(nullptr, TRUE);
+            webkit_download_cancel(download);
+            auto has = [&](const char* name) { return state.cookies.find(name) != std::string::npos; };
+            if (!has("plain=target") || !has("lax=target") || has("strict=target") != sameSite || has("=other"))
+                result += std::string(sameSite ? "Same-site" : "Cross-site") + " Cookie: " + state.cookies + " ";
+        }
+        soup_server_disconnect(server);
+        return result;
+    }
+
     std::string RunHTTP(const fs::path& path, const char* fragment = "")
     {
         g_autofree char* source = nullptr;
@@ -295,6 +340,8 @@ struct Page {
         if (!g_file_get_contents(path.c_str(), &source, nullptr, &error))
             return error->message;
 
+        if (path.filename() == "download-cookies.http.html")
+            return RunDownloadTest(source);
         if (path.filename() == "header-bytes.http.html")
             return RunHeaderTest(source);
 
@@ -464,6 +511,33 @@ int main(int argc, char** argv)
                     result = "Expected one camera and one microphone prompt on the blob page only";
                     break;
                 }
+            }
+        } else if (path.filename() == "download-cookies.http.html") {
+            result = page.Run(path);
+            if (!result.empty())
+                result = "Private " + result;
+            g_autofree char* folder = g_dir_make_tmp("summit-download-XXXXXX", nullptr);
+            if (!folder)
+                result += "Cannot create a temporary profile";
+            else {
+                g_autoptr(WebKitNetworkSession) ordinary = webkit_network_session_new(folder, folder);
+                g_autoptr(WebKitWebView) other = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
+                    "display", display, "network-session", ordinary, nullptr));
+                Page normal { other };
+                auto id = g_signal_connect(other, "load-changed", G_CALLBACK(+[](WebKitWebView*, WebKitLoadEvent event, Page* page) {
+                    if (event == WEBKIT_LOAD_FINISHED)
+                        page->loaded = true;
+                }), &normal);
+                auto failure = normal.Run(path);
+                g_signal_handler_disconnect(other, id);
+                if (!failure.empty())
+                    result += "Ordinary " + failure;
+            }
+            if (folder) {
+                std::error_code error;
+                fs::remove_all(folder, error);
+                if (error)
+                    result += "Cannot remove the temporary profile: " + error.message();
             }
         } else
             result = page.Run(path);

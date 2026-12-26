@@ -1,0 +1,8 @@
+<!doctype html>
+<title>Link downloads use the destination's cookies within their own session</title>
+<script>
+const value = location.hostname === "127.0.0.1" ? "target" : "other";
+document.cookie = "plain=" + value;
+document.cookie = "lax=" + value + "; SameSite=Lax";
+document.cookie = "strict=" + value + "; SameSite=Strict";
+</script>

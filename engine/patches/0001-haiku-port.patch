@@ -173946,6 +173946,25 @@ index be2cb0af1a848dc5be4b412dacb0a22533da318e..a78dcb7808edce40d10c2125848afc46
  }
  
  } // namespace WebKit
+diff --git a/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp b/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp
+index 88d1f71725a4b42a59b96cb3f52281f7e3ed47d9..2e8aae9fc42c22095bb73b71589e9bbf73b6a728 100644
+--- a/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp
++++ b/Source/WebKit/NetworkProcess/Downloads/DownloadManager.cpp
+@@ -69,7 +69,14 @@ void DownloadManager::startDownload(PAL::SessionID sessionID, DownloadID downloa
+         parameters.topOrigin = topOrigin ? topOrigin->securityOrigin().ptr() : nullptr;
+         parameters.blobFileReferences = m_client->networkSession(sessionID)->blobRegistry().filesInBlob(request.url(), topOrigin);
+     }
++#if USE(SUMMIT) && USE(CURL)
++    // curl only sends cookies with Use. The network session here is the
++    // originating window's, including its separate in-memory private jar.
++    bool savedLink = request.isTopSite() && request.url().protocolIsInHTTPFamily() && request.firstPartyForCookies() == request.url();
++    parameters.storedCredentialsPolicy = sessionID.isEphemeral() && !savedLink ? StoredCredentialsPolicy::DoNotUse : StoredCredentialsPolicy::Use;
++#else
+     parameters.storedCredentialsPolicy = sessionID.isEphemeral() ? StoredCredentialsPolicy::DoNotUse : StoredCredentialsPolicy::Use;
++#endif
+ 
+     m_pendingDownloads.add(downloadID, PendingDownload::create(protect(m_client->parentProcessConnectionForDownloads()).get(), WTF::move(parameters), downloadID, *networkSession, suggestedName, fromDownloadAttribute, webProcessID));
+ }
 diff --git a/Source/WebKit/NetworkProcess/NetworkCORSPreflightChecker.cpp b/Source/WebKit/NetworkProcess/NetworkCORSPreflightChecker.cpp
 index b8e7df4038ff1d7f413e3c48a1949461e0605c0b..dcd7867a9d356d4c052cb81dad952352c5317891 100644
 --- a/Source/WebKit/NetworkProcess/NetworkCORSPreflightChecker.cpp
@@ -217166,7 +217185,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b565e4d97fe588d7a490574b832d0d149dfbb6f7 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..289c738d482a286a2056cd280dda6f866d15248f 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -27,6 +27,7 @@
@@ -217827,7 +217846,22 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..b565e4d97fe588d7a490574b832d0d14
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -6327,3 +6746,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -5332,7 +5751,14 @@ WebKitDownload* webkit_web_view_download_uri(WebKitWebView* webView, const char*
+     g_return_val_if_fail(uri, nullptr);
+ 
+     Ref page = getPage(webView);
++#if USE(SUMMIT)
++    // A link saved from the browser UI has the cookie context of a click.
++    ResourceRequest request { String::fromUTF8(uri) };
++    request.setIsTopSite(request.url().protocolIsInHTTPFamily());
++    auto downloadProxy = page->configuration().processPool().download(page->websiteDataStore(), page.ptr(), request, { });
++#else
+     auto downloadProxy = page->configuration().processPool().download(page->websiteDataStore(), page.ptr(), ResourceRequest { String::fromUTF8(uri) }, { });
++#endif
+     auto download = webkitDownloadCreate(downloadProxy, webView);
+ #if ENABLE(2022_GLIB_API)
+     downloadProxy->setDidStartCallback([session = GRefPtr<WebKitNetworkSession> { webView->priv->networkSession }, download = download.get()](auto* downloadProxy) {
+@@ -6327,3 +6753,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -293306,7 +293340,7 @@ index 0000000000000000000000000000000000000000..ecd7f23b79ca6855aa3621a664087105
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
-index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..8525e7e9baf62bac84ff762fcf1af4d351ec94dc 100644
+index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..bf4cb120a8498c98b1d981720f059f86b09ef423 100644
 --- a/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 +++ b/Source/WebKit/UIProcess/WebsiteData/WebsiteDataStore.cpp
 @@ -25,24 +25,34 @@
@@ -293438,23 +293472,24 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..8525e7e9baf62bac84ff762fcf1af4d3
                  callbackAggregator->addWebsiteData(WTF::move(websiteData));
              });
          }
-@@ -887,8 +939,15 @@ HashSet<WebCore::ProcessIdentifier> WebsiteDataStore::activeWebProcesses() const
+@@ -887,9 +939,16 @@ HashSet<WebCore::ProcessIdentifier> WebsiteDataStore::activeWebProcesses() const
      // m_processes does not include worker processes now, so we iterate all processes.
      for (Ref processPool : WebProcessPool::allProcessPools()) {
          for (Ref process : borrow(processPool->processes()).get()) {
 -            if (process->isPrewarmed() || process->websiteDataStore() != this)
 +            if (process->websiteDataStore() != this)
-+                continue;
-+
+                 continue;
+ 
 +            // A process kept ready stays: waiting for its end would delay the
 +            // deletion by three seconds, and it has no page yet.
 +            if (process->isPrewarmed()) {
 +                identifiers.add(process->coreProcessIdentifier());
-                 continue;
++                continue;
 +            }
- 
++
              if (process->pageCount() || process->provisionalPageCount() || process->isRunningServiceWorkers() || process->hasSharedWorkerClientProcessWithPages())
                  identifiers.add(process->coreProcessIdentifier());
+         }
 @@ -909,6 +968,12 @@ void WebsiteDataStore::removeDataInNetworkProcess(WebsiteDataStore::ProcessAcces
      if (!networkProcess)
          return completionHandler();
@@ -293566,7 +293601,26 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..8525e7e9baf62bac84ff762fcf1af4d3
      if (m_client->showNotification(notificationData))
          return true;
  
-@@ -3081,11 +3198,21 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
+@@ -3075,18 +3192,39 @@ void WebsiteDataStore::download(const DownloadProxy& downloadProxy, const String
+ #endif
+ 
+         auto& initiatingPageURL = initiatingPage->pageLoadState().url();
+-        updatedRequest.setFirstPartyForCookies(initiatingPageURL);
+-        updatedRequest.setIsSameSite(WebCore::areRegistrableDomainsEqual(initiatingPageURL, downloadProxy.request().url()));
++#if USE(SUMMIT)
++        // For a link the person saves, use the destination as first party.
++        // The page it came from still determines SameSite=Strict.
++        if (updatedRequest.isTopSite() && updatedRequest.url().protocolIsInHTTPFamily()) {
++            updatedRequest.setFirstPartyForCookies(updatedRequest.url());
++            updatedRequest.setIsSameSite(initiatingPageURL.protocol() == updatedRequest.url().protocol()
++                && WebCore::areRegistrableDomainsEqual(initiatingPageURL, updatedRequest.url()));
++        } else
++#endif
++        {
++            updatedRequest.setFirstPartyForCookies(initiatingPageURL);
++            updatedRequest.setIsSameSite(WebCore::areRegistrableDomainsEqual(initiatingPageURL, downloadProxy.request().url()));
++        }
+         topOrigin = initiatingPage->pageLoadState().origin();
          if (!updatedRequest.hasHTTPHeaderField(WebCore::HTTPHeaderName::UserAgent))
              updatedRequest.setHTTPUserAgent(initiatingPage->userAgentForURL(downloadProxy.request().url()));
      } else {
@@ -293582,13 +293636,15 @@ index 1f5b1bb5183b491172c96dce1b3a683edf7b0bbb..8525e7e9baf62bac84ff762fcf1af4d3
          if (!updatedRequest.hasHTTPHeaderField(WebCore::HTTPHeaderName::UserAgent))
              updatedRequest.setHTTPUserAgent(WebPageProxy::standardUserAgent());
      }
+-    updatedRequest.setIsTopSite(false);
 +#if USE(SUMMIT)
-+    if (downloadProxy.originatingPage() || downloadProxy.request().firstPartyForCookies().isEmpty())
++    if (!downloadProxy.originatingPage() && downloadProxy.request().firstPartyForCookies().isEmpty())
 +#endif
-     updatedRequest.setIsTopSite(false);
++        updatedRequest.setIsTopSite(false);
      protect(networkProcess())->send(Messages::NetworkProcess::DownloadRequest(m_sessionID, downloadProxy.downloadID(), updatedRequest, topOrigin, isAppBound, advancedPrivacyProtections, suggestedFilename), 0);
  }
-@@ -3302,6 +3429,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
+ 
+@@ -3302,6 +3440,14 @@ void WebsiteDataStore::setCookies(Vector<WebCore::Cookie>&& cookies, CompletionH
      protect(networkProcess())->sendWithAsyncReply(Messages::WebCookieManager::SetCookie(m_sessionID, WTF::move(cookies), ++m_cookiesVersion), WTF::move(completionHandler));
  }
  
@@ -312663,10 +312719,10 @@ index 0000000000000000000000000000000000000000..61547fbedfed34282c88d430be6b0200
 +}
 diff --git a/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e461673f5814b296d07c61d77dde2995732c32fd
+index 0000000000000000000000000000000000000000..59a9f2000f686c98ddcf9d0c9ecc014440406808
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebViewContextHaiku.cpp
-@@ -0,0 +1,917 @@
+@@ -0,0 +1,919 @@
 +/* Copyright (C) 2026 KunanyiOS contributors. SPDX-License-Identifier: BSD-2-Clause */
 +
 +#include "config.h"
@@ -313549,7 +313605,9 @@ index 0000000000000000000000000000000000000000..e461673f5814b296d07c61d77dde2995
 +void WebViewContextHaiku::download(WebPageProxy& page, const WebCore::ResourceRequest& request, const BMessenger& view)
 +{
 +    ASSERT(RunLoop::isMain());
-+    Ref download = m_processPool->download(m_dataStore.get(), &page, request, { });
++    WebCore::ResourceRequest linkRequest(request);
++    linkRequest.setIsTopSite(linkRequest.url().protocolIsInHTTPFamily());
++    Ref download = m_processPool->download(m_dataStore.get(), &page, linkRequest, { });
 +    // Register before a DidStart/error reply so the explicit operation has the
 +    // same native client and lifetime rules as a navigation-triggered download.
 +    m_downloads->registerDownload(download.get(), view);

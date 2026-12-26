@@ -13,6 +13,9 @@ KNOWN = {
     # A program of its own for tests/engine/web, not part of Summit: it opens
     # only the repository's test files and never sees anybody's Preferences.
     ('linux/tests/WebTests.cpp', 'g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();'),
+    # The same runner compares private and ordinary downloads on loopback.
+    # Its ordinary profile lives in a new temporary directory.
+    ('linux/tests/WebTests.cpp', 'g_autoptr(WebKitNetworkSession) ordinary = webkit_network_session_new(folder, folder);'),
 }
 failures = []
 made = 0
