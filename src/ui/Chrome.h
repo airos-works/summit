@@ -640,7 +640,7 @@ private:
     float PinnedWidth() const;
     // Narrow tabs other than the selected one have no close box (a middle
     // click or the tab's menu still closes them), as in Chrome.
-    bool CloseShown(size_t index) const;
+    bool CloseShown(size_t index) const, ClosesPin(size_t index) const;
     // Every tab drawn: the pinned ones, then the unpinned ones in sight.
     std::vector<size_t> VisibleTabs() const;
     // The tab under a point (the part of it in sight), or -1.

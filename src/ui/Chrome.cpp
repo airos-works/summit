@@ -1434,11 +1434,18 @@ TabStripView::Layout TabStripView::ComputeLayout() const
     layout.contentWidth = place();
     return layout;
 }
+// Closing ends the tab of a pin and leaves the pin.
+bool TabStripView::ClosesPin(size_t index) const
+{
+    return fVertical && !fCollapsed && index < fTabs.size() && fTabs[index].pinRow && !fTabs[index].unloaded;
+}
 bool TabStripView::CloseShown(size_t index) const
 {
-    if (index >= fTabs.size() || fTabs[index].pinned) return false;
+    if (index >= fTabs.size()) return false;
     // A collapsed sidebar shows only icons (a middle click or the menu closes).
     if (fCollapsed) return false;
+    // A pin's row: only while its page is loaded, selected or under the pointer.
+    if (fTabs[index].pinned) return ClosesPin(index) && (fTabs[index].id == fSelected || fTabs[index].id == fHoverTab);
     if (fTabs[index].id == fSelected) return true;
     const Layout layout = ComputeLayout();
     if (fVertical) {
@@ -2683,7 +2690,8 @@ void TabStripView::DrawHaiku(BRect update)
         BRect content = rect;
         content.top += Raised(i) ? 2 : 4;
         content.left += 8;
-        content.right = CloseShown(i) ? CloseRect(i).left - 4 : rect.right - 4;
+        // (A pin's title keeps its length when the pointer comes.)
+        content.right = CloseShown(i) ? CloseRect(i).left - 4 : rect.right - (ClosesPin(i) ? 11 + 2 * std::round(7 * Scale()) : 4);
         const float middle = std::floor((content.top + content.bottom) / 2);
         BPoint icon(content.left, middle - 8);
         if (fVertical && (pinned || fCollapsed)) {
@@ -3023,9 +3031,9 @@ void TabStripView::MouseDown(BPoint point)
             Window()->PostMessage(&mute);
             return;
         }
-        // Pinned tabs have no close box; a middle click unloads and resets
-        // them (#632, the window decides).
-        const bool close = (!fTabs[i].pinned && CloseRect(i).Contains(point)) || (buttons & B_TERTIARY_MOUSE_BUTTON);
+        // Of the pinned tabs only a pin's row has a close box; a middle click
+        // unloads and resets them (#632, the window decides).
+        const bool close = CloseRect(i).Contains(point) || (buttons & B_TERTIARY_MOUSE_BUTTON);
         if (close && !fVertical && !fTabs[i].pinned) {
             const Layout layout = ComputeLayout();
             const bool last = layout.tabLeft[i] + layout.tabWidth[i] >= layout.contentWidth - 1;
@@ -3312,7 +3320,7 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
             if (fVertical) {
                 if (i >= 0) {
                     tip = TabName(i);
-                    if (hoverClose) tip = "Close " + tip;
+                    if (hoverClose) tip = fTabs[i].pinned ? "Close tab, keep pin" : "Close " + tip;
                     else if (AudioRect(i).Contains(where))
                         tip = (fTabs[i].audio == TabAudio::Muted ? "Unmute " : "Mute ") + tip;
                 } else if (const auto* group = Group(ChipAt(where)))
@@ -3351,6 +3359,7 @@ void TabStripView::MouseMoved(BPoint where, uint32 transit, const BMessage* drag
     // An open one shows its pins already.
     const int32 openRow = PinRowOf(over);
     const int64 hoverFolder = openRow >= 0 && !fPinRows[openRow].closed ? 0 : over;
+    if (hoverTab != fHoverTab && (ClosesPin(size_t(IndexOf(hoverTab))) || ClosesPin(size_t(IndexOf(fHoverTab))))) Invalidate();
     if (hoverTab != fHoverTab || hoverGroup != fHoverGroup || hoverFolder != fHoverFolder) {
         fHoverTab = hoverTab;
         fHoverGroup = hoverGroup;
