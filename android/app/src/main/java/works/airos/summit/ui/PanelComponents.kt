@@ -1,5 +1,6 @@
 package works.airos.summit.ui
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.snap
@@ -34,6 +35,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -162,13 +164,36 @@ internal fun ChoiceRow(label: String, choices: List<String>, selected: Int, modi
   }
 }
 
+/** Follow the back gesture without reattaching the page or revealing a locked tab. */
 @Composable
-internal fun PanelTitle(title: String, onDone: () -> Unit, onBack: (() -> Unit)? = null) {
-  Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    if (onBack != null) IconButton(onClick = onBack) { Icon(SummitIcons.Back, "Back") }
-    Text(title, style = MaterialTheme.typography.titleLarge,
-      modifier = Modifier.weight(1f).padding(start = if (onBack == null) 16.dp else 0.dp).semantics { heading() })
-    TextButton(onClick = onDone) { Text("Done") }
+internal fun Modifier.panelBack(enabled: Boolean = true, onBack: () -> Unit): Modifier {
+  val still = SummitCore.flag("reduceMotion")
+  var progress by remember { mutableFloatStateOf(0f) }
+  PredictiveBackHandler(enabled = enabled) { events ->
+    try {
+      events.collect { if (!still) progress = it.progress }
+      onBack()
+    } finally {
+      // A cancelled gesture leaves the panel and all its edits in place.
+      progress = 0f
+    }
+  }
+  if (!enabled || still) return this
+  return graphicsLayer {
+    scaleX = 1f - progress * 0.08f
+    scaleY = scaleX
+    alpha = 1f - progress * 0.25f
+  }
+}
+
+@Composable
+internal fun PanelTitle(title: String, onBack: () -> Unit, close: Boolean = false, actions: @Composable () -> Unit = {}) {
+  Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    IconButton(onClick = onBack) {
+      if (close) Icon(SummitIcons.Close, "Close $title") else Icon(SummitIcons.Back, "Back")
+    }
+    Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+    actions()
   }
 }
 

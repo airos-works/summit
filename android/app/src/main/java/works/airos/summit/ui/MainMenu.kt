@@ -344,7 +344,7 @@ private fun MenuTile(icon: ImageVector, accent: Accent, label: String, modifier:
 }
 
 @Composable
-private fun MenuRow(
+internal fun MenuRow(
   icon: ImageVector?,
   label: String,
   destructive: Boolean = false,

@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -278,7 +279,7 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
     browser.revealFocusedField()
   }
 
-  BackHandler(enabled = panel != Panel.Page || menuOpen || editing || browser.shieldPanel || tab != null) {
+  BackHandler(enabled = panel == Panel.Page && (menuOpen || editing || browser.shieldPanel || tab != null)) {
     when {
       fullscreen -> browser.exitFullscreen()
       menuOpen -> menuOpen = false
@@ -287,8 +288,6 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
       browser.shieldPanel -> browser.shieldPanel = false
       browser.pickingElement != null -> browser.pickingElement = null
       browser.findMatches != null -> browser.endFind()
-      panel == Panel.Archived -> panel = archivedFrom
-      panel != Panel.Page -> panel = Panel.Page
       preview != null -> browser.finishPreview(preview)
       tab != null && browser.canGoBack(tab) -> browser.goBack(tab)
       tab != null && browser.closeToOpener(tab) -> Unit
@@ -334,7 +333,9 @@ fun BrowserScreen(browser: Browser, onExit: () -> Unit, onFullscreen: (Boolean) 
           browser.pageTouchableHeight = Int.MAX_VALUE
           browser.toolbarRevealHeight = 0
         }
-        Column(Modifier.fillMaxSize().then(if (fullscreen) Modifier
+        Column(Modifier.fillMaxSize().panelBack(enabled = panel != Panel.Page && panel != Panel.Settings) {
+          panel = if (panel == Panel.Archived || panel == Panel.Closed || panel == Panel.Devices) archivedFrom else Panel.Page
+        }.then(if (fullscreen) Modifier
           else Modifier.statusBarsPadding().navigationBarsPadding().imePadding())) {
           when (panel) {
             // The cards are the window's shape within limits: tall on a phone, wide on its side, where 0.8 would not
@@ -1470,78 +1471,83 @@ private fun PageContextMenu(browser: Browser, request: Browser.ContextMenu) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     context.startActivity(Intent.createChooser(send, null))
   }
-  val actions = buildList<Pair<String, () -> Unit>> {
-    if (menu.isEditable) for ((command, label) in listOf(WPEContextMenu.Command.CUT to "Cut", WPEContextMenu.Command.COPY to "Copy",
-        WPEContextMenu.Command.PASTE to "Paste", WPEContextMenu.Command.SELECT_ALL to "Select all"))
-      if (menu.has(command)) add(label to { tab.page?.runContextCommand(command); Unit })
-    if (menu.linkUrl.isNotEmpty()) {
-      val url = menu.linkUrl
-      // Another app's link (#815) is no page: it has no tab of its own, and nothing to download.
-      val page = !browser.externalLinks.isOne(url)
-      if (!page) add("Open in another app" to { browser.externalLinks.chosen(tab, url) })
-      if (page) add("Open in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
-      if (browser.previewTarget(tab, url).isNotEmpty()) add("Preview Link" to { browser.previewLink(tab, url) })
-      if (page && !tab.private) add("Open in private tab" to { browser.newTab(url, private = true, select = true); Unit })
-      if (page && !tab.tor && browser.torAvailable) add("Open in Tor tab" to { browser.newTorTab(url); Unit })
-      // By the one rule of all copied addresses (#822), and the other one of the two where they differ.
-      val copied = browser.privacy.copiedAddress(tab, url)
-      add("Copy link" to { copy("Link", copied) })
-      browser.privacy.otherAddress(tab, url)?.let { (original, other) ->
-        add((if (original) "Copy original link" else "Copy clean link") to { copy("Link", other) })
-      }
-      if (menu.linkText.isNotBlank()) add("Copy link text" to { copy("Link text", menu.linkText.trim()) })
-      add("Share link" to { share(copied) })
-      if (page) add("Download link" to { browser.downloadFromPage(tab, url) })
-    }
-    if (menu.imageUrl.isNotEmpty()) {
-      val url = menu.imageUrl
-      add("Open image in new tab" to { browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor); Unit })
-      if (menu.has(WPEContextMenu.Command.COPY_IMAGE)) add("Copy image" to { tab.page?.runContextCommand(WPEContextMenu.Command.COPY_IMAGE); Unit })
-      add("Copy image address" to { copy("Image", url) })
-      add("Share image" to { share(url) })
-      add("Download image" to { browser.downloadFromPage(tab, url) })
-    }
-    if (menu.mediaUrl.isNotEmpty() && !menu.mediaUrl.startsWith("blob:")) {
-      val url = menu.mediaUrl
-      add("Copy video address" to { copy("Video", url) })
-      add("Download video" to { browser.downloadFromPage(tab, url) })
-    }
-  }
   val subject = menu.linkUrl.ifEmpty { menu.imageUrl.ifEmpty { menu.mediaUrl.ifEmpty { tab.title } } }
-  androidx.compose.material3.AlertDialog(
-    onDismissRequest = done,
-    title = { Text(subject, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-      style = MaterialTheme.typography.titleSmall) },
-    text = {
-      Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
-        val canChooseContainer = !tab.private && (menu.linkUrl.startsWith("https://") || menu.linkUrl.startsWith("http://"))
-        for ((index, item) in actions.withIndex()) {
-          val (label, action) = item
-          Text(label, Modifier.fillMaxWidth().clickable { done(); action() }.padding(vertical = 14.dp),
-            style = MaterialTheme.typography.bodyLarge)
-          if (index == 0 && canChooseContainer)
-            Text("Open in container…", Modifier.fillMaxWidth().clickable { choosingContainer = true }.padding(vertical = 14.dp),
-              style = MaterialTheme.typography.bodyLarge)
-          if (label == "Share link" && browser.deviceTabs.offered(tab, menu.linkUrl))
-            Text("Send link to device…", Modifier.fillMaxWidth().clickable { sending = true }.padding(vertical = 14.dp),
-              style = MaterialTheme.typography.bodyLarge)
+  val title = menu.linkText.trim().takeIf { it.isNotEmpty() && it != subject }
+  BottomSheet(done) {
+    Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+      Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics(mergeDescendants = true) { heading() }) {
+        if (title != null) Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+        Text(subject, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      if (menu.isEditable) {
+        HorizontalDivider()
+        for ((command, label, icon) in listOf(
+          Triple(WPEContextMenu.Command.CUT, "Cut", SummitIcons.Remove),
+          Triple(WPEContextMenu.Command.COPY, "Copy", SummitIcons.Copy),
+          Triple(WPEContextMenu.Command.PASTE, "Paste", SummitIcons.Article),
+          Triple(WPEContextMenu.Command.SELECT_ALL, "Select all", SummitIcons.Check),
+        )) if (menu.has(command)) MenuRow(icon, label) { done(); tab.page?.runContextCommand(command) }
+      }
+      if (menu.linkUrl.isNotEmpty()) {
+        val url = menu.linkUrl
+        val page = !browser.externalLinks.isOne(url)
+        HorizontalDivider()
+        if (page) MenuRow(SummitIcons.Add, "Open in new tab") {
+          done()
+          browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor)
+        } else MenuRow(SummitIcons.Forward, "Open in another app") { done(); browser.externalLinks.chosen(tab, url) }
+        if (!tab.private && (url.startsWith("https://") || url.startsWith("http://")))
+          MenuRow(SummitIcons.Layers, "Open in container…") { choosingContainer = true }
+        if (browser.previewTarget(tab, url).isNotEmpty()) MenuRow(SummitIcons.Search, "Preview Link") { done(); browser.previewLink(tab, url) }
+        if (page && !tab.private) MenuRow(SummitIcons.Private, "Open in private tab") { done(); browser.newTab(url, private = true, select = true) }
+        if (page && !tab.tor && browser.torAvailable) MenuRow(SummitIcons.Onion, "Open in Tor tab") { done(); browser.newTorTab(url) }
+        HorizontalDivider()
+        val copied = browser.privacy.copiedAddress(tab, url)
+        MenuRow(SummitIcons.Link, "Copy link") { done(); copy("Link", copied) }
+        browser.privacy.otherAddress(tab, url)?.let { (original, other) ->
+          MenuRow(SummitIcons.Copy, if (original) "Copy original link" else "Copy clean link") { done(); copy("Link", other) }
         }
-        // Extensions' items, under each extension's name, as in air/OS's context menu.
-        for (extensionMenu in request.extensionMenus) {
-          HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-          Text(extensionMenu.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary)
+        if (menu.linkText.isNotBlank()) MenuRow(SummitIcons.Article, "Copy link text") { done(); copy("Link text", menu.linkText.trim()) }
+        MenuRow(SummitIcons.Share, "Share link") { done(); share(copied) }
+        if (browser.deviceTabs.offered(tab, url)) MenuRow(SummitIcons.Send, "Send link to device…") { sending = true }
+        if (page) MenuRow(SummitIcons.Download, "Download link") { done(); browser.downloadFromPage(tab, url) }
+      }
+      if (menu.imageUrl.isNotEmpty()) {
+        val url = menu.imageUrl
+        HorizontalDivider()
+        MenuRow(SummitIcons.Add, "Open image in new tab") {
+          done()
+          browser.newTab(url, private = tab.private, select = false, after = tab, tor = tab.tor)
+        }
+        if (menu.has(WPEContextMenu.Command.COPY_IMAGE))
+          MenuRow(SummitIcons.Copy, "Copy image") { done(); tab.page?.runContextCommand(WPEContextMenu.Command.COPY_IMAGE) }
+        MenuRow(SummitIcons.Link, "Copy image address") { done(); copy("Image", url) }
+        MenuRow(SummitIcons.Share, "Share image") { done(); share(url) }
+        MenuRow(SummitIcons.Download, "Download image") { done(); browser.downloadFromPage(tab, url) }
+      }
+      if (menu.mediaUrl.isNotEmpty() && !menu.mediaUrl.startsWith("blob:")) {
+        val url = menu.mediaUrl
+        HorizontalDivider()
+        MenuRow(SummitIcons.Link, "Copy video address") { done(); copy("Video", url) }
+        MenuRow(SummitIcons.Download, "Download video") { done(); browser.downloadFromPage(tab, url) }
+      }
+      for (extensionMenu in request.extensionMenus) {
+        HorizontalDivider()
+        Column(Modifier.padding(horizontal = 16.dp)) {
+          Text(extensionMenu.name, Modifier.padding(top = 8.dp).semantics { heading() },
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
           ExtensionMenuItems(extensionMenu.items, depth = 0) { token ->
-            // As air/OS: the item is performed (menus.onClicked), then the menu closes (menus.onHidden).
+            // Extensions receive menus.onClicked before menus.onHidden.
             browser.extensions.performContextMenuItem(token)
             done()
           }
         }
       }
-    },
-    confirmButton = {},
-    dismissButton = { TextButton(onClick = done) { Text("Cancel") } },
-  )
+      HorizontalDivider()
+      MenuRow(SummitIcons.Close, "Cancel", onClick = done)
+    }
+  }
 }
 
 /** An extension's items of the long-press menu; a submenu's items follow its title, indented. */

@@ -74,12 +74,9 @@ fun LibraryScreen(browser: Browser, initialSection: Int = 0, onOpen: (String) ->
   }
 
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text(listOf("Bookmarks", "Reading List", "History")[section], style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.weight(1f).padding(12.dp))
+    PanelTitle(listOf("Bookmarks", "Reading List", "History")[section], onDone) {
       if (section == 0) BookmarkFilesMenu(browser) { browser.bookmarkEdit.newFolder(folder) }
       if (section == 2) TextButton(onClick = { confirmClear = true }) { Text("Clear") }
-      TextButton(onClick = onDone) { Text("Done") }
     }
     LibrarySearch(query, listOf("Search bookmarks", "Search the reading list", "Search history")[section]) { query = it }
     if (section == 0) BookmarkList(browser, query, folder, Modifier.weight(1f), { folder = it }, onOpen)

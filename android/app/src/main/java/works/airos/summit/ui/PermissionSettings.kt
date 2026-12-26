@@ -139,10 +139,7 @@ fun SitePermissionsScreen(browser: Browser, onDone: () -> Unit) {
     entries = sitePermissionEntries()
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Site Permissions", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Site Permissions", onDone)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
       SiteDefaults(browser)
       if (entries.isEmpty()) {

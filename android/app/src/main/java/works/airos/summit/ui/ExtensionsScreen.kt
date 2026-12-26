@@ -74,10 +74,8 @@ fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: 
     return
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Extensions", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
+    PanelTitle("Extensions", onDone) {
       TextButton(onClick = onAddFromFile) { Text("Add from File…") }
-      TextButton(onClick = onDone) { Text("Done") }
     }
     extensions.status?.let {
       Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

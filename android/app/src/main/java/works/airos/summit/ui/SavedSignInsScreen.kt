@@ -4,7 +4,6 @@ import android.app.Activity
 import android.os.CancellationSignal
 import android.text.format.DateUtils
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,7 +50,6 @@ internal fun SavedSignInsScreen(browser: Browser, onDone: () -> Unit) {
   var confirm by remember { mutableStateOf<JSONObject?>(null) }
   var problem by remember { mutableStateOf("") }
   var busy by remember { mutableStateOf(false) }
-  BackHandler(onBack = onDone)
   DisposableEffect(activity, lifecycle) {
     val window = activity.window
     val secure = window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
@@ -92,10 +90,7 @@ internal fun SavedSignInsScreen(browser: Browser, onDone: () -> Unit) {
   }
   LaunchedEffect(allowed) { if (allowed) load() }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Saved sign-ins", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Saved sign-ins", onDone)
     if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
     entries?.let { rows ->
       if (rows.length() == 0) Text("No saved passwords or passkeys.", modifier = Modifier.padding(16.dp))

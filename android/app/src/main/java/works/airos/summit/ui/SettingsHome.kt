@@ -1,5 +1,6 @@
 package works.airos.summit.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import works.airos.summit.browser.Browser
@@ -58,7 +60,7 @@ private fun matchesSettings(query: String, text: String): Boolean {
 }
 
 @Composable
-internal fun SettingsHome(browser: Browser, query: String, onQuery: (String) -> Unit, open: (SettingsPage) -> Unit) {
+internal fun SettingsHome(browser: Browser, query: String, onQuery: (String) -> Unit, current: SettingsPage?, open: (SettingsPage) -> Unit) {
   val private = browser.selected?.private == true || browser.showingPrivate
   val groups = listOf(
     "Account" to if (private) emptyList() else listOf(SettingsPage.Sync, SettingsPage.SignIns),
@@ -91,7 +93,10 @@ internal fun SettingsHome(browser: Browser, query: String, onQuery: (String) -> 
         if (profile) ProfileSettings(browser)
         for ((index, page) in matches.withIndex()) {
           if (index > 0 || profile) HorizontalDivider(Modifier.padding(start = 64.dp))
-          Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button) { open(page) }
+          val active = page == current
+          Row(Modifier.fillMaxWidth().heightIn(min = 60.dp)
+            .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .semantics { selected = active }.clickable(role = Role.Button) { open(page) }
             .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PanelIcon(page.icon, page.accent)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {

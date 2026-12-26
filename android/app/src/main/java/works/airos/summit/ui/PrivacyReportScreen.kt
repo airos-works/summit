@@ -87,10 +87,7 @@ private fun PrivacyReportScreen(stats: PrivacyReport, onDone: () -> Unit) {
   val totals = report.getJSONObject("totals")
   val days = report.optInt("days", 30)
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Privacy Report", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Privacy Report", onDone)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
       val first = report.optLong("firstDay")
       val since = if (first > 0 && first > System.currentTimeMillis() / 1000 - (days - 1) * 86400L)

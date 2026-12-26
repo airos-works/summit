@@ -1,8 +1,9 @@
 package works.airos.summit.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,28 +77,42 @@ internal fun SettingsScreen(browser: Browser, initial: SettingsPage?, onDone: ()
       else -> finish()
     }
   }
-  BackHandler { back() }
   val current = page
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    Column(Modifier.widthIn(max = 680.dp).fillMaxSize().panelEntrance(current ?: "home")) {
-      when {
-        filterLists -> FilterListsScreen(browser.contentBlocker, ::back)
-        current == SettingsPage.Connections -> OwnConnectionsScreen(::back)
-        current == SettingsPage.SignIns -> SavedSignInsScreen(browser, ::back)
-        current == SettingsPage.Sync -> SyncScreen(browser, ::back)
-        current == SettingsPage.Permissions -> SitePermissionsScreen(browser, ::back)
-        current == null -> {
-          PanelTitle("Settings", ::finish)
+  BoxWithConstraints(Modifier.fillMaxSize().panelBack(onBack = ::back), contentAlignment = Alignment.TopCenter) {
+    val expanded = maxWidth >= 840.dp
+    val listWidth = (maxWidth * 0.38f).coerceIn(320.dp, 400.dp)
+    Row(Modifier.widthIn(max = if (expanded) 1080.dp else 680.dp).fillMaxSize()) {
+      if (expanded || current == null) {
+        Column(if (expanded) Modifier.width(listWidth) else Modifier.fillMaxSize().panelEntrance()) {
+          PanelTitle("Settings", if (expanded) ::finish else ::back, close = expanded)
           Column(Modifier.weight(1f).verticalScroll(homeScroll).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            SettingsHome(browser, query, { query = it }, { page = it })
+            SettingsHome(browser, query, { query = it }, current) {
+              filterLists = false
+              page = it
+            }
           }
         }
-        else -> {
-          PanelTitle(current.title, ::finish, ::back)
-          Column(Modifier.weight(1f).verticalScroll(detailScroll).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-              Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                SettingsContent(browser, current) { filterLists = true }
+      }
+      if (expanded) androidx.compose.material3.VerticalDivider()
+      if (current == null && expanded) {
+        Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+          Text("Select a setting", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      if (current != null) Column(Modifier.weight(1f).fillMaxSize().panelEntrance(current)) {
+        when {
+          filterLists -> FilterListsScreen(browser.contentBlocker, ::back)
+          current == SettingsPage.Connections -> OwnConnectionsScreen(::back)
+          current == SettingsPage.SignIns -> SavedSignInsScreen(browser, ::back)
+          current == SettingsPage.Sync -> SyncScreen(browser, ::back)
+          current == SettingsPage.Permissions -> SitePermissionsScreen(browser, ::back)
+          else -> {
+            PanelTitle(current.title, ::back)
+            Column(Modifier.weight(1f).verticalScroll(detailScroll).padding(horizontal = 12.dp, vertical = 8.dp)) {
+              Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                  SettingsContent(browser, current) { filterLists = true }
+                }
               }
             }
           }
@@ -558,10 +573,7 @@ private fun FilterListsScreen(blocker: works.airos.summit.browser.ContentBlocker
     }
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Filter Lists", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Filter Lists", onDone)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
       for ((category, inCategory) in lists.groupBy { it.category }) {
         Heading(category)
@@ -843,7 +855,6 @@ private fun SecureDnsSettings(browser: Browser) {
 /** Preferences › Privacy › Summit's own connections on the desktops (#417, #625): the same list and the same switches. */
 @Composable
 private fun OwnConnectionsScreen(onDone: () -> Unit) {
-  BackHandler(onBack = onDone)
   val context = LocalContext.current
   fun read() = org.json.JSONObject(SummitCore.ownConnections(UpdateCheck.supported(context)))
   var state by remember { mutableStateOf(read()) }
@@ -857,10 +868,7 @@ private fun OwnConnectionsScreen(onDone: () -> Unit) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
   }
   Column(Modifier.fillMaxSize()) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-      Text("Summit’s own connections", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(12.dp))
-      TextButton(onClick = onDone) { Text("Done") }
-    }
+    PanelTitle("Summit’s own connections", onDone)
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
       ConnectionSwitch("Let Summit make its own connections", enabled, onChange = { change { SummitCore.setOwnConnection("", it) } }) {
         note("Requests Summit makes by itself, not for a page you opened. None carries an install ID or usage data. " +

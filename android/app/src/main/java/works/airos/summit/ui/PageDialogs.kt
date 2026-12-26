@@ -1,7 +1,6 @@
 package works.airos.summit.ui
 
 import android.text.format.Formatter
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -137,8 +136,7 @@ private fun CameraDialog(camera: works.airos.summit.browser.PageCamera, asked: w
 @Composable
 private fun SourceScreen(source: Browser.Source, onDone: () -> Unit) {
   val context = LocalContext.current
-  BackHandler(onBack = onDone)
-  Surface(Modifier.fillMaxSize()) {
+  Surface(Modifier.fillMaxSize().panelBack(onBack = onDone)) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
       PanelTitle("Page Source", onDone)
       Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
