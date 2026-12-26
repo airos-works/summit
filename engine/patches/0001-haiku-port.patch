@@ -18944,6 +18944,26 @@ index 0562ccf90efb1555021301c24aec5601ff48f3d9..397ae6f06019a8bb414bc50d6a9f1ac8
      auto request = MediaKeySystemRequest::create(document, keySystem, WTF::move(promise));
      request->setAllowCallback([keySystem, supportedConfigurations = WTF::move(supportedConfigurations), weakDocument = WeakPtr { document }, logger = WTF::move(logger), identifier = WTF::move(identifier)](String&& mediaKeysHashSalt, RefPtr<DeferredPromise>&& promiseMoveIn) mutable {
          RefPtr promise = WTF::move(promiseMoveIn);
+diff --git a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp b/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
+index e4cc57906ac839a9e31b5378f73e155c72064c03..988a96e6f68883a6d3a592b84a3463e4919d3a0b 100644
+--- a/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
++++ b/Source/WebCore/Modules/entriesapi/DOMFileSystem.cpp
+@@ -343,6 +343,15 @@ void DOMFileSystem::getFile(ScriptExecutionContext& context, FileSystemFileEntry
+     if (m_rootPath.isEmpty())
+         return completionCallback(Exception { ExceptionCode::NotFoundError, "Path does not exist"_s });
+     auto virtualPath = fileEntry.virtualPath();
++#if USE(SUMMIT) && (ENABLE(BUBBLEWRAP_SANDBOX) || OS(HAIKU))
++    // The entry of a dropped file is that file. This process does not see it on the disk (summit#1327).
++    if (virtualPath == makeString('/', m_file->name())) {
++        callOnMainThread([file = m_file.copyRef(), context = Ref { context }, completionCallback = WTF::move(completionCallback)]() mutable {
++            completionCallback(File::create(context.ptr(), file.get(), file->name()));
++        });
++        return;
++    }
++#endif
+     auto fullPath = evaluatePath(virtualPath);
+     m_workQueue->dispatch([fullPath = crossThreadCopy(WTF::move(fullPath)), virtualPath = crossThreadCopy(WTF::move(virtualPath)), context = Ref { context }, completionCallback = WTF::move(completionCallback)]() mutable {
+         auto validatedVirtualPath = validatePathIsExpectedType(fullPath, WTF::move(virtualPath), FileSystem::FileType::Regular);
 diff --git a/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp b/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp
 index 68a1a29246098cfc9419873ff8c97d5683e89bc3..f57b77f9c687600922678c45e550bb0cfda0f536 100644
 --- a/Source/WebCore/Modules/entriesapi/FileSystemDirectoryReader.cpp
