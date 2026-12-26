@@ -48395,6 +48395,24 @@ index 51d4642a2740ddf0dd3c58051757598e586f478b..0361b3e2f965a1ce09f81ebd094494a6
  };
  
  } // namespace WebCore
+diff --git a/Source/WebCore/html/SearchInputType.cpp b/Source/WebCore/html/SearchInputType.cpp
+index 4fd0f177173ad2c8a5051e1129427a663aeb64fe..43deda60428d47702f8ade5ef152934265750b67 100644
+--- a/Source/WebCore/html/SearchInputType.cpp
++++ b/Source/WebCore/html/SearchInputType.cpp
+@@ -401,7 +401,13 @@ auto SearchInputType::handleKeydownEvent(KeyboardEvent& event) -> ShouldCallBase
+         return TextFieldInputType::handleKeydownEvent(event);
+ 
+     const String& key = event.keyIdentifier();
++#if USE(SUMMIT)
++    // Leave Escape to the enclosing dialog or browser when there is
++    // nothing to clear.
++    if (key == "U+001B"_s && !element->value()->isEmpty()) {
++#else
+     if (key == "U+001B"_s) {
++#endif
+         element->setValue(emptyString(), DispatchChangeEvent);
+         event.setDefaultHandled();
+         return ShouldCallBaseEventHandler::Yes;
 diff --git a/Source/WebCore/html/TimeInputType.cpp b/Source/WebCore/html/TimeInputType.cpp
 index f9843211a87cf9776d26b42eda3b30946a456d53..35e28b2f4879c52789722a3ca09603ddc1d65a62 100644
 --- a/Source/WebCore/html/TimeInputType.cpp

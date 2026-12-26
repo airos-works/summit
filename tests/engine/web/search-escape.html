@@ -1,0 +1,27 @@
+<!doctype html>
+<title>Escape in a search field</title>
+<dialog id="popup"><input type="search" id="field" value="query" autofocus></dialog>
+<script>
+let presses = 0;
+popup.oncancel = () => {
+    document.title = presses === 2 ? "PASS" : "FAIL Escape closed the dialog before clearing the search";
+};
+field.onkeydown = event => {
+    if (event.key === "Escape")
+        ++presses;
+};
+field.onkeyup = () => {
+    if (presses === 1) {
+        if (field.value !== "" || !popup.open)
+            document.title = "FAIL first Escape should only clear the search";
+        else
+            document.title = "ESCAPE 2";
+    } else
+        setTimeout(() => {
+            if (popup.open)
+                document.title = "FAIL empty search swallowed Escape";
+        }, 500);
+};
+popup.showModal();
+document.title = "ESCAPE 1";
+</script>

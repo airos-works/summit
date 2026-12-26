@@ -99,14 +99,19 @@ struct Page {
                 new Scroll { WEBKIT_WEB_VIEW(g_object_ref(view)), swipe, x, y, delta, count }, Scroll::Free);
             return;
         }
-        if (std::sscanf(title, "CLICK %lf %lf", &x, &y) != 2)
-            return;
         auto* target = webkit_web_view_get_wpe_view(view);
         const guint32 time = g_get_monotonic_time() / 1000;
         auto send = [&](WPEEvent* event) {
             wpe_view_event(target, event);
             wpe_event_unref(event);
         };
+        if (g_str_has_prefix(title, "ESCAPE ")) {
+            for (auto type : { WPE_EVENT_KEYBOARD_KEY_DOWN, WPE_EVENT_KEYBOARD_KEY_UP })
+                send(wpe_event_keyboard_new(type, target, WPE_INPUT_SOURCE_KEYBOARD, time, WPEModifiers(0), 9, 0xff1b));
+            return;
+        }
+        if (std::sscanf(title, "CLICK %lf %lf", &x, &y) != 2)
+            return;
         // Two movements, as from a real mouse: number arrows need one on them.
         for (double offset : { 3., 0. })
             send(wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, target, WPE_INPUT_SOURCE_MOUSE, time,
