@@ -175,7 +175,7 @@ void copyText(HWND owner, const std::wstring& text)
 
 void Window::runScript(const char* script)
 {
-    if (tab() && tab()->page) WKPageEvaluateJavaScriptInMainFrame(tab()->page, wkString(wide(script)).get(), nullptr, nullptr);
+    if (tab()) askWorld(*tab(), L"summit-scroll", script, {});
 }
 
 bool Window::webPage() const

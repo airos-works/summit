@@ -40,11 +40,7 @@ void callPage(Tab& tab, std::string_view body, const std::vector<std::pair<const
 
 void askPage(Tab& tab, std::string_view expression, PageAnswer done)
 {
-    if (!tab.page) {
-        if (done) done(tab, std::nullopt);
-        return;
-    }
-    WKPageEvaluateJavaScriptInMainFrame(tab.page, wkString(wide(expression)).get(), new Call { tab.id, std::move(done) }, answered);
+    callPage(tab, "return (" + std::string(expression) + "\n);", {}, std::move(done));
 }
 
 namespace {

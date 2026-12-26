@@ -1,4 +1,5 @@
 #include "SinceLastVisit.h"
+#include "Script.h"
 #include "DialogLook.h"
 
 #include <WebKit/WKFrameInfoRef.h>
@@ -68,15 +69,6 @@ bool Recorded(Application& app, WKPageRef page)
     return false;
 }
 
-// The tab of page, if it is still open.
-Tab* TabOf(Application& app, WKPageRef page)
-{
-    for (const auto& window : app.windows)
-        for (const auto& tab : window->tabs)
-            if (tab->page == page) return tab.get();
-    return nullptr;
-}
-
 void Tell(Tab& tab, const wchar_t* text)
 {
     tab.status = text;
@@ -104,30 +96,17 @@ void WinSinceLastVisit::pageItem(HMENU menu, Tab& tab)
 void WinSinceLastVisit::track(Tab& tab)
 {
     if (!tab.page || !sincelastvisit::CanTrack(app.profile.sinceLastVisit, tab.record.url, !Recorded(app, tab.page))) return;
-    // The page's blocks as they are now. This engine runs scripts only in
-    // the page's own world: the script has no lasting effect, but the page
-    // could see it run (docs/since-last-visit.md).
-    struct Context {
-        WinSinceLastVisit* self;
-        WKPageRef page;
-        std::string url;
-    };
-    auto* context = new Context { this, tab.page, tab.record.url };
-    WKPageEvaluateJavaScriptInMainFrame(tab.page, adopt(WKStringCreateWithUTF8CString(sincelastvisit::TrackScript())).get(), context,
-        [](WKTypeRef result, WKErrorRef error, void* data) {
-            std::unique_ptr<Context> context(static_cast<Context*>(data));
-            auto* tab = TabOf(context->self->app, context->page);
-            if (!tab) return;
-            // Another page since: not the one the person chose to track.
-            if (error || !result || WKGetTypeID(result) != WKStringGetTypeID() || tab->record.url != context->url) {
-                Tell(*tab, L"Summit could not read this page to track its changes.");
-                return;
-            }
-            const bool tracked = sincelastvisit::TrackPage(*context->self->store, context->self->app.profile.sinceLastVisit,
-                context->url, utf8(string(static_cast<WKStringRef>(result))), sincelastvisit::Now(), false);
-            Tell(*tab, tracked ? L"Tracking changes on this page: the next visit shows what changed."
-                               : L"Summit could not track this page’s changes.");
-        });
+    // The page's blocks as they are now, read in a world of Summit's own.
+    askWorld(tab, wide(sincelastvisit::kWorldName).c_str(), sincelastvisit::TrackScript(), [this, url = tab.record.url](Tab& tab, std::optional<std::string> text) {
+        // Another page since: not the one the person chose to track.
+        if (!text || tab.record.url != url) {
+            Tell(tab, L"Summit could not read this page to track its changes.");
+            return;
+        }
+        const bool tracked = sincelastvisit::TrackPage(*store, app.profile.sinceLastVisit, url, *text, sincelastvisit::Now(), false);
+        Tell(tab, tracked ? L"Tracking changes on this page: the next visit shows what changed."
+                          : L"Summit could not track this page’s changes.");
+    });
 }
 
 void WinSinceLastVisit::untrack(Tab& tab)

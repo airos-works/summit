@@ -25,7 +25,7 @@ void run(Tab& tab, const PageTweakScriptParts& scripts)
     if (!tab.page || tab.failed) return;
     if (!scripts.own.empty()) askWorld(tab, kWorld, scripts.own, {});
     // Only a script of the page's can change what its events do.
-    if (!scripts.page.empty()) WKPageEvaluateJavaScriptInMainFrame(tab.page, wkString(wide(scripts.page)).get(), nullptr, nullptr);
+    if (!scripts.page.empty()) callPage(tab, scripts.page, {}, {});
 }
 
 // False when it is not kept: a private window, too many sites.

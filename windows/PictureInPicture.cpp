@@ -191,8 +191,7 @@ void PictureInPicture::enter(Tab& tab, const std::string& token, WKFrameInfoRef 
     fQuietTab = tab.id;
     fQuiet = "q" + sync::Hex(sync::RandomBytes(16));
     const auto quiet = adopt(WKStringCreateWithUTF8CString((std::string(kQuietScript) + "('" + fQuiet + "', '" + last + "')").c_str()));
-    if (fFrame) WKPageEvaluateJavaScriptInFrame(tab.page, fFrame.get(), quiet.get(), nullptr, nullptr);
-    else WKPageEvaluateJavaScriptInMainFrame(tab.page, quiet.get(), nullptr, nullptr);
+    WKPageCallAsyncJavaScriptWithoutUserGesture(tab.page, quiet.get(), nullptr, fFrame.get(), nullptr, [](WKTypeRef, WKErrorRef, void*) { });
     run(tab, "((v) => { const noisy = () => visualViewport.dispatchEvent(new Event('" + fQuiet + "')); if (!v) { noisy(); return ''; }" R"(
         const had = v.getAttribute('popover'), root = v.getRootNode(), sheet = new CSSStyleSheet();
         // A sheet and not the element's style: players write theirs again

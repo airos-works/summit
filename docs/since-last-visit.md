@@ -180,10 +180,7 @@ chosen; `gapMinutes` and `offSites` in `profile.json` are ignored.
   What the page can't see: the counter's contents (a closed shadow root), the
   times of earlier visits, any other page's memory, and anything at all on a
   page that is not tracked (the script stops before reading the page).
-- Track Changes reads the page in an isolated world on air/OS, Haiku, Linux
-  and Android. The Windows engine's C API runs scripts only in the page's own
-  world, so there the page could notice the one-off read (its scripts could
-  wrap the DOM functions it uses); it keeps nothing there and changes nothing.
+- Track Changes reads the page in an isolated world on every platform.
 - The page key is stored in the page's file to tell pages apart; file names
   are a hash of it, so the folder does not list addresses.
 
@@ -282,7 +279,7 @@ The preferences are `SinceLastVisitPreferences` in `src/core/Profile.h`.
 | air/OS, Haiku | `BrowserWindow::AddSinceLastVisitScript()` in `AddPageScripts()` (browser world, top frame, document end), not for unrecorded tabs | the page context menu; `BrowserWindow::TrackChanges()` runs `TrackScript()` with `EvaluateJavaScriptIsolated()`, `TrackChangesResult()` stores it on a thread (`src/ui/BrowserWindowSinceLastVisit.cpp`) | `BrowserWindow::SinceLastVisitMessage()`, on a thread; replies with `BWebKitView::ReplyToScriptMessage()` | `SharedProfile::SinceLastVisit()`: `ClearHistory`, `ForgetHistorySince`, `ForgetSiteHistory`, `ForgetSite`, `ForgetHistoryOf` (extensions' browsingData) forget pages too; as site data, `kClearSiteDataRequest`, `ForgetSitesData()` (forget when closed, bounces) and `IssueQuitClearing()` in `src/main.cpp`, and `browsingData.remove` with cookies | `src/ui/SinceLastVisitPreferencesView.cpp` |
 | Linux | `SinceLastVisit::pageCreated()` (`linux/common/SinceLastVisit.cpp`), world `summit-since-last-visit` | the page context menu (GNOME `win.track-changes`, KDE's menu); `SinceLastVisit::track()` evaluates `TrackScript()` in the script's world | the same file, on a worker thread; replies on the main thread | `Browser::clearBrowsingData`, `clearOnQuit`, `forgetSite`, extensions' `ClearHistory`; as site data, `Browser::clearWebsiteData()` and `browsingData.remove` with cookies (`forgetSiteData()`); containers by `Tab::container()` | GNOME `AddSinceLastVisitGroup()`, KDE `sinceLastVisitGroup()` |
 | Android | `SinceLastVisit.attach()` in `Browser.configure()` (`page.addWorldScript`) | ⋮ › More › Track Changes (`MainMenu.kt`); `SinceLastVisit.track()` with `evaluateJavascriptInWorld` | `SinceLastVisitNative.handle()` (`SinceLastVisitJni.cpp`) on a single worker thread | opened with the profile (`SummitCore.open`); `clearHistory`, the extensions' profile store and Forget This Site (`PrivacyJni.cpp`) forget pages too; as site data, `Privacy.clearBrowsingData`, quit clearing and `browsingData.remove` (`SinceLastVisit.forgetSiteData()`); containers by `Tab.container` | Settings › Since Last Visit (`SettingsScreen.kt`), keys `sinceLastVisit*` in `SummitCoreJni.cpp` |
-| Windows | `WinSinceLastVisit::install()` into WinSync's content controller (regular windows only), again after Sync empties it | the page context menu (`windows/PageMenu.cpp`) and ⋯ › Track changes; `WinSinceLastVisit::track()` with `WKPageEvaluateJavaScriptInMainFrame` (the page's world: see Privacy), the outcome in the notice bar | `WinSinceLastVisit::message()` (`windows/SinceLastVisit.cpp`) on the UI thread (the completion listener's) | Clear history (the Windows port has no site-data clearing or containers yet) | ⋯ › Settings › Since Last Visit |
+| Windows | `WinSinceLastVisit::install()` into WinSync's content controller (regular windows only), again after Sync empties it | the page context menu (`windows/PageMenu.cpp`) and ⋯ › Track changes; `WinSinceLastVisit::track()` with `askWorld()` (a world of its own), the outcome in the notice bar | `WinSinceLastVisit::message()` (`windows/SinceLastVisit.cpp`) on the UI thread (the completion listener's) | Clear history (the Windows port has no site-data clearing or containers yet) | ⋯ › Settings › Since Last Visit |
 
 ## Limits
 

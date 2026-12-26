@@ -12,6 +12,7 @@ using PageAnswer = std::function<void(Tab&, std::optional<std::string>)>;
 // parameters; it returns a string. `done` is not called when the tab is gone,
 // and gets nullopt when the page refused or failed.
 void callPage(Tab&, std::string_view body, const std::vector<std::pair<const wchar_t*, std::string>>& arguments, PageAnswer done);
+// Like the others here it runs in a task of its own, without a user gesture.
 // An expression as the page scripts of src/core are.
 void askPage(Tab&, std::string_view expression, PageAnswer done);
 
