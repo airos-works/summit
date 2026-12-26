@@ -876,7 +876,7 @@ index e03a5048b56d27e03d404721f0d5ad218ff8d19a..4432b7373252a9142db54ba03aed1d25
          if (isReadOnly) {
              bool threwException = generator.emitReadOnlyExceptionIfNeeded(var);
 diff --git a/Source/JavaScriptCore/dfg/DFGOperations.cpp b/Source/JavaScriptCore/dfg/DFGOperations.cpp
-index e79d456a533696531ad1cdb38efffafdee5422e1..f4c562de31e0005141b7d8fae7e5b1d6df1de78f 100644
+index e79d456a533696531ad1cdb38efffafdee5422e1..22bd5f8a6246cc93002edce3539e0f60801811d9 100644
 --- a/Source/JavaScriptCore/dfg/DFGOperations.cpp
 +++ b/Source/JavaScriptCore/dfg/DFGOperations.cpp
 @@ -4669,6 +4669,10 @@ JSC_DEFINE_JIT_OPERATION(operationStringProtoFuncReplaceRegExpEmptyStr, JSCell*,
@@ -902,6 +902,17 @@ index e79d456a533696531ad1cdb38efffafdee5422e1..f4c562de31e0005141b7d8fae7e5b1d6
  }
  
  JSC_DEFINE_JIT_OPERATION(operationStringFromCharCode, JSCell*, (JSGlobalObject* globalObject, int32_t op1))
+@@ -6200,6 +6208,10 @@ JSC_DEFINE_JIT_OPERATION(operationGetDynamicVar, EncodedJSValue, (JSGlobalObject
+     auto scope = DECLARE_THROW_SCOPE(vm);
+ 
+     Identifier ident = Identifier::fromUid(vm, impl);
++#if USE(SUMMIT)
++    if (!jsScope->inherits<JSScope>())
++        OPERATION_RETURN(scope, JSValue::encode(CommonSlowPaths::getWithBinding(globalObject, jsScope, ident, GetPutInfo(getPutInfoBits).ecmaMode().isStrict())));
++#endif
+     OPERATION_RETURN(scope, JSValue::encode(jsScope->getPropertySlot(globalObject, ident, [&] (bool found, PropertySlot& slot) -> JSValue {
+         if (!found) {
+             GetPutInfo getPutInfo(getPutInfoBits);
 diff --git a/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp b/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
 index 2ae30190f2b9485a3567fe928a981e6dfa1a6972..23f525bc614bb0e3a8b1c41464275f2ac8b817e8 100644
 --- a/Source/JavaScriptCore/dfg/DFGStrengthReductionPhase.cpp
@@ -1360,6 +1371,21 @@ index 462c1a43cbadd6080f5c2c6e06204d1089421f33..aae7f1bafbca9f37cc14daf03206ce76
  
  #if ENABLE(MPROTECT_RX_TO_RWX)
      void startWriting(const void* start, size_t sizeInBytes);
+diff --git a/Source/JavaScriptCore/jit/JITOperations.cpp b/Source/JavaScriptCore/jit/JITOperations.cpp
+index 0bdea5bf2639e211b56b0768b8863d9875729222..55bbbea39f3a52d08c2dfac170a8c04a8b58adc5 100644
+--- a/Source/JavaScriptCore/jit/JITOperations.cpp
++++ b/Source/JavaScriptCore/jit/JITOperations.cpp
+@@ -4636,6 +4636,10 @@ JSC_DEFINE_JIT_OPERATION(operationGetFromScope, EncodedJSValue, (JSGlobalObject*
+     // ModuleVar is always converted to ClosureVar for get_from_scope.
+     ASSERT(getPutInfo.resolveType() != ModuleVar);
+ 
++#if USE(SUMMIT)
++    if (!environment->inherits<JSScope>())
++        OPERATION_RETURN(scope, JSValue::encode(CommonSlowPaths::getWithBinding(globalObject, environment, ident, getPutInfo.ecmaMode().isStrict())));
++#endif
+     OPERATION_RETURN(scope, JSValue::encode(environment->getPropertySlot(globalObject, ident, [&] (bool found, PropertySlot& slot) -> JSValue {
+         if (!found) {
+             if (getPutInfo.resolveMode() == ThrowIfNotFound)
 diff --git a/Source/JavaScriptCore/jit/JITPlan.cpp b/Source/JavaScriptCore/jit/JITPlan.cpp
 index 58d8a6b3770f82270c6cf24021fad963bd5d1ca1..747549d89608060feb2359d121f09ab3a5cdbe51 100644
 --- a/Source/JavaScriptCore/jit/JITPlan.cpp
@@ -1382,7 +1408,7 @@ index 58d8a6b3770f82270c6cf24021fad963bd5d1ca1..747549d89608060feb2359d121f09ab3
  
      CompilationScope compilationScope;
 diff --git a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
-index ee8e55dc7ce5e32085cc98f41946b1962a3c0dd2..a15700893cdf13ea3005fa0ef246cc8c2be12a4b 100644
+index ee8e55dc7ce5e32085cc98f41946b1962a3c0dd2..1b67d33372ae1e22145420f447f91e6f37b8cca0 100644
 --- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
 +++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
 @@ -2195,6 +2195,12 @@ static inline UGPRPair setUpCall(CallFrame* calleeFrame, CodeSpecializationKind
@@ -1398,6 +1424,32 @@ index ee8e55dc7ce5e32085cc98f41946b1962a3c0dd2..a15700893cdf13ea3005fa0ef246cc8c
      DeferTraps deferTraps(vm); // We can't jettison this code if we're about to run it.
  
      CodePtr<JSEntryPtrTag> codePtr;
+@@ -2468,6 +2474,10 @@ LLINT_SLOW_PATH_DECL(slow_path_get_from_scope)
+     // ModuleVar is always converted to ClosureVar for get_from_scope.
+     ASSERT(metadata.m_getPutInfo.resolveType() != ModuleVar);
+ 
++#if USE(SUMMIT)
++    if (!scope->inherits<JSScope>())
++        LLINT_RETURN(CommonSlowPaths::getWithBinding(globalObject, scope, ident, metadata.m_getPutInfo.ecmaMode().isStrict()));
++#endif
+     LLINT_RETURN(scope->getPropertySlot(globalObject, ident, [&] (bool found, PropertySlot& slot) -> JSValue {
+         if (!found) {
+             if (metadata.m_getPutInfo.resolveMode() == ThrowIfNotFound)
+diff --git a/Source/JavaScriptCore/lol/LOLJITOperations.cpp b/Source/JavaScriptCore/lol/LOLJITOperations.cpp
+index 6301ac4bcab6036aebd8325b44ec704354e431e3..bb004bbd25993eda520ff564f5a0d4718214785f 100644
+--- a/Source/JavaScriptCore/lol/LOLJITOperations.cpp
++++ b/Source/JavaScriptCore/lol/LOLJITOperations.cpp
+@@ -141,6 +141,10 @@ JSC_DEFINE_JIT_OPERATION(operationGetFromScopeForLOL, EncodedJSValue, (CallFrame
+     // ModuleVar is always converted to ClosureVar for get_from_scope.
+     ASSERT(getPutInfo.resolveType() != ModuleVar);
+ 
++#if USE(SUMMIT)
++    if (!environment->inherits<JSScope>())
++        OPERATION_RETURN(scope, JSValue::encode(CommonSlowPaths::getWithBinding(globalObject, environment, ident, getPutInfo.ecmaMode().isStrict())));
++#endif
+     OPERATION_RETURN(scope, JSValue::encode(environment->getPropertySlot(globalObject, ident, [&] (bool found, PropertySlot& slot) -> JSValue {
+         if (!found) {
+             if (getPutInfo.resolveMode() == ThrowIfNotFound)
 diff --git a/Source/JavaScriptCore/offlineasm/arm64.rb b/Source/JavaScriptCore/offlineasm/arm64.rb
 index a76e46945e448ba6414b2a53211169c55b02e81d..948eb22272b65629a48f3bffb55ef126e756ba13 100644
 --- a/Source/JavaScriptCore/offlineasm/arm64.rb
@@ -1964,6 +2016,45 @@ index 154ffa4f8708a24cb88966f541ce9c17f79ae991..3df8665674c53d7d317e842d70c2ee56
  };
  
  template <typename T> struct CacheTypes { };
+diff --git a/Source/JavaScriptCore/runtime/CommonSlowPathsInlines.h b/Source/JavaScriptCore/runtime/CommonSlowPathsInlines.h
+index 2cc24c5eeb5216c6ff494935e5efeb4b23e8137f..d4589f77e8f428cc37253b99b76748f8618e70ba 100644
+--- a/Source/JavaScriptCore/runtime/CommonSlowPathsInlines.h
++++ b/Source/JavaScriptCore/runtime/CommonSlowPathsInlines.h
+@@ -29,6 +29,9 @@
+ #include "ClonedArguments.h"
+ #include "CommonSlowPaths.h"
+ #include "DirectArguments.h"
++#if USE(SUMMIT)
++#include "ExceptionHelpers.h"
++#endif
+ #include "JSArrayBufferViewInlines.h"
+ #include "JSGlobalLexicalEnvironment.h"
+ #include "JSSetInlines.h"
+@@ -37,6 +40,24 @@
+ 
+ namespace JSC::CommonSlowPaths {
+ 
++#if USE(SUMMIT)
++// resolve_scope unwraps a with environment to its binding object. Ordinary
++// lexical and global environments remain JSScope objects. HasBinding may
++// have run script (including @@unscopables) since the first HasProperty.
++inline JSValue getWithBinding(JSGlobalObject* globalObject, JSObject* object, const Identifier& ident, bool isStrict)
++{
++    auto scope = DECLARE_THROW_SCOPE(globalObject->vm());
++    bool found = object->hasProperty(globalObject, ident);
++    RETURN_IF_EXCEPTION(scope, { });
++    if (!found) {
++        if (isStrict)
++            return throwException(globalObject, scope, createUndefinedVariableError(globalObject, ident));
++        return jsUndefined();
++    }
++    RELEASE_AND_RETURN(scope, object->get(globalObject, ident));
++}
++#endif
++
+ template<typename Metadata>
+ void cacheGlobalLexicalVar(CodeBlock* codeBlock, Metadata& metadata, JSGlobalLexicalEnvironment* globalLexicalEnvironment, const Identifier& ident)
+ {
 diff --git a/Source/JavaScriptCore/runtime/Error.cpp b/Source/JavaScriptCore/runtime/Error.cpp
 index a0423067764b0f145df6cf18e3dd427121228d47..338345cde53d7601362f3cd9ed6ac74c7646b5f0 100644
 --- a/Source/JavaScriptCore/runtime/Error.cpp
