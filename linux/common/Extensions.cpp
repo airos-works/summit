@@ -384,6 +384,8 @@ Extensions::~Extensions()
         g_source_remove(fRulesSource);
     if (fRulesLastTurn)
         g_source_remove(fRulesLastTurn);
+    if (fNameSource)
+        g_source_remove(fNameSource);
     if (fBus) {
         for (guint id : fBusSignals)
             g_dbus_connection_signal_unsubscribe(fBus, id);
@@ -625,6 +627,7 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
         g_message("Summit: Safe Mode: extensions are not loaded");
     // Those that block first: pages wait for them.
     std::stable_partition(fStartupQueue.begin(), fStartupQueue.end(), [&](const auto& identifier) { return fRulesPending.contains(identifier); });
+    nameTabsAtStartup();
     loadNextAtStartup();
     // Tests: SUMMIT_TEST_INSTALL names a package (.zip, .crx, .xpi) added at
     // startup without the approval dialog (SUMMIT_TEST_INSTALL_PRIVATE=1: and
@@ -1244,6 +1247,7 @@ void Extensions::turnOnAfterSafeMode()
         }
     }
     g_message("Summit: Safe Mode: extensions turned back on");
+    nameTabsAtStartup();
     loadNextAtStartup();
     notifyChanged();
 }
@@ -1253,6 +1257,72 @@ void Extensions::setExtensionsOffForSite(const std::string& site, bool off)
     if (!fReady || site.empty())
         return;
     call({ { "op", "setExtensionsOffForSite" }, { "site", site }, { "off", off } });
+}
+
+// An extension finds every tab when it starts, and each tab without a page needs
+// a placeholder for that. With hundreds of tabs that takes seconds: a few
+// milliseconds at a time, the tabs in front first, while the packages are read,
+// and the extensions load when the last one is there (#1311).
+void Extensions::nameTabsAtStartup()
+{
+    // Where an extension may choose the first page, the windows wait for it.
+    if (fStartupQueue.empty() || fNameSource || (fBrowser.windows().empty() && fCatalog->MayOverrideStartup()))
+        return;
+    fTabsListed = false;
+    // After the windows' events and their drawing (GTK draws at 120), before
+    // idle work. At a start the last session's windows are open by the first turn.
+    fNameSource = g_idle_add_full(G_PRIORITY_HIGH_IDLE + 30, [](gpointer data) -> gboolean {
+        auto& self = *static_cast<Extensions*>(data);
+        if (self.nameNextTabs())
+            return G_SOURCE_CONTINUE;
+        self.fNameSource = 0;
+        // Those that block first: pages wait for them.
+        auto loads = std::exchange(self.fAfterTabs, { });
+        for (const bool blocks : { true, false }) {
+            for (auto& [identifier, load] : loads) {
+                if (!load || (blocks && !self.fRulesPending.contains(identifier)))
+                    continue;
+                // Removed or turned off while the tabs got their placeholders.
+                auto* extension = self.findInstalled(identifier);
+                std::exchange(load, nullptr)(extension && extension->entry.enabled);
+            }
+        }
+        return G_SOURCE_REMOVE;
+    }, this, nullptr);
+}
+
+void Extensions::listTabsToName()
+{
+    std::vector<uint64_t> front, others;
+    for (const auto& window : fBrowser.windows()) {
+        if (window->isTor())
+            continue;
+        for (const auto& tab : window->tabs()) {
+            if (!pageOf(*tab))
+                (tab.get() == window->selected() ? front : others).push_back(tab->id());
+        }
+    }
+    front.insert(front.end(), others.begin(), others.end());
+    fTabsToName.assign(front.rbegin(), front.rend());
+}
+
+// Whether tabs are left.
+bool Extensions::nameNextTabs()
+{
+    constexpr gint64 kTurn = 5000; // microseconds
+    if (!std::exchange(fTabsListed, true))
+        listTabsToName();
+    const gint64 start = g_get_monotonic_time();
+    while (!fTabsToName.empty() && g_get_monotonic_time() - start < kTurn) {
+        // Closed since, or its page was made: nothing to do.
+        Tab* tab = fBrowser.findTab(fTabsToName.back());
+        fTabsToName.pop_back();
+        if (!tab)
+            continue;
+        fBrowser.ensurePlaceholder(*tab);
+        nameTab(*tab);
+    }
+    return !fTabsToName.empty();
 }
 
 void Extensions::loadNextAtStartup()
@@ -1318,7 +1388,7 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
             { "order", std::to_string(entry.installationOrder) }, { "allowFileURLs", entry.allowFileURLs },
             { "allowPrivateBrowsing", entry.allowPrivateBrowsing } };
         const auto manifest = json::parse(Text(prepared, "manifest_json"), nullptr, false);
-        call(load, [this, identifier, done, startupURL = summit::ExtensionStartupURL(manifest),
+        auto whenLoaded = [this, identifier, done, startupURL = summit::ExtensionStartupURL(manifest),
             area = summit::ExtensionDefaultActionArea(manifest)](const json& reply) {
             forgetSiteAccess(identifier);
             if (auto* extension = findInstalled(identifier)) {
@@ -1351,7 +1421,21 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
             notifyChanged();
             refreshActions();
             done();
-        });
+        };
+        if (fNameSource) {
+            // Turned off and on again meanwhile: once, as it is now.
+            if (auto earlier = fAfterTabs.find(identifier); earlier != fAfterTabs.end())
+                std::exchange(earlier->second, nullptr)(false);
+            fAfterTabs[identifier] = [this, load, whenLoaded, done](bool wanted) {
+                if (wanted) {
+                    call(load, whenLoaded);
+                    return;
+                }
+                call({ { "op", "discard" }, { "token", Text(load, "token") } });
+                done();
+            };
+        } else
+            call(load, whenLoaded);
     });
 }
 
@@ -1641,6 +1725,31 @@ void Extensions::syncTabs(Window* first, Tab* moved)
     reportTabs(first, moved, true);
 }
 
+// What the engine knows of a tab beside its place in the window.
+void Extensions::nameTab(Tab& tab)
+{
+    const uint64_t id = pageOf(tab);
+    if (!id)
+        return;
+    // As air/OS's SetBrowserTabDiscarded: a placeholder shows the tab's address and title.
+    std::string discarded = tab.view() ? std::string() : std::to_string(id) + "\n" + tab.url() + "\n" + tab.title();
+    if (discarded != tab.fReportedDiscarded) {
+        auto reply = call({ { "op", "setTabDiscarded" }, { "page", std::to_string(id) }, { "discarded", !tab.view() },
+            { "url", tab.url() }, { "title", tab.title() } });
+        if (reply.contains("error"))
+            g_warning("Summit: setTabDiscarded: %s", log::Private(reply.dump()));
+        tab.fReportedDiscarded = discarded;
+    }
+    // BWebKitContext::SetBrowserTabPinned: a page made since (the
+    // tab's page replaced) is told again.
+    if (uint64_t pinned = tab.pinned() ? id : 0; pinned != tab.fReportedPinned) {
+        if (tab.fReportedPinned && tab.fReportedPinned != id)
+            call({ { "op", "setTabPinned" }, { "page", std::to_string(tab.fReportedPinned) }, { "pinned", false } });
+        call({ { "op", "setTabPinned" }, { "page", std::to_string(id) }, { "pinned", tab.pinned() } });
+        tab.fReportedPinned = pinned;
+    }
+}
+
 // placeholders: tabs without any page get one, which takes long with many tabs;
 // without it they are left to the next sync.
 void Extensions::reportTabs(Window* first, Tab* moved, bool placeholders)
@@ -1675,23 +1784,7 @@ void Extensions::reportTabs(Window* first, Tab* moved, bool placeholders)
             uint64_t id = pageOf(tab);
             if (!id)
                 continue;
-            // As air/OS's SetBrowserTabDiscarded: a placeholder shows the tab's address and title.
-            std::string discarded = tab.view() ? std::string() : std::to_string(id) + "\n" + tab.url() + "\n" + tab.title();
-            if (discarded != tab.fReportedDiscarded) {
-                auto reply = call({ { "op", "setTabDiscarded" }, { "page", std::to_string(id) }, { "discarded", !tab.view() },
-                    { "url", tab.url() }, { "title", tab.title() } });
-                if (reply.contains("error"))
-                    g_warning("Summit: setTabDiscarded: %s", log::Private(reply.dump()));
-                tab.fReportedDiscarded = discarded;
-            }
-            // BWebKitContext::SetBrowserTabPinned: a page made since (the
-            // tab's page replaced) is told again.
-            if (uint64_t pinned = tab.pinned() ? id : 0; pinned != tab.fReportedPinned) {
-                if (tab.fReportedPinned && tab.fReportedPinned != id)
-                    call({ { "op", "setTabPinned" }, { "page", std::to_string(tab.fReportedPinned) }, { "pinned", false } });
-                call({ { "op", "setTabPinned" }, { "page", std::to_string(id) }, { "pinned", tab.pinned() } });
-                tab.fReportedPinned = pinned;
-            }
+            nameTab(tab);
             pages.push_back(std::to_string(id));
             reported[id] = window->id();
             if (tab.highlighted())

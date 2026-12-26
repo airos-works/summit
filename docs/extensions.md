@@ -611,6 +611,13 @@ Stop works. Nothing waits without such an extension, in a Tor window, or in a
 private window the extension isn't allowed in. The rule is
 `summit::PagesWaitForRules` in `src/core/BlockingRules.h`, for every platform.
 
+On GNOME and KDE each tab that isn't loaded needs a placeholder page before the
+first extension loads, so that the extension finds every tab. With hundreds of
+tabs that takes seconds. Summit makes them a few milliseconds at a time, the tabs
+in front first, so the windows answer meanwhile; the extensions load when the
+last one is there (#1311). Not where an extension may choose the first page: the
+windows open only after it.
+
 For now the engine doesn't say whether a kept list still fits. After an update
 that makes it useless, pages can wait the full ten seconds once although the
 rules are being compiled anew, which can take minutes.

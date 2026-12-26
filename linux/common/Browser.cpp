@@ -4651,13 +4651,16 @@ WebKitWebsitePolicies* Browser::websitePolicies(bool tor, const std::string& url
         "custom-user-agent", agent, nullptr);
 }
 
-WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, WebKitNetworkSession* in, bool tabPage)
+WebKitWebView* Browser::makeView(bool isPrivate, bool tor, uint32_t container, WebKitNetworkSession* in, bool tabPage, bool placeholder)
 {
+    // The settings are one object for all pages, kept up to date for those that
+    // are open: hundreds of placeholders need not set them again each (#1311).
+    WebKitSettings* known = placeholder && !tor ? (isPrivate ? fPrivateSettings : fSettings) : nullptr;
     WebKitWebsitePolicies* policies = websitePolicies(tor);
     // A tab's page under remote automation is the driver's (its windows are
     // the only ones then); extensions' pages are not.
     auto* view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", fDisplay, "web-context", fContext,
-        "network-session", in ? in : session(isPrivate, tor, container), "settings", tor ? torPageSettings() : settings(false, isPrivate), "website-policies", policies,
+        "network-session", in ? in : session(isPrivate, tor, container), "settings", tor ? torPageSettings() : known ? known : settings(false, isPrivate), "website-policies", policies,
         "is-controlled-by-automation", fAutomation && tabPage, nullptr));
     g_object_unref(policies);
     if (tor)
@@ -4683,7 +4686,7 @@ void Browser::ensurePlaceholder(Tab& tab)
         return;
     if (fExtensions)
         fExtensions->preparePage(std::string());
-    tab.fPlaceholder = makeView(tab.fPrivate, false, tab.fContainer, nullptr, true);
+    tab.fPlaceholder = makeView(tab.fPrivate, false, tab.fContainer, nullptr, true, true);
 }
 
 void Browser::showInspector(Tab& tab)

@@ -2618,7 +2618,7 @@ public:
     Extensions& extensions() { return *fExtensions; }
     // A page with the normal session that is not a tab's (a popup's, a placeholder).
     // in: a session of the caller's (an off-the-record visit's, #345).
-    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0, WebKitNetworkSession* in = nullptr, bool tabPage = false);
+    WebKitWebView* makeView(bool isPrivate, bool tor = false, uint32_t container = 0, WebKitNetworkSession* in = nullptr, bool tabPage = false, bool placeholder = false);
     // The tab gets a placeholder page while it has no page (Extensions::syncTabs).
     void ensurePlaceholder(Tab&);
 

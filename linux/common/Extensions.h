@@ -335,6 +335,10 @@ private:
     void browserCommand(const nlohmann::json& fields);
     void reloadCatalog();
     void loadNextAtStartup();
+    void nameTabsAtStartup();
+    void listTabsToName();
+    bool nameNextTabs();
+    void nameTab(Tab&);
     void loadInstalled(const std::string& identifier, std::function<void()> done);
     void prepareStaged(const nlohmann::json& staged);
     void showPopup(const nlohmann::json& fields);
@@ -469,6 +473,12 @@ private:
     void checkPendingRules();
     void updateRulesNotice();
     int fStartupLoading = 0;
+    // The tabs still without a placeholder at a start, the next one last, and
+    // the extensions that load once each has one (#1311).
+    std::vector<uint64_t> fTabsToName;
+    bool fTabsListed = false;
+    guint fNameSource = 0;
+    std::map<std::string, std::function<void(bool wanted)>> fAfterTabs;
     std::function<void(const std::string&)> fOpenAtStartup;
     void finishStartup();
     void rememberActionArea(const std::string& identifier, const std::string& area);
