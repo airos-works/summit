@@ -520,6 +520,8 @@ public:
                 "nativeSetBackgroundColor", nativeSetBackgroundColor),
             JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
                 "nativeEvaluateJavascript", nativeEvaluateJavascript),
+            JNI::NativeMethod<void(jlong, jstring, jstring, JNIWebKitWebViewEvalCallbackHolder)>(
+                "nativeCallAsyncJavascript", nativeCallAsyncJavascript),
             JNI::NativeMethod<void(jlong, JNIWebKitWebViewEvalCallbackHolder)>("nativeGetSource", nativeGetSource),
             JNI::NativeMethod<void(jlong, jint, jint, jint, JNIWebKitWebViewSnapshotCallbackHolder)>(
                 "nativeCaptureSnapshot", nativeCaptureSnapshot),
@@ -673,6 +675,8 @@ private:
     static void endDocumentNotifications(WebKitWebViewBridge* bridge);
     static void dropNotifications(WebKitWebViewBridge* bridge);
     static void onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData);
+    static void onAsyncJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData);
+    static void answerScript(gpointer userData, JSCValue* value);
     static void onSourceReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void onCaptureSnapshotReady(GObject* object, GAsyncResult* result, gpointer userData);
     static void rememberPageIcons(WebKitWebViewBridge* bridge, const char* uri, WebKitImageList* icons);
@@ -721,6 +725,8 @@ private:
     static void nativeSetBackgroundColor(
         JNIEnv*, jobject, jlong nativePtr, jfloat red, jfloat green, jfloat blue, jfloat alpha);
     static void nativeEvaluateJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring script, jstring worldName,
+        JNIWebKitWebViewEvalCallbackHolder callbackHolder);
+    static void nativeCallAsyncJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring body, jstring worldName,
         JNIWebKitWebViewEvalCallbackHolder callbackHolder);
     static void nativeGetSource(JNIEnv* env, jobject, jlong nativePtr, JNIWebKitWebViewEvalCallbackHolder callbackHolder);
     static void nativeCaptureSnapshot(JNIEnv* env, jobject, jlong nativePtr, jint region, jint maxWidth, jint maxHeight,
@@ -2316,12 +2322,25 @@ void JNIWebKitWebViewCache::dropNotifications(WebKitWebViewBridge* bridge)
 
 void JNIWebKitWebViewCache::onEvalJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData)
 {
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(JSCValue) value
+        = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+    answerScript(userData, value);
+}
+
+void JNIWebKitWebViewCache::onAsyncJavascriptReady(GObject* object, GAsyncResult* result, gpointer userData)
+{
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(JSCValue) value
+        = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(object), result, &error);
+    answerScript(userData, value);
+}
+
+// The value of a script as JSON; "null" without one.
+void JNIWebKitWebViewCache::answerScript(gpointer userData, JSCValue* value)
+{
     std::unique_ptr<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>> holder(
         static_cast<JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>*>(userData));
-    auto* webView = WEBKIT_WEB_VIEW(object);
-
-    g_autoptr(GError) error = nullptr;
-    g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(webView, result, &error);
     if (!value) {
         if (*holder) {
             auto jNull = JNI::String("null");
@@ -2773,6 +2792,21 @@ void JNIWebKitWebViewCache::nativeEvaluateJavascript(JNIEnv* env, jobject, jlong
         keepWorld(world.get());
     webkit_web_view_evaluate_javascript(bridge->m_webView, JNI::String(script).getContent().get(), -1, world.get(),
         nullptr, nullptr, holder ? onEvalJavascriptReady : nullptr, holder);
+}
+
+void JNIWebKitWebViewCache::nativeCallAsyncJavascript(JNIEnv* env, jobject, jlong nativePtr, jstring body,
+    jstring worldName, JNIWebKitWebViewEvalCallbackHolder callbackHolder)
+{
+    auto* bridge = JNI::from_jlong<WebKitWebViewBridge>(nativePtr);
+    auto* holder
+        = callbackHolder ? new JNI::GlobalRef<JNIWebKitWebViewEvalCallbackHolder>(env, callbackHolder) : nullptr;
+    // Each content is released while its string still holds the Java reference.
+    JNI::String worldString(worldName);
+    auto world = worldString.getContent();
+    if (world.get())
+        keepWorld(world.get());
+    webkit_web_view_call_async_javascript_function(bridge->m_webView, JNI::String(body).getContent().get(), -1, nullptr, world.get(),
+        nullptr, nullptr, holder ? onAsyncJavascriptReady : nullptr, holder);
 }
 
 // Converts the request's pixels into a Java-allocated bitmap, scaled down to fit the request's limits. Returns null

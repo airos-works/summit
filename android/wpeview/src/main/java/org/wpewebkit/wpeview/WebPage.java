@@ -925,6 +925,15 @@ public final class WebPage {
             webKitWebView.evaluateJavascriptInWorld(world, script, callback != null ? callback::onResult : null);
     }
 
+    /** Runs the body of an async function in a named isolated world retained by addWorldScript; it may await. */
+    public void callAsyncJavascriptInWorld(@NonNull String world, @NonNull String body, @Nullable JavascriptCallback callback) {
+        checkThread();
+        if (world.isEmpty())
+            throw new IllegalArgumentException("Expected a named world");
+        if (!destroyed)
+            webKitWebView.callAsyncJavascriptInWorld(world, body, callback != null ? callback::onResult : null);
+    }
+
     /**
      * Runs a script in the page and gives its result to {@code callback}, if any, on the main thread, as a JSON value.
      * Does nothing once the page is destroyed: the script does not run, and the callback is not called.

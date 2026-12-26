@@ -440,6 +440,14 @@ public final class WebKitWebView {
         nativeEvaluateJavascript(mNativePtr, script, world, callback != null ? new EvalCallbackHolder(callback) : null);
     }
 
+    /** Summit: runs the body of an async function in a named world, and gives what it returns once that is there. */
+    public void callAsyncJavascriptInWorld(@NonNull String world, @NonNull String body, @Nullable EvalCallback callback) {
+        if (mNativePtr != 0)
+            nativeCallAsyncJavascript(mNativePtr, body, world, callback != null ? new EvalCallbackHolder(callback) : null);
+        else if (callback != null)
+            callback.onResult("null");
+    }
+
     /**
      * Shows a warning in the console of the page, as its developers see it in the Web Inspector. The script that logs
      * it runs in a world of its own, so the scripts of the page neither see it nor change what it does.
@@ -1190,6 +1198,8 @@ public final class WebKitWebView {
                                               @NonNull SnapshotCallbackHolder callbackHolder);
     private native void nativeGetSource(long nativePtr, EvalCallbackHolder callback);
     private native void nativeEvaluateJavascript(long nativePtr, String script, @Nullable String worldName,
+                                                 @Nullable EvalCallbackHolder callbackHolder);
+    private native void nativeCallAsyncJavascript(long nativePtr, String body, @Nullable String worldName,
                                                  @Nullable EvalCallbackHolder callbackHolder);
     private native void nativeScriptDialogAnswer(long nativePtr, long dialogId, boolean confirm, @Nullable String text);
     private native String nativeTranslationOrigin(long nativePtr, String directory, String modelHashes);

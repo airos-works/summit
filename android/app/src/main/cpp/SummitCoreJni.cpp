@@ -40,6 +40,7 @@
 #include "core/Protocol.h"
 #include "core/ReadingList.h"
 #include "core/ReleaseSignature.h"
+#include "core/ScriptTask.h"
 #include "core/Suggest.h"
 #include "core/UpdateCheck.h"
 #include "core/UserAgent.h"
@@ -1189,6 +1190,11 @@ SUMMIT_JNI(jboolean, downloadTranslationFile)(JNIEnv* env, jclass, jstring url, 
 SUMMIT_JNI(jstring, mobileUserAgent)(JNIEnv* env, jclass)
 {
     return ToJava(env, summit::MobileUserAgent());
+}
+
+SUMMIT_JNI(jstring, scriptInOwnTask)(JNIEnv* env, jclass, jstring statements, jstring expression)
+{
+    return ToJava(env, summit::ScriptInOwnTask(ToString(env, statements), ToString(env, expression)));
 }
 
 // The browser's locale, never the page's (en-US under Blend in).

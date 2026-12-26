@@ -167,13 +167,13 @@ internal class PageTranslation(private val context: Context, private val browser
         action(page)
       } catch (missing: TranslationFiles.NeedsDownload) {
         if (tab.translation !== state || tab.page !== page) return@launch
-        page.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.restore()", null)
+        inOwnTask(page, "globalThis.__summitTranslation?.restore()")
         state.bytes = missing.bytes
         state.show(Phase.Offer, "Download language files again?")
       } catch (error: Exception) {
         if (error is CancellationException && error !is TimeoutCancellationException) throw error
         if (tab.translation === state && tab.page === page) {
-          if (state.phase != Phase.Checking) page.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.restore()", null)
+          if (state.phase != Phase.Checking) inOwnTask(page, "globalThis.__summitTranslation?.restore()")
           if (state.phase == Phase.Checking && state.message.isEmpty()) state.phase = Phase.Original
           else state.show(Phase.Error, "Could not translate this page.")
         }
@@ -181,11 +181,15 @@ internal class PageTranslation(private val context: Context, private val browser
     }
   }
 
-  private suspend fun evaluate(page: WebPage, script: String): JSONObject {
+  /** Runs the statements and gives the expression's value, apart from the call that starts them. */
+  private fun inOwnTask(page: WebPage, expression: String, statements: String = "", callback: WebPage.JavascriptCallback? = null) =
+    page.callAsyncJavascriptInWorld(world, SummitCore.scriptInOwnTask(statements, expression), callback)
+
+  private suspend fun evaluate(page: WebPage, expression: String, statements: String = ""): JSONObject {
     currentCoroutineContext().ensureActive()
     return withTimeout(15000) {
       val text = suspendCancellableCoroutine<String> { continuation ->
-        page.evaluateJavascriptInWorld(world, script) { if (continuation.isActive) continuation.resume(it) }
+        inOwnTask(page, expression, statements) { if (continuation.isActive) continuation.resume(it) }
       }
       check(text.length <= 1000000)
       JSONObject(text)
@@ -204,7 +208,7 @@ internal class PageTranslation(private val context: Context, private val browser
       page.addWorldScript(world, "summitTranslationWorld", "void 0") { _, reply -> reply.reply(null) }
       val script = withContext(Dispatchers.IO) { files.controller }
       val address = tab.url
-      var sample = evaluate(page, script + "\n;__summitTranslation.sample(16384," + JSONObject.quote(to) + ")")
+      var sample = evaluate(page, "__summitTranslation.sample(16384," + JSONObject.quote(to) + ")", script)
       if (sample.optBoolean("active")) {
         evaluate(page, "__summitTranslation.restore()")
         sample = evaluate(page, "__summitTranslation.sample(16384," + JSONObject.quote(to) + ")")
@@ -313,13 +317,13 @@ internal class PageTranslation(private val context: Context, private val browser
         val list = groups.getJSONObject(i).getJSONArray("ids")
         for (j in 0 until list.length()) ids.put(list.get(j))
       }
-      if (ids.length() > 0) page.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.fail($epoch,$ids)", null)
+      if (ids.length() > 0) inOwnTask(page, "globalThis.__summitTranslation?.fail($epoch,$ids)")
     }
   }
 
   fun restore(tab: Tab) {
     if (owner === tab) cancel()
-    tab.page?.evaluateJavascriptInWorld(world, "globalThis.__summitTranslation?.restore()", null)
+    tab.page?.let { inOwnTask(it, "globalThis.__summitTranslation?.restore()") }
     tab.translation?.apply { phase = Phase.Original; confirm = false }
   }
 

@@ -116,6 +116,8 @@ object SummitCore {
   @JvmStatic external fun nextZoom(zoom: Double, direction: Int): Double
   @JvmStatic external fun zoomLabel(zoom: Double): String
   @JvmStatic external fun compatibilitySites(): String
+  /** The body of an async function for [org.wpewebkit.wpeview.WebPage.callAsyncJavascriptInWorld]; see src/core/ScriptTask.h. */
+  @JvmStatic external fun scriptInOwnTask(statements: String, expression: String): String
   @JvmStatic external fun translationTarget(locale: String, privateTab: Boolean, manual: Boolean): String
   @JvmStatic external fun pageTranslation(text: ByteArray, address: String, language: String, registry: String): String
   @JvmStatic external fun neverTranslate(url: String, never: Boolean)
