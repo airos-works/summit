@@ -280670,10 +280670,10 @@ index 1b7349c269ff17e738b8fa85483a740552cb8cd0..e3ea06da3da442f7f93b19caca3632ff
      WebBackForwardListItem* reattachedHistoryItem() const;
 diff --git a/Source/WebKit/UIProcess/RemoteWorkerSessionsSummit.h b/Source/WebKit/UIProcess/RemoteWorkerSessionsSummit.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..d4ff1603f20a6b2d8ee2b7d0e943df2fa834ef4f
+index 0000000000000000000000000000000000000000..68382e3adc310900f847003d4016d24cbb39ff9d
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/RemoteWorkerSessionsSummit.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,69 @@
 +#pragma once
 +
 +#if USE(SUMMIT)
@@ -280693,6 +280693,8 @@ index 0000000000000000000000000000000000000000..d4ff1603f20a6b2d8ee2b7d0e943df2f
 +
 +namespace WebKit {
 +
++class WebPageProxy;
++
 +// The user agent of a session's shared and service workers where no page of theirs says it: each session has its own,
 +// so that the windows of one do not change what the workers of another send. In WebProcessPool.cpp.
 +void updateRemoteWorkerUserAgentSummit(const String& userAgent, PAL::SessionID);
@@ -280701,8 +280703,9 @@ index 0000000000000000000000000000000000000000..d4ff1603f20a6b2d8ee2b7d0e943df2f
 +void forgetRemoteWorkerSessionSummit(PAL::SessionID);
 +
 +// The same for their settings: those of the session's own pages. Where these differ, a feature that is off in one page
-+// is off in the workers. For the workers started from now on; the ones that run keep theirs.
-+void updateRemoteWorkerPreferencesSummit(PAL::SessionID);
++// is off in the workers. For the workers started from now on; the ones that run keep theirs. The page is a new one, or
++// its settings have changed.
++void updateRemoteWorkerPreferencesSummit(WebPageProxy&);
 +
 +// The user agent that the session's workers start with, null when no page of the session has given one.
 +String remoteWorkerUserAgentSummit(PAL::SessionID);
@@ -288156,7 +288159,7 @@ index dd07c602672a525dd49b891791c3d61d21ff11b8..9ff2545cbc9b7019a73118150850e1ea
  
  } // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
-index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..6b344986e862abec9248148bcc682e07ab21df26 100644
+index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..76a7d5ab2faa3cf7d89bb789eea3799cc5f1e506 100644
 --- a/Source/WebKit/UIProcess/WebPageProxy.cpp
 +++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
 @@ -26,6 +26,12 @@
@@ -289178,7 +289181,7 @@ index d7d4cfa4e835e22b49dcfdb61af2bd8c5b026d68..6b344986e862abec9248148bcc682e07
  #endif
  
 +#if USE(SUMMIT)
-+    updateRemoteWorkerPreferencesSummit(sessionID());
++    updateRemoteWorkerPreferencesSummit(*this);
 +#endif
 +
      if (!hasRunningProcess())
@@ -290694,7 +290697,7 @@ index cb440dcb247303a30f6c3c29a46b5629b9318e34..fc8d136635b1cb52acb4ff90b00eb42b
          }
      }
 diff --git a/Source/WebKit/UIProcess/WebProcessPool.cpp b/Source/WebKit/UIProcess/WebProcessPool.cpp
-index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587fe7ba16c 100644
+index 6f4a40bade22ad33c98253da38e0711e9641f4a1..a152afa1f4157fd2dcb137cd830a13036dbee743 100644
 --- a/Source/WebKit/UIProcess/WebProcessPool.cpp
 +++ b/Source/WebKit/UIProcess/WebProcessPool.cpp
 @@ -25,6 +25,13 @@
@@ -291116,21 +291119,96 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
      Ref pagePreference = page->preferences();
  
 +#if USE(SUMMIT)
-+    updateRemoteWorkerPreferencesSummit(page->sessionID());
++    updateRemoteWorkerPreferencesSummit(page);
 +#endif
 +
      if (!m_remoteWorkerPreferences) {
          m_remoteWorkerPreferences = page->preferencesStore();
          for (Ref workerProcess : remoteWorkerProcesses())
-@@ -1743,6 +1986,111 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
+@@ -1743,6 +1986,186 @@ Ref<WebPageProxy> WebProcessPool::createWebPage(PageClient& pageClient, Ref<API:
      return page;
  }
  
 +#if USE(SUMMIT)
++// The pages that a session's settings for workers come from.
++struct RemoteWorkerPagesSummit {
++    // All settings but the restricted ones are this page's.
++    WeakPtr<WebPageProxy> first;
++    // Those with restricted features off, and which.
++    HashMap<WebPageProxyIdentifier, std::pair<WeakPtr<WebPageProxy>, uint32_t>> restricting;
++};
++
++static HashMap<PAL::SessionID, RemoteWorkerPagesSummit>& remoteWorkerPagesSummit()
++{
++    ASSERT(isMainRunLoop());
++    static NeverDestroyed<HashMap<PAL::SessionID, RemoteWorkerPagesSummit>> pages;
++    return pages;
++}
++
++// What reaches the network or a device, or tells much about the computer.
++static const Vector<String>& restrictedWorkerFeaturesSummit()
++{
++    static NeverDestroyed<Vector<String>> keys = Vector<String> {
++        WebPreferencesKey::peerConnectionEnabledKey(),
++        WebPreferencesKey::webTransportEnabledKey(),
++        WebPreferencesKey::webUSBEnabledKey(),
++        WebPreferencesKey::webHIDEnabledKey(),
++        WebPreferencesKey::webBluetoothEnabledKey(),
++        WebPreferencesKey::webGPUEnabledKey(),
++        WebPreferencesKey::webGLEnabledKey(),
++        WebPreferencesKey::webCodecsVideoEnabledKey(),
++        WebPreferencesKey::webCodecsAudioEnabledKey(),
++    };
++    return keys;
++}
++
++// The restricted features that are off, one bit each.
++static uint32_t featuresOffSummit(const WebPreferencesStore& store)
++{
++    uint32_t off = 0;
++    auto& keys = restrictedWorkerFeaturesSummit();
++    for (size_t i = 0; i < keys.size(); ++i) {
++        if (!store.getBoolValueForKey(keys[i]))
++            off |= 1u << i;
++    }
++    return off;
++}
++
++// Whether the session's settings for workers stay as they are with this page. Looking at every page of the session for
++// every new one made hundreds of tabs slow to open (summit#1257).
++static bool keepsRemoteWorkerPreferencesSummit(WebPageProxy& page)
++{
++    auto sessionID = page.sessionID();
++    RefPtr current = remoteWorkerPreferencesSummit().get(sessionID);
++    auto pages = remoteWorkerPagesSummit().find(sessionID);
++    if (!current || pages == remoteWorkerPagesSummit().end())
++        return false;
++    auto stays = [&](const WeakPtr<WebPageProxy>& weakPage) {
++        RefPtr other = weakPage.get();
++        return other && !other->isClosed() && other->sessionID() == sessionID;
++    };
++    if (pages->value.first == &page || !stays(pages->value.first))
++        return false;
++    for (auto& restricting : pages->value.restricting.values()) {
++        if (!stays(restricting.first))
++            return false;
++    }
++    auto off = featuresOffSummit(page.preferencesStore());
++    auto known = pages->value.restricting.find(page.identifier());
++    if (known != pages->value.restricting.end())
++        return known->value.second == off;
++    if (off & ~featuresOffSummit(current->store))
++        return false;
++    if (off)
++        pages->value.restricting.add(page.identifier(), std::pair { WeakPtr { page }, off });
++    return true;
++}
++
 +void forgetRemoteWorkerSessionSummit(PAL::SessionID sessionID)
 +{
 +    remoteWorkerUserAgentsSummit().remove(sessionID);
 +    remoteWorkerPreferencesSummit().remove(sessionID);
++    remoteWorkerPagesSummit().remove(sessionID);
 +    hardenedSitesSummit().remove(sessionID);
 +    serviceWorkerDefaultsFunctionsSummit().remove(sessionID);
 +}
@@ -291149,8 +291227,12 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
 +    }
 +}
 +
-+void updateRemoteWorkerPreferencesSummit(PAL::SessionID sessionID)
++void updateRemoteWorkerPreferencesSummit(WebPageProxy& changedPage)
 +{
++    if (keepsRemoteWorkerPreferencesSummit(changedPage))
++        return;
++
++    auto sessionID = changedPage.sessionID();
 +    Vector<Ref<WebProcessProxy>> processes;
 +    for (Ref processPool : WebProcessPool::allProcessPools()) {
 +        for (Ref process : borrow(processPool->processes())) {
@@ -291159,34 +291241,30 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
 +        }
 +    }
 +
-+    // What reaches the network or a device, or tells much about the computer.
-+    static NeverDestroyed<Vector<String>> restrictedKeys = Vector<String> {
-+        WebPreferencesKey::peerConnectionEnabledKey(),
-+        WebPreferencesKey::webTransportEnabledKey(),
-+        WebPreferencesKey::webUSBEnabledKey(),
-+        WebPreferencesKey::webHIDEnabledKey(),
-+        WebPreferencesKey::webBluetoothEnabledKey(),
-+        WebPreferencesKey::webGPUEnabledKey(),
-+        WebPreferencesKey::webGLEnabledKey(),
-+        WebPreferencesKey::webCodecsVideoEnabledKey(),
-+        WebPreferencesKey::webCodecsAudioEnabledKey(),
-+    };
++    auto& restrictedKeys = restrictedWorkerFeaturesSummit();
++    RemoteWorkerPagesSummit from;
 +    RefPtr<RemoteWorkerPreferencesSummit> preferences;
 +    for (Ref process : processes) {
 +        for (Ref page : process->pages()) {
 +            if (!preferences) {
 +                preferences = adoptRef(*new RemoteWorkerPreferencesSummit(page->preferencesStore()));
++                from.first = page;
 +                continue;
 +            }
-+            for (auto& key : restrictedKeys.get()) {
-+                if (!page->preferencesStore().getBoolValueForKey(key))
-+                    preferences->store.setBoolValueForKey(key, false);
++            auto off = featuresOffSummit(page->preferencesStore());
++            if (!off)
++                continue;
++            from.restricting.add(page->identifier(), std::pair { WeakPtr { page }, off });
++            for (size_t i = 0; i < restrictedKeys.size(); ++i) {
++                if (off & (1u << i))
++                    preferences->store.setBoolValueForKey(restrictedKeys[i], false);
 +            }
 +        }
 +    }
 +    // Without a page, a worker that a message starts gets the settings of the session's last one.
 +    if (!preferences)
 +        return;
++    remoteWorkerPagesSummit().set(sessionID, WTF::move(from));
 +
 +    if (RefPtr current = remoteWorkerPreferencesSummit().get(sessionID); current && current->store.m_values == preferences->store.m_values
 +        && current->store.m_overriddenDefaults == preferences->store.m_overriddenDefaults && current->store.m_overriddenValues == preferences->store.m_overriddenValues)
@@ -291234,7 +291312,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
  void WebProcessPool::updateRemoteWorkerUserAgent(const String& userAgent)
  {
      if (m_remoteWorkerUserAgent == userAgent)
-@@ -1810,7 +2158,14 @@ bool WebProcessPool::hasPagesUsingWebsiteDataStore(WebsiteDataStore& dataStore)
+@@ -1810,7 +2233,14 @@ bool WebProcessPool::hasPagesUsingWebsiteDataStore(WebsiteDataStore& dataStore)
  
  Ref<DownloadProxy> WebProcessPool::download(WebsiteDataStore& dataStore, WebPageProxy* initiatingPage, const ResourceRequest& request, const std::optional<FrameInfoData>& frameInfo, const String& suggestedFilename)
  {
@@ -291249,7 +291327,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
      dataStore.download(downloadProxy, suggestedFilename);
      return downloadProxy;
  }
-@@ -2547,7 +2902,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
+@@ -2547,7 +2977,15 @@ unsigned WebProcessPool::prewarmedProcessCountLimit() const
      if (unsigned limit = m_configuration->prewarmedProcessCountLimitForTesting())
          return limit;
  
@@ -291265,7 +291343,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
  }
  
  void WebProcessPool::processForNavigation(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& sourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, LoadedWebArchive loadedWebArchive, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite, CompletionHandler<void(Ref<WebProcessProxy>&&, SuspendedPageProxy*, ASCIILiteral)>&& completionHandler)
-@@ -2702,6 +3065,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
+@@ -2702,6 +3140,101 @@ void WebProcessPool::prepareProcessForNavigation(Ref<WebProcessProxy>&& processM
      });
  }
  
@@ -291367,7 +291445,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
  std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebProcessPool::processForNavigationInternal(WebPageProxy& page, WebFrameProxy& frame, const API::Navigation& navigation, WebProcessProxy& processInitiatingNavigation, const URL& pageSourceURL, BrowsingContextGroup& browsingContextGroup, WebProcessProxy::IsolatedProcessType isolatedProcessType, const Site& mainFrameSite, ProcessSwapRequestedByClient processSwapRequestedByClient, WebProcessProxy::LockdownMode lockdownMode, EnhancedSecurity enhancedSecurity, const FrameInfoData& frameInfo, Ref<WebsiteDataStore>&& dataStoreMoveIn, const std::optional<InheritedSite>& backForwardInheritedSite)
  {
      const Ref dataStore = WTF::move(dataStoreMoveIn);
-@@ -2796,7 +3254,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2796,7 +3329,20 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
      }
  
      bool isProcessInUseBySingleFrame = !siteIsolationEnabled || (sourceProcess->frameProcessCount() == 1 && frame.frameProcess().frameCount() <= 1);
@@ -291388,7 +291466,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
          tryPrewarmWithDomainInformation(sourceProcess, targetSite.domain());
          return { WTF::move(sourceProcess), nullptr, "Process has not yet committed any provisional loads"_s };
      }
-@@ -2922,6 +3393,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2922,6 +3468,17 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          return { WTF::move(sourceProcess), nullptr, "Navigation within the same non-HTTP(s) protocol"_s };
  
      bool sourceURLIsInvalid = !sourceURL.isValid() || sourceURL.isEmpty();
@@ -291406,7 +291484,7 @@ index 6f4a40bade22ad33c98253da38e0711e9641f4a1..d27b3d7f4f12eb068bee32836d590587
      if (!siteIsolationEnabled && (sourceURLIsInvalid || !targetURL.isValid() || targetSite.domain().matches(sourceURL)))
          return { WTF::move(sourceProcess), nullptr, "Navigation is same-site"_s };
  
-@@ -2968,6 +3450,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
+@@ -2968,6 +3525,10 @@ std::tuple<Ref<WebProcessProxy>, RefPtr<SuspendedPageProxy>, ASCIILiteral> WebPr
          }
      }
  
