@@ -134,7 +134,7 @@ void Order()
     // A command by its name, and no page that begins so.
     rows = visited.Rows("new tab");
     Expect(rows[0].what == What::Search && rows[1].what == What::Command, "new tab: the command right after what Enter does, " + Kinds(rows));
-    Equal(rows[1].item.title, "New Tab", "new tab: which command");
+    Equal(rows[1].item.command, "new-tab", "new tab: which command");
     rows = visited.Rows("pref");
     Expect(rows[0].what == What::Search && rows[1].what == What::Command, "pref: commands, " + Kinds(rows));
     auto pages = visited;
