@@ -367,6 +367,44 @@ index 03db6a15df61f3877670b0cf8054fa56ca5a132f..9ceb601187ede4ebeecff44822f4c640
  #include "DFGOperations.h"
  #include "DFGSpeculativeJIT.h"
  #include "DOMJITGetterSetter.h"
+diff --git a/Source/JavaScriptCore/bytecode/RepatchInlines.h b/Source/JavaScriptCore/bytecode/RepatchInlines.h
+index 38808c32566a334a856ba83da921bf93de4af49e..7177f79202d1cfc82ac635a38752324da514538a 100644
+--- a/Source/JavaScriptCore/bytecode/RepatchInlines.h
++++ b/Source/JavaScriptCore/bytecode/RepatchInlines.h
+@@ -198,6 +198,16 @@ ALWAYS_INLINE void* linkFor(VM& vm, JSCell* owner, CallFrame* calleeFrame, CallL
+     JSScope* scope = callee->scopeUnchecked();
+     ExecutableBase* executable = callee->executable();
+ 
++#if USE(SUMMIT)
++    // Reject non-constructible natives here. Entering their host thunk would
++    // create the TypeError in the callee's realm instead of the caller's.
++    if (!isCall(kind) && executable->isHostFunction() && JSFunction::getConstructDataInline(callee).type == CallData::Type::None) {
++        auto* globalObject = callLinkInfo->globalObjectForSlowPath(owner);
++        calleeFrame->setCallee(globalObject->zombieFrameCallee());
++        RELEASE_AND_RETURN(throwScope, throwNotAConstructorErrorFromCallIC(globalObject, owner, callee, callLinkInfo));
++    }
++#endif
++
+     CodePtr<JSEntryPtrTag> codePtr;
+     CodeBlock* codeBlock = nullptr;
+ 
+@@ -288,6 +298,16 @@ ALWAYS_INLINE void* virtualForWithFunction(VM& vm, JSCell* owner, CallFrame* cal
+     JSScope* scope = function->scopeUnchecked();
+     ExecutableBase* executable = function->executable();
+ 
++#if USE(SUMMIT)
++    // Reject non-constructible natives here. Entering their host thunk would
++    // create the TypeError in the callee's realm instead of the caller's.
++    if (!isCall(kind) && executable->isHostFunction() && JSFunction::getConstructDataInline(function).type == CallData::Type::None) {
++        auto* globalObject = callLinkInfo->globalObjectForSlowPath(owner);
++        calleeFrame->setCallee(globalObject->zombieFrameCallee());
++        RELEASE_AND_RETURN(throwScope, throwNotAConstructorErrorFromCallIC(globalObject, owner, function, callLinkInfo));
++    }
++#endif
++
+     DeferTraps deferTraps(vm); // We can't jettison if we're going to call this CodeBlock.
+ 
+     if (!executable->isHostFunction()) {
 diff --git a/Source/JavaScriptCore/bytecode/UnlinkedModuleProgramCodeBlock.h b/Source/JavaScriptCore/bytecode/UnlinkedModuleProgramCodeBlock.h
 index f372161bff4d9c621f52f0709ab26c49822a4f04..e527fb7d3f9655ff8bfb470fc095b516f538c229 100644
 --- a/Source/JavaScriptCore/bytecode/UnlinkedModuleProgramCodeBlock.h
@@ -1343,6 +1381,23 @@ index 58d8a6b3770f82270c6cf24021fad963bd5d1ca1..747549d89608060feb2359d121f09ab3
      }
  
      CompilationScope compilationScope;
+diff --git a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+index ee8e55dc7ce5e32085cc98f41946b1962a3c0dd2..a15700893cdf13ea3005fa0ef246cc8c2be12a4b 100644
+--- a/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
++++ b/Source/JavaScriptCore/llint/LLIntSlowPaths.cpp
+@@ -2195,6 +2195,12 @@ static inline UGPRPair setUpCall(CallFrame* calleeFrame, CodeSpecializationKind
+     JSScope* scope = callee->scopeUnchecked();
+     ExecutableBase* executable = callee->executable();
+ 
++#if USE(SUMMIT)
++    // As in the call IC, throw in the evaluating realm before entering a host thunk.
++    if (!isCall(kind) && executable->isHostFunction() && JSFunction::getConstructDataInline(callee).type == CallData::Type::None)
++        LLINT_CALL_THROW(globalObject, createNotAConstructorError(globalObject, callee));
++#endif
++
+     DeferTraps deferTraps(vm); // We can't jettison this code if we're about to run it.
+ 
+     CodePtr<JSEntryPtrTag> codePtr;
 diff --git a/Source/JavaScriptCore/offlineasm/arm64.rb b/Source/JavaScriptCore/offlineasm/arm64.rb
 index a76e46945e448ba6414b2a53211169c55b02e81d..948eb22272b65629a48f3bffb55ef126e756ba13 100644
 --- a/Source/JavaScriptCore/offlineasm/arm64.rb

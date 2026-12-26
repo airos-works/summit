@@ -1,0 +1,27 @@
+<!doctype html>
+<title>Errors from new across realms</title>
+<iframe></iframe>
+<script>
+try {
+    const other = frames[0];
+    for (const [caller, target] of [[window, other], [other, window]]) {
+        for (const prefix of ["", '"use strict";']) {
+            for (const expression of ["new f", "new f()"]) {
+                const run = caller.Function("f", prefix + "try { " + expression + " } catch (error) { return error }");
+                for (const f of [target.parseInt, target.parseFloat, target.Math.sin, target.parseInt.bind(null)]) {
+                    const error = run(f);
+                    if (!(error instanceof caller.TypeError))
+                        throw new Error(expression + " " + f.name + " used the wrong realm");
+                }
+                const throws = target.Function("throw new TypeError()");
+                if (!(run(throws) instanceof target.TypeError))
+                    throw new Error("Changed the error from a real constructor");
+                const construct = caller.Function("f", prefix + "return " + expression);
+                if (!(construct(target.Date) instanceof target.Date))
+                    throw new Error("Native constructor failed");
+            }
+        }
+    }
+    document.title = "PASS";
+} catch (error) { document.title = "FAIL " + error.message; }
+</script>
