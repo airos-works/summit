@@ -216127,7 +216127,7 @@ index 532620cf18e3c9df549d19ad76c6d7d69ebaced1..39f282aa1c7e0d6eb8cac3f64dd92951
  void webkitDownloadSetResponse(WebKitDownload*, WebKitURIResponse*);
  void webkitDownloadNotifyProgress(WebKitDownload*, guint64 bytesReceived);
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
-index 7d509824dcf55e53b9aa07761d3891940876e190..1cd48baa41f63a73d08ffcaee818833f2a7556c1 100644
+index 7d509824dcf55e53b9aa07761d3891940876e190..b47d682765321577dda35e59b182534cd3b32216 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitFileChooserRequest.cpp
 @@ -24,6 +24,7 @@
@@ -216234,6 +216234,29 @@ index 7d509824dcf55e53b9aa07761d3891940876e190..1cd48baa41f63a73d08ffcaee818833f
      // Select the files in WebCore and update local private attributes.
      request->priv->listener->chooseFiles(chosenFiles);
      request->priv->selectedFiles = WTF::move(selectedFiles);
+@@ -393,3 +462,22 @@ void webkit_file_chooser_request_cancel(WebKitFileChooserRequest* request)
+     request->priv->listener->cancel();
+     request->priv->handledRequest = true;
+ }
++
++#if USE(SUMMIT) && OS(ANDROID) && ENABLE(MEDIA_CAPTURE)
++// The Android file picker can go straight to the requested camera (#1005).
++extern "C" WEBKIT_API int webkit_summit_file_chooser_request_get_capture(WebKitFileChooserRequest*);
++
++int webkit_summit_file_chooser_request_get_capture(WebKitFileChooserRequest* request)
++{
++    g_return_val_if_fail(WEBKIT_IS_FILE_CHOOSER_REQUEST(request), 0);
++    switch (request->priv->parameters->mediaCaptureType()) {
++    case MediaCaptureType::MediaCaptureTypeUser:
++        return 1;
++    case MediaCaptureType::MediaCaptureTypeEnvironment:
++        return 2;
++    case MediaCaptureType::MediaCaptureTypeNone:
++        return 0;
++    }
++    RELEASE_ASSERT_NOT_REACHED();
++}
++#endif
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp b/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp
 index 458c62c9b2c30c7d138650dcef847ac192b768dc..6226b437f639c990fec55d6a0e4bbf66a635d972 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitFindController.cpp

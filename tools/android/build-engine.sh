@@ -74,6 +74,7 @@ if [ -f "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ] &&
     { ! grep -qx "ENABLE_WEB_AUTHN:BOOL=ON" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "ENABLE_GPU_PROCESS:BOOL=ON" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "ENABLE_ENCRYPTED_MEDIA:BOOL=ON" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
+      ! grep -qx "ENABLE_MEDIA_CAPTURE:BOOL=ON" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "SUMMIT_ANDROID_PGO_GENERATE:BOOL=$PGO_GENERATE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       ! grep -qx "SUMMIT_ANDROID_PGO_USE:FILEPATH=$PGO_USE" "$SUMMIT_ENGINE_BUILD/CMakeCache.txt" ||
       [ "$(sed -n 's/^LTO_MODE:[A-Z]*=//p' "$SUMMIT_ENGINE_BUILD/CMakeCache.txt")" != "$LTO_MODE" ] ||
@@ -130,6 +131,8 @@ if [ $RECONFIGURE = 1 ] || [ ! -f "$SUMMIT_ENGINE_BUILD/build.ninja" ]; then
         -DENABLE_GPU_PROCESS=ON
         # Widevine through Android's MediaDrm (docs/android-widevine.md).
         -DENABLE_ENCRYPTED_MEDIA=ON
+        # Pass the capture attribute of file inputs through the open panel request (#1005).
+        -DENABLE_MEDIA_CAPTURE=ON
         -DUSE_ATK=OFF
         -DUSE_LCMS=ON
         -DUSE_AVIF=ON
