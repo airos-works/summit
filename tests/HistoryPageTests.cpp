@@ -101,4 +101,27 @@ int main()
     Check(middle.find("data-start=\"0\">Newer") != std::string::npos
         && middle.find("data-start=\"200\">Older") != std::string::npos, "both directions on a middle page");
     Check(SelectHistoryPage({}, {100, "Equal"}).rows.empty(), "cleared while filtering");
+
+    // With containers that have a history of their own (#1318).
+    const std::vector<PageRecord> shared { { "https://both.test/", "Both", now - 5 }, { "https://shared.test/", "Shared", now - 20 } },
+        work { { "https://both.test/", "Both", now - 10 }, { "https://work.test/", "Work page", now } }, play;
+    const std::vector<HistorySource> sources { { 0, {}, {}, &shared }, { 2, "Work \"<&", "#ff9f00", &work }, { 7, "Play", "url(x)", &play } };
+    auto all = SelectHistoryOf(sources);
+    Check(all.total == 4 && all.rows[0].url == "https://work.test/" && all.rows[1].url == "https://both.test/"
+        && all.containers == std::vector<uint32_t> { 2, 0, 2, 0 } && all.sources.size() == 3 && !all.container, "one list, each with where it is from");
+    const auto listed = RenderHistoryDocument(all, now, {});
+    Check(listed.find("<select id=\"source\"") != std::string::npos && listed.find("<option value=\"0\">Shared history") != std::string::npos
+        && listed.find("aria-label=\"Work &quot;&lt;&amp;\"") != std::string::npos && listed.find("style=\"background:#ff9f00\"") != std::string::npos
+        && listed.find("url(x)") == std::string::npos, "the choice and the dots");
+    query = ParseHistoryPageQuery("0 2\nboth");
+    Check(query && query->container == 2u && query->filter == "both", "ask for one");
+    auto one = SelectHistoryOf(sources, *query);
+    Check(one.total == 1 && one.rows[0].visited == now - 10 && one.container == 2u && one.sources.size() == 3, "only its pages");
+    Check(SelectHistoryOf(sources, *ParseHistoryPageQuery("0 0\n")).total == 2, "the profile's alone");
+    Check(SelectHistoryOf(sources, *ParseHistoryPageQuery("0 7\n")).total == 0, "an empty one is empty");
+    Check(SelectHistoryOf(sources, *ParseHistoryPageQuery("0 9\n")).total == 4, "one that is gone: all");
+    for (auto request : {"0 \n", "0 x\n", "0 -1\n", "0  2\n", "0 2 3\n", "0 99999999999\n"})
+        Check(!ParseHistoryPageQuery(request), "reject a malformed container");
+    const auto plain = RenderHistoryDocument(SelectHistoryPage(shared), now, {});
+    Check(plain.find("id=\"source\"") == std::string::npos && plain.find("class=\"dot\"") == std::string::npos, "none of it without them");
 }

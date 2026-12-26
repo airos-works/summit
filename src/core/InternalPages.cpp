@@ -113,7 +113,8 @@ class PageWriter {
 public:
     PageWriter(const IconSource& icons) : fIcons(icons) { }
 
-    void Row(const PageRecord& page, const std::string& trailing)
+    // from: the container whose own history it is in, or null.
+    void Row(const PageRecord& page, const std::string& trailing, const HistorySource* from = nullptr)
     {
         const bool link = page.url.rfind("https://", 0) == 0 || page.url.rfind("http://", 0) == 0
             || page.url.rfind("file://", 0) == 0;
@@ -123,6 +124,12 @@ public:
         if (auto scheme = shown.find("://"); scheme != std::string::npos) shown.erase(0, scheme + 3);
         fBody += "<span class=\"text\"><span class=\"title\">" + EscapeHTML(page.title.empty() ? page.url : page.title)
             + "</span><span class=\"url\">" + EscapeHTML(shown) + "</span></span>";
+        if (from) {
+            const auto& color = from->color;
+            const bool hex = color.size() == 7 && color[0] == '#' && color.find_first_not_of("0123456789abcdefABCDEF", 1) == color.npos;
+            fBody += "<span class=\"dot\" role=\"img\" aria-label=\"" + EscapeHTML(from->name) + "\" title=\"" + EscapeHTML(from->name)
+                + "\" style=\"background:" + (hex ? color : "currentColor") + "\"></span>";
+        }
         if (!trailing.empty()) fBody += "<span class=\"time\">" + EscapeHTML(trailing) + "</span>";
         fBody += link ? "</a>\n" : "</div>\n";
     }
@@ -188,8 +195,12 @@ std::optional<HistoryPageQuery> ParseHistoryPageQuery(std::string_view message)
     const auto end = message.find('\n');
     if (!end || end == std::string_view::npos || message.size() - end - 1 > 65536) return std::nullopt;
     HistoryPageQuery query;
-    const auto result = std::from_chars(message.data(), message.data() + end, query.start);
-    if (result.ec != std::errc() || result.ptr != message.data() + end || query.start % kHistoryPageSize)
+    // "START" or "START CONTAINER", and the filter on the next line.
+    const auto last = message.data() + end;
+    auto result = std::from_chars(message.data(), last, query.start);
+    if (result.ec == std::errc() && result.ptr != last && *result.ptr == ' ')
+        result = std::from_chars(result.ptr + 1, last, query.container.emplace());
+    if (result.ec != std::errc() || result.ptr != last || query.start % kHistoryPageSize)
         return std::nullopt;
     query.filter = message.substr(end + 1);
     return query;
@@ -206,6 +217,11 @@ static std::string VisitTime(int64_t seconds)
 
 HistoryPage SelectHistoryPage(const std::vector<PageRecord>& history, const HistoryPageQuery& query, HistoryLowercase lowercase)
 {
+    return SelectHistoryOf(std::vector<HistorySource> { { 0, {}, {}, &history } }, query, lowercase);
+}
+
+HistoryPage SelectHistoryOf(const std::vector<HistorySource>& sources, const HistoryPageQuery& query, HistoryLowercase lowercase)
+{
     const auto lower = [lowercase](std::string text) {
         if (lowercase) return lowercase(text);
         for (char& c : text)
@@ -218,21 +234,33 @@ HistoryPage SelectHistoryPage(const std::vector<PageRecord>& history, const Hist
     const bool clock = !filter.empty() && filter.size() <= 5 && filter.find_first_not_of("0123456789:") == std::string::npos;
     std::map<int64_t, bool> minutes;
     HistoryPage result;
+    // One that is gone meanwhile: all.
+    std::vector<const HistorySource*> chosen;
+    for (const auto& source : sources) if (query.container == source.container) chosen.push_back(&source);
+    if (chosen.empty()) for (const auto& source : sources) chosen.push_back(&source);
+    else result.container = query.container;
+    if (sources.size() > 1) for (const auto& source : sources) result.sources.push_back({ source.container, source.name, source.color });
+    struct Visit {
+        const PageRecord* page;
+        int64_t time;
+        const HistorySource* source;
+    };
     // Break ties in profile order, including untimed visits.
-    const auto newer = [](const HistoryVisit& a, const HistoryVisit& b) {
-        return a.time != b.time ? a.time > b.time : a.page < b.page;
+    const auto newer = [](const Visit& a, const Visit& b) {
+        return a.time != b.time ? a.time > b.time : a.source != b.source ? a.source < b.source : a.page < b.page;
     };
     // Opening History and typing in the search field both ask for page
     // one. Count every match but keep just the newest page in a heap,
     // with its oldest visit at the front.
     const bool firstPage = query.start < kHistoryPageSize;
-    std::vector<HistoryVisit> visits;
-    size_t capacity = firstPage ? kHistoryPageSize : history.size();
-    if (!firstPage && filter.empty()) {
-        for (const auto& page : history) capacity += page.earlier.size();
+    std::vector<Visit> visits;
+    size_t capacity = firstPage ? kHistoryPageSize : 0;
+    if (!firstPage) for (const auto* source : chosen) {
+        capacity += source->history->size();
+        if (filter.empty()) for (const auto& page : *source->history) capacity += page.earlier.size();
     }
     visits.reserve(capacity);
-    for (const auto& page : history) {
+    for (const auto* source : chosen) for (const auto& page : *source->history) {
         const bool match = filter.empty() || lower(page.title + " " + page.url).find(filter) != std::string::npos;
         if (!match && !clock) continue;
         const auto add = [&](int64_t time) {
@@ -243,7 +271,7 @@ HistoryPage SelectHistoryPage(const std::vector<PageRecord>& history, const Hist
                 if (!it->second) return;
             }
             ++result.total;
-            HistoryVisit visit {&page, time};
+            Visit visit {&page, time, source};
             if (firstPage && visits.size() == kHistoryPageSize) {
                 if (!newer(visit, visits.front())) return;
                 std::pop_heap(visits.begin(), visits.end(), newer);
@@ -273,8 +301,10 @@ HistoryPage SelectHistoryPage(const std::vector<PageRecord>& history, const Hist
         std::partial_sort(first, first + count, visits.end(), newer);
     }
     result.rows.reserve(count);
-    for (auto it = first; it != first + count; ++it)
+    for (auto it = first; it != first + count; ++it) {
         result.rows.push_back({it->page->url, it->page->title, it->time});
+        if (sources.size() > 1) result.containers.push_back(it->source->container);
+    }
     return result;
 }
 
@@ -283,7 +313,12 @@ std::string RenderHistoryResults(const HistoryPage& page, int64_t now, const Ico
     PageWriter writer(icons);
     for (const auto& day : GroupHistoryByDay(page.rows, now)) {
         writer.Raw("<section><h2>" + EscapeHTML(day.label) + "</h2><div class=\"list\">\n");
-        for (const auto& visit : day.visits) writer.Row(*visit.page, VisitTime(visit.time));
+        for (const auto& visit : day.visits) {
+            const HistorySource* from = nullptr;
+            if (const size_t row = visit.page - page.rows.data(); row < page.containers.size() && page.containers[row])
+                for (const auto& source : page.sources) if (source.container == page.containers[row]) from = &source;
+            writer.Row(*visit.page, VisitTime(visit.time), from);
+        }
         writer.Raw("</div></section>\n");
     }
     std::string html = "<div id=\"results\" data-start=\"" + std::to_string(page.start)
@@ -324,10 +359,20 @@ nav span{color:#526d60;font-variant-numeric:tabular-nums}
 button{font:inherit;color:inherit;background:white;border:1px solid #d5e0d6;border-radius:8px;padding:6px 14px}
 button:enabled:hover,button:focus-visible{background:#eef5ed;border-color:#7ba48e}
 button:disabled{opacity:.5}
+select{font:inherit;color:inherit;background:white;border:1px solid #d5e0d6;border-radius:8px;padding:7px 9px;max-width:100%}
+select:focus{outline:2px solid #9cc3ac;border-color:#9cc3ac}
+.dot{flex:none;width:9px;height:9px;border-radius:50%}
 @media(max-width:560px){main{padding:22px 14px}button{padding:6px 9px}nav span{font-size:12px}}
 </style>
 <main><header><h1>History</h1>)";
     if (page.total) {
+        if (!page.sources.empty()) {
+            html += "<select id=\"source\" aria-label=\"Show the history of\" autocomplete=\"off\"><option value=\"\">All</option>";
+            for (const auto& source : page.sources)
+                html += "<option value=\"" + std::to_string(source.container) + "\">"
+                    + (source.container ? EscapeHTML(source.name) : std::string("Shared history")) + "</option>";
+            html += "</select>";
+        }
         html += R"(<input id="filter" type="search" aria-label="Search History" placeholder="Search History" autocomplete="off" autofocus></header>
 <span id="count" role="status"></span><div id="history" aria-busy="false">)";
         html += RenderHistoryResults(page, now, icons);
@@ -352,6 +397,8 @@ const char kHistoryPageScript[] = R"JS((() => {
   const list = document.getElementById('history');
   if (!filter || !list) return;
   const handler = window.webkit.messageHandlers.summitHistory;
+  // Only with containers that have a history of their own.
+  const source = document.getElementById('source');
   const results = () => document.getElementById('results');
   let sequence = 0, scheduled;
   function show(start, focus, text = filter.value) {
@@ -360,7 +407,8 @@ const char kHistoryPageScript[] = R"JS((() => {
     cancelAnimationFrame(scheduled);
     scheduled = requestAnimationFrame(async () => {
       try {
-        const html = await handler.postMessage(start + '\n' + text.trim());
+        const from = source ? source.value : '';
+        const html = await handler.postMessage(start + (from && ' ' + from) + '\n' + text.trim());
         if (id !== sequence) return;
         if (!html) throw new Error();
         // WebKit may restore form controls after pageshow on Back/Forward.
@@ -376,7 +424,7 @@ const char kHistoryPageScript[] = R"JS((() => {
         }
         // A burst of edits can hit the engine's History API rate limit.
         // Keep the search usable even if the state cannot be saved.
-        try { history.replaceState({start:Number(page.dataset.start), filter:text}, ''); } catch {}
+        try { history.replaceState({start:Number(page.dataset.start), filter:text, source:from}, ''); } catch {}
       } catch {
         if (id === sequence) list.textContent = 'Could not load History. Reload the page to try again.';
       } finally {
@@ -385,6 +433,7 @@ const char kHistoryPageScript[] = R"JS((() => {
     });
   }
   filter.addEventListener('input', () => show(0, false));
+  if (source) source.addEventListener('change', () => show(0, false));
   filter.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
@@ -398,7 +447,9 @@ const char kHistoryPageScript[] = R"JS((() => {
   window.addEventListener('pageshow', e => {
     const saved = history.state;
     const text = typeof saved?.filter === 'string' ? saved.filter : filter.value;
-    if (e.persisted || text || saved?.start) show(saved?.start || 0, false, text);
+    if (source && typeof saved?.source === 'string'
+        && Array.from(source.options).some(option => option.value === saved.source)) source.value = saved.source;
+    if (e.persisted || text || saved?.start || source?.value) show(saved?.start || 0, false, text);
   });
 })();)JS";
 
