@@ -434,6 +434,11 @@ profile format matches the compiler's.
   their state if it is cancelled. The header arrow goes back. At 840 dp
   and above Settings keeps its list beside the detail pane, with separate
   controls to close Settings and go back from the detail (#1050).
+  Android 16 emulator screenshots show the link menu on a phone
+  ([light](screenshots/android-link-light.png), [dark at 200%](screenshots/android-link-dark.png)),
+  Settings on a tablet ([light](screenshots/android-settings-light.png),
+  [dark at 200%](screenshots/android-settings-dark.png)), and
+  [TalkBack focus](screenshots/android-settings-talkback.png) in Settings.
   **Find on Page** has a bar at the bottom, for the page it was opened on:
   another tab or the next page closes it and takes the highlights away.
   Escape closes it too, and Ctrl+F selects its text again (#1328).
