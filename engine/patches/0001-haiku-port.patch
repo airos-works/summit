@@ -308025,10 +308025,10 @@ index 0000000000000000000000000000000000000000..638c14c0e12f050e1731766bb41fb0f6
 +} // namespace WebKit
 diff --git a/Source/WebKit/UIProcess/haiku/WebView.cpp b/Source/WebKit/UIProcess/haiku/WebView.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fe73ded07c4d48bdb66000d7e5f2a2e90987598c
+index 0000000000000000000000000000000000000000..2387f56915d2b141a3adadf33209051123a039fa
 --- /dev/null
 +++ b/Source/WebKit/UIProcess/haiku/WebView.cpp
-@@ -0,0 +1,4878 @@
+@@ -0,0 +1,4882 @@
 +/*
 + * Copyright (C) 2013 Intel Corporation. All rights reserved.
 + *
@@ -312268,7 +312268,9 @@ index 0000000000000000000000000000000000000000..fe73ded07c4d48bdb66000d7e5f2a2e9
 +        std::exchange(m_presentationCallback, { })();
 +    auto current = geometry();
 +    auto identifier = ++m_presentationIdentifier;
-+    if (m_state->closed || !current.visible || !m_state->presenter.publish(identifier, bitmap, size, scale)) {
++    // A tab can be hidden while its first frame is on the way. Keep
++    // the frame for Draw() on return, but never wait for a hidden view.
++    if (m_state->closed || !m_state->presenter.publish(identifier, bitmap, size, scale) || !current.visible) {
 +        callback();
 +        return;
 +    }
@@ -312313,7 +312315,9 @@ index 0000000000000000000000000000000000000000..fe73ded07c4d48bdb66000d7e5f2a2e9
 +    bool wasPresentingDirectly = m_state->presentedDirectly.exchange(false);
 +    auto current = geometry();
 +    auto identifier = ++m_presentationIdentifier;
-+    if (m_state->closed || !current.visible || !m_state->presenter.publishShared(identifier, WTF::move(image), size, scale)) {
++    // A tab can be hidden while its first frame is on the way. Keep
++    // the frame for Draw() on return, but never wait for a hidden view.
++    if (m_state->closed || !m_state->presenter.publishShared(identifier, WTF::move(image), size, scale) || !current.visible) {
 +        m_presentationNeedsFullRedraw = true;
 +        if (drawn)
 +            drawn();
