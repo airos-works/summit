@@ -475,6 +475,16 @@ void Window::showSite()
     if (editing || now == siteShown) return;
     siteShown = std::move(now);
     const auto& text = siteShown.first;
+    {
+        const auto dc = GetDC(address);
+        const Painter painter { dc };
+        const auto margins = SendMessageW(address, EM_GETMARGINS, 0, 0);
+        const int room = box.right - LOWORD(margins) - HIWORD(margins) - px(2);
+        auto drawn = room > 0 ? wide(AddressForRoom(utf8(text), [&](std::string_view part) { return painter.width(font, wide(std::string(part))) <= room; })) : text;
+        ReleaseDC(address, dc);
+        siteDrawn = drawn == text ? std::wstring() : std::move(drawn);
+        InvalidateRect(address, nullptr, TRUE);
+    }
     const auto to = [&](size_t place) {
         SendMessageW(address, EM_SETSEL, place, place);
         SendMessageW(address, EM_SCROLLCARET, 0, 0);
@@ -1393,7 +1403,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (splitMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (barMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) return 0;
         if (stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) })) {
-            if (hover) InvalidateRect(hwnd, &tabRow, FALSE);
+            if (hover) invalidateBars();
             hover = 0;
             return 0;
         }
@@ -1402,7 +1412,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         if (id != heldButton) KillTimer(hwnd, holdTimer);
         if (id != hover) {
             hover = id;
-            InvalidateRect(hwnd, &tabRow, FALSE);
+            invalidateBars();
             if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);
             TRACKMOUSEEVENT tracking { sizeof(tracking), TME_LEAVE, hwnd };
             TrackMouseEvent(&tracking);
@@ -1414,7 +1424,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         hoverItem = 0;
         cardHover(0);
         releaseTabs();
-        InvalidateRect(hwnd, &tabRow, FALSE);
+        invalidateBars();
         InvalidateRect(hwnd, &sideRect, FALSE);
         return 0;
     case WM_LBUTTONDOWN:
@@ -1423,7 +1433,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         barMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         stripMouse(msg, { GET_X_LPARAM(l), GET_Y_LPARAM(l) });
         heldButton = hit({ GET_X_LPARAM(l), GET_Y_LPARAM(l) });
-        InvalidateRect(hwnd, &tabRow, FALSE);
+        invalidateBars();
         if (heldButton == Back || heldButton == Forward) SetTimer(hwnd, holdTimer, 500, nullptr);
         return 0;
     case WM_LBUTTONUP:
@@ -1449,7 +1459,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         auto id = hit(point);
         // The list of pages was shown for this press.
-        InvalidateRect(hwnd, &tabRow, FALSE);
+        invalidateBars();
         if (const auto held = std::exchange(heldButton, 0); msg == WM_LBUTTONUP && (id == Back || id == Forward) && held != id) return 0;
         if (msg == WM_LBUTTONUP && id) command(commandOf(id));
         else if (id == ReaderView) {

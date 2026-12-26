@@ -663,6 +663,14 @@ struct Window {
     } slide;
     static constexpr UINT_PTR slideTimer = 10;
     int barsHeight() const;
+    void invalidateBars();
+    // The address field at the top of the sidebar (#1036, AddressInside.cpp).
+    bool addressInside() const;
+    using PlaceButton = std::function<void(unsigned id, int x, int y, const wchar_t* glyph, const wchar_t* help)>;
+    struct PageButton { unsigned id; const wchar_t* glyph; const wchar_t* help; };
+    int layoutInside(const PlaceButton& button);
+    void fieldMarks(const PlaceButton& button);
+    std::vector<PageButton> pageButtons();
     bool barsInUse() const;
     bool barsHeld() const; // for other reasons than the pointer
     bool pointerAtBars() const;
@@ -807,6 +815,8 @@ struct Window {
     void showSite();
     std::wstring addressShown; // what the field shows of the page, not what is typed
     std::pair<std::wstring, int> siteShown;
+    // What the field draws in place of its text while that has no room, without the focus.
+    std::wstring siteDrawn;
     void focusAddress();
     // The focus goes back to the page and the field shows its address.
     void leaveAddress();

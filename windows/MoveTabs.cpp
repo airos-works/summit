@@ -396,7 +396,7 @@ void Window::dropMark(std::optional<POINT> point)
     barDrag = {};
     if (point && barPlace(*point)) { }
     else if (point && (PtInRect(&stripRect, *point) || PtInRect(&sideRect, *point))) dropPlace(*point);
-    InvalidateRect(hwnd, &tabRow, FALSE);
+    invalidateBars();
     InvalidateRect(hwnd, &sideRect, FALSE);
 }
 

@@ -95,22 +95,28 @@ void Window::layout()
     const bool side = vertical();
     // The rows above the page, moved out of the window by lift while it is
     // scrolled down (#732). Notices stay, below what is left of them.
-    const int top = fullscreen ? 0 : -lift, bars = fullscreen ? 0 : barsHeight();
+    const int top = fullscreen ? 0 : -lift, bars = fullscreen ? 0 : barsHeight(), column = sideWidth();
+    // The address field at the top of the sidebar (#1036): what is left of the
+    // bars is beside the sidebar, above the page.
+    const bool inside = addressInside();
+    const int start = inside ? column : 0;
     int toolbar = top + (side || compact ? 0 : px(38)), bottom = top + bars;
+    // Where the row above the bookmarks would be.
+    const int barsTop = inside ? top - px(50) : toolbar;
     bool noticed = !notice().empty();
     noticeButtons.clear();
     translationShown = translationLook();
     if (const auto translation = translationNotice())
         for (const auto& [name, command] : translation->buttons) noticeButtons.emplace_back(wide(name), command);
-    noticeRect = noticed ? RECT { 0, bottom, width, bottom + px(36) } : RECT {};
+    noticeRect = noticed ? RECT { start, bottom, width, bottom + px(36) } : RECT {};
     if (noticed) bottom = noticeRect.bottom;
-    toastRect = toast.empty() || fullscreen ? RECT {} : RECT { 0, bottom, width, bottom + px(36) };
+    toastRect = toast.empty() || fullscreen ? RECT {} : RECT { start, bottom, width, bottom + px(36) };
     if (!IsRectEmpty(&toastRect)) bottom = toastRect.bottom;
-    tabRow = { 0, top, width, bottom };
+    tabRow = { start, top, std::max(start, width), bottom };
     // Laid out once for a slide: the page has its height without the bars
     // from the start of their going to the end of their coming.
-    const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen && !reveal.hides() ? std::max(0, bars - lift) : 0)), column = sideWidth();
-    sideRect = side ? RECT { 0, bottom, column, std::max<LONG>(bottom, client.bottom) } : RECT {};
+    const int below = std::max<LONG>(bottom, client.bottom + (lift && !fullscreen && !reveal.hides() ? std::max(0, bars - lift) : 0));
+    sideRect = side ? RECT { 0, inside ? 0 : bottom, column, std::max<LONG>(bottom, client.bottom) } : RECT {};
     // An extension's panel stands between the tabs and the page (#1086).
     const int beside = app.extensions ? column + app.extensions->sidebars().place(*this, column, bottom, below) : column;
     pageRect = { beside, bottom, std::max(beside, width), below };
@@ -141,12 +147,15 @@ void Window::layout()
         tool.lpszText = const_cast<wchar_t*>(help);
         SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     };
+    // The address field and its buttons, and where the tabs begin below them.
+    const int head = inside && column ? layoutInside(button) : sideRect.top;
+    if (inside && !column) addressRect = { -px(230), 0, -px(10), px(36) }, addressEnd = addressRect.right - px(12);
     // Tor windows show tor's state beside the tabs (#609).
     if (side && column) {
         const bool narrow = app.profile.verticalTabsCollapsed;
-        const int foot = std::max<int>(sideRect.top, sideRect.bottom - px(narrow ? 76 : 42)), marks = spaceFoot(), card = sideMediaHeight(), upper = std::max<int>(sideRect.top, foot - marks - card);
-        const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, upper - sideRect.top - px(4)) : 0;
-        stripRect = { sideRect.left, sideRect.top + px(4), sideRect.right - 1, upper - lists };
+        const int foot = std::max<int>(head, sideRect.bottom - px(narrow ? 76 : 42)), marks = spaceFoot(), card = sideMediaHeight(), upper = std::max<int>(head, foot - marks - card);
+        const int lists = liveList && !narrow ? liveList->wanted(sideRect.right - 1 - sideRect.left, upper - head - px(4)) : 0;
+        stripRect = { sideRect.left, head + px(4), sideRect.right - 1, upper - lists };
         layoutStrip();
         liveLine = lists ? RECT { sideRect.left + px(10), upper - lists + px(4), sideRect.right - px(10), upper - lists + px(5) } : RECT {};
         if (const auto shade = sideColors().strip; liveList && shade != std::exchange(listShade, shade)) liveList->restyle();
@@ -179,7 +188,7 @@ void Window::layout()
         button(NewTab, std::min<int>(stripRect.right, stripRect.left + stripLength - stripScroll) + px(4), top + px(4), L"\uE710", tipFor(L"New tab", "new-tab"));
         button(TabList, width - px(40), top + px(4), L"\uE70D", L"All tabs");
     }
-    if (tor) {
+    if (tor && !inside) {
         RECT area { width - px(162), top + px(8), width - px(46), top + px(32) };
         // Without the tab row it is left of the toolbar's last buttons.
         if (side) area = { width - px(205), top + px(13), width - px(89), top + px(37) };
@@ -189,56 +198,48 @@ void Window::layout()
         tool.lpszText = const_cast<wchar_t*>(L"Tor connection");
         SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     }
-    button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
-    button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
-    button(Reload, px(77), toolbar + px(8), L"\uE72C", tipFor(L"Reload or stop", "reload"));
-    if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", webApp.empty() ? L"Open in main window" : L"Open this page in Summit");
-    else {
-        button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
-        button(Star, width - px(79), toolbar + px(8), L"\uE734", tipFor(L"Bookmark this page", "bookmark"));
+    if (!inside) {
+        button(Back, px(9), toolbar + px(8), L"\uE72B", L"Back (Alt+Left)");
+        button(Forward, px(43), toolbar + px(8), L"\uE72A", L"Forward (Alt+Right)");
+        button(Reload, px(77), toolbar + px(8), L"\uE72C", tipFor(L"Reload or stop", "reload"));
+        if (compact) button(OpenInMainWindow, width - px(79), toolbar + px(8), L"\uE8A7", webApp.empty() ? L"Open in main window" : L"Open this page in Summit");
+        else {
+            button(Home, px(111), toolbar + px(8), L"\uE80F", L"Home (Alt+Home)");
+            button(Star, width - px(79), toolbar + px(8), L"\uE734", tipFor(L"Bookmark this page", "bookmark"));
+        }
+        bool extensions = !privateMode && !compact && app.extensions;
+        if (extensions)
+            button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
+        button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
+        int right = px(extensions ? 125 : side && tor ? 213 : 87);
+        // While a tab of this window has a player (Media Controls).
+        if (hasMedia()) {
+            button(MediaMenu, width - right - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
+            right += px(38);
+        }
+        // Once there is a download (DownloadPanel.cpp).
+        if (!app.downloads->items().empty()) {
+            button(Downloads, width - right - px(30), toolbar + px(8), L"\uE896", tipFor(L"Downloads", "downloads"));
+            right += px(38);
+        }
+        // In a narrow window the address goes first; the menu has it too.
+        if (compact && width - right - px(38) - px(118) >= px(100)) {
+            button(KeepAbove, width - right - px(30), toolbar + px(8), L"\uE718", above ? L"Do not keep above other windows" : L"Keep above other windows");
+            right += px(38);
+        }
+        addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
+        fieldMarks(button);
+        // Buttons for the page, at the field's end.
+        addressEnd = addressRect.right - px(12);
+        for (const auto& each : pageButtons()) {
+            addressEnd -= px(addressEnd == addressRect.right - px(12) ? 22 : 32);
+            button(each.id, addressEnd, toolbar + px(8), each.glyph, each.help);
+        }
     }
-    bool extensions = !privateMode && !compact && app.extensions;
-    if (extensions)
-        button(ExtensionMenu, width - px(117), toolbar + px(8), L"\uEA86", L"Extensions (Alt+X)");
-    button(Menu, width - px(41), toolbar + px(8), L"\uE712", L"Summit menu (Alt+F)");
-    int right = px(extensions ? 125 : side && tor ? 213 : 87);
-    // While a tab of this window has a player (Media Controls).
-    if (hasMedia()) {
-        button(MediaMenu, width - right - px(30), toolbar + px(8), L"\uE8D6", L"Media controls");
-        right += px(38);
-    }
-    // Once there is a download (DownloadPanel.cpp).
-    if (!app.downloads->items().empty()) {
-        button(Downloads, width - right - px(30), toolbar + px(8), L"\uE896", tipFor(L"Downloads", "downloads"));
-        right += px(38);
-    }
-    // In a narrow window the address goes first; the menu has it too.
-    if (compact && width - right - px(38) - px(118) >= px(100)) {
-        button(KeepAbove, width - right - px(30), toolbar + px(8), L"\uE718", above ? L"Do not keep above other windows" : L"Keep above other windows");
-        right += px(38);
-    }
-    addressRect = { px(compact ? 118 : 152), toolbar + px(6), width - right, toolbar + px(42) };
-    // In place of the field's icon (docs/mcp.md).
-    if (!remoteTip.empty()) button(RemoteControl, addressRect.left + px(2), toolbar + px(8), L"", remoteTip.c_str());
-    if (tab() && tab()->offTheRecord)
-        button(OffTheRecordMark, addressRect.left + px(remoteTip.empty() ? 2 : 34), toolbar + px(8), L"", L"This tab is off the record: it keeps no history, and its cookies and site data are forgotten when it leaves the site or closes");
-    // Buttons for the page, at the field's end.
-    addressEnd = addressRect.right - px(12);
-    auto pageButton = [&](unsigned id, const wchar_t* glyph, const wchar_t* help) {
-        addressEnd -= px(addressEnd == addressRect.right - px(12) ? 22 : 32);
-        button(id, addressEnd, toolbar + px(8), glyph, help);
-    };
-    if (!agentTip.empty()) pageButton(StopAgent, L"\uE71A", agentTip.c_str());
-    if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
-        pageButton(ReaderView, L"\uE736", tab()->readerActive ? tipFor(L"Leave Reader view", "reader") : tipFor(L"Reader view", "reader"));
-    feedsText = tab() && app.feeds ? app.feeds->button(*tab()) : std::wstring();
-    if (!feedsText.empty()) pageButton(FeedButton, L"", feedsText.c_str());
-    if (tab() && app.translation && app.translation->offered(*tab()))
-        pageButton(TranslateMenu, L"\uE8C1", app.translation->active(*tab()) ? L"Translated page: original or other languages" : L"Translate this page");
     layoutAddress();
     const int row = bookmarksRow();
     SendMessageW(tip, TTM_SETMAXTIPWIDTH, 0, px(500));
-    layoutBookmarks(row ? RECT { 0, toolbar + px(47), width, toolbar + px(47) + row } : RECT {}, [&](Button entry) {
+    layoutBookmarks(row ? RECT { start, inside ? top : barsTop + px(47), width, (inside ? top : barsTop + px(47)) + row } : RECT {}, [&](Button entry) {
         tool.uId = entry.id;
         tool.rect = entry.rect;
         tool.lpszText = const_cast<wchar_t*>(entry.help);
@@ -247,13 +248,13 @@ void Window::layout()
     });
     // Next to the page, below a bar that searches in it.
     const int device = responsive ? px(responsive->height()) : 0;
-    if (responsive) responsive->place({ 0, bars + top - device, width, bars + top });
-    if (replacing) replacing->place({ 0, toolbar + px(50) + row, width, bars + top - device });
+    if (responsive) responsive->place({ start, bars + top - device, width, bars + top });
+    if (replacing) replacing->place({ start, barsTop + px(50) + row, width, bars + top - device });
     if (finding) {
-        MoveWindow(find, width - px(371), toolbar + row + px(57), px(237), px(22), TRUE);
-        button(FindPrev, width - px(112), toolbar + row + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
-        button(FindNext, width - px(78), toolbar + row + px(52), L"\uE70D", L"Next match (Enter)");
-        button(EndFind, width - px(44), toolbar + row + px(52), L"\uE711", L"Close find (Esc)");
+        MoveWindow(find, width - px(371), barsTop + row + px(57), px(237), px(22), TRUE);
+        button(FindPrev, width - px(112), barsTop + row + px(52), L"\uE70E", L"Previous match (Shift+Enter)");
+        button(FindNext, width - px(78), barsTop + row + px(52), L"\uE70D", L"Next match (Enter)");
+        button(EndFind, width - px(44), barsTop + row + px(52), L"\uE711", L"Close find (Esc)");
     }
     if (noticed && tab() && tab()->captureKinds())
         button(StopCapture, width - px(42), noticeRect.top + px(2), L"\uE71A", L"Stop");
@@ -282,6 +283,28 @@ void Window::layout()
 }
 
 // The field's text between the chip of a site search and what Tab would do.
+// In place of the address field's icon (docs/mcp.md), or beside it.
+void Window::fieldMarks(const PlaceButton& button)
+{
+    if (!remoteTip.empty()) button(RemoteControl, addressRect.left + px(2), addressRect.top + px(2), L"", remoteTip.c_str());
+    if (tab() && tab()->offTheRecord)
+        button(OffTheRecordMark, addressRect.left + px(remoteTip.empty() ? 2 : 34), addressRect.top + px(2), L"", L"This tab is off the record: it keeps no history, and its cookies and site data are forgotten when it leaves the site or closes");
+}
+
+// What the page on show offers, the most important first.
+std::vector<Window::PageButton> Window::pageButtons()
+{
+    std::vector<PageButton> found;
+    if (!agentTip.empty()) found.push_back({ StopAgent, L"\uE71A", agentTip.c_str() });
+    if (tab() && !tab()->failed && (tab()->readerAvailable || tab()->readerActive))
+        found.push_back({ ReaderView, L"\uE736", tab()->readerActive ? tipFor(L"Leave Reader view", "reader") : tipFor(L"Reader view", "reader") });
+    feedsText = tab() && app.feeds ? app.feeds->button(*tab()) : std::wstring();
+    if (!feedsText.empty()) found.push_back({ FeedButton, L"", feedsText.c_str() });
+    if (tab() && app.translation && app.translation->offered(*tab()))
+        found.push_back({ TranslateMenu, L"\uE8C1", app.translation->active(*tab()) ? L"Translated page: original or other languages" : L"Translate this page" });
+    return found;
+}
+
 void Window::layoutAddress()
 {
     if (IsRectEmpty(&addressRect)) return;
@@ -431,7 +454,7 @@ void Window::chrome()
     connectionChanged();
     // The button for the page's feeds came or went with the page.
     if (app.feeds && feedsText != app.feeds->button(*tab())) layout();
-    InvalidateRect(hwnd, &tabRow, FALSE);
+    invalidateBars();
     if (!IsRectEmpty(&sideRect)) InvalidateRect(hwnd, &sideRect, FALSE);
 }
 
@@ -670,7 +693,9 @@ void Window::paint(HDC target, RECT dirty)
         // The page paints itself: the bar above it and the sidebar are left.
         RECT above = dirty, beside {};
         above.bottom = pageRect.top;
-        if (IntersectRect(&beside, &dirty, &sideRect) && dirty.top < pageRect.top) {
+        if (IntersectRect(&beside, &dirty, &sideRect) && dirty.top < pageRect.top && !EqualRect(&beside, &dirty)) {
+            // With the address field in it the sidebar stands beside the bar too.
+            if (sideRect.top < pageRect.top) above.left = std::max(above.left, sideRect.right);
             paint(target, above);
             paint(target, beside);
             return;
@@ -701,25 +726,26 @@ void Window::paint(HDC target, RECT dirty)
             fill(noticeRect, highContrast ? bar : translation ? mix(bar, accent, 14) : dark ? RGB(66, 54, 24) : RGB(255, 243, 205));
             auto words = plain ? ink : dark ? RGB(250, 236, 200) : RGB(74, 55, 0);
             auto kinds = tab() ? tab()->captureKinds() : 0;
-            text({ px(10), noticeRect.top, px(38), noticeRect.bottom }, icons, words,
+            text({ noticeRect.left + px(10), noticeRect.top, noticeRect.left + px(38), noticeRect.bottom }, icons, words,
                 translation ? app.captures && tab() && app.captures->notice(*tab()) ? L"\uE722" : noticeButtons.front().second == "proxy-none" ? L"\uE774" : noticeButtons.front().second == "unload" ? L"\uE945" : noticeButtons.front().second == "restart" || noticeButtons.front().second.starts_with("safe-") || noticeButtons.front().second == kCrashReport || (warningNotice() && !tab()->warning->offTheRecord) || certificateNotice() ? L"\uE7BA" : noticeButtons.front().second == kRegionalOn ? L"\uE72E" : warningNotice() ? L"\uE774" : L"\uE8C1" : kinds & 4 ? L"\uE7F4" : kinds & 2 ? L"\uE714" : kinds ? L"\uE720" : L"\uE7BA");
             LONG end = noticeRect.right - px(48);
             for (const auto& b : buttons) if (b.id == NoticeButton) end = b.rect.left - px(10);
-            text({ px(42), noticeRect.top, end, noticeRect.bottom }, smallFont, words,
+            text({ noticeRect.left + px(42), noticeRect.top, end, noticeRect.bottom }, smallFont, words,
                 message.c_str(), DT_LEFT);
         }
         if (!IsRectEmpty(&toastRect)) {
             fill(toastRect, mix(bar, accent, 14));
-            text({ px(14), toastRect.top, toastRect.right - px(140), toastRect.bottom }, smallFont, ink, toast.c_str(), DT_LEFT);
+            text({ toastRect.left + px(14), toastRect.top, toastRect.right - px(140), toastRect.bottom }, smallFont, ink, toast.c_str(), DT_LEFT);
         }
+        const bool inside = addressInside();
         paintStrip(painter, vertical() ? sideColors() : color);
         paintSideMedia(painter, sideColors(&sideMediaRect));
-        auto inside = addressRect;
+        auto field = addressRect;
         const bool asksOffTheRecord = tab()->warning && tab()->warning->offTheRecord;
         if (webApp.empty()) {
             fill(addressRect, editing ? accent : highContrast ? ink : strip, 9);
-            InflateRect(&inside, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
-            fill(inside, input, 8);
+            InflateRect(&field, -px(editing ? 2 : 1), -px(editing ? 2 : 1));
+            fill(field, input, 8);
         } else {
             // The page's title, and its site when it is not the app's.
             const auto site = appOutside();
@@ -729,9 +755,9 @@ void Window::paint(HDC target, RECT dirty)
                 (site.empty() ? label(*tab()) : site + L"  —  " + label(*tab())).c_str(), DT_LEFT);
         }
         if (!webApp.empty()) { }
-        else if (!remoteTip.empty()) stripes(buffer, { inside.left + px(3), inside.top + px(1), inside.right - px(3), inside.bottom - px(1) },
+        else if (!remoteTip.empty()) stripes(buffer, { field.left + px(3), field.top + px(1), field.right - px(3), field.bottom - px(1) },
             mix(input, RGB(240, 150, 40), dark ? 34 : 26), px(7));
-        else if (const int past = tab()->offTheRecord ? px(32) : 0; connectionShown == Connection::None) text({ inside.left + past + px(4), inside.top, inside.left + past + px(33), inside.bottom }, icons,
+        else if (const int past = tab()->offTheRecord ? px(32) : 0; connectionShown == Connection::None) text({ field.left + past + px(4), field.top, field.left + past + px(33), field.bottom }, icons,
             tab()->failed && !asksOffTheRecord && !highContrast ? RGB(216, 98, 58) : soft,
             asksOffTheRecord ? L"\uE774" : tab()->failed ? L"\uE7BA" : tab()->page && !editing ? L"\uE774" : L"\uE721");
         if (!IsRectEmpty(&siteRect)) {
@@ -745,12 +771,12 @@ void Window::paint(HDC target, RECT dirty)
             text(cap, smallFont, soft, L"Tab");
             text({ cap.right + px(8), hintRect.top, hintRect.right, hintRect.bottom }, smallFont, soft, palette->hint.c_str(), DT_LEFT);
         }
-        if (const int down = addressRect.bottom + bookmarksRow(); finding) fill({ tabRow.right - px(382), down + px(10), tabRow.right - px(124), down + px(42) }, input, 7);
+        if (const int down = (inside ? tabRow.top - px(8) : addressRect.bottom) + bookmarksRow(); finding) fill({ tabRow.right - px(382), down + px(10), tabRow.right - px(124), down + px(42) }, input, 7);
         // The buttons of the row itself, not those of the tabs above it, the
         // address field and the messages under it.
         const auto onBar = [&, row = RECT { 0, addressRect.top, tabRow.right, addressRect.bottom + bookmarksRow() }](const RECT& r) {
             RECT both;
-            return r.top >= row.top - px(4) && r.bottom <= row.bottom + px(4) && !IntersectRect(&both, &r, &addressRect);
+            return !inside && r.top >= row.top - px(4) && r.bottom <= row.bottom + px(4) && !IntersectRect(&both, &r, &addressRect);
         };
         for (auto& b : buttons) {
             const auto color = onBar(b.rect) ? own : !IsRectEmpty(&sideRect) && b.rect.right <= sideRect.right && b.rect.top >= sideRect.top ? sideColors(&b.rect) : colors();
@@ -831,18 +857,22 @@ void Window::paint(HDC target, RECT dirty)
             if (b.id == NewTab && b.rect.right - b.rect.left > px(40)) {
                 const int past = b.rect.left + px(32);
                 text({ b.rect.left, b.rect.top, past, b.rect.bottom }, icons, ink, glyph);
-                text({ past + px(2), b.rect.top, b.rect.right - px(4), b.rect.bottom }, smallFont, ink, L"New tab", DT_LEFT);
+                // Whole or not at all.
+                if (const RECT words { past + px(2), b.rect.top, b.rect.right - px(4), b.rect.bottom }; painter.width(smallFont, L"New tab") <= words.right - words.left)
+                    text(words, smallFont, ink, L"New tab", DT_LEFT);
                 continue;
             }
             text(b.rect, icons, !b.enabled ? faint :
                 selected ? accent : ink, glyph);
         }
         paintBarMark(painter, own);
-        paintFocus(painter, focusInStrip ? color : own);
-        fill({ 0, tabRow.bottom - 1, tabRow.right, tabRow.bottom }, own.strip);
+        paintFocus(painter, focusInStrip || inside ? color : own);
+        fill({ tabRow.left, tabRow.bottom - 1, tabRow.right, tabRow.bottom }, own.strip);
         if (tab()->loading) {
             LONG end = LONG(tabRow.right * std::clamp(tab()->progress, .03, 1.));
-            fill({ 0, tabRow.bottom - px(2), end, tabRow.bottom }, own.accent);
+            if (!inside) fill({ 0, tabRow.bottom - px(2), end, tabRow.bottom }, own.accent);
+            else if (const LONG left = addressRect.left + px(5), room = std::max<LONG>(0, addressRect.right - px(5) - left); room)
+                fill({ left, addressRect.bottom + px(1), left + LONG(room * std::clamp(tab()->progress, .03, 1.)), addressRect.bottom + px(3) }, color.accent);
         }
     }
     if (start && dirty.bottom > pageRect.top) {

@@ -155,6 +155,9 @@ working like Firefox's address bar:
 
 ### In the sidebar (#1036)
 
+This is air/OS; [linux.md](linux.md) and [windows.md](windows.md) say what is
+different there.
+
 *Show the address field in the sidebar* (Settings › General; off at first,
 `addressInSidebar` in the profile) puts the field over the tabs while the
 vertical tabs are shown and not collapsed, with Back, Forward, Reload, the

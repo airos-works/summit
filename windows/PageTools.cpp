@@ -249,7 +249,7 @@ int Window::barsHeight() const
 {
     RECT client {};
     if (replacing) GetClientRect(hwnd, &client);
-    return px((vertical() || compact ? 0 : 38) + (finding ? 88 : 50) + (replacing ? replacing->height(client.right) : 0) + (responsive ? responsive->height() : 0)) + bookmarksRow();
+    return px((vertical() || compact ? 0 : 38) + (finding ? 88 : 50) - (addressInside() ? 50 : 0) + (replacing ? replacing->height(client.right) : 0) + (responsive ? responsive->height() : 0)) + bookmarksRow();
 }
 
 // The keyboard, a menu, a list or a drag needs them, or the pointer is at the
@@ -276,7 +276,7 @@ bool Window::pointerAtBars() const
 
 void Window::pageScrolled(const scrollchrome::Position& position)
 {
-    if (!app.profile.hideToolbarWhileScrolling || reveal.hides() || fullscreen || minimized || closing || !tab() || tab()->popped) return;
+    if (!app.profile.hideToolbarWhileScrolling || addressInside() || reveal.hides() || fullscreen || minimized || closing || !tab() || tab()->popped) return;
     scrolled.SetHeight(barsHeight() * 96. / dpi);
     bool changed = scrolled.SetNeeded(barsInUse());
     changed |= scrolled.Scrolled(position, int64_t(GetTickCount64()));

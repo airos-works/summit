@@ -269,7 +269,7 @@ void DownloadPanel::layout()
     MONITORINFO monitor { sizeof(monitor) };
     GetMonitorInfoW(MonitorFromRect(&fAnchor, MONITOR_DEFAULTTONEAREST), &monitor);
     const auto& work = monitor.rcWork;
-    const int left = std::clamp<int>(fAnchor.right - width, work.left, std::max<int>(work.left, work.right - width));
+    const int left = std::clamp<int>(fWindow.addressInside() ? fAnchor.left : fAnchor.right - width, work.left, std::max<int>(work.left, work.right - width));
     const int y = std::clamp<int>(fAnchor.bottom + px(4), work.top, std::max<int>(work.top, work.bottom - height));
     SetWindowPos(fHwnd, nullptr, left, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(fHwnd, nullptr, TRUE);

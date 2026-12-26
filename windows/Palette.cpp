@@ -311,7 +311,7 @@ void Palette::place()
     const int border = GetSystemMetricsForDpi(SM_CYBORDER, window.dpi) * 2;
     const int room = std::max<int>(1, (int(monitor.rcWork.bottom) - int(at.y) - border) / rowHeight());
     const int count = std::min<int>({ int(rows.size()), kVisibleRows, room });
-    SetWindowPos(list, HWND_TOP, at.x, at.y, std::max<int>(window.px(320), field.right - field.left), count * rowHeight() + border,
+    SetWindowPos(list, HWND_TOP, at.x, at.y, std::max<int>(window.addressInside() ? std::min(window.px(560), int(window.tabRow.right) - int(field.left) - window.px(8)) : window.px(320), field.right - field.left), count * rowHeight() + border,
         SWP_SHOWWINDOW | SWP_NOACTIVATE);
     InvalidateRect(list, nullptr, FALSE);
     // At once: until it is drawn it is white, and keys put its own painting off.
@@ -648,6 +648,23 @@ LRESULT CALLBACK Palette::listProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT
 LRESULT CALLBACK Palette::fieldProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data)
 {
     auto& self = *reinterpret_cast<Palette*>(data);
+    const auto& drawn = self.window.siteDrawn;
+    if (msg == WM_PAINT && !drawn.empty() && GetFocus() != hwnd) {
+        // The host where the address has no room (Window::showSite).
+        PAINTSTRUCT ps;
+        const auto dc = BeginPaint(hwnd, &ps);
+        RECT client, place;
+        GetClientRect(hwnd, &client);
+        SendMessageW(hwnd, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&place));
+        const auto brush = SendMessageW(GetParent(hwnd), WM_CTLCOLOREDIT, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(hwnd));
+        FillRect(dc, &client, reinterpret_cast<HBRUSH>(brush));
+        const auto old = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0)));
+        DrawTextW(dc, drawn.c_str(), int(drawn.size()), &place, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(dc, old);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    if (msg == WM_SETFOCUS && !drawn.empty()) InvalidateRect(hwnd, nullptr, TRUE);
     if (msg == WM_IME_STARTCOMPOSITION) self.composing = true;
     else if (msg == WM_IME_ENDCOMPOSITION) self.composing = false;
     else if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, fieldProc, 1);

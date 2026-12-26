@@ -67,7 +67,11 @@ int Window::placeConnection(const Painter& painter, int left, int right)
     SendMessageW(tip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
     // For the keyboard it is between the buttons before and after the field.
     const auto before = std::ranges::find_if(buttons, [](const Button& button) { return button.id == Star || button.id == KeepAbove || button.id == Menu; });
-    buttons.insert(before, { SiteInfo, tool.rect, L"", connectionName.c_str() });
+    if (before != buttons.end() && addressInside()) {
+        // There the row with the menu is above the field.
+        const auto menu = std::ranges::find(buttons, unsigned(Menu), &Button::id);
+        buttons.insert(menu == buttons.end() ? menu : menu + 1, { SiteInfo, tool.rect, L"", connectionName.c_str() });
+    } else buttons.insert(before, { SiteInfo, tool.rect, L"", connectionName.c_str() });
     return tool.rect.right + px(4);
 }
 

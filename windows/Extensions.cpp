@@ -246,6 +246,7 @@ struct WinExtensions::Impl {
     json popupDetails;
     extensionpopup::Fitting popupFit;
     POINT popupCorner {}; // its upper right one, on the screen
+    bool popupRightwards = false; // its upper left one, from a button in the sidebar (#1036)
     HWND popupFocus = nullptr; // what had the focus before it
     unsigned popupAsked = 0; // the question about its size that counts
 
@@ -1540,7 +1541,7 @@ struct WinExtensions::Impl {
         const auto dpi = GetDpiForWindow(popup);
         const auto pixels = [&](int length) { return LONG((length * dpi + 95) / 96) + 2 * kPopupEdge; };
         const LONG width = std::min(pixels(size.width), area.right - area.left), height = std::min(pixels(size.height), area.bottom - area.top);
-        SetWindowPos(popup, nullptr, std::clamp(popupCorner.x - width, area.left, area.right - width), std::clamp(popupCorner.y, area.top, area.bottom - height),
+        SetWindowPos(popup, nullptr, std::clamp(popupRightwards ? popupCorner.x : popupCorner.x - width, area.left, area.right - width), std::clamp(popupCorner.y, area.top, area.bottom - height),
             width, height, SWP_NOZORDER | SWP_NOACTIVATE);
         if (popupView) SetWindowPos(WKViewGetWindow(popupView.get()), nullptr, kPopupEdge, kPopupEdge, width - 2 * kPopupEdge, height - 2 * kPopupEdge, SWP_NOZORDER | SWP_NOACTIVATE);
         InvalidateRect(popup, nullptr, TRUE);
@@ -1609,7 +1610,8 @@ struct WinExtensions::Impl {
         type.style = CS_DROPSHADOW;
         if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
         const auto button = std::ranges::find(owner->buttons, unsigned(ExtensionMenu), &Button::id);
-        popupCorner = button == owner->buttons.end() ? POINT { owner->tabRow.right - owner->px(85), owner->tabRow.top + owner->px(44) } : POINT { button->rect.right, button->rect.bottom + owner->px(4) };
+        popupCorner = button == owner->buttons.end() ? POINT { owner->tabRow.right - owner->px(85), owner->tabRow.top + owner->px(44) } : POINT { owner->addressInside() ? button->rect.left : button->rect.right, button->rect.bottom + owner->px(4) };
+        popupRightwards = owner->addressInside() && button != owner->buttons.end();
         ClientToScreen(owner->hwnd, &popupCorner);
         popupFocus = GetFocus();
         popupFit = {};

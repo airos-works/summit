@@ -457,6 +457,15 @@ PreferencePage tabs(Application& app)
         layoutWindows(app);
         app.schedule();
     };
+    rows.push_back(toggle(app, "address-in-sidebar", L"Show the address field in the sidebar", profile.addressInSidebar));
+    rows.back().enabled = profile.verticalTabs && !profile.verticalTabsCollapsed;
+    rows.back().detail = L"With Back, Forward, Reload and the menu, above the vertical tabs. The page then has the window’s height.";
+    rows.back().words = L"address bar, url field, location bar, hide toolbar";
+    rows.back().toggle = [&app](bool on) {
+        app.profile.addressInSidebar = on;
+        layoutWindows(app);
+        app.schedule();
+    };
     std::wstring spaces;
     if (app.spaces().size() > 1)
         for (const auto& entry : app.spaces()) spaces += (spaces.empty() ? L" You have: " : L", ") + wide(DisplayText(entry.space.name, 60));

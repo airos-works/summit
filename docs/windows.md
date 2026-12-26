@@ -213,6 +213,13 @@ the strip is `src/core/TabStrip`.
   tab's `space`, whether it is `in_strip`, and the window's `spaces`.
 * **Vertical tabs** puts the tabs in a sidebar. Drag its edge to change the width, or below the smallest width for
   icons only.
+* **The address field in the sidebar** (#1036, `windows/AddressInside.cpp`; Settings → Tabs, **Show the address field in
+  the sidebar**, off at first, `addressInSidebar` in the profile): with vertical tabs that show their titles, the sidebar
+  begins with Back, Forward, Reload and the Summit menu, and the address field below them. The page has the window's
+  height, but for the bookmarks bar, Find and notices, which are above it. The other buttons take the free room beside
+  Reload, those that do not fit a row below the field; Home is on its key (Alt+Home). Suggestions go on over the page.
+  With icons only, in Focus Mode and in a window too narrow for it the toolbar is back by itself, and text that is being
+  typed stays. In Compact Mode the field comes with the sidebar, and with Ctrl+L.
 * **Mute site** in a tab's menu turns a site's sound off in every tab; Settings → Sites has the list, and the
   default for media that play by themselves (#730). **Media that play by themselves** in the same menu is the site's own
   answer, which goes before the default, holds for the frames in its pages and is listed under **Site permissions**
@@ -391,7 +398,10 @@ pages cannot share. The engine's part is `engine/windows/share.patch`.
 
 ## Address field
 
-The address field follows the page that is shown. Where the site's name does not fit, its end shows.
+The address field follows the page that is shown. In a narrow field without the
+focus the scheme and the path go first (`AddressForRoom`). Where the site's name does not fit either, it is cut in front, only at
+a dot: "…example.net" for login.shop.example.net. A name that is too long by itself is cut in its middle, "notpa…al.com", so
+that no cut makes another site's name of it.
 
 At its start is the connection of that page (#937): a lock when it is encrypted and its certificate was verified, an open
 lock and **Not secure** for plain http, and a red sign with **Not secure** when the certificate could not be verified. An

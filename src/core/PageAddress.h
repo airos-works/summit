@@ -5,6 +5,7 @@
 // load waits. Only an address the person entered shows earlier, and only while
 // its load is the newest one. The shell passes on what the engine tells it.
 
+#include "PrivacyStats.h"
 #include "Protocol.h"
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace summit {
 
@@ -32,6 +34,78 @@ inline size_t AddressHostEnd(std::string_view address)
     const auto port = authority.find(':', bracket == std::string_view::npos ? host : bracket);
     const size_t hostEnd = std::min(port, authority.size());
     return hostEnd > host ? start + hostEnd : 0;
+}
+
+// A host too long for its room, cut so that it doesn't read as another site's
+// (#1036): in front only at a dot, and never into the site's own name
+// ("notpaypal.com" is not "…paypal.com"). A name that doesn't fit by itself is
+// cut in its middle: "notpa…al.com". Of the label that anyone can choose, two
+// letters at most are behind the "…". fits tells of a text.
+template<typename Fits> std::string HostForRoom(std::string_view host, const Fits& fits)
+{
+    if (fits(host))
+        return std::string(host);
+    const std::string cut = "\xE2\x80\xA6";
+    const auto site = RegistrableDomain(host);
+    const bool number = host.starts_with('[') || host.find_first_not_of("0123456789.") == std::string_view::npos;
+    // The site as it is written in the host: its last labels.
+    size_t start = 0;
+    if (!number) {
+        const auto name = host.ends_with('.') ? host.substr(0, host.size() - 1) : host;
+        size_t labels = size_t(std::count(site.begin(), site.end(), '.')) + 1;
+        if (site.empty())
+            labels = 2;
+        for (size_t at = name.size(); labels && at != std::string_view::npos; --labels) {
+            const auto dot = at ? name.rfind('.', at - 1) : std::string_view::npos;
+            start = dot == std::string_view::npos ? 0 : dot + 1;
+            at = dot;
+        }
+        // As many labels before it as fit.
+        for (size_t dot = host.find('.'); dot != std::string_view::npos && dot < start; dot = host.find('.', dot + 1))
+            if (auto shown = cut + std::string(host.substr(dot + 1)); fits(shown))
+                return shown;
+        if (start && fits(host.substr(start)))
+            return std::string(host.substr(start));
+    }
+    const auto name = host.substr(start);
+    // Where letters begin, not between a letter and the mark on it.
+    std::vector<size_t> letters;
+    for (size_t i = 0; i < name.size(); ++i) {
+        const auto byte = static_cast<unsigned char>(name[i]);
+        const bool mark = byte == 0xCC || (byte == 0xCD && i + 1 < name.size() && static_cast<unsigned char>(name[i + 1]) < 0xB0);
+        if ((byte & 0xC0) != 0x80 && !mark)
+            letters.push_back(i);
+    }
+    letters.push_back(name.size());
+    const size_t count = letters.size() - 1, dot = number ? std::string_view::npos : name.find('.');
+    const size_t suffix = dot == std::string_view::npos ? count
+        : size_t(std::count_if(letters.begin(), letters.end() - 1, [&](size_t at) { return at >= dot; }));
+    for (size_t shown = count - 1; shown >= 2 && shown < count; --shown) {
+        size_t tail = std::min(shown - (shown * 9 + 19) / 20, suffix + 2);
+        if (tail == suffix && tail + 1 < shown)
+            ++tail; // "n…l.com", not "no….com"
+        auto text = std::string(name.substr(0, letters[shown - tail])) + cut + std::string(name.substr(letters[count - tail]));
+        if (fits(text))
+            return text;
+    }
+    return cut;
+}
+
+// What a narrow field draws while it does not have the focus (#1036): the whole
+// address where its scheme and host fit, whose end the field cuts off. Else the
+// host with its port, the host, or what HostForRoom leaves of it.
+template<typename Fits> std::string AddressForRoom(std::string_view address, const Fits& fits)
+{
+    const size_t end = AddressHostEnd(address);
+    if (!end || fits(address.substr(0, end)))
+        return std::string(address);
+    size_t start = address.find("://") + 3;
+    if (const auto at = address.substr(0, end).rfind('@'); at != std::string_view::npos && at >= start)
+        start = at + 1;
+    const size_t port = std::min(address.find_first_of("/?#\\", end), address.size());
+    if (const auto host = address.substr(start, port - start); fits(host))
+        return std::string(host);
+    return HostForRoom(address.substr(start, end - start), fits);
 }
 
 // What a field does when its tab's address changes: typed words stay; entered
