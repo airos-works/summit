@@ -217373,7 +217373,7 @@ index c31803950d4d66cc02796e2cd192d50bb31994e5..640849f11ec62305d51527982cce3b9f
  RefPtr<WebKit::WebExtension> webkitWebExtensionToImpl(WebKitWebExtension*);
  
 diff --git a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
-index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..289c738d482a286a2056cd280dda6f866d15248f 100644
+index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..1e211f41a51a02d55c8697d02850b7f36d5583ef 100644
 --- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 +++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
 @@ -27,6 +27,7 @@
@@ -217786,7 +217786,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..289c738d482a286a2056cd280dda6f86
  
      GRefPtr<WebKitHitTestResult> hitTestResult = adoptGRef(webkitHitTestResultCreate(hitTestResultData));
      gboolean returnValue;
-@@ -3785,6 +3963,247 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
+@@ -3785,6 +3963,273 @@ void webkit_web_view_load_request(WebKitWebView* webView, WebKitURIRequest* requ
      getPage(webView).loadRequest(WTF::move(resourceRequest));
  }
  
@@ -217946,6 +217946,32 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..289c738d482a286a2056cd280dda6f86
 +    });
 +}
 +
++#if OS(ANDROID)
++// Pull to reload (summit#969): how far a finger has pulled the page down at its
++// top, in the view's (logical) pixels, on the main thread. Never below 0;
++// smaller again when the finger goes back. ended comes once for each pull, with
++// cancelled when the finger went back to where it began, a second one came down
++// or the page or the system took the touch. Not called for a drag that
++// began away from the page's top, in a scroller that can still scroll up, on a
++// zoomed page, or that touch-action or overscroll-behavior rules out; nor in a
++// frame that has a process of its own. The first call can report up to 300 ms
++// of the finger's way at once. Null stops it, but not from inside the handler.
++typedef void (*WebKitSummitOverscrollFunc)(WebKitWebView*, double distance, gboolean ended, gboolean cancelled, gpointer userData);
++extern "C" WEBKIT_API void webkit_summit_web_view_set_overscroll_handler(WebKitWebView*, WebKitSummitOverscrollFunc, gpointer userData);
++
++void webkit_summit_web_view_set_overscroll_handler(WebKitWebView* webView, WebKitSummitOverscrollFunc handler, gpointer userData)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++    if (!handler) {
++        webView->priv->view->setSummitOverscrollHandler(nullptr);
++        return;
++    }
++    webView->priv->view->setSummitOverscrollHandler([webView, handler, userData](double distance, bool ended, bool cancelled) {
++        handler(webView, distance, ended, cancelled, userData);
++    });
++}
++#endif
++
 +// How much of the bottom of the view the browser's toolbars cover, in the
 +// view's (logical) pixels. wpeview keeps the view at its full height while
 +// Summit's toolbars slide, so hiding or showing them neither reallocates the
@@ -218034,7 +218060,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..289c738d482a286a2056cd280dda6f86
  /**
   * webkit_web_view_get_page_id:
   * @web_view: a #WebKitWebView
-@@ -5332,7 +5751,14 @@ WebKitDownload* webkit_web_view_download_uri(WebKitWebView* webView, const char*
+@@ -5332,7 +5777,14 @@ WebKitDownload* webkit_web_view_download_uri(WebKitWebView* webView, const char*
      g_return_val_if_fail(uri, nullptr);
  
      Ref page = getPage(webView);
@@ -218049,7 +218075,7 @@ index 50cd6b7c4d09a91e325928b320296d9bc1f4fb1d..289c738d482a286a2056cd280dda6f86
      auto download = webkitDownloadCreate(downloadProxy, webView);
  #if ENABLE(2022_GLIB_API)
      downloadProxy->setDidStartCallback([session = GRefPtr<WebKitNetworkSession> { webView->priv->networkSession }, download = download.get()](auto* downloadProxy) {
-@@ -6327,3 +6753,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
+@@ -6327,3 +6779,233 @@ void webkitWebViewLoadServiceWorker(WebKitWebView* webView, const URL& url, bool
          completionHandler(success);
      });
  }
@@ -227949,7 +227975,7 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +};
 +
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..b0df681dea58c8470cdd4dc9c392a9b65dcd59d1 100644
+index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..0cac61030b6fcab73c80cccec00b54b9a62967fd 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 @@ -28,6 +28,7 @@
@@ -227960,7 +227986,30 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..b0df681dea58c8470cdd4dc9c392a9b6
  #include "NativeWebMouseEvent.h"
  #include "NativeWebTouchEvent.h"
  #include "NativeWebWheelEvent.h"
-@@ -165,14 +166,40 @@ void PageClientImpl::preferencesDidChange()
+@@ -151,27 +152,65 @@ bool PageClientImpl::isViewInWindow()
+ 
+ void PageClientImpl::processDidExit()
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    m_view.cancelSummitPull();
++#endif
+ }
+ 
+ void PageClientImpl::didRelaunchProcess()
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    m_view.cancelSummitPull();
++#endif
+ }
+ 
+ void PageClientImpl::pageClosed()
+ {
++#if USE(SUMMIT) && OS(ANDROID)
++    m_view.cancelSummitPull();
++#endif
+ }
+ 
+ void PageClientImpl::preferencesDidChange()
  {
  }
  
@@ -227977,8 +228026,11 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..b0df681dea58c8470cdd4dc9c392a9b6
  
  void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
  {
- }
- 
++#if USE(SUMMIT) && OS(ANDROID)
++    m_view.cancelSummitPull();
++#endif
++}
++
 +#if USE(SUMMIT) && USE(ATSPI)
 +void PageClientImpl::accessibilityChangedHaiku(uint64_t focusedNode, const String& announcement, bool assertive, const String& nodes, bool treeChanged)
 +{
@@ -227996,13 +228048,12 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..b0df681dea58c8470cdd4dc9c392a9b6
 +{
 +    m_view.summitShowShareSheet(WTF::move(shareData), WTF::move(completionHandler));
 +    return true;
-+}
+ }
 +#endif
-+
+ 
  void PageClientImpl::didChangeContentSize(const WebCore::IntSize&)
  {
- }
-@@ -243,8 +270,15 @@ WebCore::IntRect PageClientImpl::rootViewToAccessibilityScreen(const WebCore::In
+@@ -243,8 +282,15 @@ WebCore::IntRect PageClientImpl::rootViewToAccessibilityScreen(const WebCore::In
      return rootViewToScreen(rect);
  }
  
@@ -228019,7 +228070,7 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..b0df681dea58c8470cdd4dc9c392a9b6
  }
  
  #if ENABLE(COORDINATED_TOUCH_EVENTS)
-@@ -513,6 +547,13 @@ bool PageClientImpl::isFullScreen()
+@@ -513,6 +559,13 @@ bool PageClientImpl::isFullScreen()
  
  void PageClientImpl::enterFullScreen(WebCore::FloatSize, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -228616,7 +228667,7 @@ index e664c4a2d97eb93f01f31bb1eb9ddd06388e4e32..6bfbbc9a7bcc59c160f42cdd79e738d0
      if (event.type() == WebKit::WebEventType::MouseUp) {
          page().performDragOperation(dragData, { }, { }, { });
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
-index 17faa577b107fe154c654d8f6155b82a0b5905c3..3dd9d80bdfd78e0880a22cf875765003add58744 100644
+index 17faa577b107fe154c654d8f6155b82a0b5905c3..91db320d39c75bcd67da001e8f213acc6446ae25 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebView.h
 @@ -48,6 +48,7 @@ class ViewClient;
@@ -228637,7 +228688,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..3dd9d80bdfd78e0880a22cf875765003
      void willEnterFullScreen(CompletionHandler<void(bool)>&&);
      void willExitFullScreen(CompletionHandler<void()>&&);
  #endif
-@@ -87,6 +91,48 @@ public:
+@@ -87,6 +91,59 @@ public:
      void selectionDidChange();
      void close();
  
@@ -228675,6 +228726,17 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..3dd9d80bdfd78e0880a22cf875765003
 +            m_summitKeyHandler(keyval, control, handled);
 +    }
 +
++#if OS(ANDROID)
++    // A finger pulls the page down at its top (summit#969): how far, once the
++    // page's process has said that neither the page nor a scroller in it wants
++    // the movement. ended comes once for each pull that was reported;
++    // cancelled when the finger did not simply lift.
++    using SummitOverscrollHandler = Function<void(double distance, bool ended, bool cancelled)>;
++    void setSummitOverscrollHandler(SummitOverscrollHandler&& handler) { m_summitOverscrollHandler = WTF::move(handler); }
++    // The page or its process is gone, or another page is in its place.
++    virtual void cancelSummitPull() { }
++#endif
++
 +    // navigator.share() (Summit for Linux's share menu): the handler answers
 +    // the completion (shared or not) now or later. Without one, nothing is
 +    // shared.
@@ -228686,7 +228748,7 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..3dd9d80bdfd78e0880a22cf875765003
      WebKit::WebPageProxy& page() { return *m_pageProxy; }
  
  #if ENABLE(DRAG_SUPPORT)
-@@ -130,6 +176,14 @@ protected:
+@@ -130,6 +187,17 @@ protected:
  #endif
      WebKit::InputMethodFilter m_inputMethodFilter;
      WebKit::KeyAutoRepeatHandler m_keyAutoRepeatHandler;
@@ -228695,6 +228757,9 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..3dd9d80bdfd78e0880a22cf875765003
 +#endif
 +#if USE(SUMMIT)
 +    SummitScrollHandler m_summitScrollHandler;
++#if OS(ANDROID)
++    SummitOverscrollHandler m_summitOverscrollHandler;
++#endif
 +    SummitShareHandler m_summitShareHandler;
 +    SummitKeyHandler m_summitKeyHandler;
 +#endif
@@ -228702,10 +228767,10 @@ index 17faa577b107fe154c654d8f6155b82a0b5905c3..3dd9d80bdfd78e0880a22cf875765003
  
  } // namespace WKWPE
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
-index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17c425375d 100644
+index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..f16f6e3c8e36c796e8b5029731e252aa078490c1 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.cpp
-@@ -33,6 +33,9 @@
+@@ -33,10 +33,17 @@
  #include "NativeWebKeyboardEvent.h"
  #include "NativeWebMouseEvent.h"
  #include "NativeWebTouchEvent.h"
@@ -228715,7 +228780,37 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
  #include "NativeWebWheelEvent.h"
  #include "ScreenManager.h"
  #include "UIGamepadProvider.h"
-@@ -460,14 +463,25 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+ #include "ViewSnapshotStore.h"
++#if USE(SUMMIT) && OS(ANDROID)
++#include "WebPageMessages.h"
++#include "WebProcessProxy.h"
++#endif
+ #include "WebPreferences.h"
+ #include <WebCore/Cursor.h>
+ #include <WebCore/NativeImage.h>
+@@ -62,6 +69,9 @@ ViewPlatform::ViewPlatform(WPEDisplay* display, const API::PageConfiguration& co
+ #if ENABLE(CONTEXT_MENUS)
+     , m_longPressTimeout(RunLoop::mainSingleton(), "WPEWebViewPlatform::LongPressTimeout"_s, [this] { handleLongPress(); })
+ #endif // ENABLE(CONTEXT_MENUS)
++#if USE(SUMMIT) && OS(ANDROID)
++    , m_summitPullLiftTimer(RunLoop::mainSingleton(), "WPEWebViewPlatform::SummitPullLift"_s, [this] { endSummitPull(true); })
++#endif
+ {
+     ASSERT(m_wpeView);
+     g_object_set_data(G_OBJECT(m_wpeView.get()), "wk-view", this);
+@@ -311,6 +321,11 @@ bool ViewPlatform::activityStateChanged(WebCore::ActivityState state, bool value
+         if (!m_viewStateFlags.contains(state))
+             return false;
+ 
++#if USE(SUMMIT) && OS(ANDROID)
++        // Hidden, out of the window or without the focus.
++        endSummitPull(true);
++#endif
++
+ #if ENABLE(GAMEPAD)
+         if (state == WebCore::ActivityState::WindowIsActive)
+             UIGamepadProvider::singleton().viewBecameInactive(page());
+@@ -460,14 +475,25 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
      case WPE_EVENT_KEYBOARD_KEY_DOWN: {
          auto modifiers = wpe_event_get_modifiers(event);
          auto keyval = wpe_event_keyboard_get_keyval(event);
@@ -228741,7 +228836,7 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
          return TRUE;
      }
      case WPE_EVENT_KEYBOARD_KEY_UP: {
-@@ -478,6 +492,9 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+@@ -478,6 +504,9 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
          return TRUE;
      }
      case WPE_EVENT_TOUCH_DOWN:
@@ -228751,10 +228846,104 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
  #if ENABLE(TOUCH_EVENTS)
          m_touchEvents.set(wpe_event_touch_get_sequence_id(event), event);
          page().handleTouchEvent(nullptr, NativeWebTouchEvent::create(event, touchPointsForEvent(event)));
-@@ -505,27 +522,65 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+@@ -485,6 +514,14 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+         return TRUE;
+     case WPE_EVENT_TOUCH_UP:
+     case WPE_EVENT_TOUCH_CANCEL: {
++#if USE(SUMMIT) && OS(ANDROID)
++        // The page sees the finger lift first (handleGesture comes after its
++        // answer). One that hangs does not keep the pull open.
++        if (wpe_event_get_event_type(event) == WPE_EVENT_TOUCH_CANCEL)
++            endSummitPull(true);
++        else if (m_summitPull == SummitPull::Pulling)
++            m_summitPullLiftTimer.startOneShot(1_s);
++#endif
+ #if ENABLE(TOUCH_EVENTS)
+         m_touchEvents.set(wpe_event_touch_get_sequence_id(event), event);
+         auto points = touchPointsForEvent(event);
+@@ -503,29 +540,151 @@ gboolean ViewPlatform::handleEvent(WPEEvent* event)
+     return FALSE;
+ }
  
++#if USE(SUMMIT) && OS(ANDROID)
++// Pull to reload (summit#969). Only the start of a drag can become a pull: it
++// goes down more than sideways, on a page that is not zoomed in. What the page
++// has under the finger decides the rest, so its process is asked once
++// (WebPage::mayPullDownSummit). Until it answers, the drag goes to the page as
++// always. An answer that comes late, after the finger went up again or lifted,
++// counts for nothing: a busy page is not pulled.
++static constexpr Seconds summitPullAnswerTime = 300_ms;
++
++void ViewPlatform::beginSummitPull(double x, double y, double dx, double dy)
++{
++    endSummitPull(true);
++    if (!m_summitOverscrollHandler || dy <= std::abs(dx) || !page().hasRunningProcess())
++        return;
++
++    // A page laid out wider than the view is shown whole at less than 1.
++    auto layoutWidth = page().fixedLayoutSize().width();
++    double wholePageScale = layoutWidth > 0 && m_size.width() > 0 ? std::min(1.0, static_cast<double>(m_size.width()) / layoutWidth) : 1;
++    m_summitPullScale = page().pageScaleFactor();
++    if (m_summitPullScale > wholePageScale + 0.01)
++        return;
++
++    m_summitPull = SummitPull::Asking;
++    m_summitPullDistance = dy;
++    m_summitPullAsked = MonotonicTime::now();
++    page().legacyMainFrameProcess().sendWithAsyncReply(Messages::WebPage::MayPullDownSummit(WebCore::IntPoint(std::lround(x), std::lround(y))), [this, protectedThis = Ref { *this }, number = ++m_summitPullNumber](bool mayPull) {
++        if (number != m_summitPullNumber || m_summitPull != SummitPull::Asking)
++            return;
++        if (!mayPull || !m_summitOverscrollHandler || page().isClosed() || MonotonicTime::now() - m_summitPullAsked > summitPullAnswerTime) {
++            m_summitPull = SummitPull::None;
++            return;
++        }
++        m_summitPull = SummitPull::Pulling;
++        m_summitOverscrollHandler(m_summitPullDistance, false, false);
++    }, page().webPageIDInMainFrameProcess());
++}
++
++// Whether the pull took the movement. When the finger is back where the pull
++// began, the pull is over and the rest of the movement scrolls the page.
++bool ViewPlatform::updateSummitPull(double& dy)
++{
++    if (m_summitPull == SummitPull::None)
++        return false;
++    // The browser took its handler back, or zoomed the page.
++    if (!m_summitOverscrollHandler || page().pageScaleFactor() != m_summitPullScale) {
++        endSummitPull(true);
++        return false;
++    }
++    m_summitPullDistance += dy;
++    if (m_summitPull == SummitPull::Asking) {
++        // Upwards the page has scrolled by now.
++        if (dy < 0)
++            endSummitPull(true);
++        return false;
++    }
++    if (m_summitPullDistance <= 0) {
++        dy = m_summitPullDistance;
++        endSummitPull(true);
++        return false;
++    }
++    m_summitOverscrollHandler(m_summitPullDistance, false, false);
++    return true;
++}
++
++void ViewPlatform::endSummitPull(bool cancelled)
++{
++    m_summitPullLiftTimer.stop();
++    bool wasPulling = std::exchange(m_summitPull, SummitPull::None) == SummitPull::Pulling;
++    double distance = std::max(0.0, std::exchange(m_summitPullDistance, 0));
++    if (wasPulling && m_summitOverscrollHandler && !page().isClosed())
++        m_summitOverscrollHandler(distance, true, cancelled);
++}
++#endif
++
  void ViewPlatform::cancelGesture()
  {
++#if USE(SUMMIT) && OS(ANDROID)
++    endSummitPull(true);
++#endif
 +#if USE(SUMMIT)
 +    bool wasPanning = m_touchPanInProgress;
 +#endif
@@ -228765,8 +228954,8 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
 +    if (wasPanning)
 +        endInterruptedTouchPan();
 +#endif
- }
- 
++}
++
 +#if USE(SUMMIT)
 +// Summit (#861): when the system takes the touch (its own gestures) or the page
 +// cancels a move, no touch up ends the pan. The page then never got a scrollend
@@ -228778,9 +228967,9 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
 +    GRefPtr<WPEEvent> simulatedScrollEvent = adoptGRef(wpe_event_scroll_new(
 +        m_wpeView.get(), WPE_INPUT_SOURCE_TOUCHSCREEN, m_lastTouchPan.time + restingTime, static_cast<WPEModifiers>(0), 0, 0, TRUE, FALSE, m_lastTouchPan.x, m_lastTouchPan.y));
 +    page().handleNativeWheelEvent(WebKit::NativeWebWheelEvent::create(simulatedScrollEvent.get(), WebWheelEvent::Phase::Ended));
-+}
+ }
 +#endif
-+
+ 
  void ViewPlatform::handleGesture(WPEEvent* event)
  {
      auto* gestureController = wpe_view_get_gesture_controller(m_wpeView.get());
@@ -228795,6 +228984,9 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
      if (!wpe_gesture_controller_handle_event(gestureController, event)) {
 +#if USE(SUMMIT) && OS(ANDROID)
 +        SummitSpareProcess::navigationTrace("gesture: event %d not taken", static_cast<int>(wpe_event_get_event_type(event)));
++        // A second finger.
++        if (wpe_event_get_event_type(event) == WPE_EVENT_TOUCH_DOWN)
++            endSummitPull(true);
 +#endif
          cancelLongPress();
          return;
@@ -228815,11 +229007,34 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
 +    if (wasPanning && gesture != WPE_GESTURE_DRAG)
 +        endInterruptedTouchPan();
 +#endif
++#if USE(SUMMIT) && OS(ANDROID)
++    if (gesture != WPE_GESTURE_DRAG)
++        endSummitPull(true);
++#endif
  
      bool longPressFired = m_longPressFired;
      switch (wpe_event_get_event_type(event)) {
-@@ -588,10 +643,17 @@ void ViewPlatform::handleGesture(WPEEvent* event)
+@@ -584,14 +743,35 @@ void ViewPlatform::handleGesture(WPEEvent* event)
+ 
+ #if ENABLE(COORDINATED_TOUCH_EVENTS)
+             auto panPhase = phase == WebWheelEvent::Phase::Began ? TouchActionPanFilter::Phase::Begin : phase == WebWheelEvent::Phase::Ended ? TouchActionPanFilter::Phase::End : TouchActionPanFilter::Phase::Update;
+-            if (!m_touchActionPanFilter.filter(page().touchActionsForCurrentTouches(), panPhase, dx, dy))
++            if (!m_touchActionPanFilter.filter(page().touchActionsForCurrentTouches(), panPhase, dx, dy)) {
++#if USE(SUMMIT) && OS(ANDROID)
++                endSummitPull(true);
++#endif
                  return;
++            }
++#endif
++#if USE(SUMMIT) && OS(ANDROID)
++            if (phase == WebWheelEvent::Phase::Began)
++                beginSummitPull(x, y, dx, dy);
++            else if (phase == WebWheelEvent::Phase::Ended)
++                endSummitPull(false);
++            else if (updateSummitPull(dy)) {
++                m_lastTouchPan = { wpe_event_get_time(event), x, y };
++                return;
++            }
  #endif
  
 +            // The touch event's time, not 0: kinetic scrolling (ScrollAnimationKinetic)
@@ -228837,13 +229052,36 @@ index 21fa250a11f7536f5b5d2a5d079a2f91faad4c7c..ccbb218e9d85c63e871309feb68b0b17
          break;
      }
 diff --git a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
-index 582d44db201a40ea5d116260e8e09b0bf3bd690e..9d0cbe5b2e8f169557b1bfaef18efb52ee050055 100644
+index 582d44db201a40ea5d116260e8e09b0bf3bd690e..c3fbac8f2c95395336a0d31bfe2a6a7986d05602 100644
 --- a/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
 +++ b/Source/WebKit/UIProcess/API/wpe/WPEWebViewPlatform.h
-@@ -131,6 +131,14 @@ private:
+@@ -76,6 +76,9 @@ public:
+     void handleGesture(WPEEvent*);
+     void cancelGesture();
+     bool isTouchPanInProgress() const { return m_touchPanInProgress; }
++#if USE(SUMMIT) && OS(ANDROID)
++    void cancelSummitPull() override { endSummitPull(true); }
++#endif
+ 
+ #if ENABLE(CONTEXT_MENUS)
+     void cancelLongPress();
+@@ -131,6 +134,27 @@ private:
      double m_longPressY { 0 };
  #endif // ENABLE(CONTEXT_MENUS)
      bool m_touchPanInProgress { false };
++#if USE(SUMMIT) && OS(ANDROID)
++    // One finger's pull at the page's top (summit#969).
++    enum class SummitPull : uint8_t { None, Asking, Pulling };
++    void beginSummitPull(double x, double y, double dx, double dy);
++    bool updateSummitPull(double& dy);
++    void endSummitPull(bool cancelled);
++    SummitPull m_summitPull { SummitPull::None };
++    uint64_t m_summitPullNumber { 0 };
++    double m_summitPullDistance { 0 };
++    double m_summitPullScale { 1 };
++    MonotonicTime m_summitPullAsked;
++    RunLoop::Timer m_summitPullLiftTimer;
++#endif
 +#if USE(SUMMIT)
 +    void endInterruptedTouchPan();
 +    struct {
@@ -367238,7 +367476,7 @@ index 45fd38bbcb1135e72e04b0ab0352fad62bf91939..369a6a0d7b682c5c860a430cd64bf894
      void didChooseFilesWithDisplayStringAndIcon(const Vector<String>&, const String& displayString, WebCore::Icon*);
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c2b4def1f 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..400947a81d6af4f5061056edc38da101d1d56998 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -367259,7 +367497,20 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #include "WebServiceWorkerProvider.h"
  #include "WebSocketProvider.h"
  #include "WebSpeechRecognitionProvider.h"
-@@ -341,6 +345,7 @@
+@@ -323,8 +327,12 @@
+ #include <WebCore/RemoteFrameGeometryTransformer.h>
+ #include <WebCore/RemoteFrameView.h>
+ #include <WebCore/RemoteUserInputEventData.h>
++#include <WebCore/RenderBoxInlines.h>
+ #include <WebCore/RenderImage.h>
+ #include <WebCore/RenderLayer.h>
++#if USE(SUMMIT) && OS(ANDROID)
++#include <WebCore/RenderLayerScrollableArea.h>
++#endif
+ #include <WebCore/RenderLayerCompositor.h>
+ #include <WebCore/RenderTheme.h>
+ #include <WebCore/RenderTreeAsText.h>
+@@ -341,6 +349,7 @@
  #include <WebCore/RunJavaScriptParameters.h>
  #include <WebCore/SWClientConnection.h>
  #include <WebCore/ScriptController.h>
@@ -367267,7 +367518,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #include <WebCore/ScriptDisallowedScope.h>
  #include <WebCore/ScriptExecutionContext.h>
  #include <WebCore/SecurityPolicy.h>
-@@ -355,6 +360,9 @@
+@@ -355,6 +364,9 @@
  #include <WebCore/StyleProperties.h>
  #include <WebCore/SubframeLoader.h>
  #include <WebCore/SubresourceLoader.h>
@@ -367277,7 +367528,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #include <WebCore/SubstituteData.h>
  #include <WebCore/SystemPreviewInfo.h>
  #include <WebCore/TextExtraction.h>
-@@ -525,7 +533,7 @@
+@@ -525,7 +537,7 @@
  #import <pal/spi/cg/CoreGraphicsSPI.h>
  #endif
  
@@ -367286,7 +367537,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #include "WebExtensionControllerProxy.h"
  #endif
  
-@@ -549,6 +557,16 @@
+@@ -549,6 +561,16 @@
  #include <WebKitAdditions/WebPreferencesDefaultValuesAdditions.h>
  #endif
  
@@ -367303,7 +367554,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  namespace WebKit {
  using namespace WebCore;
  
-@@ -888,7 +906,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -888,7 +910,7 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
      pageConfiguration.deviceOrientationUpdateProvider = WebDeviceOrientationUpdateProvider::create(*this);
  #endif
  
@@ -367312,7 +367563,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      if (parameters.webExtensionControllerParameters)
          lazyInitialize(m_webExtensionController, WebExtensionControllerProxy::getOrCreate(parameters.webExtensionControllerParameters.value(), this));
  #endif
-@@ -971,6 +989,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -971,6 +993,9 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
  
      Ref page = Page::create(WTF::move(pageConfiguration));
      m_page = page.copyRef();
@@ -367322,7 +367573,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      m_mainFrameOpenerURL = parameters.mainFrameOpenerURL;
  
      updateAfterDrawingAreaCreation(parameters);
-@@ -1345,6 +1366,12 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
+@@ -1345,6 +1370,12 @@ WebPage::WebPage(PageIdentifier pageID, WebPageCreationParameters&& parameters)
      if (parameters.allowPostingLegacySynchronousMessages)
          InjectedBundleScriptWorld::normalWorldSingleton().setAllowPostingLegacySynchronousMessages();
  
@@ -367335,7 +367586,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #if PLATFORM(IOS_FAMILY)
      RELEASE_ASSERT_IMPLIES(m_backgroundTextExtractionEnabled, isParentProcessAWebBrowser());
  #endif
-@@ -2271,8 +2298,26 @@ void WebPage::platformDidSelectAll()
+@@ -2271,8 +2302,26 @@ void WebPage::platformDidSelectAll()
  #endif // !PLATFORM(IOS_FAMILY)
  
  #if !PLATFORM(COCOA)
@@ -367364,7 +367615,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      return { url, WebCore::DidFilterLinkDecoration::No };
  }
  
-@@ -2575,6 +2620,10 @@ void WebPage::close(CompletionHandler<void()>&& completionHandler)
+@@ -2575,6 +2624,10 @@ void WebPage::close(CompletionHandler<void()>&& completionHandler)
  
      m_isClosed = true;
  
@@ -367375,7 +367626,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      // If there is still no URL, then we never loaded anything in this page, so nothing to report.
      if (!m_mainFrame->url().isEmpty())
          reportUsedFeatures();
-@@ -2708,6 +2757,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
+@@ -2708,6 +2761,9 @@ void WebPage::tryClose(CompletionHandler<void(bool)>&& completionHandler)
          completionHandler(false);
          return;
      }
@@ -367385,7 +367636,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      completionHandler(coreFrame->loader().shouldClose());
  }
  
-@@ -3232,8 +3284,25 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
+@@ -3232,8 +3288,25 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
          targetLocalFrame->loader().setRedirectedRequestForContinuingHistoryLoad(WTF::move(parameters.redirectedRequest));
          auto redirectedRequestScope = makeScopeExit([targetLocalFrame] {
              targetLocalFrame->loader().setRedirectedRequestForContinuingHistoryLoad(std::nullopt);
@@ -367412,7 +367663,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
              RefPtr targetLocalFrame = weakTargetLocalFrame;
              if (!targetLocalFrame) {
                  completionHandler(FrameTraversalResult::NotTaken);
-@@ -3247,6 +3316,9 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
+@@ -3247,6 +3320,9 @@ void WebPage::goToBackForwardItem(GoToBackForwardItemParameters&& parameters, Co
          });
      } else {
          WEBPAGE_RELEASE_LOG_ERROR(ProcessSwapping, "goToBackForwardItem: No target local frame found for navigationID=%" PRIu64 ", backForwardItemID=%s — navigation silently dropped", parameters.navigationID.object().toUInt64(), parameters.frameState->itemID->toString());
@@ -367422,7 +367673,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
          completionHandler(FrameTraversalResult::NotTaken);
      }
  }
-@@ -3269,11 +3341,78 @@ WebPage* WebPage::fromCorePage(Page& page)
+@@ -3269,11 +3345,138 @@ WebPage* WebPage::fromCorePage(Page& page)
      return client.isEmptyChromeClient() ? nullptr : downcast<WebChromeClient>(client).page();
  }
  
@@ -367483,6 +367734,66 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
 +    int top = frameView->scrollPosition().y() + box.y() + std::lround(anchor.fraction * box.height());
 +    frameView->setScrollPosition(IntPoint(frameView->scrollPosition().x(), std::max(0, top)));
 +}
++
++// The drag would scroll nothing, and nobody on the way from the point to the
++// page keeps it: each scroller and frame is at its top and has
++// overscroll-behavior-y: auto.
++static bool mayPullDownFrom(LocalFrame& mainFrame, const IntPoint& point)
++{
++    auto keepsDrag = [](const LocalFrameView& view) {
++        if (view.scrollPosition().y() > view.minimumScrollPosition().y() || view.verticalOverscrollBehaviorPreventsPropagation())
++            return true;
++        // Pages set it on <body> as often as on <html>.
++        RefPtr document = view.frame().document();
++        RefPtr body = document ? document->bodyOrFrameset() : nullptr;
++        return body && body->renderer() && body->renderer()->style().overscrollBehaviorY() != OverscrollBehavior::Auto;
++    };
++
++    RefPtr mainView = mainFrame.view();
++    // A scrolled page answers without a layout.
++    if (!mainView || mainView->scrollPosition().y() > mainView->minimumScrollPosition().y())
++        return false;
++    if (RefPtr document = mainFrame.document())
++        document->updateLayoutIgnorePendingStylesheets();
++    if (keepsDrag(*mainView))
++        return false;
++
++    auto result = mainFrame.eventHandler().hitTestResultAtPoint(mainView->rootViewToContents(point), {
++        HitTestRequest::Type::ReadOnly,
++        HitTestRequest::Type::Active,
++        HitTestRequest::Type::AllowChildFrameContent,
++    });
++    for (RefPtr node = result.innerNode(); node;) {
++        // Another process scrolls it: not asked, so the frame keeps the drag.
++        if (RefPtr owner = dynamicDowncast<HTMLFrameOwnerElement>(*node); owner && is<RemoteFrame>(owner->contentFrame()))
++            return false;
++        CheckedPtr renderer = node->renderer();
++        for (CheckedPtr<const RenderBox> box = renderer ? &renderer->enclosingBox() : nullptr; box; box = box->containingBlock()) {
++            if (!box->scrollsOverflowY())
++                continue;
++            if (box->style().overscrollBehaviorY() != OverscrollBehavior::Auto)
++                return false;
++            CheckedPtr layer = box->layer();
++            CheckedPtr area = layer ? layer->scrollableArea() : nullptr;
++            if (area && area->scrollOffset().y() > 0)
++                return false;
++        }
++        RefPtr frame = node->document().frame();
++        if (!frame || frame == &mainFrame)
++            break;
++        RefPtr view = frame->view();
++        if (!view || keepsDrag(*view))
++            return false;
++        node = node->document().ownerElement();
++    }
++    return true;
++}
++
++void WebPage::mayPullDownSummit(IntPoint point, CompletionHandler<void(bool)>&& completionHandler)
++{
++    RefPtr frame = localMainFrame();
++    completionHandler(frame && mayPullDownFrom(*frame, point));
++}
 +#endif
 +
  void WebPage::setSize(const WebCore::IntSize& viewSize)
@@ -367501,7 +367812,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      m_viewSize = viewSize;
      RefPtr view = protect(protect(corePage())->mainFrame())->virtualView();
      if (!view) {
-@@ -3284,6 +3423,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
+@@ -3284,6 +3487,16 @@ void WebPage::setSize(const WebCore::IntSize& viewSize)
      view->resize(viewSize);
      protect(drawingArea())->setNeedsDisplay();
  
@@ -367518,7 +367829,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #if ENABLE(ACCESSIBILITY_ISOLATED_TREE)
      cacheAXSize(m_viewSize);
  #endif
-@@ -3302,8 +3451,23 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
+@@ -3302,8 +3515,23 @@ void WebPage::drawRect(GraphicsContext& graphicsContext, const IntRect& rect)
      GraphicsContextStateSaver stateSaver(graphicsContext);
      graphicsContext.clip(rect);
  
@@ -367542,7 +367853,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #if PLATFORM(GTK) || PLATFORM(WIN) || PLATFORM(PLAYSTATION) || PLATFORM(WPE)
      if (!m_page->settings().acceleratedCompositingEnabled() && m_page->inspectorController().enabled() && m_page->inspectorController().shouldShowOverlay()) {
          graphicsContext.beginTransparencyLayer(1);
-@@ -3461,9 +3625,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
+@@ -3461,9 +3689,17 @@ void WebPage::didScalePageInViewCoordinates(double scale, const IntPoint& origin
      RefPtr frameView = localMainFrameView();
      if (!frameView)
          return;
@@ -367560,7 +367871,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  
      didScalePage(scale, adjustedOrigin);
  }
-@@ -3612,6 +3784,10 @@ void WebPage::setUseFixedLayout(bool fixed)
+@@ -3612,6 +3848,10 @@ void WebPage::setUseFixedLayout(bool fixed)
      view->setUseFixedLayout(fixed);
      if (!fixed)
          setFixedLayoutSize(IntSize());
@@ -367571,7 +367882,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  
      send(Messages::WebPageProxy::UseFixedLayoutDidChange(fixed));
  }
-@@ -3679,6 +3855,18 @@ void WebPage::updateSizeForCSSSmallViewportUnits()
+@@ -3679,6 +3919,18 @@ void WebPage::updateSizeForCSSSmallViewportUnits()
          return;
  
      auto minimumUnobscuredSize = m_minimumUnobscuredSize;
@@ -367590,7 +367901,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #if ENABLE(META_VIEWPORT)
      if (minimumUnobscuredSize.isEmpty())
          minimumUnobscuredSize = m_viewportConfiguration.viewLayoutSize();
-@@ -3727,6 +3915,8 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3727,6 +3979,8 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  #if PLATFORM(IOS_FAMILY)
      if (m_viewportConfiguration.setViewportArguments(viewportArguments))
          viewportConfigurationChanged();
@@ -367599,7 +367910,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #elif PLATFORM(GTK) || PLATFORM(WPE)
      // Adjust view dimensions when using fixed layout.
      RefPtr localMainFrame = this->localMainFrame();
-@@ -3745,13 +3935,68 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
+@@ -3745,13 +3999,68 @@ void WebPage::viewportPropertiesDidChange(const ViewportArguments& viewportArgum
  #endif
  }
  
@@ -367668,7 +367979,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  
      // The view size including scrollbars, not the zoomed unobscuredContentRectIncludingScrollbars(), since
      // letting the zoom through would leak the value we're hiding here.
-@@ -4265,9 +4510,23 @@ void WebPage::pageDidScroll()
+@@ -4265,9 +4574,23 @@ void WebPage::pageDidScroll()
  
  void WebPage::pageStoppedScrolling()
  {
@@ -367692,7 +368003,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  }
  
  void WebPage::setHasActiveAnimatedScrolls(bool hasActiveAnimatedScrolls)
-@@ -4335,6 +4594,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
+@@ -4335,6 +4658,18 @@ void WebPage::unfreezeLayerTree(LayerTreeFreezeReason reason)
      m_layerTreeFreezeReasons.remove(reason);
      WEBPAGE_RELEASE_LOG_FORWARDABLE(ProcessSuspension, WebPageUnfreezeLayerTree, static_cast<unsigned>(reason), m_layerTreeFreezeReasons.toRaw(), oldReasons);
      updateDrawingAreaLayerTreeFreezeState();
@@ -367711,7 +368022,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  }
  
  void WebPage::updateDrawingAreaLayerTreeFreezeState()
-@@ -4622,11 +4893,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
+@@ -4622,11 +4957,11 @@ void WebPage::mouseEvent(FrameIdentifier frameID, Ref<WebMouseEvent>&& mouseEven
  #endif
  }
  
@@ -367725,7 +368036,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  }
  
  void WebPage::setLastKnownMousePosition(WebCore::FrameIdentifier frameID, const DoublePoint& eventPoint, const DoublePoint& globalPoint, std::optional<WebCore::LastKnownMousePositionSource>&& source)
-@@ -4767,6 +5038,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
+@@ -4767,6 +5102,18 @@ std::pair<HandleUserInputEventResult, OptionSet<EventHandling>> WebPage::wheelEv
      return { result, handling };
  }
  
@@ -367744,7 +368055,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #if PLATFORM(IOS_FAMILY)
  void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<WebWheelEvent>&& wheelEventRef, CompletionHandler<void(bool, std::optional<RemoteUserInputEventData>)>&& completionHandler)
  {
-@@ -4787,6 +5070,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
+@@ -4787,6 +5134,42 @@ void WebPage::dispatchWheelEventWithoutScrolling(FrameIdentifier frameID, Ref<We
  
  void WebPage::keyEvent(FrameIdentifier frameID, Ref<WebKeyboardEvent>&& keyboardEventRefMoveIn, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -367787,7 +368098,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      const Ref keyboardEvent = WTF::move(keyboardEventRefMoveIn);
      SetForScope userIsInteractingChange { m_userIsInteracting, true };
  
-@@ -5004,14 +5323,44 @@ void WebPage::touchEvent(Ref<WebTouchEvent>&& touchEventRef, CompletionHandler<v
+@@ -5004,14 +5387,44 @@ void WebPage::touchEvent(Ref<WebTouchEvent>&& touchEventRef, CompletionHandler<v
  #endif
  
  #if ENABLE(COORDINATED_TOUCH_EVENTS)
@@ -367837,7 +368148,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #endif
  
  void WebPage::cancelPointer(WebCore::PointerID pointerId, const WebCore::IntPoint& documentPoint)
-@@ -5148,6 +5497,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
+@@ -5148,6 +5561,9 @@ void WebPage::connectInspector(Inspector::FrontendChannel::ConnectionType connec
  void WebPage::disconnectInspector()
  {
      ensureInspectorTarget()->disconnect();
@@ -367847,7 +368158,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  }
  
  void WebPage::sendMessageToTargetBackend(const String& message)
-@@ -5353,6 +5705,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
+@@ -5353,6 +5769,11 @@ void WebPage::setActivityState(OptionSet<ActivityState> activityState, ActivityS
  
      ASSERT_WITH_MESSAGE(m_page, "setActivityState called on %" PRIu64 " but WebCore page was null", identifier().toUInt64());
      if (RefPtr page = m_page) {
@@ -367859,7 +368170,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
          SetForScope currentlyChangingActivityState { m_lastActivityStateChanges, changed };
          page->setActivityState(activityState);
      }
-@@ -5465,7 +5822,17 @@ void WebPage::setUserAgent(String&& userAgent)
+@@ -5465,7 +5886,17 @@ void WebPage::setUserAgent(String&& userAgent)
  
  void WebPage::setHasCustomUserAgent(bool hasCustomUserAgent)
  {
@@ -367877,7 +368188,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  }
  
  void WebPage::suspendActiveDOMObjectsAndAnimations()
-@@ -5478,6 +5845,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
+@@ -5478,6 +5909,21 @@ void WebPage::resumeActiveDOMObjectsAndAnimations()
      protect(corePage())->resumeActiveDOMObjectsAndAnimations();
  }
  
@@ -367899,7 +368210,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  void WebPage::suspend(CompletionHandler<void(bool)>&& completionHandler)
  {
      RefPtr page = m_page;
-@@ -5575,6 +5957,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
+@@ -5575,6 +6021,11 @@ void WebPage::runJavaScript(WebFrame* frame, RunJavaScriptParameters&& parameter
          completionHandler(makeUnexpected(ExceptionDetails { "Unable to execute JavaScript: Target frame could not be found in the page"_s, 0, 0, ExceptionDetails::Type::InvalidTargetFrame }));
          return;
      }
@@ -367911,7 +368222,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  
      RefPtr world = m_userContentController->worldForIdentifier(worldIdentifier);
      if (!world) {
-@@ -5886,6 +6273,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5886,6 +6337,17 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      settings.disableUnstableFeaturesForModernWebKit();
      Settings::disableGlobalUnstableFeaturesForModernWebKit();
      settings.disableFeaturesForLockdownMode();
@@ -367929,7 +368240,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  
      // Though these settings are still unstable, the web process must stay in sync with the UI process to avoid state mismatches.
      if (originalSiteIsolationEnabled)
-@@ -5893,7 +6291,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
+@@ -5893,7 +6355,9 @@ void WebPage::adjustSettingsForLockdownMode(Settings& settings, const WebPrefere
      if (originalUseUIProcessForBackForwardItemLoading)
          settings.setUseUIProcessForBackForwardItemLoading(true);
  
@@ -367940,7 +368251,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      if (settings.downloadableBinaryFontTrustedTypes() != DownloadableBinaryFontTrustedTypes::None) {
          auto downloadableBinaryFontTrustedTypes = DownloadableBinaryFontTrustedTypes::Restricted;
  #if HAVE(CTFONTMANAGER_CREATEMEMORYSAFEFONTDESCRIPTORFROMDATA)
-@@ -5922,7 +6322,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
+@@ -5922,7 +6386,7 @@ void WebPage::updateSettings(const WebPreferencesStore& store, Settings& setting
  {
      updateSettingsGenerated(store, settings);
  
@@ -367949,7 +368260,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      if (!settings.acceleratedCompositingEnabled()) {
          RELEASE_LOG(Layers, "updateSettings: acceleratedCompositingEnabled setting was false. WebKit cannot function in this mode; changing setting to true");
          settings.setAcceleratedCompositingEnabled(true);
-@@ -6160,15 +6560,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
+@@ -6160,15 +6624,25 @@ void WebPage::didUpdateRendering(OptionSet<DidUpdateRenderingFlags> flags)
  #endif
      }
  
@@ -367979,7 +368290,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  }
  
  bool WebPage::shouldTriggerRenderingUpdate(unsigned rescheduledRenderingUpdateCount) const
-@@ -6530,14 +6940,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
+@@ -6530,14 +7004,16 @@ NotificationPermissionRequestManager* WebPage::notificationPermissionRequestMana
  #if ENABLE(DRAG_SUPPORT)
  
  #if PLATFORM(GTK) || PLATFORM(WPE)
@@ -367999,7 +368310,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  
      DragData dragData(&selectionData, clientPosition, globalPosition, draggingSourceOperationMask, flags, anyDragDestinationAction(), m_identifier);
      switch (action) {
-@@ -6554,7 +6966,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
+@@ -6554,7 +7030,9 @@ void WebPage::performDragControllerAction(DragControllerAction action, const Int
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
  
      case DragControllerAction::PerformDragOperation: {
@@ -368010,7 +368321,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
          return completionHandler(std::nullopt, DragHandlingMethod::None, false, 0, { }, { }, std::nullopt);
      }
      }
-@@ -7090,6 +7504,14 @@ void WebPage::didChooseFilesForOpenPanel(const Vector<String>& files, const Vect
+@@ -7090,6 +7568,14 @@ void WebPage::didChooseFilesForOpenPanel(const Vector<String>& files, const Vect
          activeOpenPanelResultListener->didChooseFiles(files, replacementFiles);
  }
  
@@ -368025,7 +368336,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  void WebPage::didCancelForOpenPanel()
  {
      if (RefPtr activeOpenPanelResultListener = std::exchange(m_activeOpenPanelResultListener, nullptr))
-@@ -7116,6 +7538,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
+@@ -7116,6 +7602,40 @@ void WebPage::didReceiveGeolocationPermissionDecision(GeolocationIdentifier geol
  
  #if ENABLE(MEDIA_STREAM)
  
@@ -368066,7 +368377,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -7773,6 +8229,14 @@ static FloatSize computedPageAreaSize(PrintContext& printContext, const PrintInf
+@@ -7773,6 +8293,14 @@ static FloatSize computedPageAreaSize(PrintContext& printContext, const PrintInf
  
  void WebPage::beginPrinting(FrameIdentifier frameID, const PrintInfo& printInfo)
  {
@@ -368081,7 +368392,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      RELEASE_LOG(Printing, "Begin printing.");
  
      PrintContextAccessScope scope { *this };
-@@ -7815,7 +8279,23 @@ void WebPage::beginPrinting(FrameIdentifier frameID, const PrintInfo& printInfo)
+@@ -7815,7 +8343,23 @@ void WebPage::beginPrinting(FrameIdentifier frameID, const PrintInfo& printInfo)
          return;
      }
  
@@ -368105,7 +368416,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      if (pageSize != availablePaperSize && !beginLayout(pageSize)) {
          updatePrintingLayerTreeFreezeState();
          return;
-@@ -7910,8 +8390,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+@@ -7910,8 +8454,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
  {
  #if ENABLE(GPU_PROCESS)
      // Painting remote frames supported only for snapshot purposes.
@@ -368119,7 +368430,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      // A frame can be painted more than once, as one straddling a page break is when printing. Each
      // placeholder draws the frame where it was painted, under the clip it was painted with, so the
      // frame records once, covering every part that was painted, at the largest scale it was painted at.
-@@ -8458,6 +8942,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -8458,6 +9006,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -368133,7 +368444,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9551,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9615,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -368146,7 +368457,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9574,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9638,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -368160,7 +368471,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9644,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9708,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -368176,7 +368487,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9921,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9985,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -368185,7 +368496,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10191,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10255,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -368204,7 +368515,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966c8a107d2 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..afff443a1b80a528babba76b3b85bf672ed20d13 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -368242,7 +368553,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
  class CachedPage;
  class CaptureDevice;
  class DocumentLoader;
-@@ -990,6 +1002,100 @@ public:
+@@ -990,6 +1002,105 @@ public:
      bool suspendForProcessSwap();
  
      void sendSetWindowFrame(const WebCore::FloatRect&);
@@ -368304,6 +368615,11 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
 +    // answers whether it is frozen now and, when it could not be, why.
 +    void setSummitFrozen(bool, CompletionHandler<void(bool, String&&)>&&);
 +#endif
++#if USE(SUMMIT) && OS(ANDROID)
++    // Whether a finger that drags down from this point of the view pulls the
++    // page itself (summit#969).
++    void mayPullDownSummit(WebCore::IntPoint, CompletionHandler<void(bool)>&&);
++#endif
 +#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WPE))
 +    // Picture in Picture (WebPageHaiku.cpp; WebPagePictureInPictureSummitWPE.cpp
 +    // on Linux): the frames of a video, in any frame, go to the browser's
@@ -368343,7 +368659,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
  
      double textZoomFactor() const;
      void didSetTextZoomFactor(double);
-@@ -1200,6 +1306,10 @@ public:
+@@ -1200,6 +1311,10 @@ public:
  
      void disabledAdaptationsDidChange(const OptionSet<WebCore::DisabledAdaptations>&);
      void viewportPropertiesDidChange(const WebCore::ViewportArguments&);
@@ -368354,7 +368670,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      void executeEditCommandWithCallback(const String&, const String& argument, CompletionHandler<void()>&&);
      void selectAll();
  
-@@ -1560,7 +1670,7 @@ public:
+@@ -1560,7 +1675,7 @@ public:
      void restoreSelectionInFocusedEditableElement();
  
  #if ENABLE(DRAG_SUPPORT) && (PLATFORM(GTK) || PLATFORM(WPE))
@@ -368363,7 +368679,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
  #endif
  
  #if ENABLE(DRAG_SUPPORT) && !PLATFORM(GTK) && !PLATFORM(WPE)
-@@ -1596,6 +1706,9 @@ public:
+@@ -1596,6 +1711,9 @@ public:
  #endif
  
      void beginPrinting(WebCore::FrameIdentifier, const PrintInfo&);
@@ -368373,7 +368689,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      void beginPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, const PrintInfo& printInfo) { beginPrinting(frameID, printInfo); }
      void endPrinting(CompletionHandler<void()>&& = [] { });
      void endPrintingDuringDOMPrintOperation(CompletionHandler<void()>&& completionHandler) { endPrinting(WTF::move(completionHandler)); }
-@@ -1751,7 +1864,18 @@ public:
+@@ -1751,7 +1869,18 @@ public:
  #if ENABLE(IOS_TOUCH_EVENTS)
      std::expected<bool, WebCore::RemoteFrameGeometryTransformer> dispatchTouchEvent(WebCore::FrameIdentifier, const WebTouchEvent&);
  #elif ENABLE(COORDINATED_TOUCH_EVENTS)
@@ -368393,7 +368709,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
  #endif
  
      bool shouldUseCustomContentProviderForResponse(const WebCore::ResourceResponse&);
-@@ -1931,7 +2055,7 @@ public:
+@@ -1931,7 +2060,7 @@ public:
  #endif
  
      void themeColorChanged() { m_pendingThemeColorChange = true; }
@@ -368402,7 +368718,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2014,7 +2138,7 @@ public:
+@@ -2014,7 +2143,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -368411,7 +368727,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2595,7 +2719,7 @@ private:
+@@ -2595,7 +2724,7 @@ private:
  
      void setLastKnownMousePosition(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&, std::optional<WebCore::LastKnownMousePositionSource>&& = std::nullopt);
      void mousePointerDidDisappear();
@@ -368420,7 +368736,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      void dispatchFakeMouseMoveEventInFrame(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&);
  
      RefPtr<WebCore::SecurityOrigin> potentialTapSecurityOrigin(const WebCore::LocalFrame&) const;
-@@ -2683,6 +2807,13 @@ private:
+@@ -2683,6 +2812,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -368434,7 +368750,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2793,6 +2924,9 @@ private:
+@@ -2793,6 +2929,9 @@ private:
  #endif
  
      void didChooseFilesForOpenPanel(const Vector<String>& files, const Vector<String>& replacementFiles);
@@ -368444,7 +368760,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      void didCancelForOpenPanel();
  
  #if PLATFORM(IOS_FAMILY)
-@@ -2806,6 +2940,15 @@ private:
+@@ -2806,6 +2945,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -368460,7 +368776,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3119,6 +3262,10 @@ private:
+@@ -3119,6 +3267,10 @@ private:
      WTF::Function<void()> m_selectionChangedHandler;
  
      bool m_useFixedLayout { false };
@@ -368471,7 +368787,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
      bool m_isInRedo { false };
      bool m_isClosed { false };
      bool m_tabToLinks { false };
-@@ -3188,6 +3335,10 @@ private:
+@@ -3188,6 +3340,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -368482,7 +368798,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3415,31 @@ private:
+@@ -3264,8 +3420,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -368517,7 +368833,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966
  
      const UniqueRef<WebScreenOrientationManager> m_screenOrientationManager;
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
-index 519835784c5e7a430f8db02f176af9fbe34c6475..3a57be819e3fb54624c48b502864104994213a99 100644
+index 519835784c5e7a430f8db02f176af9fbe34c6475..57dcdc7de2a1cb35c930a747381326c2424d5456 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
 @@ -68,7 +68,7 @@ messages -> WebPage WantsAsyncDispatchMessage {
@@ -368616,7 +368932,7 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..3a57be819e3fb54624c48b5028641049
  #if PLATFORM(GTK)
      DrawPagesForPrinting(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error)
      DrawPagesForPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, struct WebKit::PrintInfo printInfo) -> (std::optional<WebCore::SharedMemory::Handle> data, WebCore::ResourceError error) AllowedWhenWaitingForSyncReplyDuringUnboundedIPC
-@@ -666,6 +716,12 @@ messages -> WebPage WantsAsyncDispatchMessage {
+@@ -666,6 +716,15 @@ messages -> WebPage WantsAsyncDispatchMessage {
      SetWritingSuggestion(String text, struct WebKit::EditingRange selectionRange)
      ConfirmCompositionAsync()
  #endif
@@ -368625,6 +368941,9 @@ index 519835784c5e7a430f8db02f176af9fbe34c6475..3a57be819e3fb54624c48b5028641049
 +#endif
 +#if USE(SUMMIT)
 +    SetSummitFrozen(bool frozen) -> (bool frozen, String blocker)
++#endif
++#if USE(SUMMIT) && OS(ANDROID)
++    MayPullDownSummit(WebCore::IntPoint point) -> (bool mayPull)
 +#endif
  #if PLATFORM(MAC)
      AttributedSubstringForCharacterRangeAsync(struct WebKit::EditingRange range) -> (struct WebCore::AttributedString string, struct WebKit::EditingRange range)
