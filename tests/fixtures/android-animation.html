@@ -1,0 +1,9 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Compositor wakeups</title>
+<style>
+@keyframes pulse { to { opacity: 0.2 } }
+div { margin: 30vh auto; background: blue; width: 44px; height: 44px; border-radius: 50%; }
+div:target { animation: pulse 1s infinite alternate }
+</style>
+<div id="animate"></div>
