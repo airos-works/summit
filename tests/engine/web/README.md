@@ -19,7 +19,8 @@ The runner opens a fresh view for each case in this directory.
   color field `#123456`. See `control-parts-click.html`.
 * For a real wheel, set the title to `WHEEL x y delta count`: that many notches
   40 ms apart, which scroll down. `SWIPE x y delta count` is the same as two
-  fingers on a touch pad that leave it at the end. See `wheel-in-frames.html`.
+  fingers on a touch pad that leave it at the end. See `wheel-in-frames.html`
+  and `swipes-in-a-row.html`.
 * For HTTP tests, name the page `name.http.html`. It runs at the root of a
   private loopback server inside the offline container. A request to
   `/echo-header` returns the bytes of the `X-Summit-Test` request header.

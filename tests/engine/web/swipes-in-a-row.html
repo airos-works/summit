@@ -1,0 +1,34 @@
+<!doctype html>
+<title>Testing quick swipes on a page that prevents them</title>
+<style>body { margin: 0; height: 9000px; }</style>
+<script>
+const swipes = 5;
+const moves = 2;
+const seen = [];
+addEventListener("wheel", event => {
+    seen.push(event.cancelable);
+    event.preventDefault();
+}, { passive: false });
+
+const pause = time => new Promise(resolve => setTimeout(resolve, time));
+
+onload = async () => {
+    await pause(200);
+    // The next swipe starts soon after the fingers left the touch pad. The
+    // number at the end only makes each title a new one.
+    for (let i = 0; i < swipes; ++i) {
+        document.title = `SWIPE 60 50 20 ${moves} ${i}`;
+        await pause(40 * (moves + 1) + 60);
+    }
+    for (let i = 0; i < 100 && seen.length < swipes * moves; ++i)
+        await pause(25);
+    await pause(400);
+    const free = seen.filter(cancelable => !cancelable).length;
+    if (seen.length < swipes * moves)
+        document.title = `FAIL ${seen.length} of ${swipes * moves} events came`;
+    else if (free || scrollY)
+        document.title = `FAIL ${free} of ${seen.length} events can't be canceled, scrolled by ${scrollY}`;
+    else
+        document.title = "PASS";
+};
+</script>
