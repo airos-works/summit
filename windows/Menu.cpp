@@ -69,11 +69,11 @@ bool PopupMenu::run(UINT choice)
     return true;
 }
 
-HBITMAP colorDot(COLORREF ink, bool ring, int side, bool ticked)
+HBITMAP colorDot(COLORREF ink, bool ring, int side, bool ticked, bool edged)
 {
-    static std::map<std::tuple<COLORREF, bool, int, bool>, HBITMAP> made;
+    static std::map<std::tuple<COLORREF, bool, int, bool, bool>, HBITMAP> made;
     if (side <= 0) return nullptr;
-    auto& bitmap = made[{ ink, ring, side, ticked }];
+    auto& bitmap = made[{ ink, ring, side, ticked, edged }];
     if (bitmap) return bitmap;
     BITMAPINFO info {};
     info.bmiHeader = { sizeof(BITMAPINFOHEADER), side, -side, 1, 32, BI_RGB };
@@ -93,7 +93,9 @@ HBITMAP colorDot(COLORREF ink, bool ring, int side, bool ticked)
             const double cover = std::clamp(outer + .5 - from, 0., 1.) * (inner > 0 ? std::clamp(from - inner + .5, 0., 1.) : 1);
             // A tick, dark on a light color.
             const double tick = ticked ? std::clamp(side * .07 + .5 - std::min(away(x + .5, y + .5, .27, .52, .43, .68), away(x + .5, y + .5, .43, .68, .73, .34)), 0., 1.) : 0;
-            const auto part = [&](int value) { return uint8_t((value + (tickInk - value) * tick) * cover); };
+            // A grey that shows on white and on black.
+            const double edge = edged ? std::clamp(from - outer + side / 16.0 + .5, 0., 1.) : 0;
+            const auto part = [&](int value) { return uint8_t((value + (tickInk - value) * tick + (134 - value) * edge) * cover); };
             out[0] = part(GetBValue(ink));
             out[1] = part(GetGValue(ink));
             out[2] = part(GetRValue(ink));

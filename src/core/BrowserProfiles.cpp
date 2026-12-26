@@ -24,7 +24,7 @@ const std::vector<ProfileColor>& ProfileColors()
     static const std::vector<ProfileColor> colors {
         {"blue", "Blue", 26, 115, 232}, {"red", "Red", 217, 48, 37}, {"green", "Green", 30, 142, 62},
         {"purple", "Purple", 161, 66, 244}, {"orange", "Orange", 250, 144, 62}, {"pink", "Pink", 208, 24, 132},
-        {"cyan", "Cyan", 0, 123, 131}, {"yellow", "Yellow", 249, 171, 0}, {"grey", "Grey", 95, 99, 104},
+        {"cyan", "Cyan", 0, 123, 131}, {"yellow", "Yellow", 249, 171, 0}, {"grey", "Gray", 95, 99, 104},
     };
     return colors;
 }

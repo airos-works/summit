@@ -47,7 +47,8 @@ private:
 // A disc of a color for a menu's item, a ring when it is one; side pixels.
 // Ticked for the one that is chosen: a menu shows a picture in place of its
 // own mark. Kept: nobody deletes it.
-HBITMAP colorDot(COLORREF, bool ring, int side, bool ticked = false);
+// edged: with a thin line around it, for colors as light or dark as what is behind.
+HBITMAP colorDot(COLORREF, bool ring, int side, bool ticked = false, bool edged = false);
 
 // A small dialog of labelled text fields, in the window's font and colours
 // (Dialogs for names and addresses). nullopt when cancelled. `shown` is the

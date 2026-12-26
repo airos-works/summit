@@ -43,7 +43,7 @@ namespace summit::kde {
 namespace {
 
 constexpr const char* kColors[] = { "blue", "turquoise", "green", "yellow", "orange", "red", "pink", "purple", "toolbar" };
-constexpr const char* kColorLabels[] = { "Blue", "Turquoise", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Grey" };
+constexpr const char* kColorLabels[] = { "Blue", "Turquoise", "Green", "Yellow", "Orange", "Red", "Pink", "Purple", "Gray" };
 constexpr const char* kIcons[] = { "fingerprint", "briefcase", "dollar", "cart", "circle", "gift", "vacation", "food", "fruit",
     "pet", "tree", "chill", "fence" };
 constexpr const char* kIconLabels[] = { "Fingerprint", "Briefcase", "Dollar", "Cart", "Circle", "Gift", "Vacation", "Food", "Fruit",

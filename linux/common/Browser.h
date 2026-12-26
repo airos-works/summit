@@ -865,7 +865,7 @@ struct TabGroupColor {
     unsigned rgb;
 };
 inline constexpr TabGroupColor kTabGroupColors[] = {
-    { "grey", "Grey", 0x5f6368 }, { "blue", "Blue", 0x1a73e8 }, { "red", "Red", 0xd93025 },
+    { "grey", "Gray", 0x5f6368 }, { "blue", "Blue", 0x1a73e8 }, { "red", "Red", 0xd93025 },
     { "yellow", "Yellow", 0xf9ab00 }, { "green", "Green", 0x1e8e3e }, { "pink", "Pink", 0xd01884 },
     { "purple", "Purple", 0xa142f4 }, { "cyan", "Cyan", 0x007b83 }, { "orange", "Orange", 0xfa903e },
 };

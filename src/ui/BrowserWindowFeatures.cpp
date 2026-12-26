@@ -2119,7 +2119,7 @@ struct GroupColor {
     rgb_color rgb;
 };
 constexpr GroupColor kGroupColors[] = {
-    {"grey", "Grey", {95, 99, 104, 255}}, {"blue", "Blue", {26, 115, 232, 255}}, {"red", "Red", {217, 48, 37, 255}},
+    {"grey", "Gray", {95, 99, 104, 255}}, {"blue", "Blue", {26, 115, 232, 255}}, {"red", "Red", {217, 48, 37, 255}},
     {"yellow", "Yellow", {249, 171, 0, 255}}, {"green", "Green", {30, 142, 62, 255}}, {"pink", "Pink", {208, 24, 132, 255}},
     {"purple", "Purple", {161, 66, 244, 255}}, {"cyan", "Cyan", {0, 123, 131, 255}}, {"orange", "Orange", {250, 144, 62, 255}},
 };

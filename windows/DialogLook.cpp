@@ -486,6 +486,7 @@ void followTheme(HWND dialog)
 
 namespace {
 constexpr wchar_t kEmpty[] = L"SummitEmpty";
+constexpr wchar_t kAccentStays[] = L"SummitAccentStays";
 constexpr UINT_PTR kButtons = 24, kEdge = 25;
 
 // Not the way out of a question: "Cancel" beside a button that deletes stays plain.
@@ -499,13 +500,16 @@ bool goesOn(HWND button)
 
 LRESULT CALLBACK buttonsProc(HWND dialog, UINT message, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
 {
-    if (message == WM_NCDESTROY) RemoveWindowSubclass(dialog, buttonsProc, kButtons);
+    if (message == WM_NCDESTROY) {
+        RemovePropW(dialog, kAccentStays);
+        RemoveWindowSubclass(dialog, buttonsProc, kButtons);
+    }
     if (message != WM_NOTIFY || reinterpret_cast<const NMHDR*>(l)->code != NM_CUSTOMDRAW) return DefSubclassProc(dialog, message, w, l);
     const auto& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(l);
     const auto button = draw.hdr.hwndFrom;
     wchar_t type[16] {};
     if (!GetClassNameW(button, type, 16) || _wcsicmp(type, L"Button") || draw.dwDrawStage != CDDS_PREPAINT
-        || (GetWindowLongW(button, GWL_STYLE) & BS_TYPEMASK) != BS_DEFPUSHBUTTON || !IsWindowEnabled(button) || appearance().highContrast || !goesOn(button))
+        || !(GetPropW(dialog, kAccentStays) ? GetDlgCtrlID(button) == IDOK : (GetWindowLongW(button, GWL_STYLE) & BS_TYPEMASK) == BS_DEFPUSHBUTTON) || !IsWindowEnabled(button) || appearance().highContrast || !goesOn(button))
         return DefSubclassProc(dialog, message, w, l);
     const UINT dpi = GetDpiForWindow(button);
     const auto px = [dpi](int n) { return MulDiv(n, dpi, 96); };
@@ -606,6 +610,8 @@ LRESULT CALLBACK edgeProc(HWND control, UINT message, WPARAM w, LPARAM l, UINT_P
 }
 
 void lookOfButtons(HWND dialog) { SetWindowSubclass(dialog, buttonsProc, kButtons, 0); }
+
+void keepAccent(HWND dialog) { SetPropW(dialog, kAccentStays, HANDLE(1)); }
 
 void lookOfControl(HWND control)
 {

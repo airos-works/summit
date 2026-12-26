@@ -25,7 +25,7 @@ namespace summit {
 
 namespace {
 const char* const kSpaceColors[][2] = {
-    {"grey", "Grey"}, {"blue", "Blue"}, {"red", "Red"}, {"yellow", "Yellow"}, {"green", "Green"},
+    {"grey", "Gray"}, {"blue", "Blue"}, {"red", "Red"}, {"yellow", "Yellow"}, {"green", "Green"},
     {"pink", "Pink"}, {"purple", "Purple"}, {"cyan", "Cyan"}, {"orange", "Orange"},
 };
 

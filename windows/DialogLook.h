@@ -33,6 +33,9 @@ void followTheme(HWND dialog);
 // accent colour, and lists and text boxes the same thin edge everywhere.
 void lookOfButtons(HWND dialog);
 void lookOfControl(HWND control);
+// The accent color stays on the OK button, also while another has the focus:
+// for buttons that show colors.
+void keepAccent(HWND dialog);
 // What a list says while nothing is in it. The text must stay: it isn't copied.
 void setEmptyText(HWND list, const wchar_t* text);
 // A sentence in such a dialog that says what is wrong: in red.

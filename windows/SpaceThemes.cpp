@@ -1,4 +1,5 @@
 #include "Browser.h"
+#include "DialogLook.h"
 #include "Menu.h"
 #include "PanelDialog.h"
 #include "SpaceThemes.h"
@@ -134,6 +135,7 @@ private:
         add(L"BUTTON", L"&No theme", WS_TABSTOP | BS_PUSHBUTTON | (themed ? 0 : WS_DISABLED), NoTheme);
         add(L"BUTTON", L"&Save", WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK);
         add(L"BUTTON", L"Cancel", WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL);
+        keepAccent(hwnd);
         show();
         return first;
     }
@@ -205,14 +207,17 @@ private:
     void show()
     {
         if (!item(Grain)) return;
-        static const wchar_t* const places[] = { L"&1", L"&2", L"&3" };
+        static const wchar_t* const places[] = { L" &1", L" &2", L" &3" };
         for (int i = 0; i < 3; ++i) {
             const bool used = size_t(i) < theme.colors.size();
             ShowWindow(item(First + i), used ? SW_SHOWNA : SW_HIDE);
             if (!used) continue;
             // The color by its name too, for whoever cannot see it.
-            SetWindowTextW(item(First + i), (std::wstring(places[i]) + L"  " + wide(FindGroupColor(NearestSpaceColor(theme.colors[size_t(i)])).label) + L"…").c_str());
-            SendMessageW(item(First + i), BM_SETIMAGE, IMAGE_BITMAP, reinterpret_cast<LPARAM>(colorDot(colorOf(theme.colors[size_t(i)]), false, px(16))));
+            const auto shown = colorOf(theme.colors[size_t(i)]);
+            const int least = std::min({ GetRValue(shown), GetGValue(shown), GetBValue(shown) }), most = std::max({ GetRValue(shown), GetGValue(shown), GetBValue(shown) });
+            const auto name = least > 235 ? std::wstring(L"White") : most < 20 ? std::wstring(L"Black") : wide(FindGroupColor(NearestSpaceColor(theme.colors[size_t(i)])).label);
+            SetWindowTextW(item(First + i), (std::wstring(places[i]) + L"  " + name + L"…").c_str());
+            SendMessageW(item(First + i), BM_SETIMAGE, IMAGE_BITMAP, reinterpret_cast<LPARAM>(colorDot(colorOf(theme.colors[size_t(i)]), false, px(16), false, true)));
         }
         EnableWindow(item(More), theme.colors.size() < kMaxThemeColors);
         EnableWindow(item(Fewer), theme.colors.size() > 1);
