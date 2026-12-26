@@ -1744,7 +1744,9 @@ Return opens a pin.
   line. That list makes widgets for 200 rows around its anchor;
   `followTabList()` moves the anchor while the sidebar scrolls.
 - KDE (`linux/kde/BrowserWindowPins.cpp`): a `QTreeWidget` of its full height
-  above the tab bar, which paints its rows as the tab bar does.
+  above the tab bar, which paints its rows as the tab bar does. A tab that is
+  dropped on them and can't be pinned goes back to its place
+  (`Window::takeBackTabDrag`).
 - Dragging: nothing moves before the drop. A line or a frame shows the place
   that `summit::PinDropAt` gives, a closed folder opens after a moment, and the
   sidebar scrolls while the pointer is held at its end.

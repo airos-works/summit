@@ -933,8 +933,15 @@ bool BrowserWindow::pinDropEvent(QObject* object, QEvent* event)
     if (!command) {
         if (!now)
             markPinDrop({}, {});
-        // Entering is accepted so that moves follow.
-        event->type() == QEvent::DragEnter ? drag->accept() : drag->ignore();
+        // Entering is accepted so that moves follow. A tab is accepted too,
+        // and goes back to its place: a refused drop would end as one outside
+        // the windows does, which opens a new window.
+        event->type() == QEvent::DragEnter || tab ? drag->accept() : drag->ignore();
+        if (now && tab)
+            QTimer::singleShot(0, this, [this, id = tab->id()] {
+                if (m_model)
+                    m_model->takeBackTabDrag(id);
+            });
         return true;
     }
     drag->accept();

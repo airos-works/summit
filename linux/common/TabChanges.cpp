@@ -254,6 +254,19 @@ void Window::undoTabs()
     }
 }
 
+void Window::takeBackTabDrag(uint64_t id)
+{
+    Tab* tab = find(id);
+    if (!tab)
+        return;
+    // Its moves are one change (move()), if nothing came after them.
+    if (fMovedKey == tab->fStripKey && fMoveSerial == fChangeSerial)
+        undoTabs();
+    fMovedKey = 0;
+    if ((tab = find(id)))
+        select(*tab);
+}
+
 void Window::redoTabs()
 {
     if (!fChanges.CanRedo() || fClosing)

@@ -1171,6 +1171,9 @@ public:
     void regroupMovedTab(Tab&);
     // The next move is a new drag's (#724).
     void beginTabDrag() { fMovedKey = 0; }
+    // The drag ended where the tab can't go: it is selected, back at the place
+    // and in the group it was dragged from.
+    void takeBackTabDrag(uint64_t id);
 
     // Compact Mode and Focus Mode (#686, WindowChrome.cpp), as air/OS's: the
     // window's chrome hides until the pointer rests at the window's edge.
