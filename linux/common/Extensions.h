@@ -11,6 +11,7 @@
 // through WindowDelegate (Browser.h).
 #pragma once
 #include "core/Address.h"
+#include "core/BlockingRules.h"
 
 #include "core/DownloadHistory.h"
 #include "core/ExtensionCatalog.h"
@@ -115,6 +116,9 @@ public:
     // start (#1072), after installing it, turning it on or an update (#1213).
     // inPrivate: only those private windows have.
     bool blockingRulesPending(bool inPrivate);
+    // Whether pages wait for them: only after a start, and for a limited time
+    // (summit::PagesWaitForRules). When that ends without rules, the log says so.
+    bool pagesWaitForRules(bool inPrivate);
     bool offForSafeMode() const { return fSafeModeOff; }
     void turnOnAfterSafeMode();
     // A synchronous request of the extension host (the browser's own
@@ -450,9 +454,18 @@ private:
     std::string fPermissionQuestion; // the engine's name for the open one
     std::function<void()> fClosePermissionQuestion;
     std::vector<std::string> fStartupQueue;
-    std::map<std::string, gint64> fRulesPending; // blockingRulesPending(): since when
-    guint fRulesSource = 0;
-    void expectRules(const std::string& identifier);
+    struct PendingRules {
+        gint64 since = 0;
+        gint64 loaded = 0; // when it had loaded; 0 while it loads at a start
+        int64_t waited = 0; // since then, in milliseconds, without the time in which the window was blocked
+        summit::RulesClock clock { 0 };
+        bool pagesWait = false; // expected since the start
+        bool kept = false; // a list from the last run was there then
+        gint64 lastTurn = 0; // when its time was over: what then waited for the main thread goes first
+    };
+    std::map<std::string, PendingRules> fRulesPending; // blockingRulesPending()
+    guint fRulesSource = 0, fRulesLastTurn = 0;
+    void expectRules(const std::string& identifier, bool atStart = false, bool kept = false);
     void checkPendingRules();
     void updateRulesNotice();
     int fStartupLoading = 0;

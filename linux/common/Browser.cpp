@@ -10173,21 +10173,23 @@ void Browser::removeAllSavedPermissions()
 // The lists of a new profile, or of one after an update, are put in place while
 // the first pages already load (#858). Such a page waits here with its decision
 // not yet made, and then goes through decide-policy as it would have. So does
-// every page while what the last run left over is cleared (#819), and for a
-// few seconds at most a page while an extension's blocking rules do not work
-// yet (#1072, #1213).
+// every page while what the last run left over is cleared (#819), and while an
+// extension that blocks loads after a start and brings its rules (#1072, #1213):
+// whenever the page comes, for the time summit::PagesWaitForRules says (#1314).
 bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* decision, PolicyHandler decide)
 {
-    constexpr int64_t kStart = 10000; // a first page later than this does not wait
-    const bool rules = !fListsWaitOver && !tab.isTor() && fExtensions && fExtensions->blockingRulesPending(tab.fPrivate);
-    if (!fHoldForClearing) {
-        if (fListsWaitOver)
-            return false;
-        if ((!rules && (!fProtections || !fProtections->pagesWaitForLists())) || (!fListsWaitSince && NowMs() - fStartedAt > kStart)) {
-            fListsWaitOver = fHeld.empty();
-            return false;
-        }
+    constexpr int64_t kStart = 10000; // a first page later than this does not wait for the lists
+    // Nothing of an extension runs in a Tor window.
+    const bool rules = !tab.isTor() && fExtensions && fExtensions->pagesWaitForRules(tab.fPrivate);
+    if (!fListsWaitOver && fHeld.empty() && ((!rules && (!fProtections || !fProtections->pagesWaitForLists()))
+        || (!fListsWaitSince && NowMs() - fStartedAt > kStart))) {
+        fListsWaitOver = true;
+        if (fProtections && fProtections->pagesWaitForLists() && !summit::ContentBlockerService::Shared().ListsReady())
+            std::fprintf(stderr, "Summit: content blocker: lists not ready %lld ms after the start; pages load without them\n", static_cast<long long>(NowMs() - fStartedAt));
     }
+    const bool lists = fHoldForClearing || (!fListsWaitOver && fProtections && fProtections->pagesWaitForLists());
+    if (!lists && !rules)
+        return false;
     auto* action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
     auto* frame = webkit_navigation_action_get_target_frame_info(action);
     const char* target = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
@@ -10205,8 +10207,7 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
     }
     // One page a tab: the navigation this one replaces is over.
     dropHeld(tab.fId);
-    fHeld.push_back({ tab.fId, view, WEBKIT_POLICY_DECISION(g_object_ref(decision)), decide });
-    fHeldForExtensions = fHeldForExtensions || rules;
+    fHeld.push_back({ tab.fId, view, WEBKIT_POLICY_DECISION(g_object_ref(decision)), decide, tab.fPrivate, lists, rules, NowMs() });
     if (!fListsWaitSince) {
         fListsWaitSince = NowMs();
         // The tracker hosts are looked for from now on too, and what waits for
@@ -10221,25 +10222,18 @@ bool Browser::holdForLists(Tab& tab, WebKitWebView* view, WebKitPolicyDecision* 
             if (browser.fHoldForClearing && waited < 10000)
                 return G_SOURCE_CONTINUE;
             browser.fHoldForClearing = false;
-            const bool ready = !browser.fProtections || !browser.fProtections->pagesWaitForLists()
-                || summit::ContentBlockerService::Shared().ListsReady();
-            const bool rules = browser.fHeldForExtensions && browser.fExtensions && browser.fExtensions->blockingRulesPending(false);
-            if ((!ready && waited < 2000) || (rules && waited < summit::kRulesWaitMs))
-                return G_SOURCE_CONTINUE;
-            // The service says ready on its own thread; the engine takes the
-            // lists on this one. So a turn later.
-            if (ready && !std::exchange(browser.fListsSeenReady, true))
-                return G_SOURCE_CONTINUE;
-            if (rules)
-                std::fprintf(stderr, "Summit: an extension's blocking rules are not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
-            if (!ready)
-                std::fprintf(stderr, "Summit: content blocker: lists not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
-            else if (waited >= 100)
-                std::fprintf(stderr, "Summit: content blocker: the first page waited %lld ms for the lists%s\n", static_cast<long long>(waited),
-                    browser.fHeldForExtensions ? " or an extension's rules" : "");
-            browser.fHeldTimer = 0;
-            browser.releaseHeld();
-            return G_SOURCE_REMOVE;
+            if (!browser.fListsWaitOver) {
+                const bool ready = !browser.fProtections || !browser.fProtections->pagesWaitForLists()
+                    || summit::ContentBlockerService::Shared().ListsReady();
+                // The service says ready on its own thread; the engine takes the
+                // lists on this one. So a turn later.
+                if (ready && !std::exchange(browser.fListsSeenReady, true))
+                    return G_SOURCE_CONTINUE;
+                browser.fListsWaitOver = ready || waited >= 2000;
+                if (!ready && browser.fListsWaitOver)
+                    std::fprintf(stderr, "Summit: content blocker: lists not ready after %lld ms; pages load without them\n", static_cast<long long>(waited));
+            }
+            return browser.releaseHeld() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
         }, nullptr);
     }
     return true;
@@ -10258,10 +10252,31 @@ void Browser::dropHeld(uint64_t tab)
     }
 }
 
-void Browser::releaseHeld()
+// The pages that wait for nothing any more, each by itself: one in a Tor window
+// does not wait for an extension.
+bool Browser::releaseHeld()
 {
-    fListsWaitOver = true;
-    for (auto& held : std::exchange(fHeld, { })) {
+    std::vector<HeldNavigation> ready;
+    for (size_t i = 0; i < fHeld.size();) {
+        auto& held = fHeld[i];
+        if ((held.lists && !fListsWaitOver) || (held.rules && fExtensions && fExtensions->pagesWaitForRules(held.isPrivate))) {
+            ++i;
+            continue;
+        }
+        ready.push_back(held);
+        fHeld.erase(fHeld.begin() + i);
+    }
+    // A decision can bring the next page that waits, with a timer of its own.
+    const bool more = !fHeld.empty();
+    if (!more)
+        fHeldTimer = 0;
+    int64_t longest = 0;
+    for (const auto& held : ready)
+        longest = std::max(longest, NowMs() - held.since);
+    if (longest >= 100)
+        std::fprintf(stderr, "Summit: content blocker: the first page waited %lld ms for the lists%s\n", static_cast<long long>(longest),
+            std::any_of(ready.begin(), ready.end(), [](const auto& held) { return held.rules; }) ? " or an extension's rules" : "");
+    for (auto& held : ready) {
         // Each looked up anew: a decision can close tabs.
         Tab* tab = nullptr;
         for (auto& window : fWindows)
@@ -10273,6 +10288,7 @@ void Browser::releaseHeld()
             webkit_policy_decision_use(held.decision);
         g_object_unref(held.decision);
     }
+    return more;
 }
 
 std::string Browser::shieldSite(const Tab& tab)

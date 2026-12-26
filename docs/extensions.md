@@ -588,6 +588,29 @@ container on GNOME and KDE (#398). Beyond air/OS's limits:
   `tabs.toggleReaderMode` opens an article in Reader view and returns to
   its source on the next call.
 
+### Pages wait for the extensions that block (#1072, #1314)
+
+After a start, a page of the web waits while an enabled extension with
+`declarativeNetRequest` rules is still loading, whenever the page comes. The
+extensions that block load first. Once such an extension has loaded, pages wait
+for its rules:
+
+- up to ten seconds when the profile has a compiled list from the last run
+- up to four seconds when it has none
+- 30 seconds at most in all, from when the extensions begin to load
+
+Time in which Summit's window is blocked, as in a start with very many tabs,
+doesn't count towards the four or ten seconds. When the time is over, the page
+loads without the rules, the window says "Blocking by ... starts in a moment",
+and a line goes to the log. While it waits, the tab shows that it is loading, and
+Stop works. Nothing waits without such an extension, in a Tor window, or in a
+private window the extension isn't allowed in. The rule is
+`summit::PagesWaitForRules` in `src/core/BlockingRules.h`, for every platform.
+
+For now the engine doesn't say whether a kept list still fits. After an update
+that makes it useless, pages can wait the full ten seconds once although the
+rules are being compiled anew, which can take minutes.
+
 ## Android
 
 The Android `desktopCapture` picker requests the screen when the extension

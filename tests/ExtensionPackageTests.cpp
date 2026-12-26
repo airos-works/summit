@@ -194,6 +194,17 @@ int main(int argc, char** argv)
     {
         check(MayHaveBlockingRules({ "tabs", "declarativeNetRequest" }) && MayHaveBlockingRules({ "declarativeNetRequestWithHostAccess" }), "may have blocking rules");
         check(!MayHaveBlockingRules({ }) && !MayHaveBlockingRules({ "tabs", "declarativeNetRequestFeedback", "webRequest" }), "has none");
+        check(PagesWaitForRules({ 0, { }, false, { } }) && PagesWaitForRules({ 29999, { }, false, { } }), "pages wait while the extension loads");
+        check(!PagesWaitForRules({ 30000, { }, false, { } }), "an extension that never loads keeps no page back for good");
+        check(PagesWaitForRules({ 25000, 3999, false, { } }) && !PagesWaitForRules({ 25000, 4000, false, { } }), "the time for the rules counts from the end of loading");
+        check(PagesWaitForRules({ 15000, 9999, false, false }) && !PagesWaitForRules({ 15000, 10000, false, false }), "a kept list has longer");
+        check(!PagesWaitForRules({ 30000, 1, false, false }), "the limit from the start holds for a kept list too");
+        check(!PagesWaitForRules({ 100, 0, false, true }) && !PagesWaitForRules({ 100, { }, false, true }), "no page waits for a list being compiled");
+        check(PagesWaitForRules({ 15000, { }, false, false }), "one that loads is not known to have a kept list");
+        check(!PagesWaitForRules({ 100, 0, true, { } }) && !PagesWaitForRules({ 100, { }, true, false }), "nor for rules that work");
+        RulesClock clock(1000);
+        check(clock.Look(1005) == 5 && clock.Look(1505) == 505, "time in which the application looks counts in full");
+        check(clock.Look(9000) == 1005 && clock.Look(9100) == 1105, "time in which it was blocked does not");
         check(BlockingSoonText({ }).empty(), "nothing to say");
         check(BlockingSoonText({ "Block" }) == "Blocking by Block starts in a moment.", "one extension's rules");
         check(BlockingSoonText({ "Block", "Other" }) == "Blocking by 2 extensions starts in a moment.", "several extensions' rules");

@@ -3059,22 +3059,25 @@ private:
     std::unique_ptr<Downloads> fDownloads;
     std::unique_ptr<Protections> fProtections;
     // The first pages after the start wait until the content blocker's lists
-    // are in use (#858), for two seconds at most; later ones never do.
+    // are in use (#858), for two seconds at most; later ones never do. Pages
+    // also wait for the extensions that block to load (#1072, #1314).
     using PolicyHandler = gboolean (*)(WebKitWebView*, WebKitPolicyDecision*, WebKitPolicyDecisionType, Tab*);
     struct HeldNavigation {
         uint64_t tab;
         WebKitWebView* view; // only compared
         WebKitPolicyDecision* decision;
         PolicyHandler decide;
+        bool isPrivate;
+        bool lists, rules; // what it waits for
+        int64_t since;
     };
     bool holdForLists(Tab&, WebKitWebView*, WebKitPolicyDecision*, PolicyHandler);
     void dropHeld(uint64_t tab);
-    void releaseHeld();
+    bool releaseHeld(); // whether pages still wait
     std::vector<HeldNavigation> fHeld;
     unsigned fHeldTimer = 0;
     int64_t fListsWaitSince = 0, fStartedAt = 0;
     bool fListsWaitOver = false, fListsSeenReady = false;
-    bool fHeldForExtensions = false; // a held page waits for an extension's rules too (#1072)
     std::unique_ptr<Passwords> fPasswords;
     std::unique_ptr<Passkeys> fPasskeys;
     std::unique_ptr<Vpn> fVpn;

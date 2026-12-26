@@ -381,6 +381,8 @@ Extensions::~Extensions()
         g_source_remove(fUpdateSource);
     if (fRulesSource)
         g_source_remove(fRulesSource);
+    if (fRulesLastTurn)
+        g_source_remove(fRulesLastTurn);
     if (fBus) {
         for (guint id : fBusSignals)
             g_dbus_connection_signal_unsubscribe(fBus, id);
@@ -405,14 +407,20 @@ static bool HasKeptRules(const fs::path& storage)
 
 void Extensions::checkPendingRules()
 {
-    std::erase_if(fRulesPending, [&](const auto& rules) {
+    const gint64 now = g_get_monotonic_time();
+    std::erase_if(fRulesPending, [&](auto& rules) {
         auto* extension = findInstalled(rules.first);
         // Gone, turned off or not loadable.
         if (!extension || !extension->entry.enabled || !extension->error.empty())
             return true;
+        if (rules.second.loaded)
+            rules.second.waited = rules.second.clock.Look(now / 1000);
         const json answer = call({ { "op", "rulesInForce" }, { "extension", rules.first } });
         // An older engine does not know the question.
-        return answer.value("rulesInForce", false) || answer.contains("error");
+        const bool work = answer.value("rulesInForce", false) || answer.contains("error");
+        if (work && rules.second.loaded && now - rules.second.loaded >= 1000000)
+            std::fprintf(stderr, "Summit: an extension's blocking rules work %lld ms after it loaded\n", static_cast<long long>((now - rules.second.loaded) / 1000));
+        return work;
     });
 }
 
@@ -424,11 +432,64 @@ bool Extensions::blockingRulesPending(bool inPrivate)
     });
 }
 
+bool Extensions::pagesWaitForRules(bool inPrivate)
+{
+    checkPendingRules();
+    bool wait = false;
+    const gint64 now = g_get_monotonic_time();
+    for (auto& [identifier, rules] : fRulesPending) {
+        if (!rules.pagesWait)
+            continue;
+        summit::RulesProgress progress { (now - rules.since) / 1000 };
+        if (rules.loaded)
+            progress.sinceLoadedMs = rules.waited;
+        // TEMPORARY (#1314), until the engine says "compiling" (#1072): a list from
+        // the last run nearly always still fits. After an update that makes it
+        // useless, pages wait ten seconds for nothing, with the notice.
+        if (rules.kept)
+            progress.compiling = false;
+        if (summit::PagesWaitForRules(progress)) {
+            wait = wait || !inPrivate || findInstalled(identifier)->entry.allowPrivateBrowsing;
+            continue;
+        }
+        // Its rules may work already, with the news still behind other work: that
+        // is done first, for a second at most, and then the engine asked again.
+        if (!rules.lastTurn) {
+            rules.lastTurn = now;
+            if (!fRulesLastTurn)
+                fRulesLastTurn = g_idle_add_full(G_PRIORITY_LOW, [](gpointer data) -> gboolean {
+                    static_cast<Extensions*>(data)->fRulesLastTurn = 0;
+                    return G_SOURCE_REMOVE;
+                }, this, nullptr);
+        }
+        if (fRulesLastTurn && now - rules.lastTurn < 1000000) {
+            wait = wait || !inPrivate || findInstalled(identifier)->entry.allowPrivateBrowsing;
+            continue;
+        }
+        rules.pagesWait = false;
+        if (rules.loaded)
+            std::fprintf(stderr, "Summit: an extension's blocking rules are not ready %lld ms after it loaded; pages load without them\n", static_cast<long long>((now - rules.loaded) / 1000));
+        else
+            std::fprintf(stderr, "Summit: an extension's blocking rules are not ready, it has not loaded in %lld ms; pages load without them\n", static_cast<long long>(progress.sinceStartMs));
+    }
+    return wait;
+}
+
 // The windows say so as long as an extension that blocks does not block yet:
 // without a list from the last run, compiling one can take minutes (#1213).
-void Extensions::expectRules(const std::string& identifier)
+void Extensions::expectRules(const std::string& identifier, bool atStart, bool kept)
 {
-    fRulesPending.emplace(identifier, g_get_monotonic_time());
+    const gint64 now = g_get_monotonic_time();
+    auto& rules = fRulesPending.try_emplace(identifier).first->second;
+    if (!rules.since) {
+        rules.since = now;
+        rules.pagesWait = atStart;
+        rules.kept = kept;
+    }
+    if (!atStart && !rules.loaded) {
+        rules.loaded = now;
+        rules.clock = summit::RulesClock(now / 1000);
+    }
     if (!fRulesSource) {
         fRulesSource = g_timeout_add(500, [](gpointer data) -> gboolean {
             auto& self = *static_cast<Extensions*>(data);
@@ -445,9 +506,9 @@ void Extensions::expectRules(const std::string& identifier)
 void Extensions::updateRulesNotice()
 {
     std::vector<std::string> all, inPrivate;
-    for (const auto& [identifier, since] : fRulesPending) {
+    for (const auto& [identifier, rules] : fRulesPending) {
         auto* extension = findInstalled(identifier);
-        if (!extension || g_get_monotonic_time() - since < summit::kBlockingNoticeAfterMs * 1000)
+        if (!extension || g_get_monotonic_time() - rules.since < summit::kBlockingNoticeAfterMs * 1000)
             continue;
         all.push_back(extension->name);
         if (extension->entry.allowPrivateBrowsing)
@@ -553,13 +614,16 @@ void Extensions::start(WebKitNetworkSession* session, const fs::path& storage, c
         else if (extension.entry.enabled) {
             fStartupQueue.push_back(extension.identifier);
             // Installed before Summit noted permissions: by the list of the last run.
-            if (summit::MayHaveBlockingRules(extension.entry.permissions) || HasKeptRules(storage / extension.identifier))
-                expectRules(extension.identifier);
+            const bool kept = HasKeptRules(storage / extension.identifier);
+            if (kept || summit::MayHaveBlockingRules(extension.entry.permissions))
+                expectRules(extension.identifier, true, kept);
         } else
             extension.error = "Turned off";
     }
     if (fSafeModeOff)
         g_message("Summit: Safe Mode: extensions are not loaded");
+    // Those that block first: pages wait for them.
+    std::stable_partition(fStartupQueue.begin(), fStartupQueue.end(), [&](const auto& identifier) { return fRulesPending.contains(identifier); });
     loadNextAtStartup();
     // Tests: SUMMIT_TEST_INSTALL names a package (.zip, .crx, .xpi) added at
     // startup without the approval dialog (SUMMIT_TEST_INSTALL_PRIVATE=1: and
@@ -1263,8 +1327,8 @@ void Extensions::loadInstalled(const std::string& identifier, std::function<void
                 extension->sidebarTitle = Text(reply, "sidebar_title");
                 extension->startupURL = startupURL;
                 if (extension->loaded) rememberActionArea(identifier, area);
-                // Turned on again; a start expects them earlier.
-                if (extension->loaded && summit::MayHaveBlockingRules(extension->entry.permissions))
+                // Turned on again; a start expects them earlier, and counts from now on.
+                if (extension->loaded && (fRulesPending.contains(identifier) || summit::MayHaveBlockingRules(extension->entry.permissions)))
                     expectRules(identifier);
                 // A restored session's pages of this extension were made
                 // before it loaded, as web pages: made again as its pages
