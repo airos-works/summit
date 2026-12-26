@@ -17,6 +17,9 @@ The runner opens a fresh view for each case in this directory.
   part under the pointer, such as the button inside a file field. The runner
   answers the panels this opens: a file field gets the test's own file and a
   color field `#123456`. See `control-parts-click.html`.
+* For a real wheel, set the title to `WHEEL x y delta count`: that many notches
+  40 ms apart, which scroll down. `SWIPE x y delta count` is the same as two
+  fingers on a touch pad that leave it at the end. See `wheel-in-frames.html`.
 * For HTTP tests, name the page `name.http.html`. It runs at the root of a
   private loopback server inside the offline container. A request to
   `/echo-header` returns the bytes of the `X-Summit-Test` request header.

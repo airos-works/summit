@@ -55,13 +55,51 @@ struct Page {
         }
     }
 
+    // "WHEEL x y delta count" as title: that many notches of a mouse wheel,
+    // 40 ms apart. "SWIPE" with the same numbers: two fingers on a touch pad,
+    // that leave it at the end. Both scroll down.
+    struct Scroll {
+        WebKitWebView* view;
+        bool swipe;
+        double x, y, delta;
+        int left;
+
+        static gboolean Next(gpointer data)
+        {
+            auto& scroll = *static_cast<Scroll*>(data);
+            auto* target = webkit_web_view_get_wpe_view(scroll.view);
+            const bool stop = !scroll.left;
+            auto* event = wpe_event_scroll_new(target, scroll.swipe ? WPE_INPUT_SOURCE_TOUCHPAD : WPE_INPUT_SOURCE_MOUSE,
+                g_get_monotonic_time() / 1000, WPEModifiers(0), 0, stop ? 0 : -scroll.delta, scroll.swipe, stop,
+                scroll.x, scroll.y);
+            wpe_view_event(target, event);
+            wpe_event_unref(event);
+            return scroll.left-- > (scroll.swipe ? 0 : 1);
+        }
+
+        static void Free(gpointer data)
+        {
+            g_object_unref(static_cast<Scroll*>(data)->view);
+            delete static_cast<Scroll*>(data);
+        }
+    };
+
     // "CLICK x y" as title: a mouse click at that point of the page, which a
     // script's click() isn't: it lands on the inner part of a control.
     static void Titled(WebKitWebView* view, GParamSpec*, gpointer)
     {
         const char* title = webkit_web_view_get_title(view);
-        double x, y;
-        if (!title || std::sscanf(title, "CLICK %lf %lf", &x, &y) != 2)
+        double x, y, delta;
+        int count;
+        if (!title)
+            return;
+        const bool swipe = g_str_has_prefix(title, "SWIPE ");
+        if (std::sscanf(title, swipe ? "SWIPE %lf %lf %lf %d" : "WHEEL %lf %lf %lf %d", &x, &y, &delta, &count) == 4 && count > 0) {
+            g_timeout_add_full(G_PRIORITY_DEFAULT, 40, Scroll::Next,
+                new Scroll { WEBKIT_WEB_VIEW(g_object_ref(view)), swipe, x, y, delta, count }, Scroll::Free);
+            return;
+        }
+        if (std::sscanf(title, "CLICK %lf %lf", &x, &y) != 2)
             return;
         auto* target = webkit_web_view_get_wpe_view(view);
         const guint32 time = g_get_monotonic_time() / 1000;
