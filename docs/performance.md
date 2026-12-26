@@ -29,8 +29,39 @@ process can load its own shader compiler. In a six-tab experiment on
 driver 580.196.07, sharing compiled programs reduced total PSS from 999
 to 798 MiB. That experiment ran without the browser sandbox in an offline
 container. A writable cache shared between sites would let one page supply
-code to another, so the sandbox keeps it disabled. The effect on the
-original 20-tab NVIDIA result still needs a separate measurement.
+code to another, so the sandbox keeps it disabled.
+
+### NVIDIA with the sandbox enabled
+
+On a Tesla P4 with driver 580.196.07, the newer GNOME package used
+103 MiB less with 20 tabs. Moving the window to another workspace for
+ten minutes made little difference with either build.
+
+| Total PSS in MiB | 22 December, 0051 | 26 December, 0652 |
+| --- | ---: | ---: |
+| One tab | 478.6 | 463.8 |
+| 20 loaded tabs | 2,953.9 | 2,851.0 |
+| Same tabs after ten minutes out of view | 2,957.5 | 2,851.5 |
+| Of that, all web processes | 2,674.5 | 2,581.9 |
+
+In the last row the newer build had 20 loaded pages and a spare process
+of 13.9 MiB. The loaded pages averaged 128 MiB each. In a separate
+reading of `/proc/PID/smaps` near the end of the wait, each page averaged
+79 MiB in anonymous mappings, 23 MiB in NVIDIA mappings, 11 MiB in other
+libraries, 9 MiB in WebKit, 4 MiB in the named heap and 2 MiB elsewhere.
+The anonymous mappings include allocations by the driver and the engine.
+These readings cannot separate the shader compiler, JavaScript heap and
+caches within them. At about 21 MiB per page in the original Ardia run,
+the per-page difference alone accounts for roughly 2 GiB across 20 tabs.
+Ardia was measured on a different day.
+
+To repeat, run the `background` test in
+[desktop-compare](../tools/bench/desktop-compare/run.py) with GNOME,
+the fixed local articles, the NVIDIA driver and a 1280 × 800 display.
+These are single runs of the two packaged engines (42744598 and db4d27b6)
+in parallel on a busy host, with eight separate logical CPUs each and one
+shared card. Several changes went into the newer package. This comparison
+does not isolate any one of them.
 
 ## 26 December 2026 — The content blocker's selector table (#761)
 
