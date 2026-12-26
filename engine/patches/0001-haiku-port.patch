@@ -55158,7 +55158,7 @@ index e8e8b2d1a12dd02c111dbf82736c911152f69cff..9f9e7c6b5450f37f47c84b79f077a6a1
      virtual bool performTwoStepDrop(DocumentFragment&, const SimpleRange& destination, bool isMove) = 0;
  
 diff --git a/Source/WebCore/page/EventHandler.cpp b/Source/WebCore/page/EventHandler.cpp
-index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e3e5b4ecb 100644
+index 1a305af38e2b830dc577d8b5a0fb083230643a12..b5af4d814862213776b25750ce84fbc6f71058bb 100644
 --- a/Source/WebCore/page/EventHandler.cpp
 +++ b/Source/WebCore/page/EventHandler.cpp
 @@ -67,6 +67,9 @@
@@ -55477,7 +55477,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
  HandleUserInputEventResult EventHandler::handleWheelEventInternal(const PlatformWheelEvent& event, OptionSet<WheelEventProcessingSteps> processingSteps, OptionSet<EventHandling>& handling)
  {
      Ref frame = m_frame.get();
-@@ -3849,9 +3974,34 @@ HandleUserInputEventResult EventHandler::handleWheelEventInternal(const Platform
+@@ -3849,9 +3974,37 @@ HandleUserInputEventResult EventHandler::handleWheelEventInternal(const Platform
      if (element) {
          if (isOverWidget) {
              if (RefPtr remoteSubframe = dynamicDowncast<RemoteFrame>(subframeForTargetNode(protect(result.targetNode()).get()))) {
@@ -55500,19 +55500,22 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
 +                // passWheelEventToWidget() does not say that the event is for a
 +                // remote frame inside the subframe.
 +                if (RefPtr subframeView = dynamicDowncast<LocalFrameView>(*widget)) {
-+                    auto [subframeResult, _] = protect(subframeView->frame())->eventHandler().handleWheelEvent(event, processingSteps);
++                    auto [subframeResult, subframeHandling] = protect(subframeView->frame())->eventHandler().handleWheelEvent(event, processingSteps);
 +                    if (auto wheelEventDataForRemoteFrame = subframeResult.remoteUserInputEventData()) {
 +                        m_isHandlingWheelEvent = false;
 +                        return *wheelEventDataForRemoteFrame;
 +                    }
-+                    if (subframeResult.wasHandled())
++                    if (subframeResult.wasHandled()) {
++                        // A subframe that cancels the event keeps the rest of the wheel burst from scrolling (#1296).
++                        handling.add(subframeHandling);
 +                        return completeWidgetWheelEvent(event, widget, scrollableArea);
++                    }
 +                } else
 +#endif
                  if (passWheelEventToWidget(event, *widget, processingSteps))
                      return completeWidgetWheelEvent(event, widget, scrollableArea);
              }
-@@ -4150,6 +4300,22 @@ bool EventHandler::sendContextMenuEvent(const PlatformMouseEvent& event)
+@@ -4150,6 +4303,22 @@ bool EventHandler::sendContextMenuEvent(const PlatformMouseEvent& event)
          selectClosestContextualWordOrLinkFromHitTestResult(mouseEvent.hitTestResult(), shouldAppendTrailingWhitespace(mouseEvent, frame));
      }
  
@@ -55535,7 +55538,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
      auto swallowEvent = !dispatchMouseEvent(eventNames().contextmenuEvent, protect(mouseEvent.targetNode()).get(), 0, event, FireMouseOverOut::No);
  
      return swallowEvent;
-@@ -4323,6 +4489,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
+@@ -4323,6 +4492,9 @@ void EventHandler::fakeMouseMoveEventTimerFired()
  
      auto modifiers = PlatformKeyboardEvent::currentStateOfModifierKeys();
      PlatformMouseEvent fakeMouseMoveEvent(*m_lastKnownMousePosition, m_lastKnownMouseGlobalPosition, std::unexpected { MouseButtonState::None }, PlatformEvent::Type::MouseMoved, 0, modifiers, MonotonicTime::now(), 0, SyntheticClickType::NoTap, MouseEventInputSource::Default);
@@ -55545,7 +55548,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
      auto result = mouseMoved(fakeMouseMoveEvent);
      if (auto remoteUserInputEventData = result.remoteUserInputEventData()) {
          if (RefPtr page = frame->page())
-@@ -4503,14 +4672,11 @@ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent
+@@ -4503,14 +4675,11 @@ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent
          capsLockStateMayHaveChanged();
  
  #if ENABLE(PAN_SCROLLING)
@@ -55563,7 +55566,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
  
          // If we were in panscroll mode, we swallow the key event
          return true;
-@@ -4526,7 +4692,15 @@ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent
+@@ -4526,7 +4695,15 @@ bool EventHandler::internalKeyEvent(const PlatformKeyboardEvent& initialKeyEvent
      UserGestureType gestureType = userGestureTypeForPlatformEvent(initialKeyEvent);
  
      auto canRequestDOMPaste = protect(frame->document())->quirks().needsDisableDOMPasteAccessQuirk() ? CanRequestDOMPaste::No : CanRequestDOMPaste::Yes;
@@ -55579,7 +55582,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
      UserTypingGestureIndicator typingGestureIndicator(frame);
  
      // FIXME (bug 68185): this call should be made at another abstraction layer
-@@ -5297,7 +5471,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
+@@ -5297,7 +5474,9 @@ bool EventHandler::defaultKeyboardScrollEventHandler(KeyboardEvent& event, Scrol
  
  void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  {
@@ -55590,7 +55593,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5313,7 +5489,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
+@@ -5313,7 +5492,9 @@ void EventHandler::defaultPageUpDownEventHandler(KeyboardEvent& event)
  
  void EventHandler::defaultHomeEndEventHandler(KeyboardEvent& event)
  {
@@ -55601,7 +55604,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
      ASSERT(event.type() == eventNames().keydownEvent);
  
      if (event.ctrlKey() || event.metaKey() || event.altKey() || event.shiftKey())
-@@ -5707,6 +5885,23 @@ static HitTestResult hitTestResultInFrame(LocalFrame* frame, const LayoutPoint&
+@@ -5707,6 +5888,23 @@ static HitTestResult hitTestResultInFrame(LocalFrame* frame, const LayoutPoint&
      return result;
  }
  
@@ -55625,7 +55628,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
  std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEvent(const PlatformTouchEvent& event)
  {
      Ref frame = m_frame.get();
-@@ -5750,6 +5945,15 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5750,6 +5948,15 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
              page->pointerCaptureController().resetCompatibilityMouseEventSuppressionForPrimaryTouch();
      }
  
@@ -55641,7 +55644,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
      bool swallowedEvent = false;
  
      for (unsigned index = 0; index < points.size(); index++) {
-@@ -5803,8 +6007,26 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5803,8 +6010,26 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
                  continue;
  
              RefPtr element = result.targetElement();
@@ -55668,7 +55671,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
              if (element && InspectorInstrumentation::handleTouchEvent(*element))
                  return true;
  
-@@ -5819,8 +6041,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5819,8 +6044,13 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
                      targetEventHandler->m_touchPressElementWasRemoved = false;
                  }
              }
@@ -55682,7 +55685,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
              m_originatingTouchPointTargets.set(touchPointTargetKey, element);
              touchTarget = element;
          } else if (pointState == PlatformTouchPoint::TouchReleased || pointState == PlatformTouchPoint::TouchCancelled) {
-@@ -5842,8 +6069,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5842,8 +6072,19 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          if (!touchTargetNode)
              continue;
          Ref document = touchTargetNode->document();
@@ -55702,7 +55705,7 @@ index 1a305af38e2b830dc577d8b5a0fb083230643a12..0ad7ee3b1fa94a499b4c38b3ec47258e
          RefPtr targetFrame = document->frame();
          if (!targetFrame)
              continue;
-@@ -5869,6 +6107,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
+@@ -5869,6 +6110,10 @@ std::expected<bool, RemoteFrameGeometryTransformer> EventHandler::handleTouchEve
          page->pointerCaptureController().dispatchEventForTouchAtIndex(
              *pointerTarget, event, index, !index, *document->windowProxy(), { 0, 0 });
  #endif
