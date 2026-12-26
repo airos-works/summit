@@ -375,6 +375,25 @@ processes launched later). The network process applies it per request
   can still pass its other checks. The browser update replaces the roots
   and dates together.
 
+  **Locally installed authorities** (#1058). On air/OS and Haiku,
+  the system bundle is `/boot/system/data/ssl/CARootCertificates.pem`.
+  Adding an authority there alone does not make Summit pages trust it.
+  `CertificateSettings()` in `src/main.cpp` supplies Summit's own
+  `tls-roots.pem` to the network process, which sets curl's CA file in
+  `CurlCertificateTransparencyHaiku::setLogListFile`. The
+  `WEBKIT_TLS_CAFILE_PEM` test override replaces that file for the process.
+  GNOME and KDE have a separate [opt-in setting](linux.md#privacy)
+  for local authorities. Tor windows on Linux always use the bundled roots.
+
+  On Windows, Summit requests [curl's native CA support](https://curl.se/libcurl/c/CURLOPT_SSL_OPTIONS.html).
+  Windows exposes the **Trusted Root Certification Authorities** store
+  for the current user and [inherits machine roots](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/local-machine-and-current-user-certificate-stores).
+  A locally trusted root can therefore authenticate a page without a
+  separate Summit switch. `engine/windows/platform/WindowsTrust.cpp` also
+  checks the user's `ROOT` store when Windows completes a missing chain.
+  OpenSSL still verifies the chain and curl checks the host name. The
+  [single-certificate exception](windows.md#address-field) is a separate decision.
+
   The [signed list updater](updates.md#signed-runtime-lists-526) checks
   Chromium's CRLSet every six hours, including when site warnings are off.
   No visit triggers a download. Until the first successful download there is
