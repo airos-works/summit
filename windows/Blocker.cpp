@@ -231,36 +231,33 @@ void Application::startBlockerService()
 }
 
 // Whether a page has to wait for the blocking rules of extensions (#1072,
-// #1213): the first page of the web, in a tab that extensions run in.
+// #1213, #1314): every page of the web, in a tab that extensions run in.
+// Private and Tor windows and private visits are not among them: extensions
+// never run there on Windows, and there is no permission for it.
 bool Application::waitsForRules(WKPageRef page, WKNavigationActionRef action)
 {
-    if (!extensions || (rulesSince && !rulesPending())) return false;
+    if (!rulesPending(false)) return false;
     const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKNavigationActionCopyRequest(action)).get())).get());
     if (!url.starts_with("https://") && !url.starts_with("http://")) return false;
     for (const auto& window : windows)
         for (const auto& tab : window->tabs)
-            if (tab->page == page && !tab->apart()) {
-                const bool pending = extensions->blockingRulesPending();
-                // Only the first page waits, not one after an installation.
-                if (!rulesSince) rulesSince = pending ? GetTickCount64() : 1;
-                return pending;
-            }
+            if (tab->page == page && !tab->apart()) return true;
     return false;
 }
 
-bool Application::rulesPending() const
+bool Application::rulesPending(bool inTimer) const
 {
-    return extensions && rulesSince && GetTickCount64() - rulesSince < ULONGLONG(kRulesWaitMs) && extensions->blockingRulesPending();
+    return extensions && extensions->pagesWaitForRules(inTimer);
 }
 
 bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, WKFramePolicyListenerRef listener)
 {
     noteNavigation();
     // Summit's own pages wait for no rules, unless their tab waits already.
-    const bool waits = waitsForRules(page, action) || (rulesPending() && std::ranges::any_of(held, [&](const auto& one) { return one.page == page; }));
+    const bool waits = waitsForRules(page, action) || (rulesPending(false) && std::ranges::any_of(held, [&](const auto& one) { return one.page == page; }));
     if (!waits && !clearing && blockerStarted && ContentBlockerService::Shared().ListsReady()) {
         // The ones before it first, in order.
-        if (!rulesPending()) releaseNavigations();
+        if (!rulesPending(false)) releaseNavigations();
         return false;
     }
     // Retained until the lists are in use; then the navigation goes ahead
@@ -279,7 +276,7 @@ bool Application::holdNavigation(WKPageRef page, WKNavigationActionRef action, W
         heldTimer = SetTimer(nullptr, 0, 15, [](HWND, UINT, UINT_PTR, DWORD) {
             const bool late = GetTickCount64() - since > 60000;
             if (late) std::fprintf(stderr, "Summit: content blocker: lists not ready after 60 s; pages load without them\n");
-            if (late || (!holding->clearing && holding->blockerStarted && ContentBlockerService::Shared().ListsReady() && !holding->rulesPending())) holding->releaseNavigations();
+            if (late || (!holding->clearing && holding->blockerStarted && ContentBlockerService::Shared().ListsReady() && !holding->rulesPending(true))) holding->releaseNavigations();
         });
     }
     return true;

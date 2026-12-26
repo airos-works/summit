@@ -610,6 +610,8 @@ and a line goes to the log. While it waits, the tab shows that it is loading, an
 Stop works. Nothing waits without such an extension, in a Tor window, or in a
 private window the extension isn't allowed in. The rule is
 `summit::PagesWaitForRules` in `src/core/BlockingRules.h`, for every platform.
+On Windows, where extensions never run in private windows, pages also wait after
+an extension that blocks was installed, updated or turned on.
 
 On GNOME and KDE each tab that isn't loaded needs a placeholder page before the
 first extension loads, so that the extension finds every tab. With hundreds of

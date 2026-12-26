@@ -15,9 +15,11 @@ public:
     // None was loaded in Safe Mode; turning them on loads them as a start does.
     bool offForSafeMode() const;
     void turnOnAfterSafeMode();
-    // An extension that may block has its rules not working yet: at a start
-    // (#1072), after installing it, turning it on or an update (#1213).
-    bool blockingRulesPending();
+    // Whether pages wait because an extension that blocks is loading, or its
+    // rules do not work yet (#1072, #1314): at a start, after installing it,
+    // turning it on or an update (#1213). PagesWaitForRules() has the limits.
+    // inTimer: asked from a timer, when no other message was left.
+    bool pagesWaitForRules(bool inTimer);
     // What the ordinary windows say meanwhile; empty for nothing.
     std::string blockingNotice() const;
     // The installed ones, as a JSON list for the debugging tools.

@@ -1309,10 +1309,9 @@ struct Application {
         WKFramePolicyListenerRef listener;
     };
     std::vector<HeldNavigation> held;
-    // A second at most for the rules that extensions kept from the last run (#1072).
+    // Pages wait for the blocking rules of extensions (#1072, #1314).
     bool waitsForRules(WKPageRef, WKNavigationActionRef);
-    bool rulesPending() const;
-    ULONGLONG rulesSince = 0; // the first page that waited
+    bool rulesPending(bool inTimer) const;
     UINT_PTR heldTimer = 0;
     bool blockerStarted = false;
     bool holdNavigation(WKPageRef, WKNavigationActionRef, WKFramePolicyListenerRef);

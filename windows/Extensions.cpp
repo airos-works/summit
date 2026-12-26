@@ -186,7 +186,16 @@ struct WinExtensions::Impl {
     std::vector<InstalledExtension> entries;
     std::set<std::string> running;
     std::map<std::string, std::string> failures;
-    std::map<std::string, ULONGLONG> awaited; // rulesPending(): since when
+    // Extensions whose blocking rules do not work yet (rulesPending()).
+    struct AwaitedRules {
+        ULONGLONG since = 0; // it began to load
+        std::optional<RulesClock> clock; // since it runs; nothing while it is loading
+        std::optional<bool> compiling; // nothing from an engine that does not say
+        bool kept = false; // a list from the last run was there at the start
+        bool turned = false; // asked once more after its time, with no message left waiting
+        bool said = false; // pages went without them
+    };
+    std::map<std::string, AwaitedRules> awaited;
     UINT_PTR rulesTimer = 0;
     bool rulesSaid = false; // to a screen reader
     HWND rulesFront = nullptr;
@@ -293,16 +302,53 @@ struct WinExtensions::Impl {
 
     bool rulesPending()
     {
-        std::erase_if(awaited, [&](const auto& rules) {
+        std::erase_if(awaited, [&](auto& rules) {
             const auto& identifier = rules.first;
             const auto entry = std::ranges::find(entries, identifier, &InstalledExtension::identifier);
             // Gone, turned off or not loadable.
             if (entry == entries.end() || !entry->enabled || failures.contains(identifier)) return true;
             const auto answer = call({ { "op", "rulesInForce" }, { "extension", identifier } });
+            if (answer.contains("rulesCompiling")) rules.second.compiling = answer.value("rulesCompiling", false);
             // An older engine does not know the question.
             return answer.value("rulesInForce", false) || answer.contains("error");
         });
         return !awaited.empty();
+    }
+
+    static bool pagesWaitFor(AwaitedRules& rules)
+    {
+        const auto now = GetTickCount64();
+        RulesProgress progress { .sinceStartMs = int64_t(now - rules.since), .compiling = rules.compiling };
+        if (rules.clock) progress.sinceLoadedMs = rules.clock->Look(int64_t(now));
+        // TEMPORARY (#1314), until the engine says "compiling" (#1072): a list
+        // from the last run nearly always still fits.
+        if (!rules.compiling && rules.kept) progress.compiling = false;
+        return PagesWaitForRules(progress);
+    }
+
+    // Whether a page waits for the rules of an extension (#1314). The answer
+    // that they work may still wait behind the message that asks here. Windows
+    // sends a timer's message (inTimer) when no other is left, so only from
+    // there a page goes because the time is over.
+    bool pagesWait(bool inTimer)
+    {
+        if (awaited.empty() || !rulesPending()) return false;
+        bool waits = false;
+        for (auto& [identifier, rules] : awaited) {
+            if (pagesWaitFor(rules)) {
+                waits = true;
+                continue;
+            }
+            if (inTimer || rules.compiling.value_or(false)) rules.turned = true;
+            if (!rules.turned) waits = true;
+            else if (!std::exchange(rules.said, true)) {
+                const auto entry = std::ranges::find(entries, identifier, &InstalledExtension::identifier);
+                std::fprintf(stderr, "Summit: extensions: the blocking rules of %s do not work yet, %llu s after it began to load (%s); pages load without them\n",
+                    entry == entries.end() ? identifier.c_str() : DisplayText(entry->name, 60).c_str(), (GetTickCount64() - rules.since) / 1000,
+                    !rules.clock ? "still loading" : rules.compiling.value_or(false) ? "being compiled" : "loaded");
+            }
+        }
+        return waits;
     }
 
     // The windows say so as long as an extension that blocks does not block
@@ -311,8 +357,11 @@ struct WinExtensions::Impl {
     void expectRules(const InstalledExtension& entry)
     {
         // Installed before Summit noted permissions: by the list of the last run.
-        if (!MayHaveBlockingRules(entry.permissions) && !hasKeptRules(root / "Storage" / entry.identifier)) return;
-        awaited.emplace(entry.identifier, GetTickCount64());
+        const bool kept = hasKeptRules(root / "Storage" / entry.identifier);
+        if (!MayHaveBlockingRules(entry.permissions) && !kept) return;
+        const bool runs = running.contains(entry.identifier);
+        awaited.insert_or_assign(entry.identifier, AwaitedRules { .since = GetTickCount64(), .kept = kept && !runs });
+        if (runs) awaited[entry.identifier].clock.emplace(int64_t(GetTickCount64()));
         if (rulesTimer) return;
         rulesTimer = SetTimer(nullptr, 0, 500, [](HWND, UINT, UINT_PTR timer, DWORD) {
             auto* app = Application::shared;
@@ -322,6 +371,8 @@ struct WinExtensions::Impl {
             }
             auto& self = *app->extensions->m_impl;
             if (!self.rulesPending()) KillTimer(nullptr, std::exchange(self.rulesTimer, 0));
+            // Their time runs on when no page asks.
+            for (auto& rules : self.awaited) pagesWaitFor(rules.second);
             const auto text = self.rulesText();
             if (text.empty()) self.rulesSaid = false;
             const auto front = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
@@ -344,8 +395,8 @@ struct WinExtensions::Impl {
     std::string rulesText() const
     {
         std::vector<std::string> names;
-        for (const auto& [identifier, since] : awaited)
-            if (GetTickCount64() - since >= ULONGLONG(kBlockingNoticeAfterMs))
+        for (const auto& [identifier, rules] : awaited)
+            if (GetTickCount64() - rules.since >= ULONGLONG(kBlockingNoticeAfterMs))
                 if (const auto entry = std::ranges::find(entries, identifier, &InstalledExtension::identifier); entry != entries.end())
                     names.push_back(DisplayText(entry->name, 60));
         return BlockingSoonText(names);
@@ -1227,8 +1278,10 @@ struct WinExtensions::Impl {
 
     void ran(const std::string& identifier, bool runs)
     {
-        if (runs) running.insert(identifier);
-        else {
+        if (runs) {
+            running.insert(identifier);
+            if (const auto rules = awaited.find(identifier); rules != awaited.end() && !rules->second.clock) rules->second.clock.emplace(int64_t(GetTickCount64()));
+        } else {
             running.erase(identifier);
             desk->forget(identifier);
             sidebars.unloaded(identifier);
@@ -1673,7 +1726,7 @@ WinExtensions::~WinExtensions() = default;
 bool WinExtensions::starting() const { return m_impl->starting && !m_impl->waited; }
 bool WinExtensions::offForSafeMode() const { return m_impl->off(); }
 void WinExtensions::turnOnAfterSafeMode() { m_impl->turnOn(); }
-bool WinExtensions::blockingRulesPending() { return m_impl->rulesPending(); }
+bool WinExtensions::pagesWaitForRules(bool inTimer) { return m_impl->pagesWait(inTimer); }
 std::string WinExtensions::blockingNotice() const { return m_impl->rulesText(); }
 std::string WinExtensions::describe() const
 {
