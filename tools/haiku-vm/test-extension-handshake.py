@@ -225,9 +225,16 @@ def install(guest, packages):
     # Drop only those inactive packages in this disposable snapshot.
     guest('rm -f /boot/system/packages/administrative/state_*/summit_webkit-[0-9]*.hpkg',
           check=True)
-    # Install in the disposable overlay so the loader and WebProcess both
-    # use the build under test. The VM already has the package dependencies.
-    guest('pkgman install -y -R /Data/summit_webkit.hpkg /Data/summit.hpkg', check=True)
+    # Stay offline when the image has everything. A new build can require
+    # a newer library (e.g. Brotli) than the image's repository cache lists.
+    # Let pkgman resolve it with the same local packages after a refresh.
+    files = '/Data/summit_webkit.hpkg /Data/summit.hpkg'
+    result = guest(f'pkgman install -y -R {files}', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    print(result.stdout.decode(errors='replace'), end='', flush=True)
+    if result.returncode == 1 and b'nothing provides ' in result.stdout:
+        guest(f'pkgman install -y {files}', check=True)
+    else:
+        result.check_returncode()
 
 
 def start(guest, token, profile, address, log):

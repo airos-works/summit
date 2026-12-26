@@ -1,4 +1,4 @@
-"""The Haiku package test asks again only when Summit never saw the connection."""
+"""Package installation and connection handling in the Haiku test VM."""
 from contextlib import contextmanager
 import http.server
 import importlib.util
@@ -6,6 +6,7 @@ import io
 import json
 from contextlib import redirect_stdout
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -69,6 +70,44 @@ def load(path, name):
 
 
 REQUIRED = sorted(load(TOOLS / 'privacy-selftest.py', 'selftest').REQUIRED)
+
+
+class InstallTest(unittest.TestCase):
+    def install(self, status, output, refreshed=0):
+        test = load(TOOLS / 'haiku-vm/test-extension-handshake.py', 'handshake')
+        self.commands = []
+
+        def guest(command, check=False, **options):
+            if not command.startswith('pkgman '):
+                return
+            self.commands.append(command)
+            result = subprocess.CompletedProcess(command, status if '-R' in command else refreshed, output)
+            if check:
+                result.check_returncode()
+            return result
+
+        with redirect_stdout(io.StringIO()):
+            test.install(guest, {'summit': Path(__file__), 'summit_webkit': Path(__file__)})
+
+    def test_missing_library(self):
+        self.install(1, b'problem 1: nothing provides lib:libbrotlicommon>=1.2.1 needed by summit_webkit')
+        files = '/Data/summit_webkit.hpkg /Data/summit.hpkg'
+        self.assertEqual(self.commands, [f'pkgman install -y -R {files}', f'pkgman install -y {files}'])
+
+    def test_no_refresh_needed(self):
+        self.install(0, b'Done')
+        self.assertEqual(len(self.commands), 1)
+        self.assertIn('-R', self.commands[0])
+
+    def test_other_errors_are_final(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install(1, b'No space left on device')
+        self.assertEqual(len(self.commands), 1)
+
+    def test_still_missing(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install(1, b'nothing provides lib:libmissing', refreshed=1)
+        self.assertEqual(len(self.commands), 2)
 
 
 class PackageTest(unittest.TestCase):
