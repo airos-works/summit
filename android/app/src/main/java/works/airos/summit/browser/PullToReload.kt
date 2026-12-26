@@ -10,7 +10,7 @@ import works.airos.summit.core.SummitCore
 /** PullToReloadJni.cpp: the engine's reports of a pull, and the marks (src/core/PullToReload.h), in dp. */
 internal object PullToReloadNative {
   @JvmStatic external fun supported(): Boolean
-  @JvmStatic external fun attach(view: Long)
+  @JvmStatic external fun attach(view: Long, enabled: Boolean)
   @JvmStatic external fun mayPull(enabled: Boolean, fullScreen: Boolean, selectingText: Boolean, reloading: Boolean): Boolean
   @JvmStatic external fun sign(distance: Double): Float
   @JvmStatic external fun rest(): Float
@@ -50,10 +50,10 @@ class PullToReload(private val browser: Browser) {
 
   init { PullToReloadNative.handler = ::pulled }
 
-  fun attach(tab: Tab) = PullToReloadNative.attach(tab.page?.engineHandle ?: 0)
+  fun attach(tab: Tab) = PullToReloadNative.attach(tab.page?.engineHandle ?: 0, SummitCore.flag("pullToReload"))
 
   private fun pulled(view: Long, moved: Double, ended: Boolean, cancelled: Boolean) {
-    val shown = browser.selected?.takeIf { it.page?.engineHandle == view }
+    val shown = browser.selected?.takeIf { browser.preview == null && it.page?.engineHandle == view }
     if (dragged != view) {
       dragged = view
       allowed = shown != null && PullToReloadNative.mayPull(SummitCore.flag("pullToReload"), browser.fullscreen,
@@ -61,12 +61,19 @@ class PullToReload(private val browser: Browser) {
     }
     if (ended) dragged = 0
     if (!allowed) return
-    if (shown == null || ended && (cancelled || !PullToReloadNative.reloads(moved))) return none()
+    if (shown == null || browser.fullscreen || browser.textSelection != null ||
+      ended && (cancelled || !PullToReloadNative.reloads(moved))) {
+      allowed = false
+      return none()
+    }
     tab = shown
     distance = moved
     if (!ended) return
     reloading = true
-    handler.post { if (shown in browser.tabs) browser.reload(shown) else none() }
+    handler.post {
+      if (tab === shown && shown === browser.visibleTab && shown.page?.engineHandle == view) browser.reload(shown)
+      else none()
+    }
   }
 
   /** The sign goes: nothing was loaded, or enough of it arrived. */

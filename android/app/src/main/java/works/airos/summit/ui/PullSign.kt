@@ -13,6 +13,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -40,6 +41,7 @@ private const val SIGN_AT_MOST_MS = 8000L
 @Composable
 internal fun PullSign(browser: Browser, tab: Tab) {
   val pull = browser.pullToReload
+  DisposableEffect(tab) { onDispose { if (pull.tab === tab) pull.none() } }
   val shown = pull.tab === tab
   val reloading = shown && pull.reloading
   val ready = shown && PullToReloadNative.reloads(pull.distance)

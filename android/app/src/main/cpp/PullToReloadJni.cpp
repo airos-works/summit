@@ -44,7 +44,7 @@ void Pulled(void* view, double distance, gboolean ended, gboolean cancelled, gpo
 #define SUMMIT_PULL_JNI(type, name) extern "C" JNIEXPORT type JNICALL Java_works_airos_summit_browser_PullToReloadNative_##name
 
 // Nothing to do with an engine that does not tell.
-SUMMIT_PULL_JNI(void, attach)(JNIEnv* env, jclass bridge, jlong view)
+SUMMIT_PULL_JNI(void, attach)(JNIEnv* env, jclass bridge, jlong view, jboolean enabled)
 {
     if (!view || !EngineFunction())
         return;
@@ -53,7 +53,7 @@ SUMMIT_PULL_JNI(void, attach)(JNIEnv* env, jclass bridge, jlong view)
         gPulled = env->GetStaticMethodID(bridge, "pulled", "(JDZZ)V");
         gBridge = static_cast<jclass>(env->NewGlobalRef(bridge));
     }
-    EngineFunction()(reinterpret_cast<void*>(view), Pulled, nullptr);
+    EngineFunction()(reinterpret_cast<void*>(view), enabled ? Pulled : nullptr, nullptr);
 }
 
 SUMMIT_PULL_JNI(jboolean, supported)(JNIEnv*, jclass)
