@@ -4,7 +4,8 @@
 <!-- #1222, #1327. Use a file containing "summit" dated 2020-02-03
      04:05:06 UTC. Choose it, then repeatedly drop it on the field and
      the blue box. Repeat in a private window and with a folder containing
-     that file. Check the entry and the file, including a second read.
+     that file. Also drop the file and the folder together on the blue box.
+     Check the entry and the file, including a second read.
      "Read again" also checks the same File after the original is renamed. -->
 <style>body, button, input { font: 18px sans-serif } #drop { padding: 2em; background: #def } </style>
 <input id="pick" type="file" multiple>
@@ -23,6 +24,7 @@ function report(path, result) {
     results.textContent = line + '\n' + results.textContent;
 }
 async function check(path, file) {
+    if (!file) return report(path, 'missing file');
     try {
         const first = file.lastModified;
         const text = await file.text();
@@ -34,8 +36,20 @@ async function check(path, file) {
     } catch (error) { report(path, error.name + ' ' + file.lastModified + ' ' + file.size); }
 }
 function checkEntry(entry) {
-    if (entry && entry.isFile)
+    if (!entry)
+        return report('entry', 'missing');
+    if (entry.isFile)
         entry.file(file => check('entry', file), error => report('entry', error.name));
+    else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        function read() {
+            reader.readEntries(entries => {
+                for (const child of entries) checkEntry(child);
+                if (entries.length) read();
+            }, error => report('directory', error.name));
+        }
+        read();
+    }
 }
 for (const input of document.querySelectorAll('input')) {
     input.onchange = () => {
@@ -48,9 +62,14 @@ for (const input of document.querySelectorAll('input')) {
 drop.ondragover = event => event.preventDefault();
 drop.ondrop = event => {
     event.preventDefault();
-    files = [...event.dataTransfer.files];
+    files = [];
+    for (const item of event.dataTransfer.items) {
+        if (item.kind !== 'file') continue;
+        const entry = item.webkitGetAsEntry();
+        if (!entry?.isDirectory) files.push(item.getAsFile());
+        checkEntry(entry);
+    }
     for (const file of files) check('drop', file);
-    for (const item of event.dataTransfer.items) checkEntry(item.webkitGetAsEntry());
 };
 document.getElementById('again').onclick = () => {
     for (const file of files) check('again', file);
