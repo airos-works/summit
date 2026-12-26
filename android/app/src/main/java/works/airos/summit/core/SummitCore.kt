@@ -144,6 +144,7 @@ object SummitCore {
   @JvmStatic external fun hostForRoom(authority: String, fits: java.util.function.Predicate<String>): String
   @JvmStatic external fun riskyToOpen(name: String): Boolean
   /** Settings › Proxy (#484): {"mode": "system" | "none" | "manual", "http", "https", "socks", "bypass"}. */
+  @JvmStatic external fun proxyForLoad(private: Boolean, url: String): String
   @JvmStatic external fun proxySettings(): String
   /** "" or why the settings were refused. */
   @JvmStatic external fun setProxySettings(settings: String): String

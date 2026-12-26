@@ -1638,6 +1638,7 @@ enum class LoadErrorCode : jint {
     FileNotFound = -14,
     // Summit: not in android.webkit.WebViewClient (WPEResourceError.ERROR_ONION_BLOCKED).
     OnionBlocked = -101,
+    ProxyTunnel = -102,
 };
 
 // The WebViewClient error code for a load that failed with this error, or None if the load was cancelled, or handed
@@ -1653,6 +1654,9 @@ static LoadErrorCode loadErrorCode(const GError* error)
     // Summit's engine refuses .onion names outside the Tor session (#357), before any lookup.
     if (error->domain == g_quark_from_static_string("SummitOnion"))
         return LoadErrorCode::OnionBlocked;
+    // SoupNetworkSession::proxyTunnelErrorSummit, or SOCKS declining the connection.
+    if (g_error_matches(error, WEBKIT_NETWORK_ERROR, 390) || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_PROXY_FAILED))
+        return LoadErrorCode::ProxyTunnel;
     if (error->domain == G_RESOLVER_ERROR)
         return LoadErrorCode::HostLookup;
     if (error->domain == G_TLS_ERROR)

@@ -1901,16 +1901,15 @@ class Browser private constructor(private val appContext: Context) {
         val certificate = if (request.isForMainFrame && error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE)
           certificates.failed(tab, page, request.url.toString()) ?: return else null
         // Each main-frame failure shows an error page at its address (below).
-        if (request.isForMainFrame) {
-          tab.failedLoad = request.url.toString()
-          tab.errorPageComing = true
+        if (!request.isForMainFrame) return
+        val url = request.url.toString()
+        tab.failedLoad = url
+        tab.errorPageComing = true
+        if (!tab.tor && !extensions.proxyScriptHolds(tab.private) && Network.online(appContext)) {
+          val kind = proxyFailure(error.errorCode, error.description) { SummitCore.proxyForLoad(tab.private, url) }
+          if (kind != null) return showProxyError(tab, page, url, kind)
         }
-        // HTTPS-Only's https address failed (#529): its page offers the http one. A bad certificate keeps its own page
-        // (as Linux's certificate warning); a server that answers https with http is a failed handshake like others.
-        if (request.isForMainFrame && privacy.showHttpsOnlyPage(tab, request.url.toString(),
-            error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE
-              && error.description.contains("certificate", ignoreCase = true))) return
-        if (request.isForMainFrame) showLoadError(tab, page, request.url.toString(), error, certificate)
+        showLoadError(tab, page, url, error, certificate)
       }
 
       override fun onDownloadStart(page: WebPage, download: WPEDownload) {
@@ -2078,8 +2077,22 @@ class Browser private constructor(private val appContext: Context) {
     })
   }
 
+  private fun showProxyError(tab: Tab, page: WebPage, url: String, kind: String) {
+    PrivacyNative.httpsOnlyReset(tab.id)
+    tab.httpsOnlyUrl = ""
+    val text = JSONObject(SummitCore.describeLoadFailure(kind, url, ""))
+    val again = SummitCore.addressToTryAgain(tab.askedUrl, url)
+    tab.failedLoad = again
+    ErrorPage.show(tab, page, again, text.getString("title"), text.getString("explanation"),
+      "Network Settings" to "summit-proxy:settings", again = true)
+    tab.loading = false
+  }
+
   /** The error page, with the words air/OS's Summit uses (core/LoadError). */
   private fun showLoadError(tab: Tab, page: WebPage, url: String, error: WPEResourceError, certificate: JSONObject?) {
+    // HTTPS-Only offers the http page for a failed upgrade. A dead proxy would fail on either scheme.
+    if (privacy.showHttpsOnlyPage(tab, url, error.errorCode == WPEResourceError.ERROR_FAILED_SSL_HANDSHAKE
+        && error.description.contains("certificate", ignoreCase = true))) return
     PrivacyNative.httpsOnlyReset(tab.id)
     if (certificate?.optBoolean("offered") == true) {
       ErrorPage.show(tab, page, url, certificate.getString("title"), certificate.getString("explanation"),

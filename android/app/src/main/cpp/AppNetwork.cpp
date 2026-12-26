@@ -194,6 +194,16 @@ extern "C" JNIEXPORT void JNICALL Java_works_airos_summit_core_SummitCore_setReq
     gWayKnown.notify_all();
 }
 
+// The session's proxy for this particular address, including extensions and bypasses.
+// Only the endpoint is needed to distinguish a dead proxy from a site error.
+extern "C" JNIEXPORT jstring JNICALL Java_works_airos_summit_core_SummitCore_proxyForLoad(JNIEnv* env, jclass, jboolean isPrivate, jstring url)
+{
+    std::lock_guard lock(gWayLock);
+    const auto& proxy = (isPrivate ? gPrivate : gOrdinary).proxy;
+    const auto address = proxy ? summit::network::ProxyFor(*proxy, ToString(env, url)).value_or("") : std::string();
+    return env->NewStringUTF(address.c_str());
+}
+
 // The person's answer to a proxy, until Summit ends; private: a private tab's.
 extern "C" JNIEXPORT void JNICALL Java_works_airos_summit_core_SummitCore_proxySignedIn(JNIEnv* env, jclass, jboolean isPrivate,
     jstring host, jint port, jbyteArray user, jbyteArray password)

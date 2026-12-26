@@ -59,6 +59,9 @@ public class WPEResourceError {
      */
     public static final int ERROR_ONION_BLOCKED = -101;
 
+    /** Summit: the proxy answered but could not open a connection to the site. */
+    public static final int ERROR_PROXY_TUNNEL = -102;
+
     private final int errorCode;
     private final String description;
 

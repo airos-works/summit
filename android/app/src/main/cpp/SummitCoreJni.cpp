@@ -1678,6 +1678,8 @@ SUMMIT_JNI(jstring, describeLoadFailure)(JNIEnv* env, jclass, jstring kindString
     std::string kind = ToString(env, kindString);
     summit::LoadFailure failure = summit::LoadFailure::Other;
     if (kind == "host") failure = summit::LoadFailure::HostNotFound;
+    else if (kind == "proxy") failure = summit::LoadFailure::Proxy;
+    else if (kind == "byproxy") failure = summit::LoadFailure::ByProxy;
     else if (kind == "refused") failure = summit::LoadFailure::Refused;
     else if (kind == "reset") failure = summit::LoadFailure::Reset;
     else if (kind == "timeout") failure = summit::LoadFailure::TimedOut;
