@@ -1,6 +1,5 @@
 package works.airos.summit.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -84,10 +83,9 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
   // The group whose tabs are shown (#741); a group stands as one card among the others else.
   var opened by remember(private) { mutableStateOf<TabGroup?>(null) }
   val group = opened?.takeIf { group -> tabs.any { it.group === group } && !(private && browser.privateLocked) }
-  BackHandler(enabled = group != null) { opened = null }
   fun shown(all: List<Tab>) = if (group != null) all.filter { it.group === group }
     else all.filterIndexed { index, tab -> tab.group == null || all.getOrNull(index - 1)?.group !== tab.group }
-  Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+  Column(Modifier.fillMaxSize().panelBack(enabled = group != null) { opened = null }, horizontalAlignment = Alignment.CenterHorizontally) {
     if (group != null) GroupHeader(browser, group) { opened = null }
     else Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {

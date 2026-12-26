@@ -50,12 +50,8 @@ import works.airos.summit.extensions.ExtensionsNative
 fun ExtensionsScreen(extensions: Extensions, onAddFromFile: () -> Unit, onDone: () -> Unit) {
   val options = extensions.options
   if (options != null) {
-    androidx.activity.compose.BackHandler { extensions.closeOptions() }
-    Column(Modifier.fillMaxSize()) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = { extensions.closeOptions() }) { Text("Back to Extensions") }
-        Text(options.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(12.dp))
-      }
+    Column(Modifier.fillMaxSize().panelBack { extensions.closeOptions() }) {
+      PanelTitle(options.title, { extensions.closeOptions() })
       key(options) {
         AndroidView(
           factory = { context ->

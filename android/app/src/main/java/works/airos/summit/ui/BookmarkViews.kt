@@ -1,6 +1,5 @@
 package works.airos.summit.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,13 +51,13 @@ internal fun BookmarkList(browser: Browser, query: String, folder: Long, modifie
     else roots.flatMap { it.pages() }.filter { page -> words.all { page.title.contains(it, ignoreCase = true) || page.url.contains(it, ignoreCase = true) } }
   }
   val top = here.id == BookmarkEdit.OTHER
-  BackHandler(enabled = !top && words.isEmpty()) { onFolder(if (path.size > 1) path[path.size - 2].id else BookmarkEdit.OTHER) }
-  LazyColumn(modifier) {
+  fun up() = onFolder(if (path.size > 1) path[path.size - 2].id else BookmarkEdit.OTHER)
+  LazyColumn(modifier.panelBack(enabled = !top && words.isEmpty(), onBack = ::up)) {
     if (words.isEmpty()) {
       if (top) item(key = "bar") { FolderRow(roots.first(), null) { onFolder(BookmarkEdit.BAR) } }
       else item(key = "back") {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
-          .clickable(role = Role.Button, onClickLabel = "Folder above") { onFolder(if (path.size > 1) path[path.size - 2].id else BookmarkEdit.OTHER) }
+          .clickable(role = Role.Button, onClickLabel = "Folder above", onClick = ::up)
           .padding(horizontal = 16.dp),
           verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
           Icon(SummitIcons.Back, null, tint = MaterialTheme.colorScheme.primary)
