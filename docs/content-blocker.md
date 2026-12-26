@@ -506,6 +506,11 @@ declarativeNetRequest, are untouched):
   observer away (#351).
 - **Stand-ins.** A Summit `$redirect` wins over blocking (as in uBlock
   Origin); a `$redirect-rule` only replaces a request something blocks.
+  The page gets an answer without an error (an empty text, script or
+  picture), so that it doesn't break, and nothing goes out. The lists do
+  this for every page's `fetch()` to doubleclick.net, for example. A test
+  can therefore not tell from the page whether a request was sent; it has
+  to look at the server.
 - **$csp.** The policies are added to the document's response as
   Content-Security-Policy headers.
 - **Collapsing.** A frame or image Summit's lists blocked is given
