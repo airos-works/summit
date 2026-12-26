@@ -1,5 +1,37 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 26 December 2026 — Memory across 20 Linux tabs (#753)
+
+With Mesa software drawing on GNOME, [be8ea0446](https://github.com/airos-works/summit/commit/be8ea0446)
+saved 304 MiB across 20 loaded tabs. Skia paints tiles on the CPU when
+there is no GPU, avoiding a third GL context in each page process.
+The [measurements from 23 December](https://github.com/airos-works/summit/issues/753)
+used fixed pages on a busy machine. The totals sum proportional set size
+(PSS) across all processes. Each memory figure comes from one run.
+
+| Mesa software drawing | Before | After |
+| --- | ---: | ---: |
+| Browser with 20 tabs | 2,880 MiB | 2,576 MiB |
+| One page process | 121 MiB | 107 MiB |
+| Time to open a link, median of 16 alternating trials per build | 1.59 s | 1.27 s |
+
+Each page still has a shared GL context and a compositor context. In a
+separate experimental build with heap and tile release enabled, the compact
+blocker index and a spare process, the browser used 2,411 MiB after 11
+minutes out of view. A hidden page averaged 97 MiB. Roughly 41 MiB was
+anonymous memory, 27 MiB heap, 10 MiB the engine library and 9 MiB the
+driver. The two remaining contexts may account for much of the anonymous
+memory. A standalone Mesa test measured about 19 MiB for a context that
+had drawn a frame. The browser measurements do not isolate that cost.
+
+The earlier comparison with Ardia used NVIDIA hardware. Each Summit page
+process can load its own shader compiler. In a six-tab experiment on
+driver 580.196.07, sharing compiled programs reduced total PSS from 999
+to 798 MiB. That experiment ran without the browser sandbox in an offline
+container. A writable cache shared between sites would let one page supply
+code to another, so the sandbox keeps it disabled. The effect on the
+original 20-tab NVIDIA result still needs a separate measurement.
+
 ## 26 December 2026 — The content blocker's selector table (#761)
 
 The compact table in 064a0f292 stores the selector text once and looks up
