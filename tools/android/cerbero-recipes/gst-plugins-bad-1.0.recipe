@@ -21,7 +21,8 @@ class Recipe(custom.GStreamer):
                'gst-plugins-bad-1.0/0008-upstream-h264parser-short-units.patch',
                'gst-plugins-bad-1.0/0009-upstream-h265parser-hrd.patch',
                'gst-plugins-bad-1.0/0010-upstream-h265parser-sps-extension.patch',
-               'gst-plugins-bad-1.0/0011-androidmedia-seeks-and-released-codecs.patch']
+               'gst-plugins-bad-1.0/0011-androidmedia-seeks-and-released-codecs.patch',
+               'gst-plugins-bad-1.0/0012-androidmedia-give-up-on-a-hanging-codec-service.patch']
     # Explicitly enable plugins that we provide dependencies for to ensure that
     # we error out if they weren't found.
     meson_options = {'gpl': 'enabled',

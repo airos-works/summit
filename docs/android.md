@@ -2042,6 +2042,11 @@ Done:
       call that changed to 322 x 181 went blank for good (#836).
       A decoder without a GL display from WebKit, as in `decodeAudioData()`,
       no longer ends the process's EGL display (#1003).
+      Android's codec service can stop answering, for every app, until the
+      device restarts. A codec that isn't there within 4 seconds is given up,
+      and the bundled software decoder takes the file over. For 5 minutes no
+      other codec is asked for, unless the late one still comes; meanwhile
+      HEVC and AV1, which only MediaCodec decodes, end with an error (#1251).
       `SUMMIT_ANDROID_SOFTWARE_ENCODERS=1` also takes MediaCodec's software
       encoders, to try the path on an emulator. Two GStreamer bugs fixed on the way: the
       encoder stopped at the first frame-rate change of a call, and a muted

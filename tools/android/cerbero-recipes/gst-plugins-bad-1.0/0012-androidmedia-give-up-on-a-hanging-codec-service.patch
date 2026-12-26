@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Summit <summit@localhost>
+Date: Sat, 26 Dec 2026 00:00:00 +0000
+Subject: [PATCH] androidmedia: give up on a codec service that hangs
+
+Android's codec service can stop answering, for all apps, until the device
+restarts. AMediaCodec_createCodecByName() then never returns, although
+CCodec gives up after about 3 s. The element's state lock is held meanwhile,
+so whoever changes the pipeline's state waits for it without end.
+
+A codec is created on a thread of its own now. After 4 s the element fails
+and another decoder can take over. No other codec is asked for while such a
+thread hangs, nor for 5 minutes, unless the late codec does arrive. It is
+released then.
+---
+diff --git a/sys/androidmedia/ndk/gstamc-codec-ndk.c b/sys/androidmedia/ndk/gstamc-codec-ndk.c
+--- a/sys/androidmedia/ndk/gstamc-codec-ndk.c
++++ b/sys/androidmedia/ndk/gstamc-codec-ndk.c
+@@ -168,6 +168,130 @@
+   return TRUE;
+ }
+ 
++/* Summit (#1251): Android's codec service can stop answering, for all apps, until the device restarts. Creating a codec then
++ * waits without end, with the element's state lock held: whoever changes the state of the pipeline waits too, in a browser the
++ * page's main thread. So a codec is created on a thread of its own, and the element fails when that takes too long, so that
++ * another decoder can take over. */
++#define CREATE_LIMIT (4 * G_TIME_SPAN_SECOND)
++/* No other codec is asked for while one takes this long, nor before one was created at all: few threads can hang then. */
++#define CREATE_SLOW (300 * G_TIME_SPAN_MILLISECOND)
++/* After a failure of this kind, unless the late codec does arrive. */
++#define CREATE_PAUSE (5 * 60 * G_TIME_SPAN_SECOND)
++
++typedef struct
++{
++  gchar *name;
++  gint64 started;
++  AMediaCodec *codec;
++  gboolean done;
++  gboolean abandoned;
++} CreateRequest;
++
++static GMutex create_lock;
++static GCond create_cond;
++static GList *create_pending;   /* of CreateRequest, oldest first */
++static guint create_hanging;    /* those given up that have not returned */
++static gint64 create_paused_until;
++static gboolean create_worked;
++
++static gpointer
++create_codec_thread (gpointer data)
++{
++  CreateRequest *request = data;
++  AMediaCodec *codec = a_media_codec.create_codec_by_name (request->name);
++
++  g_mutex_lock (&create_lock);
++  if (!request->abandoned) {
++    request->codec = codec;
++    request->done = TRUE;
++    if (codec)
++      create_worked = TRUE;
++    g_cond_broadcast (&create_cond);
++    g_mutex_unlock (&create_lock);
++    return NULL;
++  }
++  g_mutex_unlock (&create_lock);
++
++  /* Nobody waits for it any more. Releasing it can hang as well, so it still counts until that is done. */
++  if (codec)
++    a_media_codec.delete (codec);
++  GST_WARNING ("Codec %s came after %" G_GINT64_FORMAT " ms: %s", request->name,
++      (g_get_monotonic_time () - request->started) / 1000,
++      codec ? "released" : "failed");
++
++  g_mutex_lock (&create_lock);
++  create_hanging--;
++  if (codec && !create_hanging)
++    create_paused_until = 0;
++  g_mutex_unlock (&create_lock);
++
++  g_free (request->name);
++  g_free (request);
++  return NULL;
++}
++
++static AMediaCodec *
++create_codec_in_time (const gchar * name)
++{
++  AMediaCodec *codec = NULL;
++  CreateRequest *request = NULL;
++  GThread *thread;
++  gint64 now, deadline;
++
++  g_mutex_lock (&create_lock);
++  now = g_get_monotonic_time ();
++  deadline = now + CREATE_LIMIT;
++
++  /* Wait for what becomes of an earlier one. */
++  while (!create_hanging && now >= create_paused_until && now < deadline
++      && create_pending && (!create_worked
++          || now - ((CreateRequest *) create_pending->data)->started >=
++          CREATE_SLOW)) {
++    g_cond_wait_until (&create_cond, &create_lock, deadline);
++    now = g_get_monotonic_time ();
++  }
++  if (create_hanging || now < create_paused_until || now >= deadline) {
++    GST_WARNING ("Not asking for codec %s, the codec service hangs", name);
++    goto done;
++  }
++
++  request = g_new0 (CreateRequest, 1);
++  request->name = g_strdup (name);
++  request->started = now;
++  thread = g_thread_try_new ("amc-create", create_codec_thread, request, NULL);
++  if (!thread) {
++    g_free (request->name);
++    g_free (request);
++    g_mutex_unlock (&create_lock);
++    return a_media_codec.create_codec_by_name (name);
++  }
++  g_thread_unref (thread);
++  create_pending = g_list_append (create_pending, request);
++  deadline = now + CREATE_LIMIT;
++  while (!request->done
++      && g_cond_wait_until (&create_cond, &create_lock, deadline));
++  create_pending = g_list_remove (create_pending, request);
++
++  if (request->done) {
++    codec = request->codec;
++    g_free (request->name);
++    g_free (request);
++  } else {
++    /* The thread frees the request. */
++    request->abandoned = TRUE;
++    create_worked = FALSE;
++    create_hanging++;
++    create_paused_until = g_get_monotonic_time () + CREATE_PAUSE;
++    GST_ERROR ("Codec %s was not created within %d s, the codec service hangs",
++        name, (int) (CREATE_LIMIT / G_TIME_SPAN_SECOND));
++  }
++  g_cond_broadcast (&create_cond);
++
++done:
++  g_mutex_unlock (&create_lock);
++  return codec;
++}
++
+ static GstAmcCodec *
+ gst_amc_codec_ndk_new (const gchar * name, gboolean is_encoder, GError ** err)
+ {
+@@ -176,7 +300,7 @@
+   g_return_val_if_fail (name != NULL, NULL);
+ 
+   codec = g_new0 (GstAmcCodec, 1);
+-  codec->ndk_media_codec = a_media_codec.create_codec_by_name (name);
++  codec->ndk_media_codec = create_codec_in_time (name);
+   codec->is_encoder = is_encoder;
+ 
+   if (!codec->ndk_media_codec) {
