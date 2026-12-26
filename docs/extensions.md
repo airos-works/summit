@@ -296,7 +296,7 @@ Bitwarden's sign-in did not finish.
 | Popup opens | Yes, with an empty strip beside its content (#1279) |
 | Blocks: requests to four listed hosts, counted at the server | Yes, 0 of 4 arrive from about a minute after the installation; 4 of 4 before that and without it. Until then a line in the window says that the blocking starts in a moment. |
 | Turn it off for one site in its popup, and on again | Yes. Off for the site: 4 of 4 arrive; on again: 0 of 4. The change took about a minute there; in 0.1.776.1 it was lost if the popup was closed earlier, which was not tried again. |
-| After a restart | **Mostly**: it blocks again, but on a very busy computer the first page can load before it does: in 8 of 12 starts with these three extensions 0 of 4 arrived, in the other 4 starts 4 of 4 (#1072). The line in the window is there until the blocking works. |
+| After a restart | **Mostly**: it blocks again, but on a very busy computer the first page can load before it does: in 8 of 12 starts with these three extensions 0 of 4 arrived, in the other 4 starts 4 of 4 (#1314). The line in the window is there until the blocking works. |
 
 | Dark Reader 4.9.138 | Windows |
 | --- | --- |
