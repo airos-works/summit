@@ -280,10 +280,9 @@ desktops and laptops) and arm64 boards (ROCK 5, Raspberry Pi 4, Cubie A7S).
   Bitwarden, uBlock Origin Lite and Dark Reader from the Chrome Web Store were
   tried on Linux, Windows and air/OS in December 2026, and
   [the table](docs/extensions.md#tested-store-extensions) says what works and
-  what does not. On Linux and air/OS Bitwarden signs in, fills and saves
-  logins; on Windows its sign-in does not finish in the version tried. uBlock
-  Origin Lite blocks and Dark Reader darkens pages on all three; the table has
-  their limits.
+  what does not. On all three Bitwarden signs in, fills and saves logins (on
+  Windows since 0.1.822.1), uBlock Origin Lite blocks and Dark Reader darkens
+  pages; the table has their limits.
 - On air/OS, earlier versions of uBlock Origin and Dark Reader passed native
   runtime suites. 1Password signs in to an account, shows its icon in login
   fields and has

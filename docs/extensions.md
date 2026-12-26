@@ -274,32 +274,36 @@ x86_64, in a virtual machine without graphics acceleration.
 | Popup, and change its settings | Yes: Light, Dark, Off and On each change the page. On a page with `style` attributes a part keeps the old colours until it is loaded again; Chromium 149 does the same. |
 | After a restart | Yes, the chosen settings are kept |
 
-### Windows, published version 0.1.776.1, 25 December 2026
+### Windows, published version 0.1.822.1, 26 December 2026
 
-Windows 11 in a virtual machine that was very slow that day.
+Windows 11 in a virtual machine that was very slow that day. In 0.1.776.1
+Bitwarden's sign-in did not finish.
 
 | Bitwarden 2026.11.2 | Windows |
 | --- | --- |
 | Install from its store page | Yes |
-| Popup opens, sign in, saved logins listed | **No**: the popup opens and the server accepts the sign-in, but the popup keeps waiting and the saved logins never come. This version refuses a call for the side panel, and Bitwarden's start-up waits for that call. Summit has a side panel on Windows since #1086, in later versions; Bitwarden was not tried with it. |
+| Popup opens, sign in, saved logins listed | Yes, with a server of one's own |
+| Fill a saved login from the popup | Yes |
+| Menu inside the login field | Yes, it appears and fills |
+| Fill by shortcut (Ctrl+Shift+L) or context menu | Yes, both |
 | Open the popup by shortcut (Ctrl+Shift+Y) | Yes |
-| Fill a saved login, menu inside the login field, offer to save a new login | **No**, there is no login without the step above |
-| After a restart | **No**: locked, and the master password does not open it |
+| Offer to save a new login | Yes, 7 of 7 times; a saved login is in the vault afterwards |
+| After a restart | Signed in, locked; the master password opens it, and popup, shortcut and field menu fill again |
 
 | uBlock Origin Lite 2026.1223.54 | Windows |
 | --- | --- |
 | Install from its store page | Yes |
-| Popup opens | Yes, in a window of a fixed size that is larger than its content |
-| Blocks: requests to four listed hosts, counted at the server | Yes, 0 of 4 arrive some minutes after the installation; 4 of 4 without it |
-| Turn it off for one site in its popup, and on again | Yes. The change took up to two minutes there and is lost if the popup is closed earlier. |
-| After a restart | Yes, 0 of 4 arrive, also from the first page (5 of 5 starts) |
+| Popup opens | Yes, with an empty strip beside its content (#1279) |
+| Blocks: requests to four listed hosts, counted at the server | Yes, 0 of 4 arrive from about a minute after the installation; 4 of 4 before that and without it. Until then a line in the window says that the blocking starts in a moment. |
+| Turn it off for one site in its popup, and on again | Yes. Off for the site: 4 of 4 arrive; on again: 0 of 4. The change took about a minute there; in 0.1.776.1 it was lost if the popup was closed earlier, which was not tried again. |
+| After a restart | **Mostly**: it blocks again, but on a very busy computer the first page can load before it does: in 8 of 12 starts with these three extensions 0 of 4 arrived, in the other 4 starts 4 of 4 (#1072). The line in the window is there until the blocking works. |
 
 | Dark Reader 4.9.138 | Windows |
 | --- | --- |
 | Install from its store page | Yes |
-| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)` |
+| Makes a white page dark | Yes, the background read from the page goes from `rgb(255, 255, 255)` to `rgb(24, 26, 27)`, also in all 19 new tabs that were read |
 | Popup, and change its settings | Yes: Light, Dark, Off and On each change the page |
-| After a restart | Yes, the chosen settings are kept. The first page is light until Dark Reader has loaded, then turns dark by itself. |
+| After a restart | Yes, the chosen settings are kept. The first page can be light until Dark Reader has started, then turns dark by itself. |
 
 ## air/OS
 
