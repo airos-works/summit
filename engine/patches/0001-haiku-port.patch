@@ -52325,6 +52325,38 @@ index 45a3d6a05425698e9b1527be05ae5f818d6ef329..1755cd72582620396d976b69582a2d0e
  
      if (firstLineStyle && fontCascade != firstLineStyle->fontCascade())
          return false;
+diff --git a/Source/WebCore/layout/integration/LayoutIntegrationBoxGeometryUpdater.cpp b/Source/WebCore/layout/integration/LayoutIntegrationBoxGeometryUpdater.cpp
+index a7081abaa101b0d42a763141fdbfedeb6a500a64..5889baa13e0a3b151cfe610a6c14cdaccfda6a3b 100644
+--- a/Source/WebCore/layout/integration/LayoutIntegrationBoxGeometryUpdater.cpp
++++ b/Source/WebCore/layout/integration/LayoutIntegrationBoxGeometryUpdater.cpp
+@@ -56,6 +56,10 @@
+ #include "RenderLayoutState.h"
+ #include "RenderLineBreak.h"
+ #include "RenderMathMLBlock.h"
++#if USE(SUMMIT) && ENABLE(MATHML)
++#include "MathMLNames.h"
++#include "RenderMathMLOperator.h"
++#endif
+ #include "RenderMenuList.h"
+ #include "RenderModel.h"
+ #include "RenderMultiColumnFlow.h"
+@@ -594,6 +598,16 @@ void BoxGeometryUpdater::updateLayoutBoxDimensions(const RenderBox& renderBox, s
+     auto writingMode = renderBox.parent()->writingMode();
+ 
+     auto inlineMargin = horizontalLogicalMargin(renderBox, availableWidth, writingMode);
++#if USE(SUMMIT) && ENABLE(MATHML)
++    // An mtd lays out its inferred row as inline blocks in the CSS line.
++    if (auto* block = dynamicDowncast<RenderMathMLBlock>(renderBox); block && block->parent() && block->parent()->element() && block->parent()->element()->hasTagName(MathMLNames::mtdTag)) {
++        if (CheckedPtr core = block->unembellishedOperator()) {
++            auto [leading, trailing] = core->operatorSpacing();
++            inlineMargin.start += leading;
++            inlineMargin.end += trailing;
++        }
++    }
++#endif
+     auto border = logicalBorder(renderBox, writingMode, intrinsicWidthMode.has_value());
+     auto padding = logicalPadding(renderBox, availableWidth, writingMode);
+     if (!intrinsicWidthMode)
 diff --git a/Source/WebCore/layout/integration/LayoutIntegrationFormattingContextLayout.cpp b/Source/WebCore/layout/integration/LayoutIntegrationFormattingContextLayout.cpp
 index a48f0aaf911169fcb544d3b9127c5bc14d4c6aab..87a8e509da778edc3ac4e23d59322dac27846716 100644
 --- a/Source/WebCore/layout/integration/LayoutIntegrationFormattingContextLayout.cpp
@@ -163929,7 +163961,7 @@ index c3a11c42e06e06b7e4614fa1b058e9c24b446163..958ff9e0488735e81abab363c52709ba
      static int startForReversedOrderedList(const HTMLOListElement&);
  
 diff --git a/Source/WebCore/rendering/RenderObject.cpp b/Source/WebCore/rendering/RenderObject.cpp
-index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59afb0f4a874 100644
+index 628baedf840a06d6c02c69ef3f96058e5d537aba..adff1534f8bfe6160964aa63c8c1fc2f30e844b2 100644
 --- a/Source/WebCore/rendering/RenderObject.cpp
 +++ b/Source/WebCore/rendering/RenderObject.cpp
 @@ -33,6 +33,7 @@
@@ -163965,7 +163997,18 @@ index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59af
  #include <stdio.h>
  #include <wtf/HexNumber.h>
  #include <wtf/ScopedLambda.h>
-@@ -546,7 +555,7 @@ static inline bool isLayoutBoundary(const RenderElement& renderer)
+@@ -542,11 +551,18 @@ static inline bool isLayoutBoundary(const RenderElement& renderer)
+     if (renderer.pageSettings().layerBasedSVGEngineEnabled && renderer.isSVGLayerAwareRenderer())
+         return false;
+ 
++#if USE(SUMMIT) && ENABLE(MATHML)
++    // Even in a fixed-size scroll container, changing a descendant can
++    // change the operator spacing applied by an enclosing MathML row.
++    if (renderer.isRenderMathMLBlock() && !renderer.isRenderMathMLMath())
++        return false;
++#endif
++
+     // Table parts can't be relayout roots since the table is responsible for layouting all the parts.
      if (renderer.isTablePart())
          return false;
  
@@ -163974,7 +164017,7 @@ index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59af
          return false;
  
      return true;
-@@ -590,8 +599,39 @@ void RenderObject::restoreNeedsLayoutState(NeedsLayoutState state)
+@@ -590,8 +606,39 @@ void RenderObject::restoreNeedsLayoutState(NeedsLayoutState state)
  
  void RenderObject::scheduleLayout(RenderElement* layoutRoot)
  {
@@ -164015,7 +164058,7 @@ index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59af
  
      if (layoutRoot && layoutRoot->isRooted())
          protect(layoutRoot->view().frameView().layoutContext())->scheduleSubtreeLayout(*layoutRoot);
-@@ -606,6 +646,20 @@ RenderElement* RenderObject::markContainingBlocksForLayout(RenderElement* layout
+@@ -606,6 +653,20 @@ RenderElement* RenderObject::markContainingBlocksForLayout(RenderElement* layout
      auto* ancestor = container();
  
      bool simplifiedNormalFlowLayout = needsSimplifiedNormalFlowLayout() && !selfNeedsLayout() && !normalChildNeedsLayout();
@@ -164036,7 +164079,7 @@ index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59af
      bool hasOutOfFlowPosition = isOutOfFlowPositioned();
  
      while (ancestor) {
-@@ -633,7 +687,7 @@ RenderElement* RenderObject::markContainingBlocksForLayout(RenderElement* layout
+@@ -633,7 +694,7 @@ RenderElement* RenderObject::markContainingBlocksForLayout(RenderElement* layout
              if (willSkipRelativelyPositionedInlines)
                  container = ancestor->container();
              ancestor->setOutOfFlowChildNeedsLayoutBit(true);
@@ -164045,7 +164088,7 @@ index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59af
          } else if (simplifiedNormalFlowLayout) {
              if (ancestor->needsSimplifiedNormalFlowLayout())
                  return { };
-@@ -1049,6 +1103,9 @@ NODELETE static inline bool fullRepaintIsScheduled(const RenderObject& renderer)
+@@ -1049,6 +1110,9 @@ NODELETE static inline bool fullRepaintIsScheduled(const RenderObject& renderer)
  void RenderObject::issueRepaint(std::optional<LayoutRect> partialRepaintRect, ClipRepaintToLayer clipRepaintToLayer, ForceRepaint forceRepaint, std::optional<LayoutBoxExtent> additionalRepaintOutsets) const
  {
      auto repaintContainer = containerForRepaint();
@@ -164055,7 +164098,7 @@ index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59af
      if (!repaintContainer.renderer)
          repaintContainer = { fullRepaintIsScheduled(*this), &view() };
  
-@@ -1066,6 +1123,20 @@ void RenderObject::issueRepaint(std::optional<LayoutRect> partialRepaintRect, Cl
+@@ -1066,6 +1130,20 @@ void RenderObject::issueRepaint(std::optional<LayoutRect> partialRepaintRect, Cl
      } else
          repaintRect = clippedOverflowRectForRepaint(repaintContainer.renderer.get());
  
@@ -164076,7 +164119,7 @@ index 628baedf840a06d6c02c69ef3f96058e5d537aba..7af5b9d251ab6a5b6d5f4c3e8c9b59af
      repaintUsingContainer(repaintContainer.renderer.get(), repaintRect, clipRepaintToLayer, partialRepaintRect ? RepaintRectIsPartial::Yes : RepaintRectIsPartial::No);
  }
  
-@@ -1120,6 +1191,29 @@ void RenderObject::repaintSlowRepaintObject() const
+@@ -1120,6 +1198,29 @@ void RenderObject::repaintSlowRepaintObject() const
      } else
          repaintRect = snappedIntRect(clippedOverflowRectForRepaint(repaintContainer.get()));
  
@@ -165093,6 +165136,222 @@ index 0000000000000000000000000000000000000000..cff799029b188a06ba83de7d16f2747e
 +} // namespace WebCore
 +
 +#endif // RenderThemeHaiku_h
+diff --git a/Source/WebCore/rendering/mathml/RenderMathMLOperator.cpp b/Source/WebCore/rendering/mathml/RenderMathMLOperator.cpp
+index 5e07fea695f559c9a1c93cb1a2cc59e89b323cf9..802bb6953271e8a1dc93678b884cce6bfa755368 100644
+--- a/Source/WebCore/rendering/mathml/RenderMathMLOperator.cpp
++++ b/Source/WebCore/rendering/mathml/RenderMathMLOperator.cpp
+@@ -191,7 +191,11 @@ void RenderMathMLOperator::stretchTo(LayoutUnit width)
+     m_stretchWidth = width;
+     m_mathOperator.stretchTo(protect(style()), width);
+ 
++#if USE(SUMMIT)
++    setLogicalWidth(width + borderAndPaddingLogicalWidth());
++#else
+     setLogicalWidth(leadingSpace() + width + trailingSpace() + borderAndPaddingLogicalWidth());
++#endif
+     setLogicalHeight(m_mathOperator.ascent() + m_mathOperator.descent() + borderAndPaddingLogicalHeight());
+ }
+ 
+@@ -224,14 +228,19 @@ std::pair<LayoutUnit, LayoutUnit> RenderMathMLOperator::computeIntrinsicLogicalW
+     } else
+         preferredWidth = m_mathOperator.maxPreferredWidth();
+ 
++#if !USE(SUMMIT)
+     // FIXME: The spacing should be added to the whole embellished operator (https://webkit.org/b/124831).
+     // FIXME: The spacing should only be added inside (perhaps inferred) mrow (http://www.w3.org/TR/MathML/chapter3.html#presm.opspacing).
+     preferredWidth = leadingSpace() + preferredWidth + trailingSpace();
++#endif
+     return { preferredWidth, preferredWidth };
+ }
+ 
+ void RenderMathMLOperator::constrainIntrinsicLogicalWidthContributionsByMinMax(LayoutUnit& minContentLogicalWidthContribution, LayoutUnit& maxContentLogicalWidthContribution) const
+ {
++#if USE(SUMMIT)
++    RenderMathMLToken::constrainIntrinsicLogicalWidthContributionsByMinMax(minContentLogicalWidthContribution, maxContentLogicalWidthContribution);
++#else
+     // The operator spacing goes around the operator's box, so min-width and max-width don't apply to it.
+     auto spacing = leadingSpace() + trailingSpace();
+     minContentLogicalWidthContribution -= spacing;
+@@ -239,6 +248,7 @@ void RenderMathMLOperator::constrainIntrinsicLogicalWidthContributionsByMinMax(L
+     RenderMathMLToken::constrainIntrinsicLogicalWidthContributionsByMinMax(minContentLogicalWidthContribution, maxContentLogicalWidthContribution);
+     minContentLogicalWidthContribution += spacing;
+     maxContentLogicalWidthContribution += spacing;
++#endif
+ }
+ 
+ void RenderMathMLOperator::layoutBlock(RelayoutChildren relayoutChildren, LayoutUnit pageLogicalHeight)
+@@ -254,20 +264,29 @@ void RenderMathMLOperator::layoutBlock(RelayoutChildren relayoutChildren, Layout
+ 
+     auto previousSize = borderBoxSize();
+ 
++#if !USE(SUMMIT)
+     LayoutUnit leadingSpaceValue = leadingSpace();
+     LayoutUnit trailingSpaceValue = trailingSpace();
++#endif
+ 
+     if (useMathOperator()) {
+         recomputeLogicalWidth();
+         for (CheckedPtr child = firstInFlowChildBox(); child; child = child->nextInFlowSiblingBox())
+             child->layoutIfNeeded();
++#if USE(SUMMIT)
++        setLogicalWidth(m_mathOperator.width() + borderAndPaddingLogicalWidth());
++#else
+         setLogicalWidth(leadingSpaceValue + m_mathOperator.width() + trailingSpaceValue + borderAndPaddingLogicalWidth());
++#endif
+         setLogicalHeight(m_mathOperator.ascent() + m_mathOperator.descent() + borderAndPaddingLogicalHeight());
+ 
+         updateLogicalHeight();
+ 
+         layoutOutOfFlowBoxes(borderBoxSize() != previousSize ? RelayoutChildren::Yes : relayoutChildren);
+     } else {
++#if USE(SUMMIT)
++        RenderMathMLToken::layoutBlock(relayoutChildren, pageLogicalHeight);
++#else
+         // We first do the normal layout without spacing.
+         // No need to handle padding/border/margin here, RenderMathMLToken::layoutBlock takes care of them.
+         recomputeLogicalWidth();
+@@ -278,6 +297,7 @@ void RenderMathMLOperator::layoutBlock(RelayoutChildren relayoutChildren, Layout
+ 
+         // We then move the children to take spacing into account.
+         shiftInFlowChildren(writingMode().isBidiLTR() ? leadingSpaceValue : -leadingSpaceValue, 0_lu);
++#endif
+     }
+ }
+ 
+diff --git a/Source/WebCore/rendering/mathml/RenderMathMLOperator.h b/Source/WebCore/rendering/mathml/RenderMathMLOperator.h
+index 4261e4a6411da6213cb2523d7e9ba28d3a37f6fd..8d7ac9c479b39d8ee7efbab8656c6b1479c18d43 100644
+--- a/Source/WebCore/rendering/mathml/RenderMathMLOperator.h
++++ b/Source/WebCore/rendering/mathml/RenderMathMLOperator.h
+@@ -71,6 +71,9 @@ public:
+     // Whether the operator paints itself instead of its children.
+     bool paintsOperatorInsteadOfChildren() const { return useMathOperator() || isInvisibleOperator(); }
+     bool isInvisibleOperator() const;
++#if USE(SUMMIT)
++    std::pair<LayoutUnit, LayoutUnit> operatorSpacing() const { return { leadingSpace(), trailingSpace() }; }
++#endif
+ 
+ protected:
+     virtual void updateMathOperator();
+diff --git a/Source/WebCore/rendering/mathml/RenderMathMLRow.cpp b/Source/WebCore/rendering/mathml/RenderMathMLRow.cpp
+index 8ccc118d6125715190506080cf2ecca5f61043b4..7b03604069d06e72ee5be6451653b6b71ab69b54 100644
+--- a/Source/WebCore/rendering/mathml/RenderMathMLRow.cpp
++++ b/Source/WebCore/rendering/mathml/RenderMathMLRow.cpp
+@@ -58,8 +58,52 @@ MathMLRowElement& RenderMathMLRow::element() const
+     return downcast<MathMLRowElement>(nodeForNonAnonymous());
+ }
+ 
++#if USE(SUMMIT)
++static bool isSpaceLikeMathChild(const RenderBox& child)
++{
++    if (child.isRenderMathMLSpace() || (child.element() && child.element()->hasTagName(mtextTag)))
++        return true;
++    if (child.type() != RenderObject::Type::MathMLRow && !child.isRenderMathMLPadded())
++        return false;
++    for (CheckedPtr item = child.firstInFlowChildBox(); item; item = item->nextInFlowSiblingBox()) {
++        if (!isSpaceLikeMathChild(*item))
++            return false;
++    }
++    return true;
++}
++
++static std::pair<LayoutUnit, LayoutUnit> rowOperatorSpacing(const RenderBox& child, bool applySpacing)
++{
++    if (applySpacing) {
++        if (auto* block = dynamicDowncast<RenderMathMLBlock>(child)) {
++            if (CheckedPtr core = block->unembellishedOperator())
++                return core->operatorSpacing();
++        }
++    }
++    return { };
++}
++#endif
++
+ CheckedPtr<RenderMathMLOperator> RenderMathMLRow::unembellishedOperator() const
+ {
++#if USE(SUMMIT)
++    // Only a grouping box can pass its core operator up to the next row.
++    // Fractions and scripts with valid arguments handle their own base.
++    if (isRenderMathMLMath() || isRenderMathMLRoot())
++        return nullptr;
++    CheckedPtr<RenderMathMLOperator> core;
++    for (CheckedPtr child = firstInFlowChildBox(); child; child = child->nextInFlowSiblingBox()) {
++        if (isSpaceLikeMathChild(*child))
++            continue;
++        auto* block = dynamicDowncast<RenderMathMLBlock>(*child);
++        if (core || !block)
++            return nullptr;
++        core = block->unembellishedOperator();
++        if (!core)
++            return nullptr;
++    }
++    return core;
++#else
+     // Per MathML Core spec (section 3.2.4.1), a grouping element (mrow) with a
+     // single embellished operator child is itself an embellished operator.
+     CheckedPtr child = firstInFlowChildBox();
+@@ -71,6 +115,7 @@ CheckedPtr<RenderMathMLOperator> RenderMathMLRow::unembellishedOperator() const
+ 
+     CheckedPtr mathMLBlock = dynamicDowncast<RenderMathMLBlock>(*child);
+     return mathMLBlock ? mathMLBlock->unembellishedOperator() : nullptr;
++#endif
+ }
+ 
+ std::optional<LayoutUnit> RenderMathMLRow::firstLineBaseline() const
+@@ -137,7 +182,14 @@ void RenderMathMLRow::getContentBoundingBox(LayoutUnit& width, LayoutUnit& ascen
+     ascent = 0;
+     descent = 0;
+     width = 0;
++#if USE(SUMMIT)
++    bool applySpacing = !unembellishedOperator();
++#endif
+     for (CheckedPtr child = firstInFlowChildBox(); child; child = child->nextInFlowSiblingBox()) {
++#if USE(SUMMIT)
++        auto [leading, trailing] = rowOperatorSpacing(*child, applySpacing);
++        width += leading + trailing;
++#endif
+         width += child->marginStart(child->writingMode()) + child->logicalWidth() + child->marginEnd(child->writingMode());
+         LayoutUnit childAscent = ascentForChild(*child) + child->marginBefore(child->writingMode());
+         LayoutUnit childDescent = child->logicalHeight() + child->marginLogicalHeight() - childAscent;
+@@ -149,7 +201,14 @@ void RenderMathMLRow::getContentBoundingBox(LayoutUnit& width, LayoutUnit& ascen
+ LayoutUnit RenderMathMLRow::preferredLogicalWidthOfRowItems()
+ {
+     LayoutUnit preferredWidth = 0;
++#if USE(SUMMIT)
++    bool applySpacing = !unembellishedOperator();
++#endif
+     for (CheckedPtr child = firstInFlowChildBox(); child; child = child->nextInFlowSiblingBox()) {
++#if USE(SUMMIT)
++        auto [leading, trailing] = rowOperatorSpacing(*child, applySpacing);
++        preferredWidth += leading + trailing;
++#endif
+         preferredWidth += child->maxContentLogicalWidthContribution() + marginIntrinsicLogicalWidthForChild(*child);
+     }
+     return preferredWidth;
+@@ -164,7 +223,14 @@ std::pair<LayoutUnit, LayoutUnit> RenderMathMLRow::computeIntrinsicLogicalWidthC
+ void RenderMathMLRow::layoutRowItems(LayoutUnit width, LayoutUnit ascent)
+ {
+     LayoutUnit horizontalOffset = 0;
++#if USE(SUMMIT)
++    bool applySpacing = !unembellishedOperator();
++#endif
+     for (CheckedPtr child = firstInFlowChildBox(); child; child = child->nextInFlowSiblingBox()) {
++#if USE(SUMMIT)
++        auto [leading, trailing] = rowOperatorSpacing(*child, applySpacing);
++        horizontalOffset += leading;
++#endif
+         horizontalOffset += child->marginStart(child->writingMode());
+         LayoutUnit childVerticalOffset = ascent - ascentForChild(*child);
+         LayoutUnit childWidth = child->logicalWidth();
+@@ -176,6 +242,9 @@ void RenderMathMLRow::layoutRowItems(LayoutUnit width, LayoutUnit ascent)
+             repaintRectangle(*repaintRect);
+         }
+         horizontalOffset += childWidth + child->marginEnd(child->writingMode());
++#if USE(SUMMIT)
++        horizontalOffset += trailing;
++#endif
+     }
+ }
+ 
 diff --git a/Source/WebCore/rendering/paint/BackgroundPainter.cpp b/Source/WebCore/rendering/paint/BackgroundPainter.cpp
 index 51ae0dafda1425ccfacdaaab14bdad34f8dee1ad..ec80c56c576978a58e01e649dd64a666b621992b 100644
 --- a/Source/WebCore/rendering/paint/BackgroundPainter.cpp
@@ -165417,6 +165676,22 @@ index 72b35ead1e6a0909e40de96fc3075de9e02e96b2..ea982a74134eb671b5568f6cb1a2794b
  
      std::optional<FloatRoundedRect> snappedOffsetReferenceRect(float deviceScaleFactor) const;
      // Only for use in contexts where pixel snapping doesn't matter.
+diff --git a/Source/WebCore/rendering/paint/MathMLPainter.cpp b/Source/WebCore/rendering/paint/MathMLPainter.cpp
+index cde13d2b07011ead0fe108ed6ae12cdc3751d25b..5976dbc77b527c97b414ffbc620698cfbae5cdf0 100644
+--- a/Source/WebCore/rendering/paint/MathMLPainter.cpp
++++ b/Source/WebCore/rendering/paint/MathMLPainter.cpp
+@@ -240,7 +240,11 @@ void MathMLPainter::paintOperator(const DisplayIterator::UnfragmentedBox& box, P
+         return;
+ 
+     auto operatorTopLeft = origin;
++#if USE(SUMMIT)
++    operatorTopLeft.move(mathOperator->borderLeft() + mathOperator->paddingLeft(), mathOperator->borderAndPaddingBefore());
++#else
+     operatorTopLeft.move((mathOperator->writingMode().isBidiLTR() ? mathOperator->leadingSpace() : mathOperator->trailingSpace()) + mathOperator->borderLeft() + mathOperator->paddingLeft(), mathOperator->borderAndPaddingBefore());
++#endif
+ 
+     mathOperator->m_mathOperator.paint(mathOperator->usedStyle(), info, operatorTopLeft, mathOperator->documentState().deviceScaleFactor);
+ }
 diff --git a/Source/WebCore/rendering/paint/TextBoxPainter.cpp b/Source/WebCore/rendering/paint/TextBoxPainter.cpp
 index 1b7ad6dd41346812f8815ca13d4dfbc04826355a..4868777cca2d290c6d2479011149e53ffcac97e6 100644
 --- a/Source/WebCore/rendering/paint/TextBoxPainter.cpp
