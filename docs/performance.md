@@ -1,5 +1,47 @@
 # Summit performance: Speedometer 3.1 baseline, where the time goes, stress test
 
+## 26 December 2026 — The content blocker's selector table (#761)
+
+The compact table in 064a0f292 stores the selector text once and looks up
+class and ID names by hash. In a web process with two lists and 28,171
+selectors, the table itself took 1.42 MiB, down from 14.36 MiB with the old
+maps. The number reported by the index trace counts the table, while the
+figures below include the rest of the blocker.
+
+The [Linux measurements in #761](https://github.com/airos-works/summit/issues/761)
+explain why four tabs can still exceed the target of 5 MiB per process.
+With software drawing, turning on Standard added 8.3 MiB per page process
+on GNOME and 7.9 MiB on KDE in the 26 December runs. Proportional set size
+(PSS) divides the mapped filter lists among the processes sharing them.
+With four tabs, each carries 4 to 5 MiB of those files and about 3.5 MiB
+of other memory. With 20 tabs, the earlier measurements found a total cost
+per page of 0.5 to 3.4 MiB on GNOME and about 2 MiB on KDE.
+
+On air/OS, the earlier four-tab test found 106.6 MiB of heap per web
+process with the compact table and 110.1 MiB with the maps. The following
+test measures first contentful paint in a fresh browser process in an
+x86-64 air/OS VM with software drawing. It uses the same profile and
+already compiled lists, alternating which version runs first in each pair.
+
+| 12 paired starts | Median | Range |
+| --- | ---: | ---: |
+| Compact table | 107 ms | 90–122 ms |
+| Old maps | 131 ms | 112–154 ms |
+
+The compact table was faster in 11 of 12 pairs. The median paired saving
+was 24 ms. These times run from navigation to the first contentful paint
+of a small page on this VM. They exclude application startup.
+
+To repeat, serve a small uncached HTML page from the host over HTTP
+(`10.0.2.2` in QEMU). Include a heading, a paragraph, two divs with
+class `ad_banner`, one with ID `ad_banner` and a plain control div.
+Read the first `first-contentful-paint` entry from
+`performance.getEntriesByType("paint")`. In all 24 runs the three ad
+elements had computed display `none` and the control had `block`.
+Set `SUMMIT_GENERIC_INDEX_TRACE=1` to check the table and selector count
+on every start. Use `SUMMIT_COMPACT_GENERIC_INDEX=0` for the maps and
+`SUMMIT_COMPACT_GENERIC_INDEX=1` for the compact table.
+
 ## 25 December 2026 — A web font that arrives restyles only what uses it (#1188)
 
 When a web font had arrived, WebKit computed the style of the whole page again.
