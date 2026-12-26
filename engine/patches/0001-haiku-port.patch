@@ -19311,6 +19311,83 @@ index 7f87767e0757e57ab772c35546c1bb44824d9bb6..876b40cbaba5f45abea20c3995807656
  
      readonly attribute ByteString method;
      [ImplementedAs=urlString] readonly attribute USVString url;
+diff --git a/Source/WebCore/Modules/fetch/FetchResponse.cpp b/Source/WebCore/Modules/fetch/FetchResponse.cpp
+index 99b3933b5189b5a166d811f7ef0fa9d79d981d67..d4567b4b298e8a5c08adc4fe46c1fa2dd3fb0780 100644
+--- a/Source/WebCore/Modules/fetch/FetchResponse.cpp
++++ b/Source/WebCore/Modules/fetch/FetchResponse.cpp
+@@ -203,7 +203,11 @@ ExceptionOr<Ref<FetchResponse>> FetchResponse::clone(JSDOMGlobalObject& globalOb
+ 
+     // If loading, let's create a stream so that data is teed on both clones.
+     RefPtr context = scriptExecutionContext();
++#if USE(SUMMIT)
++    if (isLoading() && !isBodyNull() && !m_readableStreamSource) {
++#else
+     if (isLoading() && !m_readableStreamSource) {
++#endif
+         auto* globalObject = context ? context->globalObject() : nullptr;
+         if (!globalObject)
+             return Exception { ExceptionCode::InvalidStateError, "Context is stopped"_s };
+@@ -417,6 +421,12 @@ void FetchResponse::Loader::didReceiveResponse(std::optional<ResourceLoaderIdent
+         document->quirks().clearLogoutSurvivingIdentityCookiesIfNeeded(resourceResponse.url(), resourceResponse.httpStatusCode());
+ 
+     response->setReceivedInternalResponse(resourceResponse, m_credentials);
++#if USE(SUMMIT)
++    // Main fetch: discard the provisional body before exposing the response.
++    // The network load can still be in progress when script clones it.
++    if (m_methodHasNullBody || isHttpNullBodyStatus(resourceResponse.httpStatusCode()))
++        response->m_body.reset();
++#endif
+ 
+     if (auto responseCallback = std::exchange(m_responseCallback, nullptr))
+         responseCallback(response.releaseNonNull());
+@@ -428,6 +438,11 @@ void FetchResponse::Loader::didReceiveData(const SharedBuffer& buffer)
+     if (!response)
+         return;
+ 
++#if USE(SUMMIT)
++    // FetchLoader forwards data here once its weak consumer is gone.
++    if (response->isBodyNull())
++        return;
++#endif
+     ASSERT(response->m_readableStreamSource || m_consumeDataCallback);
+ 
+     if (m_consumeDataCallback) {
+@@ -458,6 +473,9 @@ void FetchResponse::Loader::didReceiveData(const SharedBuffer& buffer)
+ bool FetchResponse::Loader::start(ScriptExecutionContext& context, const FetchRequest& request, const AtomString& initiator)
+ {
+     m_credentials = request.fetchOptions().credentials;
++#if USE(SUMMIT)
++    m_methodHasNullBody = request.method() == "HEAD"_s || request.method() == "CONNECT"_s;
++#endif
+     Ref loader = FetchLoader::create(*this, protect(m_response->m_body->consumer()).ptr());
+     m_loader = loader.copyRef();
+     loader->start(context, request, initiator);
+diff --git a/Source/WebCore/Modules/fetch/FetchResponse.h b/Source/WebCore/Modules/fetch/FetchResponse.h
+index 92794d6d4410e97e8f2f734a48732cc7c3c824a1..b9598d17bead949329bff3b205fd1a8ad45ec285 100644
+--- a/Source/WebCore/Modules/fetch/FetchResponse.h
++++ b/Source/WebCore/Modules/fetch/FetchResponse.h
+@@ -100,7 +100,11 @@ public:
+     void setBodyData(ResponseData&&, uint64_t bodySizeWithPadding);
+ 
+     bool isLoading() const { return !!m_loader; }
++#if USE(SUMMIT)
++    bool isBodyReceivedByChunk() const { return !isBodyNull() && (isLoading() || hasReadableStreamBody()); }
++#else
+     bool isBodyReceivedByChunk() const { return isLoading() || hasReadableStreamBody(); }
++#endif
+     bool isBlobBody() const { return !isBodyNull() && body().isBlob(); }
+     bool isBlobFormData() const { return !isBodyNull() && body().isFormData(); }
+ 
+@@ -188,6 +192,9 @@ private:
+         RefPtr<FetchLoader> m_loader;
+         const Ref<PendingActivity<FetchResponse>> m_pendingActivity;
+         FetchOptions::Credentials m_credentials;
++#if USE(SUMMIT)
++        bool m_methodHasNullBody { false };
++#endif
+         bool m_shouldStartStreaming { false };
+         const RefPtr<ReadableStreamToSharedBufferSink> m_pendingUpload;
+     };
 diff --git a/Source/WebCore/Modules/fetch/IPAddressSpace.cpp b/Source/WebCore/Modules/fetch/IPAddressSpace.cpp
 index ff21453c0f447dfd81bd498ae9ec33d8ba773e77..d5f6001dbacbedd6e1b1a0a8b8b749b9f9e859d9 100644
 --- a/Source/WebCore/Modules/fetch/IPAddressSpace.cpp

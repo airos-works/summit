@@ -1,0 +1,24 @@
+<!doctype html>
+<title>Network responses with a null body</title>
+<script>
+(async () => {
+    for (const [method, status] of [["HEAD", 200], ["GET", 204], ["GET", 205], ["GET", 304]]) {
+        const response = await fetch("/status/" + status, { method });
+        const label = method + " " + status;
+        if (response.status !== status || response.body !== null)
+            throw new Error(label + " expected a null body, got " + response.status + " " + response.body);
+        for (const copy of [response.clone(), response]) {
+            if (copy.body !== null || await copy.text() !== "" || (await copy.arrayBuffer()).byteLength || copy.bodyUsed)
+                throw new Error(label + " consumed a null body");
+        }
+    }
+    const empty = await fetch("/status/200");
+    if (!(empty.body instanceof ReadableStream) || await empty.text() !== "" || !empty.bodyUsed)
+        throw new Error("Empty 200 should have a consumable body");
+    await empty.text().then(() => { throw new Error("Read an empty stream twice"); }, error => {
+        if (!(error instanceof TypeError))
+            throw error;
+    });
+    document.title = "PASS";
+})().catch(error => { document.title = "FAIL " + error.message; });
+</script>
