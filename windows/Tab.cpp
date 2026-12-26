@@ -103,6 +103,7 @@ void Tab::release()
     startsOver = false;
     waitingForExtensions = returning = false;
     freezer.Reset();
+    dropPlaceholder();
     if (!page) return;
     if (window.app.pip) window.app.pip->gone(*this);
     if (window.app.tools) window.app.tools->gone(*this);
@@ -130,11 +131,15 @@ void Tab::create(WKPageConfigurationRef popup, const std::string& url)
     if (view) return;
     // Also said for others: the engine keeps a page it was told of for the next one.
     extensionPage = !popup && window.app.extensions && window.app.extensions->prepare(apart() ? std::string() : url);
-    auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor, offTheRecord ? offTheRecord->store.get() : nullptr);
-    view = adopt(WKViewCreate(window.frameOf(*this), popup ? popup : config.get(),
-        window.preview.tab.get() == this ? window.preview.frame : window.hwnd));
-    child = WKViewGetWindow(view.get());
-    page = WKViewGetPage(view.get());
+    if (popup || extensionPage || apart()) dropPlaceholder();
+    if (takePlaceholder()) resized(window.frameOf(*this));
+    else {
+        auto config = popup ? Owned<WKPageConfigurationRef>() : window.app.configuration(window.privateMode, window.tor, offTheRecord ? offTheRecord->store.get() : nullptr);
+        view = adopt(WKViewCreate(window.frameOf(*this), popup ? popup : config.get(),
+            window.preview.tab.get() == this ? window.preview.frame : window.hwnd));
+        child = WKViewGetWindow(view.get());
+        page = WKViewGetPage(view.get());
+    }
     // The page's window is black until its first frame.
     covered = SetWindowRgn(child, CreateRectRgn(0, 0, 0, 0), FALSE);
     WKPageListenForLayoutMilestones(page, kWKDidFirstVisuallyNonEmptyLayout);

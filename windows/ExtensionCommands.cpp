@@ -165,7 +165,7 @@ Tab* ExtensionCommands::tabNamed(uint64_t page) const
     if (!page) return nullptr;
     for (const auto& window : fApp.windows) {
         if (window->privateMode || window->closing) continue;
-        for (const auto& tab : window->tabs) if (tab->page && !tab->apart() && WKSummitExtensionsPageIdentifier(tab->page) == page) return tab.get();
+        for (const auto& tab : window->tabs) if (tab->extensionID() == page) return tab.get();
     }
     return nullptr;
 }
@@ -174,7 +174,7 @@ void ExtensionCommands::respond(const std::string& id, const char* status, const
 {
     json request { { "op", "respond" }, { "identifier", id }, { "status", status }, { "error", error }, { "pages", json::array() } };
     for (const auto* tab : tabs)
-        if (const auto page = tab && tab->page ? WKSummitExtensionsPageIdentifier(tab->page) : 0) request["pages"].push_back(std::to_string(page));
+        if (const auto page = tab ? tab->extensionID() : 0) request["pages"].push_back(std::to_string(page));
     if (!data.empty()) request["data"] = data;
     fCall(std::move(request), {});
 }
@@ -228,7 +228,8 @@ void ExtensionCommands::run(const json& fields)
         return done();
     case GoBack: case GoForward:
         if (!tab) return missing();
-        if (command == GoBack) WKPageGoBack(tab->page);
+        if (!tab->page) tab->load();
+        else if (command == GoBack) WKPageGoBack(tab->page);
         else WKPageGoForward(tab->page);
         return done();
     case MoveTab: {
@@ -257,7 +258,6 @@ void ExtensionCommands::run(const json& fields)
         tab->window.pin(*tab, flag(fields, "pinned"));
         return done();
     case DiscardTab:
-        // An unloaded tab has no page here, and an extension would take it for closed.
         return respond(id, "B_NOT_SUPPORTED", {}, "Extensions cannot unload tabs on Windows.");
     case OpenWindow: case CloseWindow: case FocusWindow: case SetWindowState: case SetWindowFrame:
         return window(command, fields);

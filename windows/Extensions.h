@@ -31,6 +31,7 @@ public:
     bool prepare(const std::string& url);
     void changed(Window&);
     void sync(Window&);
+    void moreUnloaded(Window&); // makes the next pages for its unloaded tabs
     void closed(Window&);
     void menu(Window&);
     void manage(Window&);

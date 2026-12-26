@@ -71,6 +71,11 @@ std::unique_ptr<Tab> Tab::moved(Window& to)
     next->captureState = captureState;
     next->cookieAnswers = cookieAnswers;
     if (!window.privateMode) next->siteAnswers = siteAnswers;
+    next->toldUnloaded = toldUnloaded;
+    if (placeholder.page) {
+        next->placeholder = std::exchange(placeholder, {});
+        WKViewSetParentWindow(next->placeholder.view.get(), to.hwnd);
+    }
     if (!page) return next;
     show(false);
     // A frozen page has to be known as one, or nothing would thaw it (#692).

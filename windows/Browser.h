@@ -313,6 +313,18 @@ struct Tab {
     // url: what the page is for; an extension's page is made for it (#946).
     void create(WKPageConfigurationRef popup = nullptr, const std::string& url = {});
     bool extensionPage = false;
+    // PlaceholderPages.cpp (#1312): a page that stands for the tab to
+    // extensions while it has none, and what they were told last.
+    struct Placeholder {
+        Owned<WKViewRef> view;
+        WKPageRef page = nullptr;
+        HWND child = nullptr;
+    } placeholder;
+    std::string toldUnloaded;
+    void makePlaceholder();
+    void dropPlaceholder();
+    bool takePlaceholder();
+    uint64_t extensionID() const; // 0: extensions don't know the tab
     // The page's callbacks, for this tab.
     void connect();
     // MoveTabs.cpp

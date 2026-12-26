@@ -43,6 +43,9 @@ constexpr unsigned managerID = 106, reviewID = 107, listID = 510, detailsID = 51
     installID = 512, enableID = 513, updateID = 514, removeID = 515, statusID = 516, developerID = 517, linkID = 518,
     automaticID = 519, checkID = 520, accessID = 522, accessDialogID = 108, itemsID = 530, takeBackID = 531, userScriptsID = 532;
 constexpr UINT_PTR stageTimer = 1;
+// A browser window's, and the milliseconds for placeholder pages at a time.
+constexpr UINT_PTR placeholderTimer = 14;
+constexpr int placeholderTime = 8;
 
 // The browser-command bridge uses four-character message codes on each port.
 constexpr uint32_t code(const char (&name)[5])
@@ -1261,22 +1264,60 @@ struct WinExtensions::Impl {
         }
     }
 
+    // Pages for the window's tabs that have none, while an extension runs. A
+    // few at a time: a page takes milliseconds, and a window can have hundreds
+    // of tabs. True when some are left; the window is told again then.
+    bool placeholders(Window& window)
+    {
+        if (running.empty()) {
+            for (const auto& tab : window.tabs) tab->dropPlaceholder();
+            return false;
+        }
+        LARGE_INTEGER start, now, frequency;
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&start);
+        for (const auto& tab : window.tabs) {
+            if (tab->page || tab->placeholder.page || tab->unrecorded()) continue;
+            QueryPerformanceCounter(&now);
+            if ((now.QuadPart - start.QuadPart) * 1000 > frequency.QuadPart * placeholderTime) {
+                // A timer lets the keyboard, the mouse and painting go first.
+                SetTimer(window.hwnd, placeholderTimer, USER_TIMER_MINIMUM, [](HWND hwnd, UINT, UINT_PTR id, DWORD) {
+                    KillTimer(hwnd, id);
+                    if (!Application::shared || !Application::shared->extensions) return;
+                    for (const auto& window : Application::shared->windows)
+                        if (window->hwnd == hwnd) return Application::shared->extensions->moreUnloaded(*window);
+                });
+                return true;
+            }
+            tab->makePlaceholder();
+        }
+        return false;
+    }
+
     void sync(Window& window)
     {
         if (!ready || window.privateMode || window.closing || !window.hwnd) return;
         if (entries.empty() && running.empty() && !busy) {
+            placeholders(window);
             if (actions.erase(window.hwnd))
                 call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", json::array() } });
             return;
         }
+        const bool more = placeholders(window);
         json pages = json::array();
         for (const auto& tab : window.tabs) {
-            if (tab->page && !tab->apart()) {
-                if (auto id = WKSummitExtensionsPageIdentifier(tab->page)) pages.push_back(std::to_string(id));
+            const auto id = tab->extensionID();
+            // The unloaded tabs all at once, when each has its page.
+            if (!id || (!tab->page && more && tab->toldUnloaded.empty())) continue;
+            const auto& record = tab->record;
+            if (const auto now = tab->page ? std::string() : std::to_string(id) + "\n" + record.url + "\n" + record.title; now != tab->toldUnloaded) {
+                call({ { "op", "setTabDiscarded" }, { "page", std::to_string(id) }, { "discarded", !tab->page }, { "url", record.url }, { "title", record.title } });
+                tab->toldUnloaded = now;
             }
+            pages.push_back(std::to_string(id));
         }
         for (const auto& tab : window.tabs)
-            if (const auto id = tab->page && !tab->apart() ? WKSummitExtensionsPageIdentifier(tab->page) : 0) {
+            if (const auto id = tab->extensionID()) {
                 const bool on = window.strip.Find(tab->id) && window.strip.Find(tab->id)->pinned;
                 if (on == pinned.contains(id)) continue;
                 on ? void(pinned.insert(id)) : void(pinned.erase(id));
@@ -1295,7 +1336,7 @@ struct WinExtensions::Impl {
             }
             before = pages;
         }
-        auto active = page(window);
+        const auto active = std::to_string(window.tab() && !window.tab()->unrecorded() ? window.tab()->extensionID() : 0);
         call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", pages }, { "moved", moved },
             { "active", active }, { "focused", GetForegroundWindow() == window.hwnd } });
         const auto look = std::string(window.compact ? "popup/" : "normal/") + (window.fullscreen ? "fullscreen" : IsIconic(window.hwnd) ? "minimized" : IsZoomed(window.hwnd) ? "maximized" : "normal");
@@ -1651,6 +1692,11 @@ void WinExtensions::changed(Window& window)
 }
 
 void WinExtensions::sync(Window& window) { m_impl->sync(window); }
+// They are told of when all are there.
+void WinExtensions::moreUnloaded(Window& window)
+{
+    if (!window.closing && !m_impl->placeholders(window)) changed(window);
+}
 
 void WinExtensions::closed(Window& window)
 {
