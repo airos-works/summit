@@ -185157,7 +185157,7 @@ index 0000000000000000000000000000000000000000..6b5d02a6575f88c37652129def37e82d
 +
 +#endif // USE(SUMMIT)
 diff --git a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
-index 51eba53bd94d83d4ce210d46f3224f5a2af06823..b146ecf415ac7e4e7979fc08b60365f1c2071604 100644
+index 51eba53bd94d83d4ce210d46f3224f5a2af06823..46335351c91ae79854c1345091b075f6b8697ca4 100644
 --- a/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 +++ b/Source/WebKit/NetworkProcess/soup/NetworkDataTaskSoup.cpp
 @@ -29,13 +29,18 @@
@@ -186151,18 +186151,21 @@ index 51eba53bd94d83d4ce210d46f3224f5a2af06823..b146ecf415ac7e4e7979fc08b60365f1
      task->didStartRequest();
  }
  
-@@ -1495,6 +2152,10 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
+@@ -1495,6 +2152,13 @@ bool NetworkDataTaskSoup::shouldAllowHSTSProtocolUpgrade() const
  void NetworkDataTaskSoup::protocolUpgradedViaHSTS(SoupMessage* soupMessage)
  {
      m_response = ResourceResponse::syntheticRedirectResponse(m_currentRequest.url(), soupURIToURL(soup_message_get_uri(soupMessage)));
 +#if USE(SUMMIT)
 +    // No connection was made for it. The next one is checked by itself.
 +    m_response.setIPAddressSpace(IPAddressSpace::Public);
++    // An HSTS upgrade changes the scheme only. The default synthetic 302
++    // would turn a form POST into a GET and drop its data.
++    m_response.setHTTPStatusCode(httpStatus307TemporaryRedirect);
 +#endif
      continueHTTPRedirection();
  }
  
-@@ -1543,6 +2204,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
+@@ -1543,6 +2207,15 @@ void NetworkDataTaskSoup::restartedCallback(SoupMessage* soupMessage, NetworkDat
  
  void NetworkDataTaskSoup::didRestart()
  {
