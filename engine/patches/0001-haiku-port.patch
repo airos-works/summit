@@ -8971,7 +8971,7 @@ index f029a2b79657be4c7292cd458cf79db90a51b25b..3f3fead01465d9b81a47c3888d9e74ef
      if (!source)
          return false;
 diff --git a/Source/WTF/wtf/FileSystem.cpp b/Source/WTF/wtf/FileSystem.cpp
-index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..37ddcb7e349658d0ffea8aa1581c9212b9f006f0 100644
+index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..18101754d842074ee300f93c45358f217d12df47 100644
 --- a/Source/WTF/wtf/FileSystem.cpp
 +++ b/Source/WTF/wtf/FileSystem.cpp
 @@ -39,6 +39,9 @@
@@ -8995,7 +8995,33 @@ index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..37ddcb7e349658d0ffea8aa1581c9212
  #if HAVE(STD_FILESYSTEM) || HAVE(STD_EXPERIMENTAL_FILESYSTEM)
  #include <wtf/StdFilesystem.h>
  #endif
-@@ -540,6 +547,12 @@ int statFile(std::span<const char> pathIncludingNullTerminator, struct stat& res
+@@ -151,11 +158,25 @@ typename std::time_t toTimeT(FileTimeType fileTime)
+         return std::chrono::system_clock::to_time_t(std::chrono::time_point_cast<std::chrono::system_clock::duration>(fileTime - decltype(fileTime)::clock::now() + std::chrono::system_clock::now()));
+ }
+ 
++#if USE(SUMMIT)
++template<typename FileTimeType>
++static WallTime toWallTime(FileTimeType fileTime)
++{
++    // Sampling two clocks can put an unchanged file on opposite sides
++    // of a second boundary and fail FileStream's modification check.
++    if constexpr (requires { FileTimeType::clock::to_sys(fileTime); }) {
++        auto time = FileTimeType::clock::to_sys(fileTime);
++        return WallTime::fromRawSeconds(std::chrono::duration<double>(time.time_since_epoch()).count());
++    }
++    return WallTime::fromRawSeconds(toTimeT(fileTime));
++}
++#else
+ static WallTime toWallTime(std::filesystem::file_time_type fileTime)
+ {
+     // FIXME: Use std::chrono::file_clock::to_sys() once we can use C++20.
+     return WallTime::fromRawSeconds(toTimeT(fileTime));
+ }
++#endif
+ 
+ #endif // HAVE(STD_FILESYSTEM) || HAVE(STD_EXPERIMENTAL_FILESYSTEM)
+ 
+@@ -540,6 +561,12 @@ int statFile(std::span<const char> pathIncludingNullTerminator, struct stat& res
  
  std::optional<uint64_t> fileSize(StringImpl* path)
  {
@@ -9008,7 +9034,7 @@ index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..37ddcb7e349658d0ffea8aa1581c9212
      std::error_code ec;
      auto size = std::filesystem::file_size(toStdFileSystemPath(path), ec);
      if (ec)
-@@ -648,6 +661,12 @@ bool deleteNonEmptyDirectory(StringImpl* path)
+@@ -648,6 +675,12 @@ bool deleteNonEmptyDirectory(StringImpl* path)
  
  std::optional<WallTime> fileModificationTime(StringImpl* path)
  {
@@ -9021,7 +9047,7 @@ index 913ceb5f1e54f510a8570163f4e6698b63a7ddac..37ddcb7e349658d0ffea8aa1581c9212
      std::error_code ec;
      auto modificationTime = std::filesystem::last_write_time(toStdFileSystemPath(path), ec);
      if (ec)
-@@ -853,17 +872,15 @@ RefPtr<StringImpl> pathByAppendingComponents(StringView path, std::span<const St
+@@ -853,17 +886,15 @@ RefPtr<StringImpl> pathByAppendingComponents(StringView path, std::span<const St
  RefPtr<StringImpl> createTemporaryDirectory()
  {
      std::error_code ec;
