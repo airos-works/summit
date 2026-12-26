@@ -42610,7 +42610,7 @@ index 71c4d2e83215eca0b81064a646378b47c7621572..59a640622fbc62dd9f20c17e10035381
  
  private:
 diff --git a/Source/WebCore/dom/Document.cpp b/Source/WebCore/dom/Document.cpp
-index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247a3548ad9 100644
+index 97b7db6d9779be24efde944d74778642f68e6007..f2405b939b601f95e71c9e879c2a71f5307d68ce 100644
 --- a/Source/WebCore/dom/Document.cpp
 +++ b/Source/WebCore/dom/Document.cpp
 @@ -394,6 +394,7 @@
@@ -42621,7 +42621,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  #include <ctime>
  #include <ranges>
  #include <wtf/ASCIICType.h>
-@@ -501,6 +502,26 @@
+@@ -501,6 +502,30 @@
  #define DOCUMENT_RELEASE_LOG(channel, fmt, ...) RELEASE_LOG(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  #define DOCUMENT_RELEASE_LOG_ERROR(channel, fmt, ...) RELEASE_LOG_ERROR(channel, "%p - [pageID=%" PRIu64 ", frameID=%" PRIu64 ", isMainFrame=%d] Document::" fmt, this, pageID() ? pageID()->toUInt64() : 0, frameID() ? frameID()->toUInt64() : 0, this->isTopDocument(), ##__VA_ARGS__)
  
@@ -42637,6 +42637,10 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
 +bool summitRestyleForLoadedFontHaiku(Document&, FontSelector&);
 +void summitForgetElementsWithMissingStyleHaiku(Document&);
 +
++namespace Style {
++bool summitKeepsDocumentListenersAtRootHaiku();
++}
++
 +// LocalFrameView.cpp: whether the rendering update's own layout step runs
 +// (updateLayoutAndStyleIfNeededRecursive), and the documents whose
 +// compositing update after a style change waits for it.
@@ -42648,7 +42652,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  namespace WebCore {
  
  WTF_MAKE_TZONE_ALLOCATED_IMPL(Document);
-@@ -857,6 +878,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
+@@ -857,6 +882,9 @@ Ref<Document> Document::createNonRenderedPlaceholder(LocalFrame& frame, const UR
  Document::~Document()
  {
      ASSERT(activeDOMObjectsAreStopped());
@@ -42658,7 +42662,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  
      // RejectedPromiseTracker holds a CheckedRef to us, so it must be destroyed while the CheckedPtr counter is still alive.
      removeRejectedPromiseTracker();
-@@ -2298,10 +2322,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
+@@ -2298,10 +2326,10 @@ RefPtr<CaretPosition> Document::caretPositionFromPoint(double x, double y, Caret
          return nullptr;
  
      RefPtr anchorNode = position.anchorNode();
@@ -42672,7 +42676,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      }
  
      bool adjustPosition = false;
-@@ -2768,6 +2792,17 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
+@@ -2768,6 +2796,17 @@ void Document::updateRenderTree(std::unique_ptr<Style::Update> styleUpdate)
  
  void Document::resolveStyle(ResolveStyleType type)
  {
@@ -42690,7 +42694,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
  
      ASSERT_WITH_SECURITY_IMPLICATION(!view() || !view()->isPainting());
-@@ -2818,6 +2853,9 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2818,6 +2857,9 @@ void Document::resolveStyle(ResolveStyleType type)
          if (type == ResolveStyleType::Rebuild) {
              // This may get set again during style resolve.
              m_hasNodesWithMissingStyle = false;
@@ -42700,7 +42704,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  
              auto newStyle = Style::resolveForDocument(*this);
  
-@@ -2837,19 +2875,45 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2837,19 +2879,45 @@ void Document::resolveStyle(ResolveStyleType type)
  
          {
              Style::TreeResolver resolver(*this, WTF::move(m_pendingRenderTreeUpdate));
@@ -42746,7 +42750,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
              }
  
              m_lastStyleUpdateSizeForTesting = styleUpdate ? styleUpdate->size() : 0;
-@@ -2864,12 +2928,48 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2864,12 +2932,48 @@ void Document::resolveStyle(ResolveStyleType type)
                  fontLoader->loadPendingFonts();
  
              if (styleUpdate) {
@@ -42795,7 +42799,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  
          if (m_renderView->needsLayout())
              layoutContext->scheduleLayout();
-@@ -2899,6 +2999,14 @@ void Document::resolveStyle(ResolveStyleType type)
+@@ -2899,6 +3003,14 @@ void Document::resolveStyle(ResolveStyleType type)
      // Re-evaluate speculation rules after DOM changes that trigger style recalculation.
      // That helps ensure CSS selector matching works correctly.
      considerSpeculationRules();
@@ -42810,7 +42814,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  }
  
  void Document::updateTextRenderer(Text& text, unsigned offsetOfReplacedText, unsigned lengthOfReplacedText)
-@@ -3022,7 +3130,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
+@@ -3022,7 +3134,11 @@ bool Document::updateStyleIfNeededIgnoringPendingStylesheets()
      bool oldIgnore = m_ignorePendingStylesheets;
      m_ignorePendingStylesheets = true;
      // FIXME: This should just invalidate elements with missing styles.
@@ -42822,7 +42826,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
          scheduleFullStyleRebuild();
  
      updateRelevancyOfContentVisibilityElements();
-@@ -3067,13 +3179,27 @@ static bool renderViewStateIsCurrent(const Document& document)
+@@ -3067,13 +3183,27 @@ static bool renderViewStateIsCurrent(const Document& document)
  
  auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Element* context) -> UpdateLayoutResult
  {
@@ -42850,7 +42854,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
                  scheduleFullStyleRebuild();
          }
  
-@@ -3104,8 +3230,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3104,8 +3234,15 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  result = UpdateLayoutResult::ChangesDone;
          }
  
@@ -42866,7 +42870,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  
          // FIXME: This settings().siteIsolationEnabled() indicates a bug when laying out with site isolation.
          ASSERT(isInStyleInterleavedLayoutForSelfOrAncestor() || renderViewStateIsCurrent(*this) || settings().siteIsolationEnabled());
-@@ -3175,6 +3308,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3175,6 +3312,9 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
                  return true;
              };
  
@@ -42876,7 +42880,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
              auto didRunLayout = runForcedLayoutOnSkippedContentIfNeeded();
              if (!didRunLayout && layoutContext->needsLayout(layoutOptions)) {
                  layoutContext->layout(layoutOptions.contains(LayoutOptions::CanDeferUpdateLayerPositions));
-@@ -3182,9 +3318,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3182,9 +3322,18 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
              }
  
              result = didRunLayout ? UpdateLayoutResult::ChangesDone : result;
@@ -42895,7 +42899,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
          }
      }
  
-@@ -3192,6 +3337,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
+@@ -3192,6 +3341,14 @@ auto Document::updateLayout(OptionSet<LayoutOptions> layoutOptions, const Elemen
          protect(view())->flushAnyPendingPostLayoutTasks();
  
      m_ignorePendingStylesheets = oldIgnore;
@@ -42910,7 +42914,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      return result;
  }
  
-@@ -3230,6 +3383,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
+@@ -3230,6 +3387,12 @@ bool Document::updateLayoutIfDimensionsOutOfDate(Element& element, OptionSet<Dim
  {
      ASSERT_WITH_SECURITY_IMPLICATION(isMainThread());
  
@@ -42923,7 +42927,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      // If the stylesheets haven't loaded, just give up and do a full layout ignoring pending stylesheets.
      if (!haveStylesheetsLoaded()) {
          updateLayoutIgnorePendingStylesheets(layoutOptions, &element);
-@@ -3459,10 +3618,16 @@ RectEdges<std::optional<float>> Document::pageMarginInPixels(int pageIndex, Floa
+@@ -3459,10 +3622,16 @@ RectEdges<std::optional<float>> Document::pageMarginInPixels(int pageIndex, Floa
      return pageMarginForStyle(*style, pageBoxSizeInPixels);
  }
  
@@ -42941,7 +42945,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      InspectorInstrumentation::fontDataChanged(*this);
  }
  
-@@ -3507,6 +3672,9 @@ void Document::createRenderTree()
+@@ -3507,6 +3676,9 @@ void Document::createRenderTree()
  
      renderView->setIsInWindow(true);
  
@@ -42951,7 +42955,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      resolveStyle(ResolveStyleType::Rebuild);
  
  #if PLATFORM(MAC)
-@@ -3517,6 +3685,8 @@ void Document::createRenderTree()
+@@ -3517,6 +3689,8 @@ void Document::createRenderTree()
  
  void Document::didBecomeCurrentDocumentInFrame()
  {
@@ -42960,7 +42964,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      // FIXME: Set these when the document is created.
      if (!isTopDocument())
          setCrossOriginOpenerPolicy(crossOriginOpenerPolicy());
-@@ -3601,6 +3771,7 @@ void Document::willDetachPage()
+@@ -3601,6 +3775,7 @@ void Document::willDetachPage()
  void Document::attachToCachedFrame(CachedFrameBase& cachedFrame)
  {
      RELEASE_ASSERT(cachedFrame.document() == this);
@@ -42968,7 +42972,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      ASSERT(cachedFrame.view());
      ASSERT(m_backForwardCacheState == Document::InBackForwardCache);
      if (CheckedPtr localFrameView = dynamicDowncast<LocalFrameView>(cachedFrame.view()))
-@@ -3768,8 +3939,13 @@ void Document::willBeRemovedFromFrame()
+@@ -3768,8 +3943,13 @@ void Document::willBeRemovedFromFrame()
  #endif
  
  #if ENABLE(PICTURE_IN_PICTURE_API)
@@ -42983,7 +42987,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  #endif
  
      protect(cachedResourceLoader())->stopUnusedPreloadsTimer();
-@@ -6375,6 +6551,37 @@ void Document::runScrollSteps()
+@@ -6375,6 +6555,37 @@ void Document::runScrollSteps()
      if (auto page = this->page(); page && page->shouldDeferScrollEvents())
          return;
  
@@ -43021,7 +43025,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      // Service user scroll animations before scroll event dispatch.
      if (RefPtr frameView = view()) {
          MonotonicTime now = MonotonicTime::now();
-@@ -6396,7 +6603,13 @@ void Document::runScrollSteps()
+@@ -6396,7 +6607,13 @@ void Document::runScrollSteps()
          if (scrollAnimationsInProgress)
              protect(page())->scheduleRenderingUpdate({ RenderingUpdateStep::Scroll });
  
@@ -43035,7 +43039,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      }
  
      // FIXME: The order of dispatching is not specified: https://github.com/WICG/visual-viewport/issues/66.
-@@ -6405,6 +6618,15 @@ void Document::runScrollSteps()
+@@ -6405,6 +6622,15 @@ void Document::runScrollSteps()
          auto currentTargets = WTF::move(m_pendingScrollEventTargetList->targets);
          for (auto& [reachableTarget, type] : currentTargets) {
              Ref target = reachableTarget.get();
@@ -43051,7 +43055,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
              auto bubbles = target->isDocumentNode() ? Event::CanBubble::Yes : Event::CanBubble::No;
              auto eventName = [&] {
                  switch (type) {
-@@ -6426,13 +6648,31 @@ void Document::runScrollSteps()
+@@ -6426,13 +6652,31 @@ void Document::runScrollSteps()
                  return frameView->scrollableAreaForNode(target);
              }();
  
@@ -43083,7 +43087,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
          }
      }
      if (m_needsVisualViewportScrollEvent) {
-@@ -6441,6 +6681,17 @@ void Document::runScrollSteps()
+@@ -6441,6 +6685,17 @@ void Document::runScrollSteps()
          if (RefPtr window = this->window())
              protect(window->visualViewport())->dispatchEvent(Event::create(eventNames().scrollEvent, Event::CanBubble::No, Event::IsCancelable::No));
      }
@@ -43101,7 +43105,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  }
  
  void Document::flushDeferredScrollEvents()
-@@ -6738,6 +6989,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
+@@ -6738,6 +6993,11 @@ static void updateCaptureSourceToPageMutedState(Document& document, Page& page,
          source.setMuted(page.mutedState().contains(MediaProducerMutedState::WindowCaptureIsMuted));
          break;
      case CaptureDevice::DeviceType::SystemAudio:
@@ -43113,7 +43117,39 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      case CaptureDevice::DeviceType::Speaker:
      case CaptureDevice::DeviceType::Unknown:
          ASSERT_NOT_REACHED();
-@@ -8195,6 +8451,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
+@@ -6998,6 +7258,31 @@ void Document::invalidateEventListenerRegions()
+     CheckedRef rootStyle = renderView->mutableStyle();
+     auto changed = Style::Adjuster::adjustEventListenerRegionTypesForRootStyle(rootStyle, *this);
+ 
++#if USE(SUMMIT)
++    if (Style::summitKeepsDocumentListenersAtRootHaiku()) {
++        // No element's style holds these kinds, so only the regions of the layers are out of date. A listener
++        // on an element invalidates that element's style itself.
++        if (!changed)
++            return;
++        for (CheckedPtr layer = renderView->layer(); layer;) {
++            if (layer->isComposited() || layer->isRenderViewLayer())
++                layer->invalidateEventRegion(RenderLayer::EventRegionInvalidationReason::Style);
++            if (CheckedPtr child = layer->firstChild()) {
++                layer = child;
++                continue;
++            }
++            while (layer && !layer->nextSibling())
++                layer = layer->parent();
++            if (layer)
++                layer = layer->nextSibling();
++        }
++        if (RefPtr frame = this->frame())
++            frame->invalidateContentEventRegionsIfNeeded(LocalFrame::InvalidateContentEventRegionsReason::EventHandlerChange);
++        scheduleRenderingUpdate(RenderingUpdateStep::EventRegionUpdate);
++        return;
++    }
++#endif
++
+     if (changed)
+         scheduleFullStyleRebuild();
+     else
+@@ -8195,6 +8480,7 @@ void Document::setBackForwardCacheState(BackForwardCacheState state)
      if (m_backForwardCacheState == state)
          return;
  
@@ -43121,7 +43157,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      m_backForwardCacheState = state;
  
      RefPtr frameView = view();
-@@ -8310,6 +8567,8 @@ void Document::resume(ReasonForSuspension reason)
+@@ -8310,6 +8596,8 @@ void Document::resume(ReasonForSuspension reason)
      if (!m_isSuspended)
          return;
  
@@ -43130,7 +43166,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      for (auto element : copyToVectorOf<Ref<Element>>(m_documentSuspensionCallbackElements))
          element->resumeFromDocumentSuspension();
  
-@@ -9156,6 +9415,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
+@@ -9156,6 +9444,11 @@ void Document::initSecurityContext(RefPtr<SecurityOriginPolicy>&& securityOrigin
      setIsOriginKeyed(ownerDocument->isOriginKeyed());
      m_isSecureContext = ownerDocument->m_isSecureContext;
      setAgentClusterIdentifier(ownerDocument->agentClusterIdentifier());
@@ -43142,7 +43178,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  
      // https://html.spec.whatwg.org/multipage/browsers.html#creating-a-new-browsing-context (Step 12)
      // If creator is non-null and creator's origin is same origin with creator's relevant settings object's top-level origin, then set coop
-@@ -9679,6 +9943,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
+@@ -9679,6 +9972,14 @@ Variant<Document::SkipTransition, Vector<AtomString>> Document::resolveViewTrans
      if (hidden())
          return SkipTransition { };
  
@@ -43157,7 +43193,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      RefPtr rule = protect(styleScope().resolver())->viewTransitionRule();
      if (rule && rule->computedNavigation() == ViewTransitionNavigation::Auto)
          return rule->types();
-@@ -11284,21 +11556,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
+@@ -11284,21 +11585,54 @@ void Document::removeIntersectionObserver(IntersectionObserver& observer)
  static void updateAndNotifyIntersectionObservers(const Vector<WeakPtr<IntersectionObserver>>& intersectionObservers, const Frame& hostFrame)
  {
      Vector<WeakPtr<IntersectionObserver>> intersectionObserversWithPendingNotifications;
@@ -43212,7 +43248,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  }
  
  void Document::updateRemoteIntersectionObservers()
-@@ -11540,9 +11845,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11540,9 +11874,17 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      case MediaProducerMediaCaptureKind::Camera:
          return source.deviceType() == CaptureDevice::DeviceType::Camera;
      case MediaProducerMediaCaptureKind::Display: {
@@ -43230,7 +43266,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
          return source.deviceType() == CaptureDevice::DeviceType::SystemAudio;
      case MediaProducerMediaCaptureKind::EveryKind:
          return true;
-@@ -11551,6 +11864,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
+@@ -11551,6 +11893,19 @@ static bool isSourceMatchingMediaCaptureKind(const RealtimeMediaSource& source,
      return false;
  }
  
@@ -43250,7 +43286,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  void Document::stopMediaCapture(MediaProducerMediaCaptureKind kind)
  {
      bool didEndCapture = false;
-@@ -12449,6 +12775,16 @@ const Style::ComputedStyle& Document::initialStyle() const
+@@ -12449,6 +12804,16 @@ const Style::ComputedStyle& Document::initialStyle() const
          auto initialComputedFontSize = Style::fontSizeForKeyword(CSSValueID::Medium, false, *this);
          auto initialUsedFontSize = Style::usedFontSizeFromComputedSize(initialComputedFontSize, false, zoomForFontDescription, Style::MinimumFontSizeRule::AbsoluteAndRelative, settingsValues());
          auto allowUserInstalledFonts = settings().shouldAllowUserInstalledFonts() ? AllowUserInstalledFonts::Yes : AllowUserInstalledFonts::No;
@@ -43267,7 +43303,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
  
          FontCascadeDescription fontDescription;
          fontDescription.setComputedLocale(contentLanguage());
-@@ -13000,6 +13336,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
+@@ -13000,6 +13365,16 @@ std::optional<uint64_t> Document::noiseInjectionHashSalt() const
  {
      if (!page() || !noiseInjectionPolicies())
          return std::nullopt;
@@ -43284,7 +43320,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      return protect(page())->noiseInjectionHashSaltForDomain(RegistrableDomain { m_url });
  }
  
-@@ -13133,6 +13479,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
+@@ -13133,6 +13508,16 @@ RefPtr<ViewTransition> Document::startViewTransition(StartViewTransitionCallback
          return viewTransition;
      }
  
@@ -43301,7 +43337,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
      if (RefPtr activeViewTransition = m_activeViewTransition)
          activeViewTransition->skipViewTransition(Exception { ExceptionCode::AbortError, "Old view transition aborted by new view transition."_s });
  
-@@ -13157,7 +13513,7 @@ void Document::performPendingViewTransitions()
+@@ -13157,7 +13542,7 @@ void Document::performPendingViewTransitions()
      else if (activeViewTransition->phase() == ViewTransitionPhase::Animating)
          activeViewTransition->handleTransitionFrame();
  
@@ -43310,7 +43346,7 @@ index 97b7db6d9779be24efde944d74778642f68e6007..046403e7a2c22fd70a4db1c8040d5247
          scheduleRenderingUpdate(RenderingUpdateStep::PerformPendingViewTransitions);
  }
  
-@@ -13339,7 +13695,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
+@@ -13339,7 +13724,10 @@ void Document::updateCachedSetInnerHTML(const String& sourceString, ContainerNod
  {
      auto& cache = cachedSetInnerHTML();
  
@@ -158281,6 +158317,67 @@ index a66b903223c305c02870b89a992e6d3afda41cb5..31c052e406af2f84813e1fdde495f920
      NODELETE RenderElement& owner() const;
      NODELETE void addRenderer(RenderCounter&);
      NODELETE void removeRenderer(RenderCounter&);
+diff --git a/Source/WebCore/rendering/EventRegion.cpp b/Source/WebCore/rendering/EventRegion.cpp
+index c9ecf685b49c42fa536745d3463a40e6f2145eb0..82afa4284dbf2db38cce54a701404ac2d09d3344 100644
+--- a/Source/WebCore/rendering/EventRegion.cpp
++++ b/Source/WebCore/rendering/EventRegion.cpp
+@@ -51,6 +51,12 @@
+ 
+ namespace WebCore {
+ 
++#if USE(SUMMIT)
++namespace Style {
++bool summitKeepsDocumentListenersAtRootHaiku();
++}
++#endif
++
+ WTF_MAKE_TZONE_ALLOCATED_IMPL(EventRegionContext);
+ 
+ EventRegionContext::EventRegionContext(EventRegion& eventRegion)
+@@ -667,6 +673,18 @@ static bool needsSynchronousWheelEvents(const RenderObject& renderer)
+ }
+ #endif
+ 
++#if USE(SUMMIT)
++// The kinds of listeners that apply to a box: its style's and those on its document (StyleAdjuster.cpp).
++OptionSet<EventListenerRegionType> summitEventListenerRegionTypesHaiku(const RenderObject& renderer, const Style::ComputedStyle& style)
++{
++    auto types = style.eventListenerRegionTypes();
++    // The default style stands for no box of the page.
++    if (Style::summitKeepsDocumentListenersAtRootHaiku() && &style != &Style::ComputedStyle::defaultStyleSingleton())
++        types.add(renderer.view().style().eventListenerRegionTypes());
++    return types;
++}
++#endif
++
+ // Keep uniteWouldNotChangeRegions() in sync with this function.
+ void EventRegion::unite(const Region& region, const RenderObject& renderer, const Style::ComputedStyle& style, bool overrideUserModifyIsEditable)
+ {
+@@ -682,7 +700,11 @@ void EventRegion::unite(const Region& region, const RenderObject& renderer, cons
+         subtractAutoFromTouchActions(region);
+ #endif
+ 
++#if USE(SUMMIT)
++    auto eventListenerRegionTypes = summitEventListenerRegionTypesHaiku(renderer, style);
++#else
+     auto eventListenerRegionTypes = style.eventListenerRegionTypes();
++#endif
+ #if ENABLE(WHEEL_EVENT_REGIONS)
+     if (needsSynchronousWheelEvents(renderer))
+         eventListenerRegionTypes.add(EventListenerRegionType::NonPassiveWheel);
+@@ -983,8 +1005,12 @@ bool EventRegion::uniteWouldNotChangeRegions(const Region& region, const RenderO
+ #endif
+ 
+ #if ENABLE(WHEEL_EVENT_REGIONS) || ENABLE(TOUCH_EVENT_REGIONS)
++#if USE(SUMMIT)
++    auto eventListenerRegionTypes = summitEventListenerRegionTypesHaiku(renderer, style);
++#else
+     auto eventListenerRegionTypes = style.eventListenerRegionTypes();
+ #endif
++#endif
+ #if ENABLE(WHEEL_EVENT_REGIONS)
+     if (needsSynchronousWheelEvents(renderer))
+         eventListenerRegionTypes.add(EventListenerRegionType::NonPassiveWheel);
 diff --git a/Source/WebCore/rendering/Grid.h b/Source/WebCore/rendering/Grid.h
 index fadb46aadc7a6893a7289f1e56ac459a412e0d87..1cc714e92053130ac05686a0121b07f2cf11bb7e 100644
 --- a/Source/WebCore/rendering/Grid.h
@@ -164646,6 +164743,33 @@ index 51ae0dafda1425ccfacdaaab14bdad34f8dee1ad..ec80c56c576978a58e01e649dd64a666
      if (renderer.shouldApplyAnyContainment())
          return true;
  
+diff --git a/Source/WebCore/rendering/paint/BlockPainter.cpp b/Source/WebCore/rendering/paint/BlockPainter.cpp
+index 633cfa4c4c32838d422cf23046070a69171dd17d..8126b46ede05650b3d492954268f88c8e51dfa66 100644
+--- a/Source/WebCore/rendering/paint/BlockPainter.cpp
++++ b/Source/WebCore/rendering/paint/BlockPainter.cpp
+@@ -70,6 +70,10 @@
+ #include "StyleComputedStyle+GettersInlines.h"
+ 
+ namespace WebCore {
++
++#if USE(SUMMIT)
++OptionSet<EventListenerRegionType> summitEventListenerRegionTypesHaiku(const RenderObject&, const Style::ComputedStyle&);
++#endif
+ namespace Paint {
+ 
+ bool BlockPainter::isExcludedFromNormalFlowPainting(const RenderBox& child)
+@@ -675,7 +679,11 @@ BlockPainter::ContentsAction BlockPainter::paintBeforeContents(const DisplayIter
+         //    traverse descendants to discover their touch rects.
+         if (!needsTraverseDescendants && document->shouldUseTouchEventRegions() && document->hasTouchEventHandlers()) {
+             needsTraverseDescendants = eventRegionContext->mayHaveDescendantTouchEventTargets(block)
++#if USE(SUMMIT)
++                || !eventRegionContext->touchEventListenerRegionsContain(enclosingIntRect(borderRect), summitEventListenerRegionTypesHaiku(block, protect(block->style())));
++#else
+                 || !eventRegionContext->touchEventListenerRegionsContain(enclosingIntRect(borderRect), block->style().eventListenerRegionTypes());
++#endif
+             LOG_WITH_STREAM(EventRegions, stream << "  needs to traverse descendants for touch event listeners: " << needsTraverseDescendants);
+         }
+ #endif
 diff --git a/Source/WebCore/rendering/paint/BorderPainter.cpp b/Source/WebCore/rendering/paint/BorderPainter.cpp
 index 9f7a119e5c77fc446a2a1329f917700424ae31e4..c72faf77b9c65c6793ae25c8ff1090acb23945e1 100644
 --- a/Source/WebCore/rendering/paint/BorderPainter.cpp
@@ -165702,10 +165826,31 @@ index 20a688eebfc1f598f87534f48e392e3427e30a86..d7ac527571513563303a7125f67201e5
      CascadeLayerName m_resolvedCascadeLayerName;
      HashMap<CascadeLayerName, RuleSet::CascadeLayerIdentifier> m_cascadeLayerIdentifierMap;
 diff --git a/Source/WebCore/style/StyleAdjuster.cpp b/Source/WebCore/style/StyleAdjuster.cpp
-index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..9c074f8b4ec94b75151b4de06a0f518dbe3f6011 100644
+index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..3b3703ed050f2e87f70226a102f46b76201dbc49 100644
 --- a/Source/WebCore/style/StyleAdjuster.cpp
 +++ b/Source/WebCore/style/StyleAdjuster.cpp
-@@ -511,6 +511,16 @@ bool Adjuster::shouldTreatAutoZIndexAsZero(const Style::ComputedStyle& style)
+@@ -239,6 +239,20 @@ static TouchAction computeUsedTouchAction(const Style::ComputedStyle& style, Tou
+     return sharedTouchActions;
+ }
+ 
++#if USE(SUMMIT)
++// The kinds of touch and wheel listeners on the document and its window stay in the root style. EventRegion
++// adds them where it reads a style's own kinds. They used to be inherited by every element, so the first or
++// last such listener restyled the whole page. SUMMIT_LISTENER_RESTYLE=all passes them down again.
++bool summitKeepsDocumentListenersAtRootHaiku()
++{
++    static const bool keeps = [] {
++        const char* value = getenv("SUMMIT_LISTENER_RESTYLE");
++        return !value || strcmp(value, "all");
++    }();
++    return keeps;
++}
++#endif
++
+ bool Adjuster::adjustEventListenerRegionTypesForRootStyle(Style::ComputedStyle& rootStyle, const Document& document)
+ {
+     auto regionTypes = computeEventListenerRegionTypes(document, rootStyle, document, { });
+@@ -511,6 +525,16 @@ bool Adjuster::shouldTreatAutoZIndexAsZero(const Style::ComputedStyle& style)
          || style.willChange().canCreateStackingContext();
  }
  
@@ -165722,7 +165867,7 @@ index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..9c074f8b4ec94b75151b4de06a0f518d
  void Adjuster::adjustFromBuilder(Style::ComputedStyle& style)
  {
      // Do some adjustments that don't depend on element or parent style and are safe to cache.
-@@ -644,22 +654,6 @@ void Adjuster::adjust(Style::ComputedStyle& style) const
+@@ -644,22 +668,6 @@ void Adjuster::adjust(Style::ComputedStyle& style) const
          if (display.isInternalTableBox() && display != DisplayType::TableCell)
              style.setWritingMode(m_parentStyle->writingMode().computedWritingMode());
  
@@ -165745,7 +165890,22 @@ index 1b8df900f14edaacb99a929a6463f854ff7b4b9f..9c074f8b4ec94b75151b4de06a0f518d
          if (display.isDeprecatedFlexibleBox()) {
              // FIXME: Since we don't support block-flow on flexible boxes yet, disallow setting
              // of block-flow to anything other than StyleWritingMode::HorizontalTb.
-@@ -1217,6 +1211,16 @@ void Adjuster::adjustThemeStyle(Style::ComputedStyle& style, const Style::Comput
+@@ -958,7 +966,14 @@ void Adjuster::adjust(Style::ComputedStyle& style) const
+             style.setEffectiveInert(false);
+ #endif
+ 
++#if USE(SUMMIT)
++        auto parentRegionTypes = m_parentStyle->eventListenerRegionTypes();
++        if (m_element == m_document->documentElement() && summitKeepsDocumentListenersAtRootHaiku())
++            parentRegionTypes = { };
++        style.setEventListenerRegionTypes(computeEventListenerRegionTypes(m_document, style, protect(*m_element), parentRegionTypes));
++#else
+         style.setEventListenerRegionTypes(computeEventListenerRegionTypes(m_document, style, protect(*m_element), m_parentStyle->eventListenerRegionTypes()));
++#endif
+ 
+ #if ENABLE(INTERACTION_REGIONS_IN_EVENT_REGION)
+         // Every element will automatically get an interaction region which is not useful, ignoring the `cursor: pointer;` on the body.
+@@ -1217,6 +1232,16 @@ void Adjuster::adjustThemeStyle(Style::ComputedStyle& style, const Style::Comput
  
      RenderTheme::singleton().adjustStyle(style, parentStyle, m_element.get());
  
