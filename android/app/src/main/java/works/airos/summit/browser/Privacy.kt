@@ -36,6 +36,8 @@ object PrivacyNative {
   @JvmStatic external fun siteUses(visited: String, until: Long): String
   @JvmStatic external fun sitesToClear(uses: String, found: String, since: Long, until: Long, usedBefore: Boolean): String
   @JvmStatic external fun forgetSite(url: String): String
+  @JvmStatic external fun forgetForms(since: Long, until: Long): Int
+  @JvmStatic external fun formsSyncedText(): String
   @JvmStatic external fun scrubBackups(profileJson: String, kind: String, argument: String)
   @JvmStatic external fun removeCertificate(name: String)
   @JvmStatic external fun scrubWhenSaved(profileJson: String)
@@ -186,14 +188,20 @@ class Privacy private constructor(private val appContext: Context, private val b
     if (PrivacyNative.setSetting(key, value.toString())) SummitCore.save()
   }
 
-  /** Settings › When Summit quits, clear: "history", "cookies", "cache", "downloads". */
+  /**
+   * Settings › When Summit quits, clear: "history", "forms", "cookies", "cache", "downloads". The profile has "forms"
+   * under a name of its own: an older version would drop it from the list.
+   */
   fun quitChoices(): Set<String> {
-    val list = settings().optJSONArray("clearOnQuit") ?: JSONArray()
-    return (0 until list.length()).map { list.getString(it) }.toSet()
+    val settings = settings()
+    val list = settings.optJSONArray("clearOnQuit") ?: JSONArray()
+    return (0 until list.length()).map { list.getString(it) }.toSet() +
+      (if (settings.optBoolean("clearFormsOnQuit")) setOf("forms") else emptySet())
   }
 
   fun setQuitChoices(choices: Set<String>) {
-    if (PrivacyNative.setSetting("clearOnQuit", JSONArray(choices.toList()).toString())) SummitCore.save()
+    PrivacyNative.setSetting("clearFormsOnQuit", ("forms" in choices).toString())
+    if (PrivacyNative.setSetting("clearOnQuit", JSONArray((choices - "forms").toList()).toString())) SummitCore.save()
     watchQuit()
   }
 
@@ -309,11 +317,11 @@ class Privacy private constructor(private val appContext: Context, private val b
 
   /**
    * Clear Browsing Data (#529): what changed in the last [seconds] (0: all time). History takes the recently closed
-   * tabs of that time with it, and for all time tracking prevention's records of the sites visited (as air/OS's
-   * clearing of history). The pages' icons go whole with any range, as on Linux: the engine keeps each page's address
-   * beside its icon and no time. The cache and the downloads list go whole too. Cookies and website data of a time range
-   * go by site (#1007): a site first used within it loses all of it, one used before keeps all. done: on the main thread
-   * once the engine finished.
+   * tabs of that time and what was typed into forms and last used then (#1321) with it, and for all time tracking
+   * prevention's records of the sites visited (as air/OS's clearing of history). The pages' icons go whole with any
+   * range, as on Linux: the engine keeps each page's address beside its icon and no time. The cache and the downloads
+   * list go whole too. Cookies and website data of a time range go by site (#1007): a site first used within it loses
+   * all of it, one used before keeps all. done: on the main thread once the engine finished.
    */
   fun clearBrowsingData(seconds: Long, choices: Choices, done: () -> Unit = {}) {
     val until = System.currentTimeMillis() / 1000
@@ -327,6 +335,7 @@ class Privacy private constructor(private val appContext: Context, private val b
     val uses = if (choices.cookies && since > 0) PrivacyNative.siteUses(visited, until) else null
     if (choices.history) {
       PrivacyNative.forgetHistorySince(since, until)
+      PrivacyNative.forgetForms(since, until)
       browser.clearTabLists()
       browser.searchSuggestions.stop(forget = true)
       browser.hardened.refreshFamiliarHosts()
@@ -384,6 +393,12 @@ class Privacy private constructor(private val appContext: Context, private val b
     }
   }
 
+  /** What was typed into forms and last used from [since] on (seconds since 1970; 0 for all), for extensions. */
+  fun clearForms(since: Long) = PrivacyNative.forgetForms(since, Long.MAX_VALUE)
+
+  /** Beside a choice that clears form values (#1321): that sync deletes them on the other devices too, or "". */
+  fun formsSyncedText(): String = PrivacyNative.formsSyncedText()
+
   /** One page of the history. */
   fun removeHistory(url: String) {
     SummitCore.removeHistory(url)
@@ -424,9 +439,10 @@ class Privacy private constructor(private val appContext: Context, private val b
   }
 
   /**
-   * Forget This Site (#529, as air/OS's and Linux's): its cookies, storage, cache and tracking records, its history and
-   * downloads, and every choice and permission the profile keeps for it. Its open normal tabs load again once its data
-   * is gone. Private and Tor tabs keep none of it. Returns the site, or "" for an address without one.
+   * Forget This Site (#529, as air/OS's and Linux's): its cookies, storage, cache and tracking records, its history,
+   * what was typed into its forms, its downloads, and every choice and permission the profile keeps for it. Its open
+   * normal tabs load again once its data is gone. Private and Tor tabs keep none of it. Returns the site, or "" for an
+   * address without one.
    */
   fun forgetSite(url: String, done: () -> Unit = {}): String {
     // The registrable domain, every host under it, as the profile and Linux forget a site.
@@ -575,8 +591,9 @@ class Privacy private constructor(private val appContext: Context, private val b
     android.os.Process.killProcess(android.os.Process.myPid())
   }
 
-  /** History and the downloads list, which are Summit's own. */
+  /** History, form values and the downloads list, which are Summit's own. */
   private fun clearOwn(work: QuitWork) {
+    if ("forms" in work.choices) PrivacyNative.forgetForms(0, Long.MAX_VALUE)
     if ("history" in work.choices) {
       PrivacyNative.forgetHistorySince(0, Long.MAX_VALUE)
       browser.clearTabLists()

@@ -231,7 +231,7 @@ bool FormHistory::Remove(const std::string& name, const std::string& value)
     return true;
 }
 
-size_t FormHistory::Clear(int64_t since)
+size_t FormHistory::Clear(int64_t since, int64_t until)
 {
     size_t removed;
     {
@@ -239,7 +239,7 @@ size_t FormHistory::Clear(int64_t since)
         Load();
         const auto before = fEntries.size();
         fEntries.erase(std::remove_if(fEntries.begin(), fEntries.end(),
-            [&](const FormHistoryEntry& entry) { return since <= 0 || entry.last >= since; }), fEntries.end());
+            [&](const FormHistoryEntry& entry) { return (since <= 0 || entry.last >= since) && entry.last <= until; }), fEntries.end());
         removed = before - fEntries.size();
         if (since <= 0) fFresh = false;
         // Written even when nothing was in memory: a file that could not be

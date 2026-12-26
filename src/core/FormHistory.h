@@ -2,6 +2,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -55,9 +56,9 @@ public:
     std::vector<std::string> Values(const std::string& field, const std::string& host) const;
     // Shift+Delete on a suggestion.
     bool Remove(const std::string& field, const std::string& value);
-    // Forgets the values last used from since on (seconds since the epoch);
-    // since 0: all. How many went.
-    size_t Clear(int64_t since);
+    // Forgets the values last used from since on, up to until (seconds since the
+    // epoch); since 0: all of them up to until. How many went.
+    size_t Clear(int64_t since, int64_t until = std::numeric_limits<int64_t>::max());
     // Forgets the values last used on these sites (a host or a domain and
     // its subdomains).
     size_t ForgetSites(const std::vector<std::string>& sites);

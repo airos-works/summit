@@ -8,6 +8,7 @@
 // removed by the app through wpeview's WebContext. Kotlin:
 // works.airos.summit.browser.PrivacyNative.
 #include "SinceLastVisitJni.h"
+#include "SyncJni.h"
 #include "core/OwnConnections.h"
 #include "core/ContentBlockerService.h"
 #include "core/HttpsOnly.h"
@@ -150,7 +151,7 @@ json SettingsJson()
 {
     return { { "removeTrackingParameters", gProfile.removeTrackingParameters }, { "skipTrackingRedirects", gProfile.skipTrackingRedirects },
         { "skipAMP", gProfile.skipAMP }, { "forgetBounceTrackers", gProfile.forgetBounceTrackers }, { "httpsOnly", gProfile.httpsOnly },
-        { "clearOnQuit", gProfile.clearOnQuit } };
+        { "clearOnQuit", gProfile.clearOnQuit }, { "clearFormsOnQuit", gProfile.clearFormsOnQuit } };
 }
 
 } // namespace
@@ -161,7 +162,7 @@ json SettingsJson()
 
 // Settings › Privacy's choices kept here: {"removeTrackingParameters",
 // "skipTrackingRedirects", "skipAMP", "forgetBounceTrackers", "httpsOnly",
-// "clearOnQuit": ["history", "cache", "cookies", "downloads"]}.
+// "clearOnQuit": ["history", "cache", "cookies", "downloads"], "clearFormsOnQuit"}.
 SUMMIT_PRIVACY_JNI(jstring, settings)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);
@@ -179,6 +180,7 @@ SUMMIT_PRIVACY_JNI(jboolean, setSetting)(JNIEnv* env, jclass, jstring keyString,
     else if (key == "skipAMP") gProfile.skipAMP = on;
     else if (key == "forgetBounceTrackers") gProfile.forgetBounceTrackers = on;
     else if (key == "httpsOnly") gProfile.httpsOnly = on;
+    else if (key == "clearFormsOnQuit") gProfile.clearFormsOnQuit = on;
     else if (key == "clearOnQuit") {
         auto list = json::parse(value, nullptr, false);
         if (!list.is_array())
@@ -210,6 +212,20 @@ SUMMIT_PRIVACY_JNI(jint, forgetHistorySince)(JNIEnv*, jclass, jlong since, jlong
             tab.sessionState.clear();
     }
     return static_cast<jint>(before - gProfile.history.size());
+}
+
+// What was typed into forms and last used in that time (#1321).
+SUMMIT_PRIVACY_JNI(jint, forgetForms)(JNIEnv*, jclass, jlong since, jlong until)
+{
+    std::lock_guard lock(gLock);
+    return static_cast<jint>(summit::android::ClearForms(since, until));
+}
+
+// Beside a choice that clears it: that sync deletes it on the other devices too, or "".
+SUMMIT_PRIVACY_JNI(jstring, formsSyncedText)(JNIEnv* env, jclass)
+{
+    std::lock_guard lock(gLock);
+    return ToJava(env, summit::android::FormsSyncedText());
 }
 
 // Clearing the cookies and data of a time range goes by site (#1007,
@@ -308,6 +324,7 @@ SUMMIT_PRIVACY_JNI(jstring, forgetSite)(JNIEnv* env, jclass, jstring url)
         gProfile.ForgetSiteHistory(site);
         gProfile.ForgetSite(site);
         ForgetCertificates(gProfile, site);
+        summit::android::ForgetFormsOfSite(site);
     }
     summit::android::ForgetSinceLastVisitSite(site);
     // "Always for this site" of its embeds, and a visit despite the blocked page warning (#636).
@@ -385,7 +402,7 @@ void KeepQuitNote()
         gQuitNote->Keep(gProfile);
 }
 
-// {"choices": ["history", "cookies", "cache", "downloads"], "kept": [sites]} of the settings now.
+// {"choices": ["history", "forms", "cookies", "cache", "downloads"], "kept": [sites]} of the settings now.
 SUMMIT_PRIVACY_JNI(jstring, quitWork)(JNIEnv* env, jclass)
 {
     std::lock_guard lock(gLock);

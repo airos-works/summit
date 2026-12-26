@@ -138,6 +138,30 @@ void OpenSync(JNIEnv* env, const std::filesystem::path& profile, const std::file
     gService = std::make_unique<ss::Service>(dir, helper, std::move(stores));
 }
 
+size_t ClearForms(int64_t since, int64_t until)
+{
+    if (!gForms) return 0;
+    const auto count = gForms->Clear(since, until);
+    gForms->Flush();
+    return count;
+}
+
+void ForgetFormsOfSite(const std::string& site)
+{
+    if (!gForms) return;
+    gForms->ForgetSites({ site });
+    gForms->Flush();
+}
+
+const char* FormsSyncedText()
+{
+    const auto status = gService ? gService->GetStatus() : ss::Status();
+    if (!status.connected) return "";
+    // What is synced is not known until it is unlocked.
+    if (status.locked) return "If form values are synced, they are deleted on your other devices too.";
+    return status.categories & ss::Forms ? "Form values are synced: they are deleted on your other devices too." : "";
+}
+
 #define SYNC_JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_works_airos_summit_core_SummitCore_##name
 
 SYNC_JNI(jint, syncTick)(JNIEnv* env, jclass)

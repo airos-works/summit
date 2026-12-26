@@ -926,8 +926,11 @@ profile format matches the compiler's.
 - **Clearing and forgetting** (#529, as air/OS and Linux; `PrivacyJni.cpp`,
   `Privacy.kt`, `PrivacySettings.kt`). Settings › History and Data ›
   *Clear Browsing Data…* (also History's *Clear*) clears the last hour, 24
-  hours, 7 days, 4 weeks or all of history, cookies and site data, the cache
-  and the downloads list. The profile's backup copies are scrubbed after it
+  hours, 7 days, 4 weeks or all of history and form values, cookies and site
+  data, the cache and the downloads list. Form values (#1321), which Summit for
+  Android keeps while *Addresses and form history* is synced, go by when they
+  were last used, also once sync is off, and from the other devices while it is
+  on: the dialogs and the quit choice say so. The profile's backup copies are scrubbed after it
   is saved (`Profile::ScrubBackups`) and get the tabs open now. The engine's
   icon database keeps each page's address beside its icon and no time, so it is
   emptied whole with any range, *Forget This Site…* and a page removed from the
@@ -943,7 +946,7 @@ profile format matches the compiler's.
   write in the previously unused `moz_cookies.lastAccessed` column in Unix
   microseconds. The shield's *Forget This Site…*
   removes the registrable domain's cookies, sign-ins, data and cache, history,
-  downloads, saved choices of each of its hosts, permissions and http
+  form values last used there, downloads, saved choices of each of its hosts, permissions and http
   allowance. The site's pages end first (`SiteStopping.kt`, as Linux's
   `SiteStopping.cpp`): the processes of its normal tabs, its frames in other
   sites' pages, the pages kept for Back and its service workers. A page that
@@ -955,7 +958,8 @@ profile format matches the compiler's.
   Forget This Site does it in tabs whose list leads to the site. The page that
   shows stays (`Browser.clearTabLists`).
 - **Clearing when Summit quits**: Settings › *When Summit quits, clear*
-  history, cookies and site data, the cache and/or the downloads list; sites
+  history, form values (a choice of its own, off at first), cookies and site
+  data, the cache and/or the downloads list; sites
   set to *Stay signed in* in the shield keep their cookies and data. Android
   has no quit, so it follows Firefox for Android (*Delete browsing data on
   quit*, which adds *Quit* to the menu) and Brave for Android (*Clear data on

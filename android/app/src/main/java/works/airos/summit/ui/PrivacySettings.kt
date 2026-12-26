@@ -89,15 +89,26 @@ fun HistoryAndDataSettings(browser: Browser) {
       privacy.setQuitChoices(choices)
     }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
       Checkbox(checked = kind in choices, onCheckedChange = null, modifier = Modifier.padding(8.dp))
-      Text(label)
+      if (kind == "forms") Column {
+        Text(label)
+        FormsSynced(browser)
+      } else Text(label)
     }
   }
   if (clearing) ClearBrowsingDataDialog(browser, onDismiss = { clearing = false })
 }
 
-private val QUIT_KINDS = listOf("history" to "Browsing history", "cookies" to "Cookies and website data",
+/** Beside a choice that clears form values: while they are synced, they go from the other devices too (#1321). */
+@Composable
+private fun FormsSynced(browser: Browser) {
+  val text = remember { browser.privacy.formsSyncedText() }
+  if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+private val QUIT_KINDS = listOf("history" to "Browsing history", "forms" to "Form values", "cookies" to "Cookies and website data",
   "cache" to "Cached pages and images", "downloads" to "The downloads list")
 
+private const val HISTORY_AND_FORMS = "History and form values"
 private const val USED_BEFORE = "Also for sites you already used before"
 
 /**
@@ -127,7 +138,7 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
         }
         val range = seconds > 0
         for ((label, value, set) in listOfNotNull<Triple<String, Boolean, (Boolean) -> Unit>>(
-          Triple("Browsing history", history) { history = it },
+          Triple(HISTORY_AND_FORMS, history) { history = it },
           Triple("Cookies and website data (signs you out of sites)", cookies) { cookies = it },
           // Only a time range spares them.
           if (range && cookies) Triple(USED_BEFORE, usedBefore) { usedBefore = it } else null,
@@ -137,7 +148,10 @@ fun ClearBrowsingDataDialog(browser: Browser, onDismiss: () -> Unit, historyOnly
           Row(Modifier.fillMaxWidth().clickable { set(!value) }.padding(start = if (label == USED_BEFORE) 24.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = value, onCheckedChange = null, modifier = Modifier.padding(4.dp))
-            Text(label)
+            if (label == HISTORY_AND_FORMS) Column {
+              Text(label)
+              FormsSynced(browser)
+            } else Text(label)
           }
         }
         Text((if (range) "For a time range, sites you already used before stay signed in and keep their data, as do sites you keep signed in. " else "") +
@@ -166,8 +180,9 @@ fun ForgetSiteDialog(browser: Browser, site: String, onDismiss: () -> Unit, onFo
     onDismissRequest = onDismiss,
     title = { Text("Forget $site?") },
     text = {
-      Text("Its cookies, sign-ins, stored data and cache, its pages in History, its downloads in the list and its permissions and " +
-        "protection choices are removed. Saved passwords and bookmarks stay.")
+      Text("Its cookies, sign-ins, stored data and cache, its pages in History, what you typed into its forms, its downloads in " +
+        "the list and its permissions and protection choices are removed. Saved passwords and bookmarks stay." +
+        remember { privacy.formsSyncedText() }.let { if (it.isEmpty()) "" else " $it" })
     },
     confirmButton = {
       TextButton(onClick = {

@@ -2267,7 +2267,7 @@ int main()
             CHECK(values.size() == FormHistory::kPerField && values.front() == "v59" && values.back() == "v10");
             CHECK(forms.Remove("f", "v59") && !forms.Remove("f", "v59"));
             CHECK(forms.ForgetSites({"other.example"}) == 0 && forms.ForgetSites({"b.example"}) == 1);
-            CHECK(forms.Clear(350) == 9);
+            CHECK(forms.Clear(350, 352) == 3 && forms.Clear(350) == 6);
         }
         {
             FormHistory forms(file, true);

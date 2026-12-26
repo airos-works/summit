@@ -1772,8 +1772,8 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val kinds = listOf("appcache", "cache", "cacheStorage", "cookies", "downloads", "fileSystems", "formData", "history",
       "indexedDB", "localStorage", "passwords", "pluginData", "serviceWorkers", "webSQL")
     if (method == "settings") {
-      // Summit for Android keeps no form data, plugin data or WebSQL: removing them removes nothing. Passwords
-      // are not removed this way (as on air/OS).
+      // Form data is what was typed into forms, kept while it is synced. Summit for Android keeps no plugin data or
+      // WebSQL: removing them removes nothing. Passwords are not removed this way (as on air/OS).
       val removable = JSONObject()
       val none = JSONObject()
       for (kind in kinds) {
@@ -1793,19 +1793,21 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val types = java.util.EnumSet.noneOf(WebsiteDataType::class.java)
     var history = false
     var downloads = false
+    var formData = false
     val names = arguments.optJSONArray("types")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
     for (name in names) {
       if (name == "passwords") return fail("Removing passwords is not supported; use Summit's Passwords.")
       siteData[name]?.let { types.addAll(it) }
       history = history || name == "history"
       downloads = downloads || name == "downloads"
+      formData = formData || name == "formData"
     }
     fun list(key: String) = arguments.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
       .filter { it.isNotEmpty() }
     val hosts = list("hosts")
     val excludeHosts = list("excludeHosts")
     val filtered = hosts.isNotEmpty() || excludeHosts.isNotEmpty()
-    if (filtered && (history || downloads)) return fail("Origin filters only apply to cookies, caches and site storage.")
+    if (filtered && (history || downloads || formData)) return fail("Origin filters only apply to cookies, caches and site storage.")
     // WebKit on Android cannot list the sites that have data, so it cannot remove all but some.
     if (excludeHosts.isNotEmpty() && types.isNotEmpty())
       return respond("B_NOT_SUPPORTED", emptyList(), "excludeOrigins is not supported in Summit for Android.", "")
@@ -1829,6 +1831,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
       }
     }
     if (downloads) browser.downloads.clearFinished()
+    if (formData) browser.privacy.clearForms(since)
     // Since Last Visit's pages are the sites' data, as their cookies are.
     if (timedCookies || WebsiteDataType.Cookies in types)
       works.airos.summit.browser.SinceLastVisit.forgetSiteData(hosts, if (filtered) 0 else since)
