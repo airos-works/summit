@@ -719,6 +719,9 @@ Since Last Visit, Shortcuts, History and data, Compatibility, and Developer. A c
   counts at once, whichever program made it and whether or not Summit is in front. A set-up script there is not followed yet (#879): Summit says so in the window and in Settings, and
   loads nothing until the person goes on without it or gives a server. That holds for this script only: another one is
   asked about, a proxy set in Windows is followed, and Settings takes the choice back. Tor windows always use Tor.
+  Both `ws://` and `wss://` use CONNECT through an HTTP proxy. If the proxy asks for
+  credentials only when opening the tunnel, Summit asks once and retries that tunnel.
+  [The loopback fixture](../tests/windows/socket-proxy.py) also checks SOCKS and bypass rules (#1001).
   A proxy from Settings also keeps calls behind relays; Windows' own does not.
   `SummitUpdate.exe` reads the choice from the profile and goes through WinHTTP only with **Windows' proxy**, a script too.
 

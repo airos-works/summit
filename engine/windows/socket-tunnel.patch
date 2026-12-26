@@ -1,0 +1,109 @@
+--- a/Source/WebCore/platform/network/curl/CurlStream.h
++++ b/Source/WebCore/platform/network/curl/CurlStream.h
+@@ -70,6 +70,9 @@
+         // It would have connected to an address of this space, and did not
+         // (Local Network Access, #340).
+         virtual void didStopHaiku(CurlStreamID, IPAddressSpace) { }
++#if PLATFORM(WIN)
++        virtual void didReceiveProxyChallengeWin(CurlStreamID, String&&, long) = 0;
++#endif
+ #endif
+     };
+ 
+--- a/Source/WebCore/platform/network/curl/CurlStream.cpp
++++ b/Source/WebCore/platform/network/curl/CurlStream.cpp
+@@ -102,6 +102,12 @@
+         m_curlHandle->disableServerTrustEvaluation();
+ 
+     m_curlHandle->enableConnectionOnly();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // WebKit sends the upgrade itself. Ask curl for a tunnel even for ws:
++    // otherwise CONNECT_ONLY hands us the HTTP proxy socket (#1001).
++    curl_easy_setopt(m_curlHandle->handle(), CURLOPT_HTTPPROXYTUNNEL, 1L);
++    auto proxy = m_curlHandle->getProxyUrl();
++#endif
+ 
+ #if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     auto stopped = [this](IPAddressSpace space) {
+@@ -125,6 +131,19 @@
+ #endif
+ 
+     auto errorCode = m_curlHandle->perform();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // A proxy may require authentication only for tunnels. Only a 407
++    // from CONNECT counts, never a response to the origin's upgrade.
++    if (proxy && !proxy->isEmpty() && m_curlHandle->getHttpConnectCode() == 407) {
++        if (auto methods = m_curlHandle->getProxyAuthAvail().value_or(0)) {
++            destroyHandle();
++            m_scheduler.callClientOnMainThread(m_streamID, [streamID = m_streamID, proxy = proxy->isolatedCopy(), methods](Client& client) mutable {
++                client.didReceiveProxyChallengeWin(streamID, WTF::move(proxy), methods);
++            });
++            return;
++        }
++    }
++#endif
+ #if (PLATFORM(HAIKU) || PLATFORM(WIN)) && USE(SUMMIT)
+     if (m_stoppedAtHaiku && errorCode != CURLE_OK) {
+         stopped(*m_stoppedAtHaiku);
+--- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
++++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.h
+@@ -156,6 +156,10 @@
+ 
+     bool m_didSendClosingHandshake { false };
+     bool m_receivedDidFail { false };
++#if PLATFORM(WIN) && USE(SUMMIT)
++    void didReceiveProxyChallengeWin(WebCore::CurlStreamID, String&&, long) final;
++    bool m_triedProxySignIn { false };
++#endif
+ };
+ 
+ } // namespace WebKit
+--- a/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
++++ b/Source/WebKit/NetworkProcess/curl/WebSocketTaskCurl.cpp
+@@ -36,6 +36,7 @@
+ #endif
+ #if PLATFORM(WIN) && USE(SUMMIT)
+ #include <WebCore/CurlHSTSHaiku.h>
++#include <WebCore/CurlResponse.h>
+ #endif
+ #include <WebCore/ClientOrigin.h>
+ #include <WebCore/RegistrableDomain.h>
+@@ -403,6 +404,38 @@
+     }
+ }
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++void WebSocketTask::didReceiveProxyChallengeWin(WebCore::CurlStreamID streamID, String&& proxy, long methods)
++{
++    if (streamID != m_streamID || !m_channel || m_state != State::Connecting)
++        return;
++    destructStream();
++    CheckedPtr session = networkSession();
++    if (!session || m_triedProxySignIn || WebCore::CurlContext::singleton().proxySettings().url() != proxy)
++        return didFail("WebSocket proxy sign-in failed."_s);
++
++    WebCore::CurlResponse response;
++    response.url = m_request.url();
++    response.proxyUrl = URL { proxy.impl() };
++    response.httpConnectCode = 407;
++    response.availableProxyAuth = methods;
++    m_triedProxySignIn = true;
++    session->didReceiveChallenge(*this, { response, 0, WebCore::ResourceResponse { response } },
++        [this, protectedThis = Ref { *this }, proxy = WTF::move(proxy)](AuthenticationChallengeDisposition disposition, const WebCore::Credential& credential) {
++            if (!m_channel || m_state != State::Connecting || !isStreamInvalidated())
++                return;
++            // Do not give the answer to a different proxy if settings
++            // changed while the question was open.
++            auto& context = WebCore::CurlContext::singleton();
++            if (disposition != AuthenticationChallengeDisposition::UseCredential || credential.isEmpty() || !networkSession() || context.proxySettings().url() != proxy)
++                return didFail("WebSocket proxy sign-in failed."_s);
++            context.setProxyUserPass(credential.user(), credential.password());
++            context.setDefaultProxyAuthMethod();
++            createStreamHaiku(WebCore::CurlStream::ServerTrustEvaluation::Enable);
++        });
++}
++#endif
++
+ void WebSocketTask::didFail(WebCore::CurlStreamID, CURLcode errorCode, WebCore::CertificateInfo&& certificateInfo)
+ {
+     auto reason = makeString("WebSocket network error: error code "_s, static_cast<uint32_t>(errorCode));
