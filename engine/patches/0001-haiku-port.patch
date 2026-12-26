@@ -52800,7 +52800,7 @@ index 00ccba042780c6fe6c59a382907b57e13387c9d1..83314822bb56240bba3152b8cc9a0fdd
  String CookieJar::cookies(Document& document, const URL& url) const
  {
 diff --git a/Source/WebCore/loader/DocumentLoader.cpp b/Source/WebCore/loader/DocumentLoader.cpp
-index 08893adbbe36fe3c877ca1dc6586532bfe28df9d..786e1209b5d56ab43b06c3362562d816c7ee37fc 100644
+index 08893adbbe36fe3c877ca1dc6586532bfe28df9d..9bce66b0b35dfad35f47baecc9a0161a992cd766 100644
 --- a/Source/WebCore/loader/DocumentLoader.cpp
 +++ b/Source/WebCore/loader/DocumentLoader.cpp
 @@ -29,12 +29,18 @@
@@ -52878,7 +52878,63 @@ index 08893adbbe36fe3c877ca1dc6586532bfe28df9d..786e1209b5d56ab43b06c3362562d816
      if (!m_pendingNamedContentExtensionStyleSheets.isEmpty() || !m_pendingContentExtensionDisplayNoneSelectors.isEmpty()) {
          CheckedRef extensionStyleSheets = protect(m_frame->document())->extensionStyleSheets();
          for (auto& pendingStyleSheet : borrow(m_pendingNamedContentExtensionStyleSheets))
-@@ -2389,6 +2423,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
+@@ -1965,6 +1999,23 @@ void DocumentLoader::cancelPendingSubstituteLoad(ResourceLoader* loader)
+ 
+ #if ENABLE(WEB_ARCHIVE) || ENABLE(MHTML)
+ 
++static DocumentLoader* loaderOfParentFrame(const LocalFrame* frame)
++{
++    RefPtr parent = frame ? dynamicDowncast<LocalFrame>(frame->tree().parent()) : nullptr;
++    return parent ? parent->loader().documentLoader() : nullptr;
++}
++
++// A page from an archive that is all there is of it (MHTML) loads nothing from elsewhere,
++// and neither do the frames in it, whatever their address.
++bool DocumentLoader::loadsFromArchiveOnly() const
++{
++    for (RefPtr loader = this; loader; loader = loaderOfParentFrame(loader->frame())) {
++        if (loader->m_archive && loader->m_archive->shouldLoadFromArchiveOnly())
++            return true;
++    }
++    return false;
++}
++
+ bool DocumentLoader::scheduleArchiveLoad(ResourceLoader& loader, const ResourceRequest& request)
+ {
+     if (RefPtr resource = archiveResourceForURL(request.url())) {
+@@ -1972,6 +2023,20 @@ bool DocumentLoader::scheduleArchiveLoad(ResourceLoader& loader, const ResourceR
+         return true;
+     }
+ 
++    if (loadsFromArchiveOnly()) {
++        // A data: URL holds its content itself; nothing is fetched for it.
++        if (request.url().protocolIsData())
++            return false;
++
++        // Without a resource the load fails (substituteResourceDeliveryTimerFired).
++        RefPtr<ArchiveResource> resource;
++        for (RefPtr parent = loaderOfParentFrame(frame()); parent && !resource; parent = loaderOfParentFrame(parent->frame()))
++            resource = parent->archiveResourceForURL(request.url());
++        m_pendingSubstituteResources.set(loader, resource.get());
++        deliverSubstituteResourcesAfterDelay();
++        return true;
++    }
++
+     RefPtr archive = m_archive;
+     if (!archive)
+         return false;
+@@ -1983,9 +2048,7 @@ bool DocumentLoader::scheduleArchiveLoad(ResourceLoader& loader, const ResourceR
+         return true;
+ #endif
+ 
+-    // If we want to load from the archive only, then we should always return true so that the caller
+-    // does not try to fetch from the network.
+-    return archive->shouldLoadFromArchiveOnly();
++    return false;
+ }
+ 
+ #endif
+@@ -2389,6 +2452,18 @@ void DocumentLoader::loadMainResource(ResourceRequest&& request)
      else
          mainResourceRequest.resourceRequest().setShouldBlockThirdPartyStorage(frameLoader()->frame().settings().storageBlockingPolicy() == StorageBlockingPolicy::BlockThirdParty);
  
@@ -52897,7 +52953,7 @@ index 08893adbbe36fe3c877ca1dc6586532bfe28df9d..786e1209b5d56ab43b06c3362562d816
      auto mainResourceOrError = m_cachedResourceLoader->requestMainResource(WTF::move(mainResourceRequest));
  
      if (!mainResourceOrError) {
-@@ -2693,6 +2739,23 @@ void DocumentLoader::addPendingContentExtensionSheet(const String& identifier, S
+@@ -2693,6 +2768,23 @@ void DocumentLoader::addPendingContentExtensionSheet(const String& identifier, S
      m_pendingNamedContentExtensionStyleSheets.set(identifier, sheet);
  }
  
@@ -52922,7 +52978,7 @@ index 08893adbbe36fe3c877ca1dc6586532bfe28df9d..786e1209b5d56ab43b06c3362562d816
  {
      ASSERT(!m_gotFirstByte);
 diff --git a/Source/WebCore/loader/DocumentLoader.h b/Source/WebCore/loader/DocumentLoader.h
-index e4a5dc642fd9c2d5dceed2b75bda3b3c16434294..02a241188cbd6b168ba5a193ab4927b740536fbe 100644
+index e4a5dc642fd9c2d5dceed2b75bda3b3c16434294..21dbd4a8dd689fd1a5af807b319f8ba3b000cb4c 100644
 --- a/Source/WebCore/loader/DocumentLoader.h
 +++ b/Source/WebCore/loader/DocumentLoader.h
 @@ -103,6 +103,12 @@ class SubresourceLoader;
@@ -52938,7 +52994,15 @@ index e4a5dc642fd9c2d5dceed2b75bda3b3c16434294..02a241188cbd6b168ba5a193ab4927b7
  
  struct IntegrityPolicy;
  
-@@ -442,7 +448,17 @@ public:
+@@ -251,6 +257,7 @@ public:
+ 
+     bool hasArchiveResourceCollection() const { return !!m_archiveResourceCollection; }
+     WEBCORE_EXPORT bool scheduleArchiveLoad(ResourceLoader&, const ResourceRequest&);
++    WEBCORE_EXPORT bool loadsFromArchiveOnly() const;
+ #endif
+ 
+     void scheduleSubstituteResourceLoad(ResourceLoader&, SubstituteResource&);
+@@ -442,7 +449,17 @@ public:
  
  #if ENABLE(CONTENT_EXTENSIONS)
      void addPendingContentExtensionSheet(const String& identifier, StyleSheetContents&);
@@ -52956,7 +53020,7 @@ index e4a5dc642fd9c2d5dceed2b75bda3b3c16434294..02a241188cbd6b168ba5a193ab4927b7
  #endif
  
      void setShouldOpenExternalURLsPolicy(ShouldOpenExternalURLsPolicy shouldOpenExternalURLsPolicy) { m_shouldOpenExternalURLsPolicy = shouldOpenExternalURLsPolicy; }
-@@ -488,6 +504,12 @@ public:
+@@ -488,6 +505,12 @@ public:
  
      void setGlobalPrivacyControlEnabled(std::optional<bool> enabled) { m_globalPrivacyControlEnabled = enabled; }
      std::optional<bool> globalPrivacyControlEnabled() const { return m_globalPrivacyControlEnabled; }
@@ -52969,7 +53033,7 @@ index e4a5dc642fd9c2d5dceed2b75bda3b3c16434294..02a241188cbd6b168ba5a193ab4927b7
  
      void setIdempotentModeAutosizingOnlyHonorsPercentages(bool idempotentModeAutosizingOnlyHonorsPercentages) { m_idempotentModeAutosizingOnlyHonorsPercentages = idempotentModeAutosizingOnlyHonorsPercentages; }
      bool idempotentModeAutosizingOnlyHonorsPercentages() const { return m_idempotentModeAutosizingOnlyHonorsPercentages; }
-@@ -768,7 +790,13 @@ private:
+@@ -768,7 +791,13 @@ private:
  
  #if ENABLE(CONTENT_EXTENSIONS)
      MemoryCompactRobinHoodHashMap<String, Ref<StyleSheetContents>> m_pendingNamedContentExtensionStyleSheets;
@@ -52983,7 +53047,7 @@ index e4a5dc642fd9c2d5dceed2b75bda3b3c16434294..02a241188cbd6b168ba5a193ab4927b7
  #endif
      String m_customUserAgent;
      String m_customUserAgentAsSiteSpecificQuirks;
-@@ -789,6 +817,9 @@ private:
+@@ -789,6 +818,9 @@ private:
      OptionSet<AdvancedPrivacyProtections> m_advancedPrivacyProtections;
      std::optional<OptionSet<AdvancedPrivacyProtections>> m_originatorAdvancedPrivacyProtections;
      std::optional<bool> m_globalPrivacyControlEnabled;
@@ -53049,7 +53113,7 @@ index 4258423c70b7ac3411bf9c70ba5a39e9c8becbc9..0bc6b3f5b97066d20d07b207bccc9916
  
      // FIXME: Do we need to consult the content security policy here about blocked plug-ins?
 diff --git a/Source/WebCore/loader/FrameLoader.cpp b/Source/WebCore/loader/FrameLoader.cpp
-index c03bc4274b80e7fa3ab72475776be1dbeecb751f..1267c89fa987db8c2cf685dccf0f1a2033bb8ae8 100644
+index c03bc4274b80e7fa3ab72475776be1dbeecb751f..f7de4015ecef3d84648a71ac2201a866a8f3274c 100644
 --- a/Source/WebCore/loader/FrameLoader.cpp
 +++ b/Source/WebCore/loader/FrameLoader.cpp
 @@ -36,6 +36,7 @@
@@ -53323,6 +53387,17 @@ index c03bc4274b80e7fa3ab72475776be1dbeecb751f..1267c89fa987db8c2cf685dccf0f1a20
                      if (dispatchResult.isDeferredCommit()) {
                          // A precommit handler is still pending, so the traverse history step must
                          // not be applied yet. Navigation resumes it once the precommit handler
+@@ -5691,6 +5824,10 @@ RefPtr<DocumentLoader> FrameLoader::loaderForWebsitePolicies(CanIncludeCurrentDo
+ 
+ void FrameLoader::prefetchDNSIfNeeded(const URL& url)
+ {
++#if ENABLE(WEB_ARCHIVE) || ENABLE(MHTML)
++    if (RefPtr documentLoader = m_documentLoader; documentLoader && documentLoader->loadsFromArchiveOnly())
++        return;
++#endif
+ #if ENABLE(CONTENT_EXTENSIONS)
+     Ref frame { m_frame.get() };
+     RefPtr page = frame->page();
 diff --git a/Source/WebCore/loader/FrameLoader.h b/Source/WebCore/loader/FrameLoader.h
 index 9ac316001ee9587e20e30bf89c0997af80494b68..80bbf3abc31538a1ad49cdd105ef36341bf4cc83 100644
 --- a/Source/WebCore/loader/FrameLoader.h
@@ -53757,7 +53832,7 @@ index 3efcdc97af4677fcca9909b05102f264917e3799..d37133d5863f9cba835b8ab5d2641b37
      }
  
 diff --git a/Source/WebCore/loader/PingLoader.cpp b/Source/WebCore/loader/PingLoader.cpp
-index 61b8336b9848cd02c7e5b8191282fa80845fbb13..4e3b2f9228a2d0414a79f73d05f8370603078acb 100644
+index 61b8336b9848cd02c7e5b8191282fa80845fbb13..65cb9de6e3cce3234a345e1b87f8a5970998bcd8 100644
 --- a/Source/WebCore/loader/PingLoader.cpp
 +++ b/Source/WebCore/loader/PingLoader.cpp
 @@ -61,6 +61,7 @@
@@ -53797,6 +53872,17 @@ index 61b8336b9848cd02c7e5b8191282fa80845fbb13..4e3b2f9228a2d0414a79f73d05f83706
      if (!sendPingURL.protocolIsInHTTPFamily())
          return;
  
+@@ -259,6 +266,10 @@ void PingLoader::sendViolationReport(LocalFrame& frame, URL&& violationReportURL
+ 
+ void PingLoader::startPingLoad(LocalFrame& frame, ResourceRequest& request, ShouldFollowRedirects shouldFollowRedirects, ContentSecurityPolicyImposition policyCheck, ReferrerPolicy referrerPolicy, std::optional<ViolationReportType> violationReportType)
+ {
++#if ENABLE(WEB_ARCHIVE) || ENABLE(MHTML)
++    if (RefPtr documentLoader = frame.loader().documentLoader(); documentLoader && documentLoader->loadsFromArchiveOnly())
++        return;
++#endif
+     auto identifier = ResourceLoaderIdentifier::generate();
+     // FIXME: Why activeDocumentLoader? I would have expected documentLoader().
+     // It seems like the PingLoader should be associated with the current
 diff --git a/Source/WebCore/loader/PolicyChecker.cpp b/Source/WebCore/loader/PolicyChecker.cpp
 index c0389799619f20dd22ee0dc62710b2d339a6eba3..6b8638abd43afab62139cb1f45fdc2488cb46bf2 100644
 --- a/Source/WebCore/loader/PolicyChecker.cpp
@@ -351590,7 +351676,7 @@ index 35624f0bb624ed0773b1932c34e2d727487fcf10..8234618c93c537077c74b89ad442cd1f
      CookiesAdded(String host, Vector<WebCore::Cookie> cookies);
      CookiesDeleted(String host, Vector<WebCore::Cookie> cookies);
 diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
-index 80a2177173a88926aebffcddfacd1cb78bdb0ded..749ff96d5ca2e642edc86f0c45ad9d5023a29c3c 100644
+index 80a2177173a88926aebffcddfacd1cb78bdb0ded..eb2453fabd58b3db3727c1a0211437c148ba7af9 100644
 --- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
 +++ b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.cpp
 @@ -26,6 +26,11 @@
@@ -351770,6 +351856,17 @@ index 80a2177173a88926aebffcddfacd1cb78bdb0ded..749ff96d5ca2e642edc86f0c45ad9d50
  bool WebLoaderStrategy::addDeferredFetch(LocalFrame& frame, DeferredFetchIdentifier reservationIdentifier, const ResourceRequest& request, const ResourceLoaderOptions& options)
  {
      RefPtr webFrame = WebFrame::fromCoreFrame(frame);
+@@ -1040,6 +1108,10 @@ void WebLoaderStrategy::releaseDeferredFetchQuota(DeferredFetchIdentifier identi
+ 
+ void WebLoaderStrategy::preconnectTo(FrameLoader& frameLoader, ResourceRequest&& request, StoredCredentialsPolicy storedCredentialsPolicy, ShouldPreconnectAsFirstParty shouldPreconnectAsFirstParty, PreconnectCompletionHandler&& completionHandler)
+ {
++#if ENABLE(WEB_ARCHIVE) || ENABLE(MHTML)
++    if (RefPtr documentLoader = frameLoader.documentLoader(); documentLoader && documentLoader->loadsFromArchiveOnly())
++        return completionHandler(internalError(request.url()));
++#endif
+     RefPtr webFrame = WebProcess::singleton().webFrame(frameLoader.frameID());
+     if (!webFrame)
+         return completionHandler(internalError(request.url()));
 diff --git a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h b/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
 index 75460ad92b1c7548c47fd1fabbbdf4763e2eda87..2eff60c78e69d897b6adda4192a8ccb97ad78681 100644
 --- a/Source/WebKit/WebProcess/Network/WebLoaderStrategy.h
