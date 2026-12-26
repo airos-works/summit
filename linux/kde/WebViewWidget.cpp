@@ -25,6 +25,7 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QNativeGestureEvent>
+#include <QToolTip>
 #include <QTouchEvent>
 #include <QWheelEvent>
 #include <QWindow>
@@ -177,6 +178,20 @@ void WebViewWidget::setUp()
     setAttribute(Qt::WA_OpaquePaintEvent);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     attachWidget(m_view, this);
+    if (g_signal_lookup("summit-tooltip-changed", WPE_TYPE_VIEW)) {
+        g_signal_connect(m_view, "summit-tooltip-changed", G_CALLBACK(+[](WPEView* view, const char* text, WebViewWidget* widget) {
+            if (attachedWidget(view) != widget || !widget->m_pointerInside)
+                return;
+            if (!widget->toolTip().isEmpty())
+                QToolTip::hideText();
+            // Qt wraps rich text. Escape all page text before adding the
+            // wrapper so even a title containing HTML displays literally.
+            auto tip = QString::fromUtf8(text).toHtmlEscaped();
+            if (!tip.isEmpty())
+                tip = QStringLiteral("<qt>") + tip.replace(QLatin1Char('\n'), QStringLiteral("<br>")) + QStringLiteral("</qt>");
+            widget->setToolTip(tip);
+        }), this);
+    }
     if (!PageCanvas::windowHasOne(window()))
         m_canvas = PageCanvas::take(this, this);
     static bool grabberSet = false;
@@ -223,6 +238,7 @@ bool WebViewWidget::grabFrame(summit::desktop::frames::Picture& picture)
 
 WebViewWidget::~WebViewWidget()
 {
+    g_signal_handlers_disconnect_by_data(m_view, this);
     if (attachedWidget(m_view) == this) {
         attachWidget(m_view, nullptr);
         summit::kde::bindToplevel(m_view, nullptr);
@@ -918,6 +934,10 @@ void WebViewWidget::leaveEvent(QEvent*)
     if (!m_view)
         return;
     m_pointerInside = false;
+    if (!toolTip().isEmpty()) {
+        QToolTip::hideText();
+        setToolTip({});
+    }
     sendEvent(m_view, wpe_event_pointer_move_new(WPE_EVENT_POINTER_LEAVE, m_view, WPE_INPUT_SOURCE_MOUSE, 0,
         wpeModifiers(QGuiApplication::keyboardModifiers()), pagePoint(m_lastPointer).x(), pagePoint(m_lastPointer).y(), 0, 0));
 }

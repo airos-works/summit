@@ -227042,7 +227042,7 @@ index 0000000000000000000000000000000000000000..76c801492fff9daa106e386dcfeb1ae1
 +};
 +
 diff --git a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
-index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..5cfc49c59f8ad7dc4612c655891c31e139bee470 100644
+index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..b0df681dea58c8470cdd4dc9c392a9b65dcd59d1 100644
 --- a/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 +++ b/Source/WebKit/UIProcess/API/wpe/PageClientImpl.cpp
 @@ -28,6 +28,7 @@
@@ -227053,7 +227053,22 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..5cfc49c59f8ad7dc4612c655891c31e1
  #include "NativeWebMouseEvent.h"
  #include "NativeWebTouchEvent.h"
  #include "NativeWebWheelEvent.h"
-@@ -173,6 +174,26 @@ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
+@@ -165,14 +166,40 @@ void PageClientImpl::preferencesDidChange()
+ {
+ }
+ 
+-void PageClientImpl::toolTipChanged(const String&, const String&)
++void PageClientImpl::toolTipChanged(const String&, const String& text)
+ {
++#if USE(SUMMIT) && ENABLE(WPE_PLATFORM)
++    if (auto* view = wpeView())
++        g_signal_emit_by_name(view, "summit-tooltip-changed", makeUTF8CString(text).legacyCStringPointer());
++#else
++    UNUSED_PARAM(text);
++#endif
+ }
+ 
+ void PageClientImpl::didCommitLoadForMainFrame(const String&, bool)
  {
  }
  
@@ -227080,7 +227095,7 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..5cfc49c59f8ad7dc4612c655891c31e1
  void PageClientImpl::didChangeContentSize(const WebCore::IntSize&)
  {
  }
-@@ -243,8 +264,15 @@ WebCore::IntRect PageClientImpl::rootViewToAccessibilityScreen(const WebCore::In
+@@ -243,8 +270,15 @@ WebCore::IntRect PageClientImpl::rootViewToAccessibilityScreen(const WebCore::In
      return rootViewToScreen(rect);
  }
  
@@ -227097,7 +227112,7 @@ index 52ce0591d1bc1ce3ba6c1b18e02b2d2379e8b1cb..5cfc49c59f8ad7dc4612c655891c31e1
  }
  
  #if ENABLE(COORDINATED_TOUCH_EVENTS)
-@@ -513,6 +541,13 @@ bool PageClientImpl::isFullScreen()
+@@ -513,6 +547,13 @@ bool PageClientImpl::isFullScreen()
  
  void PageClientImpl::enterFullScreen(WebCore::FloatSize, CompletionHandler<void(bool)>&& completionHandler)
  {
@@ -319224,6 +319239,25 @@ index 0f35180a3ebf7b657e4474dd465b4c656259a27b..619687b9305efc48087985bff1d4953f
      bool shouldStop = false;
      {
          Locker locker { priv->lock };
+diff --git a/Source/WebKit/WPEPlatform/wpe/WPEView.cpp b/Source/WebKit/WPEPlatform/wpe/WPEView.cpp
+index f29d8e9cf59553eddbbea1b763922d3f4ddfec89..9cf28bddcbb3ce802a2f722e20ff7fe71aab1ff6 100644
+--- a/Source/WebKit/WPEPlatform/wpe/WPEView.cpp
++++ b/Source/WebKit/WPEPlatform/wpe/WPEView.cpp
+@@ -214,6 +214,14 @@ static void wpe_view_class_init(WPEViewClass* viewClass)
+     objectClass->get_property = wpeViewGetProperty;
+     objectClass->dispose = wpeViewDispose;
+ 
++#if USE(SUMMIT)
++    // The host toolkit owns the tooltip and its delay. An empty string
++    // dismisses it, including when the page is replaced.
++    g_signal_new("summit-tooltip-changed", G_TYPE_FROM_CLASS(viewClass),
++        G_SIGNAL_RUN_LAST, 0, nullptr, nullptr, g_cclosure_marshal_VOID__STRING,
++        G_TYPE_NONE, 1, G_TYPE_STRING);
++#endif
++
+ #if USE(ATK)
+     viewClass->get_accessible = wpeViewGetAccessible;
+ #endif
 diff --git a/Source/WebKit/WebProcess/Cookies/haiku/WebCookieManagerHaiku.cpp b/Source/WebKit/WebProcess/Cookies/haiku/WebCookieManagerHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..a416ba9f74355c9c3c43af38b518bf6d8f1db9d1

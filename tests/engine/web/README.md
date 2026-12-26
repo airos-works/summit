@@ -17,6 +17,8 @@ The runner opens a fresh view for each case in this directory.
   part under the pointer, such as the button inside a file field. The runner
   answers the panels this opens: a file field gets the test's own file and a
   color field `#123456`. See `control-parts-click.html`.
+* `TOOLTIP x y expected text` checks the page tooltip at that point and
+  its dismissal at the bottom right of the view. Leave that corner empty.
 * Set the title to `ESCAPE 1`, then `ESCAPE 2` and so on to send successive
   Escape key presses to the focused element.
 * For a real wheel, set the title to `WHEEL x y delta count`: that many notches

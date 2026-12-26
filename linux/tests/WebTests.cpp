@@ -43,10 +43,50 @@ struct Page {
             g_main_context_iteration(nullptr, TRUE);
     }
 
+    std::string CheckToolTip(double x, double y, const char* expected)
+    {
+        auto* target = webkit_web_view_get_wpe_view(view);
+        if (!g_signal_lookup("summit-tooltip-changed", WPE_TYPE_VIEW))
+            return "Missing tooltip signal";
+        std::string wanted(expected);
+        struct Result {
+            bool received = false;
+            std::string text;
+        } result;
+        auto handler = g_signal_connect(target, "summit-tooltip-changed", G_CALLBACK(+[](WPEView*, const char* text, Result* result) {
+            result->received = true;
+            result->text = text ? text : "";
+        }), &result);
+        auto hover = [&](double x, double y) {
+            result.received = false;
+            auto* event = wpe_event_pointer_move_new(WPE_EVENT_POINTER_MOVE, target, WPE_INPUT_SOURCE_MOUSE,
+                g_get_monotonic_time() / 1000, WPEModifiers(0), x, y, 0, 0);
+            wpe_view_event(target, event);
+            wpe_event_unref(event);
+            while (!result.received)
+                g_main_context_iteration(nullptr, TRUE);
+        };
+        hover(x, y);
+        std::string failure;
+        if (result.text != wanted)
+            failure = "Unexpected tooltip " + result.text;
+        else {
+            hover(639, 479);
+            if (!result.text.empty())
+                failure = "Tooltip remained after leaving the element";
+        }
+        g_signal_handler_disconnect(target, handler);
+        return failure;
+    }
+
     std::string CheckTitle()
     {
         for (;;) {
             const char* title = webkit_web_view_get_title(view);
+            double x, y;
+            int offset = 0;
+            if (title && std::sscanf(title, "TOOLTIP %lf %lf %n", &x, &y, &offset) == 2 && offset && title[offset])
+                return CheckToolTip(x, y, title + offset);
             if (title && g_str_equal(title, "PASS"))
                 return {};
             if (title && g_str_has_prefix(title, "FAIL "))

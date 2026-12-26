@@ -1697,6 +1697,8 @@ static gboolean widgetLegacyEvent(GtkEventControllerLegacy* controller, GdkEvent
         }
         bool enter = type == GDK_ENTER_NOTIFY;
         widget->pointerInside = enter;
+        if (!enter)
+            gtk_widget_set_tooltip_text(GTK_WIDGET(widget), nullptr);
         widget->lastX = x;
         widget->lastY = y;
         sendEvent(widget, wpe_event_pointer_move_new(enter ? WPE_EVENT_POINTER_ENTER : WPE_EVENT_POINTER_LEAVE, widget->view, source, time, modifiers, x, y, 0, 0));
@@ -2168,6 +2170,16 @@ static void summit_web_view_widget_init(SummitWebViewWidget* widget)
     gtk_widget_add_controller(gtkWidget, focus);
 }
 
+static void watchPageTooltips(SummitWebViewWidget* widget)
+{
+    if (!g_signal_lookup("summit-tooltip-changed", WPE_TYPE_VIEW))
+        return;
+    g_signal_connect_object(widget->view, "summit-tooltip-changed", G_CALLBACK(+[](WPEView*, const char* text, SummitWebViewWidget* widget) {
+        if (widgetOwnsView(widget))
+            gtk_widget_set_tooltip_text(GTK_WIDGET(widget), widget->pointerInside && text && *text ? text : nullptr);
+    }), widget, static_cast<GConnectFlags>(0));
+}
+
 GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
 {
     g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), nullptr);
@@ -2186,6 +2198,7 @@ GtkWidget* summit_web_view_widget_new(WebKitWebView* webView)
         }
         g_clear_object(&view->lastFrame);
         view->widget = widget;
+        watchPageTooltips(widget);
         if (view->plugID)
             summitWebViewWidgetSetPageAccessible(widget, view->plugID);
         viewGtkConnectInputMethod(view);
@@ -2205,6 +2218,7 @@ GtkWidget* summit_web_view_widget_new_for_view(WPEView* wpeView)
     auto* view = SUMMIT_WPE_VIEW_GTK(wpeView);
     g_clear_object(&view->lastFrame);
     view->widget = widget;
+    watchPageTooltips(widget);
     viewGtkConnectInputMethod(view);
     if (view->plugID)
         summitWebViewWidgetSetPageAccessible(widget, view->plugID);
