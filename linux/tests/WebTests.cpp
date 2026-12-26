@@ -168,12 +168,59 @@ struct Page {
         return image;
     }
 
+    // SoupServer replaces non-UTF-8 bytes in incoming headers. Read the
+    // HTTP/1 request directly so the test sees the bytes sent by the client.
+    std::string RunHeaderTest(char* source)
+    {
+        g_autoptr(GSocketService) server = g_socket_service_new();
+        g_autoptr(GInetAddress) loopback = g_inet_address_new_loopback(G_SOCKET_FAMILY_IPV4);
+        g_autoptr(GSocketAddress) address = g_inet_socket_address_new(loopback, 0);
+        g_autoptr(GSocketAddress) bound = nullptr;
+        g_autoptr(GError) error = nullptr;
+        if (!g_socket_listener_add_address(G_SOCKET_LISTENER(server), address, G_SOCKET_TYPE_STREAM,
+                G_SOCKET_PROTOCOL_TCP, nullptr, &bound, &error))
+            return error->message;
+        g_signal_connect(server, "incoming", G_CALLBACK(+[](GSocketService*, GSocketConnection* connection,
+            GObject*, gpointer data) -> gboolean {
+            g_socket_set_timeout(g_socket_connection_get_socket(connection), 3);
+            auto* stream = G_IO_STREAM(connection);
+            g_autoptr(GDataInputStream) input = g_data_input_stream_new(g_io_stream_get_input_stream(stream));
+            g_data_input_stream_set_newline_type(input, G_DATA_STREAM_NEWLINE_TYPE_CR_LF);
+            g_autofree char* request = g_data_input_stream_read_line(input, nullptr, nullptr, nullptr);
+            if (!request)
+                return TRUE;
+            bool page = g_str_has_prefix(request, "GET / HTTP/");
+            std::string body = page ? static_cast<const char*>(data) : "";
+            while (true) {
+                g_autofree char* line = g_data_input_stream_read_line(input, nullptr, nullptr, nullptr);
+                if (!line || !*line)
+                    break;
+                constexpr char prefix[] = "X-Summit-Test: ";
+                if (!page && !g_ascii_strncasecmp(line, prefix, sizeof(prefix) - 1))
+                    body = line + sizeof(prefix) - 1;
+            }
+            std::string response = "HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\nContent-Type: ";
+            response += page ? "text/html" : "application/octet-stream";
+            response += "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+            g_output_stream_write_all(g_io_stream_get_output_stream(stream), response.data(), response.size(), nullptr, nullptr, nullptr);
+            return TRUE;
+        }), source);
+        auto port = g_inet_socket_address_get_port(G_INET_SOCKET_ADDRESS(bound));
+        Load(("http://127.0.0.1:" + std::to_string(port) + "/").c_str());
+        auto result = CheckTitle();
+        g_socket_service_stop(server);
+        return result;
+    }
+
     std::string RunHTTP(const fs::path& path)
     {
         g_autofree char* source = nullptr;
         g_autoptr(GError) error = nullptr;
         if (!g_file_get_contents(path.c_str(), &source, nullptr, &error))
             return error->message;
+
+        if (path.filename() == "header-bytes.http.html")
+            return RunHeaderTest(source);
 
         // Each test gets its own loopback origin. Only the test page and
         // specific test endpoints are served, with no filesystem routing.

@@ -143802,7 +143802,7 @@ index 0000000000000000000000000000000000000000..90da2ec9320e827bcf0740c7125e0d6e
 +
 +#endif // PLATFORM(HAIKU) && USE(SUMMIT)
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.cpp b/Source/WebCore/platform/network/curl/CurlContext.cpp
-index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65180ad43d 100644
+index 620638ca58cc96db9f51bbc0a17f443f6bda0776..299903f26537918a3b386803d113758cc8c0523a 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.cpp
 +++ b/Source/WebCore/platform/network/curl/CurlContext.cpp
 @@ -27,6 +27,24 @@
@@ -144044,7 +144044,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
      if (!m_sslVerifier)
          lazyInitialize(m_sslVerifier, makeUnique<CurlSSLVerifier>(sslCtx));
  
-@@ -457,6 +656,24 @@ void CurlHandle::removeRequestHeader(const String& name)
+@@ -457,6 +656,28 @@ void CurlHandle::removeRequestHeader(const String& name)
      appendRequestHeader(WTF::move(header));
  }
  
@@ -144052,7 +144052,11 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
 +void CurlHandle::appendRequestHeader(const String& header)
 +{
 +    auto& headers = startsWithLettersIgnoringASCIICase(header, "proxy-"_s) ? m_proxyRequestHeaders : m_requestHeaders;
-+    headers.append(makeUTF8CString(header));
++    // Preserve ByteString header values on the wire, as in ResourceRequestSoup.
++    if (header.containsOnlyLatin1())
++        headers.appendHeaderBytes(makeLatin1CString(header));
++    else
++        headers.append(makeUTF8CString(header));
 +}
 +
 +bool CurlHandle::applyRequestHeaders()
@@ -144069,7 +144073,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
  void CurlHandle::appendRequestHeader(const String& header)
  {
      if (startsWithLettersIgnoringASCIICase(header, "proxy-"_s)) {
-@@ -494,16 +711,120 @@ void CurlHandle::enableProxyRequestHeaders()
+@@ -494,16 +715,120 @@ void CurlHandle::enableProxyRequestHeaders()
      const struct curl_slist* headers = m_proxyRequestHeaders.head();
      curl_easy_setopt(m_handle, CURLOPT_PROXYHEADER, headers);
  }
@@ -144190,7 +144194,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
  #if LIBCURL_VERSION_NUM <= 0x075500
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_ALPN, 1L);
          curl_easy_setopt(m_handle, CURLOPT_SSL_ENABLE_NPN, 0L);
-@@ -563,6 +884,25 @@ void CurlHandle::enableAltSvc()
+@@ -563,6 +888,25 @@ void CurlHandle::enableAltSvc()
      if (CurlContext::singleton().alternativeServicesStorageFile().isEmpty())
          return;
  
@@ -144216,7 +144220,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
      long altSvcCtrl = CURLALTSVC_H1;
      altSvcCtrl |= CurlContext::singleton().isHttp2Enabled() ? CURLALTSVC_H2 : 0;
      altSvcCtrl |= CurlContext::singleton().isHttp3Enabled() ? CURLALTSVC_H3 : 0;
-@@ -648,6 +988,62 @@ static CURLoption safeTimeValue(double time)
+@@ -648,6 +992,62 @@ static CURLoption safeTimeValue(double time)
      return static_cast<CURLoption>(value);
  }
  
@@ -144279,7 +144283,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
  void CurlHandle::setDnsCacheTimeout(Seconds timeout)
  {
      curl_easy_setopt(m_handle, CURLOPT_DNS_CACHE_TIMEOUT, safeTimeValue(timeout.seconds()));
-@@ -688,6 +1084,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
+@@ -688,6 +1088,12 @@ void CurlHandle::setReadCallbackFunction(curl_read_callback callbackFunc, void*
      curl_easy_setopt(m_handle, CURLOPT_READDATA, userData);
  }
  
@@ -144292,7 +144296,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
  void CurlHandle::setSslCtxCallbackFunction(curl_ssl_ctx_callback callbackFunc, void* userData)
  {
      curl_easy_setopt(m_handle, CURLOPT_SSL_CTX_DATA, userData);
-@@ -709,6 +1111,10 @@ void CurlHandle::enableConnectionOnly()
+@@ -709,6 +1115,10 @@ void CurlHandle::enableConnectionOnly()
  
  std::optional<String> CurlHandle::getProxyUrl()
  {
@@ -144304,7 +144308,7 @@ index 620638ca58cc96db9f51bbc0a17f443f6bda0776..15bed3a2d7f62953853c958958195f65
      if (proxy.mode() == CurlProxySettings::Mode::Default)
          return std::nullopt;
 diff --git a/Source/WebCore/platform/network/curl/CurlContext.h b/Source/WebCore/platform/network/curl/CurlContext.h
-index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d016a2a47a 100644
+index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..6dcf68f38493825be79cc0610b496747fa484c26 100644
 --- a/Source/WebCore/platform/network/curl/CurlContext.h
 +++ b/Source/WebCore/platform/network/curl/CurlContext.h
 @@ -30,9 +30,11 @@
@@ -144384,7 +144388,17 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d0
      CURLMcode perform(int&);
      CURLMsg* readInfo(int&);
  
-@@ -216,6 +253,9 @@ private:
+@@ -208,6 +245,9 @@ public:
+     }
+ 
+     void append(UTF8CStringView str) { m_list = curl_slist_append(m_list, str.utf8()); }
++#if USE(SUMMIT)
++    void appendHeaderBytes(const Latin1CString& str) { m_list = curl_slist_append(m_list, byteCast<char>(str.data())); }
++#endif
+ 
+ private:
+     struct curl_slist* m_list { nullptr };
+@@ -216,6 +256,9 @@ private:
  // CurlHandle -------------------------------------------------
  
  class CertificateInfo;
@@ -144394,7 +144408,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d0
  class CurlSSLVerifier;
  class HTTPHeaderMap;
  class NetworkLoadMetrics;
-@@ -260,6 +300,9 @@ public:
+@@ -260,6 +303,9 @@ public:
      void appendRequestHeader(const String& name, const String& value);
      void appendRequestHeader(const String& name);
      void removeRequestHeader(const String& name);
@@ -144404,7 +144418,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d0
  
      void enableHttp();
      void enableHttpGetRequest();
-@@ -277,6 +320,15 @@ public:
+@@ -277,6 +323,15 @@ public:
      void setHttpAuthUserPass(const String&, const String&, long authType = CURLAUTH_ANY);
  
      void disableServerTrustEvaluation();
@@ -144420,7 +144434,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d0
      void setCACertPath(UTF8CStringView);
      void setCACertBlob(void*, size_t);
      void setSslVerifyPeer(VerifyPeer);
-@@ -285,6 +337,24 @@ public:
+@@ -285,6 +340,24 @@ public:
      void setSslECCurves(const char*);
  
      void enableProxyIfExists();
@@ -144445,7 +144459,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d0
  
      void setDnsCacheTimeout(Seconds);
      void setConnectTimeout(Seconds);
-@@ -294,6 +364,7 @@ public:
+@@ -294,6 +367,7 @@ public:
      void setHeaderCallbackFunction(curl_write_callback, void*);
      void setWriteCallbackFunction(curl_write_callback, void*);
      void setReadCallbackFunction(curl_read_callback, void*);
@@ -144453,7 +144467,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d0
      void setSslCtxCallbackFunction(curl_ssl_ctx_callback, void*);
      void setDebugCallbackFunction(curl_debug_callback, void*);
  
-@@ -327,8 +398,10 @@ private:
+@@ -327,8 +401,10 @@ private:
          String cipher;
      };
  
@@ -144464,7 +144478,7 @@ index 757359cf3b1e1890fc906497907c4fe5ed00e6a0..f54c931e2ea5141754b1eefe62a224d0
  
      static CURLcode willSetupSslCtxCallback(CURL*, void* sslCtx, void* userData);
      CURLcode willSetupSslCtx(void* sslCtx);
-@@ -344,8 +417,21 @@ private:
+@@ -344,8 +420,21 @@ private:
      CurlSList m_proxyRequestHeaders;
  
      const std::unique_ptr<CurlSSLVerifier> m_sslVerifier;
@@ -155700,7 +155714,7 @@ index 0000000000000000000000000000000000000000..6a79d54fd0febf4af25bfce60575b20d
 +
 +#endif
 diff --git a/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp b/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp
-index d81f3f5555ebade37a1d7e4f249b6e5417a83cb7..ecfe2db21ad14c0e543d160402cf8ff6a532e513 100644
+index d81f3f5555ebade37a1d7e4f249b6e5417a83cb7..76a650cc6823d5f2a4c283a3e491ba1aee0f1991 100644
 --- a/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp
 +++ b/Source/WebCore/platform/network/soup/ResourceRequestSoup.cpp
 @@ -100,8 +100,15 @@ GRefPtr<SoupMessage> ResourceRequest::createSoupMessage(BlobRegistryImpl& blobRe
@@ -155737,6 +155751,25 @@ index d81f3f5555ebade37a1d7e4f249b6e5417a83cb7..ecfe2db21ad14c0e543d160402cf8ff6
      // Precompute the content length.
      auto resolvedFormData = formData->resolveBlobReferences();
      uint64_t length = 0;
+@@ -161,8 +178,17 @@ void ResourceRequest::updateSoupMessageHeaders(SoupMessageHeaders* soupHeaders)
+     const HTTPHeaderMap& headers = httpHeaderFields();
+     if (!headers.isEmpty()) {
+         HTTPHeaderMap::const_iterator end = headers.end();
+-        for (HTTPHeaderMap::const_iterator it = headers.begin(); it != end; ++it)
++        for (HTTPHeaderMap::const_iterator it = headers.begin(); it != end; ++it) {
++#if USE(SUMMIT)
++            // Fetch and XMLHttpRequest supply ByteStrings, even when the
++            // backing String is 16-bit. Keep UTF-8 for wider internal values.
++            if (it->value.containsOnlyLatin1()) {
++                soup_message_headers_append(soupHeaders, makeUTF8CString(it->key).legacyCStringPointer(), byteCast<char>(makeLatin1CString(it->value).data()));
++                continue;
++            }
++#endif
+             soup_message_headers_append(soupHeaders, makeUTF8CString(it->key).legacyCStringPointer(), makeUTF8CString(it->value).legacyCStringPointer());
++        }
+     }
+ }
+ 
 diff --git a/Source/WebCore/platform/network/soup/ResourceResponseSoup.cpp b/Source/WebCore/platform/network/soup/ResourceResponseSoup.cpp
 index 445f08d97f887e47f3b95da068279574fc4a27da..8083bdebac42b2ca2247462908fc7a222783ffa1 100644
 --- a/Source/WebCore/platform/network/soup/ResourceResponseSoup.cpp
