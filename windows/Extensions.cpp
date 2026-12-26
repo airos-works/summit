@@ -1182,7 +1182,7 @@ struct WinExtensions::Impl {
         return nullptr;
     }
 
-    void refresh(Window& window)
+    void refresh(Window& window, std::function<void()> then = {})
     {
         auto owner = window.hwnd;
         auto active = page(window);
@@ -1190,7 +1190,7 @@ struct WinExtensions::Impl {
             actions.erase(owner);
             return;
         }
-        call({ { "op", "actions" }, { "window", windowID(owner) } }, [this, owner, active](const json& reply) {
+        call({ { "op", "actions" }, { "window", windowID(owner) } }, [this, owner, active, then = std::move(then)](const json& reply) {
             auto* window = find(owner);
             if (!window || active != page(*window)) return;
             auto& list = actions[owner];
@@ -1210,6 +1210,7 @@ struct WinExtensions::Impl {
                 list.push_back({ extension, ExtensionField(fields, "load_identifier"), id, label,
                     flag(fields, "enabled"), flag(fields, "page_action") });
             }
+            if (then) then();
         });
     }
 
@@ -1448,6 +1449,19 @@ struct WinExtensions::Impl {
         if (choice > list.size()) return;
         const auto& action = list[choice - 1];
         if (action.page != page(window) || !running.contains(action.extension)) return;
+        // An extension that has reloaded itself meanwhile, as password managers do
+        // when they log out, is known by another number.
+        refresh(window, [this, owner, action] { activate(owner, action); });
+    }
+
+    void activate(HWND owner, const Action& chosen)
+    {
+        const auto& list = actions[owner];
+        const auto now = std::ranges::find_if(list, [&](const Action& each) {
+            return each.extension == chosen.extension && each.page == chosen.page && each.pageAction == chosen.pageAction && each.enabled;
+        });
+        if (now == list.end()) return;
+        const auto& action = *now;
         call({ { "op", "activateAction" }, { "extension", action.extension }, { "window", windowID(owner) },
             { "load", action.load }, { "page", action.page }, { "pageAction", action.pageAction } },
             [this, owner](const json& reply) {
