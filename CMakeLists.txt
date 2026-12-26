@@ -161,6 +161,7 @@ if(Python3_Interpreter_FOUND)
     # It runs the Android build script, which is for Linux.
     if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME summit_build_inputs COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/test_build_inputs.py)
+        add_test(NAME summit_library_inventory COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tests/test_library_inventory.py)
     endif()
     # The texts in messages are marked (src/core/LogText.h).
     add_test(NAME summit_log_names COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/tools/test_log_names.py)
