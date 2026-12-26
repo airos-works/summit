@@ -2613,7 +2613,12 @@ Measured on 30 November 2026:
   SurfaceFlinger's callback thread (the sender each frame's buffer carries,
   `summit-frame-done`), not after a hop to the UI main loop: 1 ms after the
   commit instead of 2-4, so the next frame of any animation or scroll
-  starts sooner. The rest of a video's missed refreshes are frames decoded
+  starts sooner. The UI main loop hears that a frame is shown together with
+  the release of the frame before it, once that is off the screen, so it wakes
+  up once for these two and not twice (#1331; only a view's first frame is
+  reported on its own). On a page with nothing but a small endless animation,
+  the UI thread went from 91 to 74 ms a second and all of Summit from 516 to
+  492 (POCO C95 Pro, Wikipedia with its pulsing dot, medians of 3). The rest of a video's missed refreshes are frames decoded
   late in a refresh whose painting then ends after SurfaceFlinger's
   deadline (about 8-10 ms after the previous latch); asking for the fast
   cores (UserInteractive) changed nothing.

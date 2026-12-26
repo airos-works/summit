@@ -29,6 +29,7 @@
 #include <android/native_window.h>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <poll.h>
 #include <unistd.h>
 #include <utility>
@@ -115,6 +116,9 @@ struct BufferRenderedCallbackData {
     SummitFrameDone frameDone {};
     // Only canvases changed: WebKit has the sender alone, and the page's buffer was reported when it came.
     bool canvasesOnly {false};
+    // The frame replaces another: the main loop hears that it is shown together with the release of the frame before, and
+    // is woken once a frame, not twice (BufferReleasedCallbackData::rendered, which owns this).
+    bool reportedWithRelease {false};
 
     BufferRenderedCallbackData(WPEView* view, WPEBuffer* buffer)
         : buffer(static_cast<WPEBuffer*>(g_object_ref(buffer)))
@@ -141,6 +145,9 @@ struct BufferReleasedCallbackData {
     // Previous-buffer release fence, owned until it is handed over to wpe_buffer_set_release_fence().
     int releaseFence {-1};
     std::vector<CanvasLayers::ReplacedFrame> canvasFrames;
+    // The frame that takes the buffer's place, if it is not reported on its own. Its commit callback comes before the
+    // transaction completes.
+    std::unique_ptr<BufferRenderedCallbackData> rendered;
 
     // Without a buffer only canvases release theirs.
     BufferReleasedCallbackData(WPEView* view, WPEBuffer* buffer, ASurfaceControl* surfaceControl,
@@ -183,6 +190,8 @@ static void wpeViewAndroidOnTransactionCommitted(void* context, ASurfaceTransact
     UNUSED_PARAM(stats);
     if (auto& frameDone = static_cast<BufferRenderedCallbackData*>(context)->frameDone; frameDone.data)
         frameDone.send(frameDone.data);
+    if (static_cast<BufferRenderedCallbackData*>(context)->reportedWithRelease)
+        return;
     if (static_cast<BufferRenderedCallbackData*>(context)->canvasesOnly) {
         // The view and the buffer go on the main thread, as below.
         g_main_context_invoke_full(
@@ -239,6 +248,11 @@ static void wpeViewAndroidOnTransactionCompleted(void* context, ASurfaceTransact
         nullptr, G_PRIORITY_DEFAULT,
         +[](gpointer userData) -> gboolean {
             auto* data = static_cast<BufferReleasedCallbackData*>(userData);
+            if (data->rendered) {
+                g_autoptr(GObject) view = static_cast<GObject*>(g_weak_ref_get(&data->view));
+                if (view)
+                    wpe_view_buffer_rendered(WPE_VIEW(view), data->rendered->buffer);
+            }
             if (!data->buffer)
                 return G_SOURCE_REMOVE;
             if (WPE_IS_BUFFER_SHM(data->buffer)) {
@@ -677,10 +691,15 @@ static gboolean wpeViewAndroidRenderBuffer(
     ASurfaceTransaction_setOnCommit(transaction, renderedData, wpeViewAndroidOnTransactionCommitted);
 
     if (previousFrontBuffer || !replacedCanvasFrames.empty()) {
-        ASurfaceTransaction_setOnComplete(transaction,
-            new BufferReleasedCallbackData {
-                view, previousFrontBuffer, viewAndroid->surfaceControl, std::move(replacedCanvasFrames)},
-            wpeViewAndroidOnTransactionCompleted);
+        auto* releasedData = new BufferReleasedCallbackData {
+            view, previousFrontBuffer, viewAndroid->surfaceControl, std::move(replacedCanvasFrames)};
+        // The next frame is drawn when the page's process hears of this one, from the commit callback. Without that sender
+        // it is the main loop's report that says so, which cannot wait.
+        if (renderedData->frameDone.data && !renderedData->canvasesOnly) {
+            renderedData->reportedWithRelease = true;
+            releasedData->rendered.reset(renderedData);
+        }
+        ASurfaceTransaction_setOnComplete(transaction, releasedData, wpeViewAndroidOnTransactionCompleted);
     }
 
     // A layer that waited out of the window, with a last frame of another size, comes back with the first frame that
