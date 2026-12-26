@@ -134,6 +134,7 @@ public abstract class WPEService extends Service {
         }
     }
 
+    protected static native void setNetworkAvailable(boolean available);
     protected static native void setupNativeEnvironment(@NonNull String[] envStringsArray);
     protected static native void initializeNativeMain(long pid, int processType, int fd);
 

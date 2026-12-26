@@ -187,6 +187,12 @@ behaviour in the same shared libraries the APK packages.
 - A local CA exercises OCSP stapling, must-staple, delivery of TLS SCTs and
   explicit TLS 1.2 and 1.3 session copies with the global cache disabled (#557).
 
+To check `navigator.onLine` and the offline and online events (#1338), install
+the x86_64 APK on a disposable emulator with Wi-Fi and mobile data enabled
+and airplane mode off. Run `ANDROID_SERIAL=emulator-5554 tools/android/test-online.py`
+with its serial. The test restarts Summit, switches the radios off and on,
+and checks a loopback page both across a disconnect and on an offline start.
+
 ### One command, and CI
 
 `tools/android/ci-build-apk.sh [OUT_DIR] [ABI...]` does all of the above from a
