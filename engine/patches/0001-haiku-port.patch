@@ -367215,7 +367215,7 @@ index 45fd38bbcb1135e72e04b0ab0352fad62bf91939..369a6a0d7b682c5c860a430cd64bf894
      void didChooseFilesWithDisplayStringAndIcon(const Vector<String>&, const String& displayString, WebCore::Icon*);
  #endif
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.cpp b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
-index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014af310f217 100644
+index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..4ee6efd39988ebf760b68e78360f769c2b4def1f 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
 @@ -27,6 +27,9 @@
@@ -368043,7 +368043,46 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
  void WebPage::userMediaAccessWasGranted(UserMediaRequestIdentifier userMediaID, WebCore::CaptureDevice&& audioDevice, WebCore::CaptureDevice&& videoDevice, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalts, Vector<SandboxExtension::Handle>&& handles, CompletionHandler<void()>&& completionHandler)
  {
      SandboxExtension::consumePermanently(handles);
-@@ -7910,8 +8366,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
+@@ -7773,6 +8229,14 @@ static FloatSize computedPageAreaSize(PrintContext& printContext, const PrintInf
+ 
+ void WebPage::beginPrinting(FrameIdentifier frameID, const PrintInfo& printInfo)
+ {
++#if USE(SUMMIT)
++    auto margin = printInfo.margin;
++    beginPrintingWithPaperScale(frameID, printInfo, 1, margin);
++}
++
++void WebPage::beginPrintingWithPaperScale(FrameIdentifier frameID, const PrintInfo& printInfo, float paperScale, FloatBoxExtent& layoutMargin)
++{
++#endif
+     RELEASE_LOG(Printing, "Begin printing.");
+ 
+     PrintContextAccessScope scope { *this };
+@@ -7815,7 +8279,23 @@ void WebPage::beginPrinting(FrameIdentifier frameID, const PrintInfo& printInfo)
+         return;
+     }
+ 
++#if USE(SUMMIT)
++    // Summit lays out a scaled job on a smaller or larger virtual sheet.
++    // Resolve @page lengths and percentages against the physical sheet,
++    // then convert the resulting margins back to layout coordinates.
++    auto physicalInfo = printInfo;
++    physicalInfo.availablePaperWidth *= paperScale;
++    physicalInfo.availablePaperHeight *= paperScale;
++    auto scaled = [](const FloatBoxExtent& m, float factor) {
++        return FloatBoxExtent(m.top() * factor, m.right() * factor, m.bottom() * factor, m.left() * factor);
++    };
++    physicalInfo.margin = scaled(printInfo.margin, paperScale);
++    layoutMargin = scaled(computedPageMargin(*printContext, physicalInfo), 1 / paperScale);
++    FloatSize pageSize { printInfo.availablePaperWidth + (printInfo.margin.left() - layoutMargin.left()) + (printInfo.margin.right() - layoutMargin.right()),
++        printInfo.availablePaperHeight + (printInfo.margin.top() - layoutMargin.top()) + (printInfo.margin.bottom() - layoutMargin.bottom()) };
++#else
+     auto pageSize = computedPageAreaSize(*printContext, printInfo);
++#endif
+     if (pageSize != availablePaperSize && !beginLayout(pageSize)) {
+         updatePrintingLayerTreeFreezeState();
+         return;
+@@ -7910,8 +8390,12 @@ void WebPage::paintRemoteFrameContents(FrameIdentifier frameID, const IntRect& r
  {
  #if ENABLE(GPU_PROCESS)
      // Painting remote frames supported only for snapshot purposes.
@@ -368057,7 +368096,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
      // A frame can be painted more than once, as one straddling a page break is when printing. Each
      // placeholder draws the frame where it was painted, under the clip it was painted with, so the
      // frame records once, covering every part that was painted, at the largest scale it was painted at.
-@@ -8458,6 +8918,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
+@@ -8458,6 +8942,13 @@ void WebPage::didChangeOrMoveSelection(LocalFrame& frame)
  {
      didChangeSelectionOrOverflowScrollPosition();
  
@@ -368071,7 +368110,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
      if (m_userIsInteracting && frame.selection().isRange())
          m_userInteractionsSincePageTransition.add(UserInteractionFlag::SelectedRange);
  
-@@ -9060,6 +9527,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
+@@ -9060,6 +9551,12 @@ static void setUseDynamicViewportUnitsAsDefaultIfNeeded(LocalFrame* frame)
  
  void WebPage::didCommitLoad(WebFrame* frame)
  {
@@ -368084,7 +368123,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
  #if ENABLE(UI_SIDE_COMPOSITING)
      // Lets updateVisibleContentRects() throw away visible rect updates the UI process queued before this
      // navigation. With UI-side compositing off at runtime there are no transactions, but there are no visible
-@@ -9077,6 +9550,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9077,6 +9574,13 @@ void WebPage::didCommitLoad(WebFrame* frame)
      dismissVolumetricScenesForDetachedElements();
  #endif
  
@@ -368098,7 +368137,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
      if (frame->isMainFrame())
          m_textManipulationIncludesSubframes = false;
      else if (m_textManipulationIncludesSubframes)
-@@ -9140,6 +9620,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
+@@ -9140,6 +9644,15 @@ void WebPage::didCommitLoad(WebFrame* frame)
              scalePage(1, IntPoint());
      }
  
@@ -368114,7 +368153,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
      // This timer can race with loading and clobber the scroll position saved on the current history item.
      m_pageScrolledHysteresis.cancel();
  
-@@ -9408,7 +9897,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
+@@ -9408,7 +9921,7 @@ void WebPage::loadAndDecodeImage(WebCore::ResourceRequest&& request, std::option
      });
  }
  
@@ -368123,7 +368162,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
  void WebPage::flushPendingThemeColorChange()
  {
      if (!m_pendingThemeColorChange)
-@@ -9678,6 +10167,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
+@@ -9678,6 +10191,17 @@ void WebPage::didChangeScrollOffsetForFrame(LocalFrame& frame)
          return;
  
      updateMainFrameScrollOffsetPinning();
@@ -368142,7 +368181,7 @@ index 5f22fd4543217621f9baf3d65b6ff9a3c285ede1..7b2ffbdbe233092247382a640b20014a
  
  void WebPage::postMessage(const String& messageName, API::Object* messageBody)
 diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
-index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90ff0100af6 100644
+index d303785b6c6536e462531495bfb9783b6d69877f..dc90579c574cb12de30c86a04bdbc966c8a107d2 100644
 --- a/Source/WebKit/WebProcess/WebPage/WebPage.h
 +++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
 @@ -25,6 +25,10 @@
@@ -368301,7 +368340,17 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
  #endif
  
  #if ENABLE(DRAG_SUPPORT) && !PLATFORM(GTK) && !PLATFORM(WPE)
-@@ -1751,7 +1861,18 @@ public:
+@@ -1596,6 +1706,9 @@ public:
+ #endif
+ 
+     void beginPrinting(WebCore::FrameIdentifier, const PrintInfo&);
++#if USE(SUMMIT)
++    void beginPrintingWithPaperScale(WebCore::FrameIdentifier, const PrintInfo&, float paperScale, WebCore::FloatBoxExtent& layoutMargin);
++#endif
+     void beginPrintingDuringDOMPrintOperation(WebCore::FrameIdentifier frameID, const PrintInfo& printInfo) { beginPrinting(frameID, printInfo); }
+     void endPrinting(CompletionHandler<void()>&& = [] { });
+     void endPrintingDuringDOMPrintOperation(CompletionHandler<void()>&& completionHandler) { endPrinting(WTF::move(completionHandler)); }
+@@ -1751,7 +1864,18 @@ public:
  #if ENABLE(IOS_TOUCH_EVENTS)
      std::expected<bool, WebCore::RemoteFrameGeometryTransformer> dispatchTouchEvent(WebCore::FrameIdentifier, const WebTouchEvent&);
  #elif ENABLE(COORDINATED_TOUCH_EVENTS)
@@ -368321,7 +368370,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
  #endif
  
      bool shouldUseCustomContentProviderForResponse(const WebCore::ResourceResponse&);
-@@ -1931,7 +2052,7 @@ public:
+@@ -1931,7 +2055,7 @@ public:
  #endif
  
      void themeColorChanged() { m_pendingThemeColorChange = true; }
@@ -368330,7 +368379,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
      void flushPendingThemeColorChange();
  #endif
  
-@@ -2014,7 +2135,7 @@ public:
+@@ -2014,7 +2138,7 @@ public:
  #if ENABLE(WK_WEB_EXTENSIONS)
      WebExtensionControllerProxy* webExtensionControllerProxy() const
      {
@@ -368339,7 +368388,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
          return m_webExtensionController.get();
  #else
          return nullptr;
-@@ -2595,7 +2716,7 @@ private:
+@@ -2595,7 +2719,7 @@ private:
  
      void setLastKnownMousePosition(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&, std::optional<WebCore::LastKnownMousePositionSource>&& = std::nullopt);
      void mousePointerDidDisappear();
@@ -368348,7 +368397,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
      void dispatchFakeMouseMoveEventInFrame(WebCore::FrameIdentifier, const WebCore::DoublePoint&, const WebCore::DoublePoint&);
  
      RefPtr<WebCore::SecurityOrigin> potentialTapSecurityOrigin(const WebCore::LocalFrame&) const;
-@@ -2683,6 +2804,13 @@ private:
+@@ -2683,6 +2807,13 @@ private:
      void runJavaScript(WebFrame*, RunJavaScriptParameters&&, ContentWorldIdentifier, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void runJavaScriptInFrameInScriptWorld(RunJavaScriptParameters&&, std::optional<WebCore::FrameIdentifier>, const ContentWorldData&, bool, CompletionHandler<void(RunJavaScriptResult&&)>&&);
      void clearContentWorld(ContentWorldIdentifier, CompletionHandler<void()>&&);
@@ -368362,7 +368411,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
      void getAccessibilityTreeData(CompletionHandler<void(const std::optional<IPC::SharedBufferReference>&)>&&);
      void updateRenderingWithForcedRepaint(CompletionHandler<void()>&&);
      void takeSnapshot(std::optional<WebCore::FrameIdentifier> rootFrameID, WebCore::IntRect snapshotRect, WebCore::IntSize bitmapSize, SnapshotOptions, CompletionHandler<void(std::optional<ImageBufferBackendHandle>&&, WebCore::Headroom)>&&);
-@@ -2793,6 +2921,9 @@ private:
+@@ -2793,6 +2924,9 @@ private:
  #endif
  
      void didChooseFilesForOpenPanel(const Vector<String>& files, const Vector<String>& replacementFiles);
@@ -368372,7 +368421,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
      void didCancelForOpenPanel();
  
  #if PLATFORM(IOS_FAMILY)
-@@ -2806,6 +2937,15 @@ private:
+@@ -2806,6 +2940,15 @@ private:
      void didReceiveGeolocationPermissionDecision(GeolocationIdentifier, const String& authorizationToken, WebCore::AccuracyMode);
  
  #if ENABLE(MEDIA_STREAM)
@@ -368388,7 +368437,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
      void userMediaAccessWasGranted(WebCore::UserMediaRequestIdentifier, WebCore::CaptureDevice&& audioDeviceUID, WebCore::CaptureDevice&& videoDeviceUID, WebCore::MediaDeviceHashSalts&& mediaDeviceIdentifierHashSalt, Vector<SandboxExtensionHandle>&&, CompletionHandler<void()>&&);
      void userMediaAccessWasDenied(WebCore::UserMediaRequestIdentifier, uint64_t reason, String&& message, WebCore::MediaConstraintType);
  #endif
-@@ -3119,6 +3259,10 @@ private:
+@@ -3119,6 +3262,10 @@ private:
      WTF::Function<void()> m_selectionChangedHandler;
  
      bool m_useFixedLayout { false };
@@ -368399,7 +368448,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
      bool m_isInRedo { false };
      bool m_isClosed { false };
      bool m_tabToLinks { false };
-@@ -3188,6 +3332,10 @@ private:
+@@ -3188,6 +3335,10 @@ private:
  
  #if USE(ATSPI)
      const RefPtr<WebCore::AccessibilityRootAtspi> m_accessibilityRootObject;
@@ -368410,7 +368459,7 @@ index d303785b6c6536e462531495bfb9783b6d69877f..eb4e20c6fb3e4f3e95a5bbbba5d2c90f
  #endif
  
  #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
-@@ -3264,8 +3412,31 @@ private:
+@@ -3264,8 +3415,31 @@ private:
  
      const Ref<WebUserContentController> m_userContentController;
  
@@ -371704,10 +371753,10 @@ index 0000000000000000000000000000000000000000..cbe8a07cfccacaac1c69b5dda685ab3e
 +} // namespace WebKit
 diff --git a/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..31248699ed436d49bdd3bb16f4abee097311ea6f
+index 0000000000000000000000000000000000000000..7e3c2f297d8cc879a18c7ef6d44508b83527ad45
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/haiku/WebPageHaiku.cpp
-@@ -0,0 +1,638 @@
+@@ -0,0 +1,636 @@
 +/*
 + * Copyright (C) 2014 Haiku, inc.
 + *
@@ -372185,10 +372234,8 @@ index 0000000000000000000000000000000000000000..31248699ed436d49bdd3bb16f4abee09
 +    layoutInfo.margin = FloatBoxExtent(printInfo.margin.top() * pointsPerPixel, printInfo.margin.right() * pointsPerPixel,
 +        printInfo.margin.bottom() * pointsPerPixel, printInfo.margin.left() * pointsPerPixel);
 +    // The page's own margins (@page) take the place of the application's.
-+    Vector<IntRect> pageRects;
-+    double layoutScale = 1;
 +    FloatBoxExtent margin = layoutInfo.margin;
-+    computePagesForPrintingImpl(frameID, layoutInfo, pageRects, layoutScale, margin);
++    beginPrintingWithPaperScale(frameID, layoutInfo, scale, margin);
 +    const FloatPoint origin(margin.left() * scale, margin.top() * scale);
 +    const float contentWidth = paper.width() - (margin.left() + margin.right()) * scale;
 +    RefPtr printContext = m_printContext;
@@ -372667,10 +372714,10 @@ index 0000000000000000000000000000000000000000..2c4c34c4696fcd35ffb03b8253c551e7
 +#endif
 diff --git a/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp b/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..3560f0744e07e61f3a57da77cf89c6af7db7e1a8
+index 0000000000000000000000000000000000000000..dac832bd1fb9876fd3bf254f35a72808a84413dd
 --- /dev/null
 +++ b/Source/WebKit/WebProcess/WebPage/summit/WebPagePrintSummitWPE.cpp
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,150 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors.
 + *
@@ -372767,10 +372814,8 @@ index 0000000000000000000000000000000000000000..3560f0744e07e61f3a57da77cf89c6af
 +    layoutInfo.margin = FloatBoxExtent(printInfo.margin.top() * pointsPerPixel, printInfo.margin.right() * pointsPerPixel,
 +        printInfo.margin.bottom() * pointsPerPixel, printInfo.margin.left() * pointsPerPixel);
 +    // The page's own margins (@page) take the place of the application's.
-+    Vector<IntRect> pageRects;
-+    double layoutScale = 1;
 +    FloatBoxExtent margin = layoutInfo.margin;
-+    computePagesForPrintingImpl(frameID, layoutInfo, pageRects, layoutScale, margin);
++    beginPrintingWithPaperScale(frameID, layoutInfo, scale, margin);
 +    const FloatPoint origin(margin.left() * scale, margin.top() * scale);
 +    const float contentWidth = paper.width() - (margin.left() + margin.right()) * scale;
 +    RefPtr printContext = m_printContext;
