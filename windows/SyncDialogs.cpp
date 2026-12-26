@@ -3,6 +3,7 @@
 #include "Sync.h"
 #include "core/SyncPanel.h"
 #include "core/SyncVault.h"
+#include <commctrl.h>
 #include <windowsx.h>
 #include <ctime>
 
@@ -127,6 +128,7 @@ struct Settings {
                 y += px(21);
                 if (!row.options.empty()) {
                     HWND box = control(id, L"COMBOBOX", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, L"", 0, width, px(185));
+                    SetWindowSubclass(box, boxProc, 1, 0);
                     for (const auto& option : row.options) {
                         auto index = ComboBox_AddString(box, wide(option.label).c_str());
                         if (option.id == row.value) ComboBox_SetCurSel(box, index);
@@ -202,6 +204,14 @@ struct Settings {
             if (panel.Rows()[i].kind == Kind::Problem)
                 sayProblem(GetDlgItem(dialog, firstRow + int(i)), said = wide(panel.Rows()[i].label));
     }
+    // The wheel scrolls the dialog, not a closed box's value (#1325), as in Settings.
+    static LRESULT CALLBACK boxProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR)
+    {
+        if (msg == WM_MOUSEWHEEL && !SendMessageW(hwnd, CB_GETDROPPEDSTATE, 0, 0)) return SendMessageW(GetParent(hwnd), msg, w, l);
+        if (msg == WM_NCDESTROY) RemoveWindowSubclass(hwnd, boxProc, 1);
+        return DefSubclassProc(hwnd, msg, w, l);
+    }
+
     static INT_PTR CALLBACK proc(HWND dialog, UINT msg, WPARAM w, LPARAM l)
     {
         if (msg == WM_INITDIALOG) {
