@@ -5,8 +5,11 @@
 #include "common/Downloads.h"
 
 #include "core/CloseQuestions.h"
+#include "core/UploadFolder.h"
 
 #include <algorithm>
+#include <memory>
+#include <set>
 
 namespace summit::desktop {
 
@@ -51,7 +54,149 @@ size_t RunningDownloads(Downloads& downloads)
     }));
 }
 
+// How long a page may take to say whether it may go. The engine lets one that
+// doesn't answer go much sooner; this is for a page it says nothing about.
+constexpr guint kPageAnswerSeconds = 3;
+
 } // namespace
+
+// Tabs that are to close, whose pages are asked first (#1306).
+struct Browser::PageAsk {
+    std::set<uint64_t> tabs, waiting; // all; those without an answer
+    // The pages that want a question, their dialogs held until it's answered.
+    std::vector<std::pair<uint64_t, WebKitScriptDialog*>> held;
+    std::function<void()> then;
+    uint64_t window = 0;
+    guint source = 0;
+    bool shown = false;
+
+    void answer(bool leave)
+    {
+        for (auto& [tab, dialog] : std::exchange(held, {})) {
+            webkit_script_dialog_confirm_set_confirmed(dialog, leave);
+            webkit_script_dialog_close(dialog);
+            webkit_script_dialog_unref(dialog);
+        }
+    }
+    ~PageAsk()
+    {
+        if (source)
+            g_source_remove(source);
+        answer(true);
+    }
+};
+
+namespace {
+
+std::vector<uint64_t> TabIDs(const Window& window)
+{
+    std::vector<uint64_t> ids;
+    for (const auto& tab : window.tabs())
+        ids.push_back(tab->id());
+    return ids;
+}
+
+} // namespace
+
+bool Browser::askPages(Window& window, const std::vector<uint64_t>& ids, std::function<void()> then)
+{
+    if (fAutomation || fQuitting)
+        return false;
+    auto ask = std::make_shared<PageAsk>();
+    for (uint64_t id : ids) {
+        // Asked already: its question shows, or comes.
+        for (const auto& other : fPageAsks) {
+            if (!other->tabs.contains(id))
+                continue;
+            if (Tab* tab = other->shown ? findTab(id) : nullptr; tab && tab->window().fDelegate)
+                tab->window().fDelegate->presentWindow();
+            return true;
+        }
+        Tab* tab = findTab(id);
+        if (tab && tab->fView && !tab->fCrashed && !tab->fEmptiedForSite && !tab->fEndedForSite)
+            ask->waiting.insert(id);
+    }
+    if (ask->waiting.empty())
+        return false;
+    ask->tabs.insert(ids.begin(), ids.end());
+    ask->then = std::move(then);
+    ask->window = window.id();
+    fPageAsks.push_back(ask);
+    auto* late = new std::weak_ptr<PageAsk>(ask);
+    ask->source = g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, kPageAnswerSeconds, [](gpointer data) -> gboolean {
+        if (auto ask = static_cast<std::weak_ptr<PageAsk>*>(data)->lock()) {
+            ask->source = 0;
+            ask->waiting.clear();
+            Browser::shared().pagesAnswered(ask);
+        }
+        return G_SOURCE_REMOVE;
+    }, late, [](gpointer data) { delete static_cast<std::weak_ptr<PageAsk>*>(data); });
+    for (uint64_t id : std::set<uint64_t>(ask->waiting))
+        if (Tab* tab = findTab(id); tab && tab->fView)
+            webkit_web_view_try_close(tab->fView);
+    return true;
+}
+
+bool Browser::pageAnswered(Tab& tab, WebKitScriptDialog* dialog)
+{
+    for (const auto& ask : fPageAsks) {
+        const bool waited = ask->waiting.erase(tab.fId);
+        // (A page may still ask when it was too late to be waited for: it's
+        // told what the person says about the others.)
+        if (!waited && !(dialog && ask->tabs.contains(tab.fId)))
+            continue;
+        if (dialog)
+            ask->held.push_back({ tab.fId, webkit_script_dialog_ref(dialog) });
+        pagesAnswered(ask);
+        return true;
+    }
+    return false;
+}
+
+void Browser::pageAskGone(Tab& tab)
+{
+    for (const auto& ask : std::vector<std::shared_ptr<PageAsk>>(fPageAsks))
+        if (ask->waiting.erase(tab.fId))
+            pagesAnswered(ask);
+}
+
+void Browser::pagesAnswered(const std::shared_ptr<PageAsk>& ask)
+{
+    if (!ask->waiting.empty() || ask->shown)
+        return;
+    ask->shown = true;
+    // Later: the engine is inside the page's answer.
+    g_idle_add_full(G_PRIORITY_DEFAULT, [](gpointer data) -> gboolean {
+        Browser::shared().showPagesQuestion(*static_cast<std::shared_ptr<PageAsk>*>(data));
+        return G_SOURCE_REMOVE;
+    }, new std::shared_ptr<PageAsk>(ask), [](gpointer data) { delete static_cast<std::shared_ptr<PageAsk>*>(data); });
+}
+
+void Browser::showPagesQuestion(const std::shared_ptr<PageAsk>& ask)
+{
+    auto finish = [this, ask](bool leave) {
+        std::erase(fPageAsks, ask);
+        ask->answer(leave);
+        if (auto then = std::exchange(ask->then, nullptr); then && leave)
+            then();
+    };
+    // In the window of the first page that asks, which shows if it's the only one.
+    Tab* tab = nullptr;
+    for (const auto& [id, dialog] : ask->held)
+        if ((tab = findTab(id)))
+            break;
+    if (!tab || !tab->window().fDelegate || fQuitting || SessionEnding()) {
+        finish(true);
+        return;
+    }
+    Window& window = tab->window();
+    if (ask->held.size() == 1 && window.selected() != tab)
+        window.select(*tab);
+    if (window.id() != ask->window)
+        window.fDelegate->presentWindow();
+    const auto words = summit::AskBeforeLosingChanges(ask->held.size(), ask->tabs.size());
+    window.fDelegate->askQuestion({ words.title, words.text, words.leave, words.stay }, finish);
+}
 
 bool Browser::ask(Window& window, summit::Closing closing, const summit::ClosingState& state, std::function<void()> then)
 {
@@ -102,9 +247,18 @@ bool Browser::askBeforeClosing(Window& window, std::function<void()> then)
             }
         }
     };
-    if (state.downloads && fProfile.closeWarnings.downloads)
-        return ask(window, summit::Closing::Quit, state, std::move(answered));
-    return ask(window, summit::Closing::Window, state, std::move(answered));
+    // Then the pages.
+    auto pages = [this, id = window.id(), answered] {
+        for (const auto& window : fWindows)
+            if (window->id() == id)
+                return askPages(*window, TabIDs(*window), answered);
+        return false;
+    };
+    const auto closing = state.downloads && fProfile.closeWarnings.downloads ? summit::Closing::Quit : summit::Closing::Window;
+    return ask(window, closing, state, [pages, answered] {
+        if (!pages())
+            answered();
+    }) || pages();
 }
 
 bool Browser::askBeforeQuitting(std::function<void()> then)
@@ -117,7 +271,19 @@ bool Browser::askBeforeQuitting(std::function<void()> then)
     summit::ClosingState state;
     state.windows = fWindows.size();
     state.downloads = RunningDownloads(*fDownloads);
-    return ask(*window, summit::Closing::Quit, state, std::move(then));
+    auto pages = [this, then] {
+        std::vector<uint64_t> ids;
+        for (const auto& window : fWindows) {
+            const auto its = TabIDs(*window);
+            ids.insert(ids.end(), its.begin(), its.end());
+        }
+        Window* window = fFocused ? fFocused : fWindows.empty() ? nullptr : fWindows.back().get();
+        return window && askPages(*window, ids, then);
+    };
+    return ask(*window, summit::Closing::Quit, state, [pages, then] {
+        if (!pages())
+            then();
+    }) || pages();
 }
 
 void Browser::closeGroupAsking(Window& window, int64_t group)
@@ -132,7 +298,20 @@ void Browser::closeGroupAsking(Window& window, int64_t group)
     auto close = [this, id = window.id(), group] {
         for (const auto& window : fWindows) {
             if (window->id() == id) {
-                window->closeGroup(group);
+                std::vector<uint64_t> ids;
+                for (const auto& tab : window->tabs())
+                    if (window->inGroup(*tab, group))
+                        ids.push_back(tab->id());
+                auto close = [this, id, group] {
+                    for (const auto& window : fWindows) {
+                        if (window->id() == id) {
+                            window->closeGroup(group);
+                            return;
+                        }
+                    }
+                };
+                if (!askPages(*window, ids, close))
+                    close();
                 return;
             }
         }

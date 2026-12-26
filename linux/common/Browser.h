@@ -954,7 +954,7 @@ public:
     // Close Tab; #632): a pinned tab unloads, going back to its pinned page,
     // or only unloads, as Preferences say (summit::DecideTabClose). Other
     // closes (pages, extensions, windows) are close(). True when it closed.
-    bool closeByUser(Tab&);
+    bool closeByUser(Tab&); // (false too while its page is asked, #1306)
     // Edit Pin… (#632): the pin's own name (empty: the page's title) and its
     // address (a WebActionURL; an empty one keeps the pinned page).
     void editPin(Tab&, const std::string& title, const std::string& address);
@@ -1511,6 +1511,8 @@ private:
     // Tabs closed together, with their places (undoClose).
     std::vector<std::pair<uint64_t, size_t>> fUndo;
     void closeTogether(const std::vector<uint64_t>& ids, const std::string& message, bool cleaned = false);
+    void closeTogetherAsking(const std::vector<uint64_t>& ids, const std::string& message);
+    bool closeOrUnload(Tab&); // closeByUser, once its page was asked
     // Inside the clean-up's close: not recorded as closed tabs.
     bool fCleaning = false;
     summit::OpenerReturn fOpenerReturn;
@@ -2282,6 +2284,10 @@ public:
     bool askBeforeClosing(Window&, std::function<void()> then);
     bool askBeforeQuitting(std::function<void()> then);
     void closeGroupAsking(Window&, int64_t group);
+    // Asks the tabs' pages whether they may go (their beforeunload), and the
+    // person once for all of those that want a question (#1306). False when
+    // no page is there to be asked; then: nothing speaks against it.
+    bool askPages(Window&, const std::vector<uint64_t>& ids, std::function<void()> then);
     // Mute Site (#730, SiteSound.cpp).
     bool canMuteSite(const Tab&) const;
     bool siteMuted(const Tab&) const;
@@ -2724,6 +2730,14 @@ private:
     void setUpSession(WebKitNetworkSession*);
     void giveTrackingPrevention(WebKitNetworkSession*);
     void destroyPage(Tab&, bool keepState);
+    // askPages: a page's answer (dialog: it wants a question; true: it was
+    // asked, and its answer is taken), its end, all answers, the question.
+    struct PageAsk;
+    std::vector<std::shared_ptr<PageAsk>> fPageAsks;
+    bool pageAnswered(Tab&, WebKitScriptDialog* dialog = nullptr);
+    void pageAskGone(Tab&);
+    void pagesAnswered(const std::shared_ptr<PageAsk>&);
+    void showPagesQuestion(const std::shared_ptr<PageAsk>&);
     void configurePage(Tab&);
     void removeTab(Window&, Tab&);
     void scheduleBudgetCheck(int64_t deadline = 0);

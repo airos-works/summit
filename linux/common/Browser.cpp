@@ -710,19 +710,18 @@ std::vector<uint64_t> Window::tabsBeside(const Tab& tab, Beside side) const
 
 void Window::closeOtherTabs(Tab& keep)
 {
-    const auto others = tabsBeside(keep, Beside::Both);
     select(keep);
-    closeTogether(others, "");
+    closeTogetherAsking(tabsBeside(keep, Beside::Both), "");
 }
 
 void Window::closeTabsToRight(Tab& tab)
 {
-    closeTogether(tabsBeside(tab, Beside::Right), "");
+    closeTogetherAsking(tabsBeside(tab, Beside::Right), "");
 }
 
 void Window::closeTabsToLeft(Tab& tab)
 {
-    closeTogether(tabsBeside(tab, Beside::Left), "");
+    closeTogetherAsking(tabsBeside(tab, Beside::Left), "");
 }
 
 namespace {
@@ -733,6 +732,23 @@ std::string TabCount(size_t count)
 }
 
 } // namespace
+
+void Window::closeTogetherAsking(const std::vector<uint64_t>& ids, const std::string& message)
+{
+    auto close = [browser = fBrowser, window = fId, selected = fSelected ? fSelected->fId : 0, ids, message] {
+        for (const auto& open : browser->windows()) {
+            if (open->id() != window)
+                continue;
+            // The question may have shown the page it was about.
+            if (Tab* tab = open->find(selected); tab && tab != open->fSelected && std::find(ids.begin(), ids.end(), selected) == ids.end())
+                open->select(*tab);
+            open->closeTogether(ids, message);
+            return;
+        }
+    };
+    if (!fBrowser->askPages(*this, ids, close))
+        close();
+}
 
 void Window::closeTogether(const std::vector<uint64_t>& ids, const std::string& message, bool cleaned)
 {
@@ -800,7 +816,7 @@ size_t Window::closeDuplicateTabs()
     for (int64_t id : summit::DuplicateTabs(hygieneTabs()))
         ids.push_back(static_cast<uint64_t>(id));
     if (!ids.empty())
-        closeTogether(ids, "Closed " + std::string(ids.size() == 1 ? "1 duplicate tab" : std::to_string(ids.size()) + " duplicate tabs"));
+        closeTogetherAsking(ids, "Closed " + std::string(ids.size() == 1 ? "1 duplicate tab" : std::to_string(ids.size()) + " duplicate tabs"));
     return ids.size();
 }
 
@@ -860,6 +876,18 @@ Tab* Window::newTabAfter() const
 }
 
 bool Window::closeByUser(Tab& tab)
+{
+    if (&tab == fRemoving || &tab.window() != this)
+        return true;
+    if (fBrowser->askPages(*this, { tab.id() }, [browser = fBrowser, id = tab.id()] {
+            if (Tab* tab = browser->findTab(id))
+                tab->window().closeOrUnload(*tab);
+        }))
+        return false;
+    return closeOrUnload(tab);
+}
+
+bool Window::closeOrUnload(Tab& tab)
 {
     if (&tab == fRemoving || &tab.window() != this)
         return true;
@@ -5573,6 +5601,7 @@ void Browser::createPage(Tab& tab, WebKitWebView* related)
 
 void Browser::destroyPage(Tab& tab, bool keepState)
 {
+    pageAskGone(tab);
     if (fPictureInPicture)
         fPictureInPicture->pageDestroyed(tab);
     if (fPageTools)
@@ -9273,6 +9302,9 @@ void Browser::configurePage(Tab& tab)
         Browser::shared().offerPageCrashReport(*tab);
     }));
     connect("close", G_CALLBACK(+[](WebKitWebView*, Tab* tab) {
+        // Asked, it lets the tab go; the others may not (askPages).
+        if (Browser::shared().pageAnswered(*tab))
+            return;
         // Later: the engine is inside the page's window.close().
         uint64_t id = tab->fId;
         g_idle_add_once([](gpointer data) {
@@ -9378,6 +9410,8 @@ void Browser::configurePage(Tab& tab)
             webkit_script_dialog_confirm_set_confirmed(dialog, TRUE);
             return TRUE;
         }
+        if (webkit_script_dialog_get_dialog_type(dialog) == WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM && Browser::shared().pageAnswered(*tab, dialog))
+            return TRUE;
         auto* delegate = tab->window().delegate();
         return delegate && delegate->showScriptDialog(*tab, dialog);
     }));

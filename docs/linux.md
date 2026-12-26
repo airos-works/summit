@@ -1408,6 +1408,10 @@ is the default, and "Don't ask again" turns the question off, as the switches
 in Preferences › General do. It never asks when the session ends: GNOME ends
 programs with a signal, which does not ask, and Plasma's log-out and logind's
 shutdown are looked for over D-Bus (200 ms at most, nothing is started).
+Then the pages are asked, as when a tab closes (`Browser::askPages`, #1306):
+the engine runs each one's `beforeunload`, the dialogs of those that want a
+question are held, and the person is asked once for all of them. Stay keeps
+everything; a page that doesn't answer is let go.
 A group's question names Undo Tab Change, or Reopen Closed Tab when the group
 is all of its window, which closes with it. The downloads list that shows
 when a download starts leaves the keyboard with the page, and goes after 5 s.

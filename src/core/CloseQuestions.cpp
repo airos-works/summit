@@ -28,6 +28,15 @@ std::optional<CloseQuestion> AskBeforeClosing(Closing closing, const ClosingStat
         state.downloads == 1 ? "A file is still downloading." : "Files are still downloading.", "Quit" };
 }
 
+PagesQuestion AskBeforeLosingChanges(size_t pages, size_t closing)
+{
+    if (closing < 2)
+        return { "Leave this page?", "Changes you made may not be saved.", "Leave", "Stay" };
+    if (pages < 2)
+        return { "Leave this page too?", "Changes you made on it may not be saved.", "Leave", "Stay" };
+    return { "Leave all pages?", "Changes you made on " + std::to_string(pages) + " of them may not be saved.", "Leave", "Stay" };
+}
+
 void StopAsking(Closing closing, Profile& profile)
 {
     switch (closing) {

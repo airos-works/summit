@@ -152,6 +152,10 @@ int main()
     StopAsking(Closing::Quit, profile);
     Expect(!AskBeforeClosing(Closing::Quit, state, profile) && profile.closeWarnings.window, "each has its own switch");
 
+    // Pages with changes.
+    Expect(AskBeforeLosingChanges(1, 1).title == "Leave this page?" && AskBeforeLosingChanges(1, 5).title == "Leave this page too?", "one page with changes");
+    Expect(AskBeforeLosingChanges(3, 5).text.find("3 of them") != std::string::npos && AskBeforeLosingChanges(2, 2).stay == "Stay", "several with changes");
+
     // Sites.
     Expect(SetSiteMuted(profile.mutedSites, "https://www.a.test/x", true) && SiteMuted(profile.mutedSites, "http://a.test/") && !SiteMuted(profile.mutedSites, "https://b.a.test/"), "muted");
     Expect(!SetSiteMuted(profile.mutedSites, "about:blank", true), "no site");
