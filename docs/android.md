@@ -2147,6 +2147,15 @@ out of view for 13 seconds, then checks that all four resume. Use
 for the decoders used. A pass with software decoding only exercises the
 fallback path.
 
+To test the race with a slow decoder, run
+`python3 tests/fixtures/android-video-late.py /path/to/seek.mp4` and
+`adb reverse tcp:18415 tcp:18415`. Open `http://127.0.0.1:18415/` in a
+fresh process. The server delays the clip 8.9 seconds so the ten-second
+offscreen release can overlap codec creation. Verify a GET for the MP4
+and a slow codec allocation in logcat. After 20 seconds the page shows
+the longest interval between 250 ms heartbeats. A gap over one second
+indicates a blocked page. Without a slow codec this is a control run.
+
 ## Status and plan
 
 Done:
