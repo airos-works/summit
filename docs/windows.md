@@ -304,7 +304,10 @@ finished download opens it. Programs, scripts and other files that can run
 ask first, and so does every file from a Tor window. A finished row can be
 dragged to a folder, the desktop or another program, which gets a copy of the
 file (`windows/DragFile.cpp`, #1040). Drop it on a file field to upload it or
-on the tab strip to open it.
+on the tab strip to open it. To check a page drop, use **Download a test file**
+in [drag.html](../tests/windows/drag.html). Drag the same row onto **Drop here**
+and the file field. The page should report `drop matched` and `input matched`,
+and the original should still be in Downloads.
 
 The list keeps the last 100 downloads in `downloads.json` in the profile.
 Private windows' downloads are never written there. They leave the list when
