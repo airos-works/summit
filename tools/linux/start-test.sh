@@ -51,6 +51,7 @@ const timer = setInterval(() => {
         if self.path.endswith('-extension'):
             port = self.server.server_port
             body = ''.join(f'<iframe src="{site}/frame"></iframe>' for site in ('', f'http://another-site.localhost:{port}', f'http://no-permission.localhost:{port}'))
+            body += '<iframe></iframe><iframe srcdoc="<p>embedded</p>"></iframe>'
             body = ('<!DOCTYPE html><title>Extension</title>' + body).encode()
         if self.path.endswith('-record'):
             with open(sys.argv[1] + '/record.html', 'rb') as page: body = page.read()
@@ -202,9 +203,11 @@ said = lambda: [line.strip().split(mark)[1] for line in open(work + '/asked') if
 call('open_tab', url=page)
 if not wait(said, 120): sys.exit('the extension did not answer')
 seen = json.loads(urllib.parse.unquote(said()[0]))
-wanted = sorted([page, f'{site}/frame', 'http://another-site.localhost:' + site.rsplit(':', 1)[1] + '/frame'])
-if sorted(map(str, seen)) != wanted: sys.exit(f"an extension's script ran in {seen} instead of {wanted}")
-print('an extension\'s script ran in the page and its frames')
+wanted = sorted([page, f'{site}/frame', 'http://another-site.localhost:' + site.rsplit(':', 1)[1] + '/frame', 'about:blank', 'about:srcdoc'])
+for stage, value in [('inserted', 'yes'), ('removed', '')]:
+    if sorted(seen.get(stage, [])) != [[url, value] for url in wanted]:
+        sys.exit(f"extension styles {stage}: {seen} (expected frames {wanted})")
+print('an extension\'s script inserted and removed styles in the page and its permitted frames')
 for number in range(TABS): call('open_tab', url=f'{site}/{shell}-tab-{number}')
 asked = lambda: sum(f'/{shell}-tab-' in line for line in open(work + '/asked'))
 if not wait(lambda: asked() >= TABS, 120): sys.exit(f'only {asked()} of {TABS} new tabs loaded')
@@ -272,11 +275,21 @@ cat > "$WORK/extension.py" <<'P'
 import hashlib, json, os, sys
 catalog, shell, host, port = sys.argv[1:]
 hosts = [f'http://{host}/*', 'http://another-site.localhost/*']
-script = '''chrome.tabs.onUpdated.addListener((id, change, tab) => {
+script = '''chrome.tabs.onUpdated.addListener(async (id, change, tab) => {
     if (change.status !== "complete" || !tab.url || !tab.url.endsWith("-extension")) return;
-    chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, func: () => location.href })
-        .then(results => results.map(one => one.error ? "refused: " + (one.error.message || one.error) : one.result), error => ["refused: " + error.message])
-        .then(seen => chrome.tabs.update(id, { url: "SAID?" + encodeURIComponent(JSON.stringify(seen)) }));
+    const target = { tabId: id, allFrames: true };
+    const style = { target, css: ":root { --start-test: yes }" };
+    const read = async () => (await chrome.scripting.executeScript({ target, func: () =>
+        [location.href, getComputedStyle(document.documentElement).getPropertyValue("--start-test").trim()]
+    })).map(one => one.error ? ["refused", String(one.error)] : one.result);
+    const seen = {};
+    try {
+        await chrome.scripting.insertCSS(style);
+        seen.inserted = await read();
+        await chrome.scripting.removeCSS(style);
+        seen.removed = await read();
+    } catch (error) { seen.error = String(error); }
+    chrome.tabs.update(id, { url: "SAID?" + encodeURIComponent(JSON.stringify(seen)) });
 });'''.replace('SAID', f'http://{host}:{port}/{shell}-said')
 manifest = {'manifest_version': 3, 'name': 'Start test', 'version': '1', 'permissions': ['scripting', 'tabs'], 'host_permissions': hosts, 'background': {'service_worker': 'background.js'}}
 files = {'background.js': script.encode(), 'manifest.json': json.dumps(manifest).encode()}
