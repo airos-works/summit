@@ -109,7 +109,7 @@ GST_PLUGINS=(
     isomp4 matroska vpx pulseaudio audioparsers id3demux wavparse flac mpg123 deinterlace
     videofilter videocrop interleave audiofx jpeg video4linux2 hls dash
     va videoparsersbad codecalpha codectimestamper debugutilsbad aom mpegtsdemux opusparse
-    v4l2codecs autoconvert openh264 faad subenc subparse
+    v4l2codecs autoconvert openh264 de265 faad subenc subparse
     pipewire
     transcode audiorate voaacenc
 )

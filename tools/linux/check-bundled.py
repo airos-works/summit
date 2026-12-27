@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reads out of a finished package which GStreamer, OpenH264, PipeWire plugin and libjxl it carries (#1168).
+"""Reads out of a finished package which GStreamer, OpenH264, libde265, PipeWire plugin and libjxl it carries (#1168).
 
   check-bundled.py FOLDER/opt/summit/lib [MEDIA/share/licenses/versions.txt]
 
@@ -55,8 +55,13 @@ if len(sys.argv) > 2:
     built = os.path.join(os.path.dirname(sys.argv[2]), '../../lib/libopenh264.so.' + versions['OpenH264'])
     if len(openh264) != 1 or data(openh264[0]) != data(built):
         wrong.append(f'libopenh264 is not {versions["OpenH264"]}: {openh264}')
+    # The shared object's soname follows the ABI, not the release number.
+    de265 = carried('libde265.so*')
+    built = os.path.join(os.path.dirname(sys.argv[2]), '../../lib/libde265.so')
+    if len(de265) != 1 or data(de265[0]) != data(built) or not carried('gstreamer-1.0/libgstde265.so'):
+        wrong.append(f'libde265 {versions["libde265"]} or its plugin is missing or different')
     found += [f'GStreamer {gstreamer.decode()} ({len(plugins)} plugins)', 'OpenH264 ' + versions['OpenH264'],
-              'PipeWire plugin ' + versions['PipeWire']]
+              'libde265 ' + versions['libde265'], 'PipeWire plugin ' + versions['PipeWire']]
 
 if wrong:
     sys.exit('The package carries other libraries than were built:\n  ' + '\n  '.join(wrong))

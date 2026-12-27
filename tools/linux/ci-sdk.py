@@ -21,6 +21,8 @@ INPUTS = (
     'tools/linux/run.sh', 'tools/linux/ci-engine.sh', 'tools/linux/build-engine.sh',
     'tools/linux/build-deps.sh', 'tools/linux/build-media.sh', 'tools/linux/toolchain-x86_64.cmake',
     'tools/linux/toolchain-arm64.cmake',
+    'tools/android/cerbero-recipes/gst-plugins-base-1.0/0001-decodebin-late-errors.patch',
+    'tools/linux/patches/parsebin-late-errors.patch',
 )
 
 

@@ -35,7 +35,7 @@ command -v Xvfb >/dev/null || { echo "start-test.sh: this image has no Xvfb, whi
 trap 'kill $SERVER $DISPLAY_PID 2>/dev/null || true; rm -rf "$WORK"' EXIT
 HOST=a-site-with-a-rather-long-name-in-front-of-it.localhost
 cat > "$WORK/server.py" <<'P'
-import http.server, sys
+import base64, http.server, os, sys
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         with open(sys.argv[1] + '/asked', 'a') as asked: asked.write(self.headers.get('Host', '') + self.path + '\n')
@@ -61,6 +61,11 @@ file.oncancel = () => fetch(location.pathname + 'said?cancel');
 </script>'''
         if self.path.endswith('-media'):
             with open(sys.argv[1] + '/media.html', 'rb') as page: body = page.read()
+            if sys.argv[3]:
+                with open(os.path.join(os.path.dirname(sys.argv[2]), 'start-test-hevc.mp4'), 'rb') as film:
+                    body = body.replace(b'HEVC_DATA', base64.b64encode(film.read()))
+            else:
+                body = body.replace(b'HEVC_DATA', b'')
         kind = 'text/html'
         if self.path == '/film.m3u8':
             kind, body = 'application/vnd.apple.mpegurl', b'#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nfilm.ts\n#EXT-X-ENDLIST\n'
@@ -121,6 +126,37 @@ const green = seen => seen[1] > 120 && seen[0] < 60 && seen[2] < 110;
         video.src = '/film.m3u8';
         await Promise.race([video.play().then(() => plays), within(plays, 60, 'does not play')]);
         if (video.videoWidth !== 64 || !green(color(video))) throw `${video.videoWidth} wide, ${color(video)}`;
+        // AppImage only. Two seconds of solid green, encoded with x265
+        // at 64x48 and 10 fps, with the MP4 index at the end (#1248, #1271).
+        const film = 'HEVC_DATA';
+        if (film) {
+            what = 'HEVC';
+            const contentType = 'video/mp4; codecs="hvc1.1.6.L30.B0"';
+            const info = await navigator.mediaCapabilities.decodingInfo({ type: 'file',
+                video: { contentType, width: 64, height: 48, framerate: 10, bitrate: 10000 } });
+            if (!video.canPlayType(contentType) || !info.supported) throw 'reported unsupported';
+            const frame = new Promise((yes, no) => {
+                video.onloadeddata = yes;
+                video.onerror = () => no(video.error.message);
+            });
+            video.src = 'data:video/mp4;base64,' + film;
+            await within(frame, 30, 'no picture');
+            if (video.videoWidth !== 64 || !green(color(video))) throw `${video.videoWidth} wide, ${color(video)}`;
+            what = 'truncated MP4';
+            const cut = new Blob([Uint8Array.from(atob(film.slice(0, 400)), ch => ch.charCodeAt(0))], { type: 'video/mp4' });
+            // The demuxer can finish before its error filter is removed.
+            for (let i = 0; i < 8; ++i) {
+                const failed = new Promise((yes, no) => {
+                    video.onerror = yes;
+                    video.onloadeddata = () => no('unexpected picture');
+                });
+                const url = URL.createObjectURL(cut);
+                video.src = url;
+                video.play().catch(() => {});
+                await within(failed, 15, 'no error');
+                URL.revokeObjectURL(url);
+            }
+        }
         say('right');
     } catch (error) { say(`${what}: ${error}`); }
 })();
@@ -305,7 +341,7 @@ entry = {'identifier': 'start-test', 'name': 'Start test', 'version': '1', 'fing
     'allow_private_browsing': False, 'excludes_private_browsing': False, 'installation_order': 1, 'permissions': manifest['permissions'], 'origins': hosts}
 with open(catalog + '/catalog.json', 'w') as file: json.dump({'format': 1, 'extensions': [entry]}, file)
 P
-python3 -I "$WORK/server.py" "$WORK" "$(dirname "$(realpath "$0")")/start-test-film.ts" & SERVER=$!
+python3 -I "$WORK/server.py" "$WORK" "$(dirname "$(realpath "$0")")/start-test-film.ts" "$APPIMAGE" & SERVER=$!
 # Python took more than 5 seconds to start on a busy build server.
 for _ in $(seq 600); do [ -s "$WORK/port" ] && break; sleep 0.1; done
 PORT="$(cat "$WORK/port")"

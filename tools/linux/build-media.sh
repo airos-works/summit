@@ -1,5 +1,5 @@
 #!/bin/bash
-# GStreamer, OpenH264 and PipeWire's plugin for the AppImage, with the plugins it carries
+# GStreamer, OpenH264, libde265 and PipeWire's plugin for the AppImage, with the plugins it carries
 # (appimage.sh, GST_PLUGINS). The .deb and .rpm use the system's GStreamer: the
 # engine is built against Ubuntu 24.04's and must not find this one, so it is
 # installed in a folder of its own, /opt/summit-deps/media, which only this
@@ -17,11 +17,13 @@ summit_linux_arch "$1"
 
 MESON_VERSION=1.9.2   # GStreamer needs 1.4, Ubuntu 24.04 has 1.3
 OPENH264_VERSION=2.7.0
+LIBDE265_VERSION=1.1.3
 GST_VERSION=1.28.10
 PIPEWIRE_VERSION=1.6.12
 declare -A SHA256=(
     [meson]=3499b59bb23982496e01e57b4103ac2f826f9c3a3f59e507a0a832487fe55e3d
     [openh264]=5178775c8b440073e70920e97d195efff721c0e56d0a78cc82c919e95d54924d
+    [libde265]=554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905
     [gstreamer]=041320e1889a998af84084546dbc4028d977727c4b9e247e67b6716dc0e597f8
     [gst-plugins-base]=b8794b37bf24ab961444a32e4584d80718ef46f6172b5894a1cff472703520ab
     [gst-plugins-good]=1d5b4eadb355abebc73007431040802697331f50800b301369dcdbe1435ecd80
@@ -34,7 +36,9 @@ WORK="$SUMMIT_LINUX_ROOT/deps/build-media-$SUMMIT_ARCH"
 PREFIX="$SUMMIT_DEPS_PREFIX/media"
 MEDIA="$SUMMIT_SYSROOT$PREFIX"
 STAMP="$MEDIA/.stamp"
-WANT="$(sha256sum < "$0") | $SUMMIT_HARDEN_CFLAGS $SUMMIT_HARDEN_ZERO_CFLAGS $SUMMIT_HARDEN_ARCH_CFLAGS | $SUMMIT_HARDEN_LDFLAGS"
+DECODEBIN_PATCH="$SUMMIT_REPO/tools/android/cerbero-recipes/gst-plugins-base-1.0/0001-decodebin-late-errors.patch"
+PARSEBIN_PATCH="$SUMMIT_REPO/tools/linux/patches/parsebin-late-errors.patch"
+WANT="$(sha256sum < "$0") $(sha256sum < "$DECODEBIN_PATCH") $(sha256sum < "$PARSEBIN_PATCH") | $SUMMIT_HARDEN_CFLAGS $SUMMIT_HARDEN_ZERO_CFLAGS $SUMMIT_HARDEN_ARCH_CFLAGS | $SUMMIT_HARDEN_LDFLAGS"
 if [ "$(cat "$STAMP" 2>/dev/null)" = "$WANT" ]; then
     echo "GStreamer $GST_VERSION for $SUMMIT_ARCH is built"
     exit 0
@@ -99,10 +103,24 @@ build() { # NAME options...
 unpack openh264 "$(fetch openh264 "https://github.com/cisco/openh264/archive/refs/tags/v$OPENH264_VERSION.tar.gz")"
 build openh264 -Dtests=disabled --default-library=shared
 
+# Only the HEVC library. The decoder program and its SDL display are optional.
+unpack libde265 "$(fetch libde265 "https://github.com/strukturag/libde265/releases/download/v$LIBDE265_VERSION/libde265-$LIBDE265_VERSION.tar.gz")"
+rm -rf "${WORK:?}/libde265-build"
+cmake -G Ninja -S "$WORK/libde265" -B "$WORK/libde265-build" \
+    -DCMAKE_TOOLCHAIN_FILE="$SUMMIT_TOOLCHAIN" -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_C_FLAGS="$CFLAGS" -DCMAKE_CXX_FLAGS="$CFLAGS" -DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS" \
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DENABLE_SDL=OFF -DENABLE_DECODER=OFF
+ninja -C "$WORK/libde265-build" -j "$SUMMIT_LINUX_JOBS" install
+
 # Everything off that is not named: a library that happens to be installed adds nothing.
 gst() { # MODULE options...
     local module=$1; shift
     unpack "$module" "$(fetch "$module" "https://gstreamer.freedesktop.org/src/$module/$module-$GST_VERSION.tar.xz")"
+    if [ "$module" = gst-plugins-base ]; then
+        # Like Android, keep a demuxer's error during preroll (#1271).
+        patch -d "$WORK/$module" -p1 < "$DECODEBIN_PATCH"
+        patch -d "$WORK/$module" -p1 < "$PARSEBIN_PATCH"
+    fi
     build "$module" -Dauto_features=disabled -Dpackage-origin=https://github.com/airos-works/summit \
         -Dpackage-name="GStreamer $GST_VERSION, built for Summit" "$@"
 }
@@ -115,7 +133,7 @@ gst gst-plugins-base $(on orc orc-compiler app audioconvert audiorate audioresam
 gst gst-plugins-good $(on orc orc-compiler asm audiofx audioparsers autodetect deinterlace id3demux interleave isomp4 matroska \
     videocrop videofilter wavparse bz2 flac jpeg mpg123 pulse v4l2 v4l2-gudev vpx)
 gst gst-plugins-bad $(on orc orc-compiler gpl autoconvert codecalpha codectimestamper debugutils mpegtsdemux subenc videoparsers \
-    drm udev aom dash faad hls openh264 opus transcode v4l2codecs va voaacenc) -Dhls-crypto=nettle
+    drm udev aom dash faad hls openh264 libde265 opus transcode v4l2codecs va voaacenc) -Dhls-crypto=nettle
 
 # PipeWire's plugin (cameras and shared screens) alone. PipeWire's library is
 # the system's, as old as Ubuntu 24.04's 1.0.5 or newer: the plugin is built
@@ -160,7 +178,7 @@ mv "$WORK/pipewire-plugin" "$WORK/pipewire"
 build pipewire
 
 # The licences, for the AppImage's notices.
-for name in openh264 pipewire gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad; do
+for name in openh264 libde265 pipewire gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad; do
     mkdir -p "$MEDIA/share/licenses/$name"
     for text in COPYING LICENSE; do
         [ ! -f "$WORK/$name/$text" ] || install -m644 "$WORK/$name/$text" "$MEDIA/share/licenses/$name/"
@@ -168,6 +186,7 @@ for name in openh264 pipewire gstreamer gst-plugins-base gst-plugins-good gst-pl
 done
 printf '%s\n' "GStreamer $GST_VERSION https://gstreamer.freedesktop.org/src/" \
     "OpenH264 $OPENH264_VERSION https://github.com/cisco/openh264/releases/tag/v$OPENH264_VERSION" \
+    "libde265 $LIBDE265_VERSION https://github.com/strukturag/libde265/releases/tag/v$LIBDE265_VERSION" \
     "PipeWire $PIPEWIRE_VERSION https://gitlab.freedesktop.org/pipewire/pipewire/-/tree/$PIPEWIRE_VERSION/src/gst" > "$MEDIA/share/licenses/versions.txt"
 
 echo "$WANT" > "$STAMP"
