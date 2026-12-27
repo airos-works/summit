@@ -363,6 +363,31 @@ std::shared_ptr<const ClosedPlace> Window::closedPlace(const Tab& target) const
     return std::make_shared<const ClosedPlace>(std::move(place));
 }
 
+// Ctrl+Shift+T and chrome.sessions.restore use the same placement rules.
+// putBack can reorder the strip, so keep the original tab order for the reply.
+std::vector<Tab*> Window::reopenSession(ClosedSession closed)
+{
+    std::vector<Tab*> result;
+    if (closed.window) {
+        WindowSession session;
+        session.tabs = std::move(closed.tabs);
+        const auto shown = std::ranges::find_if(session.tabs, [](const auto& page) { return page.closedPlace && page.closedPlace->selected; });
+        if (shown != session.tabs.end()) session.selected = size_t(shown - session.tabs.begin());
+        if (auto* opened = app.open(false, &session)) {
+            for (const auto& item : opened->tabs) result.push_back(item.get());
+            for (size_t i = 0; i < result.size(); ++i) opened->putBack(*result[i], i);
+        }
+    } else {
+        for (auto& entry : closed.tabs) {
+            if (auto* added = open(std::move(entry))) {
+                putBack(*added, closed.index);
+                result.push_back(added);
+            }
+        }
+    }
+    return result;
+}
+
 void Window::putBack(Tab& target, size_t index)
 {
     if (!target.record.closedPlace) {

@@ -758,9 +758,17 @@ and the [reading light test](windows.md#testing-extensions).
   path changes.
 * The panel of an extension (`side_panel`, `sidebar_action`) stands between the
   vertical tabs and the page ([Extension sidebars](webextensions-sidebar.md)).
+* Extensions can start, list and cancel downloads. The Windows download manager
+  chooses a safe filename and checks the file with Windows Attachment Services.
+  It treats a suggested filename as a single name and avoids overwriting files.
+* `browsingData` clears cookies, caches, site storage, history or form history.
+  Host filters apply to site data without a time range. Passwords and the
+  downloads list cannot be cleared by extensions.
+* `sessions` lists and restores closed tabs and windows. Extensions can group
+  tabs, edit titles and colors, unload eligible background tabs with
+  `tabs.discard`, and read the installed extension list with `management`.
+  These commands leave private windows and off-the-record tabs out.
 * There is no folder import, private access switch or local file access.
-  Windows has no extension integration for downloads,
-  browsing data, sessions, tab groups or management.
   Browser commands without a Windows implementation return an error.
   Treat the namespace table above as a guide to the shared engine. A name
   visible in JavaScript does not guarantee a Windows implementation.

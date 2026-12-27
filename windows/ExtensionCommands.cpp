@@ -1,5 +1,9 @@
 #include "ExtensionCommands.h"
 #include "ExtensionDesk.h"
+#include "Downloads.h"
+#include <WebKit/WKArray.h>
+#include <WebKit/WKMutableArray.h>
+#include <WebKit/WKWebsiteDataStoreRef.h>
 #include "ExtensionSidebar.h"
 #include "ExtensionsWin.h"
 #include "Extensions.h"
@@ -12,6 +16,9 @@
 #include <WebKit/WKPage.h>
 #include <charconv>
 #include <cmath>
+
+extern "C" __declspec(dllimport) void WKSummitRemoveExtensionBrowsingData(WKWebsiteDataStoreRef, WKArrayRef kinds,
+    WKArrayRef hosts, WKArrayRef excluded, double since, void* context, void (*done)(void*));
 
 // What extensions ask of the browser (#946): ExtensionCommands.h, docs/extensions.md.
 namespace summit::win {
@@ -257,8 +264,24 @@ void ExtensionCommands::run(const json& fields)
         if (!tab) return missing();
         tab->window.pin(*tab, flag(fields, "pinned"));
         return done();
-    case DiscardTab:
-        return respond(id, "B_NOT_SUPPORTED", {}, "Extensions cannot unload tabs on Windows.");
+    case DiscardTab: {
+        if (!tab && !pages.empty()) return missing();
+        // Without a tab, the one behind the others that was used least recently.
+        if (!tab)
+            for (const auto& window : fApp.windows)
+                if (!window->privateMode && !window->closing)
+                    for (const auto& one : window->tabs)
+                        if (one->page && !one->unrecorded() && !one->audible && !window->onScreen(*one) && (!tab || one->lastUsed < tab->lastUsed)) tab = one.get();
+        if (!tab || tab->window.onScreen(*tab)) return respond(id, "B_NOT_ALLOWED", {}, "The tab cannot be unloaded while it is shown.");
+        if (!tab->page) return respond(id, "B_OK", { tab });
+        fApp.unloadIfIdle(tab->id, [this, id](Tab* gone) {
+            if (!gone) return respond(id, "B_NOT_ALLOWED", {}, "The tab cannot be unloaded: it plays sound, is used for a call, or has text that was not sent.");
+            gone->makePlaceholder(); // the answer names its page
+            fSync();
+            respond(id, "B_OK", { gone });
+        });
+        return;
+    }
     case OpenWindow: case CloseWindow: case FocusWindow: case SetWindowState: case SetWindowFrame:
         return window(command, fields);
     default:
@@ -353,6 +376,137 @@ void ExtensionCommands::data(int command, const json& fields)
         }
         if (method.starts_with("omnibox.")) return respond(id, "B_OK", {}, {}, "null");
         break;
+    case BrowsingData: {
+        static const std::set<std::string> kinds { "appcache", "cache", "cacheStorage", "cookies", "indexedDB", "localStorage", "serviceWorkers" };
+        if (method == "settings") {
+            auto allowed = json::object(), selected = json::object();
+            for (const char* kind : { "appcache", "cache", "cacheStorage", "cookies", "downloads", "fileSystems", "formData", "history",
+                    "indexedDB", "localStorage", "passwords", "pluginData", "serviceWorkers", "webSQL" }) {
+                allowed[kind] = kinds.contains(kind) || std::string_view(kind) == "history" || std::string_view(kind) == "formData";
+                selected[kind] = false;
+            }
+            return respond(id, "B_OK", {}, {}, json { { "options", { { "since", 0 } } },
+                { "dataToRemove", selected }, { "dataRemovalPermitted", allowed } }.dump());
+        }
+        if (method != "remove") break;
+        const auto options = json::parse(arguments, nullptr, false);
+        if (!options.is_object()) return respond(id, "B_BAD_VALUE", {}, "Invalid removal options.");
+        auto list = adopt(WKMutableArrayCreate()), hosts = adopt(WKMutableArrayCreate()), excluded = adopt(WKMutableArrayCreate());
+        bool history = false, forms = false;
+        for (const auto& type : all(options, "types")) {
+            if (type == "history") history = true;
+            else if (type == "formData") forms = true;
+            else if (type.is_string() && kinds.contains(type.get<std::string>()))
+                WKArrayAppendItem(list.get(), wkString(wide(type.get<std::string>())).get());
+            else return respond(id, "B_NOT_SUPPORTED", {}, "This kind of data cannot be cleared by an extension.");
+        }
+        for (const auto& [key, array] : { std::pair { "hosts", hosts.get() }, { "excludeHosts", excluded.get() } }) {
+            for (const auto& host : all(options, key)) {
+                if (!host.is_string() || host == "") return respond(id, "B_BAD_VALUE", {}, "Invalid host filter.");
+                WKArrayAppendItem(array, wkString(wide(host.get<std::string>())).get());
+            }
+        }
+        const double since = std::max(0., number(options, "since", 0)) / 1000;
+        if (WKArrayGetSize(hosts.get()) || WKArrayGetSize(excluded.get())) {
+            if (history || forms || since) return respond(id, "B_BAD_VALUE", {}, "Host filters require site data without a time range.");
+        }
+        if (since > double(std::time(nullptr)) + 1) return respond(id, "B_OK", {}, {}, "null");
+        if (history) fApp.forgetHistory(int64_t(since));
+        if (forms) fApp.forgetForms(int64_t(since));
+        if (!WKArrayGetSize(list.get())) return respond(id, "B_OK", {}, {}, "null");
+        fApp.clearBegins();
+        WKSummitRemoveExtensionBrowsingData(fApp.dataStore(false), list.get(), hosts.get(), excluded.get(), since,
+            new std::string(id), [](void* context) {
+                std::unique_ptr<std::string> request(static_cast<std::string*>(context));
+                onMain([id = std::move(*request)] {
+                    auto* app = Application::shared;
+                    if (!app) return;
+                    if (auto* commands = app->extensions ? app->extensions->commands() : nullptr)
+                        commands->respond(id, "B_OK", {}, {}, "null");
+                    app->clearEnds();
+                });
+            });
+        return;
+    }
+    case Sessions: {
+        const auto options = json::parse(arguments, nullptr, false);
+        if (!options.is_object()) return respond(id, "B_BAD_VALUE", {}, "Invalid session options.");
+        if (method == "getRecentlyClosed") {
+            const auto limit = size_t(std::clamp(number(options, "maxResults", 25), 0., 25.));
+            auto list = json::array();
+            const auto& closed = fApp.profile.closedSessions;
+            for (auto it = closed.rbegin(); it != closed.rend() && list.size() < limit; ++it) list.push_back(ClosedSessionJSON(*it));
+            return respond(id, "B_OK", {}, {}, list.dump());
+        }
+        if (method != "restore" && method != "forget") break;
+        auto* window = current();
+        if (method == "restore" && !window) return respond(id, "B_ERROR", {}, "There is no browser window.");
+        if (options.contains("sessionId") && !options["sessionId"].is_string())
+            return respond(id, "B_BAD_VALUE", {}, "Invalid session id.");
+        auto closed = fApp.profile.TakeClosedSession(options.value("sessionId", ""));
+        if (!closed) return respond(id, "B_BAD_VALUE", {}, "The closed session was not found.");
+        fApp.schedule();
+        fCall({ { "op", "sessionsChanged" } }, {});
+        if (method == "forget") return respond(id, "B_OK", {}, {}, "null");
+        closed->time = std::time(nullptr);
+        const auto result = ClosedSessionJSON(*closed).dump();
+        auto opened = window->reopenSession(std::move(*closed));
+        if (opened.empty()) return respond(id, "B_ERROR", {}, "Could not reopen the session.");
+        for (auto* tab : opened) tab->makePlaceholder();
+        fSync();
+        return respond(id, "B_OK", opened, {}, result);
+    }
+    case TabGroups: {
+        const auto options = json::parse(arguments, nullptr, false);
+        if (!options.is_object()) return respond(id, "B_BAD_VALUE", {}, "Invalid group options.");
+        auto* window = windowNamed(fields, "window");
+        std::vector<int64_t> tabs;
+        for (const auto& page : all(fields, "page_identifier")) {
+            auto* tab = tabNamed(identifier(page));
+            if (!tab || (window && &tab->window != window)) return respond(id, "B_ENTRY_NOT_FOUND", {}, "The tab is not in this window.");
+            window = &tab->window;
+            tabs.push_back(tab->id);
+        }
+        if (!window) return respond(id, "B_ENTRY_NOT_FOUND", {}, "The window is not open.");
+        auto& strip = window->strip;
+        const auto group = int64_t(identifier(options, "groupId"));
+        if (group && !strip.FindGroup(group)) return respond(id, "B_ENTRY_NOT_FOUND", {}, "The group does not exist.");
+        std::string result = "null";
+        if (method == "group" && !tabs.empty()) {
+            window->changing("Group tabs");
+            const auto made = strip.AddToGroup(tabs, group);
+            if (!made) return respond(id, "B_ERROR", {}, "Could not group these tabs.");
+            result = json { { "groupId", made } }.dump();
+        } else if (method == "ungroup" && !tabs.empty()) {
+            window->changing("Ungroup tabs");
+            strip.Ungroup(tabs);
+        } else if (group && method == "update") {
+            window->changing("Edit group");
+            if (options.contains("title") && options["title"].is_string()) strip.SetTitle(group, options["title"].get<std::string>());
+            if (options.contains("color") && options["color"].is_string()) strip.SetColor(group, options["color"].get<std::string>());
+            if (options.contains("collapsed") && options["collapsed"].is_boolean()) window->collapse(group, options["collapsed"].get<bool>());
+        } else if (group && method == "move" && (!fields.contains("target_window") || windowNamed(fields, "target_window") == window)) {
+            window->changing("Move group");
+            const auto index = number(options, "index", -1);
+            strip.MoveGroup(group, index < 0 ? strip.tabs.size() : size_t(std::min(index, double(strip.tabs.size()))));
+        } else return respond(id, "B_BAD_VALUE", {}, "Unsupported group operation.");
+        window->follow();
+        fSync();
+        return respond(id, "B_OK", {}, {}, result);
+    }
+    case Management: {
+        // The list only; extensions are turned on, off and removed by hand.
+        const auto wanted = json::parse(arguments, nullptr, false);
+        const auto self = ExtensionField(fields, "extension_identifier");
+        if (method == "getAll") return respond(id, "B_OK", {}, {}, fApp.extensions->management({}));
+        if (method == "getSelf" || method == "get") {
+            const auto name = method == "getSelf" ? self : wanted.is_object() && wanted.contains("id") && wanted["id"].is_string() ? wanted["id"].get<std::string>() : std::string();
+            const auto info = name.empty() ? std::string() : fApp.extensions->management(name);
+            if (info.empty()) return respond(id, "B_ENTRY_NOT_FOUND", {}, "Failed to find extension with id " + name + ".");
+            return respond(id, "B_OK", {}, {}, info);
+        }
+        return respond(id, "B_NOT_SUPPORTED", {}, "management." + method + " is not supported on Windows.");
+    }
     case Sidebar: {
         auto* window = windowNamed(fields, "window");
         if (!window) {

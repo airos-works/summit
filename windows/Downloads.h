@@ -43,6 +43,10 @@ public:
         std::unique_ptr<void, decltype(&CloseHandle)> held { nullptr, CloseHandle };
         // Windows checks the finished file before it gets its name.
         bool saving = false;
+        // chrome.downloads sees ordinary transfers only. Its id is backed
+        // by this item's id, even while the server has yet to reply.
+        bool reported = false, reportFinished = false, saveAs = false;
+        std::wstring extensionFilename;
         // The last window of its kind closed: it leaves the list when it ends.
         bool leaves = false;
         // Summit named it, so it never replaces a file.
@@ -77,6 +81,7 @@ public:
     // question about multiple files (#436).
     void track(WKDownloadRef, bool isPrivate, bool isTor, std::shared_ptr<SecureFile> = nullptr, Tab* from = nullptr,
         std::shared_ptr<OffTheRecordVisit> = nullptr); // from's, without it
+    uint64_t fromExtension(WKDownloadRef, WKStringRef filename, bool saveAs);
     // A file nobody has asked for yet, not of a Tor window (startSecure).
     bool start(const std::string& url, bool isPrivate, const std::shared_ptr<OffTheRecordVisit>& = nullptr);
     // One that comes over https first (#343), a Tor window's always.

@@ -2,6 +2,8 @@
 
 #include "Browser.h"
 
+namespace summit { struct DownloadRecord; }
+
 namespace summit::win {
 class ExtensionCommands;
 class ExtensionSidebars;
@@ -24,6 +26,9 @@ public:
     std::string blockingNotice() const;
     // The installed ones, as a JSON list for the debugging tools.
     std::string describe() const;
+    // chrome.management's ExtensionInfo of one, as JSON (empty: not installed),
+    // or of all for an empty identifier.
+    std::string management(const std::string& identifier) const;
     // What they ask of the browser, their menu items and keys (#946); null while none runs.
     ExtensionCommands* commands() const;
     // Their panels beside the page (#1086).
@@ -32,6 +37,7 @@ public:
     // empty: for no extension.
     bool prepare(const std::string& url);
     void changed(Window&);
+    void pageDownload(const char* event, uint64_t, const DownloadRecord&);
     void sync(Window&);
     void moreUnloaded(Window&); // makes the next pages for its unloaded tabs
     void closed(Window&);

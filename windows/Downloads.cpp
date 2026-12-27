@@ -1,4 +1,5 @@
 #include "Downloads.h"
+#include "Extensions.h"
 #include "OffTheRecord.h"
 #include "DownloadPanel.h"
 #include "MainThread.h"
@@ -322,6 +323,24 @@ void DownloadList::track(WKDownloadRef download, bool isPrivate, bool isTor, std
     WKDownloadSetClient(download, &client.base);
 }
 
+// Keep the extension's actual request and let the ordinary Windows client
+// handle redirects, safe filenames, partial files and Attachment Services.
+uint64_t DownloadList::fromExtension(WKDownloadRef download, WKStringRef filename, bool saveAs)
+{
+    if (fQuitting || !download) return 0;
+    const auto url = urlString(adopt(WKURLRequestCopyURL(adopt(WKDownloadCopyRequest(download)).get())).get());
+    track(download, false, false);
+    auto* item = listWithoutAnswer(download, url);
+    fAsking.erase(download);
+    WKRetain(download);
+    item->handle.reset(download);
+    item->saveAs = saveAs;
+    item->extensionFilename = string(filename);
+    // The engine sends onCreated before returning the promise.
+    item->reported = true;
+    return item->id;
+}
+
 // One that ended before it had an answer, and so a name and a place.
 DownloadList::Item* DownloadList::listWithoutAnswer(WKDownloadRef key, const std::string& url)
 {
@@ -446,13 +465,13 @@ WKStringRef DownloadList::destination(WKDownloadRef key, WKURLResponseRef respon
         const auto asked = fAsking.extract(key);
         if (!item && asked.empty()) return nullptr;
         const auto id = item ? item->id : 0;
-        std::wstring name = placed ? target.filename().wstring() : safeFileName(string(suggested));
+        std::wstring name = placed ? target.filename().wstring() : safeFileName(item && !item->extensionFilename.empty() ? item->extensionFilename : string(suggested));
         std::string problem;
         const auto folder = placed && fs::is_directory(target.parent_path(), ignored) ? target.parent_path() : downloadsPlace(&problem);
         if (!problem.empty())
             for (auto& window : fApp.windows)
                 if (!window->closing && GetActiveWindow() == window->hwnd) window->showToast(wide(problem).c_str());
-        const bool ask = fApp.profile.askDownloadPlace && !going;
+        const bool ask = (fApp.profile.askDownloadPlace || (item && item->saveAs)) && !going;
         if (!ask) target = freePlace(folder, name, item);
         name.resize(32768);
         OPENFILENAMEW panel { sizeof(panel) };
@@ -775,6 +794,18 @@ void DownloadList::notify()
     if (fChangeTimer) KillTimer(nullptr, std::exchange(fChangeTimer, 0));
     if (fQuitting) return;
     taskbar();
+    if (fApp.extensions) {
+        for (const auto& item : fItems) {
+            if (item->isPrivate || item->isTor || item->visit || item->reportFinished) continue;
+            if (!item->reported) {
+                if (!item->active()) continue; // from a previous run
+                item->reported = true;
+                fApp.extensions->pageDownload("started", item->id, item->record);
+            }
+            item->reportFinished = !item->pending();
+            fApp.extensions->pageDownload(item->reportFinished ? "finished" : "progress", item->id, item->record);
+        }
+    }
     for (auto& window : fApp.windows)
         if (!window->closing) window->downloadsChanged();
 }

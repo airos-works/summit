@@ -708,23 +708,7 @@ void Window::command(unsigned id)
         // Just closed: back to its place, group and split view.
         if (changes.CanUndo() && (changes.UndoName() == "Close tab" || changes.UndoName() == "Close group")) undoTabs(false);
         else if (!privateMode) {
-            auto closed = profile.TakeClosedSession({});
-            if (closed && closed->window) {
-                WindowSession session;
-                session.tabs = std::move(closed->tabs);
-                // The tab it showed; the others load when they are selected.
-                const auto shown = std::ranges::find_if(session.tabs, [](const auto& page) { return page.closedPlace && page.closedPlace->selected; });
-                if (shown != session.tabs.end()) session.selected = size_t(shown - session.tabs.begin());
-                if (auto* opened = app.open(false, &session)) {
-                    std::vector<int64_t> ids;
-                    for (const auto& item : opened->tabs) ids.push_back(item->id);
-                    for (size_t i = 0; i < ids.size(); ++i)
-                        if (auto* back = opened->findTab(ids[i])) opened->putBack(*back, i);
-                }
-            } else if (closed) for (auto& entry : closed->tabs) {
-                open(std::move(entry));
-                putBack(*tab(), closed->index);
-            }
+            if (auto closed = profile.TakeClosedSession({})) reopenSession(std::move(*closed));
         }
         break;
     case NewWindow: app.open(false); break;

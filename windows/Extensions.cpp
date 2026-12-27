@@ -1,4 +1,5 @@
 #include "Extensions.h"
+#include "Downloads.h"
 #include "ExtensionCommands.h"
 #include "ExtensionAccess.h"
 #include "ExtensionDesk.h"
@@ -34,6 +35,8 @@
 #include <set>
 #include <thread>
 #include <utility>
+
+extern "C" __declspec(dllimport) void WKSummitSetExtensionDownloadClient(uint64_t (*)(WKDownloadRef, WKStringRef, bool));
 
 namespace summit::win {
 using nlohmann::json;
@@ -186,6 +189,7 @@ struct WinExtensions::Impl {
     std::vector<InstalledExtension> entries;
     std::set<std::string> running;
     std::map<std::string, std::string> failures;
+    std::map<std::string, std::string> bases; // the addresses of the running ones' pages
     // Extensions whose blocking rules do not work yet (rulesPending()).
     struct AwaitedRules {
         ULONGLONG since = 0; // it began to load
@@ -249,7 +253,7 @@ struct WinExtensions::Impl {
     std::map<HWND, std::vector<Action>> actions;
     std::set<uint64_t> pinned; // what the engine knows
     std::map<HWND, std::string> looks;
-    std::map<HWND, json> orders;
+    std::map<HWND, json> orders, reportedGroups;
     HWND popup = nullptr;
     Owned<WKViewRef> popupView;
     json popupDetails;
@@ -268,6 +272,9 @@ struct WinExtensions::Impl {
             return;
         }
         ready = true;
+        WKSummitSetExtensionDownloadClient([](WKDownloadRef download, WKStringRef name, bool saveAs) -> uint64_t {
+            return DownloadList::shared ? DownloadList::shared->fromExtension(download, name, saveAs) : 0;
+        });
         commands = std::make_unique<ExtensionCommands>(app, [this](json request, Reply reply) { return call(std::move(request), std::move(reply)); }, [this] {
             for (const auto& window : app.windows) sync(*window);
         });
@@ -455,6 +462,13 @@ struct WinExtensions::Impl {
             if (target == "3") {
                 auto reply = self.replies.extract(ExtensionField(fields, "identifier"));
                 if (!reply.empty()) reply.mapped()(fields);
+            } else if (target == "4" && what == code("wxdc")) {
+                const auto id = std::strtoull(ExtensionField(fields, "download").c_str(), nullptr, 10);
+                onMain([id] {
+                    if (auto* downloads = DownloadList::shared)
+                        if (auto* item = downloads->find(id); item && !item->isPrivate && !item->isTor && !item->visit)
+                            downloads->cancel(id);
+                });
             } else if (target == "2") {
                 if (what == code("wxps")) self.showPopup(fields);
                 else if (what == code("wxpc")) {
@@ -552,6 +566,7 @@ struct WinExtensions::Impl {
                     call(snapshot.LoadRequest("startup"), [this, entry, done](const json& reply) {
                         if (!ExtensionReplySucceeded(reply)) return done(ExtensionReplyError(reply));
                         ran(entry.identifier, true);
+                        bases[entry.identifier] = ExtensionField(reply, "base_url");
                         sidebars.loaded(entry.identifier, entry.name, reply);
                         failures.erase(entry.identifier);
                         done({});
@@ -711,6 +726,7 @@ struct WinExtensions::Impl {
                 return fail(ExtensionReplyError(reply));
             }
             ran(entry.identifier, true);
+            bases[entry.identifier] = ExtensionField(reply, "base_url");
             sidebars.loaded(entry.identifier, entry.name, reply);
             std::string error;
             auto kept = entry;
@@ -1283,6 +1299,7 @@ struct WinExtensions::Impl {
             if (const auto rules = awaited.find(identifier); rules != awaited.end() && !rules->second.clock) rules->second.clock.emplace(int64_t(GetTickCount64()));
         } else {
             running.erase(identifier);
+            bases.erase(identifier);
             desk->forget(identifier);
             sidebars.unloaded(identifier);
         }
@@ -1393,6 +1410,25 @@ struct WinExtensions::Impl {
         const auto active = std::to_string(window.tab() && !window.tab()->unrecorded() ? window.tab()->extensionID() : 0);
         call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", pages }, { "moved", moved },
             { "active", active }, { "focused", GetForegroundWindow() == window.hwnd } });
+        // Report groups in strip order, and only members visible to extensions.
+        json groups = json::array();
+        std::map<int64_t, size_t> positions;
+        for (const auto& tab : window.tabs) {
+            const auto page = tab->extensionID();
+            const auto* member = page ? window.strip.Find(tab->id) : nullptr;
+            if (!member || !member->group) continue;
+            const auto [at, added] = positions.emplace(member->group, groups.size());
+            if (added) {
+                const auto* group = window.strip.FindGroup(member->group);
+                groups.push_back({ { "id", std::to_string(group->id) }, { "title", group->title }, { "color", group->color },
+                    { "collapsed", group->collapsed }, { "pages", json::array() } });
+            }
+            groups[at->second]["pages"].push_back(std::to_string(page));
+        }
+        if (auto& before = reportedGroups[window.hwnd]; before != groups) {
+            before = groups;
+            call({ { "op", "setWindowTabGroups" }, { "window", windowID(window.hwnd) }, { "groups", groups } });
+        }
         const auto look = std::string(window.compact ? "popup/" : "normal/") + (window.fullscreen ? "fullscreen" : IsIconic(window.hwnd) ? "minimized" : IsZoomed(window.hwnd) ? "maximized" : "normal");
         if (auto& told = looks[window.hwnd]; told != look) {
             told = look;
@@ -1739,6 +1775,19 @@ std::string WinExtensions::describe() const
     return list.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
+std::string WinExtensions::management(const std::string& identifier) const
+{
+    auto list = json::array();
+    for (const auto& entry : m_impl->entries) {
+        if (!identifier.empty() && entry.identifier != identifier) continue;
+        const auto base = m_impl->bases.find(entry.identifier);
+        const bool runs = m_impl->running.contains(entry.identifier) && base != m_impl->bases.end() && !base->second.empty();
+        list.push_back(ExtensionManagementInfo(entry, m_impl->catalog.PackagePath(entry), runs, runs ? base->second : std::string()));
+    }
+    if (!identifier.empty() && list.empty()) return {};
+    return (identifier.empty() ? list : list[0]).dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
 void WinExtensions::changed(Window& window)
 {
     if (window.privateMode || window.closing || window.extensionRefresh || !window.hwnd) return;
@@ -1753,6 +1802,19 @@ void WinExtensions::moreUnloaded(Window& window)
     if (!window.closing && !m_impl->placeholders(window)) changed(window);
 }
 
+void WinExtensions::pageDownload(const char* event, uint64_t id, const DownloadRecord& record)
+{
+    if (!m_impl->ready) return;
+    using State = DownloadStatus::State;
+    json request { { "op", "pageDownload" }, { "event", event }, { "download", std::to_string(id) }, { "url", record.requestURL },
+        { "finalUrl", record.url }, { "path", record.path }, { "received", record.received }, { "total", record.expected } };
+    if (std::string_view(event) == "finished") {
+        request["result"] = record.state == State::Succeeded ? "succeeded" : record.state == State::Cancelled ? "cancelled" : "failed";
+        request["error"] = record.error;
+    }
+    m_impl->call(std::move(request));
+}
+
 void WinExtensions::closed(Window& window)
 {
     if (window.privateMode) return;
@@ -1761,6 +1823,7 @@ void WinExtensions::closed(Window& window)
     m_impl->actions.erase(window.hwnd);
     m_impl->looks.erase(window.hwnd);
     m_impl->orders.erase(window.hwnd);
+    m_impl->reportedGroups.erase(window.hwnd);
     if (!m_impl->entries.empty())
         m_impl->call({ { "op", "setWindowTabs" }, { "window", windowID(window.hwnd) }, { "pages", json::array() } });
 }

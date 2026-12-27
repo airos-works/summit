@@ -32,3 +32,6 @@ if __name__ == '__main__':
     package(args.directory / 'light.zip', '1.0')
     package(args.directory / 'update.zip', '2.0', extra_access=True)
     package(args.directory / 'popup.zip', '3.0', popup=True)
+    with ZipFile(args.directory / 'commands.zip', 'w', compression=ZIP_DEFLATED) as archive:
+        for name in ('manifest.json', 'background.js'):
+            archive.write(source.parent / 'windows-commands' / name, name)

@@ -81,6 +81,7 @@ git -C "$checkout" apply "$repo/engine/windows/element-sound.patch"
 git -C "$checkout" apply "$repo/engine/windows/drag.patch"
 git -C "$checkout" apply "$repo/engine/windows/site-range.patch"
 git -C "$checkout" apply "$repo/engine/windows/recorder.patch"
+git -C "$checkout" apply "$repo/engine/windows/extension-data.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"

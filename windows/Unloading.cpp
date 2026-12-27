@@ -134,6 +134,16 @@ void Application::unloadByUser(std::vector<int64_t> ids, HWND over, std::functio
     });
 }
 
+void Application::unloadIfIdle(int64_t id, std::function<void(Tab*)> done)
+{
+    const auto tabs = loaded({ id });
+    if (tabs.empty()) return done(nullptr);
+    askPages(tabs, [id, done = std::move(done)](std::vector<Answer> answers) {
+        const bool idle = std::ranges::all_of(answers, [](const auto& answer) { return answer.second.empty(); });
+        done(idle && unloadNow(id) ? tabWithID(id) : nullptr);
+    });
+}
+
 void Window::unloadOthers(Tab& keep)
 {
     std::vector<int64_t> ids;

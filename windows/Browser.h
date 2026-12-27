@@ -899,6 +899,7 @@ struct Window {
     void remove(const std::vector<int64_t>&, bool record = true);
     std::shared_ptr<const ClosedPlace> closedPlace(const Tab&) const;
     void putBack(Tab&, size_t index);
+    std::vector<Tab*> reopenSession(ClosedSession);
     void closeTogether(const std::vector<int64_t>&, const std::wstring& message, bool cleaned = false, const char* change = "Close tabs");
     std::vector<HygieneTab> hygieneTabs() const;
     void closeDuplicates();
@@ -1225,6 +1226,9 @@ struct Application {
     // Unloading by hand (Unloading.cpp, #919): asks before something in the
     // tabs' pages is lost, over the window given; done gets how many went.
     void unloadByUser(std::vector<int64_t> tabs, HWND over, std::function<void(size_t)> done = {});
+    // For an extension: nothing is asked, and nothing for done when something
+    // would be lost with the page.
+    void unloadIfIdle(int64_t tab, std::function<void(Tab*)> done);
     energy::Tab energyTab(const Tab&) const;
     // PrivateLock.cpp (#948)
     UINT_PTR privateTimer = 0;
