@@ -88,7 +88,6 @@ git -C "$checkout" apply "$repo/engine/windows/secure-dns.patch"
 git -C "$checkout" apply "$repo/engine/windows/own-downloads.patch"
 git -C "$checkout" apply "$repo/engine/windows/key-answers.patch"
 git -C "$checkout" apply "$repo/engine/windows/input-method.patch"
-git -C "$checkout" apply "$repo/engine/windows/media-session.patch"
 git -C "$checkout" apply "$repo/engine/windows/screen-sound.patch"
 git -C "$checkout" apply "$repo/engine/windows/auto-proxy.patch"
 

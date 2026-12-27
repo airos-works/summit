@@ -726,7 +726,7 @@ then: the menu itself must fit on a small laptop's screen at 150 %.
   with play and pause. They go when the tab closes, leaves the page or its player ends; the short sound of a message shows
   nothing. A page that has a Media Session shows its own title, artist and picture there, and next and previous when it handles
   them. The picture is the one that the engine loaded for the page, sent as a small PNG; Windows fetches nothing. The names of
-  the page's actions and the picture are open only to Summit's own script world (`engine/windows/media-session.patch`). A
+  the page's actions and the picture are open only to Summit's own script world (the shared engine patch). A
   player in a frame of another site and Web Audio cannot be steered, so they are left out.
 * **Translate page** (or the button in the address field when a page is in another language) translates it on this
   computer: [page-translation.md](page-translation.md#on-windows-745).
@@ -1156,7 +1156,6 @@ and attempt. Each build performs these steps.
    [its web processes' time zone, language and timers](../engine/windows/tor-process.patch),
    [WebRTC with camera, microphone and screen capture](../engine/windows/webrtc.patch),
    [the calls for the browser's own tools in pages](../engine/windows/page-tools.patch)
-   [a page's Media Session for Windows' media controls](../engine/windows/media-session.patch),
    and [pages that survive the end of the GPU process](../engine/windows/gpu-recovery.patch):
    a page sends the GPU process only what changed, so after a crash or a lost
    update the page is asked for all its layers. A frame does not wait for a GPU

@@ -41,7 +41,7 @@ class BuildInputs(unittest.TestCase):
     def test_cerbero_revision(self):
         self.assertRegex((ANDROID / "build-deps.sh").read_text(), r"(?m)^CERBERO_REV=" + SHA + "$")
 
-    def test_android_reconfigures_a_cached_engine_without_gpu_service_or_capture(self):
+    def test_android_reconfigures_a_cached_engine_missing_required_features(self):
         # Earlier WPE configurations disabled the GPU process when GBM was
         # unavailable. Exercise the actual cache decision without an SDK.
         with tempfile.TemporaryDirectory() as tmp:
@@ -57,10 +57,12 @@ class BuildInputs(unittest.TestCase):
             cerbero.parent.mkdir()
             cerbero.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
             cerbero.chmod(0o755)
-            for gpu, capture in (("OFF", "ON"), ("ON", "OFF"), ("ON", "ON")):
-                with self.subTest(gpu=gpu, capture=capture):
+            for gpu, capture, session in (("OFF", "ON", "ON"), ("ON", "OFF", "ON"),
+                                          ("ON", "ON", "OFF"), ("ON", "ON", "ON")):
+                with self.subTest(gpu=gpu, capture=capture, session=session):
                     (build / "CMakeCache.txt").write_text(
                         f"ENABLE_GPU_PROCESS:BOOL={gpu}\nENABLE_WEB_AUTHN:BOOL=ON\n"
+                        f"ENABLE_MEDIA_SESSION:BOOL={session}\n"
                         f"ENABLE_MEDIA_CAPTURE:BOOL={capture}\n"
                         "ENABLE_ENCRYPTED_MEDIA:BOOL=ON\n"
                         "SUMMIT_ANDROID_PGO_GENERATE:BOOL=OFF\nSUMMIT_ANDROID_PGO_USE:FILEPATH=\n"
@@ -71,8 +73,9 @@ class BuildInputs(unittest.TestCase):
                         ["bash", ANDROID / "build-engine.sh", "x86_64"], text=True,
                         env={"SUMMIT_ANDROID_ROOT": tmp, "SUMMIT_BUILD_LOCK": ""}).splitlines()
                     self.assertIn("ninja", args)
-                    self.assertEqual("cmake" in args, "OFF" in (gpu, capture))
-                    if "OFF" in (gpu, capture):
+                    self.assertEqual("cmake" in args, "OFF" in (gpu, capture, session))
+                    if "OFF" in (gpu, capture, session):
+                        self.assertIn("-DENABLE_MEDIA_SESSION=ON", args)
                         self.assertIn("-DENABLE_MEDIA_CAPTURE=ON", args)
                         self.assertIn("-DENABLE_GPU_PROCESS=ON", args)
 

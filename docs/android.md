@@ -665,8 +665,10 @@ profile format matches the compiler's.
   foreground service (`PlaybackService`, type `mediaPlayback`); paused, the
   notification can be swiped away. Sounds under five seconds, a frame of another
   site and Web Audio have no controls. Private and Tor tabs say "Summit is
-  playing" and nothing of the page. Next and previous, the page's own title and
-  its picture need the engine's Media Session, which the Android build has off.
+  playing" and nothing of the page. The engine exposes the page's Media Session
+  title, artist and picture to Summit. Next and Previous appear when the page
+  handles them. Android receives the image loaded by WebKit and makes no
+  request of its own for the artwork.
 - **A form is not sent again without a question** (#912, `FormResends.kt`; the
   rule is in [Tabs, links and questions](tabs-and-links.md)). The engine's
   decision is kept while "Send the form again?" is open

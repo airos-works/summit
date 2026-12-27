@@ -20176,6 +20176,116 @@ index d583a5b19a7596eccc65751d8ae6afee26fe742e..cd607d37e8ecbf15f99f55c1032fbcef
  #else
      std::unique_ptr<MediaRecorderPrivate> result;
  #endif
+diff --git a/Source/WebCore/Modules/mediasession/MediaSession.cpp b/Source/WebCore/Modules/mediasession/MediaSession.cpp
+index 78bc39d604c9e3cea1acc7b5cbc2f91d3e2cfa14..90a84db24589b61417b5ccf7065cb29a3a568f21 100644
+--- a/Source/WebCore/Modules/mediasession/MediaSession.cpp
++++ b/Source/WebCore/Modules/mediasession/MediaSession.cpp
+@@ -33,7 +33,10 @@
+ #include "DocumentPage.h"
+ #include "DocumentQuirks.h"
+ #include "EventNames.h"
++#include "GraphicsContext.h"
+ #include "HTMLMediaElement.h"
++#include "ImageBuffer.h"
++#include "ImageUtilities.h"
+ #include "JSDOMPromiseDeferred.h"
+ #include "JSMediaPositionState.h"
+ #include "JSMediaSessionAction.h"
+@@ -43,6 +46,7 @@
+ #include "MediaMetadata.h"
+ #include "MediaSessionCaptionTrack.h"
+ #include "MediaSessionCoordinator.h"
++#include "NativeImage.h"
+ #include "Navigator.h"
+ #include "NowPlayingInfo.h"
+ #include "PageGroup.h"
+@@ -862,6 +866,51 @@ void MediaSession::presentationModeChanged()
+     }
+ }
+ 
++Vector<MediaSessionAction> MediaSession::summitActions() const
++{
++#if USE(SUMMIT)
++    Locker lock { m_actionHandlersLock };
++    return copyToVector(m_actionHandlers.keys());
++#else
++    return { };
++#endif
++}
++
++String MediaSession::summitArtworkSource() const
++{
++#if USE(SUMMIT)
++    RefPtr metadata = m_metadata;
++    return metadata && metadata->artworkImage() ? metadata->artworkSrc() : emptyString();
++#else
++    return emptyString();
++#endif
++}
++
++String MediaSession::summitArtwork(unsigned size) const
++{
++#if USE(SUMMIT)
++    RefPtr metadata = m_metadata;
++    if (!metadata || !metadata->artworkImage() || !size || size > 1024)
++        return emptyString();
++    auto& artwork = *metadata->artworkImage();
++    RefPtr picture = Ref { artwork.image }->nativeImage(artwork.descriptor);
++    if (!picture || picture->size().isEmpty())
++        return emptyString();
++    FloatRect destination { { }, picture->size() };
++    if (auto longer = std::max(destination.width(), destination.height()); longer > size)
++        destination.scale(size / longer);
++    destination = { 0, 0, std::max(1.f, std::round(destination.width())), std::max(1.f, std::round(destination.height())) };
++    RefPtr buffer = ImageBuffer::create(destination.size(), RenderingMode::Unaccelerated, RenderingPurpose::Unspecified, 1, ColorSpace::SRGB(), PixelFormat::BGRA8);
++    if (!buffer)
++        return emptyString();
++    buffer->context().setImageInterpolationQuality(InterpolationQuality::High);
++    buffer->context().drawNativeImage(*picture, destination);
++    return encodeDataURL(WTF::move(buffer), "image/png"_s);
++#else
++    return emptyString();
++#endif
++}
++
+ }
+ 
+ #endif // ENABLE(MEDIA_SESSION)
+diff --git a/Source/WebCore/Modules/mediasession/MediaSession.h b/Source/WebCore/Modules/mediasession/MediaSession.h
+index 418c771920f1055f444ee366fd778e9d6fbbd96b..317c43fd3f65f20e1df66b0e260cc9b59f9a43d4 100644
+--- a/Source/WebCore/Modules/mediasession/MediaSession.h
++++ b/Source/WebCore/Modules/mediasession/MediaSession.h
+@@ -170,6 +170,13 @@ public:
+ 
+     void presentationModeChanged();
+ 
++    // The system's media controls (summit#828): the actions the page handles,
++    // and the picture that was loaded for the page, as a PNG no larger than
++    // size on either side.
++    Vector<MediaSessionAction> summitActions() const;
++    String summitArtworkSource() const;
++    String summitArtwork(unsigned size) const;
++
+ private:
+     explicit MediaSession(Navigator&);
+ 
+diff --git a/Source/WebCore/Modules/mediasession/MediaSession.idl b/Source/WebCore/Modules/mediasession/MediaSession.idl
+index 39533b151c00a880a34a122fe48a942aabfb33f0..af264a484a8757c15a79d5e22d905872fea94f7e 100644
+--- a/Source/WebCore/Modules/mediasession/MediaSession.idl
++++ b/Source/WebCore/Modules/mediasession/MediaSession.idl
+@@ -45,6 +45,12 @@
+ 
+     undefined setPositionState(optional MediaPositionState? state = null);
+ 
++    // Summit's own script world for the system's media controls (summit#828);
++    // no page and no extension sees these. See ScriptController::createWorld.
++    [EnabledForWorld=isMediaControls] readonly attribute sequence<MediaSessionAction> summitActions;
++    [EnabledForWorld=isMediaControls] readonly attribute DOMString summitArtworkSource;
++    [EnabledForWorld=isMediaControls] DOMString summitArtwork(unsigned long size);
++
+     [Conditional=MEDIA_STREAM, EnabledBySetting=MediaSessionCaptureToggleAPIEnabled] Promise<undefined> setMicrophoneActive(boolean active);
+     [Conditional=MEDIA_STREAM, EnabledBySetting=MediaSessionCaptureToggleAPIEnabled] Promise<undefined> setCameraActive(boolean active);
+     [Conditional=MEDIA_STREAM, EnabledBySetting=MediaSessionCaptureToggleAPIEnabled] Promise<undefined> setScreenshareActive(boolean active);
 diff --git a/Source/WebCore/Modules/mediasource/MediaSource.cpp b/Source/WebCore/Modules/mediasource/MediaSource.cpp
 index c756209203440e81efb071f510c69d24234d88f8..25b63df3a033b174f5b1607964f2a189d473bc2d 100644
 --- a/Source/WebCore/Modules/mediasource/MediaSource.cpp
@@ -36873,10 +36983,26 @@ index 0000000000000000000000000000000000000000..a69347a55557780a08109deff61edc82
 +
 +#endif
 diff --git a/Source/WebCore/bindings/js/ScriptController.cpp b/Source/WebCore/bindings/js/ScriptController.cpp
-index 3e06c9349b20f60e808f1ea8f9037ed958bdf5a9..ec25199107ed5e7887d06361d4a7f8551c11cc13 100644
+index 3e06c9349b20f60e808f1ea8f9037ed958bdf5a9..305f56b52ec24dbed6fec8a403749f6a39dff81c 100644
 --- a/Source/WebCore/bindings/js/ScriptController.cpp
 +++ b/Source/WebCore/bindings/js/ScriptController.cpp
-@@ -907,7 +907,7 @@ bool ScriptController::canExecuteScripts(ReasonForCallingCanExecuteScripts reaso
+@@ -339,7 +339,14 @@ JSC::JSValue ScriptController::evaluateModule(const URL& sourceURL, AbstractModu
+ 
+ Ref<DOMWrapperWorld> ScriptController::createWorld(const String& name, WorldType type)
+ {
+-    return DOMWrapperWorld::create(commonVM(), type == WorldType::User ? DOMWrapperWorld::Type::User : DOMWrapperWorld::Type::Internal, name);
++    Ref world = DOMWrapperWorld::create(commonVM(), type == WorldType::User ? DOMWrapperWorld::Type::User : DOMWrapperWorld::Type::Internal, name);
++#if USE(SUMMIT)
++    // Summit's own script world for a page's player and the system's media
++    // controls (summit#828); see MediaSession.idl.
++    if (name == "summit-media"_s || name == "summit-card"_s)
++        world->setIsMediaControls();
++#endif
++    return world;
+ }
+ 
+ void ScriptController::getAllWorlds(Vector<Ref<DOMWrapperWorld>>& worlds)
+@@ -907,7 +914,7 @@ bool ScriptController::canExecuteScripts(ReasonForCallingCanExecuteScripts reaso
      return protect(m_frame->loader().client())->allowScript(m_frame->settings().isScriptEnabled());
  }
  
@@ -36885,7 +37011,7 @@ index 3e06c9349b20f60e808f1ea8f9037ed958bdf5a9..ec25199107ed5e7887d06361d4a7f855
  {
      ASSERT(url.protocolIsJavaScript());
  
-@@ -932,23 +932,24 @@ void ScriptController::executeJavaScriptURL(const URL& url, const NavigationActi
+@@ -932,23 +939,24 @@ void ScriptController::executeJavaScriptURL(const URL& url, const NavigationActi
      VM& vm = globalObject->vm();
      auto throwScope = DECLARE_THROW_SCOPE(vm);
  
