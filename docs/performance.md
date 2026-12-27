@@ -2564,10 +2564,22 @@ with a LAN server on the build host:
 - *Cached bodies (#210).* `ENABLE_SHAREABLE_RESOURCE` is on: cached bodies
   reach web processes as read-only mappings of the cache files. It never
   worked for new entries on this port: `mapToFile()` kept a writable
-  descriptor, which cannot be passed on as read-only; the body is reopened
-  read-only now, and a read-only mapping keeps one descriptor, not two.
-  Twelve 3.9 MB cached pictures: all twelve bodies mapped, heap 585 → 528 MiB
-  (1084 → 821 in a noisier pair).
+  descriptor, which cannot be passed on as read-only. The network process
+  reopens the body read-only. With twelve 3.9 MB cached pictures, all twelve
+  bodies mapped and the heap fell from 585 to 528 MiB (1084 to 821 MiB
+  in a noisier pair).
+- *Descriptor limits on air/OS and Haiku.* A cached response kept a file
+  descriptor for as long as its buffer lived. A web process at its limit
+  (4096 descriptors) could no longer receive another descriptor over IPC.
+  WebKit then failed pending loads together with error 300. The web process
+  now closes the descriptor when it turns the mapping into a buffer. The
+  network process also closes the descriptor for each mapped bytecode file
+  before queuing the write. Both mappings stay readable.
+  In an x86_64 air/OS VM the web process exited on a page with 5,100
+  modules before this change. Afterwards all 5,100 executed. The smaller
+  regression test (`tools/haiku-vm/test-cache-descriptors.py`) checks that
+  the modules execute and their mappings stay in use. With 512 modules
+  the web process held 535 descriptors before and 22 afterwards.
 - *Priorities (#214).* Requests carry RFC 9218's `Priority: u=N` (navigation
   u=0, `fetchpriority` high u=1, default u=2, low u=3) and an HTTP/2 stream
   weight; `SUMMIT_REQUEST_PRIORITY=0` sends neither. 103 Early Hints reach the

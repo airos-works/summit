@@ -64073,6 +64073,22 @@ index 060c39a0fa45261b010ca5cef195cac632d3452d..5460db5c1150978b70fc065293a02c3a
  
      Deque<PlatformWheelEvent> m_scrollHistory;
  
+diff --git a/Source/WebCore/platform/ShareableResource.cpp b/Source/WebCore/platform/ShareableResource.cpp
+index 1aaf69bf957a2bf8b793cd8db411ce0c81a87759..c01590338d6871cac5a0b599647bd1333de84d67 100644
+--- a/Source/WebCore/platform/ShareableResource.cpp
++++ b/Source/WebCore/platform/ShareableResource.cpp
+@@ -55,6 +55,11 @@ RefPtr<SharedBuffer> ShareableResourceHandle::tryWrapInSharedBuffer() &&
+         return nullptr;
+     }
+ 
++#if PLATFORM(HAIKU)
++    // Only the buffer will own this resource. Keeping a descriptor per
++    // cached response can leave recvmsg() no slot for the next IPC packet.
++    resource->m_sharedMemory->closeMappingDescriptorHaiku();
++#endif
+     return resource->wrapInSharedBuffer();
+ }
+ 
 diff --git a/Source/WebCore/platform/SharedBuffer.cpp b/Source/WebCore/platform/SharedBuffer.cpp
 index a9479a86907c59643e221dd52e1f6450c49bf1a5..6513f9656cac96743b3cfd59ce13bd23bd1af083 100644
 --- a/Source/WebCore/platform/SharedBuffer.cpp
@@ -64116,7 +64132,7 @@ index a9479a86907c59643e221dd52e1f6450c49bf1a5..6513f9656cac96743b3cfd59ce13bd23
          SharedBuffer::DataSegmentVectorEntry entry { m_size, DataSegment::create(span) };
          m_size += span.size();
 diff --git a/Source/WebCore/platform/SharedMemory.h b/Source/WebCore/platform/SharedMemory.h
-index dce58e968dca2966a29519b1377d192d3e4eeb0f..624c8477faaec3fcf198f0eaa7bc4e7218d22c03 100644
+index dce58e968dca2966a29519b1377d192d3e4eeb0f..d3ba0244e4aecf1b30265e965cccb3af585505ae 100644
 --- a/Source/WebCore/platform/SharedMemory.h
 +++ b/Source/WebCore/platform/SharedMemory.h
 @@ -32,7 +32,7 @@
@@ -64182,18 +64198,27 @@ index dce58e968dca2966a29519b1377d192d3e4eeb0f..624c8477faaec3fcf198f0eaa7bc4e72
      WEBCORE_EXPORT static RefPtr<SharedMemory> wrapMap(void*, size_t, int fileDescriptor);
  #elif OS(DARWIN)
      WEBCORE_EXPORT static RefPtr<SharedMemory> wrapMap(std::span<const uint8_t>, Protection);
-@@ -156,6 +162,10 @@ public:
+@@ -156,6 +162,19 @@ public:
      WEBCORE_EXPORT RetainPtr<NSData> toNSData() const;
  #endif
  
 +#if OS(HAIKU)
 +    WEBCORE_EXPORT area_id area() const;
++
++    // A final consumer of an imported mapping needs only the bytes. The
++    // mapping survives close(), but can no longer be sent to another process.
++    void closeMappingDescriptorHaiku()
++    {
++        ASSERT(hasOneRef());
++        ASSERT(!m_isWrappingMap && !m_readOnlyFileDescriptor);
++        m_fileDescriptor = { };
++    }
 +#endif
 +
      WEBCORE_EXPORT Ref<WebCore::SharedBuffer> createSharedBuffer(size_t, std::optional<MemoryLedger> = { }) const;
  
      // True when a mapping from mapTransfer() is the only reference to the memory, so no other process can modify it.
-@@ -175,13 +185,19 @@ private:
+@@ -175,13 +194,19 @@ private:
  #endif
      bool m_isTransferred { false };
  
@@ -127214,10 +127239,10 @@ index 0000000000000000000000000000000000000000..b643509345de3c578337c746965cade3
 +#endif // SearchPopupMenuHaiku_h
 diff --git a/Source/WebCore/platform/haiku/SharedMemoryHaiku.cpp b/Source/WebCore/platform/haiku/SharedMemoryHaiku.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f9d11f4b2dd3ad928213710951c414a5ee6c323f
+index 0000000000000000000000000000000000000000..42e4902d80b5180dcb8bf9a993dda1549240b9b1
 --- /dev/null
 +++ b/Source/WebCore/platform/haiku/SharedMemoryHaiku.cpp
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,185 @@
 +/*
 + * Copyright (C) 2019 Haiku, Inc. All rights reserved.
 + *
@@ -127343,8 +127368,7 @@ index 0000000000000000000000000000000000000000..f9d11f4b2dd3ad928213710951c414a5
 +    memory->m_fileDescriptor = WTF::move(handle.m_handle);
 +    memory->m_isCopyOnWrite = copyOnWrite == CopyOnWrite::Yes;
 +    // A read-only descriptor serves read-only handles itself (createHandle):
-+    // no second one is kept. Every cached resource a web process maps holds
-+    // its descriptor while it is in the memory cache (#210).
++    // no second one is kept.
 +    return memory;
 +}
 +
@@ -201009,10 +201033,10 @@ index 0000000000000000000000000000000000000000..d3820297b3485b7ea4aa71daf78b19e4
 +#endif
 diff --git a/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc898ca178b603f94ea80d7eee09289611b0574c
+index 0000000000000000000000000000000000000000..591f69b09f564a841a5a0dba45fe797247b0fd2d
 --- /dev/null
 +++ b/Source/WebKit/Platform/summit/SummitBytecodeCache.cpp
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,255 @@
 +/*
 + * Copyright (C) 2026 air/OS contributors. SPDX-License-Identifier: BSD-2-Clause
 + */
@@ -201218,6 +201242,10 @@ index 0000000000000000000000000000000000000000..fc898ca178b603f94ea80d7eee092896
 +    RefPtr memory = SharedMemory::map(WTF::move(handle), SharedMemory::Protection::ReadOnly);
 +    if (!memory)
 +        return;
++#if PLATFORM(HAIKU)
++    // A burst of modules can queue many mappings behind a slow fsync().
++    memory->closeMappingDescriptorHaiku();
++#endif
 +    writerQueue().dispatch([path = path.isolatedCopy(), memory = memory.releaseNonNull(), replacing] {
 +        auto start = MonotonicTime::now();
 +        auto pathUTF8 = makeUTF8CString(path);
@@ -394432,7 +394460,7 @@ index 3c50ce91c297eed9f6001c1098e08598156e582e..1b1723eedec01d9c7a72d05042c4f0e3
  endif ()
 diff --git a/Source/cmake/OptionsHaiku.cmake b/Source/cmake/OptionsHaiku.cmake
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8faa1b189f0e485cfa5b50ac73902f32d0590d5
+index 0000000000000000000000000000000000000000..3381bf96e838d59d9f0de08a3b92254be6053680
 --- /dev/null
 +++ b/Source/cmake/OptionsHaiku.cmake
 @@ -0,0 +1,514 @@
@@ -394597,7 +394625,7 @@ index 0000000000000000000000000000000000000000..f8faa1b189f0e485cfa5b50ac73902f3
 +WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_SPEECH_SYNTHESIS PUBLIC ON)
 +# Cached responses are handed to web processes as mappings of the cache files
 +# instead of copies, kept as clean pages that can be shared and reclaimed
-+# (#210). SharedMemoryHaiku keeps one descriptor per mapping.
++# (#210). The web process closes each descriptor once the buffer is mapped.
 +WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_SHAREABLE_RESOURCE PRIVATE ON)
 +WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_SPELLCHECK PUBLIC OFF)
 +WEBKIT_OPTION_DEFAULT_PORT_VALUE(ENABLE_VARIATION_FONTS PRIVATE ON)
