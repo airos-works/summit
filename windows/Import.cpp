@@ -511,11 +511,16 @@ private:
             OPENFILENAMEW panel { sizeof(panel) };
             panel.hwndOwner = hwnd;
             panel.lpstrTitle = L"Import from a file";
-            panel.lpstrFilter = L"Bookmarks, history and passwords\0*.html;*.htm;*.csv;places.sqlite;Bookmarks;History\0All files\0*.*\0";
+            panel.lpstrFilter = PinsWanted()
+                ? L"Bookmarks, history, passwords and Arc sidebar\0*.html;*.htm;*.csv;places.sqlite;Bookmarks;History;*.json\0All files\0*.*\0"
+                : L"Bookmarks, history and passwords\0*.html;*.htm;*.csv;places.sqlite;Bookmarks;History\0All files\0*.*\0";
             panel.lpstrFile = path.data();
             panel.nMaxFile = DWORD(path.size());
             panel.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT | OFN_HIDEREADONLY;
-            if (GetOpenFileNameW(&panel)) begin({}, 0, fs::path(path.c_str()));
+            if (!GetOpenFileNameW(&panel)) return;
+            path.resize(wcslen(path.c_str()));
+            if (PinsWanted() && !lstrcmpiW(fs::path(path).extension().c_str(), L".json")) dropped(path);
+            else begin({}, 0, path);
         }
     }
 

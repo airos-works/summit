@@ -426,7 +426,8 @@ the panel of "More pinned tabs".
 - Import from another browser can read another browser's sidebar from its file
   (#1039). `windows/SidebarFile.{h,cpp}` reads it in a thread, applies
   `src/core/SidebarImport` and keeps what Undo needs; `Import.cpp` has the page.
-  Importing bookmarks skips the sidebar. An open tab
+  Selecting StorableSidebar.json from **Import from a file** opens the same
+  preview as the Arc entry or dropping the file. Importing bookmarks skips the sidebar. An open tab
   that came with it is closed by Undo until its page is loaded.
 - To a screen reader a folder is a group that is open or closed, and a pin says
   "pinned" or "favorite", its folder, and "not loaded" while it has no tab.
