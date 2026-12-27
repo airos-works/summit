@@ -1,0 +1,8 @@
+/css/css-flexbox/percentage-heights-014.html
+/css/css-highlight-api/Highlight-setlike-tampered-Set-prototype.html
+/css/css-highlight-api/HighlightRegistry-maplike-tampered-Map-prototype.html
+/css/css-multicol/getclientrects-001.html
+/css/css-view-transitions/dynamic-stylesheet-animations-timing-function.html
+/css/css-view-transitions/pseudo-element-animations.html
+/html/dom/render-blocking/element-render-blocking-026.html
+/largest-contentful-paint/image-upscaling.html

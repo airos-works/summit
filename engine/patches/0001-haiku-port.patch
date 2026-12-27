@@ -51616,7 +51616,7 @@ index 7c8dd82adeda9f46a1bfca19f99831d402297bc2..0fc15521059c9e1d76b38181b9c749e6
  
  bool tryFastParsingHTMLFragment(StringView source, Document& document, ContainerNode& destinationParent, Element& contextElement, OptionSet<ParserContentPolicy> policy)
 diff --git a/Source/WebCore/html/parser/HTMLParserScheduler.cpp b/Source/WebCore/html/parser/HTMLParserScheduler.cpp
-index 4cb59f2f7f955a91896eac76a62bf0f7e0f0ae78..237adc3c8ec84d3b2b07c36d04be029a408483c9 100644
+index 4cb59f2f7f955a91896eac76a62bf0f7e0f0ae78..9074c9fa52caab1d2b297c30bba68dffaa3cd857 100644
 --- a/Source/WebCore/html/parser/HTMLParserScheduler.cpp
 +++ b/Source/WebCore/html/parser/HTMLParserScheduler.cpp
 @@ -110,6 +110,31 @@ void HTMLParserScheduler::continueNextChunkTimerFired()
@@ -51651,7 +51651,36 @@ index 4cb59f2f7f955a91896eac76a62bf0f7e0f0ae78..237adc3c8ec84d3b2b07c36d04be029a
      // FIXME: The timer class should handle timer priorities instead of this code.
      // If a layout is scheduled, wait again to let the layout timer run first.
      if (m_parser->document()->isLayoutPending()) {
-@@ -177,6 +202,28 @@ bool HTMLParserScheduler::shouldYieldBeforeExecutingScript(const ScriptElement*
+@@ -149,17 +174,24 @@ bool HTMLParserScheduler::shouldYieldBeforeExecutingScript(const ScriptElement*
+     if (m_documentHasActiveParserYieldTokens) [[unlikely]]
+         return true;
+ 
++    constexpr auto elapsedTimeLimit = 16_ms;
++    constexpr auto inlineScriptLengthLimit = 1024;
+     // Yield if we have never painted and there is meaningful content
+-    if (document->view() && !document->view()->hasEverPainted() && document->view()->isVisuallyNonEmpty())
++    if (document->view() && !document->view()->hasEverPainted() && document->view()->isVisuallyNonEmpty()) {
++#if USE(SUMMIT)
++        // Keep a short inline script with the markup it just followed. A
++        // first-paint yield here can run animation frame callbacks between
++        // closing a render-blocking target and the script updating it.
++        if (scriptElement && !scriptElement->hasSourceAttribute() && scriptElement->scriptContent().length() < inlineScriptLengthLimit && MonotonicTime::now() - session.startTime < elapsedTimeLimit)
++            return false;
++#endif
+         return parsingProgressedSinceLastYield(session);
++    }
+ 
+     auto elapsedTime = MonotonicTime::now() - session.startTime;
+ 
+-    constexpr auto elapsedTimeLimit = 16_ms;
+     // Require at least some new parsed content before yielding.
+     constexpr auto tokenLimit = 256;
+-    // Don't yield on very short inline scripts. This is an imperfect way to try to guess the execution cost.
+-    constexpr auto inlineScriptLengthLimit = 1024;
+ 
+     if (elapsedTime < elapsedTimeLimit)
+         return false;
+@@ -177,6 +209,28 @@ bool HTMLParserScheduler::shouldYieldBeforeExecutingScript(const ScriptElement*
      return true;
  }
  
@@ -52679,7 +52708,7 @@ index 76db0c81e54b787e9aea1a1c15835c1fece065a9..cd6f446c7cb522a02579766694a5ff6a
          minimumContentSize = minimumContentSize.value_or(0.f);
          maximumContentSize = maximumContentSize.value_or(0.f);
 diff --git a/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp b/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp
-index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..39e490a1f7e3229a121eb16e305b131444a66bec 100644
+index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..b193cfe16d50aa3904ae978f09b54b1672bc6e5c 100644
 --- a/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp
 +++ b/Source/WebCore/layout/formattingContexts/inline/InlineItemsBuilder.cpp
 @@ -47,6 +47,11 @@
@@ -52716,7 +52745,22 @@ index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..39e490a1f7e3229a121eb16e305b1314
  }
  
  static FontCascadeCacheKey fontCascadeIdentifier(const FontCascade& fontCascade)
-@@ -1125,11 +1143,33 @@ void InlineItemsBuilder::computeInlineTextItemWidthsAndTextSpacing(InlineItemLis
+@@ -1110,6 +1128,14 @@ void InlineItemsBuilder::computeInlineTextItemWidthsAndTextSpacing(InlineItemLis
+                     GlyphOverflow glyphOverflow;
+                     glyphOverflow.computeBounds = true;
+                     width = TextUtil::width(*inlineTextItem, fontCascade, start, start + inlineTextItem->length(), { }, TextUtil::UseTrailingWhitespaceMeasuringOptimization::Yes, spacingState, &glyphOverflow);
++#if USE(SUMMIT)
++                    // As in nonWhitespaceContentWidth(), store only ink outside
++                    // the line's font metrics. computeBounds returns full bounds,
++                    // which otherwise inflate lines measured after bidi reordering.
++                    auto& fontMetrics = fontCascade.metricsOfPrimaryFont();
++                    glyphOverflow.top = std::max(0.f, glyphOverflow.top - fontMetrics.ascent(FontBaseline::Alphabetic));
++                    glyphOverflow.bottom = std::max(0.f, glyphOverflow.bottom - fontMetrics.descent(FontBaseline::Alphabetic));
++#endif
+                     inlineTextItem->setGlyphOverflow(std::clamp(glyphOverflow.top, 0_lu, 31_lu), std::clamp(glyphOverflow.bottom, 0_lu, 7_lu));
+                 } else
+                     width = TextUtil::width(*inlineTextItem, fontCascade, start, start + inlineTextItem->length(), { }, TextUtil::UseTrailingWhitespaceMeasuringOptimization::Yes, spacingState);
+@@ -1125,11 +1151,33 @@ void InlineItemsBuilder::computeInlineTextItemWidthsAndTextSpacing(InlineItemLis
  
  bool InlineItemsBuilder::buildInlineItemListForTextFromBreakingPositionsCache(const InlineTextBox& inlineTextBox, InlineItemList& inlineItemList)
  {
@@ -52750,7 +52794,7 @@ index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..39e490a1f7e3229a121eb16e305b1314
      auto& breakingPositions = cacheEntry->breakingPositions;
  
      auto shouldPreserveNewline = TextUtil::shouldPreserveNewline(inlineTextBox);
-@@ -1146,6 +1186,17 @@ bool InlineItemsBuilder::buildInlineItemListForTextFromBreakingPositionsCache(co
+@@ -1146,6 +1194,17 @@ bool InlineItemsBuilder::buildInlineItemListForTextFromBreakingPositionsCache(co
      auto mayHaveGlyphOverflow = textBoxMayHaveGlyphOverflow(inlineTextBox);
  
      auto widthCacheEligible = inlineTextBoxWidthsAreCacheable(inlineTextBox, contentRequiresVisualReordering() || m_hasTextAutospace, mayHaveGlyphOverflow);
@@ -52768,7 +52812,7 @@ index 6e4c17fa74a0601d9719c38ec8ee55d80ed8ba61..39e490a1f7e3229a121eb16e305b1314
      std::optional<FontCascadeCacheKey> widthCacheFontCascadeIdentifier;
      const TextBreakingPositionCache::WidthList* cachedWidths = nullptr;
      TextBreakingPositionCache::WidthList measuredWidths;
-@@ -1153,11 +1204,30 @@ bool InlineItemsBuilder::buildInlineItemListForTextFromBreakingPositionsCache(co
+@@ -1153,11 +1212,30 @@ bool InlineItemsBuilder::buildInlineItemListForTextFromBreakingPositionsCache(co
          widthCacheFontCascadeIdentifier = fontCascadeIdentifier(fontCascade);
          cachedWidths = TextBreakingPositionCache::singleton().widths(*cacheEntry, *widthCacheFontCascadeIdentifier);
      }
@@ -53043,7 +53087,7 @@ index bb776f23130053632df0318eb6ba26c5ce98d03b..b714d437f3a175c76266eedf69133fb1
      }
  
 diff --git a/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp b/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp
-index 45d174f8dc4179fd3cd4f37b3d53d04e35404193..8c2e8b266596690d35cf1965e263cca0ec81e148 100644
+index 45d174f8dc4179fd3cd4f37b3d53d04e35404193..e2ee993830a7a6442c8636b209050fde5351d836 100644
 --- a/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp
 +++ b/Source/WebCore/layout/integration/flex/FlexIntegrationUtils.cpp
 @@ -26,6 +26,12 @@
@@ -53187,7 +53231,7 @@ index 45d174f8dc4179fd3cd4f37b3d53d04e35404193..8c2e8b266596690d35cf1965e263cca0
              }
              if (size.isMaxContent()) {
                  invalidateFlexItemContentLogicalWidthsIfNeeded(flexLayoutItem);
-@@ -789,6 +863,26 @@ static void setOrClearOverridingBorderBoxLogicalHeight(RenderBox& box, std::opti
+@@ -789,6 +863,32 @@ static void setOrClearOverridingBorderBoxLogicalHeight(RenderBox& box, std::opti
          box.clearOverridingBorderBoxLogicalHeight();
  }
  
@@ -53206,15 +53250,21 @@ index 45d174f8dc4179fd3cd4f37b3d53d04e35404193..8c2e8b266596690d35cf1965e263cca0
 +    if (block->logicalHeight() == newHeight)
 +        return;
 +    for (CheckedRef descendant : *descendants) {
-+        if (descendant->hasIntrinsicAspectRatio() || descendant->style().aspectRatio().hasRatio())
++        if (descendant->hasIntrinsicAspectRatio() || descendant->style().aspectRatio().hasRatio()) {
 +            descendant->invalidateContentLogicalWidths(MarkingBehavior::ContainingBlockChain, block);
++#if USE(SUMMIT)
++            // The ancestor update boundary is exclusive. Include the item's own
++            // cached contribution without invalidating the entire flex container.
++            block->invalidateContentLogicalWidths(MarkingBehavior::OnlyThis);
++#endif
++        }
 +    }
 +}
 +
  FlexItemDefiniteCrossSizeScope::FlexItemDefiniteCrossSizeScope(RenderBox& flexItem, InvalidateContentWidths invalidateContentWidths)
      : m_flexItem(flexItem)
      , m_previousOverridingBorderBoxLogicalWidth(flexItem.overridingBorderBoxLogicalWidth())
-@@ -798,15 +892,34 @@ FlexItemDefiniteCrossSizeScope::FlexItemDefiniteCrossSizeScope(RenderBox& flexIt
+@@ -798,15 +898,34 @@ FlexItemDefiniteCrossSizeScope::FlexItemDefiniteCrossSizeScope(RenderBox& flexIt
          // No definite cross size to measure against, so make sure no stale overriding size is left in either axis.
          flexItem.clearOverridingBorderBoxLogicalWidth();
          flexItem.clearOverridingBorderBoxLogicalHeight();
@@ -57054,7 +57104,7 @@ index fd0382e4726b337f0045c3d3b01f202e03613d1d..5c4e98a035f3d353ca1411c4c2e6205f
      IncludeObscuredInsets m_includeObscuredInsets { IncludeObscuredInsets::No };
  };
 diff --git a/Source/WebCore/page/LargestContentfulPaintData.cpp b/Source/WebCore/page/LargestContentfulPaintData.cpp
-index e60a68e441eadba85e7b47ee83763f1ed1d2e484..542e1e646e73b035777de5d3b78687324438fb0d 100644
+index e60a68e441eadba85e7b47ee83763f1ed1d2e484..9b6543c5178cc6c21d0af33675d075d91cf00589 100644
 --- a/Source/WebCore/page/LargestContentfulPaintData.cpp
 +++ b/Source/WebCore/page/LargestContentfulPaintData.cpp
 @@ -54,13 +54,97 @@
@@ -57155,7 +57205,52 @@ index e60a68e441eadba85e7b47ee83763f1ed1d2e484..542e1e646e73b035777de5d3b7868732
  
  // https://w3c.github.io/paint-timing/#exposed-for-paint-timing
  bool LargestContentfulPaintData::isExposedForPaintTiming(const Element& element)
-@@ -190,6 +274,25 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
+@@ -107,6 +191,17 @@ bool LargestContentfulPaintData::canCompareWithLargestPaintArea(const Element& e
+     return true;
+ }
+ 
++static float visualAreaForLCP(const FloatRect& rect)
++{
++#if USE(SUMMIT)
++    // Round each visible dimension before multiplying. The early candidate
++    // checks need the same upper bound as the final intersection.
++    return std::ceil(rect.width()) * std::ceil(rect.height());
++#else
++    return rect.area();
++#endif
++}
++
+ // https://w3c.github.io/largest-contentful-paint/#sec-effective-visual-size
+ std::optional<float> LargestContentfulPaintData::effectiveVisualArea(const Element& element, CachedImage* image, FloatRect imageLocalRect, FloatRect intersectionRect, FloatSize viewportSize)
+ {
+@@ -114,7 +209,7 @@ std::optional<float> LargestContentfulPaintData::effectiveVisualArea(const Eleme
+     if (!frameView)
+         return { };
+ 
+-    auto area = intersectionRect.area();
++    auto area = visualAreaForLCP(intersectionRect);
+     if (area >= viewportSize.area())
+         return { };
+ 
+@@ -126,7 +221,7 @@ std::optional<float> LargestContentfulPaintData::effectiveVisualArea(const Eleme
+         auto absoluteContentRect = renderer->localToAbsoluteQuad(FloatRect(imageLocalRect)).boundingBox();
+ 
+         auto intersectingContentRect = intersection(absoluteContentRect, intersectionRect);
+-        area = intersectingContentRect.area();
++        area = visualAreaForLCP(intersectingContentRect);
+ 
+         auto naturalDimensions = image->naturalDimensions();
+         auto naturalArea = naturalDimensions.width.value_or(0) * naturalDimensions.height.value_or(0);
+@@ -157,7 +252,7 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
+     if (intersectionRect.isEmpty())
+         return;
+ 
+-    if (canCompareWithLargestPaintArea(element) && intersectionRect.area() <= m_largestPaintArea)
++    if (canCompareWithLargestPaintArea(element) && visualAreaForLCP(intersectionRect) <= m_largestPaintArea)
+         return;
+ 
+     Ref document = element.document();
+@@ -190,6 +285,25 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
  
      m_largestPaintArea = *elementArea;
  
@@ -57181,7 +57276,7 @@ index e60a68e441eadba85e7b47ee83763f1ed1d2e484..542e1e646e73b035777de5d3b7868732
      Ref pendingEntry = LargestContentfulPaint::create(0);
      pendingEntry->setElement(&element);
      pendingEntry->setSize(std::round<unsigned>(m_largestPaintArea));
-@@ -206,7 +309,9 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
+@@ -206,7 +320,9 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
  
          // https://w3c.github.io/largest-contentful-paint/#sec-report-largest-contentful-paint coarsens renderTime to 4ms for images.
          static constexpr auto renderTimeSecondsResolution = 4_ms;
@@ -57192,7 +57287,7 @@ index e60a68e441eadba85e7b47ee83763f1ed1d2e484..542e1e646e73b035777de5d3b7868732
      } else
          pendingEntry->setRenderTime(paintTimestamp);
  
-@@ -223,6 +328,26 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
+@@ -223,6 +339,26 @@ void LargestContentfulPaintData::potentiallyAddLargestContentfulPaintEntry(Eleme
  RefPtr<LargestContentfulPaint> LargestContentfulPaintData::generateLargestContentfulPaintEntry(DOMHighResTimeStamp paintTimestamp)
  {
      std::optional<FloatSize> viewportSize;
@@ -57219,7 +57314,25 @@ index e60a68e441eadba85e7b47ee83763f1ed1d2e484..542e1e646e73b035777de5d3b7868732
  
      auto imageRecords = std::exchange(m_pendingImageRecords, { });
      for (auto [weakElement, imageList] : imageRecords) {
-@@ -395,6 +520,9 @@ void LargestContentfulPaintData::didPaintImage(Element& element, CachedImage* im
+@@ -260,7 +396,7 @@ RefPtr<LargestContentfulPaint> LargestContentfulPaintData::generateLargestConten
+             continue;
+ 
+         auto rect = element->ensureLargestContentfulPaintData().accumulatedTextRect;
+-        if (canCompareWithLargestPaintArea(*element) && rect.area() <= m_largestPaintArea)
++        if (canCompareWithLargestPaintArea(*element) && visualAreaForLCP(rect) <= m_largestPaintArea)
+             continue;
+ 
+         auto intersectionRect = computeViewportIntersectionRect(*element, rect);
+@@ -380,7 +516,7 @@ void LargestContentfulPaintData::didPaintImage(Element& element, CachedImage* im
+     if (localRect.isEmpty())
+         return;
+ 
+-    if (canCompareWithLargestPaintArea(element) && localRect.area() <= m_largestPaintArea)
++    if (canCompareWithLargestPaintArea(element) && visualAreaForLCP(localRect) <= m_largestPaintArea)
+         return;
+ 
+     if (!isExposedForPaintTiming(element))
+@@ -395,6 +531,9 @@ void LargestContentfulPaintData::didPaintImage(Element& element, CachedImage* im
      m_pendingImageRecords.ensure(element, [] {
          return Vector<WeakPtr<CachedImage>> { };
      }).iterator->value.append(*image);
@@ -57229,7 +57342,16 @@ index e60a68e441eadba85e7b47ee83763f1ed1d2e484..542e1e646e73b035777de5d3b7868732
  
      scheduleRenderingUpdateIfNecessary(element);
  }
-@@ -437,6 +565,9 @@ void LargestContentfulPaintData::didPaintText(const RenderBlockFlow& formattingC
+@@ -425,7 +564,7 @@ void LargestContentfulPaintData::didPaintText(const RenderBlockFlow& formattingC
+     if (element->isInLargestContentfulPaintTextContentSet())
+         return;
+ 
+-    if (isOnlyTextBoxForElement && canCompareWithLargestPaintArea(*element) && localRect.area() <= m_largestPaintArea)
++    if (isOnlyTextBoxForElement && canCompareWithLargestPaintArea(*element) && visualAreaForLCP(localRect) <= m_largestPaintArea)
+         return;
+ 
+     if (!isExposedForPaintTiming(*element))
+@@ -437,6 +576,9 @@ void LargestContentfulPaintData::didPaintText(const RenderBlockFlow& formattingC
      element->ensureLargestContentfulPaintData().accumulatedTextRect.unite(localRect);
  
      m_paintedTextRecords.add(*element);
@@ -169297,7 +169419,7 @@ index a3d55b8e48d0e28a1bf5e01b04feb32019d3e985..44e98c4e9e32e759c07f5eadf4302b7d
      ScopeRuleSets& ruleSets() LIFETIME_BOUND { return m_ruleSets; }
      const ScopeRuleSets& ruleSets() const LIFETIME_BOUND { return m_ruleSets; }
 diff --git a/Source/WebCore/style/StyleScope.cpp b/Source/WebCore/style/StyleScope.cpp
-index 2c84b786645872b0c3eea750a60e08d585e6c385..69f9f929a010001ffa7b94577bc6c6de24d55a87 100644
+index 2c84b786645872b0c3eea750a60e08d585e6c385..fd472c784c3cdeb3f5038ac966e6087562817f2f 100644
 --- a/Source/WebCore/style/StyleScope.cpp
 +++ b/Source/WebCore/style/StyleScope.cpp
 @@ -70,9 +70,20 @@
@@ -169419,7 +169541,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..69f9f929a010001ffa7b94577bc6c6de
  
      updateResolver(activeCSSStyleSheets, styleSheetChange.resolverUpdateType);
  
-@@ -620,14 +703,33 @@ void Scope::invalidateStyleAfterStyleSheetChange(const StyleSheetChange& styleSh
+@@ -620,14 +703,40 @@ void Scope::invalidateStyleAfterStyleSheetChange(const StyleSheetChange& styleSh
  
      // If we are already parsing the body and so may have significant amount of elements, put some effort into trying to avoid style recalcs.
      bool invalidateAll = !m_document->bodyOrFrameset() || m_document->hasNodesWithMissingStyle();
@@ -169442,6 +169564,13 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..69f9f929a010001ffa7b94577bc6c6de
      Invalidator invalidator(styleSheetChange.addedSheets, m_resolver->mediaQueryEvaluator());
      invalidator.invalidateStyle(*this);
 +#if USE(SUMMIT)
++    // The view transition pseudo-elements share the document element's
++    // style. The invalidator walks DOM elements and can miss a rule that
++    // only matches the transition tree.
++    if (!m_shadowRoot && m_document->hasViewTransitionPseudoElementTree()) {
++        if (RefPtr root = m_document->documentElement())
++            root->invalidateStyle();
++    }
 +    static bool verify = [] {
 +        const char* value = getenv("SUMMIT_STYLE_SHEET_INVALIDATION");
 +        return value && !strcmp(value, "verify");
@@ -169454,7 +169583,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..69f9f929a010001ffa7b94577bc6c6de
  }
  
  void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets, ResolverUpdateType updateType)
-@@ -643,6 +745,15 @@ void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets
+@@ -643,6 +752,15 @@ void Scope::updateResolver(std::span<const Ref<CSSStyleSheet>> activeStyleSheets
      SetForScope isUpdatingStyleResolver { m_isUpdatingStyleResolver, true };
      ScriptDisallowedScope::InMainThread scriptDisallowedScope;
  
@@ -169470,7 +169599,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..69f9f929a010001ffa7b94577bc6c6de
      if (updateType == ResolverUpdateType::Reset) {
          customPropertyRegistry().clearRegisteredFromStylesheets();
          counterStyleRegistry().clearAuthorCounterStyles();
-@@ -760,7 +871,7 @@ void Scope::scheduleUpdate(UpdateType update)
+@@ -760,7 +878,7 @@ void Scope::scheduleUpdate(UpdateType update)
  
  void Scope::didChangeActiveStyleSheetCandidates()
  {
@@ -169479,7 +169608,7 @@ index 2c84b786645872b0c3eea750a60e08d585e6c385..69f9f929a010001ffa7b94577bc6c6de
  }
  
  void Scope::didChangeStyleSheetContents()
-@@ -768,6 +879,24 @@ void Scope::didChangeStyleSheetContents()
+@@ -768,6 +886,24 @@ void Scope::didChangeStyleSheetContents()
      scheduleUpdate(UpdateType::ContentsOrInterpretation);
  }
  
@@ -324111,6 +324240,26 @@ index f29d8e9cf59553eddbbea1b763922d3f4ddfec89..9cf28bddcbb3ce802a2f722e20ff7fe7
  #if USE(ATK)
      viewClass->get_accessible = wpeViewGetAccessible;
  #endif
+diff --git a/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp b/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp
+index 74f6d4001fe0215c23af7163ea48d73cf8f4bcd9..aa0bef890501a88cdbe64687fda9a97d884486ac 100644
+--- a/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp
++++ b/Source/WebKit/WebProcess/Automation/WebAutomationSessionProxy.cpp
+@@ -949,6 +949,15 @@ void WebAutomationSessionProxy::ensureObserverForFrame(WebFrame& frame)
+ void WebAutomationSessionProxy::didClearWindowObjectForFrame(WebFrame& frame)
+ {
+     willDestroyGlobalObjectForFrame(frame.frameID());
++#if USE(SUMMIT)
++    // Create the driver helper while the new window still has its original
++    // built-ins. Page scripts can replace Set.prototype.add or Map.prototype.forEach
++    // before the first WebDriver command runs.
++    RefPtr page = frame.page();
++    RefPtr coreFrame = frame.coreLocalFrame();
++    if (page && page->isControlledByAutomation() && coreFrame && coreFrame->page() && ScriptDisallowedScope::InMainThread::isScriptAllowed())
++        scriptObjectForFrame(frame);
++#endif
+ }
+ 
+ #if ENABLE(WEBDRIVER_BIDI)
 diff --git a/Source/WebKit/WebProcess/Cookies/haiku/WebCookieManagerHaiku.cpp b/Source/WebKit/WebProcess/Cookies/haiku/WebCookieManagerHaiku.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..a416ba9f74355c9c3c43af38b518bf6d8f1db9d1
