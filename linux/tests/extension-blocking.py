@@ -171,15 +171,31 @@ def check(binary, home, server):
              for i in range(1, 60001)]
     bad = install(catalog, "badlist", rules + [rules[0]])
     log = home / "refused.log"
-    with log.open("w") as output:
-        process = start([bad], 1, stderr=output)
-        try:
-            wait(process, lambda: "blocking rules not in force: invalid" in log.read_text(), "the refusal")
-        finally:
-            process.terminate()
-            process.wait(timeout=30)
-    if "blocking rules work" in log.read_text():
-        raise RuntimeError("Summit reported that the refused rules work")
+
+    def expect_refusal(reason):
+        with log.open("w") as output:
+            process = start([bad], 1, stderr=output)
+            try:
+                wait(process, lambda: f"blocking rules not in force: {reason}" in log.read_text(), "the refusal")
+                wait(process, lambda: list(extensions.rglob("*.refused")), "a saved refusal")
+            finally:
+                process.terminate()
+                process.wait(timeout=30)
+        if "blocking rules work" in log.read_text():
+            raise RuntimeError("Summit reported that the refused rules work")
+
+    expect_refusal("invalid")
+    # Mark the cached refusal with another valid reason. Seeing it on
+    # restart proves that the engine skipped translation, without timing it.
+    note, = extensions.rglob("*.refused")
+    saved = json.loads(note.read_text())
+    saved["reason"] = "too-large"
+    note.write_text(json.dumps(saved))
+    expect_refusal("too-large")
+    # A new engine must try again and rediscover the duplicate ID.
+    saved["version"] = "previous-engine"
+    note.write_text(json.dumps(saved))
+    expect_refusal("invalid")
 
 
 if __name__ == "__main__":

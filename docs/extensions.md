@@ -653,9 +653,10 @@ its two-second wait, with an overall limit of ten seconds.
 
 The Linux test `linux/tests/extension-blocking.py` turns a blocker back on
 while 600 tabs are being restored. It also checks all 903 tabs after a
-three-window restore and after quitting during it. A local server checks which requests
-arrive on the first page and on a site with an exception. The test also
-checks the log when Summit refuses a list with a duplicate rule ID.
+three-window restore and after quitting during it. A local server checks
+which requests arrive on the first page and on a site with an exception.
+The test checks that a duplicate rule ID is reported, that the next start
+reuses the saved refusal and that a change of engine invalidates it.
 
 After an update, the previous list can stay in force until its replacement
 is ready if the person's choices still match. Cleanup preserves a list
