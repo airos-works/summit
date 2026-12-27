@@ -40,6 +40,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         with open(sys.argv[1] + '/asked', 'a') as asked: asked.write(self.headers.get('Host', '') + self.path + '\n')
         body = b'<!DOCTYPE html><title>Came back</title><p>The tab came back.'
+        if self.path.endswith('-tweak'):
+            body = b"""<!DOCTYPE html><title>Page Tweaks</title><script>
+const timer = setInterval(() => {
+    if (document.documentElement.dataset.summit !== 'ok') return;
+    clearInterval(timer);
+    fetch(location.pathname + '-result?' + typeof globalThis.fromSummit);
+}, 25);
+</script>"""
         if self.path.endswith('-extension'):
             port = self.server.server_port
             body = ''.join(f'<iframe src="{site}/frame"></iframe>' for site in ('', f'http://another-site.localhost:{port}', f'http://no-permission.localhost:{port}'))
@@ -144,6 +152,12 @@ def wait(done, seconds):
 soft, hard = [line for line in open(f'/proc/{pid}/limits') if line.startswith('Max open files')][0].split()[3:5]
 if soft != 'unlimited' and int(soft) < (8192 if hard == 'unlimited' else min(8192, int(hard))): sys.exit(f'only {soft} open files of {hard}')
 first = tabs()
+# The isolated script can change the document without exposing its globals.
+call('open_tab', url=f'{site}/{shell}-tweak')
+script = lambda: [line.strip().split('-result?')[1] for line in open(work + '/asked') if f'/{shell}-tweak-result?' in line]
+if not wait(script, 30) or script() != ['undefined']:
+    sys.exit(f'approved site script did not run in isolation: {script()}')
+print('an approved site script changed the DOM in an isolated world')
 if os.environ.get('SUMMIT_START_TEST_RECORDS'):
     call('open_tab', url=f'{site}/{shell}-record')
     told = lambda: [line.strip().split('-recorded?')[1] for line in open(work + '/asked') if f'/{shell}-recorded?' in line]
@@ -281,7 +295,10 @@ for shell in gnome kde; do
     mkdir -p "$XDG_CONFIG_HOME/summit" "$XDG_RUNTIME_DIR"
     chmod 700 "$XDG_RUNTIME_DIR"
     cat > "$XDG_CONFIG_HOME/summit/profile.json" <<J
-{"version": 1, "bookmarks": [], "history": [], "tabs": [], "mcp": {"enabled": true, "port": 7791, "network": false, "askClients": false, "token": "start-test"}, "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
+{"version": 1, "bookmarks": [], "history": [], "tabs": [],
+ "pageTweaks": {"$HOST": {"script": "if (location.pathname === '/$shell-tweak') { globalThis.fromSummit = 1; document.documentElement.dataset.summit = 'ok'; }"}},
+ "localPageScripts": {"$HOST": false},
+ "mcp": {"enabled": true, "port": 7791, "network": false, "askClients": false, "token": "start-test"}, "windows": [{"selected": 0, "tabs": [{"title": "Came back", "url": "http://$HOST:$PORT/$shell"}]}]}
 J
     python3 -I "$WORK/extension.py" "$XDG_DATA_HOME/summit/extensions/catalog" $shell $HOST "$PORT"
     program="$SUMMIT_APP_BUILD/summit-$shell"
