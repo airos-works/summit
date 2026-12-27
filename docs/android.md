@@ -2667,6 +2667,15 @@ Measured on 30 November 2026:
   frame budget. The compositor still submits the paint and flushes the
   native fence for the consumer. Frame completion and buffer release still
   cross processes to pace the animation and protect buffers in use.
+  After a second of compositor animation confined to the same rectangle
+  covering at most 1/64 of the view, Summit schedules at most 30 frames
+  per second. The animation clock keeps running. A scroll or page update
+  wakes the compositor immediately. Check with `#large` and `#moving` on
+  the same fixture. Both should keep the normal refresh rate.
+  On a POCO C95 Pro at 60 Hz the small pulse went from 569 to 345 ms of
+  CPU time per second and from 1,384 to 710 voluntary context switches
+  per second across Summit's processes (medians of five six-second
+  intervals, omitting the first interval after each install).
   A frame's "shown" message now goes to the web process from
   SurfaceFlinger's callback thread (the sender each frame's buffer carries,
   `summit-frame-done`), not after a hop to the UI main loop: 1 ms after the

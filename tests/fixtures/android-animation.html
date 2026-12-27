@@ -3,7 +3,11 @@
 <title>Compositor wakeups</title>
 <style>
 @keyframes pulse { to { opacity: 0.2 } }
+@keyframes move { from { transform: translateX(-25vw) } to { transform: translateX(25vw) } }
 div { margin: 30vh auto; background: blue; width: 44px; height: 44px; border-radius: 50%; }
-div:target { animation: pulse 1s infinite alternate }
+div:target, #large:target ~ div { animation: pulse 1s infinite alternate }
+#large:target ~ div { width: 40vw; height: 40vw }
+#moving:target ~ div { animation: move 1s linear infinite alternate }
 </style>
+<span id="large"></span><span id="moving"></span>
 <div id="animate"></div>
