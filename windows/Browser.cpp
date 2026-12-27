@@ -337,6 +337,7 @@ Application::Application()
         WKPreferencesSetAcceleratedDrawingEnabled(preferences.get(), false);
         WKPreferencesSetExperimentalFeatureForKey(preferences.get(), false, wkString(L"UseGPUProcessForDOMRenderingEnabled").get());
     }
+    startLocalNetwork(); // before the private windows' copy is made
     applyPreferences();
     if (startup.entry) startup.context = startup.now();
     startIcons(path.parent_path() / L"Icons");

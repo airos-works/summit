@@ -1032,6 +1032,8 @@ From the privacy audit of 5 December 2026 (#406).
   headers, and the console names the missing `host_permissions`. A grant taken
   back holds from the next request on. Content scripts have their page's rules.
   Test: `tests/fixtures/local-network-extension`.
+- **Windows** (#909) follows the same rule for the local network. The app keeps
+  the answers, as on Android and Linux.
 - **Service workers and shared workers** are judged as their own context,
   for their loads (#551) and their WebSockets (#555): the network process
   checks that the worker runs in the process that sent the load or opened the

@@ -848,6 +848,18 @@ sites that were not allowed before.
   Windows Settings belong to `HKCU\Software\Classes\AppUserModelId\airOS.Summit`, which Summit writes with the first
   notification and Setup takes away. Private and Tor windows show none and do not ask.
 
+### The local network and this computer (#909)
+
+A page of a public site that connects to a device on the local network, or to a program on this computer, waits until
+you answer. Nothing is sent before that: the engine looks at the address the connection really reached and stops there
+(`engine/windows/local-network.patch`). This covers loads, frames, redirects, page downloads, service workers and WebSockets, with the
+rules of [link and network privacy](link-and-network-privacy.md). A page on the local network keeps its own files.
+
+`windows/LocalNetwork.cpp` asks, once its tab is looked at. A remembered answer is under **Sites → Site permissions**
+as **Local network devices** or **Programs on this computer**, and taking it back there counts from the next connection
+on. See [the loopback test](../tests/windows/local-network.py). An answer that is not remembered lasts until the tab is closed, in a private window until the window is closed.
+Closing the question refuses until the next page. Tor windows refuse without a question.
+
 ## Clear when Summit quits
 
 Under **History and data**, **When Summit quits, clear** has History, Downloads list, The cache, and

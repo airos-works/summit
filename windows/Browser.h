@@ -1120,6 +1120,8 @@ struct Application {
     void runSetup(Window&);
     void showBookmarksBar(bool);
     void bookmarksChanged(); // by a person, an import or Sync
+    // Pages that ask to reach the local network or this computer (LocalNetwork.cpp).
+    void startLocalNetwork();
     // Notifications for websites (#942).
     void startWebNotifications();
     void syncNotificationSites();
