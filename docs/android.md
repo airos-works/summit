@@ -693,6 +693,28 @@ profile format matches the compiler's.
   [Energy Saver](energy-saver.md).
 - **Resource use**: see *Tabs and memory* below.
 
+### Spaces and pins
+
+Open the tab screen and choose a space above the cards. **+** creates one.
+Use **Space options** to rename or delete it, create a folder or import an
+Arc sidebar. Deleting a space keeps its tabs in the first remaining space.
+Private and Tor tabs stay separate.
+
+Choose **Pin tab** or **Add to favorites** in a tab's menu. Favourites appear
+in every space. Open a folder to see its contents, or use the menu beside a
+pin to rename it or move it to a space or folder. Closing its tab keeps the
+pin. A pin that requires a container unavailable on the phone stays closed.
+
+**Preferences and site settings** in Sync includes the spaces, web pins,
+folders and favourites. Open tabs and their browsing sessions stay on the
+phone unless you separately share open tabs. **Import from Arc** takes
+`StorableSidebar.json` from the system file picker, previews it and lists
+what was skipped. Undo keeps tabs you have already used.
+
+For a UI and session check, open the tab screen on a disposable Android
+emulator with a debug build. Run `tools/android/test-spaces.py` with
+`ANDROID_SERIAL` set to that emulator. The check uses the active profile.
+
 ### Privacy and security (December 2026 audit)
 
 - **Links from other apps** (#478): `VIEW`, `SEND` and `WEB_SEARCH` intents

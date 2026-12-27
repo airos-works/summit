@@ -97,6 +97,7 @@ fun TabSwitcher(browser: Browser, columns: Int, cardAspect: Float = 0.8f, onDone
       }
       SwitcherMenu(browser, private)
     }
+    if (!private && group == null) SpaceBar(browser, onDone)
     if (private && browser.privateLocked && tabs.isNotEmpty()) {
       Box(Modifier.weight(1f).fillMaxWidth()) { PrivateLock(browser) }
     } else if (tabs.isEmpty() && private) {
@@ -373,6 +374,12 @@ internal fun TabMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpe
 /** A tab's pin choices (TabMenuItems). */
 @Composable
 internal fun PinMenuItems(browser: Browser, tab: Tab, dismiss: () -> Unit, onOpen: () -> Unit) {
+  if (tab.recorded && tab.app == null && !tab.pinned) {
+    DropdownMenuItem(text = { Text("Add to favorites") }, onClick = {
+      dismiss()
+      browser.spaces.pin(tab, true)
+    })
+  }
   DropdownMenuItem(text = { Text(if (tab.pinned) "Unpin tab" else "Pin tab") }, onClick = {
     dismiss()
     browser.setPinned(tab, !tab.pinned)

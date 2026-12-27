@@ -99,6 +99,12 @@ object SummitCore {
   @JvmStatic external fun readingList(): String
   @JvmStatic external fun addToReadingList(url: String, title: String)
   @JvmStatic external fun session(): String
+  @JvmStatic external fun sidebar(): String
+  @JvmStatic external fun editSidebar(request: ByteArray): String
+  @JvmStatic external fun sidebarLocation(): String
+  @JvmStatic external fun importSidebar(path: String, shown: String, previewId: Long): String
+  @JvmStatic external fun discardSidebar(previewId: Long)
+  @JvmStatic external fun undoSidebar()
   @JvmStatic external fun setSession(session: String)
   @JvmStatic external fun webRTCPolicy(privateTab: Boolean): Int
   @JvmStatic external fun extensionPrivacy(regular: String, incognito: String): String

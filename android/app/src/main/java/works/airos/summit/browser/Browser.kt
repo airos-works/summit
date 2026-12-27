@@ -129,8 +129,9 @@ class Browser private constructor(private val appContext: Context) {
   }
 
   val tabs = mutableStateListOf<Tab>()
+  val spaces = Spaces(this)
   /** The tabs of Summit's own window: not those of the apps from the Home screen (#951). */
-  val windowTabs: List<Tab> get() = tabs.filter { it.app == null }
+  val windowTabs: List<Tab> get() = tabs.filter { it.app == null && spaces.visible(it) }
   var selected by mutableStateOf<Tab?>(null)
     private set
   // The source stays selected (and protected from memory trimming). The
@@ -599,6 +600,7 @@ class Browser private constructor(private val appContext: Context) {
       if (state and 2 != 0) bookmarksVersion++
       if (state and 1 != 0) {
         syncedSettings++
+        spaces.refresh()
         siteSound.changed()
         pictureInPicture.changed()
         darkPages.changed()
@@ -670,7 +672,7 @@ class Browser private constructor(private val appContext: Context) {
    * their place, or they would be gone from the session (#978); alone, or the home page, when there are none.
    */
   fun restoreSession(openHome: Boolean = true) {
-    if (windowTabs.isNotEmpty() || awaitingStartupPage) return
+    if (tabs.any { it.app == null } || awaitingStartupPage) return
     restoreSavedTabs()
     sessionRestored = true
     if (!openHome) return
@@ -693,6 +695,7 @@ class Browser private constructor(private val appContext: Context) {
 
   private fun restoreSavedTabs() {
     val session = JSONObject(SummitCore.session())
+    spaces.refresh(session.optString("space"))
     if (session.optBoolean("restore", true)) {
       val list = session.optJSONArray("tabs") ?: JSONArray()
       val saved = session.optJSONArray("groups") ?: JSONArray()
@@ -708,6 +711,8 @@ class Browser private constructor(private val appContext: Context) {
         if (i == session.optInt("selected")) selectedIndex = tabs.size
         tabs += Tab(nextId++, false, t.optString("url"), t.optString("title"), container = container).also {
           it.lastCommittedUrl = it.url
+          it.space = t.optString("space")
+          it.pinId = t.optString("pinId")
           it.pinned = t.optBoolean("pinned")
           it.pinTarget = t.optString("pinTarget")
           it.takeLabel(t)
@@ -716,8 +721,10 @@ class Browser private constructor(private val appContext: Context) {
           if (!it.pinned) it.group = restored.getOrNull(t.optInt("group") - 1)
         }
       }
+      val chosen = tabs.getOrNull(selectedIndex)
       groups.arrange()
-      tabs.getOrNull(selectedIndex)?.let { select(it) }
+      spaces.refresh()
+      chosen?.let { select(it) }
       // Once the first page is on its way.
       handler.postDelayed({ archive.run() }, 5000)
     }
@@ -752,7 +759,7 @@ class Browser private constructor(private val appContext: Context) {
     val normal = tabs.filter {
       it.app == null && !it.private && !offTheRecord.asking(it) && (!it.awaitingResponse || it.lastCommittedUrl.isNotEmpty() || !syncForeground)
     }
-    val session = JSONObject()
+    val session = JSONObject().put("space", spaces.active)
     val grouped = normal.mapNotNull { it.group }.distinct()
     session.put("groups", JSONArray(grouped.map {
       JSONObject().put("title", it.title).put("color", it.color).put("collapsed", it.collapsed)
@@ -765,6 +772,7 @@ class Browser private constructor(private val appContext: Context) {
           .put("lastUsed", tab.lastUsed)
           .put("state", Tab.textOf(tab.sessionState()))
           .put("container", tab.container?.id ?: 0)
+          .put("space", tab.space).put("pinId", tab.pinId)
           .put("pinned", tab.pinned).put("pinTarget", if (tab.awaitingResponse && tab.pinTarget == tab.url) url else tab.pinTarget))
       }
     })
@@ -796,6 +804,8 @@ class Browser private constructor(private val appContext: Context) {
     val session = visit ?: source?.takeIf { OffTheRecordNative.visitSite(url) == it.site }
     val unrecorded = tor || session != null || (private && source == null)
     val tab = Tab(nextId++, unrecorded, url, tor = tor, visit = session, container = container)
+    if (tab.recorded && app == null)
+      tab.space = after?.takeIf { it.recorded && !it.pinned }?.space ?: spaces.active
     tab.openerCommand = openerCommand
     tab.extensionWindow = extensionWindow
     tab.app = app
@@ -947,7 +957,7 @@ class Browser private constructor(private val appContext: Context) {
 
   fun peers(tab: Tab): List<Tab> {
     if (tab.private && privateLocked) return emptyList()
-    return tabs.filter { it.private == tab.private && it.tor == tab.tor && it.extensionWindow == tab.extensionWindow }
+    return tabs.filter { spaces.visible(it) && it.private == tab.private && it.tor == tab.tor && it.extensionWindow == tab.extensionWindow }
   }
 
   private fun markActive(tab: Tab, highlighted: Set<Tab>) {
@@ -989,6 +999,7 @@ class Browser private constructor(private val appContext: Context) {
       extensions.contextMenuClosed()
     }
     if (next == tab.id) {
+      tab.space = source.space
       tab.group = source.group
       tabs.add((tabs.indexOf(source) + 1).coerceAtLeast(tabs.count { it.pinned }), tab)
       select(tab)
@@ -1009,6 +1020,7 @@ class Browser private constructor(private val appContext: Context) {
     if (!focusWindow && selected?.let { it.private != tab.private || it.extensionWindow != tab.extensionWindow } == true) return
     host?.takeIf { hostApp != tab.app }?.let { return bringForward(tab, it) }
     preview?.let { finishPreview(it, restore = false) }
+    spaces.follow(tab)
     showToolbars()
     val previous = selected
     if (previous !== tab) {
@@ -1154,9 +1166,10 @@ class Browser private constructor(private val appContext: Context) {
   /** The pin or the group that a closed tab had (#818); a group with the same name and color that is open is the same. */
   internal fun takePlace(tab: Tab, kept: JSONObject?) {
     if (kept == null) return
+    kept.optString("space").takeIf { id -> spaces.list.any { it.id == id } }?.let { tab.space = it }
+    if (tab === selected) spaces.follow(tab)
     if (kept.optBoolean("pinned")) {
-      setPinned(tab, true)
-      kept.optString("pinTarget").ifEmpty { null }?.let { tab.pinTarget = it }
+      spaces.restorePin(tab, kept)
       return
     }
     val group = kept.optJSONObject("group") ?: return
@@ -1209,7 +1222,7 @@ class Browser private constructor(private val appContext: Context) {
     else for ((tab, index) in recorded) extensions.tabClosed(tab, index)
     var replacement: Tab? = null
     if (visible != null && visible in closing) {
-      val next = successorAfterClose(before, closing, visible, true, clearHighlightsOnActiveClose)
+      val next = successorAfterClose(before.filter(spaces::visible), closing, visible, true, clearHighlightsOnActiveClose)
       if (next != null) select(next, highlighted)
       else if (visible.app == null) replacement = newTab(homeUrl())
       else host?.takeIf { hostApp == visible.app }?.finishAndRemoveTask()
@@ -1518,9 +1531,21 @@ class Browser private constructor(private val appContext: Context) {
 
   /** Pins or unpins a tab (tabs.update({pinned})): pinned tabs come first, in the order they were pinned, as in Chrome. */
   fun setPinned(tab: Tab, pinned: Boolean) {
+    if (tab.pinned == pinned || tab !in tabs) return
+    if (tab.recorded && tab.app == null) {
+      if (pinned) return spaces.pin(tab, false)
+      if (tab.pinId.isNotEmpty()) return spaces.change("deletePin", tab.pinId)
+    }
+    attachPin(tab, pinned, "")
+  }
+
+  internal fun attachPin(tab: Tab, pinned: Boolean, id: String) {
     if (tab.pinned == pinned || !tabs.remove(tab)) return
+    tab.pinId = id
+    tab.pinTitle = spaces.pins[id]?.name.orEmpty()
     tab.pinned = pinned
-    tab.pinTarget = if (pinned) SummitCore.webActionURL(tab.url) else ""
+    if (!pinned) tab.space = spaces.active
+    tab.pinTarget = if (pinned) spaces.pins[id]?.url ?: SummitCore.webActionURL(tab.url) else ""
     tab.group = null
     val pinnedCount = tabs.count { it.pinned }
     tabs.add(pinnedCount.coerceAtMost(tabs.size), tab)

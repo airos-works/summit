@@ -34,6 +34,7 @@
 #include "core/Commands.h"
 #include "core/MemorySaver.h"
 #include "core/Profile.h"
+#include "core/SidebarImport.h"
 #include "core/ReaderScripts.h"
 #include "core/LinkPrivacy.h"
 #include "core/ExtensionPrivacy.h"
@@ -75,6 +76,21 @@ namespace {
 std::filesystem::path gProfilePath;
 bool gOpen = false;
 bool gWritable = true;
+summit::importing::StoredSidebar gImported;
+std::optional<summit::importing::Sidebar> gPreview;
+jlong gPreviewId = 0;
+std::string ContainerName(uint32_t number)
+{
+    constexpr const char* names[] = {"", "Personal", "Work", "Banking", "Shopping"};
+    return number < std::size(names) ? names[number] : "";
+}
+
+uint32_t ContainerNumber(const std::string& name)
+{
+    for (unsigned i = 1; i <= 4; ++i)
+        if (ContainerName(i) == name) return i;
+    return 0;
+}
 
 std::string ToString(JNIEnv* env, jstring value)
 {
@@ -282,6 +298,9 @@ SUMMIT_JNI(jstring, open)(JNIEnv* env, jclass, jstring directory, jstring helper
     summit::ProfileLoad load = summit::Profile::LoadOrRestore(gProfilePath);
     gProfile = std::move(load.profile);
     gWritable = load.writable;
+    gPreview.reset();
+    gImported = {};
+    summit::LoadPins(gProfile, ContainerName);
     summit::android::OpenAppNetwork();
     summit::android::OpenSync(env, gProfilePath, ToString(env, helper), gWritable && load.error.empty());
     gOpen = true;
@@ -337,6 +356,8 @@ static std::vector<summit::PageRecord> ClosedTabs(const std::string& text)
         summit::ClosedPlace place;
         place.pinned = tab.value("pinned", false);
         place.pinTarget = tab.value("pinTarget", "");
+        place.space = tab.value("space", "");
+        place.pinTitle = tab.value("pinTitle", "");
         if (const auto group = tab.find("group"); group != tab.end() && group->is_object())
             place.groups.push_back({ group->value("title", ""), group->value("color", "") });
         place.container = tab.value("container", 0u);
@@ -406,6 +427,8 @@ SUMMIT_JNI(jstring, takeClosedSession)(JNIEnv* env, jclass, jstring id)
         const auto& place = *tab.closedPlace;
         item["pinned"] = place.pinned;
         item["pinTarget"] = place.pinTarget;
+        item["space"] = place.space;
+        item["pinTitle"] = place.pinTitle;
         item["container"] = place.container;
         // A desktop's groups can be within each other; here a tab is in its own.
         if (!place.groups.empty())
@@ -802,6 +825,120 @@ SUMMIT_JNI(void, addToReadingList)(JNIEnv* env, jclass, jstring url, jstring tit
     if (gOpen && gWritable) gProfileWriter.Schedule(gProfile, gProfilePath);
 }
 
+// Never expose a WebView or load a page while reading profile pins. A pin
+// gets a tab only when opened, and keeps its original container by name.
+SUMMIT_JNI(jstring, sidebar)(JNIEnv* env, jclass)
+{
+    json spaces = json::array(), pins = json::array();
+    {
+        std::lock_guard lock(gLock);
+        const auto ordered = summit::OrderedSpaces(gProfile.spaces, gProfile.spaceContainers);
+        for (const auto& entry : ordered)
+            spaces.push_back({{"id", entry.id}, {"name", entry.space.name}, {"icon", entry.space.icon}, {"color", entry.space.color}});
+        for (const auto& row : summit::PlacePins(gProfile.pins, ordered)) {
+            const auto& pin = row.pin;
+            pins.push_back({{"id", row.id}, {"space", row.space}, {"folder", pin.folder}, {"parent", row.parent},
+                {"title", summit::PinLabel(pin)}, {"name", pin.title}, {"url", pin.url}, {"container", pin.container}});
+        }
+    }
+    return ToJava(env, json{{"spaces", spaces}, {"pins", pins}}.dump(-1, ' ', true, json::error_handler_t::replace));
+}
+
+// The return value is the affected id, empty if the change was refused.
+SUMMIT_JNI(jstring, editSidebar)(JNIEnv* env, jclass, jbyteArray request)
+{
+    std::string bytes(env->GetArrayLength(request), '\0');
+    env->GetByteArrayRegion(request, 0, bytes.size(), reinterpret_cast<jbyte*>(bytes.data()));
+    const auto edit = json::parse(bytes, nullptr, false);
+    if (!edit.is_object()) return ToJava(env, "");
+    const auto action = edit.value("action", "");
+    auto id = edit.value("id", "");
+    const auto name = edit.value("name", "");
+    const auto space = edit.value("space", "");
+    const auto parent = edit.value("parent", "");
+    std::lock_guard lock(gLock);
+    if (!gWritable || !gOpen) return ToJava(env, "");
+    auto& spaces = gProfile.spaces;
+    auto& pins = gProfile.pins;
+    const auto ordered = summit::OrderedSpaces(spaces, gProfile.spaceContainers);
+    if (action == "newSpace")
+        return ToJava(env, summit::AddSpace(spaces, name, "", ""));
+    if (action == "renameSpace") {
+        if (spaces.empty() && id.empty()) {
+            id = summit::kDefaultSpaceID;
+            spaces.emplace(id, summit::Space{summit::kDefaultSpaceName, "", "", 0});
+        }
+        return ToJava(env, summit::RenameSpace(spaces, id, name) ? id : "");
+    }
+    if (action == "deleteSpace")
+        return ToJava(env, summit::RemoveSpace(spaces, gProfile.spaceContainers, id) ? id : "");
+    if (action == "pin" || action == "folder") {
+        summit::Pin pin;
+        pin.space = space;
+        pin.parent = parent;
+        pin.title = name;
+        pin.folder = action == "folder";
+        pin.url = edit.value("url", "");
+        pin.pageTitle = edit.value("title", "");
+        pin.container = ContainerName(edit.value("container", 0u));
+        return ToJava(env, summit::AddPin(pins, ordered, std::move(pin)));
+    }
+    const auto found = pins.find(id);
+    if (found == pins.end()) return ToJava(env, "");
+    if (action == "renamePin")
+        found->second.title = summit::CleanTabName(name);
+    else if (action == "deletePin") {
+        if (found->second.folder) summit::UngroupPin(pins, ordered, id);
+        else summit::RemovePin(pins, ordered, id);
+    } else if (action != "movePin" || !summit::MovePin(pins, ordered, id, space, parent))
+        return ToJava(env, "");
+    return ToJava(env, id);
+}
+
+SUMMIT_JNI(jstring, sidebarLocation)(JNIEnv* env, jclass)
+{
+    using namespace summit::importing;
+    return ToJava(env, std::string(kSidebarPlaceOnMac) + "\n\n" + kSidebarPlaceOnWindows);
+}
+
+// The picker supplies a bounded copy in the app's cache. Read and parse
+// outside gLock. Import and Undo run against the latest saved tab list.
+SUMMIT_JNI(jstring, importSidebar)(JNIEnv* env, jclass, jstring path, jstring shown, jlong previewId)
+{
+    using namespace summit::importing;
+    if (!previewId) {
+        auto sidebar = ReadSidebarFile(ToString(env, path));
+        std::lock_guard lock(gLock);
+        gPreview = std::move(sidebar);
+        if (!gPreview) return ToJava(env, "{}");
+        return ToJava(env, json{{"id", ++gPreviewId}, {"preview", ListSidebar(*gPreview, gProfile.spaces).Text()}}
+            .dump(-1, ' ', true, json::error_handler_t::replace));
+    }
+    std::lock_guard lock(gLock);
+    if (!gOpen || !gWritable || !gPreview || previewId != gPreviewId) return ToJava(env, "{}");
+    auto added = StoreSidebar(gProfile, *gPreview, TabsOpenIn(gProfile), ToString(env, shown));
+    gPreview.reset();
+    json tabs = json::array();
+    for (const auto& tab : added.tabs)
+        tabs.push_back({{"url", tab.url}, {"title", tab.title}, {"space", tab.space}});
+    json result = {{"summary", added.Summary()}, {"notes", added.notes}, {"tabs", std::move(tabs)}};
+    if (!added.Summary().empty()) gImported = std::move(added);
+    return ToJava(env, result.dump(-1, ' ', true, json::error_handler_t::replace));
+}
+
+SUMMIT_JNI(void, discardSidebar)(JNIEnv*, jclass, jlong previewId)
+{
+    std::lock_guard lock(gLock);
+    if (previewId == gPreviewId) gPreview.reset();
+}
+
+SUMMIT_JNI(void, undoSidebar)(JNIEnv*, jclass)
+{
+    std::lock_guard lock(gLock);
+    if (gOpen && gWritable) summit::importing::UndoSidebar(gProfile, gImported);
+    gImported = {};
+}
+
 // The first window's tabs: {"tabs": [{"url", "title", "name", "icon", "state": the back/forward list as base64, ...}],
 // "selected": n}.
 SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
@@ -817,6 +954,8 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
             auto page = PageJson(window.tabs[i]);
             page["pinned"] = i < window.pinned;
             page["pinTarget"] = window.PinTarget(i);
+            if (i < window.pinIDs.size()) page["pinId"] = window.pinIDs[i];
+            if (i < window.tabSpaces.size()) page["space"] = window.tabSpaces[i];
             if (i < window.containers.size()) page["container"] = window.containers[i];
             // The name and icon the person gave it (#712).
             page["name"] = window.tabs[i].tabName;
@@ -829,6 +968,7 @@ SUMMIT_JNI(jstring, session)(JNIEnv* env, jclass)
         selected = gProfile.windows.front().selected;
     }
     json result = {{"tabs", tabs}, {"groups", groups}, {"selected", selected}, {"restore", gProfile.restoreSession}};
+    if (!gProfile.windows.empty()) result["space"] = gProfile.windows.front().space;
     return ToJava(env, result.dump());
 }
 
@@ -857,18 +997,32 @@ SUMMIT_JNI(void, setSession)(JNIEnv* env, jclass, jstring sessionJson)
         if (tab.value("pinned", false) && window.pinned == window.tabs.size()) {
             ++window.pinned;
             window.pinTargets.push_back(summit::WebActionURL(tab.value("pinTarget", "")));
+            window.pinIDs.push_back(tab.value("pinId", ""));
         }
         window.tabs.push_back(std::move(page));
+        window.tabSpaces.push_back(tab.value("space", ""));
         window.containers.push_back(tab.value("container", 0u));
         window.lastUsed.push_back(tab.value("lastUsed", int64_t{}));
         window.tabGroups.push_back(std::min<size_t>(tab.value("group", 0u), window.groups.size()));
     }
+    window.space = session.value("space", "");
     window.selected = session.value("selected", 0u);
     if (window.selected >= window.tabs.size())
         window.selected = window.tabs.empty() ? 0 : window.tabs.size() - 1;
     gProfile.windows.clear();
-    if (!window.tabs.empty())
-        gProfile.windows.push_back(std::move(window));
+    if (window.tabs.empty()) return;
+    gProfile.windows.push_back(std::move(window));
+    // Older releases only see pins in the session. Do not give one of
+    // those releases a tab it would open outside its named container.
+    if (gProfile.pinsKept && !gProfile.pins.empty()) {
+        auto available = gProfile.pins;
+        std::erase_if(available, [](const auto& entry) {
+            const auto& name = entry.second.container;
+            return !name.empty() && !ContainerNumber(name);
+        });
+        summit::WindowsForSaving(gProfile.windows, available,
+            summit::OrderedSpaces(gProfile.spaces, gProfile.spaceContainers), ContainerNumber);
+    }
 }
 
 // Settings shared with air/OS's Preferences, as strings ("true"/"false" for

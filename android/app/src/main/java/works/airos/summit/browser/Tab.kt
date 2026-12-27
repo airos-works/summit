@@ -109,6 +109,9 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
   var storeOfferDismissed = ""
   var desktopSite by mutableStateOf(false)
   /** Pinned (tabs.update({pinned})): kept before the other tabs, as Chrome does. */
+  var space by mutableStateOf("")
+  var pinTitle by mutableStateOf("")
+  var pinId by mutableStateOf("")
   var pinned by mutableStateOf(false)
   var pinTarget by mutableStateOf("")
   /** The group the tab is in (#741); its tabs are next to each other. Pinned tabs are in none. */
@@ -225,7 +228,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
 
   /** As kept with closed tabs. */
   internal fun closedRecord() = org.json.JSONObject().put("url", url).put("title", title).put("name", name).put("icon", emblem)
-    .put("state", textOf(state)).put("pinned", pinned).put("pinTarget", pinTarget).put("container", container?.id ?: 0)
+    .put("space", space).put("pinTitle", pinTitle).put("state", textOf(state)).put("pinned", pinned).put("pinTarget", pinTarget).put("container", container?.id ?: 0)
     .put("group", group?.let { org.json.JSONObject().put("title", it.title).put("color", it.color) })
 
   /** The name and icon a session or a closed tab kept. */
@@ -248,7 +251,7 @@ class Tab(val id: Long, val private: Boolean, url: String, title: String = "", v
    * One that a page opened is not: that page can write into it.
    */
   val displayTitle: String
-    get() = name.ifEmpty { pageTitle }
+    get() = pinTitle.ifEmpty { name.ifEmpty { pageTitle } }
   val pageTitle: String
     get() = title.ifBlank { url.takeUnless { it.isBlank() || it == "about:blank" } ?: if (openerId != 0L) "about:blank" else if (tor) "Tor Tab" else "New Tab" }
 }

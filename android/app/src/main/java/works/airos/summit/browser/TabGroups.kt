@@ -44,7 +44,7 @@ class TabGroups(private val browser: Browser) {
   var choosing by mutableStateOf<Tab?>(null)
 
   /** Normal and private tabs have groups of their own. */
-  private fun kind(private: Boolean) = browser.tabs.filter { it.private == private }
+  private fun kind(private: Boolean) = browser.windowTabs.filter { it.private == private }
 
   fun all(private: Boolean): List<TabGroup> = kind(private).mapNotNull { it.group }.distinct()
   fun tabs(group: TabGroup): List<Tab> = browser.tabs.filter { it.group === group }
