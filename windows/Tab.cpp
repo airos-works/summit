@@ -26,6 +26,7 @@
 #include "core/UserAgent.h"
 #include "core/ContentBlockerService.h"
 #include "core/Zoom.h"
+#include <WebKit/WKArray.h>
 #include <WebKit/WKErrorRef.h>
 #include <WebKit/WKPageConfigurationRef.h>
 #include <WebKit/WKPagePrivate.h>
@@ -78,6 +79,27 @@ static Tab& from(const void* info)
     return *static_cast<Tab*>(const_cast<void*>(info));
 }
 
+// The page declined a file drop. The engine returns only paths from the
+// native drop, and only to the view that received it (#913, #1069).
+static void filesNotTaken(WKArrayRef paths, const void* info)
+{
+    auto& tab = from(info);
+    std::vector<fs::path> files;
+    for (size_t i = 0; i < WKArrayGetSize(paths); ++i)
+        files.emplace_back(string(static_cast<WKStringRef>(WKArrayGetItemAtIndex(paths, i))));
+    onMain([hwnd = tab.window.hwnd, files = std::move(files)] {
+        for (const auto& window : Application::shared->windows)
+            if (window->hwnd == hwnd && !window->closing)
+                return window->dropped({ -1, -1 }, files, {});
+    });
+}
+
+static void acceptFileDrops(WKViewRef view, Tab* tab)
+{
+    static const auto set = engineCall<void (*)(WKViewRef, decltype(&filesNotTaken), const void*)>("WKViewSetFilesNotTakenSummit");
+    if (set) set(view, tab ? filesNotTaken : nullptr, tab);
+}
+
 Tab::Tab(Window& owner, PageRecord data, int64_t number)
     : window(owner), id(number), record(std::move(data)), lastUsed(TabUseNow())
 {
@@ -112,6 +134,7 @@ void Tab::release()
     WKPageSetPageStateClient(page, nullptr);
     WKPageSetPageNavigationClient(page, nullptr);
     WKPageSetPageUIClient(page, nullptr);
+    acceptFileDrops(view.get(), nullptr);
     WKViewSetFullScreenCallback(view.get(), nullptr, nullptr);
     leaveShares(*this);
     WKViewSetIsInWindow(view.get(), false);
@@ -153,6 +176,7 @@ void Tab::create(WKPageConfigurationRef popup, const std::string& url)
 void Tab::connect()
 {
     if (window.app.sync && !apart()) window.app.sync->attach(*this);
+    acceptFileDrops(view.get(), this);
     WKViewSetFullScreenCallback(view.get(), [](bool enter, const void* info) {
         auto& tab = from(info);
         return tab.window.pageFullscreen(tab, enter);

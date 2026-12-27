@@ -249,9 +249,13 @@ the strip is `src/core/TabStrip`.
   commands of the address field, and can have keys. **Search with** the window's own search engine is in
   the menu of selected text. Typing "wheel" in the address field also finds the switch for the wheel zoom. Pop-up
   windows always open as tabs on Windows, so there is no switch for them (#740).
-* Files and links dropped on the window open in new tabs, in the strip where they are dropped. A `.crx` or `.xpi`
-  package starts the extension manager's install question (#734). Pages do not get files dropped on them yet: the
-  engine's Windows port has no drag and drop.
+* Drop a file on an upload area or file field to give it to the page. A file the page declines
+  opens in a new tab and leaves the current page in place (#913, #1069). On the tab strip, files and
+  links open where they are dropped. A `.crx` or `.xpi` package opens the extension manager's
+  installation question (#734).
+* Drag a card within a page, or drag text, links and images between a page and another program.
+  Escape cancels the drag. [drag.html](../tests/windows/drag.html) reports the events, transferred
+  text, custom data and the number of bytes it could read from a dropped file.
 * A page that asks for a folder (`webkitdirectory`) gets one from the dialog, after
   Summit said how many files it holds and which site gets them. Links are left out.
 * Ctrl+click or the middle button opens a link in a tab behind the current one, in the same group. A speaker shows
@@ -293,8 +297,8 @@ ended before its server answered has a row as well, with the reason. A click on 
 finished download opens it. Programs, scripts and other files that can run
 ask first, and so does every file from a Tor window. A finished row can be
 dragged to a folder, the desktop or another program, which gets a copy of the
-file (`windows/DragFile.cpp`, #1040); dropped on Summit's window it opens in a
-tab, as pages take no files by dragging yet (#913).
+file (`windows/DragFile.cpp`, #1040). Drop it on a file field to upload it or
+on the tab strip to open it.
 
 The list keeps the last 100 downloads in `downloads.json` in the profile.
 Private windows' downloads are never written there. They leave the list when
