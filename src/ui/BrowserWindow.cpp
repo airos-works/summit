@@ -9480,7 +9480,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
             break;
         case B_WEBKIT_JAVASCRIPT_RESULT:
 #if SUMMIT_MODERN_WEBKIT
-            if (McpIsolatedResult(*message)) break;
+            if (PDFPaperResult(*message) || McpIsolatedResult(*message)) break;
 #endif
             if (message->GetUInt64("identifier", 0) == kBookmarkletQuery) {
                 BMessenger view;
@@ -9548,6 +9548,7 @@ void BrowserWindow::MessageReceived(BMessage* message)
         case kPageSetup: PrintJob::ConfigurePage(); break;
         case kSaveAsPDF: SaveAsPDF(); break;
         case kSaveAsPDFChosen: SaveAsPDFChosen(*message); break;
+        case kPDFPaperTimeout: PDFPaperResult(*message); break;
         case kSavePage: SavePageAs(); break;
         case kSharePage: SharePage(); break;
         case kShareChosen: ShareChosen(*message); break;

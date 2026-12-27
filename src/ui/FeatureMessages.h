@@ -116,6 +116,7 @@ constexpr uint32 kTabTaken = 'ttkn';
 constexpr uint32 kPrint = 'prnt';
 constexpr uint32 kSaveAsPDF = 'spdf';
 constexpr uint32 kSaveAsPDFChosen = 'spdc';
+constexpr uint32 kPDFPaperTimeout = 'spdt';
 constexpr uint32 kPageSetup = 'pstp';
 // File › Save Page As… (#152): the panel's Format menu ("format", a
 // B_WEBKIT_PAGE_* value) and the file chosen ("tab"); the engine answers

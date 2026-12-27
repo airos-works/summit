@@ -33,6 +33,7 @@
 #include "PasswordStore.h"
 #include "PictureInPictureWindow.h"
 #include "PrintJob.h"
+#include "core/PrintPaper.h"
 #include "ProtocolHandlers.h"
 #include "SharedProfile.h"
 #include "WebApps.h"
@@ -1741,11 +1742,11 @@ void BrowserWindow::SaveAsPDFChosen(const BMessage& message)
     BPath path(&directory);
     if (path.InitCheck() != B_OK || path.Append(name) != B_OK) return;
     const uint64 request = ++fPrintRequest | (uint64(1) << 62);
-    fPDFTargets[request] = path.Path();
-    const auto paper = PrintJob::DefaultPaper();
+    fPDFTargets[request] = { path.Path(), tab->id, tab->loadGeneration, false };
 #if SUMMIT_MODERN_WEBKIT
     // An extension's tabs.saveAsPDF(): its page settings, and the answer once saved.
     if (fPDFCommand && message.GetBool("command", false)) {
+        const auto paper = PrintJob::DefaultPaper();
         fPDFCommandChosen = true;
         fPDFCommandRequest = request;
         fPDFCommandReplaces = BEntry(path.Path()).Exists();
@@ -1755,9 +1756,36 @@ void BrowserWindow::SaveAsPDFChosen(const BMessage& message)
         return;
     }
 #endif
+    fStatus->SetText("Saving as PDF…");
+    fPDFTargets.at(request).waitingForPaper = true;
+    BMessage timeout(kPDFPaperTimeout);
+    timeout.AddUInt64("identifier", request);
+#if SUMMIT_MODERN_WEBKIT
+    if (BMessageRunner::StartSending(BMessenger(this), &timeout, 1500000, 1) == B_OK) {
+        tab->view->EvaluateJavaScriptIsolated(printing::kPaperScript, BMessenger(this), request, tab->loadGeneration);
+        return;
+    }
+#endif
+    PDFPaperResult(timeout);
+}
+
+bool BrowserWindow::PDFPaperResult(const BMessage& message)
+{
+    const uint64 request = message.GetUInt64("identifier", 0);
+    auto target = fPDFTargets.find(request);
+    if (target == fPDFTargets.end() || !target->second.waitingForPaper) return false;
+    auto& file = target->second;
+    auto* tab = FindTabByID(file.tab);
+    if (!tab || tab->processExited || tab->loadGeneration != file.generation) {
+        fPDFTargets.erase(target);
+        fStatus->SetText("Page changed before it could be saved.");
+        return true;
+    }
+    file.waitingForPaper = false;
+    const auto paper = PrintJob::DefaultPaper(message.GetString("result", ""));
     tab->view->DrawPagesForPrinting(BMessenger(this), request, paper.Width(), paper.Height(), BRect(36, 36, 36, 36),
         1, 0, 100000, 0, false);
-    fStatus->SetText("Saving as PDF…");
+    return true;
 }
 
 void BrowserWindow::PrintPagesReceived(BMessage& message)
@@ -1765,7 +1793,7 @@ void BrowserWindow::PrintPagesReceived(BMessage& message)
     const uint64 request = message.GetUInt64("identifier", 0);
     auto target = fPDFTargets.find(request);
     if (target == fPDFTargets.end()) return;
-    const std::string path = target->second;
+    const std::string path = target->second.path;
     fPDFTargets.erase(target);
     // The answer to an extension's tabs.saveAsPDF().
     auto answer = [&](bool saved) {

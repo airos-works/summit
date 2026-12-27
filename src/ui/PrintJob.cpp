@@ -1,4 +1,5 @@
 #include "PrintJob.h"
+#include "core/PrintPaper.h"
 #include "FeatureMessages.h"
 #include <WebKit/WebKitView.h>
 #include <Alert.h>
@@ -102,13 +103,16 @@ void PrintJob::Start(int64 tab, const std::string& title, const std::string& url
     job->PostMessage(kBegin);
 }
 
-BSize PrintJob::DefaultPaper()
+BSize PrintJob::DefaultPaper(const char* hint)
 {
     std::lock_guard lock(sSettingsLock);
     BRect paper;
     if (sPageSettings && sPageSettings->FindRect("paper_rect", &paper) == B_OK && paper.IsValid())
         return BSize(paper.Width(), paper.Height());
-    return BSize(595, 842);
+    // An explicit Page Setup wins. Otherwise let the document suggest the sheet.
+    struct { double width, height; } sheet { 595, 842 };
+    printing::ApplySize(hint, sheet);
+    return BSize(sheet.width, sheet.height);
 }
 
 void PrintJob::ConfigurePage()

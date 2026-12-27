@@ -21,7 +21,7 @@ public:
     static void Start(int64 tab, const std::string& title, const std::string& url, BMessenger window,
         uint64 frameIdentifier, uint64 generation);
     // Paper for Save as PDF: the size the last print job used, else A4.
-    static BSize DefaultPaper();
+    static BSize DefaultPaper(const char* hint = "");
     // Page Setup… from the File menu (on a thread of its own).
     static void ConfigurePage();
     void MessageReceived(BMessage* message) override;

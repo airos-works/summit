@@ -2146,6 +2146,7 @@ private:
     void PrintPage(uint64 frameIdentifier = 0, uint64 expectedGeneration = 0);
     void SaveAsPDF();
     void SaveAsPDFChosen(const BMessage& message);
+    bool PDFPaperResult(const BMessage& message);
     void PrintPagesReceived(BMessage& message);
     // Save Page As… (#152): a web archive (MHTML), the page's source or its text.
     void SavePageAs();
@@ -2372,7 +2373,13 @@ private:
     AccessibilityAids fAids;
     // Save as PDF: the chosen file, waiting for the pages.
     std::unique_ptr<BFilePanel> fPDFPanel;
-    std::map<uint64, std::string> fPDFTargets;
+    struct PDFTarget {
+        std::string path;
+        int64 tab;
+        uint64 generation;
+        bool waitingForPaper;
+    };
+    std::map<uint64, PDFTarget> fPDFTargets;
     // Save Page As: the panel, the format its menu has chosen, and the files
     // waiting for the page's contents (by request), with their formats.
     std::unique_ptr<BFilePanel> fSavePagePanel;
