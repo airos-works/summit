@@ -189,6 +189,8 @@ public:
     summit::desktop::Window* windowIfOpen() const { return m_model; }
     summit::desktop::Window& window() const { return *m_model; }
 
+    void restoreTabs(const summit::WindowSession&);
+
     // WindowDelegate
     void tabInserted(summit::desktop::Tab&, size_t index) override;
     void tabRemoving(summit::desktop::Tab&) override;

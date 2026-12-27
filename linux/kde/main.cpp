@@ -100,14 +100,7 @@ bool openSessionWindows(const std::vector<summit::WindowSession>& session)
             continue;
         auto* window = new BrowserWindow(false);
         auto& model = window->window();
-        model.beginRestoring();
-        for (size_t i = 0; i < saved.tabs.size(); ++i) {
-            // In its container again (#528), unless that is gone.
-            auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
-                i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
-            // Pinned, with its page and name; its last use (#632, #633).
-            Browser::shared().restoreTab(tab, saved, i);
-        }
+        window->restoreTabs(saved);
         model.restoreSpaces(saved);
         model.restoreChrome(saved);
         model.restoreFrame(saved);

@@ -153,6 +153,11 @@ public:
     // Many tabs are being changed: Qt lays all of them out for each one, so
     // their looks wait until they are drawn (#1233).
     bool many = false;
+    void clearMeasurements()
+    {
+        for (auto& sizes : m_manySize)
+            sizes[0] = sizes[1] = QSize();
+    }
     std::function<void(int index)> pressed; // a drag may begin
     // The tab a click closes with the tabs across the top, 0 for none (#930).
     uint64_t closedByPointer = 0;
@@ -343,14 +348,19 @@ protected:
     }
     QSize minimumTabSizeHint(int index) const override
     {
+        // Qt shortens the title even if we already know the minimum.
+        if (many && !vertical() && m_held.empty()) {
+            const auto known = m_manySize[tabText(index).isEmpty()][1];
+            if (known.isValid())
+                return known;
+        }
         const QScopedValueRollback smallest(m_smallest, true); // it asks tabSizeHint
         return vertical() ? tabSizeHint(index) : QTabBar::minimumTabSizeHint(index);
     }
     void paintEvent(QPaintEvent* event) override
     {
         if (std::exchange(many, false)) {
-            for (auto& sizes : m_manySize)
-                sizes[0] = sizes[1] = QSize();
+            clearMeasurements();
             setIconSize(iconSize()); // lays them out
         }
         if (!m_frame.isNull()) {
@@ -4472,6 +4482,32 @@ void BrowserWindow::addCloseButton(int index, uint64_t id)
         }
     });
     m_tabBar->setTabButton(index, QTabBar::RightSide, close);
+}
+
+void BrowserWindow::restoreTabs(const summit::WindowSession& saved)
+{
+    // Qt positions every close button again for each tab inserted (#1289).
+    // Skip matching the strip's and the bar's style rules for each of those
+    // positions. Put them back before scrolling to the selected tab.
+    auto* strip = m_tabRow->parentWidget();
+    const auto stripStyle = strip->styleSheet();
+    const auto barStyle = m_tabBar->styleSheet();
+    strip->setStyleSheet({ });
+    m_tabBar->setStyleSheet({ });
+
+    auto& model = window();
+    model.beginRestoring();
+    for (size_t i = 0; i < saved.tabs.size(); ++i) {
+        // In its container again (#528), unless that is gone.
+        auto& tab = model.newTab(saved.tabs[i].url, false, nullptr, 0,
+            i < saved.containers.size() ? saved.containers[i] : 0, saved.tabs[i].title, saved.tabs[i].sessionState);
+        // Pinned, with its page and name; its last use (#632, #633).
+        Browser::shared().restoreTab(tab, saved, i);
+    }
+
+    m_tabBar->clearMeasurements();
+    strip->setStyleSheet(stripStyle);
+    m_tabBar->setStyleSheet(barStyle);
 }
 
 void BrowserWindow::tabInserted(Tab& tab, size_t index)
