@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Android decoder flush during a seek (#1281)</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  main { display: grid; grid-template-columns: repeat(3, 1fr); }
+  video { width: 100%; height: 18vh; }
+</style>
+<output>Starting ten players…</output>
+<main></main>
+<script>
+// Serve with a 16-second H.264 + AAC file named seek.mp4 (see docs/android.md).
+// Observe from outside the page too. A blocked main thread cannot fire a timeout.
+const statusLine = document.querySelector('output')
+const players = Array.from({length: 10}, () => {
+    const player = document.createElement('video')
+    player.muted = player.playsInline = true
+    player.src = 'seek.mp4'
+    document.querySelector('main').append(player)
+    return player
+})
+
+async function run() {
+    await Promise.all(players.map(player => player.play()))
+    for (let i = 0; i < 50; ++i) {
+        statusLine.textContent = 'Seeking ' + (i + 1) + ' of 50'
+        const player = players[i % players.length]
+        await new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => reject(Error('Seek ' + (i + 1) + ' timed out')), 15000)
+            player.onseeked = () => {
+                clearTimeout(timeout)
+                resolve()
+            }
+            player.currentTime = (i * 3.7 + 2) % 15
+        })
+    }
+    statusLine.textContent = 'PASS — 50 seeks in ten players'
+}
+
+run().catch(error => statusLine.textContent = 'FAIL — ' + error)
+    .finally(() => players.forEach(player => player.pause()))
+</script>

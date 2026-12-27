@@ -2150,6 +2150,16 @@ Done:
       codec back at once after a final error. That is seen on the emulator
       when a codec cannot start because no more are free; an error in the
       middle of a video has not been provoked yet.
+      When a seek flushes the decoder, the input thread also checks the
+      source pad after each wait for a buffer (recipe patch 0014, #1281).
+      If MediaCodec has neither input space nor output, the output thread
+      may never send a buffer downstream and learn of the flush.
+      To exercise both tracks, serve `tests/fixtures/android-video-seeks.html`
+      over localhost beside a file made with
+      `ffmpeg -f lavfi -i testsrc2=size=480x320:rate=25 -f lavfi -i anullsrc=r=48000:cl=mono -t 16 -c:v libx264 -preset ultrafast -g 25 -c:a aac -movflags +faststart seek.mp4`.
+      The page waits for all ten players to start, then seeks 50 times.
+      Repeat from a cold start. A page stuck on a seek cannot even report
+      its timeout, so check the progress from outside the page too.
       decodebin threw an error away that a demuxer raised while it was still
       being connected: a page with a damaged MP4 file waited without end, now
       and then (`gst-plugins-base-1.0/0001`, #1271).
