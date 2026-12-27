@@ -5,6 +5,7 @@
 #include "core/SyncTabs.h"
 #include "core/ProfileWriter.h"
 #include "core/Favicon.h"
+#include "core/PrintPaper.h"
 #include "core/Spelling.h"
 #include "core/InternalPages.h"
 #include "core/Zoom.h"
@@ -946,6 +947,16 @@ int main()
     CHECK(ZoomKey("http://user@news.example.org/") == "news.example.org");
     CHECK(ZoomKey("file:///boot/home/a.html") == "file" && ZoomKey("summit:history") == "summit:history");
     CHECK(ZoomKey("about:blank").empty() && ZoomKey("webkit-extension://abc/page.html").empty());
+
+    // @page defaults in the printer's points (#1023).
+    {
+        struct { double width, height; } paper { 612, 792 };
+        CHECK(printing::ApplySize("landscape", paper) && paper.width == 792 && paper.height == 612);
+        CHECK(printing::ApplySize("portrait", paper) && paper.width == 612 && paper.height == 792);
+        CHECK(printing::ApplySize("59528,41953", paper) && paper.width == 595.28 && paper.height == 419.53);
+        for (auto invalid : { "", "0,1", "79200,", "61200,79200!", "61200,999999999999", "1,2,3" })
+            CHECK(!printing::ApplySize(invalid, paper) && paper.width == 595.28 && paper.height == 419.53);
+    }
 
     // Favicons.
     CHECK(FaviconKey("https://WWW.Example.com:8443/a?b") == "www.example.com");

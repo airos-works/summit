@@ -99,8 +99,10 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
   F11 switches to full screen. Ctrl+J opens the [downloads](#downloads).
 * **Print** (Ctrl+P) and a page’s own print button open the Windows print
   dialog. **Save as PDF** writes the page directly, with selectable text,
-  web links and links within the document (#934). It uses the system’s
-  usual paper size. For a different size or a range of pages, choose
+  web links and links within the document (#934). For **Print** and **Save as PDF** from the browser, a readable
+  CSS `@page` size or orientation sets the starting paper (#1023). A choice
+  in the dialog takes precedence. Without a size the system’s usual paper
+  applies. For a different size or a range of pages, choose
   **Microsoft Print to PDF** in the print dialog.
 * Ctrl+S saves the page with its images and styles in one MHTML file, or saves just the source or text. A picture or a PDF is saved as the file it is. Ctrl+U shows
   the page's source with line numbers in a tab of its own (#944); it stays in memory, so after a restart the tab

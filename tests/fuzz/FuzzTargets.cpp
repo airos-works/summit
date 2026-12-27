@@ -10,6 +10,7 @@
 #include "core/ExtensionPackage.h"
 #include "core/ExtensionUpdate.h"
 #include "core/Favicon.h"
+#include "core/PrintPaper.h"
 #include "core/FeedPages.h"
 #include "core/Feeds.h"
 #include "core/HTMLCharacterReferences.h"
@@ -194,6 +195,12 @@ void Calculator(std::string_view input)
     }
 }
 
+void PrintPaper(std::string_view input)
+{
+    struct { double width, height; } paper { 595.28, 841.89 };
+    printing::ApplySize(input, paper);
+}
+
 void URLs(std::string_view input)
 {
     std::string text(input);
@@ -271,7 +278,7 @@ const std::vector<Target>& Targets()
     static const std::vector<Target> targets {
         { "bookmarks", Bookmarks }, { "sessions", Sessions }, { "filter-list", FilterList }, { "feed", FeedDocument },
         { "character-references", CharacterReferences }, { "feed-html", FeedHTML }, { "zip", Zip }, { "extension-manifest", ExtensionManifest }, { "icon", Icon },
-        { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "mcp", McpRequest }, { "signed", Signed },
+        { "svg", Svg }, { "web-app", WebApp }, { "urls", URLs }, { "print-paper", PrintPaper }, { "mcp", McpRequest }, { "signed", Signed },
         { "sync-record", SyncRecord }, { "translation-models", Models }, { "format", Format }, { "source-map", SourceMaps },
         { "updates", Updates }, { "live-folder", LiveFolder }, { "calculator", Calculator },
     };

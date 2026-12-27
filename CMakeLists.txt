@@ -488,6 +488,7 @@ add_test(NAME summit_page_links COMMAND summit_page_links_tests)
 # Browser scripts, where Node.js is installed.
 find_program(SUMMIT_NODE node)
 if(SUMMIT_NODE)
+    add_test(NAME summit_print_paper COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tests/PrintPaper.mjs)
     add_test(NAME summit_text_fragment COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-text-fragment.mjs)
     add_test(NAME summit_media_controls COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-media-controls.mjs)
     add_test(NAME summit_auto_picture_script COMMAND ${SUMMIT_NODE} ${CMAKE_SOURCE_DIR}/tools/test-auto-picture.mjs)

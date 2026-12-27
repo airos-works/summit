@@ -4655,7 +4655,7 @@ void Extensions::tabsCommand(const json& fields, Respond respond)
         }
         if (tab->window().selected() != tab)
             tab->window().select(*tab);
-        tab->window().delegate()->printTab(*tab, 0);
+        fBrowser.printTab(*tab, 0);
         respond("B_OK", "null", { });
         return;
     }

@@ -834,7 +834,7 @@ public:
     virtual void closeBlockElement(uint64_t session) { }
     // File › Print… and the page's window.print() (frame: the frame that asked,
     // 0 for the page): the shell's print dialog, then Browser::printToPDF.
-    virtual void printTab(Tab&, uint64_t frame) { }
+    virtual void printTab(Tab&, uint64_t frame, double width, double height) { }
     // Asks for a file: one to open, or (save) where to save one named
     // suggestedName (or at a suggested path). answer gets its path, "" when the person cancelled.
     // unrecorded: for a tab that keeps none (Tab::unrecorded), in any window.
@@ -2549,8 +2549,10 @@ public:
     };
     // The locale's paper (LC_PAPER: A4 or US Letter), with half-inch margins.
     static Paper defaultPaper();
+    void pagePaper(Tab&, std::function<void(Tab&, const Paper&, bool)>);
+    void printTab(Tab&, uint64_t frame);
     void printToPDF(Tab&, uint64_t frame, const Paper&, bool backgrounds, std::function<void(std::string pdf, unsigned pages)> done);
-    // File › Save as PDF…: asks where, then writes the page on the locale's paper.
+    // File › Save as PDF…: asks where, then writes the page with its suggested paper.
     void savePageAsPDF(Window&);
     // File › Save Page As…, as air/OS's formats: a web page is saved as the
     // name's extension says: .mhtml a Web Archive (one file, the default),

@@ -2500,7 +2500,7 @@ void BrowserWindow::installActions()
         } },
         { "print", [](BrowserWindow* self, GVariant*) {
             if (auto* tab = self->selectedTab())
-                self->printTab(*tab, 0);
+                browser().printTab(*tab, 0);
         } },
         { "sidebar", [](BrowserWindow* self, GVariant* parameter) {
             browser().extensions().toggleSidebar(*self->fModel, g_variant_get_string(parameter, nullptr));
@@ -7085,13 +7085,22 @@ void BrowserWindow::showBookmarkMenu(GtkWidget* button, const summit::BookmarkNo
     g_object_unref(menu);
 }
 
-void BrowserWindow::printTab(Tab& tab, uint64_t frame)
+void BrowserWindow::printTab(Tab& tab, uint64_t frame, double width, double height)
 {
     // As air/OS's Print…: the system's print dialog (printer, paper, copies,
     // pages), then the engine's PDF of the page on that paper, sent to the
     // printer by GTK's print job (CUPS, or Print to File).
     auto* dialog = gtk_print_unix_dialog_new("Print", GTK_WINDOW(fWindow));
     gtk_print_unix_dialog_set_embed_page_setup(GTK_PRINT_UNIX_DIALOG(dialog), TRUE);
+    if (width && height) {
+        auto* setup = gtk_page_setup_new();
+        auto* paper = gtk_paper_size_new_custom("summit-page", "Page size", std::min(width, height), std::max(width, height), GTK_UNIT_POINTS);
+        gtk_page_setup_set_paper_size_and_default_margins(setup, paper);
+        gtk_paper_size_free(paper);
+        gtk_page_setup_set_orientation(setup, width > height ? GTK_PAGE_ORIENTATION_LANDSCAPE : GTK_PAGE_ORIENTATION_PORTRAIT);
+        gtk_print_unix_dialog_set_page_setup(GTK_PRINT_UNIX_DIALOG(dialog), setup);
+        g_object_unref(setup);
+    }
     gtk_print_unix_dialog_set_manual_capabilities(GTK_PRINT_UNIX_DIALOG(dialog),
         static_cast<GtkPrintCapabilities>(GTK_PRINT_CAPABILITY_GENERATE_PDF | GTK_PRINT_CAPABILITY_COPIES | GTK_PRINT_CAPABILITY_COLLATE
             | GTK_PRINT_CAPABILITY_REVERSE | GTK_PRINT_CAPABILITY_PAGE_SET | GTK_PRINT_CAPABILITY_NUMBER_UP));

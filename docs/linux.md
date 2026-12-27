@@ -1238,8 +1238,12 @@ they carry the run's random token and come from the page itself.
   lays the page or frame out for the paper and spools it into a PDF with Skia
   (`WebPage::drawPagesForPrintingSummit`, air/OS's code;
   `webkit_summit_web_view_print_to_pdf`). The PDF's text stays text. Save as
-  PDF uses the locale's paper (A4, or US Letter where `LC_PAPER` says so)
-  with half-inch margins and keeps backgrounds. Print shows the desktop's
+  PDF uses half-inch margins and keeps backgrounds. The browser’s Print
+  and Save as PDF commands start with the page’s CSS `@page` size and
+  orientation (#1023). The default is A4 or US Letter according to the
+  locale. The choice in the print dialog takes precedence. Only unnamed
+  page rules in stylesheets the browser script can read supply a size.
+  A frame calling `window.print()` goes straight to the dialog. Print shows the desktop's
   dialog: GNOME's `GtkPrintUnixDialog` (printer, paper, orientation, copies,
   pages) hands the PDF to GTK's print job (CUPS, or Print to File); KDE's
   `QPrintDialog` hands it to CUPS' `lp`, or writes it for Print to File.

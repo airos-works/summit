@@ -8,6 +8,8 @@
 #include "FileDialogs.h"
 #include "MainThread.h"
 #include "SavePage.h"
+#include "Script.h"
+#include "core/PrintPaper.h"
 #include <WebKit/WKFrame.h>
 #include <WebKit/WKPage.h>
 #include <commdlg.h>
@@ -374,8 +376,17 @@ fs::path askFile(HWND owner, const std::wstring& suggested, const wchar_t* title
     return chosen.empty() ? fs::path() : chosen.front();
 }
 
-// Not known yet: the engine does not say what a page asks for.
-std::optional<PageSize> pageSizeOf(WKPageRef, WKFrameRef) { return std::nullopt; }
+void pageSizeOf(Tab& tab, std::function<void(Tab&, std::optional<PageSize>)> done)
+{
+    askWorld(tab, L"summit-print-paper", printing::kPaperScript,
+        [done = std::move(done), page = tab.page, url = tab.record.url](Tab& current, std::optional<std::string> hint) {
+            if (current.window.closing || current.page != page || current.record.url != url) return;
+            const auto paper = usualPaper();
+            PageSize size { paper.width, paper.height };
+            if (hint && printing::ApplySize(*hint, size)) done(current, size);
+            else done(current, std::nullopt);
+        });
+}
 
 void makePDF(WKPageRef page, WKFrameRef frame, const Paper& paper, bool backgrounds, std::function<void(std::string)> done)
 {
@@ -385,26 +396,24 @@ void makePDF(WKPageRef page, WKFrameRef frame, const Paper& paper, bool backgrou
             (*done)(data ? std::string(reinterpret_cast<const char*>(data), size) : std::string());
         });
 }
-}
 
-void Window::print(WKFrameRef frame)
+void printOn(Window& window, WKFrameRef frame, const std::optional<PageSize>& wish)
 {
     static bool asking;
-    auto* current = tab();
-    if (asking || closing || !current || !current->page || current->failed) return;
+    auto* current = window.tab();
+    if (asking || window.closing || !current || !current->page || current->failed) return;
     const auto id = current->id;
     WKRetain(current->page);
     const auto page = adopt(current->page);
     if (frame) WKRetain(frame);
     const auto held = adopt(frame);
-    const HWND owner = hwnd;
+    const HWND owner = window.hwnd;
     const bool ownLists = current->unrecorded();
     const auto name = pageFileName(current->record.title, current->record.url, L"");
     Job job;
     // The print queue and Windows' logs keep the names of what was printed.
     job.title = ownLists ? L"Summit" : name;
     Paper paper;
-    const auto wish = pageSizeOf(page.get(), held.get());
     asking = true;
     bool go = askPrinter(owner, wish, job, paper);
     if (go && job.port == L"PORTPROMPT:") {
@@ -443,6 +452,20 @@ void Window::print(WKFrameRef frame)
     }
 }
 
+} // namespace
+
+void Window::print(WKFrameRef frame)
+{
+    // A script calling window.print() is blocked until its print job
+    // returns and may belong to a subframe, not the page we can query.
+    if (frame) return printOn(*this, frame, std::nullopt);
+    auto* current = tab();
+    if (closing || !current || !current->page || current->failed) return;
+    pageSizeOf(*current, [](Tab& tab, std::optional<PageSize> size) {
+        if (tab.window.tab() == &tab) printOn(tab.window, nullptr, size);
+    });
+}
+
 void Window::savePDF()
 {
     auto* current = tab();
@@ -452,9 +475,11 @@ void Window::savePDF()
     const auto path = askFile(owner, pageFileName(current->record.title, current->record.url, L".pdf"), L"Save as PDF", L"PDF document\0*.pdf\0", L"pdf", current->unrecorded());
     auto* saved = path.empty() || !Application::shared || !IsWindow(owner) ? nullptr : tabWithID(id);
     if (!saved || !saved->page || saved->failed) return;
-    makePDF(saved->page, nullptr, paperFor(pageSizeOf(saved->page, nullptr)), true, [owner, path](std::string pdf) {
-        if (pdf.empty()) onMain([owner] { tellWindow(owner, L"The page could not be made into a PDF."); });
-        else writePage(owner, path, {}, std::move(pdf));
+    pageSizeOf(*saved, [owner, path](Tab& tab, std::optional<PageSize> size) {
+        makePDF(tab.page, nullptr, paperFor(size), true, [owner, path](std::string pdf) {
+            if (pdf.empty()) onMain([owner] { tellWindow(owner, L"The page could not be made into a PDF."); });
+            else writePage(owner, path, {}, std::move(pdf));
+        });
     });
 }
 }

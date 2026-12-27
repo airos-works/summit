@@ -253,7 +253,7 @@ public:
             m_reopenTab->setEnabled(true);
     }
     void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
-    void printTab(summit::desktop::Tab&, uint64_t frame) override;
+    void printTab(summit::desktop::Tab&, uint64_t frame, double width, double height) override;
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
     void showCertificate(summit::desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).

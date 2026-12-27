@@ -104,7 +104,7 @@ public:
     }
     void siteIconChanged(const std::string&, const summit::desktop::Icon&) override;
     void aidsChanged() override;
-    void printTab(desktop::Tab&, uint64_t frame) override;
+    void printTab(desktop::Tab&, uint64_t frame, double width, double height) override;
     // The shield panel's View Certificate (BrowserWindowShield.cpp).
     void showCertificate(desktop::Tab&);
     // Edit Bookmark… / Edit Folder… (as air/OS's BookmarkEditor).

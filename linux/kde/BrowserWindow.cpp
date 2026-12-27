@@ -2257,7 +2257,7 @@ void BrowserWindow::buildMenus()
     add(file, QStringLiteral("&Save Page As…"), { QKeySequence::Save }, [this] { browser().savePageIn(*m_model); }, "document-save-as");
     add(file, QStringLiteral("Pr&int…"), { QKeySequence::Print }, [this] {
         if (auto* tab = selectedTab())
-            printTab(*tab, 0);
+            browser().printTab(*tab, 0);
     }, "document-print");
     add(file, QStringLiteral("Save as P&DF…"), { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S) }, [this] { browser().savePageAsPDF(*m_model); },
         "application-pdf");
@@ -6552,7 +6552,7 @@ bool BrowserWindow::showContextMenu(ContextMenuInfo& info)
         menu->addAction(QIcon::fromTheme(QStringLiteral("document-save-as")), QStringLiteral("Save Page As…"), this, [this] { browser().savePageIn(*m_model); });
         menu->addAction(QIcon::fromTheme(QStringLiteral("document-print")), QStringLiteral("Print…"), this, [this] {
             if (auto* tab = selectedTab())
-                printTab(*tab, 0);
+                browser().printTab(*tab, 0);
         });
         menu->addAction(m_viewSource);
         menu->addSeparator();
@@ -6829,13 +6829,17 @@ void BrowserWindow::updateBookmarksBar()
         browser().loadSiteIcons();
 }
 
-void BrowserWindow::printTab(Tab& tab, uint64_t frame)
+void BrowserWindow::printTab(Tab& tab, uint64_t frame, double width, double height)
 {
     // As air/OS's Print…: Qt's print dialog (printer, paper, copies, pages),
     // then the engine's PDF of the page on that paper, given to CUPS (lp) or
     // written where "Print to File" says.
     auto quiet = PrivateDialogs::For(tab.unrecorded()); // (Print to File)
     auto printer = std::make_shared<QPrinter>(QPrinter::HighResolution);
+    if (width && height) {
+        printer->setPageSize(QPageSize(QSizeF(std::min(width, height), std::max(width, height)), QPageSize::Point));
+        printer->setPageOrientation(width > height ? QPageLayout::Landscape : QPageLayout::Portrait);
+    }
     printer->setDocName(QString::fromStdString(tab.title()));
     QPrintDialog dialog(printer.get(), this);
     dialog.setWindowTitle(QStringLiteral("Print"));

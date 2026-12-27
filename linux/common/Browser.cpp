@@ -1,5 +1,6 @@
 // Summit for Linux: the browser both desktop interfaces share (Browser.h).
 #include "Browser.h"
+#include "core/PrintPaper.h"
 #include "OtherPrograms.h"
 #include "DesktopScript.h"
 #include "FileWork.h"
@@ -2359,7 +2360,7 @@ std::string Browser::open(WPEDisplay* display)
         for (auto& window : self->fWindows)
             for (auto& tab : window->tabs())
                 if (tab->fView == view && window->fDelegate) {
-                    window->fDelegate->printTab(*tab, frame);
+                    self->printTab(*tab, frame);
                     return;
                 }
     }, this);
@@ -7261,6 +7262,48 @@ Browser::Paper Browser::defaultPaper()
     return paper;
 }
 
+void Browser::pagePaper(Tab& tab, std::function<void(Tab&, const Paper&, bool)> done)
+{
+    if (!tab.view()) return;
+    struct Request {
+        Browser* browser;
+        uint64_t id;
+        std::string url;
+        std::function<void(Tab&, const Paper&, bool)> done;
+    };
+    auto* request = new Request { this, tab.id(), tab.url(), std::move(done) };
+    webkit_web_view_evaluate_javascript(tab.view(), printing::kPaperScript, -1, HeldWorld("summit-print-paper"), nullptr, nullptr,
+        [](GObject* object, GAsyncResult* result, gpointer data) {
+            std::unique_ptr<Request> request(static_cast<Request*>(data));
+            auto* view = WEBKIT_WEB_VIEW(object);
+            g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(view, result, nullptr);
+            g_autofree char* hint = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : nullptr;
+            Paper paper = defaultPaper();
+            const bool suggested = hint && printing::ApplySize(hint, paper);
+            for (auto& window : request->browser->windows()) {
+                auto* tab = window->find(request->id);
+                if (tab && tab->view() == view && tab->url() == request->url) {
+                    request->done(*tab, paper, suggested);
+                    return;
+                }
+            }
+        }, request);
+}
+
+void Browser::printTab(Tab& tab, uint64_t frame)
+{
+    // window.print() can be waiting in another frame. Do not ask the
+    // top-level page for its paper or wait on a script that is blocked.
+    if (frame) {
+        if (auto* delegate = tab.window().delegate()) delegate->printTab(tab, frame, 0, 0);
+        return;
+    }
+    pagePaper(tab, [](Tab& tab, const Paper& paper, bool suggested) {
+        if (auto* delegate = tab.window().delegate())
+            delegate->printTab(tab, 0, suggested ? paper.width : 0, suggested ? paper.height : 0);
+    });
+}
+
 void Browser::printToPDF(Tab& tab, uint64_t frame, const Paper& paper, bool backgrounds, std::function<void(std::string, unsigned)> done)
 {
     if (!tab.fView) {
@@ -7292,19 +7335,21 @@ void Browser::savePageAsPDF(Window& window)
         Tab* tab = window ? window->find(tabID) : nullptr;
         if (!tab || path.empty())
             return;
-        printToPDF(*tab, 0, defaultPaper(), true, [this, windowID, path](std::string pdf, unsigned pages) {
-            auto* window = LiveWindow(*this, windowID);
-            std::string message;
-            if (pdf.empty())
-                message = "The page could not be made into a PDF.";
-            else {
-                std::ofstream file(path, std::ios::binary | std::ios::trunc);
-                file << pdf;
-                message = file.flush() ? "Saved " + std::to_string(pages) + (pages == 1 ? " page to " : " pages to ") + path + "."
-                                       : "Could not write " + path + ": " + std::strerror(errno);
-            }
-            if (window && window->fDelegate)
-                window->fDelegate->notice(message);
+        pagePaper(*tab, [this, windowID, path](Tab& tab, const Paper& paper, bool) {
+            printToPDF(tab, 0, paper, true, [this, windowID, path](std::string pdf, unsigned pages) {
+                auto* window = LiveWindow(*this, windowID);
+                std::string message;
+                if (pdf.empty())
+                    message = "The page could not be made into a PDF.";
+                else {
+                    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+                    file << pdf;
+                    message = file.flush() ? "Saved " + std::to_string(pages) + (pages == 1 ? " page to " : " pages to ") + path + "."
+                                           : "Could not write " + path + ": " + std::strerror(errno);
+                }
+                if (window && window->fDelegate)
+                    window->fDelegate->notice(message);
+            });
         });
     }, tab->unrecorded());
 }
