@@ -94,7 +94,7 @@ target_compile_definitions(Summit PRIVATE USE_SUMMIT=1 SUMMIT_WVERSION=L"${SUMMI
 target_include_directories(Summit PRIVATE "${HEADERS}")
 target_link_libraries(Summit PRIVATE summit_core "${ENGINE}/lib/WebKit2.lib" comctl32 comdlg32 shlwapi dwmapi d2d1 dwrite dxgi crypt32 runtimeobject shcore uxtheme ws2_32)
 target_sources(Summit PRIVATE TranslateText.cpp)
-target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp LiveFolders.cpp LinkRules.cpp)
+target_sources(Summit PRIVATE PanelDialog.cpp DeviceTabs.cpp Import.cpp SidebarFile.cpp LiveFolders.cpp LinkRules.cpp)
 # The debugging server (#738); screenshots become PNG with windowscodecs.
 target_sources(Summit PRIVATE Mcp.cpp McpTools.cpp)
 target_link_libraries(Summit PRIVATE ws2_32 windowscodecs)
@@ -182,7 +182,7 @@ target_sources(summit_core PRIVATE "${core}/Feeds.cpp" "${core}/FeedPages.cpp" "
 target_sources(Summit PRIVATE ResponsiveDesign.cpp ../linux/common/Responsive.cpp)
 target_sources(Summit PRIVATE PageSource.cpp)
 target_sources(Summit PRIVATE SavePage.cpp)
-target_sources(Summit PRIVATE DragFile.cpp RecentlyCleaned.cpp DialogLook.cpp MenuLook.cpp Spaces.cpp SpaceMenus.cpp SpaceThemes.cpp SpaceFoot.cpp SideMedia.cpp AddressInside.cpp)
+target_sources(Summit PRIVATE DragFile.cpp RecentlyCleaned.cpp DialogLook.cpp MenuLook.cpp Spaces.cpp Pins.cpp PinStrip.cpp PinMenus.cpp SpaceMenus.cpp SpaceThemes.cpp SpaceFoot.cpp SideMedia.cpp AddressInside.cpp)
 target_sources(Summit PRIVATE "${core}/SiteForgetting.cpp")
 target_sources(Summit PRIVATE JumpList.cpp ExportBookmarks.cpp SearchSuggestions.cpp LoadErrors.cpp FilterLists.cpp BlockElement.cpp Connection.cpp FieldList.cpp HttpsOnly.cpp SecureFiles.cpp CrashNotes.cpp Bookmarks.cpp BookmarkBar.cpp)
 target_sources(Summit PRIVATE SiteWarnings.cpp "${core}/BeforeContact.cpp" "${core}/SafeBrowsing.cpp" "${core}/SafeBrowsingUpdater.cpp")

@@ -19,6 +19,7 @@
 #include "core/TabSelection.h"
 #include "core/Profile.h"
 #include "core/PageProtections.h"
+#include "core/Pins.h"
 #include "core/ProfileWriter.h"
 #include "WebApps.h"
 #include "core/ChromeReveal.h"
@@ -26,6 +27,7 @@
 #include "core/FormResend.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
+#include "core/SidebarImport.h"
 #include "core/Spaces.h"
 #include "core/Suggest.h"
 #include "core/TabFreezing.h"
@@ -193,6 +195,8 @@ struct Tab {
     std::string pinTarget, pinTitle;
     // Its space (Spaces.cpp), and the pin of the profile it belongs to.
     std::string space, pin;
+    // An ordinary tab whose pin was removed: that pin's again when it is back.
+    std::string lostPin;
     bool audible = false, muted = false;
     // Mute Site (#730): the site last looked at, and whether it muted the tab.
     std::string muteSite;
@@ -277,6 +281,8 @@ struct Tab {
         ULONGLONG dismissed = 0; // `heard` when the person hid the card
         bool steered = false, next = false, previous = false;
     } media;
+    // The import that brought it, until its page is made (SidebarFile.cpp).
+    uint64_t imported = 0;
     // What the page captures (#606): WKMediaState's capture bits.
     uint32_t captureState = 0;
     // Answers to frames that asked for their cookies here (#758), by site
@@ -465,6 +471,7 @@ struct StripItem {
     RECT rect, close, audio;
     bool folder = false;
     int depth = 0; // groups around it, in the sidebar
+    int pin = -1;  // one of the profile's: its number in Window::pinItems
     bool group() const { return key < 0 && !folder; }
 };
 // The strip before a change, for Undo (core/ChangeStack.h).
@@ -475,12 +482,26 @@ struct StripState {
         int64_t lastUsed = 0;
         bool muted = false;
         std::string space, pin;
+        bool closing = false; // by the change itself
     };
     TabStrip strip;
     std::vector<TabTiling> tilings;
     std::map<int64_t, Entry> tabs;
     int64_t selected = 0;
     std::vector<int64_t> gone; // closed when this state is taken back
+    std::shared_ptr<PinChange> pins; // what the change did to the profile's pins
+};
+// What menus and drags do with the profile's pins (Pins.cpp).
+struct PinCommand {
+    enum class Do {
+        Favorite, Unfavorite, Into, Out, NewFolder, FolderAround, FolderInside, Up, Down, Space, Name, Look, Ungroup, Delete,
+        Place,   // dropped: in space (kFavorites, empty: here), into, before
+        PlaceTab // dropped below the pins, before the tab beforeTab (0: last)
+    } what = Do::Place;
+    std::string pin;  // a pin or folder,
+    int64_t tab = 0;  // or a tab, which is pinned first
+    std::string into, before, space, text, color;
+    int64_t beforeTab = 0;
 };
 struct Window {
     Application& app;
@@ -552,9 +573,13 @@ struct Window {
         RECT marker {};
         // Resting on another tab, or over a pane of the page: a split view.
         int64_t join = 0, tile = 0, before = 0;
+        std::optional<PinCommand> pin; // what a drop does with a pin
         TileSide side = TileSide::Right;
     } drag;
-    static constexpr UINT_PTR joinTimer = 5;
+    static constexpr UINT_PTR joinTimer = 5, dragScrollTimer = 15;
+    // Held at an end of the sidebar's list while the profile has pins in it.
+    void dragScroll(bool due);
+    bool dragScrolling = false;
     // The button or tab with the keyboard focus while the page and the
     // address field have not (F6): a command id, or a strip item's key
     // when focusInStrip.
@@ -755,6 +780,7 @@ struct Window {
     std::list<std::wstring> sideMediaTexts;
     // An APPCOMMAND_MEDIA_ command; false without a player.
     bool playPause(int command);
+    std::vector<int64_t> menuTabs; // of the list of tabs, in its order
     std::vector<std::string> menuURLs; // or a bookmark folder to open: this and its id
     static constexpr std::string_view kBookmarkFolderScheme = "summit-folder:";
     unsigned hover = 0;
@@ -867,7 +893,8 @@ struct Window {
     // Tabs.cpp
     size_t indexOf(int64_t id) const; // tabs.size() when missing
     Tab* findTab(int64_t id) const;
-    void selectTab(int64_t id) { select(indexOf(id)); }
+    // Also a pin that has no tab yet, by its number (Pins.cpp).
+    void selectTab(int64_t id);
     // For what comes from outside the window (another program, an extension, a
     // new page): a question that is up belongs to the page behind it, so the
     // tab waits until the question has its answer (#1236).
@@ -936,6 +963,100 @@ struct Window {
     void joinSpace(Tab&, const Tab& anchor);
     void selectSpace(const std::string& id);
     void switchSpace(int by);
+    // The profile's pinned tabs (#1030, Pins.cpp), the same in every ordinary
+    // window. In private, Tor,
+    // web app and small windows, a window has pinned tabs of its own.
+    bool pinsOn() const;
+    // Whether the tab may make or change one of them: no other place decides.
+    bool mayPin(const Tab&) const;
+    struct PinRow {
+        std::string id, parent, space;
+        int64_t key = 0; // as StripItem's: its tab's, or a number of its own
+        int depth = 0;
+        bool folder = false, closed = false; // of folders
+        bool unread = false;                 // something in a closed folder is
+        size_t pages = 0;                    // in a folder and those in it
+        Tab* tab = nullptr;                  // null until it is used here
+        std::wstring title;
+        std::string icon, color, url;
+    };
+    // The tiles that every space shows (a folder is one), and the rows of the
+    // space on show with their folders open and closed as in this window.
+    std::vector<PinRow> favorites() const;
+    std::vector<PinRow> pinRows() const;
+    // The pages in a folder and in those in it.
+    std::vector<PinRow> pinsInFolder(const std::string& id) const;
+    std::vector<PinRow> pinRowsOf(const std::string& space, const std::set<std::string>& closed, const std::string& selected) const;
+    std::set<std::string> closedPins;
+    void closePinFolder(const std::string& id, bool closed);
+    int64_t pinKey(const std::string& id) const;
+    std::string pinAt(int64_t key) const; // empty: no pin of the profile
+    bool pinFolderAt(int64_t key) const;
+    // The tabs that the strip steps through, also pins without a tab.
+    std::vector<int64_t> listedKeys() const;
+    // The pin's tab; made, not loaded, when it has none here.
+    Tab* tabOfPin(const std::string& id) const;
+    Tab* usePin(const std::string& id);
+    Tab* makePinTab(const std::string& id);
+    // The window's pinned tabs as the profile's pins are now.
+    void refreshPins();
+    // Tabs of pins that need none go, once nothing asks the person about one.
+    void tidyPins();
+    void dropPinTabs(const std::vector<int64_t>&);
+    void leavePin(Tab&, bool remember);
+    Tab* pinAfterClose(const Tab& closed);
+    // Each one change for Undo.
+    bool pinCommand(const PinCommand&);
+    bool canPlacePin(const std::string& pin, const std::string& space, const std::string& into) const;
+    bool changePins(const std::function<bool(PinMap&, const std::vector<SpaceEntry>&)>&);
+    bool changePin(Tab&, const char* what, const std::string& url, const std::string* title, const std::string& pageTitle);
+    bool pinTab(Tab&, bool on, const std::string& space = {});
+    void titlePin(const Tab&);
+    std::string pinOfClosed(const ClosedPlace&) const;
+    mutable std::map<std::string, int64_t> pinNumbers; // of folders, and of pins without a tab
+    // PinMenus.cpp
+    void pinMenu(Tab&, POINT);
+    void pinFolderMenu(const std::string& id, POINT);
+    bool pinItemMenu(int64_t key, POINT);
+    void pinPlacesMenu(PopupMenu&, const std::string& id);
+    void namePinFolder(const std::string& id);
+    void choosePinFolderIcon(const std::string& id);
+    void newPinFolder(PinCommand);
+    std::string askFolderName(const std::wstring& title, const std::wstring& accept, const std::string& now);
+    // PinStrip.cpp: them on screen. In the strip across the top only so many
+    // that the tabs have room: the others are behind one button.
+    static constexpr int64_t morePins = -(int64_t(1) << 29);
+    std::vector<PinRow> pinItems;
+    std::vector<int64_t> pinsBehind;
+    RECT pinLine {}; // between them and the tabs
+    int layoutPins(int left, int right, int y, bool narrow);
+    int layoutPinsAcross(int x, int room);
+    int64_t pinItemOf(const std::string& pin) const;
+    const PinRow* pinRowAt(int64_t key) const;
+    bool pinPanel(int64_t key) const;
+    bool hasPanel(int64_t key) const; // of these, or a folder of the window's own
+    void chooseFolder(int64_t key);
+    struct Listed {
+        std::wstring title;
+        std::string url;
+        Tab* tab = nullptr; // null: a pin without one
+        bool loaded = false;
+        int64_t key = 0; // 0: there is none
+    };
+    Listed listed(int64_t key) const;
+    HBITMAP listedIcon(const Listed&, int side) const;
+    void paintPin(const Painter&, const Colors&, const StripItem&);
+    void paintClose(const Painter&, const Colors&, const StripItem&);
+    void fitPins();
+    // SidebarFile.cpp (#1039).
+    void openImported(const std::vector<importing::StoredSidebar::OpenTab>&, uint64_t mark);
+    void closeImported(uint64_t mark);
+    void pinTip(int64_t key);
+    std::wstring pinTipText;
+    bool dropPinPlace(POINT);
+    std::shared_ptr<PinChange> pinChange; // of the change going on
+    bool refreshingPins = false, tidyingPins = false;
+    bool staysPut = false; // the tabs change, but the strip does not scroll to the selected one
     // SpaceFoot.cpp
     int spaceFoot() const; // the height of the marks' row
     void layoutSpaces(RECT, bool narrow, const std::function<void(Button)>& place);
@@ -1180,9 +1301,27 @@ struct Application {
     bool editSpace(const std::string& id, const std::function<bool(const std::string& key)>&);
     mutable std::vector<SpaceEntry> spaceList;
     mutable std::optional<std::map<std::string, std::string>> pinSpaces;
+    // Pins.cpp (#1030).
+    const std::vector<PlacedPin>& placedPins() const;
+    const PlacedPin* placeOfPin(const std::string& id) const;
+    // They changed, here or by Sync: in all windows.
+    void pinsChanged();
+    mutable std::optional<std::vector<PlacedPin>> placed;
+    PinMap pinsShown;
+    std::vector<PlacedPin> placedShown;
+    Window* windowForImport(int64_t asked); // SidebarFile.cpp
+    void loadPins();
+    void lightPins();
+    void fitPins();
     // Startup.cpp (#728).
     // pages: with those to open at every start.
-    void startWith(WindowSession&, bool pages) const;
+    void startWith(WindowSession&, bool pages);
+    // Pages to open at every start that are pins open in these, in the window
+    // that is there then; the first is selected when it was to be.
+    std::vector<std::string> startPins;
+    bool selectStartPin = false;
+    std::string pinOfPage(const std::string& url) const;
+    void openStartPins(Window&);
     std::string startPagesText() const;
     bool setStartPages(const std::string&);
     // Windows ends the session: nothing is asked.

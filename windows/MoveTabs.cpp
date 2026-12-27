@@ -115,6 +115,7 @@ Tab* Application::transfer(Tab& tab, Window& to, size_t index, bool merging)
     if (pinned) to.strip.SetPinned(id, true);
     to.tabs.push_back(std::move(created));
     to.follow();
+    to.refreshPins(); // may have a tab for its pin already
     if (sync && !added->apart() && added->page) sync->navigation(*added);
     // Extensions know the tab by the same id only when its new window has it
     // before the old one reports its tabs, which it does later, or closes.

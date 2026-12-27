@@ -142,12 +142,8 @@ bool StepPinChange(PinMap&, const PinChange&, bool redo);
 // cleans names. For lists from a file or another device.
 void NormalizePins(PinMap&);
 
-// Whether this start shows the profile's pins (SUMMIT_PINS=1 in the
-// environment, read once). Not for everybody yet: until all desktop front ends
-// have them, a front end that is not asked for them calls none of the functions
-// below and keeps the ids its tabs came with (WindowSession::pinIDs).
-// FOR TEST PROFILES ONLY: MakePins() changes a profile for good. Its pins are
-// then the profile's own, and are synced.
+// Ordinary desktop windows use the profile's pins.
+// SUMMIT_PINS=0 runs the older session-only path for compatibility tests.
 bool PinsWanted();
 
 // The name of a container of this device, empty for one that is gone.

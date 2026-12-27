@@ -1256,7 +1256,7 @@ public:
     void sessionSpaces(summit::WindowSession&) const;
 
     // The profile's pinned tabs (#1030, Pins.cpp), the same in every ordinary
-    // window; only with SUMMIT_PINS=1 so far. Without it, and in private, Tor,
+    // window. In private, Tor,
     // web app and pop-up windows, a window has pinned tabs of its own.
     bool pinsOn() const;
     // Whether the tab may make or change one of them: no other place decides.

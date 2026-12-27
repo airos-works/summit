@@ -166,6 +166,19 @@ bool Window::create(const WindowSession* session)
         SetWindowPos(hwnd, nullptr, 0, 0, int(size.width * scale) + extraWidth, int(size.height * scale) + extraHeight,
             SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    std::optional<WindowSession> adopted;
+    if (session) closedPins.insert(session->closedPins.begin(), session->closedPins.end());
+    if (session && pinsOn()) {
+        // Pinned tabs of another browser's window become the profile's.
+        if (session->pinned && (session->pinIDs.size() < session->pinned || std::ranges::count(session->pinIDs, std::string()))) {
+            adopted = *session;
+            if (AdoptPins(app.profile.pins, app.spaces(), *adopted, {}, true)) onMain([] { if (Application::shared) Application::shared->pinsChanged(); });
+            LeaveUnusedPins(*adopted, app.profile.pins);
+            app.placed.reset();
+            app.pinSpaces.reset();
+            session = &*adopted;
+        }
+    }
     if (session) {
         // The space it showed, else the one of its selected tab.
         const auto spaceAt = [&](size_t i) {
@@ -222,6 +235,8 @@ WindowSession Window::session() const
         item->keepSession();
         auto value = item->record;
         if (item->offTheRecord || (!privateMode && item->unrecorded())) value = {};
+        // A pin that went off the record is at its own page again.
+        if (value.url.empty() && !item->pin.empty() && pinsOn()) value.url = item->pinTarget;
         if (value.url.empty()) value.url = "summit:home";
         result.tabs.push_back(std::move(value));
         result.lastUsed.push_back(item->lastUsed);
@@ -238,6 +253,7 @@ WindowSession Window::session() const
     result.selected = active;
     result.compact = compactMode;
     result.focus = focusMode;
+    for (const auto& id : closedPins) if (app.profile.pins.contains(id)) result.closedPins.push_back(id);
     if (app.extensions) result.sidebar = app.extensions->sidebars().session(*this);
     WINDOWPLACEMENT position { sizeof(position) };
     if (GetWindowPlacement(hwnd, &position)) {
@@ -334,7 +350,7 @@ void Window::questionOver()
         if (!Application::shared) return;
         for (const auto& window : Application::shared->windows)
             if (window->id == id && !window->closing && IsWindowEnabled(window->hwnd))
-                if (const auto wanted = std::exchange(window->waitingTab, 0); window->findTab(wanted)) return window->selectTab(wanted);
+                if (const auto wanted = std::exchange(window->waitingTab, 0); window->listed(wanted).key) return window->selectTab(wanted);
     });
 }
 
@@ -404,7 +420,7 @@ void Window::close(Tab* target)
     auto it = std::ranges::find_if(tabs, [target](auto& item) { return item.get() == target; });
     if (it == tabs.end()) return;
     if (fullscreenTab == target) toggleFullscreen();
-    if (tabs.size() == 1) {
+    if (tabs.size() == 1 && !pinAfterClose(*target)) {
         PostMessageW(hwnd, WM_CLOSE, 0, 0);
         return;
     }
@@ -934,7 +950,9 @@ void Window::command(unsigned id)
         } else if (id >= TorBridges && id - TorBridges < summit::tor::BridgeChoices().size())
             app.setTorBridges(summit::tor::BridgeChoices()[id - TorBridges].id);
         else if (id >= ChoosePage && id - ChoosePage < menuURLs.size()) openBookmark(menuURLs[id - ChoosePage], GetKeyState(VK_CONTROL) < 0);
-        else if (id >= ChooseTab && id < ChoosePage) select(id - ChooseTab);
+        else if (id >= ChooseTab && id < ChoosePage) {
+            if (id - ChooseTab < menuTabs.size()) selectTab(menuTabs[id - ChooseTab]);
+        }
         else if (id >= AgentProvider && id - AgentProvider < UserAgentPresets().size()) {
             profile.userAgent = UserAgentPresets()[id - AgentProvider].id;
             app.applyFingerprinting();
@@ -1051,9 +1069,9 @@ bool Window::handle(MSG& msg)
             break;
         default:
             if (key >= '1' && key <= '9') {
-                const auto shown = stripTabs();
+                const auto shown = listedKeys();
                 const auto number = key == '9' ? shown.size() - 1 : size_t(key - '1');
-                if (number < shown.size()) selectTab(shown[number]->id);
+                if (number < shown.size()) selectTab(shown[number]);
                 return true;
             }
         }
@@ -1300,6 +1318,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
             if (drag.moving) dropPlace(drag.now, true);
             invalidate();
         }
+        if (w == dragScrollTimer) dragScroll(true);
         if (w == cleanUpTimer) cleanUp();
         if (w == slideTimer) stepBars();
         if (w == modesTimer) modesTick();
@@ -1590,6 +1609,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
     case refreshPage:
         pendingRefresh = false;
         if (tab() && !closing) {
+            fitPins();
             chrome();
             if (preview.frame) InvalidateRect(preview.frame, nullptr, FALSE);
             if (tilings.size()) InvalidateRect(hwnd, &pageRect, FALSE);

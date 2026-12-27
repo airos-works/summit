@@ -715,6 +715,7 @@ void Application::save()
     saveTimer = 0;
     if (quitNote) quitNote->Keep(profile);
     if (!writable || restoring) return;
+    if (PinsWanted()) std::erase_if(profile.windows, [](const auto& window) { return window.onlyPins; });
     std::vector<WindowSession> sessions;
     for (const auto& window : windows)
         if (!window->privateMode && !window->compact && !window->closing && !window->tabs.empty())
@@ -733,6 +734,7 @@ void Application::save()
         profile.windows.clear();
         if (place.HasFrame()) profile.windows.push_back(std::move(place));
     } else if (!sessions.empty()) profile.windows = std::move(sessions);
+    fitPins();
     writer.Schedule(profile, path);
 }
 
@@ -773,6 +775,7 @@ Window* Application::openLastSession(const WindowSession* beside)
     sessionWaits = false;
     // Nothing saves the first of them in place of all.
     restoring = true;
+    lightPins();
     Window* last = nullptr;
     for (auto& session : profile.windows) {
         if (session.tabs.empty()) continue;
@@ -780,6 +783,7 @@ Window* Application::openLastSession(const WindowSession* beside)
         if (auto* window = open(false, &session)) last = window;
     }
     restoring = false;
+    if (last) openStartPins(*last);
     if (beside || !last) last = open(false, beside);
     if (last) offerCrashReport(*last);
     schedule();
@@ -807,6 +811,7 @@ int Application::run(const LaunchRequest& request)
     if (!RegisterClassExW(&type)) throw std::runtime_error("Unable to register the Summit window.");
     allowDarkMenus();
     clearLeftOver();
+    loadPins();
     restoring = true;
     auto url = externalURL(request.address);
     const bool privateOnly = request.kind == Launch::PrivateWindow;
@@ -868,6 +873,7 @@ int Application::run(const LaunchRequest& request)
     translation = std::make_unique<Translation>(*this);
     live = std::make_unique<LiveFolders>(*this);
     if (!appID.empty() ? !webApps->open(appID) : privateOnly ? !openAsked(true, asked) : !open(false, last) && windows.empty()) throw std::runtime_error("Unable to open Summit.");
+    if (!alone && !windows.empty()) openStartPins(*windows.back());
     if (showing) SetForegroundWindow(showing);
     if (!outside.empty() && !routeOutside(outside)) openOutside(*windows.back(), outside);
     // The pages to open at every start load behind the shown one.

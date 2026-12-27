@@ -4,8 +4,6 @@
 // in core/Pins.h. A pin has a tab in a window only once it is used there
 // (Window::usePin); until then the interfaces draw it from favorites() and
 // pinRows(). docs/spaces.md.
-// NOT FOR EVERYBODY YET: only with SUMMIT_PINS=1, and then only for test
-// profiles, which it changes for good (summit::PinsWanted()).
 #include "Browser.h"
 #include "core/TabOrganizer.h"
 

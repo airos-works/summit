@@ -125,7 +125,7 @@ public:
             }
             break;
         case UIA_HelpTextPropertyId:
-            if (fKind == Item && fKey > 0) text(wide(window->findTab(fKey)->record.url));
+            if (fKind == Item && fKey > 0) text(wide(window->listed(fKey).url));
             else if (fKind == Command && (fKey == Back || fKey == Forward)) text(L"The menu key lists the pages.");
             break;
         case UIA_IsEnabledPropertyId: {
@@ -320,7 +320,11 @@ public:
     {
         auto* window = windowOf(fWindow);
         const auto* group = window ? window->strip.FindGroup(-fKey) : nullptr;
-        if (window && window->strip.FindFolder(-fKey)) {
+        if (const auto* row = window ? window->pinRowAt(fKey) : nullptr; row && !window->pinPanel(fKey)) {
+            *out = row->closed ? ExpandCollapseState_Collapsed : ExpandCollapseState_Expanded;
+            return S_OK;
+        }
+        if (window && window->hasPanel(fKey)) {
             *out = window->panel && window->panel->item() == fKey ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed;
             return S_OK;
         }
@@ -336,7 +340,8 @@ private:
     {
         auto* window = windowOf(fWindow);
         if (!window || !available()) return UIA_E_ELEMENTNOTAVAILABLE;
-        if (window->strip.FindFolder(-fKey)) {
+        if (const auto* row = window->pinRowAt(fKey); row && window->vertical() && row->space != kFavorites) window->closePinFolder(std::string(row->id), !on);
+        else if (window->hasPanel(fKey)) {
             // A folder's tabs are in its panel. Not inside the client's call.
             onMain([hwnd = fWindow, key = fKey, on] {
                 auto* window = windowOf(hwnd);
@@ -376,6 +381,7 @@ private:
     {
         auto* window = windowOf(fWindow);
         if (!window || window->closing || !window->tab()) return false;
+        if (fKind == Item && window->pinRowAt(fKey)) return true;
         if (fKind == Item) return fKey > 0 ? window->findTab(fKey) != nullptr : window->strip.FindGroup(-fKey) || window->strip.FindFolder(-fKey);
         if (fKind == Command) return button(*window) != nullptr;
         return true;
@@ -396,6 +402,22 @@ private:
             return help;
         }
         if (fKind != Item) return {};
+        if (const auto* row = window.pinRowAt(fKey)) {
+            if (fKey == Window::morePins) return row->title + L", " + std::to_wstring(row->pages) + (row->pages == 1 ? L" tab" : L" tabs");
+            auto text = row->folder ? wide(PinFolderSays(utf8(row->title), row->pages)) : row->title;
+            text += row->space == kFavorites ? L", favorite" : row->folder ? L"" : L", pinned";
+            if (const auto* folder = window.app.placeOfPin(row->parent)) text += L", in the folder " + wide(PinLabel(folder->pin));
+            if (row->folder) return row->unread ? text + L", something unread" : text;
+            if (const auto* tab = row->tab) {
+                if (window.app.profile.tabPreferences.unreadBadges)
+                    if (const auto unread = ParseUnreadTitle(tab->record.title).count; unread) text += L", " + wide(UnreadBadgeText(unread)) + L" unread";
+                if (tab->captureKinds()) text += L", capturing";
+                else if (tab->muted) text += L", muted";
+                else if (tab->audible) text += L", playing sound";
+                if (window.tilingOf(tab->id)) text += L", in a split view";
+            }
+            return !row->tab || row->tab->unloaded() ? text + L", not loaded" : text;
+        }
         if (fKey < 0) {
             const auto* group = window.strip.FindGroup(-fKey);
             const auto count = window.shownMembers(-fKey).size();
@@ -600,6 +622,11 @@ bool Window::chromeKey(unsigned key, bool shift)
     const auto* group = focusInStrip && focusKey < 0 ? strip.FindGroup(-focusKey) : nullptr;
     const bool folder = focusInStrip && focusKey < 0 && !group;
     const bool side = focusInStrip && vertical();
+    if (const auto* row = folder && side ? pinRowAt(focusKey) : nullptr; row && row->space != kFavorites && (key == VK_LEFT || key == VK_RIGHT)) {
+        closePinFolder(std::string(row->id), key == VK_LEFT);
+        focusChrome(true, focusKey);
+        return true;
+    }
     if (group && side && (key == VK_LEFT || key == VK_RIGHT)) {
         const auto kept = focusKey;
         collapse(-kept, key == VK_LEFT);
@@ -633,7 +660,8 @@ bool Window::chromeKey(unsigned key, bool shift)
         if (!focusInStrip) {
             command(commandOf(unsigned(chosen)));
         } else if (folder) {
-            openPanel(chosen, true);
+            chooseFolder(chosen);
+            if (!panel) focusChrome(true, chosen);
         } else if (group) {
             collapse(-chosen, !group->collapsed);
             focusChrome(true, chosen);
@@ -646,7 +674,11 @@ bool Window::chromeKey(unsigned key, bool shift)
     case VK_F2:
         if (!focusInStrip) return true;
         if (group) nameGroup(-focusKey);
-        else if (folder) nameFolder(-focusKey);
+        else if (const auto pin = pinAt(focusKey); !pin.empty()) {
+            if (folder) namePinFolder(pin);
+            else if (auto* named = usePin(pin)) renameTab(*named);
+            tidyPins();
+        } else if (folder) nameFolder(-focusKey);
         else if (auto* named = findTab(focusKey)) renameTab(*named);
         return true;
     case VK_DELETE:
@@ -654,6 +686,10 @@ bool Window::chromeKey(unsigned key, bool shift)
             deleteBookmark(*this, all[size_t(focusKey - BarEntry)].id);
         if (!focusInStrip) return true;
         if (folder) return true;
+        if (!pinAt(focusKey).empty() && !findTab(focusKey)) {
+            announce(L"This pinned tab is not open.");
+            return true;
+        }
         if (group) closeGroup(-focusKey);
         else closeByUser(findTab(focusKey));
         if (!closing && tab()) focusChrome(true, tab()->id);

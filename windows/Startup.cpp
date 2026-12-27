@@ -72,7 +72,7 @@ bool Application::setStartPages(const std::string& text)
 
 // What a window opens with, before it does: the pages to open at every start,
 // in the last one, and with "load no tab" a blank tab that is shown.
-void Application::startWith(WindowSession& session, bool pages) const
+void Application::startWith(WindowSession& session, bool pages)
 {
     auto place = [&](const std::string& url) {
         const auto found = std::ranges::find(session.tabs, url, &PageRecord::url);
@@ -83,6 +83,12 @@ void Application::startWith(WindowSession& session, bool pages) const
     const bool fresh = session.tabs.empty(), blank = profile.restoreSession && profile.startUnloaded;
     std::optional<size_t> first;
     for (const auto& page : pages ? profile.startPages : std::vector<std::string>()) {
+        // A pin's page opens in the pin, once there is a window.
+        if (const auto pin = std::ranges::find(session.tabs, page, &PageRecord::url) == session.tabs.end() ? pinOfPage(page) : std::string(); !pin.empty()) {
+            if (startPins.empty()) selectStartPin = !first && (fresh || blank);
+            startPins.push_back(pin);
+            continue;
+        }
         const auto at = place(page);
         if (!first) first = at;
     }

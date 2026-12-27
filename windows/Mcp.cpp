@@ -98,7 +98,10 @@ Tab& resolveTab(const std::string& name)
     const auto windowID = dot == name.npos ? 0 : number(name.substr(0, dot));
     for (const auto& window : Application::shared->windows) {
         if (window->closing || (windowID && window->id != windowID)) continue;
-        if (auto* tab = window->findTab(id)) {
+        auto* tab = window->findTab(id);
+        // A pin without a tab gets it (Pins.cpp).
+        if (!tab && reachable(*window)) tab = window->usePin(window->pinAt(id));
+        if (tab) {
             if (!reachable(*window)) throw mcp::ToolError("That tab is in a private window, which the tools do not reach (Settings > Developer).");
             if (!reachable(*tab)) throw mcp::ToolError("That tab is off the record, which the tools do not reach (Settings > Developer).");
             return acted(*tab);

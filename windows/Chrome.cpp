@@ -1006,12 +1006,17 @@ void Window::menu(unsigned kind)
         }
     }
     else if (kind == TabList) {
-        for (unsigned i = 0; i < tabs.size(); ++i)
-            if (inStrip(*tabs[i])) add(root, ChooseTab + i, escape(label(*tabs[i])).c_str(), true, i == active);
+        menuTabs = listedKeys();
+        const auto here = menuTabs.size();
+        for (unsigned i = 0; i < here; ++i)
+            add(root, ChooseTab + i, escape(listed(menuTabs[i]).title).c_str(), true, tab() && tab()->id == menuTabs[i]);
         // Those of the other spaces, with the name of theirs.
-        if (stripTabs().size() < tabs.size()) separator(root);
-        for (unsigned i = 0; i < tabs.size(); ++i)
-            if (!inStrip(*tabs[i])) add(root, ChooseTab + i, escape(label(*tabs[i]) + L" — " + spaceWords(*tabs[i])).c_str());
+        for (const auto& item : tabs) {
+            if (inStrip(*item)) continue;
+            if (menuTabs.size() == here) separator(root);
+            add(root, ChooseTab + unsigned(menuTabs.size()), escape(label(*item) + L" — " + spaceWords(*item)).c_str());
+            menuTabs.push_back(item->id);
+        }
         separator(root);
         add(root, CloseTab, L"Close current tab\tCtrl+W");
         add(root, CloseDuplicateTabs, L"Close &duplicate tabs", tabs.size() > 1);

@@ -155,13 +155,17 @@ Tab* Window::findTab(int64_t id) const
 void Window::follow()
 {
     const auto current = tab() ? tab()->id : 0;
+    // Put in a group, a pin's tab is an ordinary one; the pin stays.
+    if (pinsOn())
+        for (const auto& item : tabs)
+            if (const auto* entry = item->pin.empty() ? nullptr : strip.Find(item->id); entry && !entry->pinned) leavePin(*item, false);
     const bool untiled = alignSpaces();
     std::map<int64_t, size_t> place;
     for (size_t i = 0; i < strip.tabs.size(); ++i) place[strip.tabs[i].id] = i;
     std::ranges::stable_sort(tabs, {}, [&](const auto& item) { return place.contains(item->id) ? place[item->id] : place.size(); });
     active = std::min(indexOf(current), tabs.empty() ? 0 : tabs.size() - 1);
     followSpace();
-    revealSelected = true;
+    if (!staysPut) revealSelected = true;
     layout();
     if (untiled) showPages();
     invalidate();
@@ -173,6 +177,16 @@ void Window::follow()
 
 void Window::step(int by)
 {
+    if (pinsOn()) {
+        const auto keys = listedKeys();
+        const auto count = int(keys.size()), here = int(std::ranges::find(keys, tab()->id) - keys.begin());
+        for (int i = 1; i <= count; ++i) {
+            const auto key = keys[size_t(((here + by * i) % count + count) % count)];
+            if (strip.Hidden(key)) continue;
+            return selectTab(key);
+        }
+        return;
+    }
     const auto count = int(tabs.size());
     for (int i = 1; i <= count; ++i) {
         const auto index = size_t(((int(active) + by * i) % count + count) % count);
@@ -194,7 +208,7 @@ StripState Window::snapshot(const std::vector<int64_t>& closing) const
         const bool goes = std::ranges::find(closing, item->id) != closing.end();
         // Only a tab about to close needs its back list.
         if (goes) item->keepSession();
-        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted, item->space, item->pin };
+        StripState::Entry entry { item->record, item->pinTarget, item->pinTitle, item->lastUsed, item->muted, item->space, item->pin, goes };
         if (!goes) entry.record.sessionState.clear();
         // Undo would bring it back in the ordinary session.
         if (!privateMode && item->unrecorded()) {
@@ -213,9 +227,13 @@ void Window::changing(const char* what, const std::vector<int64_t>& closing)
     // visit. The others are in the list of closed tabs.
     if (!privateMode && std::ranges::any_of(closing, [this](auto id) { const auto n = indexOf(id); return n < tabs.size() && tabs[n]->unrecorded(); })) {
         changes.Clear();
+        pinChange.reset();
         return;
     }
-    changes.Changed(snapshot(closing), what, int64_t(GetTickCount64()));
+    auto before = snapshot(closing);
+    if (pinsOn()) before.pins = std::make_shared<PinChange>();
+    changes.Changed(std::move(before), what, int64_t(GetTickCount64()));
+    pinChange = changes.NextUndo()->pins; // two that come together are one change
 }
 
 bool Window::standInUnused() const
@@ -232,6 +250,8 @@ void Window::undoTabs(bool redo)
     // A tab that Redo closes again comes back with its back list.
     const auto* next = redo ? changes.NextRedo() : nullptr;
     auto now = snapshot(next ? next->gone : std::vector<int64_t>());
+    if (const auto* step = redo ? next : changes.NextUndo()) now.pins = step->pins;
+    pinChange.reset();
     auto state = redo ? changes.Redo(now) : changes.Undo(now);
     if (!state) return;
     hideToast();
@@ -248,8 +268,13 @@ void Window::undoTabs(bool redo)
 
 void Window::apply(const StripState& state, bool redo)
 {
+    if (state.pins && StepPinChange(app.profile.pins, *state.pins, redo)) {
+        // Before anything asks where they are.
+        app.placed.reset();
+        app.pinSpaces.reset();
+    }
     // Tabs this strip lacks were closed by the change: they come back.
-    std::vector<int64_t> back;
+    std::vector<int64_t> back, unused;
     for (const auto& [id, entry] : state.tabs) {
         if (auto* present = findTab(id)) {
             present->record.tabName = entry.record.tabName;
@@ -263,6 +288,11 @@ void Window::apply(const StripState& state, bool redo)
             continue;
         }
         if (std::ranges::find(state.gone, id) != state.gone.end()) continue;
+        // The tab of a pin that needed none any more, not closed by a person.
+        if (pinsOn() && !entry.pin.empty() && (!entry.closing || tabOfPin(entry.pin))) {
+            unused.push_back(id);
+            continue;
+        }
         auto& added = tabs.emplace_back(std::make_unique<Tab>(*this, entry.record, id));
         added->pinTarget = entry.pinTarget;
         added->pinTitle = entry.pinTitle;
@@ -285,11 +315,15 @@ void Window::apply(const StripState& state, bool redo)
     std::vector<int64_t> gone;
     for (auto id : state.gone) if (findTab(id)) gone.push_back(id);
     auto merged = strip.Merged(state.strip, gone);
+    for (auto id : unused) merged.Remove(id);
     if (!back.empty() && !redo) changes.MarkReturned(back);
     if (!gone.empty()) remove(gone);
     strip = std::move(merged);
     tilings = state.tilings;
+    for (auto id : unused) dropTile(id);
     tilingsChanged();
+    if (state.pins) app.pinsChanged();
+    refreshPins();
     if (!back.empty()) selectTab(findTab(state.selected) ? state.selected : back.front());
     // Its name may be another now.
     if (tab()) tab()->changed();
@@ -315,6 +349,9 @@ void Window::remove(const std::vector<int64_t>& ids, bool record)
         }
         closeFind();
     }
+    // A window whose last ordinary tab closes shows one of its pins.
+    if (const auto* shown = std::ranges::find(ids, selected) != ids.end() ? findTab(selected) : nullptr)
+        if (auto* pinned = pinAfterClose(*shown); pinned && std::ranges::find(ids, pinned->id) == ids.end()) next = pinned->id;
     const bool tiled = std::ranges::any_of(ids, [this](auto id) { return tilingOf(id); });
     // Beside a closed pane is another.
     if (const auto* tiling = next ? tilingOf(selected) : nullptr)
@@ -398,6 +435,19 @@ void Window::putBack(Tab& target, size_t index)
     target.pinTarget = place->pinTarget;
     target.pinTitle = place->pinTitle;
     if (spacesOn() && HasSpace(app.spaces(), place->space)) target.space = place->space;
+    if (pinsOn() && place->pinned) {
+        // The profile's pin that it was, else an ordinary tab.
+        const auto pin = mayPin(target) ? pinOfClosed(*place) : std::string();
+        target.pinTarget.clear();
+        target.pinTitle.clear();
+        if (!pin.empty()) {
+            strip.SetPinned(target.id, true);
+            target.pin = pin;
+        } else strip.Move(target.id, index);
+        refreshPins();
+        follow();
+        return;
+    }
     // A group of another space keeps to itself, whatever its name.
     strip.PutBack(target.id, *place, index, [&](int64_t group) {
         return !spacesOn() || std::ranges::any_of(strip.Members(group), [&](int64_t id) {
@@ -446,9 +496,11 @@ void Window::closeByUser(Tab* target)
 void Window::unloadPinned(Tab& target, bool reset)
 {
     if (&target == tab()) {
+        const auto* pinned = pinAfterClose(target);
         const auto shown = stripTabs();
         const auto at = size_t(std::ranges::find(shown, &target) - shown.begin());
-        if (shown.size() < 2) open();
+        if (pinned) selectTab(pinned->id);
+        else if (shown.size() < 2) open();
         else selectTab(shown[at + 1 < shown.size() ? at + 1 : at - 1]->id);
     }
     target.unload();
@@ -460,6 +512,7 @@ void Window::unloadPinned(Tab& target, bool reset)
     }
     layout();
     invalidate();
+    tidyPins();
     if (!privateMode) app.schedule();
 }
 
@@ -546,6 +599,7 @@ void Window::cleanUp()
 
 void Window::pin(Tab& target, bool on)
 {
+    if (pinsOn()) return void(pinTab(target, on));
     auto next = strip;
     if (!next.SetPinned(target.id, on)) return;
     changing(on ? "Pin tab" : "Unpin tab");
@@ -570,6 +624,13 @@ void Window::editPin(Tab& target)
             return { 1, address.error.empty() && !address.search && !address.url.empty() ? L"" : L"Enter an address, such as https://example.com." };
         });
     if (!answer) return;
+    if (pinsOn()) {
+        const auto asked = ResolveAddress(utf8((*answer)[1]));
+        auto own = CleanTabName(utf8((*answer)[0]));
+        if (own == target.record.title || own == ParseUnreadTitle(target.record.title).title) own.clear();
+        changePin(target, "Edit pin", asked.error.empty() && !asked.search ? asked.url : std::string(), &own, {});
+        return;
+    }
     changing("Edit pin");
     auto typed = CleanTabName(utf8((*answer)[0]));
     target.pinTitle = typed == target.record.title || typed == ParseUnreadTitle(target.record.title).title ? std::string() : typed;
@@ -589,6 +650,7 @@ void Window::editPin(Tab& target)
 
 void Window::renameTab(Tab& target)
 {
+    if (!target.pin.empty() && mayPin(target)) return editPin(target);
     const auto id = target.id;
     auto record = target.record;
     record.tabName.clear();
@@ -754,6 +816,18 @@ void Window::duplicate(Tab& target)
 
 void Window::moveBy(Tab& target, int by)
 {
+    if (!pinAt(target.id).empty()) {
+        // Among the profile's pins, in every window.
+        if (!mayPin(target)) return;
+        changing("Move pin");
+        changePins([&](auto& pins, const auto& spaces) {
+            int left = std::abs(by);
+            while (left && ShiftPin(pins, spaces, target.pin, by > 0)) --left;
+            return left != std::abs(by);
+        });
+        app.pinsChanged();
+        return;
+    }
     // Past its neighbour in the strip, over the tabs of other spaces between.
     const auto shown = stripTabs();
     const auto at = std::ranges::find(shown, &target) - shown.begin() + by;
@@ -862,6 +936,7 @@ void Window::hideToast()
 
 void Window::tabMenu(Tab& target, POINT screen)
 {
+    if (!pinAt(target.id).empty()) return pinMenu(target, screen);
     dismiss();
     const auto id = target.id;
     const auto entry = *strip.Find(id);
@@ -900,7 +975,8 @@ void Window::tabMenu(Tab& target, POINT screen)
         add(L"Block on this site", false);
     }
     menu.separator();
-    menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }));
+    menu.add(entry.pinned ? L"Un&pin tab" : L"&Pin tab", on([this, pinned = entry.pinned](Tab& t) { pin(t, !pinned); }), !pinsOn() || mayPin(target));
+    if (pinsOn()) menu.add(L"Add to favorites", [this, id] { pinCommand({ .what = PinCommand::Do::Favorite, .tab = id }); }, mayPin(target));
     menu.add(L"Rename tab…\tF2", on([this](Tab& t) { renameTab(t); }));
     menu.add(L"Change icon…", on([this](Tab& t) { chooseTabIcon(t); }));
     if (entry.pinned) {
@@ -1073,6 +1149,7 @@ void Window::stripMenu(POINT screen)
         auto spaces = menu.sub(L"Spa&ces");
         spacesMenu(spaces);
         menu.add(L"&New space…", [this] { command(NewSpace); }, app.spaces().size() < kMaxSpaces);
+        if (pinsOn()) menu.add(L"New &folder of pinned tabs…", [this] { newPinFolder({ .what = PinCommand::Do::NewFolder }); });
     }
     menu.add(L"&Vertical tabs", [this] { command(VerticalTabs); }, true, app.profile.verticalTabs);
     if (vertical()) menu.add(L"&Icons only", [this] { command(SidebarCollapse); }, true, app.profile.verticalTabsCollapsed);
@@ -1082,6 +1159,7 @@ void Window::stripMenu(POINT screen)
 
 void Window::itemMenu(int64_t key, POINT screen)
 {
+    if (pinItemMenu(key, screen)) return;
     if (key < 0 && strip.FindFolder(-key)) folderMenu(-key, screen);
     else if (key < 0) groupMenu(-key, screen);
     else if (auto* target = findTab(key)) tabMenu(*target, screen);

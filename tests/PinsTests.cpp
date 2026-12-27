@@ -724,6 +724,7 @@ static void Many()
 
 int main()
 {
+    if (!std::getenv("SUMMIT_PINS")) CHECK(PinsWanted());
     Editing();
     Damage();
     Making();

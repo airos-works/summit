@@ -1253,12 +1253,10 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   `bookmarks-cache.json`. Each data profile gets a folder named for its
   saved key (Default for the main profile), with the bookmark bar and
   other bookmarks in their saved order. The cache has no visit history.
-- **Arc** (#827, Windows; `src/core/BrowserImportArc.cpp`) is a Chromium, but its
-  favorites, pinned tabs and folders are in `StorableSidebar.json` beside its
-  `User Data`, for all profiles. They come as bookmarks, a folder for each space,
-  split views as single pages; the tabs below them as open tabs, a window for each
-  space. Notes and easels are no web pages: the import says how many were left out.
-  Written from the public description of the file, not yet tried with a real one.
+- **Arc** stores favourites, pins and folders in `StorableSidebar.json`
+  beside `User Data`. The Windows importer for the installed browser
+  handles Chromium data separately. Choose the sidebar file for spaces
+  and their contents. Validation has used synthetic files.
   `src/core/SidebarImport.{h,cpp}` (#1039) makes spaces, favourites, pinned tabs
   in their folders and open tabs of a file that the user chose, once however
   often it is imported, with Undo (`tests/SidebarImportTests.cpp`).
@@ -1267,8 +1265,13 @@ uses it; bookmarks and history stay with `BookmarkIO`.
   goes into the user's own one of the same name. The file is untrusted: at most
   32 MB and 20,000 entries, 500 open tabs in one import, names as plain text in
   one line, only http and https pages, addresses without a password; what is
-  left out is counted and said. No page is loaded and no icon fetched. No
-  front end offers it yet.
+  left out is counted and said. The import opens tabs unloaded. On desktop,
+  choose **Arc, from a file** in Import from Another Browser. Select or
+  drop the file, review the counts and choose what to import. The result
+  offers Undo Import. On Android, use **Space options › Import from Arc**
+  in the tab screen. On a Mac, look in `~/Library/Application Support/Arc`.
+  On Windows, find the folder beginning with `TheBrowserCompany.Arc` in
+  `%LOCALAPPDATA%\Packages`, then open `LocalCache\Local\Arc`.
 - **Chromium's passwords and cookies** are encrypted. On Linux the key is fixed
   or in the desktop's keyring (Secret Service or KWallet, which may ask); on
   Windows it is in `Local State`, sealed for the user. What newer versions on

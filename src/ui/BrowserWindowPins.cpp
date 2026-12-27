@@ -3,8 +3,6 @@
 // (Pins.h); a front end only does what they say. A pin has a tab here only
 // once it is used: until then fUnusedPins has what the strip, the menus and
 // the lists show of it, under the number its tab gets later.
-// NOT FOR EVERYBODY YET: only with SUMMIT_PINS=1, and then only for test
-// profiles, which it changes for good (PinsWanted()).
 #include "BrowserWindow.h"
 #if SUMMIT_MODERN_WEBKIT
 #include "Chrome.h"

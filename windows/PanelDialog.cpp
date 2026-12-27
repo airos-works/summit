@@ -3,6 +3,7 @@
 #include "DialogLook.h"
 #include "Menu.h"
 #include <commctrl.h>
+#include <shellapi.h>
 
 namespace summit::win {
 
@@ -184,6 +185,14 @@ INT_PTR CALLBACK PanelDialog::proc(HWND dialog, UINT message, WPARAM w, LPARAM l
     case WM_DRAWITEM:
         self->draw(*reinterpret_cast<DRAWITEMSTRUCT*>(l));
         return TRUE;
+    case WM_DROPFILES: {
+        const auto drop = reinterpret_cast<HDROP>(w);
+        std::wstring path(DragQueryFileW(drop, 0, nullptr, 0), L'\0');
+        DragQueryFileW(drop, 0, path.data(), UINT(path.size() + 1));
+        DragFinish(drop);
+        self->dropped(path);
+        return TRUE;
+    }
     case WM_HSCROLL:
         self->scrolled();
         return TRUE;

@@ -154,6 +154,7 @@ void Tab::release()
 void Tab::create(WKPageConfigurationRef popup, const std::string& url)
 {
     if (view) return;
+    imported = 0;
     // Also said for others: the engine keeps a page it was told of for the next one.
     extensionPage = !popup && window.app.extensions && window.app.extensions->prepare(apart() ? std::string() : url);
     if (popup || extensionPage || apart()) dropPlaceholder();
@@ -385,6 +386,7 @@ void Tab::connect()
         }
         tab.changed();
         if (tab.unrecorded()) return;
+        tab.window.titlePin(tab);
         if (tab.window.app.extensions) tab.window.app.extensions->offer(tab);
         if (auto redirect = tab.window.app.typedWatch.Titled(tab.id, tab.arrivedURL(), tab.record.title,
                 int64_t(GetTickCount64())))

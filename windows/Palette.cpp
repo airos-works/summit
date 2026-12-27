@@ -47,8 +47,18 @@ std::vector<OpenTab> openTabs(const Window& window)
         if (auto name = utf8(label(*tab)); name != title) title = title.empty() ? name : name + " — " + title;
         result.push_back({ tab->id, tab->record.url, title, where });
     }
+    // Pins that have no tab here yet, after them (Pins.cpp).
+    if (window.pinsOn())
+        for (const auto& place : window.app.placedPins()) {
+            const auto item = window.listed(window.pinKey(place.id));
+            if (!item.key || item.tab || item.url.empty()) continue;
+            result.push_back({ item.key, item.url, utf8(item.title), place.space == kFavorites ? "Favorite"
+                : "Space " + DisplayText(ResolveSpace(window.app.spaces(), place.space).space.name, 60) + " · Pinned" });
+        }
     std::stable_sort(result.begin(), result.end(), [&](const auto& a, const auto& b) {
-        return window.findTab(a.id)->lastUsed > window.findTab(b.id)->lastUsed;
+        const auto* first = window.findTab(a.id);
+        const auto* second = window.findTab(b.id);
+        return first && (!second || first->lastUsed > second->lastUsed);
     });
     return result;
 }
@@ -431,7 +441,7 @@ void Palette::choose(int index, Where where)
     if (row.tab) {
         hide();
         window.editing = false;
-        if (window.findTab(row.tab)) window.selectTab(row.tab);
+        if (window.listed(row.tab).key) window.selectTab(row.tab);
         window.leaveAddress();
         return;
     }

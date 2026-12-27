@@ -38,6 +38,8 @@ protected:
     // Whether the dialog may close (Escape, Cancel, the close box).
     virtual bool closing() { return true; }
     virtual void ended() { }
+    // A file dropped on it, after DragAcceptFiles().
+    virtual void dropped(const std::wstring&) { }
 
     HWND add(const wchar_t* type, const std::wstring& text, DWORD style, int id, DWORD ex = 0);
     HWND item(int id) const { return GetDlgItem(hwnd, id); }

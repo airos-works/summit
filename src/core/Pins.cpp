@@ -497,7 +497,7 @@ bool PinsWanted()
 {
     static const bool wanted = [] {
         const char* value = std::getenv("SUMMIT_PINS");
-        return value && std::string_view(value) == "1";
+        return !value || std::string_view(value) != "0";
     }();
     return wanted;
 }

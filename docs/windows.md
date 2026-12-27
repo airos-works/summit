@@ -393,6 +393,36 @@ computer. It is asked about once, never in a private or Tor window, and **Ask to
 General switches it off. There is no note when Windows ends the program at once (a failed stack or call check), and none of a
 page that crashes: that one says so in its tab.
 
+## Pins of the profile (#1030)
+
+Ordinary windows share the [pins of the profile](spaces.md). In vertical tabs the favorites are tiles at the top.
+Below them are the space's pinned tabs as rows with their folders, a line, and
+the ordinary tabs; all of it scrolls together. Across the top and with icons
+only, a pin is its icon and a folder is an icon that opens a panel with its
+pages. The pins take at most half of the row across the top; the others are in
+the panel of "More pinned tabs".
+
+- A pin gets its tab when it is used. Until then it has a number of its own
+  (`Window::pinKey()`), which its tab gets later, so that the keyboard focus and
+  an open card stay with it. `Window::listed()` says what lists show of it.
+- `windows/Pins.cpp` applies core's rules to the windows, `PinStrip.cpp` lays the
+  pins out, draws and drags them, and `PinMenus.cpp` has their menus. Every
+  drag has a menu item. Whether a tab may become or change a pin is decided by
+  `Window::mayPin` alone.
+- All changes go through `Window::pinCommand()`, and each is one step of Undo
+  with the tabs that it moved.
+- A list of places can be older than the profile's pins for a moment, so take a
+  pin from its place (`PlacedPin::pin`), not from the profile by the place's id.
+- A pin's row has a close button only while its page is loaded, when it is
+  selected or under the pointer. It ends the tab and keeps the pin.
+- Import from another browser can read another browser's sidebar from its file
+  (#1039). `windows/SidebarFile.{h,cpp}` reads it in a thread, applies
+  `src/core/SidebarImport` and keeps what Undo needs; `Import.cpp` has the page.
+  Importing bookmarks skips the sidebar. An open tab
+  that came with it is closed by Undo until its page is loaded.
+- To a screen reader a folder is a group that is open or closed, and a pin says
+  "pinned" or "favorite", its folder, and "not loaded" while it has no tab.
+
 ## Busy tabs
 
 A tab in the background that keeps a processor core busy for two minutes brings up a notice with **Unload tab**, **Keep

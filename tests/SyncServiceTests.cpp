@@ -2,6 +2,7 @@
 // rclone helper. All inputs are synthetic and local to run.py's fixture.
 #include "core/CloudSync.h"
 #include "core/FormHistory.h"
+#include "core/Pins.h"
 #include "core/Profile.h"
 #include "core/ProfileWriter.h"
 #include "core/SyncVault.h"
@@ -171,6 +172,56 @@ static void Nextcloud(const fs::path& helper, const fs::path& root, const fs::pa
     b.Wait();
     a.service->SyncNow();
     CHECK(a.Wait().connected && a.profile.bookmarks.Count() == 2);
+}
+
+// Exercise the same Preferences transfer as the apps, without syncing open tabs.
+static void Sidebar(const fs::path& helper, const fs::path& root, const std::string& url)
+{
+    auto setup = Options(url, "sidebar", true);
+    setup.categories = Preferences;
+    Browser phone(root / "phone", helper), desk(root / "desk", helper);
+    auto& local = phone.profile;
+    auto& other = desk.profile;
+    summit::LoadPins(local, {});
+    summit::LoadPins(other, {});
+    const auto work = summit::AddSpace(local.spaces, "Work", "", "red");
+    const auto spaces = summit::OrderedSpaces(local.spaces, {});
+    summit::Pin folder;
+    folder.folder = true;
+    folder.title = "Reading";
+    folder.space = work;
+    const auto parent = summit::AddPin(local.pins, spaces, folder);
+    summit::Pin page;
+    page.url = "https://read.example/";
+    page.title = "Article";
+    page.space = work;
+    page.parent = parent;
+    const auto child = summit::AddPin(local.pins, spaces, page);
+    page.parent.clear();
+    page.space = summit::kFavorites;
+    page.url = "https://mail.example/";
+    const auto favorite = summit::AddPin(local.pins, spaces, page);
+    CHECK(!work.empty() && !parent.empty() && !child.empty() && !favorite.empty());
+    phone.service->Connect(setup);
+    CHECK(phone.Wait().connected);
+    setup.create = false;
+    desk.service->Connect(setup);
+    CHECK(desk.Wait().connected);
+    CHECK(other.pins == local.pins && other.spaces == local.spaces);
+    CHECK(other.pins.at(child).parent == parent && other.pins.at(parent).space == work);
+    CHECK(other.pins.at(favorite).space == summit::kFavorites);
+
+    // Changes on both sides before either has received the other's edit.
+    CHECK(summit::RenameSpace(local.spaces, work, "Library"));
+    other.pins.at(child).title = "Revised";
+    summit::RemovePin(other.pins, spaces, favorite);
+    for (auto* device : {&desk, &phone, &desk}) {
+        device->service->SyncNow();
+        CHECK(device->Wait().connected);
+    }
+    CHECK(other.pins == local.pins && other.spaces == local.spaces);
+    CHECK(!local.pins.contains(favorite) && local.pins.at(child).title == "Revised");
+    CHECK(other.spaces.at(work).name == "Library");
 }
 
 // Open tabs and Send to Device (#725): two devices and one that restarts.
@@ -1086,6 +1137,7 @@ int main(int argc, char** argv)
     Nextcloud(helper, root / "nextcloud", drive, url);
     Intervals(helper, root / "intervals", url);
     Remembered(helper, root / "remembered", url);
+    Sidebar(helper, root / "sidebar", url);
     OpenTabs(helper, root / "tabs", url);
     SentTabs(helper, root / "sent-tabs", url);
     Interrupted(helper, root / "failed", url, Browser::Failed);

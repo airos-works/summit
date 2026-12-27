@@ -48,6 +48,12 @@ std::vector<Tab*> Window::stripTabs() const
 // pins of several spaces.
 std::vector<int64_t> Window::shownMembers(int64_t id) const
 {
+    if (id == -morePins) return pinsBehind;
+    if (pinFolderAt(-id)) {
+        std::vector<int64_t> pages;
+        for (const auto& row : pinsInFolder(pinAt(-id))) pages.push_back(row.key);
+        return pages;
+    }
     auto ids = strip.FindGroup(id) ? strip.Members(id) : strip.Pins(id);
     std::erase_if(ids, [this](int64_t member) { const auto* item = findTab(member); return !item || !inStrip(*item); });
     return ids;
@@ -77,6 +83,7 @@ void Window::followSpace()
     closePanel();
     // A live folder can belong to a space.
     if (!app.profile.liveFolders.empty()) onMain([] { if (auto* app = Application::shared; app && app->live) app->live->tell(); });
+    tidyPins();
     if (!privateMode) app.schedule();
 }
 
@@ -130,6 +137,7 @@ void Window::selectSpace(const std::string& id)
     stripScroll = 0;
     closePanel();
     if (!app.profile.liveFolders.empty()) onMain([] { if (auto* app = Application::shared; app && app->live) app->live->tell(); });
+    tidyPins();
     // Its tab used last, before the pinned ones that it shares.
     const Tab* best = nullptr;
     const auto rank = [this](const Tab& item) { return std::tuple(!strip.Find(item.id)->pinned, item.turn, item.lastUsed); };
@@ -168,7 +176,7 @@ const std::string* Application::pinSpace(const std::string& id) const
 {
     if (!pinSpaces) {
         pinSpaces.emplace();
-        for (auto& pin : PlacePins(profile.pins, spaces())) pinSpaces->emplace(std::move(pin.id), std::move(pin.space));
+        for (const auto& pin : placedPins()) pinSpaces->emplace(pin.id, pin.space);
     }
     const auto found = pinSpaces->find(id);
     return found == pinSpaces->end() ? nullptr : &found->second;
@@ -180,12 +188,13 @@ void Application::refreshSpaces()
     const auto before = spaces();
     const auto pinsBefore = std::exchange(pinSpaces, std::nullopt);
     spaceList.clear();
+    placed.reset();
     const auto& now = spaces();
     const bool same = std::ranges::equal(before, now, [](const auto& a, const auto& b) { return a.id == b.id && a.space == b.space && a.container == b.container; });
     if (same) {
-        if (!pinsBefore) return; // no window has asked about a pin
+        if (!pinsBefore) return pinsChanged(); // no window has asked about a pin
         pinSpace({});
-        if (*pinsBefore == *pinSpaces) return;
+        if (*pinsBefore == *pinSpaces) return pinsChanged();
     }
     for (const auto& window : windows) {
         if (!window->spacesOn() || window->closing) continue;
@@ -194,5 +203,6 @@ void Application::refreshSpaces()
         window->follow();
     }
     if (!same) refreshPreferences();
+    pinsChanged();
 }
 }

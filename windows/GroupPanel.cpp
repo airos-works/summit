@@ -30,7 +30,8 @@ Window* windowOf(HWND hwnd)
 
 GroupPanel::GroupPanel(Window& window, int64_t item, bool focus) : fWindow(window), fItem(item), fFocus(focus)
 {
-    const auto title = window.strip.FindGroup(-item) ? window.groupName(-item) : window.folderName(-item);
+    const auto* row = window.pinRowAt(item);
+    const auto title = row ? row->title : window.strip.FindGroup(-item) ? window.groupName(-item) : window.folderName(-item);
     fHwnd = cardWindow(kPanel, title.c_str(), procedure, window.hwnd, this, WS_EX_CONTROLPARENT | (focus ? 0 : WS_EX_NOACTIVATE));
     if (!fHwnd) return;
     const auto instance = GetModuleHandleW(nullptr);
@@ -79,13 +80,13 @@ void GroupPanel::fill(int64_t chosen)
     SendMessageW(fList, WM_SETREDRAW, FALSE, 0);
     SendMessageW(fList, LB_RESETCONTENT, 0, 0);
     for (auto id : ids()) {
-        const auto* tab = fWindow.findTab(id);
-        if (!tab) continue;
-        const auto title = label(*tab);
-        if (folded(title + L"\n" + wide(tab->record.url)).find(wanted) == std::wstring::npos) continue;
+        const auto tab = fWindow.listed(id);
+        if (!tab.key) continue;
+        const auto& title = tab.title;
+        if (folded(title + L"\n" + wide(tab.url)).find(wanted) == std::wstring::npos) continue;
         fRows.push_back(id);
         // What a screen reader says.
-        SendMessageW(fList, LB_ADDSTRING, 0, LPARAM((tab->unloaded() ? title + L", not loaded" : title).c_str()));
+        SendMessageW(fList, LB_ADDSTRING, 0, LPARAM((!tab.loaded ? title + L", not loaded" : title).c_str()));
     }
     SendMessageW(fList, WM_SETREDRAW, TRUE, 0);
     const auto at = std::ranges::find(fRows, chosen);
@@ -134,8 +135,8 @@ void GroupPanel::choose(int row, bool say)
     SendMessageW(fList, LB_SETCURSEL, WPARAM(row), 0);
     InvalidateRect(fList, nullptr, FALSE);
     if (say)
-        if (const auto* tab = fWindow.findTab(fRows[size_t(row)]))
-            fWindow.announce(label(*tab) + L", " + std::to_wstring(row + 1) + L" of " + std::to_wstring(fRows.size()));
+        if (const auto tab = fWindow.listed(fRows[size_t(row)]); tab.key)
+            fWindow.announce(tab.title + L", " + std::to_wstring(row + 1) + L" of " + std::to_wstring(fRows.size()));
 }
 
 // Later: this is gone by then, and a list box still works on the click.
@@ -158,6 +159,7 @@ void GroupPanel::menu(int row, POINT screen)
         auto* window = windowOf(hwnd);
         if (!window) return;
         window->closePanel();
+        if (window->pinItemMenu(id, screen)) return;
         if (auto* tab = window->findTab(id)) window->tabMenu(*tab, screen);
     });
 }
@@ -320,17 +322,17 @@ void GroupPanel::paintRow(const DRAWITEMSTRUCT& item)
     const RECT area = item.rcItem;
     painter.fill(area, color.bar);
     if (item.itemID >= fRows.size()) return;
-    auto* tab = fWindow.findTab(fRows[item.itemID]);
-    if (!tab) return;
-    const bool here = fWindow.tab() == tab;
+    const auto tab = fWindow.listed(fRows[item.itemID]);
+    if (!tab.key) return;
+    const bool here = tab.tab && fWindow.tab() == tab.tab;
     SetBkMode(item.hDC, TRANSPARENT);
     if (item.itemState & ODS_SELECTED) painter.fill({ area.left + px(2), area.top + 1, area.right - px(2), area.bottom - 1 }, color.over, px(6));
     if (here) painter.fill({ area.left + px(2), area.top + px(6), area.left + px(5), area.bottom - px(6) }, color.accent, px(1));
     const int size = px(16), x = area.left + px(10), y = (area.top + area.bottom - size) / 2;
-    if (auto bitmap = icon(*tab, size)) painter.icon(bitmap, size, x, y, tab->unloaded() ? 110 : 255);
+    if (auto bitmap = fWindow.listedIcon(tab, size)) painter.icon(bitmap, size, x, y, tab.loaded ? 255 : 110);
     else painter.text({ x - px(2), y, x + size + px(2), y + size }, fWindow.icons, color.soft, L"\uE80F");
-    painter.text({ x + size + px(8), area.top, area.right - px(8), area.bottom }, fWindow.smallFont, here ? color.ink : tab->unloaded() ? mix(color.ink, color.bar, 35) : color.ink,
-        label(*tab).c_str(), DT_LEFT);
+    painter.text({ x + size + px(8), area.top, area.right - px(8), area.bottom }, fWindow.smallFont, here || tab.loaded ? color.ink : mix(color.ink, color.bar, 35),
+        tab.title.c_str(), DT_LEFT);
 }
 
 // ---- The window's side ----
@@ -339,7 +341,7 @@ void Window::panelHover(int64_t key)
 {
     if (panel && panel->focused()) return;
     const auto* group = key < 0 ? strip.FindGroup(-key) : nullptr;
-    const bool has = key < 0 && !drag.key && (group ? group->collapsed : strip.FindFolder(-key) != nullptr);
+    const bool has = key < 0 && !drag.key && (group ? group->collapsed : hasPanel(key));
     if (panel && panel->item() == key) KillTimer(hwnd, panelTimer);
     else if (has || panel) SetTimer(hwnd, panelTimer, panel ? GroupPanel::kLeave : GroupPanel::kHover, nullptr);
     else KillTimer(hwnd, panelTimer);
@@ -361,7 +363,7 @@ void Window::panelDue()
         }
         closePanel();
     }
-    if (!item || item->key > 0 || drag.key) return;
+    if (!item || item->key > 0 || drag.key || (item->pin >= 0 && !pinPanel(item->key))) return;
     const auto* group = strip.FindGroup(-item->key);
     if (group && !group->collapsed) return;
     // Not over a window in front, nor behind a menu.
@@ -374,7 +376,7 @@ void Window::panelDue()
 void Window::openPanel(int64_t key, bool focus)
 {
     closeCard();
-    if (key >= 0 || (!strip.FindGroup(-key) && !strip.FindFolder(-key))) return;
+    if (key >= 0 || (!strip.FindGroup(-key) && !hasPanel(key))) return;
     panel = std::make_unique<GroupPanel>(*this, key, focus);
 }
 

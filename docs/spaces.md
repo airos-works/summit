@@ -3,9 +3,10 @@
 Spaces are named sets of tabs in a window, as in Arc and Zen: "Work",
 "Personal", "Reading". A window shows one space at a time; each space has
 its own tabs, a colour that tints the tab sidebar, an icon, and optionally a
-container its new tabs open in. Pinned tabs are shared between spaces.
+container its new tabs open in. Favourites appear in every space.
 
-Front ends: air/OS, GNOME and KDE (#685), Windows (#1033).
+The desktop controls below apply to air/OS, Haiku, GNOME, KDE and Windows.
+On [Android](android.md#spaces-and-pins), open the tab screen.
 
 ## What the user sees
 
@@ -64,17 +65,16 @@ Front ends: air/OS, GNOME and KDE (#685), Windows (#1033).
   Right) takes only the tabs on show in the strip: those of other spaces and
   those an extension has hidden stay (#766). Undo puts a closed tab back in
   the space it was in.
-- **Pinned tabs** (the sidebar's tiles) are shared by container (Zen's
-  "separate essentials"): a pinned tab shows in the spaces whose container
-  is its container, so a Work space with the Work container shows the Work
-  pins and the spaces without a container show the pins without one. A
-  pinned tab whose container no space has shows in every space. Unpinning
-  puts a tab in the window's space.
+- **Pinned tabs** belong to a space. Mark one as a favourite to see it in every space.
+  The same pins appear in each ordinary window. Folders may contain other
+  folders. Existing pins become favourites unless their container already
+  limits them to a single space. With Preferences sync on, other devices
+  receive the folders, favourites and web pins. Local files stay local.
 - **One space.** Until a second space is made, every tab is in a space
   called Home and the foot shows its mark and the +. Making a space saves
   Home as a real space with the tabs already open in it.
-- Private, Tor, web app and pop-up windows and the mobile view have no
-  spaces: their strip shows every tab.
+- Private, Tor, web app and pop-up windows and the air/OS mobile view have no
+  spaces. Their strip shows every tab.
 
 ## Background behaviour
 
@@ -128,8 +128,7 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
     colour, the theme is lost. And a colour changed away and back in an older
     version between two syncs leaves the theme, as nothing shows that it was
     gone.
-- **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}`; not public yet:
-  only a start with `SUMMIT_PINS=1` has them, on air/OS, GNOME and KDE):
+- **Pins of the profile** (#1030, `src/core/Pins.{h,cpp}` on all platforms):
   favourites, which every space shows, and pinned
   tabs of one space, in folders that can hold folders (8 deep, 2000 pins).
   `Profile::pins` keeps them by id. A window has a tab only for the pins that
@@ -140,7 +139,7 @@ extensions' sense (`tabs.hide()`): extensions see them as ordinary tabs.
   devices that do it apart have one set. `PlacePins` works out what is shown
   where: two devices can change folders at the same time, and a folder that is
   gone, inside itself or too deep is put right there and never written back.
-  `PlanPins` brings an open window in line. In the file `FitPins` gives every
+  `PlanPins` brings an open window in line. On desktop `FitPins` gives every
   pin a tab, 500 tabs a window at most, and the older keys of the session
   (`pinned`, `pinTargets`, `pinFolders`…) are still written, for a version of
   Summit without pins.

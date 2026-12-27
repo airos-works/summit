@@ -126,6 +126,12 @@ void addTabTools(mcp::Server& server)
                 if (!reachable(*window)) continue;
                 Json tabs = Json::array();
                 for (const auto& tab : window->tabs) tabs.push_back(reachable(*tab) ? describe(*tab) : Json { { "id", tabName(*tab) }, { "offTheRecord", true } });
+                // Pinned tabs that this window has not used yet: a tool that names one makes its tab.
+                if (window->pinsOn())
+                    for (const auto& place : window->app.placedPins())
+                        if (const auto item = window->listed(window->pinKey(place.id)); item.key && !item.tab && !item.url.empty())
+                            tabs.push_back({ { "id", std::to_string(window->id) + "." + std::to_string(item.key) }, { "url", item.url }, { "title", utf8(item.title) },
+                                { "selected", false }, { "loading", false }, { "pinned", true }, { "pin_target", item.url }, { "has_page", false }, { "on_screen", false } });
                 Json entry { { "id", window->id }, { "private", window->privateMode }, { "tor", window->tor }, { "active", window.get() == front }, { "tabs", std::move(tabs) } };
                 if (window->preview.tab && reachable(*window->preview.tab)) entry["preview"] = { { "url", window->preview.tab->record.url }, { "title", window->preview.tab->record.title } };
                 if (window->spacesOn()) {
