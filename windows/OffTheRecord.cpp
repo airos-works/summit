@@ -76,6 +76,7 @@ void Application::privateSessionEnded()
     if (!privateSessionOpen()) {
         answersEnd(BrowsingKind::Private);
         privateCertificates.clear();
+        forgetPrivateIcons();
         if (std::ranges::none_of(windows, [](auto& window) { return window->tor; })) ContentBlockerService::Shared().SetPrivateSessions(false);
     }
     if (downloads) downloads->windowClosed();

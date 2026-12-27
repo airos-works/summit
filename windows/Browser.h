@@ -1568,6 +1568,7 @@ void endLocation();
 void configureLocation(WKPageUIClientV13&);
 void startIcons(const fs::path& directory);
 void forgetIcons();
+void forgetPrivateIcons();
 // What a saved answer of a site is called (SitePanel.cpp).
 std::wstring sitePermissionLabel(const std::string& permission);
 // Commands.cpp
