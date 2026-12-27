@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Element sound</title>
+<body><button>Check audio through Web Audio</button><pre></pre>
+<script>
+// Serve make-media.sh's clips with serve.py on two ports. Pass the other
+// port as ?other=18994 to check that a response without CORS stays silent.
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function check() {
+    const context = new AudioContext();
+    const video = document.createElement("video");
+    video.loop = true;
+    document.body.append(video);
+    const analyser = context.createAnalyser();
+    const samples = new Float32Array(analyser.fftSize);
+    const gain = context.createGain();
+    gain.gain.value = .05;
+    context.createMediaElementSource(video).connect(analyser).connect(gain).connect(context.destination);
+    const levels = {};
+    async function sample(name) {
+        await delay(400);
+        let peak = 0;
+        const start = video.currentTime;
+        for (let i = 0; i < 12; ++i) {
+            await delay(40);
+            analyser.getFloatTimeDomainData(samples);
+            peak = Math.max(peak, Math.hypot(...samples) / Math.sqrt(samples.length));
+        }
+        if (!video.paused && video.currentTime === start) throw Error(name + " stalled");
+        levels[name] = peak;
+        document.querySelector("pre").textContent = JSON.stringify(levels, null, 2);
+    }
+    try {
+        await context.resume();
+        video.src = "h264.mp4";
+        await video.play();
+        await sample("playing");
+        video.volume = .25;
+        await sample("quarter");
+        video.muted = true;
+        await sample("muted");
+        video.muted = false;
+        video.volume = 1;
+        video.pause();
+        await sample("paused");
+        video.currentTime = 1;
+        await video.play();
+        await sample("seek");
+        video.playbackRate = 1.5;
+        await sample("faster");
+        video.playbackRate = 1;
+        video.src = "mse.webm";
+        await video.play();
+        await sample("changed");
+        const other = new URLSearchParams(location.search).get("other");
+        if (other) {
+            const url = new URL("h264.mp4", location.href);
+            url.port = other;
+            if (url.origin === location.origin) throw Error("Specify a different port");
+            video.src = url;
+            await video.play();
+            await sample("crossOrigin");
+            video.src = "h264.mp4";
+            await video.play();
+            await sample("restored");
+        }
+        const ratio = levels.quarter / levels.playing;
+        return ["playing", "seek", "faster", "changed"].every(name => levels[name] > .001)
+            && ratio > .2 && ratio < .3 && levels.muted === 0 && levels.paused === 0
+            && (!other || levels.crossOrigin === 0 && levels.restored > .001);
+    } finally {
+        video.pause();
+        await context.close();
+        video.remove();
+        await fetch("/result", {method: "POST", body: JSON.stringify({levels})});
+    }
+}
+document.querySelector("button").onclick = async function() {
+    this.disabled = true;
+    try { document.title = (await check()) ? "PASS element sound" : "FAIL element sound"; }
+    catch (error) { document.title = "FAIL " + error; }
+    this.disabled = false;
+};
+</script>
