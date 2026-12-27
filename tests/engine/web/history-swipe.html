@@ -1,0 +1,24 @@
+<!doctype html>
+<title>Testing history swipes</title>
+<style>
+body { margin: 0 }
+div { height: 130px; width: 400px }
+#scroll { overflow-x: auto }
+#wide { width: 1400px; height: 60px }
+</style>
+<div>History may use a horizontal touchpad gesture here.</div>
+<div id="scroll"><div id="wide">An inner scroller keeps its gesture.</div></div>
+<div id="handled">A non-passive wheel handler keeps its gesture.</div>
+<script>
+const list = document.getElementById("scroll");
+list.addEventListener("scroll", () => {
+    if (list.scrollLeft > 0 && document.title === "HISTORY SWIPE")
+        document.title = "LIST SCROLLED";
+});
+document.getElementById("handled").addEventListener("wheel", event => {
+    event.preventDefault();
+    if (event.defaultPrevented)
+        document.title = "WHEEL CANCELED";
+}, {passive: false});
+onload = () => setTimeout(() => document.title = "HISTORY SWIPE", 250);
+</script>

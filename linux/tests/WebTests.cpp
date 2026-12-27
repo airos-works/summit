@@ -1,4 +1,5 @@
 // Run tests/engine/web against the same WPE WebKit as the Linux browser.
+#include "../../src/core/HistorySwipe.h"
 #include <wpe/webkit.h>
 #include <wpe/headless/wpe-headless.h>
 #include <libsoup/soup.h>
@@ -10,6 +11,9 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+
+using WheelObserver = void (*)(double, double, gboolean, gboolean, gboolean, gboolean, gpointer);
+extern "C" void webkit_summit_web_view_set_wheel_observer(WebKitWebView*, WheelObserver, gpointer);
 
 namespace {
 namespace fs = std::filesystem;
@@ -110,6 +114,62 @@ struct Page {
         return failure;
     }
 
+    // Exercise the same coalescer, page and async scroller as GNOME and KDE.
+    // A plain area at the top, an overflow scroller, and a wheel listener.
+    std::string CheckHistorySwipe()
+    {
+        struct Stroke {
+            summit::HistorySwipe swipe;
+            bool sawMotion = false;
+            bool pending = false;
+        } stroke;
+        webkit_summit_web_view_set_wheel_observer(view,
+            +[](double dx, double dy, gboolean fingers, gboolean used, gboolean, gboolean pending, gpointer data) {
+                auto& state = *static_cast<Stroke*>(data);
+                if (fingers && dx) state.sawMotion = true;
+                state.pending = pending;
+                state.swipe.Result(dx, dy, fingers, used, pending, true, true, false, g_get_monotonic_time() / 1000);
+            }, &stroke);
+        auto* target = webkit_web_view_get_wpe_view(view);
+        auto pause = [](unsigned ms) {
+            bool done = false;
+            g_timeout_add(ms, +[](gpointer data) -> gboolean {
+                *static_cast<bool*>(data) = true;
+                return G_SOURCE_REMOVE;
+            }, &done);
+            while (!done) g_main_context_iteration(nullptr, TRUE);
+        };
+        std::string error;
+        struct Case { int y, delta, want; };
+        // At its initial left edge the list has no more content to the
+        // left. The next stroke, in the other direction, scrolls the list.
+        for (auto test : { Case { 50, 24, -1 }, Case { 50, -24, 1 }, Case { 180, 24, -1 },
+                 Case { 180, -24, 0 }, Case { 320, 24, 0 } }) {
+            stroke = {};
+            for (int i = 0; i <= 10; ++i) {
+                auto* event = wpe_event_scroll_new(target, WPE_INPUT_SOURCE_TOUCHPAD, g_get_monotonic_time() / 1000,
+                    WPEModifiers(0), i == 10 ? 0 : test.delta, 0, TRUE, i == 10, 100, test.y);
+                wpe_view_event(target, event);
+                wpe_event_unref(event);
+                pause(25);
+            }
+            pause(400);
+            const int actual = stroke.swipe.End();
+            const char* wantedTitle = test.y == 320 ? "WHEEL CANCELED" : test.y == 180 && !test.want ? "LIST SCROLLED" : "HISTORY SWIPE";
+            if (g_strcmp0(webkit_web_view_get_title(view), wantedTitle)) {
+                error = std::string("Missing page response: ") + wantedTitle;
+                break;
+            }
+            if (!stroke.sawMotion || stroke.pending || actual != test.want) {
+                error = "Swipe at " + std::to_string(test.y) + " expected " + std::to_string(test.want)
+                    + ", got " + std::to_string(actual) + (!stroke.sawMotion ? " (no input)" : stroke.pending ? " (pending)" : "");
+                break;
+            }
+        }
+        webkit_summit_web_view_set_wheel_observer(view, nullptr, nullptr);
+        return error;
+    }
+
     std::string CheckTitle()
     {
         for (;;) {
@@ -118,6 +178,8 @@ struct Page {
             int offset = 0;
             if (title && std::sscanf(title, "TOOLTIP %lf %lf %n", &x, &y, &offset) == 2 && offset && title[offset])
                 return CheckToolTip(x, y, title + offset);
+            if (title && g_str_equal(title, "HISTORY SWIPE"))
+                return CheckHistorySwipe();
             if (title && g_str_equal(title, "PASS"))
                 return {};
             if (title && g_str_has_prefix(title, "FAIL "))

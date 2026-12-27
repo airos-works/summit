@@ -1,6 +1,7 @@
 #pragma once
 #include <SupportDefs.h>
 namespace summit {
+constexpr uint32 kFinishHistorySwipe = 'swpe';
 constexpr uint32 kNavigate = 'navi';
 constexpr uint32 kNewTab = 'ntab';
 constexpr uint32 kCreateTabOnApp = 'atap';

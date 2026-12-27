@@ -3204,6 +3204,9 @@ void BrowserWindow::AttachPageView(Tab& tab, BWebKitView* webView, bool extensio
 #endif
     // Sites that ask for a name and password get a sign-in sheet (#87).
     if (!extensionPage) webView->SetAuthenticationRequests(true);
+#ifdef B_WEBKIT_HAS_WHEEL_OBSERVER
+    if (!extensionPage && fMouse.historySwipe) webView->SetWheelObserver(true);
+#endif
 #ifdef B_WEBKIT_HAS_FORM_RESEND
     webView->SetFormResendRequests(true);
 #endif
@@ -3737,6 +3740,7 @@ void BrowserWindow::SelectAfterRemoval(int64 fallback)
 void BrowserWindow::SelectTab(int64 id, bool forClose, const std::set<int64>& highlighted)
 {
 #if SUMMIT_MODERN_WEBKIT
+    if (fSwipeOwner && fSwipeOwner != id) FinishSwipe(false);
     if (auto* row = FindTabByID(id); row && row->mirror) {
         fTakeShared = row->sharedID;
         PublishSharedTabs();
@@ -6322,6 +6326,7 @@ void BrowserWindow::WindowActivated(bool active)
     if (!active && fCardTab && !fCardFocused) CloseTabCard();
     if (!active) {
         CancelGesture();
+        FinishSwipe(false);
         HideSearchButton();
     }
     if (fTabStrip && fExtensionColors.HasUInt32("frame_inactive")) fTabStrip->Invalidate();
@@ -10075,6 +10080,12 @@ void BrowserWindow::MessageReceived(BMessage* message)
             if (auto* target = FindTabByID(message->GetInt64("tab", 0)); target && target->view) target->view->CopyMenuImage();
             break;
 #endif
+#ifdef B_WEBKIT_HAS_WHEEL_OBSERVER
+        case B_WEBKIT_WHEEL_RESULT: WheelResult(*message); break;
+        case kFinishHistorySwipe:
+            if (message->GetUInt64("serial", 0) == fSwipeSerial) FinishSwipe(true);
+            break;
+#endif
         case B_WEBKIT_AUTHENTICATION_REQUESTED: AuthenticationRequested(*message); break;
 #ifdef B_WEBKIT_HAS_FORM_RESEND
         case B_WEBKIT_FORM_RESEND_REQUESTED: FormResendRequested(*message); break;
@@ -12146,6 +12157,9 @@ void BrowserWindow::WebKitStateChanged(const BMessage& message)
                 RefreshNoticeBar();
             }
         }
+#if SUMMIT_MODERN_WEBKIT
+        if (generation != tab->loadGeneration && fSwipeOwner == tab->id) FinishSwipe(false);
+#endif
         tab->loadGeneration = generation;
         fAutoPipControl.PageGone(uint64_t(tab->id));
         if (tab->id == fSelected) {

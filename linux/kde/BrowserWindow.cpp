@@ -4874,7 +4874,8 @@ void BrowserWindow::updateStatus()
 {
     auto* tab = selectedTab();
     const auto link = tab && m_model->chromeShown().status ? qt(tab->hoveredLink()) : QString();
-    const auto text = !link.isEmpty() ? link : m_messageTimer->isActive() ? m_message : QString();
+    const auto text = tab && !tab->swipeLabel().empty() ? qt(tab->swipeLabel())
+        : !link.isEmpty() ? link : m_messageTimer->isActive() ? m_message : QString();
     m_status->setText(text);
     m_status->resize(m_status->sizeHint().boundedTo(m_stack->size()));
     m_status->move(0, m_stack->height() - m_status->height());

@@ -118,6 +118,7 @@ Tab::~Tab()
 
 void Tab::release()
 {
+    if (window.swipeTab == id) window.finishSwipe(false);
     if (mirror) return;
     if (window.app.signIns) window.app.signIns->closed(id);
     if (window.app.feeds) window.app.feeds->removed(id);
@@ -183,6 +184,18 @@ void Tab::connect()
 {
     if (window.app.sync && !apart()) window.app.sync->attach(*this);
     acceptFileDrops(view.get(), this);
+    using Observer = void (*)(double, double, bool, bool, bool, bool, void*);
+    using SetObserver = void (*)(WKPageRef, Observer, void*);
+    static const auto set = [] {
+        HMODULE engine = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&WKPageGetTypeID), &engine);
+        return engine ? reinterpret_cast<SetObserver>(GetProcAddress(engine, "WKSummitSetWheelObserver")) : nullptr;
+    }();
+    if (set) set(page, [](double x, double y, bool fingers, bool used, bool end, bool pending, void* data) {
+        if (auto* tab = tabWithID(reinterpret_cast<int64_t>(data)))
+            tab->window.wheelResult(*tab, x, y, fingers, used, end, pending);
+    }, reinterpret_cast<void*>(id));
     WKViewSetFullScreenCallback(view.get(), [](bool enter, const void* info) {
         auto& tab = from(info);
         return tab.window.pageFullscreen(tab, enter);
@@ -273,6 +286,7 @@ void Tab::connect()
     nav.didStartProvisionalNavigation = [](WKPageRef, WKNavigationRef, WKTypeRef, const void* info) {
         ContentBlockerService::Shared().PageLoadStarted();
         auto& tab = from(info);
+        if (tab.id == tab.window.swipeTab) tab.window.finishSwipe(false);
         if (tab.window.fullscreenTab == &tab) tab.window.toggleFullscreen();
         if (tab.window.app.sync && !tab.apart()) tab.window.app.sync->navigation(tab);
         if (tab.window.app.signIns) tab.window.app.signIns->started(tab);

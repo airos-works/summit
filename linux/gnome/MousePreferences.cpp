@@ -99,6 +99,14 @@ void AddMouseGroup(AdwPreferencesPage* page)
         Browser::shared().saveSoon();
     }), nullptr);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), gestures);
+    auto* swipe = adw_switch_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(swipe), "Swipe with two fingers to go back or forward");
+    adw_switch_row_set_active(ADW_SWITCH_ROW(swipe), Browser::shared().profile().mouse.historySwipe);
+    g_signal_connect(swipe, "notify::active", G_CALLBACK(+[](AdwSwitchRow* row, GParamSpec*, gpointer) {
+        Browser::shared().profile().mouse.historySwipe = adw_switch_row_get_active(row);
+        Browser::shared().saveSoon();
+    }), nullptr);
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), swipe);
     auto* zoom = adw_switch_row_new();
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(zoom), "Zoom with Ctrl and the wheel");
     adw_switch_row_set_active(ADW_SWITCH_ROW(zoom), Browser::shared().profile().mouse.wheelZoom);

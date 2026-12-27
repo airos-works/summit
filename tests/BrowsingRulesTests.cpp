@@ -80,6 +80,8 @@ int main()
     Expect(mouse::Autoscrolls(settings, false) && !mouse::Autoscrolls(settings, true), "autoscroll by default");
     settings.autoscroll = "on";
     Expect(mouse::Autoscrolls(settings, true), "autoscroll on");
+    Expect(!settings.historySwipe, "touchpad navigation starts off");
+    settings.historySwipe = true;
     settings.gestures = true;
     settings.wheelZoom = false;
     Expect(mouse::FromJson(mouse::ToJson(settings)) == settings, "mouse round trip");

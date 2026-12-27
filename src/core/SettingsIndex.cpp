@@ -290,6 +290,7 @@ const std::vector<Setting> kSettings {
     {"site-permissions", "Site permissions", "sites", "camera, microphone, location, notifications, pop-ups, sound, allow, block, remove", All4, "Site permissions", "Saved Answers", "Site Permissions"},
     {"site-zoom", "Zoom levels of sites", "sites", "page zoom, page size, zoom of a site, reset zoom", W, "", "", "", "Zoom"},
     {"unread-sites-off", "Sites whose tabs show no unread counts", "sites", "badge, unread, pinned tabs", W, "", "", "", "No unread counts"},
+    {"history-swipe", "Swipe with two fingers to go back or forward", "shortcuts", "touchpad, trackpad, horizontal scroll, history", All4, "", "", "", "", "browsing"},
     {"middle-scroll", "Scroll by pressing the middle button on a page", "shortcuts", "autoscroll, middle click, pan scrolling, wheel button", All4, "", "", "", "", "browsing"},
     {"command-wheel-zoom", "Zoom the page with Command and the mouse wheel", "shortcuts", "ctrl, scroll wheel, page zoom, zooming by accident", A},
     {"link-rules", "Where links open", "links", "link routing, rules, open links in, container for site, small window, other apps, sites to replace, rewrite, redirect, test a link", All4,

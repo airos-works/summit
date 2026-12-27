@@ -499,6 +499,7 @@ void Window::select(Tab& tab, const std::set<Tab*>& highlighted)
     const std::string space = fSpace;
     followTabToSpace(tab);
     if (fSelected != &tab) {
+        if (fSelected) fBrowser->cancelSwipe(*fSelected);
         if (fDelegate)
             fDelegate->dismissNotice(kSeekNotice);
         // The tab left may have been in the strip as the selected one only.
@@ -4064,6 +4065,7 @@ void Browser::windowFocused(Window& window)
         window.select(*window.selected());
     if (fFocused == &window)
         return;
+    if (fFocused && fFocused->selected()) cancelSwipe(*fFocused->selected());
     fFocused = &window;
     tabsChanged();
 }
@@ -5673,6 +5675,7 @@ void Browser::destroyPage(Tab& tab, bool keepState)
         g_signal_handler_disconnect(view, id);
     tab.fSignals.clear();
     tab.fAddress = { };
+    watchWheel(tab, false);
     tab.fView = nullptr;
     tab.fLoading = false;
     webkit_web_view_try_close(view);
@@ -9051,9 +9054,62 @@ void Browser::applyOverrideColors(WebKitWebView* view)
     g_object_set_data(G_OBJECT(manager), "summit-override-colors", GINT_TO_POINTER(fProfile.overrideColors));
 }
 
+void Browser::cancelSwipe(Tab& tab)
+{
+    if (tab.fSwipeTimer) g_source_remove(std::exchange(tab.fSwipeTimer, 0));
+    tab.fHistorySwipe.Cancel();
+    if (!std::exchange(tab.fSwipeLabel, {}).empty()) changed(tab, HoverChanged);
+}
+
+void Browser::watchWheel(Tab& tab, bool attach)
+{
+    using Observer = void (*)(double, double, gboolean, gboolean, gboolean, gboolean, gpointer);
+    using SetObserver = void (*)(WebKitWebView*, Observer, gpointer);
+    static const auto set = reinterpret_cast<SetObserver>(dlsym(RTLD_DEFAULT, "webkit_summit_web_view_set_wheel_observer"));
+    if (!set) return;
+    if (!attach) {
+        set(tab.view(), nullptr, nullptr);
+        if (tab.fSwipeTimer) g_source_remove(std::exchange(tab.fSwipeTimer, 0));
+        tab.fHistorySwipe.Cancel();
+        tab.fSwipeLabel.clear();
+        return;
+    }
+    set(tab.view(), +[](double x, double y, gboolean precise, gboolean used, gboolean end, gboolean pending, gpointer data) {
+        auto& browser = Browser::shared();
+        auto& tab = *static_cast<Tab*>(data);
+        if (tab.fSwipeTimer) g_source_remove(std::exchange(tab.fSwipeTimer, 0));
+        auto& swipe = tab.fHistorySwipe;
+        if (!browser.profile().mouse.historySwipe || browser.focusedWindow() != &tab.window()
+            || tab.window().selected() != &tab || !precise) {
+            swipe.Cancel();
+        } else {
+            swipe.Result(x, y, true, used, pending, tab.canGoBack(), tab.canGoForward(), false, g_get_monotonic_time() / 1000);
+            if (!pending) tab.fSwipeTimer = g_timeout_add(end ? 1 : summit::HistorySwipe::kPause, +[](gpointer data) -> gboolean {
+                auto& tab = *static_cast<Tab*>(data);
+                auto& browser = Browser::shared();
+                tab.fSwipeTimer = 0;
+                const int go = tab.fHistorySwipe.End();
+                if (!std::exchange(tab.fSwipeLabel, {}).empty()) browser.changed(tab, HoverChanged);
+                if (go && browser.profile().mouse.historySwipe && browser.focusedWindow() == &tab.window()
+                    && tab.window().selected() == &tab) {
+                    if (go < 0) browser.goBack(tab);
+                    else browser.goForward(tab);
+                }
+                return G_SOURCE_REMOVE;
+            }, &tab);
+        }
+        auto label = swipe.Label();
+        if (tab.fSwipeLabel != label) {
+            tab.fSwipeLabel = std::move(label);
+            browser.changed(tab, HoverChanged);
+        }
+    }, &tab);
+}
+
 void Browser::configurePage(Tab& tab)
 {
     auto* view = tab.fView;
+    watchWheel(tab, true);
     tab.fSafetyComes = tab.fSafetyShown = false;
     // A muted tab that was unloaded is still muted.
     if (tab.fMuted)
@@ -9157,6 +9213,8 @@ void Browser::configurePage(Tab& tab)
             tab->fErrorPage = !tab->fUrl.empty() && std::exchange(tab->fErrorPageComes, {}) == tab->fUrl;
             // The link under the pointer was the last page's; the pointer
             // may stay where it is.
+            tab->fHistorySwipe.Cancel();
+            if (!std::exchange(tab->fSwipeLabel, {}).empty()) changes |= HoverChanged;
             if (!std::exchange(tab->fHoveredLink, { }).empty())
                 changes |= HoverChanged;
             // The last document's login form went with it.

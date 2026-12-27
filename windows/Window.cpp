@@ -366,6 +366,7 @@ void Window::select(size_t index)
     if (index >= tabs.size()) return;
     dismiss();
     if (tab() && index != active) {
+        finishSwipe(false);
         // Not of the first tab when the session comes back: nobody was on it.
         if (tab()->turn) tab()->lastUsed = TabUseNow();
         // Before the other page shows, and not for a pane that stays beside it.
@@ -1315,6 +1316,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         }
         break;
     case WM_TIMER:
+        if (w == swipeTimer) finishSwipe(true);
         if (w == fullscreenHintTimer) hideFullscreenHint();
         if (w == toastTimer) hideToast();
         if (w == holdTimer) stepsMenu(heldButton);
@@ -1382,6 +1384,7 @@ LRESULT Window::message(UINT msg, WPARAM w, LPARAM l)
         break;
     case WM_ACTIVATE:
         if (!LOWORD(w)) {
+            finishSwipe(false);
             dismiss();
             // The find or replace bar has the keyboard again with the window.
             const auto focus = GetFocus();

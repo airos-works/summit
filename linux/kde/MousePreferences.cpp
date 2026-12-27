@@ -92,6 +92,13 @@ QGroupBox* mouseGroup(QWidget* parent)
         Browser::shared().saveSoon();
     });
     form->addRow(gestures);
+    auto* swipe = new QCheckBox(QStringLiteral("Swipe with two fingers to go back or forward"), group);
+    swipe->setChecked(Browser::shared().profile().mouse.historySwipe);
+    QObject::connect(swipe, &QCheckBox::toggled, swipe, [](bool on) {
+        Browser::shared().profile().mouse.historySwipe = on;
+        Browser::shared().saveSoon();
+    });
+    form->addRow(swipe);
     auto* zoom = new QCheckBox(QStringLiteral("Zoom with Ctrl and the wheel"), group);
     zoom->setChecked(Browser::shared().profile().mouse.wheelZoom);
     QObject::connect(zoom, &QCheckBox::toggled, zoom, [](bool on) {

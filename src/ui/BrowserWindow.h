@@ -7,6 +7,7 @@
 #include "core/FindReplace.h"
 #include "core/PageCapture.h"
 #include "core/MouseGestures.h"
+#include "core/HistorySwipe.h"
 #include "core/PageProtections.h"
 #include "core/ScrollChrome.h"
 #include "core/SelectionSearch.h"
@@ -1291,6 +1292,12 @@ private:
     // message was a gesture's and goes no further.
     bool GestureMouse(BMessage&, BHandler*);
     void DrawGesture(bool more);
+    void WheelResult(const BMessage&);
+    void FinishSwipe(bool commit);
+    HistorySwipe fHistorySwipe;
+    int64 fSwipeOwner = 0;
+    uint64 fSwipeSerial = 0;
+    BWindow* fSwipeLabel = nullptr;
     void CancelGesture();
     void QuitGestureLabel();
     void ReadMousePreferences();

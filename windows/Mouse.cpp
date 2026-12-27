@@ -78,6 +78,45 @@ void Window::endGesture()
     if (GetCapture() == hwnd) ReleaseCapture();
 }
 
+void Window::finishSwipe(bool commit)
+{
+    KillTimer(hwnd, swipeTimer);
+    const auto owner = std::exchange(swipeTab, 0);
+    const auto go = historySwipe.End();
+    if (swipeLabel) ShowWindow(swipeLabel, SW_HIDE);
+    if (commit && go && app.profile.mouse.historySwipe && GetForegroundWindow() == hwnd && tab() && tab()->id == owner)
+        command(go < 0 ? Back : Forward);
+}
+
+void Window::wheelResult(Tab& source, double dx, double dy, bool fingers, bool used, bool end, bool pending)
+{
+    if (swipeTab && swipeTab != source.id) finishSwipe(false);
+    if (!app.profile.mouse.historySwipe || !fingers || GetForegroundWindow() != hwnd || !source.child
+        || !source.page || tab() != &source || source.coversPage()) {
+        if (swipeTab) finishSwipe(false);
+        return;
+    }
+    swipeTab = source.id;
+    historySwipe.Result(dx, dy, true, used, pending, WKPageCanGoBack(source.page), WKPageCanGoForward(source.page),
+        GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYOUTRTL, int64_t(GetTickCount64()));
+    if (pending) KillTimer(hwnd, swipeTimer);
+    else SetTimer(hwnd, swipeTimer, end ? 1 : UINT(HistorySwipe::kPause), nullptr);
+    auto text = historySwipe.Label();
+    if (text.empty()) {
+        if (swipeLabel) ShowWindow(swipeLabel, SW_HIDE);
+        return;
+    }
+    if (!swipeLabel)
+        swipeLabel = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, L"STATIC", L"",
+            WS_CHILD | WS_DISABLED | SS_CENTER | SS_CENTERIMAGE, 0, 0, 0, 0, hwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
+    RECT page {};
+    GetWindowRect(source.child, &page);
+    MapWindowPoints(nullptr, hwnd, reinterpret_cast<POINT*>(&page), 2);
+    SetWindowTextW(swipeLabel, wide(text).c_str());
+    SetWindowPos(swipeLabel, HWND_TOP, (page.left + page.right - px(100)) / 2, page.bottom - px(60),
+        px(100), px(36), SWP_SHOWWINDOW | SWP_NOACTIVATE);
+}
+
 // True when the message is not for the page.
 bool Window::mouseKey(const MSG& msg)
 {

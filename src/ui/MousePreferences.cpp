@@ -95,6 +95,9 @@ MousePreferences::MousePreferences(std::shared_ptr<SharedProfile> profile)
         .AddGroup(B_VERTICAL, 8).SetInsets(12, 0, 0, 0)
         .Add(fGestures)
         .Add(hint)
+        .Add(new ProfileCheckBox("history-swipe", "Swipe with two fingers to go back or forward", fProfile,
+            [](const Profile& profile) { return profile.mouse.historySwipe; },
+            [](Profile& profile, bool on) { profile.mouse.historySwipe = on; }))
         .Add(new ProfileCheckBox("command-wheel-zoom", "Zoom the page with Command and the mouse wheel", fProfile,
             [](const Profile& profile) { return profile.mouse.wheelZoom; },
             [](Profile& profile, bool on) { profile.mouse.wheelZoom = on; }))

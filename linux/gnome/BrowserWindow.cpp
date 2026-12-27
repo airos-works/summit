@@ -4731,8 +4731,9 @@ void BrowserWindow::tabChanged(Tab& tab, unsigned changes)
     if (changes & PasswordsChanged)
         updatePasswords();
     if (changes & HoverChanged) {
-        gtk_label_set_text(GTK_LABEL(fStatus), tab.hoveredLink().c_str());
-        gtk_widget_set_visible(fStatus, !tab.hoveredLink().empty() && fModel->chromeShown().status);
+        const auto& status = tab.swipeLabel().empty() ? tab.hoveredLink() : tab.swipeLabel();
+        gtk_label_set_text(GTK_LABEL(fStatus), status.c_str());
+        gtk_widget_set_visible(fStatus, !tab.swipeLabel().empty() || (!status.empty() && fModel->chromeShown().status));
     }
     if (changes & ZoomChanged) {
         updateZoomRow();

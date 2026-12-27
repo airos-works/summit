@@ -29,6 +29,9 @@ The runner opens a fresh view for each case in this directory.
   40 ms apart, which scroll down. `SWIPE x y delta count` is the same as two
   fingers on a touch pad that leave it at the end. See `wheel-in-frames.html`
   and `swipes-in-a-row.html`.
+* `HISTORY SWIPE` sends horizontal touchpad strokes to the three areas of
+  `history-swipe.html` and checks the engine's verdict on each stroke.
+  A scroller and a wheel handler each have to prevent a history change.
 * For HTTP tests, name the page `name.http.html`. It runs at the root of a
   private loopback server inside the offline container. A request to
   `/echo-header` returns the bytes of the `X-Summit-Test` request header.

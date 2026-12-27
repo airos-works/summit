@@ -94,6 +94,30 @@ page's lower edge. Escape, the wheel, another button or leaving the window
 cancels. Buttons four and five go back and forward; Preferences › Shortcuts ›
 Mouse changes what each gesture and button does.
 
+## Touchpad history gestures (#1038)
+
+Enable **Swipe with two fingers to go back or forward** in the mouse
+settings. A horizontal gesture shows an arrow and a percentage. Move
+back below 100% before lifting your fingers to cancel. The indicator
+uses no animation. A page without a history entry in that direction
+shows no arrow.
+
+The engine reports whether the page or a scroller handled each batch
+of events. If either used any movement, the gesture stays on that page.
+After scrolling a list to its edge, lift your fingers before swiping
+again for history. On a device without an explicit end event a pause
+of 300 ms ends the gesture. Summit requires touchpad input that the
+system can distinguish from a mouse wheel. The air/OS input server
+provides the precise wheel phases for this. Stock Haiku drivers that
+report only ordinary wheel notches keep scrolling as before.
+
+`tests/HistorySwipeTests.cpp` checks the direction, distance, cancellation
+and outstanding input. The WPE test in `tests/engine/web/history-swipe.html`
+also sends horizontal touchpad events through WebKit. On hardware check
+both directions at a page boundary, a partial reversal, a nested scroll
+area, a page that calls `preventDefault()` on wheel events and a mouse
+wheel with tilt buttons.
+
 ## A form that would be sent again
 
 A page can be the answer to a form (POST). When Summit has not kept it, Back, Forward and Reload would send the form a

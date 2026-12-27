@@ -1132,6 +1132,7 @@ PreferencePage shortcutsPage(Application& app)
     }
     rows.push_back(heading(L"Mouse"));
     auto& settings = app.profile.mouse;
+    rows.push_back(toggle(app, "history-swipe", L"Swipe with two fingers to go back or forward", settings.historySwipe, L"The page gets to scroll first."));
     rows.push_back(toggle(app, "mouse-gestures", L"Mouse gestures", settings.gestures, L"Drawn with the right button held: left goes back, right forward, up and down scroll."));
     rows.push_back(toggle(app, "wheel-zoom", L"Zoom with Ctrl and the wheel", settings.wheelZoom));
     // On unless turned off: the middle button does not paste on Windows (#718).

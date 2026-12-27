@@ -799,6 +799,7 @@ void BrowserWindow::ShareTabs(SharedTabs& strip, const std::vector<BrowserWindow
         auto* picture = find(to, move.tab);
         if (!live || !picture || live->mirror || !picture->mirror || live->closeRequested || live->offTheRecord) return false;
         if (!strip.Adopt(move)) return false;
+        if (from->fSwipeOwner == live->id) from->FinishSwipe(false);
         if (from->fFullScreenTab == live->id) from->ExitPageFullScreen();
         if (from->fPictureInPictureTab == live->id) from->EndPictureInPicture();
         from->DropTabAuthentications(live->id);

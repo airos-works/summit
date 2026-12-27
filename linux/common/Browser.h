@@ -11,6 +11,7 @@
 // Both toolkits run GLib's main loop (Qt's event dispatcher on Linux is
 // GLib's), so the engine's callbacks arrive on the interface's thread.
 #pragma once
+#include "core/HistorySwipe.h"
 
 #include "core/SharedTabs.h"
 
@@ -224,6 +225,7 @@ public:
     // What the tab shows (#712): its chosen icon, drawn, else the site's.
     const Icon& icon() const { return fDrawnIcon.empty() ? fIcon : fDrawnIcon; }
     const Icon& siteIcon() const { return fIcon; }
+    const std::string& swipeLabel() const { return fSwipeLabel; }
     const std::string& hoveredLink() const { return fHoveredLink; }
     // What Summit's protections did on the page since it started loading
     // (#319, #483): the shield button's count and its panel's summary.
@@ -288,6 +290,9 @@ private:
     bool fPrivate;
     uint32_t fContainer = 0;
     WebKitWebView* fView = nullptr;
+    summit::HistorySwipe fHistorySwipe;
+    std::string fSwipeLabel;
+    unsigned fSwipeTimer = 0;
     std::string fUrl, fTitle, fHoveredLink;
     summit::PageAddress fAddress;
     // Mute Site (#730): the site last looked up, and whether its sound is
@@ -2784,6 +2789,8 @@ private:
     void pageAskGone(Tab&);
     void pagesAnswered(const std::shared_ptr<PageAsk>&);
     void showPagesQuestion(const std::shared_ptr<PageAsk>&);
+    void cancelSwipe(Tab&);
+    void watchWheel(Tab&, bool);
     void configurePage(Tab&);
     void removeTab(Window&, Tab&);
     void scheduleBudgetCheck(int64_t deadline = 0);

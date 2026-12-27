@@ -206,6 +206,7 @@ Tab* Browser::takePage(Tab& picture)
     if (!source || !target || !fShared.Adopt({ static_cast<int64_t>(live->id()),
             static_cast<int64_t>(from.id()), static_cast<int64_t>(to.id()) })) return nullptr;
     fSharing = true;
+    cancelSwipe(*live);
     if (!from.fClosing && from.selected() == live) fTabCards->forOtherWindow(*live);
     hidePrompts(*live);
     if (from.fDelegate && live->view()) from.fDelegate->pageDestroying(*live);

@@ -581,6 +581,7 @@ bool Application::takePage(Window& target, int64_t id)
     auto& source = owner->window;
     if (!sharedTabs.Adopt({ id, source.id, target.id })) return false;
     sharingTabs = true;
+    if (source.swipeTab == id) source.finishSwipe(false);
     if (source.fullscreenTab == owner) source.toggleFullscreen();
     if (source.tab() == owner) source.closeFind();
     if (pictures) pictures->ask(*owner);

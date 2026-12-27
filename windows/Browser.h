@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Instance.h"
+#include "core/HistorySwipe.h"
 #include "Paint.h"
 #include "TorService.h"
 #include "../linux/common/Responsive.h"
@@ -638,6 +639,12 @@ struct Window {
         MSG press {};
         bool swallow = false;
     } gesture;
+    static constexpr UINT_PTR swipeTimer = 16;
+    HistorySwipe historySwipe;
+    HWND swipeLabel = nullptr;
+    int64_t swipeTab = 0;
+    void finishSwipe(bool commit);
+    void wheelResult(Tab&, double, double, bool, bool, bool, bool);
     bool mouseKey(const MSG&);
     void endGesture();
     void paintTrail(HDC, const RECT& client);
