@@ -74,6 +74,7 @@ git -C "$checkout" apply "$repo/engine/windows/low-power.patch"
 git -C "$checkout" apply "$repo/engine/windows/native-messaging.patch"
 git -C "$checkout" apply "$repo/engine/windows/socket-tunnel.patch"
 git -C "$checkout" apply "$repo/engine/windows/spelling.patch"
+git -C "$checkout" apply "$repo/engine/windows/tooltips.patch"
 
 mkdir -p "$src"
 touch "$root/.summit-windows-source"
