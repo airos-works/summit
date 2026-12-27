@@ -22304,20 +22304,21 @@ index d66174225183e8f3e3cfa781bd4510ce5b3e4145..b6323861b29b6fabfcbd4163cf20afde
  {
      UserMediaController::provideTo(page, UserMediaController::supplementName(), makeUnique<UserMediaController>(WTF::move(client)));
 diff --git a/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp b/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
-index 18fe9878d870cba0f75b80efeb6644cb95feca81..06d5e3630eaecbe92ca2d49ace8ed3bf9620d36d 100644
+index 18fe9878d870cba0f75b80efeb6644cb95feca81..1329ff970b309ebb1cd446f448fef406873dac80 100644
 --- a/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
 +++ b/Source/WebCore/Modules/mediastream/UserMediaRequest.cpp
-@@ -36,6 +36,9 @@
+@@ -36,6 +36,10 @@
  
  #if ENABLE(MEDIA_STREAM)
  
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++#include "GStreamerCaptureDeviceManager.h"
 +#include "GStreamerVideoCaptureSource.h"
 +#endif
  #include "ContextDestructionObserverInlines.h"
  #include "DocumentPage.h"
  #include "ExceptionCode.h"
-@@ -82,6 +85,12 @@ UserMediaRequest::UserMediaRequest(Document& document, MediaStreamRequest&& requ
+@@ -82,6 +86,12 @@ UserMediaRequest::UserMediaRequest(Document& document, MediaStreamRequest&& requ
  
  UserMediaRequest::~UserMediaRequest()
  {
@@ -22330,7 +22331,7 @@ index 18fe9878d870cba0f75b80efeb6644cb95feca81..06d5e3630eaecbe92ca2d49ace8ed3bf
      if (auto completionHandler = std::exchange(m_allowCompletionHandler, { }))
          completionHandler();
  }
-@@ -171,7 +180,7 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
+@@ -171,7 +181,7 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
  
      m_allowCompletionHandler = WTF::move(completionHandler);
      queueTaskKeepingObjectAlive(*this, TaskSource::UserInteraction, [audioDevice = WTF::move(audioDevice), videoDevice = WTF::move(videoDevice), deviceIdentifierHashSalt = WTF::move(deviceIdentifierHashSalt)](auto& request) mutable {
@@ -22339,7 +22340,7 @@ index 18fe9878d870cba0f75b80efeb6644cb95feca81..06d5e3630eaecbe92ca2d49ace8ed3bf
              auto scopeExit = makeScopeExit([completionHandler = WTF::move(protectedThis->m_allowCompletionHandler)]() mutable {
                  completionHandler();
              });
-@@ -195,6 +204,17 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
+@@ -195,6 +205,17 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
              auto privateStream = WTF::move(privateStreamOrError).value();
  
              Ref document = downcast<Document>(*protectedThis->scriptExecutionContext());
@@ -22357,7 +22358,7 @@ index 18fe9878d870cba0f75b80efeb6644cb95feca81..06d5e3630eaecbe92ca2d49ace8ed3bf
              privateStream->monitorOrientation(document->orientationNotifier());
  
              Ref stream = MediaStream::create(document, WTF::move(privateStream));
-@@ -238,7 +258,68 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
+@@ -238,7 +259,68 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
          };
  
          Ref document = downcast<Document>(*request.scriptExecutionContext());
@@ -22427,12 +22428,23 @@ index 18fe9878d870cba0f75b80efeb6644cb95feca81..06d5e3630eaecbe92ca2d49ace8ed3bf
  
          if (!request.scriptExecutionContext())
              return;
-@@ -303,6 +384,9 @@ void UserMediaRequest::deny(MediaAccessDenialReason reason, const String& messag
+@@ -252,6 +334,9 @@ void UserMediaRequest::allow(CaptureDevice&& audioDevice, CaptureDevice&& videoD
+ 
+ void UserMediaRequest::deny(MediaAccessDenialReason reason, const String& message, MediaConstraintType invalidConstraint)
+ {
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++    GStreamerDisplayCaptureDeviceManager::singleton().closeUnusedSessionsSummit();
++#endif
+     if (!scriptExecutionContext())
+         return;
+ 
+@@ -303,6 +388,10 @@ void UserMediaRequest::deny(MediaAccessDenialReason reason, const String& messag
  
  void UserMediaRequest::stop()
  {
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
 +    m_portalSource.reset();
++    GStreamerDisplayCaptureDeviceManager::singleton().closeUnusedSessionsSummit();
 +#endif
      Ref document = downcast<Document>(*scriptExecutionContext());
      if (auto* controller = UserMediaController::from(protect(document->page()).get()))
@@ -133226,8 +133238,39 @@ index 6338ddb506596848b3115f2215800003e432cd8b..659f1956980714f771244d43c9e3ee57
  
      using SinkAudioDataCallback = Function<void(GRefPtr<GstSample>&&, WTF::MediaTime&&)>;
      void setSinkAudioCallback(SinkAudioDataCallback&&);
+diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCaptureDeviceManager.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCaptureDeviceManager.h
+index 02ef6de3348c97ce06e26d055c37f00d42a1a3a9..e3e82ad02634a010ed36f035c8202ada557cad0b 100644
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCaptureDeviceManager.h
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCaptureDeviceManager.h
+@@ -138,6 +138,15 @@ public:
+     };
+ 
+     void stopSource(const String& persistentID);
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++    // The session is closed when its last source has ended. A source that was only made to check the page's wishes leaves
++    // it open for the one that follows, and closeUnusedSessionsSummit() closes it if none does.
++    enum class CloseSession : bool { No, Yes };
++    void releaseSessionSummit(const String& persistentID, CloseSession);
++    void closeUnusedSessionsSummit();
++    // The desktop has ended the session itself: there is nothing left to close.
++    void sessionClosedByDesktopSummit(const String& persistentID) { m_sessions.remove(persistentID); }
++#endif
+ 
+     // DisplayCaptureManager interface
+     bool requiresCaptureDevicesEnumeration() const final { return true; }
+@@ -148,6 +157,10 @@ private:
+ 
+     Vector<CaptureDevice> m_devices;
+ 
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++    void holdSessionSummit(const String& persistentID, CaptureSourceOrError&);
++#endif
++
+     HashMap<String, std::unique_ptr<PipeWireNodeData>> m_sessions;
+     RefPtr<DesktopPortalScreenCast> m_portal;
+ };
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp
-index f797e51c4659ad6ed388c9ce36ec3f297cf8401f..6603c5a0ca2834c5f766291c154b63f6d939b56c 100644
+index f797e51c4659ad6ed388c9ce36ec3f297cf8401f..8d707e932fa6008af3960f5b3b41ce6cbeeb59d7 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerCapturer.cpp
 @@ -150,9 +150,17 @@ GstElement* GStreamerCapturer::createSource() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
@@ -133251,7 +133294,33 @@ index f797e51c4659ad6ed388c9ce36ec3f297cf8401f..6603c5a0ca2834c5f766291c154b63f6
      } else {
          ASSERT(m_device);
          ASSERT(gst_device_has_classes(m_device->device(), GST_ELEMENT_FACTORY_KLASS_SRC));
-@@ -191,17 +199,36 @@ GstElement* GStreamerCapturer::createSource() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
+@@ -184,6 +192,25 @@ GstElement* GStreamerCapturer::createSource() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
+             });
+             return GST_PAD_PROBE_OK;
+         });
++
++#if USE(SUMMIT)
++        // When the other side ends the stream (somebody stops the sharing in the desktop's panel), a plugin can take the memory
++        // out of its buffers, also out of those that are being read further down. So pass on a buffer of our own with the same
++        // memory. It keeps PipeWire's buffer, which is used again only when ours is gone. This is for DMA-BUFs, other pictures
++        // are copied, see GStreamerVideoCapturer::setupPipeline().
++        GRefPtr picturePad = adoptGRef(gst_element_get_static_pad(m_src.get(), "src"));
++        gst_pad_add_probe(picturePad.get(), GST_PAD_PROBE_TYPE_BUFFER, reinterpret_cast<GstPadProbeCallback>(+[](GstPad*, GstPadProbeInfo* info, gpointer) -> GstPadProbeReturn {
++            auto* original = GST_PAD_PROBE_INFO_BUFFER(info);
++            auto* buffer = gst_buffer_copy(original);
++            if (!buffer) [[unlikely]]
++                return GST_PAD_PROBE_OK;
++            GST_TRACE("Passing on %" GST_PTR_FORMAT " instead of %" GST_PTR_FORMAT, buffer, original);
++            gst_buffer_add_parent_buffer_meta(buffer, original);
++            gst_buffer_unref(original);
++            GST_PAD_PROBE_INFO_DATA(info) = buffer;
++            return GST_PAD_PROBE_OK;
++        }), nullptr, nullptr);
++#endif
+     }
+ 
+     if (gstElementMatchesFactoryAndHasProperty(m_src.get(), "pipewiresrc"_s, "use-bufferpool"_s))
+@@ -191,17 +218,36 @@ GstElement* GStreamerCapturer::createSource() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
  
      if (m_deviceType == CaptureDevice::DeviceType::Camera) {
          GRefPtr srcPad = adoptGRef(gst_element_get_static_pad(m_src.get(), "src"));
@@ -133303,7 +133372,7 @@ index 194d8a22c44c7c249c9af4e0fa848f77a1991615..a75679ff15c21f4cd8fcc123087aa3f4
      void stopDevice(bool disconnectSignals);
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
-index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da256555d35e 100644
+index cb0faac6841dbb16dcbcd00587e08febc34c49c7..744284e3c50b9ad7fcfe1045dd831c3e409dfca5 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerDisplayCaptureDeviceManager.cpp
 @@ -26,6 +26,9 @@
@@ -133330,7 +133399,21 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  }
  
  void GStreamerDisplayCaptureDeviceManager::computeCaptureDevices(CompletionHandler<void()>&& callback)
-@@ -75,6 +83,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+@@ -63,7 +71,13 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+     if (it != m_sessions.end()) {
+         auto& node = it->value;
+         PipeWireCaptureDevice pipewireCaptureDevice { *node, device.persistentId(), device.type(), device.label(), device.groupId() };
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++        auto source = GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
++        holdSessionSummit(device.persistentId(), source);
++        return source;
++#else
+         return GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
++#endif
+     }
+ 
+     if (!m_portal)
+@@ -75,6 +89,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
      if (!session)
          return CaptureSourceOrError({ { }, MediaAccessDenialReason::PermissionDenied });
  
@@ -133343,7 +133426,7 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
      // FIXME: Maybe check this depending on device.type().
      auto outputType = GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Monitor | GStreamerDisplayCaptureDeviceManager::PipeWireOutputType::Window;
  
-@@ -97,7 +111,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+@@ -97,7 +117,12 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
      GUniqueOutPtr<char> objectPathChars;
      g_variant_get(result.get(), "(o)", &objectPathChars.outPtr());
      auto objectPath = GMallocString::unsafeAdoptFromUTF8(WTF::move(objectPathChars));
@@ -133356,7 +133439,7 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
  
      result = session->start();
      if (!result)
-@@ -143,8 +162,17 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
+@@ -143,16 +168,64 @@ CaptureSourceOrError GStreamerDisplayCaptureDeviceManager::createDisplayCaptureS
  
      nodeData->objectId = *nodeId;
      PipeWireCaptureDevice pipewireCaptureDevice { *nodeData, device.persistentId(), device.type(), device.label(), device.groupId() };
@@ -133366,15 +133449,51 @@ index cb0faac6841dbb16dcbcd00587e08febc34c49c7..685a9d4e39cea9ac4b06f4eb82f1da25
 +        return source;
 +    m_sessions.add(device.persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
 +    closeUnclaimedSession.release();
++#if USE(XDG_SCREENCAST_PORTAL)
++    holdSessionSummit(device.persistentId(), source);
++#endif
 +    return source;
 +#else
      m_sessions.add(device.persistentId(), makeUnique<PipeWireNodeData>(WTF::move(*nodeData)));
      return GStreamerVideoCaptureSource::createPipewireSource(WTF::move(pipewireCaptureDevice), WTF::move(hashSalts), constraints);
 +#endif
++}
++
++#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++void GStreamerDisplayCaptureDeviceManager::holdSessionSummit(const String& persistentID, CaptureSourceOrError& source)
++{
++    auto it = m_sessions.find(persistentID);
++    if (!source || it == m_sessions.end())
++        return;
++
++    ++it->value->sourcesSummit;
++    // Not source.source(), which takes the source away from the caller.
++    Ref videoSource = static_cast<GStreamerVideoCaptureSource&>(*source.captureSource);
++    videoSource->holdPortalSessionSummit(it->value->path);
  }
  
++void GStreamerDisplayCaptureDeviceManager::releaseSessionSummit(const String& persistentID, CloseSession closeSession)
++{
++    auto it = m_sessions.find(persistentID);
++    if (it != m_sessions.end() && !--it->value->sourcesSummit && closeSession == CloseSession::Yes)
++        stopSource(persistentID);
++}
++
++void GStreamerDisplayCaptureDeviceManager::closeUnusedSessionsSummit()
++{
++    Vector<String> unused;
++    for (auto& [persistentID, node] : m_sessions) {
++        if (!node->sourcesSummit)
++            unused.append(persistentID);
++    }
++    for (auto& persistentID : unused)
++        stopSource(persistentID);
++}
++#endif
++
  void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID)
-@@ -153,6 +181,10 @@ void GStreamerDisplayCaptureDeviceManager::stopSource(const String& persistentID
+ {
+     if (!m_portal) [[unlikely]]
          return;
  
      auto session = m_sessions.take(persistentID);
@@ -134263,7 +134382,7 @@ index d95d127fed4956bc1d7b0e2927d57e3050b6b54b..4a4cd611f521b230e44590a7c1d87f89
  
  #endif // ENABLE(VIDEO) && ENABLE(MEDIA_STREAM) && USE(GSTREAMER)
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
-index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8ac2e1323 100644
+index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..d69131d24d4ee3dc73e5c9c4ae08324b61609aff 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.cpp
 @@ -24,6 +24,9 @@
@@ -134318,7 +134437,7 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8
  VideoCaptureFactory& GStreamerVideoCaptureSource::factory()
  {
      static NeverDestroyed<GStreamerVideoCaptureSourceFactory> factory;
-@@ -144,17 +175,48 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
+@@ -144,23 +175,85 @@ GStreamerVideoCaptureSource::GStreamerVideoCaptureSource(GStreamerCaptureDevice&
      , m_deviceType(CaptureDevice::DeviceType::Camera)
  {
      initializeVideoCaptureSourceDebugCategory();
@@ -134344,10 +134463,38 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8
 +    m_portalLifetime = { };
 +}
 +
++// Somebody can end the sharing in the desktop's own panel, or close the shared window. PipeWire only stops to send pictures then.
++void GStreamerVideoCaptureSource::holdPortalSessionSummit(const String& path)
++{
++    m_holdsPortalSessionSummit = true;
++
++    m_portalConnectionSummit = adoptGRef(g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr));
++    if (!m_portalConnectionSummit)
++        return;
++
++    m_portalSessionSignalSummit = g_dbus_connection_signal_subscribe(m_portalConnectionSummit.get(), "org.freedesktop.portal.Desktop", "org.freedesktop.portal.Session",
++        "Closed", makeUTF8CString(path).legacyCStringPointer(), nullptr, G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE, reinterpret_cast<GDBusSignalCallback>(+[](GDBusConnection*, const char*, const char*, const char*, const char*, GVariant*, gpointer userData) {
++            Ref source = *static_cast<GStreamerVideoCaptureSource*>(userData);
++            GStreamerDisplayCaptureDeviceManager::singleton().sessionClosedByDesktopSummit(source->persistentID());
++            source->endImmediatly();
++        }), this, nullptr);
++}
++
++void GStreamerVideoCaptureSource::releasePortalSessionSummit(GStreamerDisplayCaptureDeviceManager::CloseSession closeSession)
++{
++    if (auto signalId = std::exchange(m_portalSessionSignalSummit, 0))
++        g_dbus_connection_signal_unsubscribe(m_portalConnectionSummit.get(), signalId);
++    m_portalConnectionSummit = nullptr;
++    if (std::exchange(m_holdsPortalSessionSummit, false))
++        GStreamerDisplayCaptureDeviceManager::singleton().releaseSessionSummit(persistentID(), closeSession);
++}
++
 +void GStreamerVideoCaptureSource::endProducingData()
 +{
 +    stop();
 +    closePortalLifetime();
++    // Not only when the page lets go of the track: until the session is closed, the desktop says that the screen is shared.
++    releasePortalSessionSummit(GStreamerDisplayCaptureDeviceManager::CloseSession::Yes);
 +}
 +#endif
 +
@@ -134355,6 +134502,7 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8
  {
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
 +    closePortalLifetime();
++    releasePortalSessionSummit(m_capturer->pipeline() ? GStreamerDisplayCaptureDeviceManager::CloseSession::Yes : GStreamerDisplayCaptureDeviceManager::CloseSession::No);
 +#endif
      m_capturer->removeObserver(*this);
 -    if (!m_capturer->pipeline())
@@ -134367,8 +134515,16 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8
 +    }
      m_capturer->stop();
  
++#if !USE(SUMMIT) || !USE(XDG_SCREENCAST_PORTAL)
      if (m_capturer->isCapturingDisplay()) {
-@@ -255,7 +317,11 @@ const RealtimeMediaSourceCapabilities& GStreamerVideoCaptureSource::capabilities
+         auto& manager = GStreamerDisplayCaptureDeviceManager::singleton();
+         manager.stopSource(persistentID());
+     }
++#endif
+ 
+     auto& singleton = GStreamerVideoCaptureDeviceManager::singleton();
+     singleton.unregisterCapturer(*m_capturer);
+@@ -255,7 +348,11 @@ const RealtimeMediaSourceCapabilities& GStreamerVideoCaptureSource::capabilities
      capabilities.setDeviceId(hashedId());
      updateCapabilities(capabilities);
  
@@ -134381,58 +134537,69 @@ index 0599a2ee52c15e6b382d4677e2931d361eb9eb54..a740e8d3d882a33e905d43a841fb28e8
      m_capabilities = WTF::move(capabilities);
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
-index 1706f092ed42a96b2dfd7eebb5a9c611537e33d7..a46dad779d0ecc24b807156d872f324ed883d862 100644
+index 1706f092ed42a96b2dfd7eebb5a9c611537e33d7..902f1d0067ee40baa313c894ac5648228b1f6b71 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCaptureSource.h
-@@ -30,6 +30,10 @@
+@@ -30,6 +30,13 @@
  #include "RealtimeVideoCaptureSource.h"
  #include "VideoFrameGStreamer.h"
  
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
++#include "GStreamerCaptureDeviceManager.h"
++#include <gio/gio.h>
++#include <wtf/glib/GRefPtr.h>
 +#include <wtf/unix/UnixFileDescriptor.h>
 +#endif
 +
  namespace WebCore {
  
  class GStreamerVideoCaptureSource final : public RealtimeVideoCaptureSource, GStreamerCapturerObserver {
-@@ -37,6 +41,10 @@ public:
+@@ -37,6 +44,11 @@ public:
      static CaptureSourceOrError create(String&& deviceID, MediaDeviceHashSalts&&, const MediaConstraints*);
      static CaptureSourceOrError createPipewireSource(const PipeWireCaptureDevice&, MediaDeviceHashSalts&&, const MediaConstraints*);
  
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
 +    static CaptureSourceOrError createForExtensionPortal(const CaptureDevice&, uint32_t node, uint64_t serial, UnixFileDescriptor&& remote, UnixFileDescriptor&& lifetime, MediaDeviceHashSalts&&, const MediaConstraints&);
++    void holdPortalSessionSummit(const String& path);
 +#endif
 +
      WEBCORE_EXPORT static VideoCaptureFactory& factory();
  
      WEBCORE_EXPORT static DisplayCaptureFactory& displayFactory();
-@@ -76,6 +84,12 @@ protected:
+@@ -76,6 +88,16 @@ protected:
      CaptureDevice::DeviceType deviceType() const final { return m_deviceType; }
  
  private:
 +#if USE(SUMMIT) && USE(XDG_SCREENCAST_PORTAL)
 +    void endProducingData() final;
 +    void closePortalLifetime();
++    void releasePortalSessionSummit(GStreamerDisplayCaptureDeviceManager::CloseSession);
 +    unsigned m_portalWatch { 0 };
 +    UnixFileDescriptor m_portalLifetime;
++    GRefPtr<GDBusConnection> m_portalConnectionSummit;
++    unsigned m_portalSessionSignalSummit { 0 };
++    bool m_holdsPortalSessionSummit { false };
 +#endif
      bool isCaptureSource() const final { return true; }
      void settingsDidChange(OptionSet<RealtimeMediaSourceSettings::Flag>) final;
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
-index ee4cc903680fc3dfefec629880c83e023cf1c194..c0bdc4db69d8181ab598f9f5c67a5573ab442899 100644
+index ee4cc903680fc3dfefec629880c83e023cf1c194..85dfaaf460b7308a51c4a122406acb15d421c599 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
 +++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
-@@ -129,6 +129,26 @@ void GStreamerVideoCapturer::setupPipeline() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
+@@ -129,6 +129,29 @@ void GStreamerVideoCapturer::setupPipeline() WTF_IGNORES_THREAD_SAFETY_ANALYSIS
      if (isCapturingDisplay() && gstElementMatchesFactoryAndHasProperty(m_src.get(), "pipewiresrc"_s, "use-bufferpool"_s))
          g_object_set(m_src.get(), "use-bufferpool", TRUE, nullptr);
  
 +#if USE(SUMMIT)
 +    // The plugin of PipeWire 1.0 (it has no "use-bufferpool" yet) stops, or ends the process, with some cameras and screens
 +    // when their pictures are used in place. It copies them instead, except DMA-BUFs, which a copy would turn into something else.
-+    if (gstElementMatchesFactoryAndHasProperty(m_src.get(), "pipewiresrc"_s, "always-copy"_s) && !gstObjectHasProperty(m_src.get(), "use-bufferpool"_s)) {
++    // Newer ones have the same fault with a shared screen: its pictures are gone from memory at once when the desktop ends the
++    // sharing, also those that are still being read, and the page's process ends.
++    bool hasBufferPool = gstObjectHasProperty(m_src.get(), "use-bufferpool"_s);
++    if (gstElementMatchesFactoryAndHasProperty(m_src.get(), "pipewiresrc"_s, "always-copy"_s) && (!hasBufferPool || isCapturingDisplay())) {
 +        GRefPtr sourcePad = adoptGRef(gst_element_get_static_pad(m_src.get(), "src"));
-+        gst_pad_add_probe(sourcePad.get(), GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, reinterpret_cast<GstPadProbeCallback>(+[](GstPad* pad, GstPadProbeInfo* info, gpointer) -> GstPadProbeReturn {
++        gst_pad_add_probe(sourcePad.get(), GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, reinterpret_cast<GstPadProbeCallback>(+[](GstPad* pad, GstPadProbeInfo* info, gpointer hasBufferPool) -> GstPadProbeReturn {
 +            auto* event = GST_PAD_PROBE_INFO_EVENT(info);
 +            if (GST_EVENT_TYPE(event) != GST_EVENT_CAPS)
 +                return GST_PAD_PROBE_OK;
@@ -134441,16 +134608,16 @@ index ee4cc903680fc3dfefec629880c83e023cf1c194..c0bdc4db69d8181ab598f9f5c67a5573
 +            auto* features = gst_caps_get_features(caps, 0);
 +            gboolean copies = !features || !gst_caps_features_contains(features, "memory:DMABuf");
 +            if (GRefPtr element = adoptGRef(gst_pad_get_parent_element(pad)))
-+                g_object_set(element.get(), "always-copy", copies, nullptr);
++                g_object_set(element.get(), hasBufferPool ? "use-bufferpool" : "always-copy", hasBufferPool ? !copies : copies, nullptr);
 +            return GST_PAD_PROBE_OK;
-+        }), nullptr, nullptr);
++        }), GINT_TO_POINTER(hasBufferPool), nullptr);
 +    }
 +#endif
 +
      GRefPtr pad = adoptGRef(gst_element_get_static_pad(m_sink.get(), "sink"));
      gst_pad_add_probe(pad.get(), GST_PAD_PROBE_TYPE_QUERY_DOWNSTREAM, reinterpret_cast<GstPadProbeCallback>(+[](GstPad*, GstPadProbeInfo* info, gpointer) -> GstPadProbeReturn {
          if (GST_QUERY_TYPE(GST_PAD_PROBE_INFO_QUERY(info)) == GST_QUERY_ALLOCATION)
-@@ -161,7 +181,13 @@ GstElement* GStreamerVideoCapturer::createConverter()
+@@ -161,7 +184,13 @@ GstElement* GStreamerVideoCapturer::createConverter()
      // Fixed by: https://gitlab.freedesktop.org/gstreamer/gstreamer/-/commit/6f623af4d745efaacd0c8639b99536def4a65c78
      if (!gst_check_version(1, 28, 0)) {
          // https://gitlab.freedesktop.org/gstreamer/gst-plugins-base/issues/97#note_56575
@@ -134493,7 +134660,7 @@ index 6c426a8bc5548d31484c014148d67d7383f291d7..b2ec1520d922b12a244ce79f82117af7
      const GRefPtr<GstCaps>& caps() const { return m_nodeData.caps; }
  
 diff --git a/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h b/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h
-index 93681775d94aef10d83100baccbf2a0342490e90..d9752e8244409d8c33ea93f582909e687d8a280d 100644
+index 93681775d94aef10d83100baccbf2a0342490e90..9d0e06373b31699eeef03782165a0861c52a8053 100644
 --- a/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h
 +++ b/Source/WebCore/platform/mediastream/gstreamer/PipeWireNodeData.h
 @@ -22,6 +22,9 @@
@@ -134506,7 +134673,7 @@ index 93681775d94aef10d83100baccbf2a0342490e90..d9752e8244409d8c33ea93f582909e68
  
  namespace WebCore {
  
-@@ -38,8 +41,15 @@ struct PipeWireNodeData {
+@@ -38,8 +41,16 @@ struct PipeWireNodeData {
      }
  
      uint32_t objectId;
@@ -134518,6 +134685,7 @@ index 93681775d94aef10d83100baccbf2a0342490e90..d9752e8244409d8c33ea93f582909e68
 +#if USE(SUMMIT)
 +    // A display device and its capturers share the descriptor returned by the portal.
 +    GRefPtr<GUnixFDList> portalFileDescriptors;
++    unsigned sourcesSummit { 0 };
 +#endif
      GRefPtr<GstCaps> caps;
      String path;
