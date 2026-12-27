@@ -223,6 +223,12 @@ portable).
   879.9 Hz; paused, level 0; over a WebRTC loopback 50 packets a second and
   no concealed samples. Not exercised there: the silence filling (the mixer
   never stopped), a sound card's rate change, no sound card.
+- On Windows (#962) the same device is WASAPI's process loopback
+  (`engine/windows/platform/CaptureWin.cpp`): the sound of every process but
+  the one that shares. That process plays the call, so the others do not hear
+  themselves, and a film in another tab is still heard. It needs Windows 10
+  version 2004 or later and a sound output; otherwise the box is not offered.
+  What plays in the sharing page itself is not in the shared sound.
 - `SUMMIT_CAPTURE_TRACE=1` traces device lists and connections.
 
 ### Frames and samples

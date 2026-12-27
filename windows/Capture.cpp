@@ -18,6 +18,7 @@
 #include <ctime>
 
 extern "C" __declspec(dllimport) void WKSummitStopMediaCapture(WKPageRef, uint32_t kinds);
+extern "C" __declspec(dllimport) bool WKSummitSharesComputerSound(WKPageRef);
 
 namespace summit::win {
 namespace {
@@ -25,6 +26,8 @@ constexpr uint32_t cameraState = kWKMediaHasActiveVideoCaptureDevice | kWKMediaH
 constexpr uint32_t microphoneState = kWKMediaHasActiveAudioCaptureDevice | kWKMediaHasMutedAudioCaptureDevice;
 constexpr uint32_t displayState = kWKMediaHasActiveScreenCaptureDevice | kWKMediaHasMutedScreenCaptureDevice
     | kWKMediaHasActiveWindowCaptureDevice | kWKMediaHasMutedWindowCaptureDevice;
+// Not among WebKit's own bits (WKMediaState): the computer's sound (#962).
+constexpr uint32_t computerSoundState = 1u << 31;
 
 Tab& from(const void* info)
 {
@@ -84,8 +87,9 @@ std::wstring displayName(const std::wstring& id)
 }
 
 // getDisplayMedia(): which screen or window, chosen in a dialog with the
-// page's site in it. Empty when the person cancels.
-std::wstring chooseDisplay(HWND parent, int64_t tab, const std::string& origin, const std::wstring& site, const std::vector<std::wstring>& ids)
+// page's site in it, and whether the computer's sound goes with it when the
+// page asks for sound (#962). Empty when the person cancels.
+std::wstring chooseDisplay(HWND parent, int64_t tab, const std::string& origin, const std::wstring& site, const std::vector<std::wstring>& ids, bool offerSound, bool& withSound)
 {
     std::vector<std::wstring> names;
     std::vector<TASKDIALOG_BUTTON> choices;
@@ -112,10 +116,14 @@ std::wstring chooseDisplay(HWND parent, int64_t tab, const std::string& origin, 
     config.cRadioButtons = static_cast<UINT>(choices.size());
     config.pRadioButtons = choices.data();
     config.nDefaultRadioButton = choices.empty() ? 0 : choices.front().nButtonID;
+    // Off until it is chosen: it takes along what other apps play.
+    config.pszVerificationText = offerSound ? L"Share the computer’s sound too, from all apps" : nullptr;
     int button = 0, choice = 0;
-    if (choices.empty() || FAILED(askOnPage(config, tab, origin, IDOK, &button, &choice, nullptr)) || button != IDOK
+    BOOL sound = FALSE;
+    if (choices.empty() || FAILED(askOnPage(config, tab, origin, IDOK, &button, &choice, &sound)) || button != IDOK
         || choice < 1000 || static_cast<size_t>(choice - 1000) >= names.size())
         return {};
+    withSound = offerSound && sound;
     return ids[choice - 1000];
 }
 
@@ -166,13 +174,14 @@ void decide(Tab& tab, WKSecurityOriginRef topOrigin, WKUserMediaPermissionReques
     if (WKUserMediaPermissionRequestRequiresDisplayCapture(request)) {
         // Only the selected tab may ask (WebKit wants focus for it too).
         WKRetain(request);
-        auto chosen = parent ? chooseDisplay(parent, tab.id, origin, site, videos) : std::wstring();
+        bool withSound = false;
+        auto chosen = parent ? chooseDisplay(parent, tab.id, origin, site, videos, !audios.empty(), withSound) : std::wstring();
         auto release = adopt(request);
         if (chosen.empty() || !stillOpen(app, &tab)) {
             WKUserMediaPermissionRequestDeny(request, kWKPermissionDenied);
             return;
         }
-        WKUserMediaPermissionRequestAllow(request, nullptr, wkString(chosen).get());
+        WKUserMediaPermissionRequestAllow(request, withSound ? wkString(audios.front()).get() : nullptr, wkString(chosen).get());
         return;
     }
 
@@ -300,6 +309,7 @@ void Tab::configureCapture(WKPageUIClientV13& ui)
 void Tab::refreshCaptureState()
 {
     auto state = page ? WKPageGetMediaState(page) & (cameraState | microphoneState | displayState) : 0;
+    if (page && WKSummitSharesComputerSound(page)) state |= computerSoundState;
     if (state == captureState) return;
     captureState = state;
     window.noticeChanged(*this);
@@ -312,7 +322,7 @@ void Tab::refreshCaptureState()
 
 uint32_t Tab::captureKinds() const
 {
-    return (captureState & microphoneState ? 1 : 0) | (captureState & cameraState ? 2 : 0) | (captureState & displayState ? 4 : 0);
+    return (captureState & microphoneState ? 1 : 0) | (captureState & cameraState ? 2 : 0) | (captureState & (displayState | computerSoundState) ? 4 : 0);
 }
 
 std::wstring Tab::captureNotice() const
@@ -322,7 +332,11 @@ std::wstring Tab::captureNotice() const
     auto host = AddressHost(record.url);
     auto site = wide(host.empty() ? std::string("This site") : DisplayText(host, 80));
     if (kinds & 4) {
+        const bool sound = captureState & computerSoundState;
+        if (!(captureState & displayState))
+            return L"You’re sharing the computer’s sound with " + site + L"." + (kinds & 3 ? L" It also uses your camera or microphone." : L"");
         std::wstring what = captureState & (kWKMediaHasActiveWindowCaptureDevice | kWKMediaHasMutedWindowCaptureDevice) ? L"a window" : L"your screen";
+        if (sound) what += L" and the computer’s sound";
         return L"You’re sharing " + what + L" with " + site + L"." + (kinds & 3 ? L" It also uses your camera or microphone." : L"");
     }
     std::wstring what = (kinds & 3) == 3 ? L"camera and microphone" : kinds & 2 ? L"camera" : L"microphone";

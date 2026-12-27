@@ -1,0 +1,40 @@
+diff --git a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
+--- a/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
++++ b/Source/WebCore/platform/mediastream/RealtimeMediaSourceCenter.cpp
+@@ -47,6 +47,13 @@
+ #if PLATFORM(HAIKU)
+ #include "HaikuSystemAudioCapture.h"
+ #include "HaikuWindowCapture.h"
++#elif USE(SUMMIT) && PLATFORM(WIN)
++#include "CaptureDevice.h"
++#include <optional>
++namespace WebCore {
++// CaptureWin.cpp
++std::optional<CaptureDevice> haikuSystemAudioCaptureDevice();
++}
+ #endif
+ 
+ namespace WebCore {
+@@ -78,11 +85,11 @@
+ 
+     RefPtr<RealtimeMediaSource> audioSource;
+     if (audioDevice && !audioDevice.isSpeakerDevice()) {
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WIN))
+         bool isSystemAudio = audioDevice.type() == CaptureDevice::DeviceType::SystemAudio;
+ #endif
+         auto source = audioCaptureFactory().createAudioCaptureSource(WTF::move(audioDevice), MediaDeviceHashSalts { hashSalts }, &request.audioConstraints, request.pageIdentifier);
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WIN))
+         // The computer's sound comes with a shared screen when it can: when
+         // it cannot be recorded (no sound card any more, another program
+         // records it), the screen is shared without it, as in Chrome.
+@@ -373,7 +380,7 @@
+     else
+         getUserMediaDevices(request, MediaDeviceHashSalts { deviceIdentifierHashSalts }, audioDeviceInfo, videoDeviceInfo, firstInvalidConstraint);
+ 
+-#if PLATFORM(HAIKU)
++#if PLATFORM(HAIKU) || (USE(SUMMIT) && PLATFORM(WIN))
+     // getDisplayMedia({ audio: true }): the computer's sound, which the
+     // person may share with the screen. A request for sound that cannot be
+     // had still shares the screen, without it.

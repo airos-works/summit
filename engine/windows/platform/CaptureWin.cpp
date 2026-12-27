@@ -1,7 +1,7 @@
 /* Copyright (C) 2026 Summit contributors. SPDX-License-Identifier: BSD-2-Clause */
 // Cameras, microphones, screens and windows for getUserMedia() and
 // getDisplayMedia() on Windows (#606): Media Foundation for cameras, WASAPI
-// for microphones, GDI for screens and windows. The pictures and samples go
+// for microphones and the computer's sound (#962), GDI for screens and windows. The pictures and samples go
 // out as air/OS's do (VideoFrameHaiku I420, HaikuAudioData float), so the
 // stream player, WebRTC and voice processing are the same code. Capture runs
 // in the web process; the UI process asks it for the devices.
@@ -249,6 +249,112 @@ static ComPtr<IMMDeviceEnumerator> audioDeviceEnumerator()
     CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
     return enumerator;
 }
+
+// The computer's sound, offered with a shared screen (#962): what every other
+// process plays. This process is left out: it is the one that plays the call,
+// and the others would hear themselves. Windows can do that since 10 version
+// 2004; before, no sound is offered.
+static constexpr auto computerSoundId = "win-computer-sound"_s;
+
+static bool canRecordComputerSound()
+{
+    static bool available = [] {
+        auto version = reinterpret_cast<LONG (WINAPI*)(OSVERSIONINFOW*)>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+        OSVERSIONINFOW info { };
+        info.dwOSVersionInfoSize = sizeof(info);
+        return version && !version(&info) && info.dwBuildNumber >= 19041;
+    }();
+    return available;
+}
+
+std::optional<CaptureDevice> haikuSystemAudioCaptureDevice()
+{
+    if (!canRecordComputerSound())
+        return std::nullopt;
+    initializeComOnMainThread();
+    auto enumerator = audioDeviceEnumerator();
+    ComPtr<IMMDevice> device;
+    if (!enumerator || FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)))
+        return std::nullopt;
+    CaptureDevice result(computerSoundId, CaptureDevice::DeviceType::SystemAudio, "System audio"_s);
+    result.setEnabled(true);
+    result.setIsDefault(true);
+    return result;
+}
+
+class ComputerSoundActivation final : public IActivateAudioInterfaceCompletionHandler, public IAgileObject {
+public:
+    static HRESULT activate(ComPtr<IAudioClient>& client)
+    {
+        using Activate = HRESULT (STDAPICALLTYPE*)(LPCWSTR, REFIID, PROPVARIANT*, IActivateAudioInterfaceCompletionHandler*, IActivateAudioInterfaceAsyncOperation**);
+        static auto activateInterface = reinterpret_cast<Activate>(GetProcAddress(LoadLibraryExW(L"mmdevapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "ActivateAudioInterfaceAsync"));
+        if (!activateInterface)
+            return E_NOTIMPL;
+        // AUDIOCLIENT_ACTIVATION_PARAMS of the newer SDK.
+        struct {
+            DWORD type { 1 }; // process loopback
+            DWORD process { GetCurrentProcessId() };
+            DWORD mode { 1 }; // everything but this process and its children
+        } parameters;
+        PROPVARIANT value { };
+        value.vt = VT_BLOB;
+        value.blob.cbSize = sizeof(parameters);
+        value.blob.pBlobData = reinterpret_cast<BYTE*>(&parameters);
+        ComPtr<ComputerSoundActivation> handler;
+        handler.Attach(new ComputerSoundActivation);
+        ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+        HRESULT result = activateInterface(L"VAD\\Process_Loopback", __uuidof(IAudioClient), &value, handler.Get(), &operation);
+        if (FAILED(result))
+            return result;
+        if (!handler->m_event || WaitForSingleObject(handler->m_event, 3000) != WAIT_OBJECT_0)
+            return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        HRESULT activated = E_FAIL;
+        ComPtr<IUnknown> object;
+        result = operation->GetActivateResult(&activated, &object);
+        if (SUCCEEDED(result))
+            result = activated;
+        return SUCCEEDED(result) && object ? object.As(&client) : FAILED(result) ? result : E_FAIL;
+    }
+
+    STDMETHODIMP QueryInterface(REFIID iid, void** object) final
+    {
+        if (!object)
+            return E_POINTER;
+        *object = nullptr;
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IActivateAudioInterfaceCompletionHandler))
+            *object = static_cast<IActivateAudioInterfaceCompletionHandler*>(this);
+        else if (iid == __uuidof(IAgileObject))
+            *object = static_cast<IAgileObject*>(this);
+        else
+            return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() final { return ++m_references; }
+    STDMETHODIMP_(ULONG) Release() final
+    {
+        auto left = --m_references;
+        if (!left)
+            delete this;
+        return left;
+    }
+    STDMETHODIMP ActivateCompleted(IActivateAudioInterfaceAsyncOperation*) final
+    {
+        SetEvent(m_event);
+        return S_OK;
+    }
+
+private:
+    ComputerSoundActivation() = default;
+    ~ComputerSoundActivation()
+    {
+        if (m_event)
+            CloseHandle(m_event);
+    }
+
+    std::atomic<ULONG> m_references { 1 };
+    HANDLE m_event { CreateEventW(nullptr, TRUE, FALSE, nullptr) };
+};
 
 static String endpointId(IMMDevice* device)
 {
@@ -1895,7 +2001,7 @@ private:
     WinAudioCaptureSource(const CaptureDevice&, MediaDeviceHashSalts&&, std::optional<PageIdentifier>);
 
     bool isCaptureSource() const final { return true; }
-    CaptureDevice::DeviceType deviceType() const final { return CaptureDevice::DeviceType::Microphone; }
+    CaptureDevice::DeviceType deviceType() const final { return m_isComputerSound ? CaptureDevice::DeviceType::SystemAudio : CaptureDevice::DeviceType::Microphone; }
     void startProducingData() final;
     void stopProducingData() final;
     void settingsDidChange(OptionSet<RealtimeMediaSourceSettings::Flag>) final;
@@ -1906,6 +2012,7 @@ private:
     bool wantsVoiceProcessing() const { return m_voiceProcessing; }
     void samplesReceived(std::span<const float>, unsigned channels, double rate);
 
+    const bool m_isComputerSound;
     bool m_connected { false };
     Vector<float> m_samples;
     std::atomic<bool> m_voiceProcessing { false };
@@ -1960,21 +2067,31 @@ bool WinSharedMicrophone::hasSources()
 // An initialized client for the endpoint in the format captureLoop() reads.
 static HRESULT openAudioClient(const String& persistentId, ComPtr<IAudioClient>& client, WAVEFORMATEXTENSIBLE& format, HANDLE event)
 {
-    auto enumerator = audioDeviceEnumerator();
-    if (!enumerator)
-        return E_FAIL;
-    ComPtr<IMMDevice> device;
-    auto id = persistentId.wideCharacters();
-    HRESULT result = enumerator->GetDevice(id.span().data(), &device);
-    if (SUCCEEDED(result))
-        result = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.ReleaseAndGetAddressOf()));
-    WAVEFORMATEX* mix = nullptr;
-    if (SUCCEEDED(result))
-        result = client->GetMixFormat(&mix);
-    if (FAILED(result))
-        return result;
-    unsigned channels = std::clamp<unsigned>(mix->nChannels, 1, 2);
-    CoTaskMemFree(mix);
+    const bool computerSound = persistentId == computerSoundId;
+    unsigned channels = 2;
+    HRESULT result;
+    if (computerSound) {
+        // It has no format of its own.
+        result = ComputerSoundActivation::activate(client);
+        if (FAILED(result))
+            return result;
+    } else {
+        auto enumerator = audioDeviceEnumerator();
+        if (!enumerator)
+            return E_FAIL;
+        ComPtr<IMMDevice> device;
+        auto id = persistentId.wideCharacters();
+        result = enumerator->GetDevice(id.span().data(), &device);
+        if (SUCCEEDED(result))
+            result = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(client.ReleaseAndGetAddressOf()));
+        WAVEFORMATEX* mix = nullptr;
+        if (SUCCEEDED(result))
+            result = client->GetMixFormat(&mix);
+        if (FAILED(result))
+            return result;
+        channels = std::clamp<unsigned>(mix->nChannels, 1, 2);
+        CoTaskMemFree(mix);
+    }
 
     format = { };
     format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
@@ -1988,7 +2105,8 @@ static HRESULT openAudioClient(const String& persistentId, ComPtr<IAudioClient>&
     format.dwChannelMask = channels == 1 ? SPEAKER_FRONT_CENTER : (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
     format.SubFormat = floatSubtype;
     // 20 ms of buffer; Windows converts the endpoint's format to this one.
-    DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | (event ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0);
+    DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY | (event ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0)
+        | (computerSound ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0);
     result = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200000, 0, &format.Format, nullptr);
     if (SUCCEEDED(result) && event)
         result = client->SetEventHandle(event);
@@ -2006,7 +2124,7 @@ CaptureSourceError WinSharedMicrophone::check(const String& persistentId)
     if (FAILED(result)) {
         if (traceEnabled())
             WTFLogAlways("Summit capture: microphone check failed: 0x%08lx", result);
-        return deviceError(result, "microphone"_s);
+        return deviceError(result, persistentId == computerSoundId ? "computer's sound"_s : "microphone"_s);
     }
     return { };
 }
@@ -2066,8 +2184,14 @@ bool WinSharedMicrophone::start()
         }
         bool failed = false;
         Vector<float> samples;
+        // While nothing plays the computer's sound may send nothing. The
+        // pause is filled, or what comes after it would be too early.
+        const bool computerSound = m_persistentId == computerSoundId;
+        const auto began = MonotonicTime::now();
+        auto lastPacket = began;
+        uint64_t sent = 0;
         while (SUCCEEDED(result) && m_running) {
-            WaitForSingleObject(event, 100);
+            WaitForSingleObject(event, computerSound ? 20 : 100);
             UINT32 packet = 0;
             while (m_running && SUCCEEDED(result = capture->GetNextPacketSize(&packet)) && packet) {
                 BYTE* data = nullptr;
@@ -2082,6 +2206,17 @@ bool WinSharedMicrophone::start()
                     memcpy(samples.mutableSpan().data(), data, samples.size() * sizeof(float));
                 capture->ReleaseBuffer(frames);
                 samplesReceived(samples.span(), channels, rate);
+                sent += frames;
+                lastPacket = MonotonicTime::now();
+            }
+            if (computerSound && SUCCEEDED(result) && MonotonicTime::now() - lastPacket > 100_ms) {
+                auto due = static_cast<uint64_t>((MonotonicTime::now() - began - 20_ms).seconds() * rate);
+                if (due > sent) {
+                    auto frames = std::min<uint64_t>(due - sent, rate / 4);
+                    samples.fill(0, frames * channels);
+                    samplesReceived(samples.span(), channels, rate);
+                    sent += frames;
+                }
             }
             if (FAILED(result))
                 failed = true;
@@ -2196,12 +2331,14 @@ CaptureSourceOrError WinAudioCaptureSource::create(const CaptureDevice& device, 
 
 WinAudioCaptureSource::WinAudioCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, std::optional<PageIdentifier> pageIdentifier)
     : RealtimeMediaSource(device, WTF::move(hashSalts), pageIdentifier)
+    , m_isComputerSound(device.type() == CaptureDevice::DeviceType::SystemAudio)
 {
     initializeSampleRate(48000);
     initializeVolume(1);
     // Echo cancellation, noise suppression and gain control (libwebrtc's
-    // audio processing) are on unless the page turns them off.
-    initializeEchoCancellation(voiceProcessingAvailable());
+    // audio processing) are on unless the page turns them off. The
+    // computer's sound is no voice next to a loudspeaker: never.
+    initializeEchoCancellation(!m_isComputerSound && voiceProcessingAvailable());
     m_voiceProcessing = echoCancellation();
 }
 
@@ -2218,7 +2355,7 @@ const RealtimeMediaSourceCapabilities& WinAudioCaptureSource::capabilities()
         capabilities.setGroupId(hashedGroupId());
         capabilities.setVolume({ 0.0, 1.0 });
         capabilities.setSampleRate({ 8000, 192000 });
-        capabilities.setEchoCancellation(voiceProcessingAvailable() ? RealtimeMediaSourceCapabilities::EchoCancellation::OnOrOff : RealtimeMediaSourceCapabilities::EchoCancellation::Off);
+        capabilities.setEchoCancellation(!m_isComputerSound && voiceProcessingAvailable() ? RealtimeMediaSourceCapabilities::EchoCancellation::OnOrOff : RealtimeMediaSourceCapabilities::EchoCancellation::Off);
         m_capabilities = WTF::move(capabilities);
     }
     return *m_capabilities;
@@ -2259,7 +2396,7 @@ void WinAudioCaptureSource::settingsDidChange(OptionSet<RealtimeMediaSourceSetti
     if (flags.contains(RealtimeMediaSourceSettings::Flag::Volume))
         m_gain = volume();
     if (flags.contains(RealtimeMediaSourceSettings::Flag::EchoCancellation))
-        m_voiceProcessing = echoCancellation() && voiceProcessingAvailable();
+        m_voiceProcessing = echoCancellation() && !m_isComputerSound && voiceProcessingAvailable();
 }
 
 void WinAudioCaptureSource::startProducingData()
@@ -2332,6 +2469,9 @@ public:
 private:
     CaptureSourceOrError createAudioCaptureSource(const CaptureDevice& device, MediaDeviceHashSalts&& hashSalts, const MediaConstraints* constraints, std::optional<PageIdentifier> pageIdentifier) final
     {
+        // Only by its name, never as a microphone.
+        if ((device.type() == CaptureDevice::DeviceType::SystemAudio) != (device.persistentId() == computerSoundId))
+            return CaptureSourceOrError(CaptureSourceError { "No such device"_s, MediaAccessDenialReason::PermissionDenied });
         return WinAudioCaptureSource::create(device, WTF::move(hashSalts), constraints, pageIdentifier);
     }
     CaptureDeviceManager& audioCaptureDeviceManager() final { return WinCaptureDeviceManager::microphones(); }

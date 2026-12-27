@@ -113,7 +113,9 @@ when the proxy or the network changes (`engine/windows/connections.patch`,
 * A page can ask for your camera, microphone or screen and make WebRTC
   calls ([details](webrtc.md#windows-606)). Summit asks first, and you can
   remember the answer for the site, except in private windows. A screen or
-  window is chosen every time. While a page captures, its tab has a dot and
+  window is chosen every time; when the page asks for sound too, a box in the
+  same question adds the computer's sound, off unless you tick it (#962).
+  While a page captures, its tab has a dot and
   a notice with a **Stop** button shows what it uses. The toolbar menu's
   **Forget camera and microphone choice for this site** revokes a saved
   answer. Tor windows can't use cameras, microphones, screens or WebRTC.
