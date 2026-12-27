@@ -18,6 +18,24 @@ PAGE = b"""<!doctype html><meta name="viewport" content="width=device-width,init
 <script>
 const mode = location.pathname.slice(1);
 const area = document.querySelector('main');
+if (mode === 'draft') {
+    area.innerHTML = '<form><input style="width:95%;height:20vh"></form>';
+    area.querySelector('input').oninput = () => report('edited');
+}
+if (mode === 'map') {
+    area.style.touchAction = 'pan-x';
+    area.onpointermove = e => area.firstChild.style.transform = 'translateY(' + e.clientY + 'px)';
+}
+if (mode === 'draw') {
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:100%;height:100%;touch-action:none';
+    canvas.onpointermove = e => canvas.getContext('2d').fillRect(e.offsetX / 4, e.offsetY / 8, 2, 2);
+    area.replaceChildren(canvas);
+}
+if (mode === 'custom') area.addEventListener('touchmove', e => {
+    e.preventDefault();
+    area.firstChild.style.background = '#cfa';
+}, {passive:false});
 if (mode === 'touch') area.style.touchAction = 'none';
 if (mode === 'prevent') area.addEventListener('touchmove', e => e.preventDefault(), {passive:false});
 if (mode === 'contain') document.documentElement.style.overscrollBehaviorY = 'contain';
@@ -59,7 +77,7 @@ def check(server, package, test):
 
     if test in ("pull", "all"):
         width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm", "size"))[-1])
-        for mode in ("short", "touch", "prevent", "contain", "scrolled", "inner-scrolled",
+        for mode in ("short", "map", "draw", "custom", "touch", "prevent", "contain", "scrolled", "inner-scrolled",
                      "inner-none", "inner", "ordinary"):
             visit(mode)
             if server.events.get(timeout=35) != mode + ":load":
@@ -78,6 +96,30 @@ def check(server, package, test):
             print(mode, events, flush=True)
             if mode + ":up" not in events or events.count(mode + ":load") != int(mode in ("inner", "ordinary")):
                 raise RuntimeError(f"incorrect pull handling for {mode}")
+
+        # A form without its own beforeunload handler must still get a question.
+        visit("draft")
+        if server.events.get(timeout=35) != "draft:load":
+            raise RuntimeError("draft did not load")
+        time.sleep(1)
+        adb("shell", "input", "tap", x, str(height // 6))
+        time.sleep(1)
+        adb("shell", "input", "text", "a")
+        if [server.events.get(timeout=10) for _ in range(2)] != ["draft:up", "draft:edited"]:
+            raise RuntimeError("failed to edit the form")
+        if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+            adb("shell", "input", "keyevent", "BACK")
+        time.sleep(1)
+        adb("shell", "input", "swipe", x, str(y), x, str(end), "650")
+        time.sleep(2)
+        hierarchy = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+        if "Reload this page?" not in hierarchy:
+            raise RuntimeError("missing prompt before losing a draft")
+        adb("shell", "input", "keyevent", "BACK")
+        time.sleep(1)
+        if server.events.get(timeout=5) != "draft:up" or not server.events.empty():
+            raise RuntimeError("reloaded a draft after cancellation")
+        print("draft retained", flush=True)
 
     if test in ("call", "all"):
         visit("call?report")

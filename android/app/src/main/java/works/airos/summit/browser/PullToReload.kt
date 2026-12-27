@@ -71,8 +71,26 @@ class PullToReload(private val browser: Browser) {
     if (!ended) return
     reloading = true
     handler.post {
-      if (tab === shown && shown === browser.visibleTab && shown.page?.engineHandle == view) browser.reload(shown)
-      else none()
+      val page = shown.page
+      if (tab !== shown || shown !== browser.visibleTab || page == null || page.engineHandle != view) {
+        none()
+        return@post
+      }
+      // A gesture can discard a draft even on pages without a beforeunload handler.
+      // Ask only after the threshold, outside the touch callback and in an isolated world.
+      val document = shown.mediaDocument
+      fun current() = shown === browser.visibleTab && shown.page === page && shown.mediaDocument == document
+      page.evaluateJavascriptInWorld("summit-energy-saver", EnergyNative.editedFormScript()) { edited ->
+        if (tab !== shown || !current()) return@evaluateJavascriptInWorld
+        if (edited == "false") browser.reload(shown)
+        else {
+          none()
+          if (edited == "true") browser.ask(Browser.Question(
+            "Reload this page?", "You may lose changes you made to a form.", "Reload", "Cancel",
+            closed = { it === shown }, over = { it === shown },
+          ) { yes -> if (yes && current()) browser.reload(shown) })
+        }
+      }
     }
   }
 

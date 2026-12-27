@@ -161,7 +161,7 @@ this patch has; when a later patch becomes necessary, change it in both.
 Run `ANDROID_SERIAL=emulator-5554 tools/android/test-page-input.py` on a
 disposable emulator with Summit installed, the screen unlocked and pull to
 reload enabled. It uses adb reverse and opens local pages. Use `--test pull`
-for the nine gesture cases or `--test call` for the loopback calls. The
+for the thirteen gesture and form cases or `--test call` for the loopback calls. The
 latter sends a canvas, checks the negotiated codec and frame counts with
 `getStats()`, and samples the decoded colour at six sizes per call (#811,
 #1028). No camera permission or signalling service is needed.
@@ -1357,7 +1357,9 @@ the finger leaves. The engine reports the drag
 leaves alone: not when the page cancels its touches, when `touch-action` or
 `overscroll-behavior` rules it out, when a scroller under the finger can still
 scroll up, or when a second finger comes. Summit adds: not in full screen and
-not while text is selected (`src/core/PullToReload.h`). It is the same command
+not while text is selected (`src/core/PullToReload.h`). A completed pull checks for
+unsent form changes in an isolated world and asks before discarding them.
+It then uses the same command
 as Reload, so a page that came from a form asks first (#912). **Settings ›
 Tabs and appearance › Pull down to reload** turns it off; with an engine that does not report
 drags neither the gesture nor the switch is there.
