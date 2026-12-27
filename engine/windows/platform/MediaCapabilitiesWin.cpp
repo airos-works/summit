@@ -6,7 +6,9 @@
 #include "PlatformMediaCapabilitiesDecodingInfo.h"
 #include "PlatformMediaDecodingConfiguration.h"
 #include "SummitDecoder.h"
+#include "PlaybackQualityWin.h"
 #include <wtf/MainThread.h>
+#include <wtf/MonotonicTime.h>
 #include <wtf/NeverDestroyed.h>
 #include <wtf/WorkQueue.h>
 #include <wtf/text/MakeString.h>
@@ -78,6 +80,8 @@ void createMediaPlayerDecodingConfigurationWin(PlatformMediaDecodingConfiguratio
     auto format = supported && configuration.video ? videoFormat(configuration.video->contentType) : VideoFormat { };
     int width = configuration.video ? configuration.video->width : 0;
     int height = configuration.video ? configuration.video->height : 0;
+    if (format.codec != AV_CODEC_ID_NONE && configuration.type == PlatformMediaDecodingType::MediaSource)
+        info.smooth = SummitMedia::PlaybackQuality::smooth(format.codec, width, height, configuration.video->framerate, MonotonicTime::now().secondsSinceEpoch().seconds());
     info.configuration = WTF::move(configuration);
     // Small H.264 pictures stay in software (Decoder::open), which costs less.
     if (format.codec == AV_CODEC_ID_NONE || (format.codec == AV_CODEC_ID_H264 && int64_t(width) * height <= 640 * 360)) {

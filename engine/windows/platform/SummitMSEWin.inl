@@ -281,6 +281,7 @@ public:
     {
         Locker lock { m_lock };
         m_ready = false;
+        m_quality.reset();
         m_frameRequested.notifyOne();
         m_paintImage = nullptr;
         m_paintSize = { };
@@ -451,6 +452,8 @@ public:
             m_image = WTF::move(picture);
             m_paintImage = WTF::move(paintImage);
             m_presented = { m_presented.count + 1, pts, m_info.size };
+            if (m_clock.rate() == 1 && !frame.hw_frames_ctx)
+                m_quality.observe(decoder.codecID(), frame.width, frame.height, pts, m_presented.count + m_dropped, droppedFrames(), MonotonicTime::now().secondsSinceEpoch().seconds());
             m_lastUpdate = m_clock.now();
             m_ready = true;
         }
@@ -579,6 +582,7 @@ private:
 
     Lock m_lock;
     Condition m_frameRequested;
+    SummitMedia::PlaybackQuality m_quality WTF_GUARDED_BY_LOCK(m_lock);
     PresentedFrame m_presented WTF_GUARDED_BY_LOCK(m_lock);
     double m_lastUpdate WTF_GUARDED_BY_LOCK(m_lock) { 0 };
     unsigned m_lastRequested WTF_GUARDED_BY_LOCK(m_lock) { 0 };

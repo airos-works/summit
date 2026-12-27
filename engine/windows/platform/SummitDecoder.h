@@ -96,6 +96,7 @@ public:
     void flushBuffers() { avcodec_flush_buffers(m_codec); }
     AVFrame& frame() { return *m_frame; }
     const char* backend() const;
+    AVCodecID codecID() const { return m_codec->codec_id; }
     const char* codecName() const { return m_codec->codec->name; }
     bool usesHardware() const { return m_codec && m_codec->hw_device_ctx; }
     bool awaitingHardware() const { return m_awaitingHardware; }

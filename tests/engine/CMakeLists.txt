@@ -136,6 +136,9 @@ function(engine_fixture name script)
     set_tests_properties(engine_fixture_${name} PROPERTIES FIXTURES_SETUP ${name})
 endfunction()
 
+add_executable(engine_playback_quality_tests ${SUMMIT}/tests/EnginePlaybackQuality.cpp)
+add_test(NAME engine_playback_quality COMMAND engine_playback_quality_tests)
+
 add_executable(engine_mdns_tests ${SUMMIT}/tests/EngineMDNS.cpp)
 add_test(NAME engine_mdns COMMAND engine_mdns_tests)
 
