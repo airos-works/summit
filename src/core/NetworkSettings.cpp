@@ -108,6 +108,37 @@ bool ValidDoHURL(std::string_view text)
     return !host.empty() && host.find('.') != std::string::npos;
 }
 
+std::optional<ProxySettings> PrivateProxy(std::string_view server)
+{
+    ProxySettings result;
+    auto address = Trim(server);
+    if (address.empty()) return result;
+    bool socks = false;
+    for (std::string_view scheme : { "socks5h://", "socks5://", "http://" }) {
+        if (!address.starts_with(scheme)) continue;
+        socks = scheme.starts_with("socks");
+        address.erase(0, scheme.size());
+        break;
+    }
+    if (address.ends_with('/')) address.pop_back();
+    if (!ValidHostPort(address) || address.ends_with(':') || address.size() >= 4096
+        || address.find_first_of("@?#\\") != std::string::npos
+        || std::any_of(address.begin(), address.end(), [](unsigned char c) { return c <= ' ' || c == 127; }))
+        return std::nullopt;
+    result.mode = "manual";
+    result.bypass.clear();
+    if (socks) result.socks = address;
+    else result.http = result.https = address;
+    return result;
+}
+
+std::string PrivateProxyAddress(const ProxySettings& proxy)
+{
+    if (!proxy.Manual()) return {};
+    if (!proxy.socks.empty()) return "socks5://" + proxy.socks;
+    return proxy.https.empty() ? proxy.http : proxy.https;
+}
+
 bool ValidHostPort(std::string_view text)
 {
     const std::string value = Trim(text);

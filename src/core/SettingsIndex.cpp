@@ -249,7 +249,7 @@ const std::vector<Setting> kSettings {
     {"proxy-bypass", "Hosts that skip the proxy", "network", "no proxy, proxy exceptions, bypass", All4, "No proxy for", "No proxy for", "No proxy for", "No proxy for"},
     {"proxy-check", "Exit country or zone for Blend in", "network", "proxy time zone, exit location, check with proton", D, "Check with Proton"},
     {"proxy-scope", "Another proxy for a container", "network", "container proxy, proxy for all windows", A, "Settings for"},
-    {"proxy-private", "Another proxy for private windows", "network", "private proxy, own proxy, incognito proxy, private windows connect", L | W, "", "Private windows connect", "Private windows connect"},
+    {"proxy-private", "Another proxy for private windows", "network", "private proxy, own proxy, incognito proxy, private windows connect", All4, "Another proxy for private windows", "Private windows connect", "Private windows connect"},
     {"secure-dns", "Secure DNS", "network", "dns over https, doh, name server, cloudflare, quad9", All4},
     {"secure-dns-nextdns", "NextDNS configuration", "network", "nextdns id", All4, "NextDNS ID", "NextDNS configuration ID", "NextDNS configuration ID"},
     {"secure-dns-custom", "DNS over HTTPS address", "network", "custom dns, doh server", All4, "Address", "DNS over HTTPS address (https://…)"},

@@ -71,6 +71,16 @@ int main()
     Expect(ResolveSecureDNS(custom, {}).mode == "system", "custom URL must be https");
     Expect(ResolveSecureDNS({ "off", "cloudflare", "", "" }, { "1.1.1.1" }).mode == "system", "off");
 
+    {
+        auto inherit = PrivateProxy("  ");
+        auto http = PrivateProxy(" http://proxy.example:3128/ ");
+        auto socks = PrivateProxy("socks5://[::1]:1080");
+        Expect(inherit && !inherit->Manual(), "blank private proxy follows the profile");
+        Expect(http && http->http == http->https && http->http == "proxy.example:3128" && http->bypass.empty(), "private HTTP server carries both schemes");
+        Expect(socks && socks->socksResolves && socks->bypass.empty() && PrivateProxyAddress(*socks) == "socks5://[::1]:1080", "private SOCKS server also looks up names");
+        for (auto bad : { "socks5://", "file:///tmp/pac", "http://user@host", "server:", "bad:70000", "bad/name" })
+            Expect(!PrivateProxy(bad), "a malformed private proxy is refused");
+    }
     Expect(ValidHostPort("proxy.example:3128") && ValidHostPort("10.0.0.1") && ValidHostPort("[::1]:1080"), "host:port");
     Expect(!ValidHostPort("") && !ValidHostPort("a b:1") && !ValidHostPort("x:99999") && !ValidHostPort("::1:80"), "bad host:port");
 

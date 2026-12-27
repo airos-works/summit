@@ -11,6 +11,7 @@
 #include "core/ExtensionUpdate.h"
 #include "core/Favicon.h"
 #include "core/PrintPaper.h"
+#include "core/NetworkSettings.h"
 #include "core/FeedPages.h"
 #include "core/Feeds.h"
 #include "core/HTMLCharacterReferences.h"
@@ -203,6 +204,7 @@ void PrintPaper(std::string_view input)
 
 void URLs(std::string_view input)
 {
+    network::PrivateProxy(input);
     std::string text(input);
     auto markdown = MarkdownLink(input, input);
     if (markdown.find_first_of("\r\n\0", 0, 3) != markdown.npos)

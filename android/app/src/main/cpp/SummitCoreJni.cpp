@@ -1470,7 +1470,16 @@ SUMMIT_JNI(jstring, proxySettings)(JNIEnv* env, jclass)
     std::lock_guard lock(gLock);
     const auto& proxy = gProfile.network.proxy;
     return ToJava(env, json({ { "mode", proxy.mode }, { "http", proxy.http }, { "https", proxy.https }, { "socks", proxy.socks },
-        { "bypass", proxy.bypass } }).dump());
+        { "bypass", proxy.bypass }, { "private", summit::network::PrivateProxyAddress(gProfile.privateProxy) } }).dump());
+}
+
+SUMMIT_JNI(jstring, setPrivateProxy)(JNIEnv* env, jclass, jstring server)
+{
+    auto proxy = summit::network::PrivateProxy(ToString(env, server));
+    if (!proxy) return ToJava(env, "Enter a server and port, such as proxy.example:8080 or socks5://proxy.example:1080.");
+    std::lock_guard lock(gLock);
+    gProfile.privateProxy = std::move(*proxy);
+    return ToJava(env, "");
 }
 
 // Changes them: {}, or why not, for each field (a server that is not host:port, #839).

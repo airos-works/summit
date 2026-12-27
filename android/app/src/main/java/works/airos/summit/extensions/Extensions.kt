@@ -66,7 +66,7 @@ object ExtensionsNative {
   @JvmStatic external fun downloadStoreItem(url: String, temporaryDirectory: String): String
   @JvmStatic external fun cancelStoreDownload()
   @JvmStatic external fun setPageZoom(webView: Long, zoom: Double): Boolean
-  @JvmStatic external fun applyProxy(session: Long, value: String, unknown: Boolean): String
+  @JvmStatic external fun applyProxy(session: Long, value: String, unknown: Boolean, privateTab: Boolean): String
   @JvmStatic external fun managementInfo(identifier: String, running: Boolean, baseURL: String): String
   @JvmStatic external fun permissionWarnings(identifier: String, manifest: String): String
   @JvmStatic external fun setEnabled(identifier: String, enabled: Boolean): String
@@ -1271,12 +1271,14 @@ class Extensions(private val context: Context, private val browser: Browser) {
   var proxyOverdue = false
     private set
 
+  private fun ownPrivateProxy() = JSONObject(SummitCore.proxySettings()).optString("private").isNotEmpty()
+
   /** An extension's proxy comes once the extension has started: these tabs' pages wait for it. */
-  fun proxyAwaited(privateTab: Boolean) = proxyMayCome && (if (privateTab) "p" else "r") in savedProxies &&
+  fun proxyAwaited(privateTab: Boolean) = proxyMayCome && !(privateTab && ownPrivateProxy()) && (if (privateTab) "p" else "r") in savedProxies &&
     (if (privateTab) proxyPrivate else proxyRegular).isEmpty()
 
   /** The profile has a proxy script, and no extension's proxy is in force instead of it. */
-  fun proxyScriptHolds(privateTab: Boolean) = (if (privateTab) proxyPrivate else proxyRegular).isEmpty() &&
+  fun proxyScriptHolds(privateTab: Boolean) = !(privateTab && ownPrivateProxy()) && (if (privateTab) proxyPrivate else proxyRegular).isEmpty() &&
     JSONObject(SummitCore.proxySettings()).optString("mode") == "pac"
 
   /** All extensions have started or failed to, or the person does not want to wait. */
@@ -1292,7 +1294,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private fun tellOwnRequests(servers: String) {
     val system = systemProxy()
     fun way(extension: String) = extension.ifEmpty { system.takeUnless { proxyMayCome } }
-    SummitCore.setRequestNetwork(way(proxyRegular), way(proxyPrivate), system, servers)
+    SummitCore.setRequestNetwork(way(proxyRegular), if (ownPrivateProxy()) "" else way(proxyPrivate), system, servers)
   }
 
   /**
@@ -1308,7 +1310,7 @@ class Extensions(private val context: Context, private val browser: Browser) {
     val privateTabs = privateSession != 0L || visits.isNotEmpty()
     val lookup = (regular || privateTabs) && SummitCore.flag("fingerprintingBlendIn") && SummitCore.flag("vpnTimeZoneLookup")
     val normalDirect = lookup && regular && direct(proxyRegular)
-    val privateDirect = lookup && privateTabs && direct(proxyPrivate)
+    val privateDirect = lookup && privateTabs && !ownPrivateProxy() && direct(proxyPrivate)
     val zone = vpnTimeZone.update(lookup, normalDirect || privateDirect, refreshExit)
     // Secure DNS is one for the network process: the ordinary session's, a private one's while there is no ordinary one,
     // never a container's.
@@ -1391,9 +1393,9 @@ class Extensions(private val context: Context, private val browser: Browser) {
   private fun applyProxy(session: Long, privateTab: Boolean, extension: String = "") {
     if (session == 0L) return
     val value = if (privateTab) proxyPrivate else proxyRegular
-    val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() }, proxyAwaited(privateTab))
+    val error = ExtensionsNative.applyProxy(session, value.ifEmpty { systemProxy() }, proxyAwaited(privateTab), privateTab)
     // One of an extension that cannot be followed (a proxy script): the session has the usual one.
-    if (error.isNotEmpty() && value.isNotEmpty()) ExtensionsNative.applyProxy(session, systemProxy(), false)
+    if (error.isNotEmpty() && value.isNotEmpty()) ExtensionsNative.applyProxy(session, systemProxy(), false, privateTab)
     if (error.isNotEmpty()) Log.w(TAG, "proxy.settings of ${extension.ifEmpty { "an extension" }} not applied: $error")
   }
 

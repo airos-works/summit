@@ -787,7 +787,7 @@ SUMMIT_EXT_JNI(jboolean, setPageZoom)(JNIEnv*, jclass, jlong webView, jdouble zo
 // system's). unknown: the real one comes later; the session gets a proxy that nobody answers at until then, as it does
 // with a proxy script in the profile, which the engine does not run here. Returns "" or why the value cannot be
 // followed (the session keeps its proxy then).
-SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring valueJson, jboolean unknown)
+SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring valueJson, jboolean unknown, jboolean privateTab)
 {
     using SettingsNew = void* (*)(const char*, const char* const*);
     using AddForScheme = void (*)(void*, const char*, const char*);
@@ -802,7 +802,7 @@ SUMMIT_EXT_JNI(jstring, applyProxy)(JNIEnv* env, jclass, jlong session, jstring 
     // WebKitNetworkProxyMode.
     constexpr int modeDefault = 0, modeNoProxy = 1, modeCustom = 2;
     // Without an extension's: Settings › Proxy (#484), the system's unless the person chose one.
-    const auto proxy = summit::android::SessionProxy(ToString(env, valueJson));
+    const auto proxy = summit::android::SessionProxy(ToString(env, valueJson), privateTab);
     if (!proxy)
         return ToJava(env, "it names no proxy, or a script or a detection, which are not followed");
     if (unknown || proxy->mode == "pac") {

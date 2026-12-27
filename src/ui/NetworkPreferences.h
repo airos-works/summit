@@ -59,6 +59,9 @@ private:
     uint32 fGeneration = 0;
     bool fChecking = false;
     BButton* fApply = nullptr;
+    BTextControl* fPrivateProxy = nullptr;
+    BButton* fPrivateApply = nullptr;
+    class EntryProblem* fPrivateProblem = nullptr;
     BStringView* fProxyNote = nullptr;
     BStringView* fExtension = nullptr;
     BMenuField* fDNS = nullptr;

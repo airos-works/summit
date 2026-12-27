@@ -131,8 +131,12 @@ std::string UTF8(JNIEnv* env, jbyteArray value)
 
 } // namespace
 
-std::optional<net::ProxySettings> SessionProxy(const std::string& value)
+std::optional<net::ProxySettings> SessionProxy(const std::string& value, bool privateTab)
 {
+    if (privateTab) {
+        std::lock_guard lock(gLock);
+        if (gProfile.OwnPrivateProxy()) return gProfile.privateProxy;
+    }
     if (!value.empty()) {
         auto proxy = net::ProxyFromExtension(nlohmann::json::parse(value, nullptr, false));
         // The engine runs no proxy script here: such a session would have no proxy at all.
@@ -187,7 +191,7 @@ extern "C" JNIEXPORT void JNICALL Java_works_airos_summit_core_SummitCore_setReq
     for (auto [way, value] : { std::pair { &gOrdinary, ordinary }, std::pair { &gPrivate, privateTabs } }) {
         if (!value) continue;
         // One of an extension that cannot be followed: the usual one, as for the session.
-        way->proxy = SessionProxy(ToString(env, value));
+        way->proxy = SessionProxy(ToString(env, value), way == &gPrivate);
         if (!way->proxy) way->proxy = usual;
     }
     gOrdinary.dns = gPrivate.dns = std::move(dns);

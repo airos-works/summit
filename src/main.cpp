@@ -4371,18 +4371,19 @@ private:
     }
     // A session's network settings (proxy, secure DNS, GPC, partitioning) and
     // navigation filter: the profile's, a container's own proxy, or an
-    // extension's proxy (#329), which wins as in Chrome.
+    // extension's proxy (#329). An explicit private route takes precedence.
     void GiveSessionSettings(BWebKitContext& context, bool privateSession, uint32 container)
     {
         if (!fShared) return;
+        const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy;
         auto choices = fShared->Read([&](const summit::Profile& profile) {
             auto choices = profile.network;
             if (auto found = profile.containerProxies.find(container); container && found != profile.containerProxies.end())
                 choices.proxy = found->second;
+            if (privateSession && profile.OwnPrivateProxy()) choices.proxy = profile.privateProxy;
+            else if (extension) choices.proxy = *extension;
             return choices;
         });
-        const auto& extension = privateSession ? fExtensionPrivateProxy : fExtensionProxy;
-        if (extension) choices.proxy = *extension;
         std::optional<summit::SessionProxyScript> script;
         PassScript(choices.proxy, privateSession);
         if (choices.proxy.mode == "pac") {
@@ -4606,13 +4607,19 @@ private:
     // Data's clear-on-quit, in a kPreferencesChanged message.
     static bool ReadNetworkPreferences(const BMessage& message)
     {
-        for (const char* name : { "global_privacy_control", "partition_network_state", "proxy_mode", "secure_dns_mode", "has_clear_on_quit",
+        for (const char* name : { "global_privacy_control", "partition_network_state", "private_proxy", "proxy_mode", "secure_dns_mode", "has_clear_on_quit",
                  "container_proxy_id" })
             if (message.HasData(name, B_ANY_TYPE)) return true;
         return false;
     }
     static bool ApplyNetworkPreferences(const BMessage& message, summit::Profile& profile)
     {
+        if (const char* address = message.GetString("private_proxy", nullptr)) {
+            const auto proxy = summit::network::PrivateProxy(address);
+            if (!proxy || *proxy == profile.privateProxy) return false;
+            profile.privateProxy = *proxy;
+            return true;
+        }
         auto before = profile.network;
         const auto beforeQuit = std::pair(profile.clearOnQuit, profile.clearFormsOnQuit);
         auto beforeContainers = profile.containerProxies;
@@ -6379,6 +6386,7 @@ private:
                 into.AddString("proxy_pac", proxy.pacURL.c_str());
             };
             addProxy(state, profile.network.proxy);
+            state.AddString("private_proxy", summit::network::PrivateProxyAddress(profile.privateProxy).c_str());
             for (const auto& info : summit::Containers::Shared().List()) {
                 BMessage container;
                 container.AddUInt32("id", info.id);

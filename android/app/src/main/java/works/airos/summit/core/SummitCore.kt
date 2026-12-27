@@ -152,6 +152,7 @@ object SummitCore {
   /** Settings › Proxy (#484): {"mode": "system" | "none" | "manual", "http", "https", "socks", "bypass"}. */
   @JvmStatic external fun proxyForLoad(private: Boolean, url: String): String
   @JvmStatic external fun proxySettings(): String
+  @JvmStatic external fun setPrivateProxy(server: String): String
   /** "" or why the settings were refused. */
   @JvmStatic external fun setProxySettings(settings: String): String
   /** Settings › Secure DNS (#484): {"mode", "provider", "nextDNSId", "customURL", "providers", "inUse"}. */

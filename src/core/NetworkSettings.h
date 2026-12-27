@@ -99,6 +99,11 @@ bool ValidDoHURL(std::string_view);
 // Whether text is a usable "host:port" (port optional).
 bool ValidHostPort(std::string_view);
 
+// A single server for private browsing. Blank inherits the ordinary route.
+// An invalid entry must leave the current route in force.
+std::optional<ProxySettings> PrivateProxy(std::string_view server);
+std::string PrivateProxyAddress(const ProxySettings&);
+
 // The engine's JSON for a session. A private session always sends GPC. A
 // proxy that resolves names (an HTTP proxy, SOCKS5 with socksResolves) turns
 // secure DNS off: the names go to the proxy.

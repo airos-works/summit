@@ -795,7 +795,20 @@ private fun ProxySettings(browser: Browser) {
   if (applied && mode == "manual") Text("Applied.", style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
-  Text("An extension that sets a proxy takes precedence. Tor tabs always use Tor.", style = MaterialTheme.typography.bodySmall,
+  var privateServer by remember { mutableStateOf(saved.optString("private")) }
+  var privateApplied by remember { mutableStateOf(false) }
+  val privateRefusal = remember { Refusal() }
+  Text("Another proxy for private windows", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  EntryField(privateServer, { privateServer = it; privateApplied = false }, privateRefusal,
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp), "proxy.example:8080 or socks5://proxy.example:1080")
+  TextButton(onClick = {
+    if (privateRefusal.check(SummitCore.setPrivateProxy(privateServer))) {
+      SummitCore.save()
+      browser.extensions.reapplyProxy()
+      privateApplied = true
+    }
+  }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(if (privateApplied) "Applied" else "Apply private proxy") }
+  Text("Leave blank to follow the usual proxy. A private proxy takes precedence over extensions in private tabs. Tor tabs always use Tor.", style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 

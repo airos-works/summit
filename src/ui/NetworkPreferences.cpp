@@ -17,7 +17,7 @@
 namespace summit {
 
 namespace {
-constexpr uint32 kModeChanged = 'npmd', kApply = 'npap', kEdited = 'nped', kScopeChosen = 'npsc', kUseProfile = 'npup',
+constexpr uint32 kModeChanged = 'npmd', kApply = 'npap', kPrivateApply = 'nppa', kEdited = 'nped', kScopeChosen = 'npsc', kUseProfile = 'npup',
     kDNSChosen = 'npdn', kDNSTyped = 'nptd', kDNSEdited = 'npde';
 
 BStringView* Hint(const char* name, const char* text)
@@ -79,6 +79,8 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
     fSocksResolves->SetValue(B_CONTROL_ON);
     fApply = new BButton("proxy-apply", "Apply", new BMessage(kApply));
     fApply->SetEnabled(false);
+    fPrivateProxy = new BTextControl("proxy-private", "Another proxy for private windows:", "", new BMessage(kPrivateApply));
+    fPrivateApply = new BButton("proxy-private-apply", "Apply", new BMessage(kPrivateApply));
     fProxyNote = Hint("proxy-note", kProxyNote);
     fExtension = new BStringView("proxy-extension", "");
     fExtension->SetFont(be_bold_font);
@@ -138,6 +140,12 @@ NetworkPreferences::NetworkPreferences(BMessenger owner)
                 .AddGlue()
                 .Add(fApply)
             .End()
+            .AddGroup(B_HORIZONTAL, 6)
+                .Add(fPrivateProxy)
+                .Add(fPrivateApply)
+                .End()
+            .Add(fPrivateProblem = new EntryProblem("proxy-private-problem"))
+            .Add(Hint("proxy-private-note", "Use host:port or socks5://host:port. Leave blank to use the usual proxy."))
             .Add(Hint("proxy-all", "Everything Summit sends goes through it, its own update checks and downloads too; "
                 "HTTP/3 is off while proxied."))
         .End()
@@ -169,6 +177,8 @@ void NetworkPreferences::AttachedToWindow()
              static_cast<BControl*>(fExitLocation), static_cast<BControl*>(fCheckZone),
              static_cast<BControl*>(fApply), static_cast<BControl*>(fNextDNS), static_cast<BControl*>(fCustom) })
         control->SetTarget(this);
+    fPrivateProxy->SetTarget(this);
+    fPrivateApply->SetTarget(this);
     fScope->Menu()->SetTargetForItems(this);
     fDNS->Menu()->SetTargetForItems(this);
 }
@@ -331,6 +341,14 @@ void NetworkPreferences::MessageReceived(BMessage* message)
         UpdateEnabled();
         SendProxy();
         break;
+    case kPrivateApply: {
+        const char* address = fPrivateProxy->Text();
+        if (fPrivateProblem->Refuse(fPrivateProxy, network::PrivateProxy(address) ? "" : "Enter host:port or socks5://host:port.")) return;
+        BMessage changed(kPreferencesChanged);
+        changed.AddString("private_proxy", address);
+        fOwner.SendMessage(&changed);
+        break;
+    }
     case kApply:
         SendProxy();
         break;
@@ -360,6 +378,7 @@ void NetworkPreferences::MessageReceived(BMessage* message)
 
 void NetworkPreferences::ShowState(const BMessage& state)
 {
+    if (!fPrivateProxy->IsFocus()) fPrivateProxy->SetText(state.GetString("private_proxy", ""));
     if (!state.GetBool("has_network", false)) return;
     auto read = [](const BMessage& from, Proxy& proxy) {
         proxy.mode = from.GetString("proxy_mode", "system");
