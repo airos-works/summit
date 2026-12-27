@@ -2,13 +2,14 @@
 <meta charset="utf-8">
 <title>File date</title>
 <!-- #1222, #1327. Use a file containing "summit" dated 2020-02-03
-     04:05:06 UTC. Choose it, then repeatedly drop it on the field and
+     04:05:06 UTC. Choose it, then repeatedly drop it on alternating fields and
      the blue box. Repeat in a private window and with a folder containing
      that file. Also drop the file and the folder together on the blue box.
      Check the entry and the file, including a second read.
      "Read again" also checks the same File after the original is renamed. -->
 <style>body, button, input { font: 18px sans-serif } #drop { padding: 2em; background: #def } </style>
 <input id="pick" type="file" multiple>
+<input id="other" type="file" multiple>
 <input id="folder" type="file" webkitdirectory>
 <p id="drop">Drop files here</p>
 <button id="again">Read again</button>
