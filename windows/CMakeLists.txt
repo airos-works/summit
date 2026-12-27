@@ -103,7 +103,7 @@ target_sources(Summit PRIVATE GroupPanel.cpp)
 target_sources(Summit PRIVATE EngineFolders.cpp)
 target_sources(Summit PRIVATE PageTools.cpp SystemMedia.cpp)
 # Hidden tabs and covered windows (#692); wtsapi32 tells of a locked session.
-target_sources(Summit PRIVATE Freezing.cpp StorageAccess.cpp LocalNetwork.cpp SiteQuestions.cpp WebNotifications.cpp)
+target_sources(Summit PRIVATE Freezing.cpp StorageAccess.cpp LocalNetwork.cpp SiteQuestions.cpp WebNotifications.cpp Location.cpp)
 target_link_libraries(Summit PRIVATE wtsapi32)
 # Console diagnostics for the test VM, never packaged in the installer.
 add_executable(ContextBench "${root}/tools/windows/ContextBench.cpp")

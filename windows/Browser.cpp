@@ -342,6 +342,7 @@ Application::Application()
     if (startup.entry) startup.context = startup.now();
     startIcons(path.parent_path() / L"Icons");
     startWebNotifications();
+    startLocation();
     downloads = std::make_unique<DownloadList>(*this);
     bookmarkPages = std::make_unique<BookmarkPages>(*this);
     readingList = std::make_unique<win::ReadingList>(*this);
@@ -379,6 +380,7 @@ Application::~Application()
     mcp.reset();
     endSystemMedia();
     endWebNotifications();
+    endLocation();
     removeNotification();
     ContentBlockerService::Shared().Stop();
     siteWarnings.reset();

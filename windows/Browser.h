@@ -1259,6 +1259,7 @@ struct Application {
     void startLocalNetwork();
     // Notifications for websites (#942).
     void startWebNotifications();
+    void startLocation();
     void syncNotificationSites();
     // The Tor session (#609): its own store, network process and preferences
     // while a Tor window is open, and the tor that Summit runs for it.
@@ -1563,6 +1564,8 @@ HBITMAP siteIcon(const std::string& url, int side, bool privateMode);
 std::wstring siteIconFile(const std::string& url);
 bool savePicture(HICON, HBITMAP, const std::wstring& path);
 void endWebNotifications();
+void endLocation();
+void configureLocation(WKPageUIClientV13&);
 void startIcons(const fs::path& directory);
 void forgetIcons();
 // What a saved answer of a site is called (SitePanel.cpp).

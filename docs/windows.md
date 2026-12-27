@@ -898,7 +898,7 @@ cookies in its requests and none in `document.cookie`, except partitioned ones (
 A frame that calls `document.requestStorageAccess()` makes Summit ask (`windows/StorageAccess.cpp`). A remembered answer
 is under **Sites → Site permissions**; any other lasts until the tab is closed. Private windows remember nothing.
 
-### Notifications (#942)
+### Notifications and location (#942)
 
 A site may show notifications once you allow it; the question comes when its tab is looked at
 (`windows/SiteQuestions.cpp`), and **Allow** can be pressed after 0.7 seconds, so that no click meant for the page
@@ -911,6 +911,11 @@ sites that were not allowed before.
   Summit quits: there is no push, so nothing arrives while Summit does not run. The name, the icon and the switch in
   Windows Settings belong to `HKCU\Software\Classes\AppUserModelId\airOS.Summit`, which Summit writes with the first
   notification and Setup takes away. Private and Tor windows show none and do not ask.
+
+* **Location** (`windows/Location.cpp`) uses the Windows location service after permission.
+  If desktop apps cannot use it, Summit explains the Windows setting and returns a denial to the page.
+  A frame of another origin cannot use the site's permission. Private windows forget the answer
+  when closed. Tor windows refuse without asking.
 
 ### The local network and this computer (#909)
 

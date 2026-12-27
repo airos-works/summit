@@ -369,6 +369,7 @@ void refuseNotifications(WKNotificationPermissionRequestRef request, int64_t id,
 
 void Tab::configureSiteQuestions(WKPageUIClientV13& ui)
 {
+    configureLocation(ui);
     ui.decidePolicyForNotificationPermissionRequest = [](WKPageRef, WKSecurityOriginRef from, WKNotificationPermissionRequestRef request, const void* info) {
         auto& tab = *static_cast<Tab*>(const_cast<void*>(info));
         const auto origin = utf8(string(adopt(WKSecurityOriginCopyToString(from)).get()));
