@@ -2503,26 +2503,31 @@ index 84917bbfc4..7e18c4a8eb 100644
      // Compiled scripts kept between visits (SummitBytecodeCache.cpp, summit#461).
      OpenBytecodeCacheSummit(IPC::Untrusted<WebCore::RegistrableDomain> site, String name) -> (UnixFileDescriptor file) Synchronous
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-index af27e98d0c..06b8358595 100644
+index 1d50d0a02f570aaff251dc332e5d5d648ed4ec33..6ccbff694dc9ae523db1a81c773666a6d6bd2811 100644
 --- a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.cpp
-@@ -4,5 +4,5 @@
+@@ -3,7 +3,7 @@
+ #include "config.h"
  #include "SummitContentBlockerWPE.h"
  
 -#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
  
  #include "APIContentRuleList.h"
-@@ -13,5 +13,7 @@
+ #include "APIContentRuleListStore.h"
+@@ -13,7 +13,9 @@
  #include "APIWebsitePolicies.h"
  #include "NetworkProcessProxy.h"
+ #include "RemoteWorkerSessionsSummit.h"
 +#if USE(SOUP)
  #include "SummitSecureDNSSoup.h"
 +#endif
  #include "WebCompiledContentRuleList.h"
  #include "WebFrameProxy.h"
-@@ -23,5 +25,13 @@
+ #include "WebPageProxy.h"
+@@ -24,7 +26,15 @@
  #include <WebCore/ContentRuleListResults.h>
+ #include <WebCore/RegistrableDomain.h>
  #include <algorithm>
 +#if PLATFORM(WIN)
 +using guint64 = uint64_t;
@@ -2535,7 +2540,9 @@ index af27e98d0c..06b8358595 100644
 +#endif
  #include <wtf/FastMalloc.h>
  #include <wtf/FileSystem.h>
-@@ -302,5 +312,7 @@ RefPtr<API::WebsitePolicies> SummitContentBlockerWPE::navigationPolicies(WebPage
+ #include <wtf/MonotonicTime.h>
+@@ -355,7 +365,9 @@ RefPtr<API::WebsitePolicies> SummitContentBlockerWPE::navigationPolicies(WebPage
+     bool contentBlockerOff = !blockingLevel;
      // The network process checks the page's requests for cloaked trackers
      // only while its blocker is on (#484).
 +#if USE(SOUP)
@@ -2543,7 +2550,9 @@ index af27e98d0c..06b8358595 100644
 +#endif
      HashSet<String> off;
      for (auto& identifier : m_active) {
-@@ -375,5 +387,9 @@ void SummitContentBlockerWPE::setCloakedTrackerHosts(Vector<uint64_t>&& sortedHo
+         if (contentBlockerOff || (blockingLevel < 2 && identifier.endsWith("-aggressive"_s))
+@@ -427,7 +439,11 @@ void SummitContentBlockerWPE::networkEvent(WebPageProxy& page, const String& kin
+ void SummitContentBlockerWPE::setCloakedTrackerHosts(Vector<uint64_t>&& sortedHostHashes)
  {
      ASSERT(RunLoop::isMain());
 +#if USE(SOUP)
@@ -2553,7 +2562,9 @@ index af27e98d0c..06b8358595 100644
 +#endif
  }
  
-@@ -399,5 +415,9 @@ typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind,
+ void SummitContentBlockerWPE::navigationCommitted(WebPageProxy& page, API::Navigation* navigation)
+@@ -451,7 +467,11 @@ typedef void (*WebKitSummitContentRuleListReadyFunc)(guint64 request, const char
+ typedef void (*WebKitSummitProtectionEventFunc)(guint64 page, const char* kind, const char* url, const char* list, const char* type,
      const char* cname, const char* pageURL, gpointer userData);
  // Exported by webkitglib-symbols.map (webkit_*).
 +#if PLATFORM(WIN)
@@ -2563,7 +2574,9 @@ index af27e98d0c..06b8358595 100644
 +#endif
  extern "C" {
  SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_compile(const char* storePath, const char* identifier, const char* sourcePath, guint64 request,
-@@ -416,8 +436,10 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKi
+     WebKitSummitContentRuleListReadyFunc, gpointer userData);
+@@ -468,10 +488,12 @@ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_session_site_policy
+ SUMMIT_BLOCKER_EXPORT void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEventFunc, gpointer userData);
  // CNAME uncloaking (#484): the hosts of the blocker's tracker rules (count
  // names; none turns it off).
 +#if USE(SOUP)
@@ -2574,36 +2587,45 @@ index af27e98d0c..06b8358595 100644
 +#endif
  }
  
-@@ -481,4 +503,5 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
+ static void onMainThreadWPE(Function<void()>&& operation)
+@@ -533,6 +555,7 @@ void webkit_summit_content_blocker_set_lists(const char* const* identifiers, gsi
+     });
  }
  
 +#if USE(SOUP)
  void webkit_summit_content_blocker_set_cloaked_tracker_hosts(const char* const* hosts, gsize count)
  {
-@@ -505,4 +528,6 @@ void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void)
+     // Only their hashes are kept (SummitSecureDNSSoup.h).
+@@ -557,6 +580,8 @@ void webkit_summit_content_blocker_cloaked_tracker_hosts_follow(void)
+     });
  }
  
 +#endif
 +
  void webkit_summit_content_blocker_set_site_policy(const char* policy, const char* site, gint32 value)
  {
-@@ -552,3 +577,3 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
+     onMainThreadWPE([policy = fromC(policy), site = fromC(site), value] {
+@@ -604,4 +629,4 @@ void webkit_summit_content_blocker_set_event_handler(WebKitSummitProtectionEvent
+     });
  }
  
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
 diff --git a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-index f3e1b41fd5..2870992527 100644
+index e4a2ed8a61b8e48d2344b473a3574a384a7b8343..2e78816f5a03c5966b4daa5c75d30e85b066d621 100644
 --- a/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
 +++ b/Source/WebKit/Platform/summit/SummitContentBlockerWPE.h
-@@ -3,5 +3,5 @@
+@@ -2,7 +2,7 @@
+ 
  #pragma once
  
 -#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
 +#if ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && (PLATFORM(WPE) || PLATFORM(WIN))
  
+ #include <WebCore/RegistrableDomain.h>
  #include <pal/SessionID.h>
-@@ -112,3 +112,3 @@ private:
+@@ -122,4 +122,4 @@ private:
+ 
  } // namespace WebKit
  
 -#endif // ENABLE(CONTENT_EXTENSIONS) && USE(SUMMIT) && PLATFORM(WPE)
