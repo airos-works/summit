@@ -1,0 +1,652 @@
+diff --git a/Source/WebKit/Shared/EditorState.cpp b/Source/WebKit/Shared/EditorState.cpp
+--- a/Source/WebKit/Shared/EditorState.cpp
++++ b/Source/WebKit/Shared/EditorState.cpp
+@@ -123,7 +123,7 @@
+     if (editorState.hasVisualData()) {
+         TextStream::GroupScope scope(ts);
+         ts << "visualData"_s;
+-#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE) || (PLATFORM(WIN) && USE(SUMMIT))
+         if (editorState.visualData->caretRectAtStart != IntRect())
+             ts.dumpProperty("caretRectAtStart"_s, editorState.visualData->caretRectAtStart);
+ #endif
+@@ -171,7 +171,7 @@
+         visualData.markedTextCaretRectAtStart = visualData.markedTextCaretRectAtStart.toRectWithExtentsClippedToNumericLimits();
+         visualData.markedTextCaretRectAtEnd = visualData.markedTextCaretRectAtEnd.toRectWithExtentsClippedToNumericLimits();
+ #endif
+-#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE) || (PLATFORM(WIN) && USE(SUMMIT))
+         visualData.caretRectAtStart = visualData.caretRectAtStart.toRectWithExtentsClippedToNumericLimits();
+ #else
+         UNUSED_PARAM(visualData);
+@@ -189,7 +189,7 @@
+     if (!x && !y)
+         return;
+ 
+-#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE) || (PLATFORM(WIN) && USE(SUMMIT))
+     int roundedX = std::round(x);
+     int roundedY = std::round(y);
+     visualData->caretRectAtStart.move(roundedX, roundedY);
+diff --git a/Source/WebKit/Shared/EditorState.h b/Source/WebKit/Shared/EditorState.h
+--- a/Source/WebKit/Shared/EditorState.h
++++ b/Source/WebKit/Shared/EditorState.h
+@@ -152,7 +152,7 @@
+         // Local root frame the rects below are relative to, so the UIProcess can map them to
+         // main-frame coordinates when the selection is in a cross-origin subframe.
+         Markable<WebCore::FrameIdentifier> rootFrameID;
+-#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE) || (PLATFORM(WIN) && USE(SUMMIT))
+         WebCore::IntRect caretRectAtStart;
+ #endif
+ #if PLATFORM(COCOA)
+diff --git a/Source/WebKit/Shared/EditorState.serialization.in b/Source/WebKit/Shared/EditorState.serialization.in
+--- a/Source/WebKit/Shared/EditorState.serialization.in
++++ b/Source/WebKit/Shared/EditorState.serialization.in
+@@ -119,7 +119,7 @@
+ 
+ [Nested] struct WebKit::EditorState::VisualData {
+     Markable<WebCore::FrameIdentifier> rootFrameID;
+-#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE)
++#if PLATFORM(COCOA) || PLATFORM(GTK) || PLATFORM(WPE) || (PLATFORM(WIN) && USE(SUMMIT))
+     WebCore::IntRect caretRectAtStart;
+ #endif
+ #if PLATFORM(COCOA)
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.cpp b/Source/WebKit/UIProcess/WebPageProxy.cpp
+--- a/Source/WebKit/UIProcess/WebPageProxy.cpp
++++ b/Source/WebKit/UIProcess/WebPageProxy.cpp
+@@ -2328,6 +2328,9 @@
+     flushPendingDragUpdateCallbacks();
+ #endif
+     internals().keyEventQueue.clear();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    m_compositionsBehindKeysSummit.clear();
++#endif
+     m_pendingCrossProcessFocusSearchCount = 0;
+     m_isDeferringKeyEventsForCrossProcessFocusSearch = false;
+     flushPendingKeyEventCallbacks();
+@@ -6297,6 +6300,11 @@
+ 
+ void WebPageProxy::sendKeyEvent(Ref<NativeWebKeyboardEvent>&& event)
+ {
++#if PLATFORM(WIN) && USE(SUMMIT)
++    auto sendCompositions = makeScopeExit([this, sentKey = event.copyRef()] {
++        sendCompositionsBehindKeySummit(sentKey);
++    });
++#endif
+     RefPtr targetFrame = m_focusedFrame ? m_focusedFrame : m_mainFrame;
+     auto targetFrameID = targetFrame->frameID();
+     Ref targetProcess = targetFrame->process();
+@@ -17184,6 +17192,7 @@
+ #endif
+ }
+ 
++#if !(PLATFORM(WIN) && USE(SUMMIT)) // UIProcess/win/WebPageProxyWin.cpp
+ void WebPageProxy::compositionWasCanceled()
+ {
+ #if PLATFORM(COCOA)
+@@ -17191,6 +17200,7 @@
+         pageClient->notifyInputContextAboutDiscardedComposition();
+ #endif
+ }
++#endif
+ 
+ // Undo management
+ 
+@@ -19576,6 +19586,9 @@
+     flushPendingDragUpdateCallbacks();
+ #endif
+     internals().keyEventQueue.clear();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    m_compositionsBehindKeysSummit.clear();
++#endif
+     m_pendingCrossProcessFocusSearchCount = 0;
+     m_isDeferringKeyEventsForCrossProcessFocusSearch = false;
+     flushPendingKeyEventCallbacks();
+diff --git a/Source/WebKit/UIProcess/WebPageProxy.h b/Source/WebKit/UIProcess/WebPageProxy.h
+--- a/Source/WebKit/UIProcess/WebPageProxy.h
++++ b/Source/WebKit/UIProcess/WebPageProxy.h
+@@ -1769,6 +1769,16 @@
+     NODELETE bool isProcessingKeyboardEvents() const;
+     void sendKeyEvent(Ref<NativeWebKeyboardEvent>&&);
+     bool handleKeyboardEvent(Ref<NativeWebKeyboardEvent>&&);
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // The text of an input method (#994).
++    void setCompositionSummit(const String& text, uint64_t convertedStart, uint64_t convertedEnd, uint64_t cursor);
++    void confirmCompositionSummit(const String& text);
++    // Behind the keys that still wait for the page, or text would come before them.
++    void sendCompositionSummit(Function<void(WebPageProxy&)>&&);
++    void sendCompositionsBehindKeySummit(const NativeWebKeyboardEvent&);
++    Deque<std::pair<Ref<NativeWebKeyboardEvent>, Function<void(WebPageProxy&)>>> m_compositionsBehindKeysSummit;
++#endif
++
+ #if PLATFORM(WIN)
+     void dispatchPendingCharEvents(const NativeWebKeyboardEvent&);
+ #endif
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.cpp b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.cpp
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.cpp
+@@ -138,6 +138,18 @@
+ }
+ #endif
+ 
++#if USE(SUMMIT)
++void PageClientImpl::editorStateDidChange()
++{
++    m_view.editorStateDidChange();
++}
++
++void PageClientImpl::compositionWasCanceled()
++{
++    m_view.compositionWasCanceled();
++}
++#endif
++
+ void PageClientImpl::toolTipChanged(const String&, const String& newToolTip)
+ {
+     m_view.setToolTip(newToolTip);
+diff --git a/Source/WebKit/UIProcess/win/PageClientImpl.h b/Source/WebKit/UIProcess/win/PageClientImpl.h
+--- a/Source/WebKit/UIProcess/win/PageClientImpl.h
++++ b/Source/WebKit/UIProcess/win/PageClientImpl.h
+@@ -64,6 +64,10 @@
+     PageClientImpl(WebView&);
+ 
+     HWND viewWidget();
++#if USE(SUMMIT)
++    void editorStateDidChange();
++    void compositionWasCanceled();
++#endif
+ #if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
+     void startDragSummit(COMPtr<WebCore::WCDataObject>&&, OptionSet<WebCore::DragOperation>, RefPtr<WebCore::ShareableBitmap>&&, const WebCore::IntPoint& hotspot);
+ #endif
+diff --git a/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp b/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp
+--- a/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp
++++ b/Source/WebKit/UIProcess/win/WebPageProxyWin.cpp
+@@ -28,8 +28,12 @@
+ #include "WebPageProxy.h"
+ 
+ #include "NativeWebKeyboardEvent.h"
++#include "EditorState.h"
+ #include "PageClientImpl.h"
++#include "WebFrameProxy.h"
++#include "WebPageMessages.h"
+ #include "WebPageProxyInternals.h"
++#include "WebProcessProxy.h"
+ #include <WebCore/SearchPopupMenuDB.h>
+ #include <WebCore/UserAgent.h>
+ #include <WebCore/COMPtr.h>
+@@ -88,7 +92,62 @@
+ 
+ void WebPageProxy::didUpdateEditorState(const EditorState&, const EditorState&)
+ {
++#if USE(SUMMIT)
++    if (RefPtr pageClient = this->pageClient())
++        static_cast<PageClientImpl&>(*pageClient).editorStateDidChange();
++#endif
+ }
++
++#if USE(SUMMIT)
++void WebPageProxy::compositionWasCanceled()
++{
++    if (RefPtr pageClient = this->pageClient())
++        static_cast<PageClientImpl&>(*pageClient).compositionWasCanceled();
++}
++
++// sendToFocusedOrMainFrameProcess() is a template of WebPageProxy.cpp only.
++template<typename Message> static void sendToFocusedOrMainFrameSummit(WebPageProxy& page, Message&& message)
++{
++    RefPtr frame = page.focusedOrMainFrame();
++    auto frameID = frame ? std::optional(frame->frameID()) : std::nullopt;
++    Ref process = page.processContainingFrame(frameID);
++    process->send(std::forward<Message>(message), page.webPageIDInProcessForFrame(frameID));
++}
++
++void WebPageProxy::setCompositionSummit(const String& text, uint64_t convertedStart, uint64_t convertedEnd, uint64_t cursor)
++{
++    sendCompositionSummit([text, convertedStart, convertedEnd, cursor](WebPageProxy& page) {
++        sendToFocusedOrMainFrameSummit(page, Messages::WebPage::SetCompositionSummit(text, convertedStart, convertedEnd, cursor));
++    });
++}
++
++void WebPageProxy::confirmCompositionSummit(const String& text)
++{
++    sendCompositionSummit([text](WebPageProxy& page) {
++        sendToFocusedOrMainFrameSummit(page, Messages::WebPage::ConfirmCompositionSummit(text));
++    });
++}
++
++// Only the first key of the queue has been sent; the others go one by one, as
++// the page answers.
++void WebPageProxy::sendCompositionSummit(Function<void(WebPageProxy&)>&& send)
++{
++    if (!hasRunningProcess())
++        return;
++    auto& keys = internals().keyEventQueue;
++    if (keys.isEmpty() || (keys.size() == 1 && !m_isDeferringKeyEventsForCrossProcessFocusSearch)) {
++        send(*this);
++        return;
++    }
++    m_compositionsBehindKeysSummit.append({ keys.last().copyRef(), WTF::move(send) });
++}
++
++void WebPageProxy::sendCompositionsBehindKeySummit(const NativeWebKeyboardEvent& key)
++{
++    while (!m_compositionsBehindKeysSummit.isEmpty() && m_compositionsBehindKeysSummit.first().first.ptr() == &key)
++        m_compositionsBehindKeysSummit.takeFirst().second(*this);
++}
++#endif
+ 
+ #if USE(GRAPHICS_LAYER_TEXTURE_MAPPER) || USE(GRAPHICS_LAYER_WC)
+ uint64_t WebPageProxy::viewWidget()
+diff --git a/Source/WebKit/UIProcess/win/WebView.cpp b/Source/WebKit/UIProcess/win/WebView.cpp
+--- a/Source/WebKit/UIProcess/win/WebView.cpp
++++ b/Source/WebKit/UIProcess/win/WebView.cpp
+@@ -37,6 +37,7 @@
+ #include "APIPageConfiguration.h"
+ #include "APIString.h"
+ #include "DrawingAreaProxyCoordinatedGraphics.h"
++#include "EditorState.h"
+ #include "Logging.h"
+ #include "NativeWebKeyboardEvent.h"
+ #include "NativeWebMouseEvent.h"
+@@ -63,6 +64,9 @@
+ #include <WebCore/WindowMessageBroadcaster.h>
+ #include <array>
+ #include <commctrl.h>
++#if USE(SUMMIT)
++#include <imm.h>
++#endif
+ #include <wtf/FileSystem.h>
+ #include <wtf/SoftLinking.h>
+ #include <wtf/text/StringBuffer.h>
+@@ -195,6 +199,15 @@
+     case WM_KEYUP:
+         lResult = onKeyEvent(hWnd, message, wParam, lParam, handled);
+         break;
++#if USE(SUMMIT)
++    case WM_IME_SETCONTEXT:
++    case WM_IME_STARTCOMPOSITION:
++    case WM_IME_COMPOSITION:
++    case WM_IME_ENDCOMPOSITION:
++    case WM_IME_REQUEST:
++        lResult = onInputMethodEvent(hWnd, message, wParam, lParam, handled);
++        break;
++#endif
+     case WM_SIZE:
+         lResult = onSizeEvent(hWnd, message, wParam, lParam, handled);
+         break;
+@@ -211,6 +224,10 @@
+         lResult = onTimerEvent(hWnd, message, wParam, lParam, handled);
+         break;
+     case WM_SHOWWINDOW:
++#if USE(SUMMIT)
++        if (!wParam)
++            cancelInputMethod();
++#endif
+         lResult = onShowWindowEvent(hWnd, message, wParam, lParam, handled);
+         break;
+     case WM_SETCURSOR:
+@@ -503,6 +520,9 @@
+     case WM_LBUTTONDOWN:
+     case WM_MBUTTONDOWN:
+     case WM_RBUTTONDOWN:
++#if USE(SUMMIT)
++        cancelInputMethod();
++#endif
+         ::SetFocus(m_window);
+         ::SetCapture(m_window);
+         break;
+@@ -629,6 +649,175 @@
+     handled = true;
+     return 0;
+ }
++
++#if USE(SUMMIT)
++#pragma comment(lib, "imm32")
++
++namespace {
++class InputContext {
++public:
++    explicit InputContext(HWND window)
++        : m_window(window)
++        , m_context(ImmGetContext(window))
++    {
++    }
++    ~InputContext()
++    {
++        if (m_context)
++            ImmReleaseContext(m_window, m_context);
++    }
++    HIMC get() const { return m_context; }
++    explicit operator bool() const { return m_context; }
++
++    template<typename T> Vector<T> read(DWORD what) const
++    {
++        const LONG size = ImmGetCompositionStringW(m_context, what, nullptr, 0);
++        if (size <= 0 || size % sizeof(T))
++            return { };
++        Vector<T> data(size / sizeof(T));
++        if (ImmGetCompositionStringW(m_context, what, data.mutableSpan().data(), data.sizeInBytes()) != size)
++            return { };
++        return data;
++    }
++    String string(DWORD what) const { return String(read<char16_t>(what).span()); }
++
++private:
++    HWND m_window;
++    HIMC m_context;
++};
++}
++
++// In pixels of the window.
++RECT WebView::caretInWindow() const
++{
++    auto& state = m_page->editorState();
++    if (!state.hasVisualData())
++        return { };
++    FloatRect caret = state.visualData->caretRectAtStart;
++    caret.scale(m_page->intrinsicDeviceScaleFactor());
++    return enclosingIntRect(caret);
++}
++
++// Input methods are for fields and other text that can be edited, but not for
++// passwords. Their windows and the emoji panel open at the text cursor.
++void WebView::updateInputMethod()
++{
++    auto& state = m_page->editorState();
++    const bool takes = state.isContentEditable && !state.isInPasswordField;
++    if (takes != m_takesInputMethod) {
++        m_takesInputMethod = takes;
++        ImmAssociateContextEx(m_window, nullptr, takes ? IACE_DEFAULT : 0);
++    }
++    if (::GetFocus() != m_window)
++        return;
++    if (!state.isContentEditable) {
++        if (std::exchange(m_systemCaretHeight, 0))
++            ::DestroyCaret();
++        return;
++    }
++    const RECT caret = caretInWindow();
++    const int height = caret.bottom - caret.top;
++    if (height <= 0)
++        return;
++    // Never shown: the page draws its own.
++    if (m_systemCaretHeight != height && ::CreateCaret(m_window, nullptr, 1, height))
++        m_systemCaretHeight = height;
++    ::SetCaretPos(caret.left, caret.top);
++    if (InputContext context { m_window }) {
++        const RECT place = m_isComposing ? m_compositionCaret : caret;
++        COMPOSITIONFORM composition { CFS_POINT, { place.left, place.top }, { } };
++        ImmSetCompositionWindow(context.get(), &composition);
++        CANDIDATEFORM candidates { 0, CFS_EXCLUDE, { place.left, place.bottom }, place };
++        ImmSetCandidateWindow(context.get(), &candidates);
++    }
++}
++
++void WebView::editorStateDidChange()
++{
++    if (m_window && !m_isBeingDestroyed)
++        updateInputMethod();
++}
++
++// Finish canceling in the old field before the mouse or a tab switch
++// changes focus. An input method need not send an empty composition.
++void WebView::cancelInputMethod()
++{
++    if (!m_isComposing)
++        return;
++    m_page->setCompositionSummit({ }, 0, 0, 0);
++    compositionWasCanceled();
++}
++
++// The page ended it: a click elsewhere, a script, another page.
++void WebView::compositionWasCanceled()
++{
++    if (!m_window || m_isBeingDestroyed || !std::exchange(m_isComposing, false))
++        return;
++    if (InputContext context { m_window })
++        ImmNotifyIME(context.get(), NI_COMPOSITIONSTR, CPS_CANCEL, 0);
++}
++
++LRESULT WebView::onInputMethodEvent(HWND window, UINT message, WPARAM wParam, LPARAM lParam, bool& handled)
++{
++    handled = true;
++    switch (message) {
++    case WM_IME_SETCONTEXT:
++        // The page shows the text itself.
++        return ::DefWindowProc(window, message, wParam, lParam & ~ISC_SHOWUICOMPOSITIONWINDOW);
++    case WM_IME_STARTCOMPOSITION:
++        m_compositionCaret = caretInWindow();
++        m_isComposing = true;
++        updateInputMethod();
++        return 0;
++    case WM_IME_COMPOSITION: {
++        InputContext context { window };
++        if (!context)
++            return 0;
++        if (lParam & GCS_RESULTSTR) {
++            m_isComposing = false;
++            m_page->confirmCompositionSummit(context.string(GCS_RESULTSTR));
++            m_compositionCaret = caretInWindow();
++        }
++        if (lParam & (GCS_COMPSTR | GCS_COMPATTR | GCS_CURSORPOS)) {
++            const auto text = context.string(GCS_COMPSTR);
++            // The part that is being converted.
++            const auto attributes = context.read<uint8_t>(GCS_COMPATTR);
++            size_t start = attributes.findIf([](auto attribute) { return attribute == ATTR_TARGET_CONVERTED || attribute == ATTR_TARGET_NOTCONVERTED; });
++            size_t end = start = start == notFound ? 0 : start;
++            while (end < attributes.size() && (attributes[end] == ATTR_TARGET_CONVERTED || attributes[end] == ATTR_TARGET_NOTCONVERTED))
++                ++end;
++            const LONG cursor = lParam & GCS_CURSORPOS ? ImmGetCompositionStringW(context.get(), GCS_CURSORPOS, nullptr, 0) : text.length();
++            m_isComposing = !text.isEmpty();
++            m_page->setCompositionSummit(text, start, end, std::max<LONG>(cursor, 0));
++        } else if (!lParam) {
++            m_isComposing = false;
++            m_page->setCompositionSummit({ }, 0, 0, 0);
++        }
++        return 0;
++    }
++    case WM_IME_ENDCOMPOSITION:
++        if (std::exchange(m_isComposing, false))
++            m_page->setCompositionSummit({ }, 0, 0, 0);
++        return 0;
++    case WM_IME_REQUEST:
++        if (wParam == IMR_QUERYCHARPOSITION && lParam) {
++            auto& position = *reinterpret_cast<IMECHARPOSITION*>(lParam);
++            const RECT caret = m_isComposing ? m_compositionCaret : caretInWindow();
++            if (position.dwSize < sizeof(position) || caret.bottom <= caret.top)
++                break;
++            position.pt = { caret.left, caret.top };
++            position.cLineHeight = caret.bottom - caret.top;
++            ::GetClientRect(window, &position.rcDocument);
++            ::ClientToScreen(window, &position.pt);
++            ::MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&position.rcDocument), 2);
++            return TRUE;
++        }
++        break;
++    }
++    handled = false;
++    return 0;
++}
++#endif
+ 
+ static void drawPageBackground(HDC dc, const WebPageProxy* page, const IntRect& rect)
+ {
+@@ -769,12 +958,20 @@
+ LRESULT WebView::onSetFocusEvent(HWND, UINT, WPARAM, LPARAM lParam, bool& handled)
+ {
+     m_page->activityStateDidChange(ActivityState::IsFocused);
++#if USE(SUMMIT)
++    updateInputMethod();
++#endif
+     handled = true;
+     return 0;
+ }
+ 
+ LRESULT WebView::onKillFocusEvent(HWND, UINT, WPARAM, LPARAM lParam, bool& handled)
+ {
++#if USE(SUMMIT)
++    cancelInputMethod();
++    if (std::exchange(m_systemCaretHeight, 0))
++        ::DestroyCaret();
++#endif
+     m_page->activityStateDidChange(ActivityState::IsFocused);
+     handled = true;
+     return 0;
+diff --git a/Source/WebKit/UIProcess/win/WebView.h b/Source/WebKit/UIProcess/win/WebView.h
+--- a/Source/WebKit/UIProcess/win/WebView.h
++++ b/Source/WebKit/UIProcess/win/WebView.h
+@@ -108,6 +108,10 @@
+     void setScrollOffsetOnNextResize(const WebCore::IntSize&);
+     void initialize();
+     void setToolTip(const String&);
++#if USE(SUMMIT)
++    void editorStateDidChange();
++    void compositionWasCanceled();
++#endif
+ #if USE(SUMMIT) && ENABLE(DRAG_SUPPORT)
+     // Drags from the page (summit#913), SummitDragWin.cpp.
+     void startDragSummit(COMPtr<WebCore::WCDataObject>&&, OptionSet<WebCore::DragOperation>, RefPtr<WebCore::ShareableBitmap>&&, const WebCore::IntPoint& hotspot);
+@@ -149,6 +153,14 @@
+     LRESULT onSetCursor(HWND hWnd, UINT message, WPARAM, LPARAM, bool& handled);
+     LRESULT onMenuCommand(HWND hWnd, UINT message, WPARAM, LPARAM, bool& handled);
+ 
++#if USE(SUMMIT)
++    // Input methods (#994).
++    LRESULT onInputMethodEvent(HWND, UINT message, WPARAM, LPARAM, bool& handled);
++    void updateInputMethod();
++    void cancelInputMethod();
++    RECT caretInWindow() const;
++#endif
++
+     void paint(HDC, const WebCore::IntRect& dirtyRect);
+     void setWasActivatedByMouseEvent(bool flag) { m_wasActivatedByMouseEvent = flag; }
+ 
+@@ -217,6 +229,14 @@
+     bool m_trackingMouseLeave { false };
+     bool m_isBeingDestroyed { false };
+     bool m_usesOffscreenRendering { false };
++#if USE(SUMMIT)
++    bool m_takesInputMethod { true };
++    bool m_isComposing { false };
++    // The caret when the word began: the list of candidates stays below it.
++    RECT m_compositionCaret { };
++    // The size of the hidden system caret, which says where the text cursor is.
++    int m_systemCaretHeight { 0 };
++#endif
+ 
+     const std::unique_ptr<WebKit::PageClientImpl> m_pageClient;
+     const RefPtr<WebPageProxy> m_page;
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.h b/Source/WebKit/WebProcess/WebPage/WebPage.h
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.h
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.h
+@@ -1571,6 +1571,11 @@
+     void discardedComposition(const WebCore::Document&);
+     void canceledComposition();
+     void didUpdateComposition();
++#if PLATFORM(WIN) && USE(SUMMIT)
++    // The text of an input method (#994), as WebView.cpp gets it from Windows.
++    void setCompositionSummit(const String& text, uint64_t convertedStart, uint64_t convertedEnd, uint64_t cursor);
++    void confirmCompositionSummit(const String& text);
++#endif
+     void didEndUserTriggeredSelectionChanges();
+ 
+     void navigateServiceWorkerClient(WebCore::ScriptExecutionContextIdentifier, const URL&, CompletionHandler<void(WebCore::ScheduleLocationChangeResult)>&&);
+diff --git a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.messages.in
+@@ -653,6 +653,11 @@
+     SetCanRunBeforeUnloadConfirmPanel(bool canRunBeforeUnloadConfirmPanel)
+     SetCanRunModal(bool canRunModal)
+ 
++#if PLATFORM(WIN) && USE(SUMMIT)
++    SetCompositionSummit(String text, uint64_t convertedStart, uint64_t convertedEnd, uint64_t cursor)
++    ConfirmCompositionSummit(String text)
++#endif
++
+ #if PLATFORM(GTK) || PLATFORM(WPE)
+     CancelComposition(String text)
+     DeleteSurrounding(int64_t offset, unsigned characterCount)
+diff --git a/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp b/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
+--- a/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
++++ b/Source/WebKit/WebProcess/WebPage/win/WebPageWin.cpp
+@@ -33,6 +33,9 @@
+ #include "WebPageProxyMessages.h"
+ #include "WebProcess.h"
+ #include <WebCore/BackForwardController.h>
++#include <WebCore/CompositionHighlight.h>
++#include <WebCore/CompositionUnderline.h>
++#include <WebCore/DocumentView.h>
+ #include <WebCore/Editor.h>
+ #include <WebCore/EventHandler.h>
+ #include <WebCore/EventNames.h>
+@@ -49,6 +52,7 @@
+ #include <WebCore/Settings.h>
+ #include <WebCore/SharedBuffer.h>
+ #include <WebCore/UserAgent.h>
++#include <WebCore/UserGestureIndicator.h>
+ #include <WebCore/WindowsKeyboardCodes.h>
+ #include <array>
+ 
+@@ -74,9 +78,58 @@
+ #endif
+ }
+ 
+-void WebPage::getPlatformEditorState(LocalFrame&, EditorState&) const
+-{
+-}
++void WebPage::getPlatformEditorState(LocalFrame& frame, EditorState& result) const
++{
++#if USE(SUMMIT)
++    RefPtr view = frame.view();
++    if (!result.hasPostLayoutAndVisualData() || !view || view->needsLayout())
++        return;
++    // Where the list of an input method and the emoji panel open (#994).
++    result.visualData->caretRectAtStart = view->contentsToRootView(frame.selection().absoluteCaretBounds());
++#else
++    UNUSED_PARAM(frame);
++    UNUSED_PARAM(result);
++#endif
++}
++
++#if USE(SUMMIT)
++void WebPage::setCompositionSummit(const String& text, uint64_t convertedStart, uint64_t convertedEnd, uint64_t cursor)
++{
++    RefPtr page = corePage();
++    RefPtr frame = page ? page->focusController().focusedOrMainFrame() : nullptr;
++    if (!frame || frame->selection().selection().isInPasswordField())
++        return;
++    Ref editor = frame->editor();
++    if (!editor->hasComposition() && (text.isEmpty() || !editor->canEdit()))
++        return;
++    UserGestureIndicator gesture(IsProcessingUserGesture::Yes, frame->document());
++    const unsigned length = text.length();
++    const unsigned start = std::min<uint64_t>(convertedStart, length), end = std::clamp<uint64_t>(convertedEnd, start, length);
++    const unsigned place = std::min<uint64_t>(cursor, length);
++    Vector<CompositionUnderline> underlines;
++    auto underline = [&](unsigned from, unsigned to, bool thick) {
++        if (from < to)
++            underlines.append(CompositionUnderline(from, to, CompositionUnderlineColor::TextColor, Color::black, thick));
++    };
++    underline(0, start, false);
++    underline(start, end, true);
++    underline(end, length, false);
++    editor->setComposition(text, underlines, { }, { }, place, place);
++}
++
++void WebPage::confirmCompositionSummit(const String& text)
++{
++    RefPtr page = corePage();
++    RefPtr frame = page ? page->focusController().focusedOrMainFrame() : nullptr;
++    if (!frame || frame->selection().selection().isInPasswordField())
++        return;
++    Ref editor = frame->editor();
++    if (!editor->hasComposition() && !editor->canEdit())
++        return;
++    UserGestureIndicator gesture(IsProcessingUserGesture::Yes, frame->document());
++    editor->confirmComposition(text);
++}
++#endif
+ 
+ bool WebPage::platformCanHandleRequest(const ResourceRequest&)
+ {
