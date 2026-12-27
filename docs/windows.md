@@ -270,6 +270,11 @@ Pins, groups, back lists and the last use of each tab are saved with the session
 nothing. Site icons are fetched by the page itself (so a site can keep an icon on another host from it) and kept in
 `%LOCALAPPDATA%\Summit\Icons` until you clear the history; Tor windows show a letter.
 
+The selected tab keeps its saved Back and Forward list while extensions start, even if Summit closes
+during the wait. After 20 seconds the tab can load without the extensions (#1114). With a running
+extension, a restored background tab gets a page for the tabs API, but no web process until it
+loads (#1312). Tooltip windows are created on demand.
+
 Screen readers and other UI Automation clients see the strip as a tab list with its state (pinned, group, unread
 count, muted, not loaded) and the toolbar's buttons (`windows/Access.cpp`).
 
@@ -770,6 +775,11 @@ containers and more than one profile.
 The first setup and the Tor page say nothing else: `kFingerprintingProtection` in `windows/Browser.h` chooses their texts.
 
 ### HTTPS only and Global Privacy Control (#949)
+
+When HTTPS-First upgrades an HTTP address, including one reached by a redirect, the connection
+and TLS handshake have about three seconds. Once connected, a slow response gets the ordinary
+timeout. An explicit HTTPS address never falls back to HTTP. See the
+[loopback test](../tests/windows/https-first.py) for #1170.
 
 **Privacy → Always use HTTPS** sends http addresses over https, those of links, redirects and downloads too. When a site
 does not answer there, a page says so and offers the http one; the choice holds for that host until Summit is closed, in
@@ -1571,8 +1581,8 @@ These are not official scores: areas tested mostly through WebDriver have few te
 bars are `SUMMIT_OVERLAY_SCROLLBARS=0`, as in the runs on air/OS. Where Summit on Windows is behind:
 
 * WebTransport (0; Edge 87): not in Summit for Windows.
-* WebRTC (72; Edge 93): two connections in a page never connect before the page has a camera or microphone, as nothing
-  answers for their `.local` names, and there is no H.264 ([details](webrtc.md#windows-606)).
+* WebRTC (72, Edge 93) lacked local candidate resolution at the time of the run. Two tabs can now
+  connect without camera or microphone permission ([details](webrtc.md#windows-606)).
 * View transitions (95), backdrop filters (95), highlights (96), `font-size-adjust` (91).
 * Scrollbar styling (62; 92 with classic scroll bars): Summit's scroll bars lie over the page and take no space.
 
